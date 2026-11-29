@@ -34,7 +34,7 @@ export function SystemAlertBanner() {
       {warnings.map((w) => (
         <div key={w}>⚠ {w}</div>
       ))}
-      <Link to="/super-admin/settings" className="text-xs font-medium underline">
+      <Link to="/super-admin/settings/controls" className="text-xs font-medium underline">
         Open Queues &amp; workers
       </Link>
     </div>

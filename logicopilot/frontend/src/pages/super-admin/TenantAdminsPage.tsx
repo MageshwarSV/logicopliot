@@ -13,7 +13,7 @@ const ALL = "__all__";
 
 /** Customers > Tenant Admins: the CUSTOMER's administrators - one per company, managing that
  *  company's users and settings. Axiora's own staff (Finance, Production Support) are on
- *  Finance & System > Platform Team. Split from the old "Users & Tenant Admins" page (2026-11-29). */
+ *  Platform Settings > Platform Users. Split from the old "Users & Tenant Admins" page (2026-11-29). */
 export function TenantAdminsPage() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -69,7 +69,7 @@ export function TenantAdminsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
             <div>
               <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50">Tenant Admins</h2>
-              <p className="text-xs text-slate-500">Axiora&apos;s own Finance and Support staff are under Finance &amp; System → Platform Team.</p>
+              <p className="text-xs text-slate-500">Axiora&apos;s own Finance and Support staff are under Platform Settings → Platform Users.</p>
             </div>
             <button type="button" className={newBtnCls} disabled={tenants.length === 0}
               title={tenants.length === 0 ? "Create a tenant first" : undefined}

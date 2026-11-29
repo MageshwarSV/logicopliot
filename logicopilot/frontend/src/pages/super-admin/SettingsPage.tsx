@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -42,17 +42,19 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; title: string; help: str
     help: "Customer reference sheets (part code to CTH) and the values learned from operators." },
 ];
 
-function initialTab(): SettingsTab {
-  const h = (typeof window !== "undefined" ? window.location.hash : "").replace("#", "");
-  return (SETTINGS_TABS.find((t) => t.key === h)?.key ?? "controls");
-}
+const isTab = (v: string | undefined): v is SettingsTab => !!v && SETTINGS_TABS.some((t) => t.key === v);
 
 export function SettingsPage() {
-  const [tab, setTabState] = useState<SettingsTab>(initialTab);
-  const setTab = (t: SettingsTab) => {
-    setTabState(t);
-    try { window.history.replaceState(null, "", `#${t}`); } catch { /* the address bar is a convenience */ }
-  };
+  // Each tab has its own address (/super-admin/settings/workers ...) so the Platform Settings
+  // menu can point at it. An old /super-admin/settings#workers link still opens that tab.
+  const { tab: tabParam } = useParams();
+  const navigate = useNavigate();
+  const hashTab = (typeof window !== "undefined" ? window.location.hash : "").replace("#", "");
+  const tab: SettingsTab = isTab(tabParam) ? tabParam : isTab(hashTab) ? hashTab : "controls";
+  useEffect(() => {
+    if (!isTab(tabParam)) navigate(`/super-admin/settings/${tab}`, { replace: true });
+  }, [tabParam, tab, navigate]);
+  const setTab = (t: SettingsTab) => navigate(`/super-admin/settings/${t}`);
   const activeTab = SETTINGS_TABS.find((t) => t.key === tab) ?? SETTINGS_TABS[0];
   const [settings, setSettings] = useState<systemSettingsApi.SystemSettings | null>(null);
   const [busyEmail, setBusyEmail] = useState(false);

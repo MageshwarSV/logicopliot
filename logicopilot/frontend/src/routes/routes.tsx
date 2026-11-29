@@ -170,6 +170,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/super-admin/settings/:tab"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <SettingsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/super-admin/email-puller"
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>

@@ -440,7 +440,7 @@ export function SpendAnalyticsPanel() {
               </div>
             ) : (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
-                Real dollar spend isn't connected yet. <Link to="/super-admin/settings" className="underline">Connect your OpenAI Admin API key in Settings</Link>{" "}
+                Real dollar spend isn't connected yet. <Link to="/super-admin/settings/keys" className="underline">Connect your OpenAI Admin API key in Settings</Link>{" "}
                 to see the actual bill here.
               </div>
             )}

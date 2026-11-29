@@ -10,7 +10,7 @@
 
 export const superAdminFeatures = [
   { path: "/super-admin/tenants", navLabel: "Tenants", group: "Customers", order: 1.1 },
-  // Customers' own administrators. Axiora's staff (Finance, Support) are Finance & System > Platform Team.
+  // Customers' own administrators. Axiora's staff (Finance, Support) are Platform Settings > Platform Users.
   { path: "/super-admin/tenant-admins", navLabel: "Tenant Admins", group: "Customers", order: 1.2 },
 
   { path: "/super-admin/template-list", navLabel: "All Templates", group: "Templates", order: 2 },
@@ -59,12 +59,15 @@ export const superAdminFeatures = [
   { path: "/super-admin/billing", navLabel: "Billing & Usage", group: "Finance & System", order: 11 },
   // OpenAI's real daily cost next to the pages it paid for - collected nightly (app/core/api_cost.py).
   { path: "/super-admin/api-cost", navLabel: "API Cost & Usage", group: "Finance & System", order: 11.5 },
-  // Live kill switches for AI-dependent work (email pull, extraction) - Super Admin only,
-  // since it affects every tenant equally and nobody else should be able to stop the whole
-  // platform's document processing.
-  { path: "/super-admin/settings", navLabel: "Platform Settings", group: "Finance & System", order: 12 },
-  // Axiora's own staff working across every customer: Finance and Production Support accounts.
-  { path: "/super-admin/platform-team", navLabel: "Platform Team", group: "Finance & System", order: 12.5 },
+  // Platform Settings (2026-11-29): its own menu - the platform's users, then each settings tab
+  // (kill switches, workers, AI, keys, pricing, reference data) as its own item. Super Admin only.
+  { path: "/super-admin/platform-team", navLabel: "Platform Users", group: "Platform Settings", order: 13 },
+  { path: "/super-admin/settings/controls", navLabel: "Controls", group: "Platform Settings", order: 13.1 },
+  { path: "/super-admin/settings/workers", navLabel: "Workers", group: "Platform Settings", order: 13.2 },
+  { path: "/super-admin/settings/ai", navLabel: "AI & Extraction", group: "Platform Settings", order: 13.3 },
+  { path: "/super-admin/settings/keys", navLabel: "OpenAI Keys", group: "Platform Settings", order: 13.4 },
+  { path: "/super-admin/settings/pricing", navLabel: "Pricing", group: "Platform Settings", order: 13.5 },
+  { path: "/super-admin/settings/reference", navLabel: "Reference Data", group: "Platform Settings", order: 13.6 },
 ].sort((a, b) => a.order - b.order);
 
 // The groups, in render order - every item's own `group` must be one of these.
@@ -75,4 +78,5 @@ export const SUPER_ADMIN_FEATURE_GROUPS = [
   "Customer Onboarding",
   "ERP & Integrations",
   "Finance & System",
+  "Platform Settings",
 ];

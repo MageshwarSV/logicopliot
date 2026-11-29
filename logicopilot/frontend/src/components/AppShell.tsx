@@ -739,6 +739,7 @@ const SA_GROUP_ICON: Record<string, (props: SVGProps<SVGSVGElement>) => ReactNod
   "ERP & Integrations": CodeIcon,
   "Operations": BriefcaseIcon,
   "Finance & System": CreditCardIcon,
+  "Platform Settings": GearIcon,
 };
 const SA_OPEN_KEY = "cargora.sa-nav-open";
 
