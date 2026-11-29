@@ -160,9 +160,13 @@ def set_print_settings(body: SettingsIn, db: Session = Depends(get_db), scope: T
     _require_allowed(tenant)
     cancelled = 0
     if body.auto_print_enabled is not None:
+        if body.auto_print_enabled and not tenant.auto_print_enabled:
+            # From now on only: jobs that reached their print moment earlier never print.
+            tenant.auto_print_enabled_at = datetime.now(timezone.utc)
         tenant.auto_print_enabled = body.auto_print_enabled
         if not body.auto_print_enabled:   # automatic prints still waiting are dropped; hand-sent ones stay
-            for j in db.query(PrintJob).filter(PrintJob.tenant_id == tenant.id, PrintJob.status == "queued",
+            for j in db.query(PrintJob).filter(PrintJob.tenant_id == tenant.id,
+                                               PrintJob.status.in_(("queued", "preparing")),
                                                PrintJob.kind.in_(("ready_for_review", "after_erp"))):
                 cancelled += int(pr.cancel(j))
     if body.cover_sheet is not None:
@@ -318,7 +322,9 @@ def cancel_print(print_job_id: str, db: Session = Depends(get_db), scope: Tenant
 def retry_print(print_job_id: str, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
                 _u: User = Depends(_admin)) -> dict:
     pj = _get(db, PrintJob, print_job_id, scope)
-    if not pr.retry(pj):
+    if pj.status == "failed" and not pj.file_path and pj.kind in ("ready_for_review", "after_erp") and pj.job_id:
+        pj.status, pj.attempts, pj.error, pj.not_before = "preparing", 0, None, None   # built again
+    elif not pr.retry(pj):
         raise HTTPException(status_code=409, detail="Only a failed print can be retried.")
     db.commit()
     return _job_out(pj)
@@ -433,16 +439,22 @@ def available_printers(job_id: str, db: Session = Depends(get_db), scope: Tenant
         return {"allowed": False, "printers": [], "can_send": False}
     agents = {a.id: a for a in db.query(PrintAgent).filter(PrintAgent.tenant_id == tenant.id)}
     printers = []
+    printers_by_id = {p.id: p.name for p in db.query(Printer).filter(Printer.tenant_id == tenant.id)}
     for p in db.query(Printer).filter(Printer.tenant_id == tenant.id, Printer.active.is_(True)).order_by(Printer.name):
         a = agents.get(p.agent_id)
         if a is None or a.revoked_at is not None:
             continue
         printers.append({"id": p.id, "name": p.name, "location": p.location, "online": pr.agent_online(a)})
+    last_auto = (db.query(PrintJob).filter(PrintJob.job_id == _job.id, PrintJob.kind.in_(("ready_for_review", "after_erp")))
+                 .order_by(PrintJob.created_at.desc()).first())
     mine = pr.get_profile(db, tenant.id, user.id) if user.tenant_id == tenant.id else None
     return {"allowed": True, "printers": printers, "can_send": user.role != MANAGER,
             "cover_sheet": bool(tenant.print_cover_sheet),
             "my_setting": ({**pr.profile_dict(mine), "auto_print_enabled": bool(tenant.auto_print_enabled)}
-                           if mine is not None else None)}
+                           if mine is not None else None),
+            "auto_print": ({"status": last_auto.status, "kind": last_auto.kind, "printer": printers_by_id.get(last_auto.printer_id, ""),
+                            "created_at": last_auto.created_at, "printed_at": last_auto.printed_at, "error": last_auto.error}
+                           if last_auto else None)}
 
 
 @router.post("/send-job/{job_id}")

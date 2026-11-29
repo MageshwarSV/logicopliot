@@ -1,4 +1,6 @@
-from sqlalchemy import Boolean, JSON, String, Text
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
@@ -42,6 +44,9 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     print_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     auto_print_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     print_cover_sheet: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # When automatic printing was last switched on: only jobs that reach their print moment after
+    # this are printed, so switching it on never prints the backlog.
+    auto_print_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auto_erp_rules: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # The one key that gets this tenant's IRN Pending link working (see
     # app/api/v1/public_irn.py) - generated once from the Super Admin dashboard's "Generate

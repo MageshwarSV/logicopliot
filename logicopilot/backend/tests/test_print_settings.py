@@ -131,3 +131,23 @@ def test_manager_sees_printers_but_cannot_send(client, db_session):
     r = client.post(f"/api/v1/printing/send-job/{job.id}", data={"printer_id": printer.id},
                     files={"file": ("p.pdf", _pdf(1), "application/pdf")})
     assert r.status_code == 403
+
+
+def test_switching_auto_print_on_stamps_the_time_and_retry_rebuilds(client, db_session):
+    t, _op, job, printer = _setup(db_session)
+    ta = make_user(db_session, role=TENANT_ADMIN, tenant=t, email=f"ta2-{uuid.uuid4().hex[:5]}@x.com")
+    login(client, ta.email)
+    assert t.auto_print_enabled_at is None
+    client.put("/api/v1/printing/settings", json={"auto_print_enabled": True})
+    db_session.refresh(t)
+    first = t.auto_print_enabled_at
+    assert first is not None
+    client.put("/api/v1/printing/settings", json={"cover_sheet": False})     # other changes keep the stamp
+    db_session.refresh(t)
+    assert t.auto_print_enabled_at == first
+    pj = PrintJob(tenant_id=t.id, printer_id=printer.id, job_id=job.id, kind="ready_for_review",
+                  status="failed", error="Could not prepare", attempts=3)
+    db_session.add(pj)
+    db_session.commit()
+    r = client.post(f"/api/v1/printing/jobs/{pj.id}/retry")
+    assert r.status_code == 200 and r.json()["status"] == "preparing"

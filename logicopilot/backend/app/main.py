@@ -368,6 +368,23 @@ def create_app() -> FastAPI:
         threading.Thread(target=_go, name="pipeline-start", daemon=True).start()
 
     @app.on_event("startup")
+    def _start_auto_print() -> None:
+        """Automatic printing (app/core/auto_print.py) - worker process only, singleton. It only
+        reads the stamps extraction and the ERP leave; does nothing for a company that has not
+        switched automatic printing on."""
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not runs("printing") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.auto_print import start
+
+            start()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start automatic printing")
+
+    @app.on_event("startup")
     def _start_api_cost_scheduler() -> None:
         """Nightly OpenAI cost collection (app/core/api_cost.py) - worker process only, singleton,
         and only where API_COST_RECORDING is on."""

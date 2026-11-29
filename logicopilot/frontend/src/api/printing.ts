@@ -31,6 +31,7 @@ export interface AvailablePrinters {
   allowed: boolean; can_send: boolean; cover_sheet?: boolean;
   printers: { id: string; name: string; location: string; online: boolean }[];
   my_setting?: (PrintProfile & { auto_print_enabled: boolean }) | null;
+  auto_print?: { status: string; kind: string; printer: string; created_at: string; printed_at: string | null; error: string | null } | null;
 }
 export const PRINT_WHEN_LABEL: Record<string, string> = {
   ready_for_review: "Ready for review", after_erp: "After ERP submitted",

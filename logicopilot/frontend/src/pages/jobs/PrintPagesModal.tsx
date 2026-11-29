@@ -3,8 +3,14 @@ import axios from "axios";
 import { PDFDocument } from "pdf-lib";
 import * as jobsApi from "../../api/jobs";
 import * as printingApi from "../../api/printing";
+import { formatDateTime } from "../../utils/dateTime";
 import type { AvailablePrinters } from "../../api/printing";
 import type { JobDocument } from "../../types/jobs";
+
+const AUTO_STATUS: Record<string, string> = {
+  preparing: "being prepared", queued: "waiting for the printer", printing: "printing now", printed: "printed",
+  failed: "failed", expired: "not printed (waited too long)", cancelled: "cancelled",
+};
 
 // The office printer last used in this browser - preselected next time.
 const OFFICE_PRINTER_KEY = "cargora-office-printer";
@@ -336,7 +342,15 @@ export function PrintPagesModal({
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700">
           {error && <p className="mr-auto text-xs text-rose-600">{error}</p>}
           {!error && sent && <p className="mr-auto text-xs font-medium text-emerald-700 dark:text-emerald-300">✓ {sent}</p>}
-          {!error && !sent && showOffice && office?.my_setting?.printer_id && (
+          {!error && !sent && office?.auto_print && (
+            <p className={`mr-auto text-xs ${office.auto_print.status === "failed" ? "text-rose-600" : "text-slate-600 dark:text-slate-300"}`}
+              title={office.auto_print.error ?? undefined}>
+              🖨 Printed automatically: {AUTO_STATUS[office.auto_print.status] ?? office.auto_print.status} on {office.auto_print.printer}
+              {" · "}{formatDateTime(office.auto_print.printed_at ?? office.auto_print.created_at)}
+              {office.auto_print.error ? " · see note" : ""}
+            </p>
+          )}
+          {!error && !sent && !office?.auto_print && showOffice && office?.my_setting?.printer_id && (
             <p className="mr-auto text-xs text-slate-500" title="Set by your Tenant Admin">
               Your printer: {office.printers.find((p) => p.id === office.my_setting?.printer_id)?.name ?? "—"}
               {" · "}auto print {office.my_setting.auto_print && office.my_setting.auto_print_enabled

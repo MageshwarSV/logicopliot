@@ -136,6 +136,10 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = ""
 
+    # Automatic printing (app/core/auto_print.py) draws the E-Docket by opening the website's own
+    # E-Docket page in a headless browser. Empty = the first CORS origin (the website address).
+    print_render_base_url: str = ""
+
     # Which background work THIS process starts (app/core/process_role.py) - for running the app
     # split over several servers. "all" (the default, and every box today) = one process does
     # everything, exactly as before. "web" = website/API only; "worker" = mail, extraction

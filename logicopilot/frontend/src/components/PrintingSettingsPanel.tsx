@@ -140,7 +140,7 @@ export function PrintingSettingsPanel({ tenantId, canAllow }: { tenantId?: strin
               <div className="flex items-center gap-4 py-3 first:pt-0">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Automatic printing</p>
-                  <p className="text-xs text-slate-500">Print each job automatically for the users set up for it in “Who prints what” below. The automatic print itself starts in the next update.</p>
+                  <p className="text-xs text-slate-500">Each job prints by itself, once, on its assigned user’s printer at the moment set in “Who prints what” below (ready for review, or after the ERP entry). Only jobs from the moment you switch this on.</p>
                 </div>
                 <Toggle checked={settings.auto_print_enabled} disabled={busy === "auto"} label="Automatic printing"
                   onChange={() => run("auto", () => api.saveSettings({ auto_print_enabled: !settings.auto_print_enabled }, tenantId))} />
