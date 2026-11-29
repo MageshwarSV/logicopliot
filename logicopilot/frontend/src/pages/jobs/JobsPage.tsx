@@ -31,6 +31,8 @@ import { useAuth } from "../../auth/useAuth";
 const INITIAL_BATCH_SIZE = 5;
 const PAGE_SIZE = 20;
 const QUICK_ALL = "__all__";
+/** Assigned To filter: jobs with no operator. Same value the backend count understands. */
+const UNASSIGNED = "__unassigned__";
 
 // Quick filter / customer / status / assignee / date range used to live only in component
 // state, so navigating away (Dashboard, a job's own detail page, anywhere) and back remounted
@@ -129,6 +131,16 @@ function readStoredJobsFilters(category?: string): Partial<StoredJobsFilters> {
     // same defaults as before this existed rather than breaking the page over a convenience.
     return {};
   }
+}
+
+/** A filter's options plus the value currently applied, if the list does not have it.
+ *  Without this, a <select> whose value is not among its options SHOWS its first option
+ *  ("All assignees") while the list is still filtered by the hidden value - e.g. the menu's
+ *  own default of "me" for a viewer who is not an operator, or a branch remembered from an
+ *  earlier visit whose jobs are not loaded yet. Rows then vanish behind a filter nobody sees. */
+function withSelected(options: string[], selected: string): string[] {
+  if (!selected || selected === QUICK_ALL || selected === UNASSIGNED || options.includes(selected)) return options;
+  return [...options, selected].sort((a, b) => a.localeCompare(b));
 }
 
 export function JobsPage() {
@@ -856,7 +868,11 @@ export function JobsPage() {
   const rowDate = (j: Job): string | null | undefined =>
     category === "submitted" || category === "completed"
       ? (j.completed_at ?? j.created_at)
-      : j.created_at;
+      // ERP Failed Jobs: when the job was last SENT to the ERP (same rule as the server's
+      // _erp_failed_when, which also orders the list by it, so paging never stops too early).
+      : category === "failed"
+        ? (j.erp_submitted_at ?? j.erp_failed_at ?? j.created_at)
+        : j.created_at;
 
   // Jobs arrive newest-first (the server sorts by created_at desc). The quick/date-range,
   // customer and status filters below are applied client-side, on top of whatever has been
@@ -897,17 +913,19 @@ export function JobsPage() {
       }
       if (customer !== QUICK_ALL && (j.customer_name ?? "") !== customer) return false;
       if (erpBranch !== QUICK_ALL && (j.erp_branch ?? "") !== erpBranch) return false;
-      if (assignedTo !== QUICK_ALL && assignedToLabel(j) !== assignedTo) return false;
+      if (assignedTo === UNASSIGNED) {
+        if (j.operator_name) return false;
+      } else if (assignedTo !== QUICK_ALL && assignedToLabel(j) !== assignedTo) return false;
       if (shipmentType !== QUICK_ALL && (j.mode ?? "") !== shipmentType) return false;
       const d = dayKey(rowDate(j));
       if (quickRange.from && d && d < quickRange.from) return false;
       if (quickRange.to && d && d > quickRange.to) return false;
       return true;
     }).sort((a, b) => {
-      // ERP Failed Jobs: the most recent failure first; jobs with no failure time at the bottom.
+      // ERP Failed Jobs: the most recent ERP submission first (the date the filter uses).
       if (category === "failed") {
-        const fa = a.erp_failed_at ? Date.parse(a.erp_failed_at) || 0 : 0;
-        const fb = b.erp_failed_at ? Date.parse(b.erp_failed_at) || 0 : 0;
+        const fa = Date.parse(rowDate(a) ?? "") || 0;
+        const fb = Date.parse(rowDate(b) ?? "") || 0;
         if (fa !== fb) return fb - fa;
         return createdMs(b) - createdMs(a);
       }
@@ -1308,7 +1326,7 @@ export function JobsPage() {
               onChange={(e) => setCustomer(e.target.value)}
             >
               <option value={QUICK_ALL}>All customers</option>
-              {customers.map((c) => (
+              {withSelected(customers, customer).map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
@@ -1321,7 +1339,7 @@ export function JobsPage() {
               onChange={(e) => setErpBranch(e.target.value)}
             >
               <option value={QUICK_ALL}>All branches</option>
-              {branches.map((b) => (
+              {withSelected(branches, erpBranch).map((b) => (
                 <option key={b} value={b}>{b}</option>
               ))}
             </select>
@@ -1334,7 +1352,8 @@ export function JobsPage() {
               onChange={(e) => setAssignedTo(e.target.value)}
             >
               <option value={QUICK_ALL}>All assignees</option>
-              {assignees.map((a) => (
+              <option value={UNASSIGNED}>Unassigned</option>
+              {withSelected(assignees, assignedTo).map((a) => (
                 <option key={a} value={a}>{a}</option>
               ))}
             </select>
@@ -1348,7 +1367,7 @@ export function JobsPage() {
                 onChange={(e) => setShipmentType(e.target.value)}
               >
                 <option value={QUICK_ALL}>All shipment types</option>
-                {shipmentTypes.map((m) => (
+                {withSelected(shipmentTypes, shipmentType).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
               </select>

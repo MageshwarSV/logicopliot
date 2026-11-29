@@ -2093,6 +2093,15 @@ def _erp_submitted_when():
     return func.coalesce(Job.completed_at, Job.created_at)
 
 
+def _erp_failed_when():
+    """THE date an ERP-failed job counts on (ERP Failed Jobs list, its order, its sidebar badge):
+    when it was last SENT to the ERP, like ERP Submitted Jobs counts on its submission. Falls
+    back to the failure stamp, then to arrival, for older jobs that lack the earlier stamp.
+    Arrival alone hid a job that arrived on Monday and failed in the ERP on Wednesday from
+    Wednesday's list. The frontend applies the same rule (rowDate in JobsPage.tsx)."""
+    return func.coalesce(Job.erp_submitted_at, Job.erp_failed_at, Job.created_at)
+
+
 def _category_condition(category: str):
     not_ai_submitted = Job.ai_submitted_at.is_(None)
     # "completed" and "submitted" are now the SAME condition - the separate "ERP Verified
@@ -2166,6 +2175,9 @@ def _count_bound_day_range(date_from: str | None, date_to: str | None) -> tuple[
     return lo, hi
 
 
+UNASSIGNED_FILTER = "__unassigned__"
+
+
 def _job_passes_extra_filters(
     db: Session, job: Job, *, assigned_to: str | None, customer: str | None,
     status: str | None, shipment_type: str | None, erp_branch: str | None = None,
@@ -2176,7 +2188,11 @@ def _job_passes_extra_filters(
     only against each category's own already-narrowed candidate set (bounded further still by
     the date range and, usually, today's own "last 7 days + me" default), not the whole
     tenant - the same "SQL narrows, Python decides" split _is_missing_documents already uses."""
-    if assigned_to and _operator_name(db, job) != assigned_to:
+    # "__unassigned__" is the Assigned To filter's own "Unassigned" choice: no operator.
+    if assigned_to == UNASSIGNED_FILTER:
+        if _operator_name(db, job):
+            return False
+    elif assigned_to and _operator_name(db, job) != assigned_to:
         return False
     if customer and _customer_name(db, job) != customer:
         return False
@@ -2252,7 +2268,14 @@ def job_category_counts(
     # same reason, applied the same way: a job in missing_candidates that IS actually missing
     # a document is never counted here.
     new_candidates = base.filter(_category_condition("new")).all()
-    failed_candidates = base.filter(_category_condition("failed")).all()
+    # ERP Failed is windowed on when the job was last sent to the ERP - see _erp_failed_when.
+    failed_base = _jobs_visible_query(db, scope, user)
+    _failed_when = _erp_failed_when()
+    if lo is not None:
+        failed_base = failed_base.filter(_failed_when >= lo)
+    if hi is not None:
+        failed_base = failed_base.filter(_failed_when < hi)
+    failed_candidates = failed_base.filter(_category_condition("failed")).all()
     submitted_candidates = erp_base.filter(_category_condition("submitted")).all()
 
     # Batched ONCE across both candidate sets, instead of _is_missing_documents' own two lazy-
@@ -2560,6 +2583,12 @@ def list_jobs(
         query = query.order_by(
             _erp_submitted_when().desc(), Job.created_at.desc()
         )
+    elif category == "failed":
+        # Newest ERP submission first, the date this screen filters on. The list pages through
+        # in this order and stops once a page is older than the date filter (pastDateWindow in
+        # JobsPage.tsx), so the order MUST be the filter's date - ordered by arrival, a job that
+        # arrived long ago but failed today sat on a page the list never loaded.
+        query = query.order_by(_erp_failed_when().desc(), Job.created_at.desc())
     else:
         query = query.order_by(Job.created_at.desc())
 
