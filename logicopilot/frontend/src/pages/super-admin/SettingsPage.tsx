@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type React from "react";
 import axios from "axios";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
@@ -11,7 +12,38 @@ import type { Tenant } from "../../types/tenant";
 import { ReferenceSheetsSection } from "./ReferenceSheetsSection";
 import { ReferenceValuesSection } from "./ReferenceValuesSection";
 import { LargeJobLaneSection } from "./LargeJobLaneSection";
-import { QueuesSection } from "./QueuesSection";
+import { QueuesOverview, ServerMonitoring, useQueues } from "./QueuesSection";
+import { WorkersPanel } from "./WorkersPanel";
+import { ArrowPathIcon, DatabaseIcon, DocumentIcon, GearIcon, MailIcon, MonitorIcon, SparklesIcon, UsersIcon } from "../../components/ui/icons";
+
+function PlayCircleIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round" className={className} aria-hidden>
+      <circle cx="12" cy="12" r="9" /><path d="m10 8.5 5 3.5-5 3.5v-7Z" />
+    </svg>
+  );
+}
+function KeyIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2 2M14 9l2 2" />
+    </svg>
+  );
+}
+function ChipIcon({ className = "h-8 w-8" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" className={className} aria-hidden>
+      <rect x="6" y="6" width="12" height="12" rx="2" /><rect x="9.5" y="9.5" width="5" height="5" rx="0.5" />
+      <path d="M9 3v3M12 3v3M15 3v3M9 18v3M12 18v3M15 18v3M3 9h3M3 12h3M3 15h3M18 9h3M18 12h3M18 15h3" />
+    </svg>
+  );
+}
+function StopIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={className} aria-hidden><rect x="6" y="6" width="12" height="12" rx="2" /></svg>;
+}
+const TAB_ICONS: Record<string, (p: { className?: string }) => React.ReactElement> = {
+  controls: PlayCircleIcon, workers: UsersIcon, ai: SparklesIcon, keys: KeyIcon, reference: DatabaseIcon,
+};
 
 /** Two live kill switches for AI-dependent work - NOT a backend shutdown. Everything else
  *  keeps running: viewing jobs, correcting values already extracted, ERP submission for
@@ -55,6 +87,16 @@ export function SettingsPage() {
   const setTab = (t: SettingsTab) => navigate(`/super-admin/settings/${t}`);
   const activeTab = SETTINGS_TABS.find((t) => t.key === tab) ?? SETTINGS_TABS[0];
   const [settings, setSettings] = useState<systemSettingsApi.SystemSettings | null>(null);
+  // Controls: queues and servers, re-read every 5 s while Auto refresh is on (Workers has its own).
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const queues = useQueues(tab === "controls" && autoRefresh);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (tab !== "controls") return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [tab]);
+  const liveExtract = queues.status?.servers.length ? queues.status.servers.reduce((n, s) => n + s.extract_workers, 0) : null;
   const [busyEmail, setBusyEmail] = useState(false);
   const [busyExtraction, setBusyExtraction] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -74,18 +116,6 @@ export function SettingsPage() {
   const [busyAdminKey, setBusyAdminKey] = useState(false);
   const [adminKeyError, setAdminKeyError] = useState<string | null>(null);
   const [adminKeySaved, setAdminKeySaved] = useState(false);
-  const [workerInput, setWorkerInput] = useState("1");
-  const [busyWorkers, setBusyWorkers] = useState(false);
-  const [workerError, setWorkerError] = useState<string | null>(null);
-  const [workerSaved, setWorkerSaved] = useState(false);
-  const [erpWorkerInput, setErpWorkerInput] = useState("1");
-  // What the ERP queue is doing. Polled rather than fetched once: this is the one place a
-  // Super Admin can see a backlog building up, and a number that only moves on a page
-  // refresh is no use for that.
-  const [erpQueue, setErpQueue] = useState<systemSettingsApi.ErpQueueStatus | null>(null);
-  const [busyErpWorkers, setBusyErpWorkers] = useState(false);
-  const [erpWorkerError, setErpWorkerError] = useState<string | null>(null);
-  const [erpWorkerSaved, setErpWorkerSaved] = useState(false);
   const [engineInput, setEngineInput] =
     useState<systemSettingsApi.SystemSettings["extraction_engine"]>("ocr_gpt4o_mini");
   const [busyEngine, setBusyEngine] = useState(false);
@@ -119,8 +149,6 @@ export function SettingsPage() {
     try {
       const s = await systemSettingsApi.getSystemSettings();
       setSettings(s);
-      setWorkerInput(String(s.email_poll_workers));
-      setErpWorkerInput(String(s.erp_script_workers));
       setEngineInput(s.extraction_engine);
     } catch {
       setError("Could not load system settings.");
@@ -402,88 +430,6 @@ export function SettingsPage() {
     }
   }
 
-  async function saveWorkerCount() {
-    const count = Number(workerInput);
-    if (!Number.isInteger(count) || count < 1) {
-      setWorkerError("Enter a whole number of at least 1.");
-      return;
-    }
-    setBusyWorkers(true);
-    setWorkerError(null);
-    setWorkerSaved(false);
-    try {
-      const result = await systemSettingsApi.setEmailPollWorkers(count);
-      setSettings((prev) => (prev ? { ...prev, email_poll_workers: result.email_poll_workers } : prev));
-      setWorkerSaved(true);
-    } catch (err) {
-      setWorkerError(
-        axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not update the worker count." : "Could not update the worker count.",
-      );
-    } finally {
-      setBusyWorkers(false);
-    }
-  }
-
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async () => {
-      try {
-        const got = await systemSettingsApi.getErpQueueStatus();
-        if (!cancelled) setErpQueue(got);
-      } catch {
-        // A failed read here means nothing is shown, which is better than a red error on a
-        // settings page over a status line.
-      }
-      if (!cancelled) timer = setTimeout(tick, 5000);
-    };
-    void tick();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, []);
-
-  async function saveErpWorkerCount() {
-    const count = Number(erpWorkerInput);
-    if (!Number.isInteger(count) || count < 1) {
-      setErpWorkerError("Enter a whole number of at least 1.");
-      return;
-    }
-    setBusyErpWorkers(true);
-    setErpWorkerError(null);
-    setErpWorkerSaved(false);
-    try {
-      const result = await systemSettingsApi.setErpScriptWorkers(count);
-      setSettings((prev) => (prev ? { ...prev, erp_script_workers: result.erp_script_workers, erp_script_workers_auto: false } : prev));
-      setErpWorkerSaved(true);
-    } catch (err) {
-      setErpWorkerError(
-        axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not update the worker count." : "Could not update the worker count.",
-      );
-    } finally {
-      setBusyErpWorkers(false);
-    }
-  }
-
-  async function toggleErpWorkersAuto() {
-    if (!settings) return;
-    setBusyErpWorkers(true);
-    setErpWorkerError(null);
-    setErpWorkerSaved(false);
-    try {
-      const result = await systemSettingsApi.setErpScriptWorkersAuto(!settings.erp_script_workers_auto);
-      setSettings((prev) => (prev ? { ...prev, erp_script_workers_auto: result.erp_script_workers_auto } : prev));
-      setErpWorkerSaved(true);
-    } catch (err) {
-      setErpWorkerError(
-        axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not switch Auto." : "Could not switch Auto.",
-      );
-    } finally {
-      setBusyErpWorkers(false);
-    }
-  }
-
   async function saveExtractionEngine() {
     setBusyEngine(true);
     setEngineError(null);
@@ -507,12 +453,14 @@ export function SettingsPage() {
     <AppShell
       title="Settings"
       subtitle="System-wide controls — visible to Super Admin only."
+      icon={<GearIcon className="h-6 w-6" />}
     >
       {/* The AI model every document is read with, on top of every tab - so a change (a
           server's .env, a deploy) is seen by whoever opens Settings, not found later in the bill. */}
       {settings?.ai_models && (
         <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-sky-50 px-5 py-3 dark:border-indigo-500/30 dark:from-indigo-500/10 dark:to-sky-500/10">
           <div className="flex items-center gap-3">
+            <ChipIcon className="h-8 w-8 text-indigo-600 dark:text-indigo-300" />
             <span className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">AI model in use</span>
             <span className="rounded-lg bg-indigo-600 px-3 py-1 font-mono text-base font-semibold text-white shadow-sm">
               {settings.ai_models.document_model}
@@ -530,207 +478,99 @@ export function SettingsPage() {
       <div className="mb-4 flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900" role="tablist">
         {SETTINGS_TABS.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${tab === t.key
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${tab === t.key
               ? "bg-indigo-600 text-white shadow-sm"
               : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+            {(() => { const I = TAB_ICONS[t.key]; return I ? <I className="h-4 w-4" /> : null; })()}
             {t.label}
           </button>
         ))}
       </div>
       <Card>
-        <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <h2 className="font-semibold text-slate-900 dark:text-slate-50">{activeTab.title}</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{activeTab.help}</p>
-        </div>
+        {/* Workers draws its own section headings (WorkersPanel). */}
+        {tab !== "workers" && (
+          <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+            {tab === "controls" && <MonitorIcon className="h-7 w-7 text-indigo-600 dark:text-indigo-400" />}
+            <div className="min-w-0 flex-1">
+              <h2 className={tab === "controls" ? "text-lg font-bold text-slate-900 dark:text-slate-50" : "font-semibold text-slate-900 dark:text-slate-50"}>{activeTab.title}</h2>
+              <p className={tab === "controls" ? "text-sm text-slate-500 dark:text-slate-400" : "text-xs text-slate-500 dark:text-slate-400"}>{activeTab.help}</p>
+            </div>
+            {tab === "controls" && (
+              <div className="flex items-center gap-5 text-sm text-slate-600 dark:text-slate-300">
+                <button type="button" onClick={() => void queues.refresh()} className="inline-flex items-center gap-1.5 hover:text-indigo-600" title="Refresh now">
+                  <ArrowPathIcon className="h-4 w-4" />
+                  Last refreshed: {queues.lastAt ? `${Math.max(0, Math.round((now - queues.lastAt) / 1000))}s ago` : "—"}
+                </button>
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  Auto refresh (5s)
+                  <button type="button" role="switch" aria-checked={autoRefresh} aria-label="Auto refresh" onClick={() => setAutoRefresh((v) => !v)}
+                    className={`relative h-6 w-11 rounded-full transition-colors ${autoRefresh ? "bg-indigo-600" : "bg-slate-300 dark:bg-slate-600"}`}>
+                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${autoRefresh ? "left-[22px]" : "left-0.5"}`} />
+                  </button>
+                </label>
+              </div>
+            )}
+          </div>
+        )}
 
         {!settings && !error && (
           <p className="px-5 py-6 text-sm text-slate-500 dark:text-slate-400">Loading…</p>
         )}
 
         {tab === "controls" && (<>
-        {settings && (
-          <div className="flex flex-col gap-4 p-5 sm:flex-row">
-            <div className="flex flex-1 items-center justify-between rounded-xl border border-slate-200 px-4 py-3 dark:border-slate-800">
-              <div>
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Email work</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {settings.email_poll_minutes <= 0
-                    ? "Not running on this server — automatic polling was never turned on here (a deploy-time setting, not this toggle). The button below has no effect until that's fixed."
-                    : settings.email_pull_paused
-                      ? "Paused — no mailbox is being checked."
-                      : "Running — mailboxes are checked on schedule."}
-                  {" "}Connect or manage mailboxes on the{" "}
-                  <Link to="/super-admin/email-puller" className="underline">Email Puller</Link> page.
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant={settings.email_pull_paused ? "primary" : "danger"}
-                disabled={busyEmail}
-                onClick={toggleEmailPull}
-              >
-                {settings.email_pull_paused ? "Resume Email Work" : "Stop Email Work"}
-              </Button>
-            </div>
-            <div className="flex flex-1 items-center justify-between rounded-xl border border-slate-200 px-4 py-3 dark:border-slate-800">
-              <div>
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Extraction</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {settings.extraction_paused
-                    ? "Paused — Extract and Smart Upload are refused."
-                    : "Running — documents are read as normal."}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant={settings.extraction_paused ? "primary" : "danger"}
-                onClick={toggleExtraction}
-                disabled={busyExtraction}
-              >
-                {settings.extraction_paused ? "Resume Extraction" : "Stop Extraction"}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        </>)}
-        {tab === "workers" && (<>
-        {settings && (
-          <div className="border-t border-slate-200 px-5 py-5 dark:border-slate-800">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Email poller workers</h3>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              How many mailboxes are read at once. This server can run at most{" "}
-              <span className="font-medium text-slate-700 dark:text-slate-300">
-                {settings.max_email_poll_workers}
-              </span>{" "}
-              at a time (one per CPU core) — anything above that is refused, not clamped.
-            </p>
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
-              <div className="w-32">
-                <Input
-                  label="Workers"
-                  type="number"
-                  min={1}
-                  max={settings.max_email_poll_workers}
-                  value={workerInput}
-                  onChange={(e) => setWorkerInput(e.target.value)}
-                />
-              </div>
-              <Button size="sm" onClick={saveWorkerCount} disabled={busyWorkers}>
-                {busyWorkers ? "Saving…" : "Save"}
-              </Button>
-            </div>
-            {workerSaved && (
-              <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
-                Saved — the next email pull uses this worker count.
-              </p>
-            )}
-            {workerError && (
-              <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                {workerError}
-              </p>
-            )}
-          </div>
-        )}
-
-        {settings && (
-          <div className="border-t border-slate-200 px-5 py-5 dark:border-slate-800">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">ERP script workers</h3>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              How many real ERP submissions (browser automation) run at once. Each one holds a
-              full browser open for a minute or more, so two jobs approved moments apart share
-              one queue rather than running simultaneously against the same ERP account. This
-              server can run at most{" "}
-              <span className="font-medium text-slate-700 dark:text-slate-300">
-                {settings.max_erp_script_workers}
-              </span>{" "}
-              at a time (one per CPU core) — anything above that is refused, not clamped.
-            </p>
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
-              <div className="w-32">
-                <Input
-                  label="Workers"
-                  type="number"
-                  min={1}
-                  max={settings.max_erp_script_workers}
-                  value={erpWorkerInput}
-                  onChange={(e) => setErpWorkerInput(e.target.value)}
-                />
-              </div>
-              <Button size="sm" onClick={saveErpWorkerCount} disabled={busyErpWorkers}>
-                {busyErpWorkers ? "Saving…" : "Save"}
-              </Button>
-              <Button
-                size="sm"
-                variant={settings.erp_script_workers_auto ? "primary" : "secondary"}
-                onClick={toggleErpWorkersAuto}
-                disabled={busyErpWorkers}
-                title="Let the server decide from its free memory, CPU cores and current load"
-              >
-                {settings.erp_script_workers_auto ? "Auto: ON" : "Auto"}
-              </Button>
-            </div>
-            {settings.erp_script_workers_auto && (
-              <p className="mt-2 rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800 dark:bg-indigo-500/10 dark:text-indigo-300">
-                Auto is on — the server picks the count itself on every queued run, from its free
-                memory (about 450 MB per browser), CPU cores and load. Right now that is{" "}
-                <b>{settings.erp_script_workers_auto_value ?? "—"}</b>. Saving a number switches Auto off.
-              </p>
-            )}
-            {erpWorkerSaved && (
-              <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
-                Saved — the next ERP submission uses this setting.
-              </p>
-            )}
-            {erpWorkerError && (
-              <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                {erpWorkerError}
-              </p>
-            )}
-
-            {/* The queue those workers drain. Shown here rather than on a screen of its own:
-                the number above only means something next to what is actually waiting. */}
-            {erpQueue && (
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 dark:border-slate-700 dark:bg-slate-800/50">
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                  <div>
-                    <div className="text-[11px] uppercase tracking-wide text-slate-400">Queue</div>
-                    <div className="text-sm font-medium text-slate-800 dark:text-slate-100">
-                      {erpQueue.backend === "redis" ? (
-                        <>
-                          {erpQueue.waiting ?? "—"} waiting · {erpQueue.running ?? "—"} running
-                        </>
-                      ) : (
-                        "in this process"
-                      )}
-                    </div>
+        {settings && (() => {
+          const emailOff = settings.email_poll_minutes <= 0;
+          const cards = [
+            { key: "email", title: "Email Work", Icon: MailIcon, paused: settings.email_pull_paused, off: emailOff,
+              text: emailOff
+                ? "Off on this server — automatic polling is not turned on here (a deploy setting, not this button)."
+                : settings.email_pull_paused ? "Paused — no mailbox is being checked." : "Running — mailboxes are checked on schedule.",
+              extra: <> Mailboxes: <Link to="/super-admin/email-puller" className="underline">Email Puller</Link>.</>,
+              workers: settings.email_poll_workers, busy: busyEmail, toggle: toggleEmailPull },
+            { key: "extract", title: "Extraction", Icon: DocumentIcon, paused: settings.extraction_paused, off: false,
+              text: settings.extraction_paused ? "Paused — Extract and Smart Upload are refused." : "Running — documents are read as normal.",
+              extra: null, workers: liveExtract ?? "—", busy: busyExtraction, toggle: toggleExtraction },
+          ];
+          return (
+            <div className="grid grid-cols-1 gap-4 p-5 lg:grid-cols-2">
+              {cards.map((c) => (
+                <div key={c.key} className="flex flex-wrap items-center gap-4 rounded-2xl sm:flex-nowrap border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-violet-100/70 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300"><c.Icon className="h-7 w-7" /></span>
+                  <div className="min-w-0 flex-1 basis-full sm:basis-auto">
+                    <p className="text-lg font-bold text-slate-900 dark:text-slate-50">{c.title}</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">{c.text}{c.extra}</p>
+                    <span className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${c.off
+                      ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      : c.paused ? "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
+                      : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${c.off ? "bg-slate-400" : c.paused ? "bg-amber-500" : "bg-emerald-500"}`} />
+                      {c.off ? "Off" : c.paused ? "Paused" : "Running"}
+                    </span>
                   </div>
-                  <div>
-                    <div className="text-[11px] uppercase tracking-wide text-slate-400">Survives a restart</div>
-                    <div
-                      className={
-                        erpQueue.backend === "redis"
-                          ? "text-sm font-medium text-emerald-700 dark:text-emerald-400"
-                          : "text-sm font-medium text-amber-700 dark:text-amber-400"
-                      }
-                    >
-                      {erpQueue.backend === "redis" ? "Yes — Redis" : "No — in memory"}
-                    </div>
+                  <div className="shrink-0 border-x border-slate-200 px-6 text-center dark:border-slate-700">
+                    <div className="text-sm text-slate-500 dark:text-slate-400">Workers</div>
+                    <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{c.workers}</div>
                   </div>
+                  <button type="button" onClick={c.toggle} disabled={c.busy}
+                    className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl px-5 text-sm font-semibold disabled:opacity-50 ${c.paused
+                      ? "bg-indigo-600 text-white shadow-sm hover:bg-indigo-700"
+                      : "border-2 border-rose-400 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"}`}
+                    title={c.paused ? `Resume ${c.title}` : `Stop ${c.title}`}>
+                    {c.paused ? <PlayCircleIcon /> : <StopIcon />}{c.paused ? "Resume" : "Stop"}
+                  </button>
                 </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  {erpQueue.backend === "redis"
-                    ? "Jobs waiting to be entered are kept outside this process, so a deploy or a restart picks them back up instead of losing them. A job interrupted mid-entry is re-queued at startup."
-                    : "Jobs waiting to be entered are held in this process only, so a deploy or a restart loses whatever has not started yet. Set REDIS_URL to keep them."}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
+              ))}
+            </div>
+          );
+        })()}
 
         </>)}
+        {tab === "workers" && settings && (
+          <WorkersPanel settings={settings} onChange={(p) => setSettings((prev) => (prev ? { ...prev, ...p } : prev))} />
+        )}
         {tab === "controls" && (<>
-        <QueuesSection />
+        <QueuesOverview status={queues.status} />
+        <ServerMonitoring status={queues.status} />
         </>)}
         {tab === "workers" && (<>
         {settings && <LargeJobLaneSection settings={settings} />}
