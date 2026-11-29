@@ -170,6 +170,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/super-admin/settings/:tab"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <SettingsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/super-admin/email-puller"
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>
@@ -233,14 +241,10 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/super-admin/screen-designer"
-        element={
-          <ProtectedRoute allowedRoles={["super_admin"]}>
-            <ScreenDesignerPage />
-          </ProtectedRoute>
-        }
-      />
+      {/* Templates > Screen Designer was removed from the menu (not used); old links open Step 5. */}
+      {/* Templates > Template Creation: the onboarding area opens on Step 0. */}
+      <Route path="/super-admin/onboarding" element={<Navigate to="/super-admin/onboarding/start" replace />} />
+      <Route path="/super-admin/screen-designer" element={<Navigate to="/super-admin/onboarding/screen-designer" replace />} />
       <Route
         path="/super-admin/onboarding/erp-fields"
         element={

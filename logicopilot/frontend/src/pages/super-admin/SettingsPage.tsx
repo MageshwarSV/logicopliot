@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -23,7 +23,7 @@ import { QueuesSection } from "./QueuesSection";
  *  Also: a Super Admin's own OpenAI API key (write-only - never shown back, not even
  *  masked) and how many mailboxes are read at once (capped at what this server can
  *  actually sustain). */
-type SettingsTab = "controls" | "workers" | "ai" | "keys" | "pricing" | "reference";
+type SettingsTab = "controls" | "workers" | "ai" | "keys" | "reference";
 
 // The page grouped by what an admin comes here to do. Display only: every control is the same
 // as before, just under its own tab instead of one long page.
@@ -36,23 +36,23 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; title: string; help: str
     help: "How documents are read (OCR text or page images) and the AI setup per customer." },
   { key: "keys", label: "OpenAI keys", title: "OpenAI keys & spend",
     help: "The API key every call uses, the key pool, and the Admin key that reads real spend." },
-  { key: "pricing", label: "Pricing", title: "Tenant pricing",
-    help: "What each customer is charged per page." },
   { key: "reference", label: "Reference data", title: "Reference data",
     help: "Customer reference sheets (part code to CTH) and the values learned from operators." },
 ];
 
-function initialTab(): SettingsTab {
-  const h = (typeof window !== "undefined" ? window.location.hash : "").replace("#", "");
-  return (SETTINGS_TABS.find((t) => t.key === h)?.key ?? "controls");
-}
+const isTab = (v: string | undefined): v is SettingsTab => !!v && SETTINGS_TABS.some((t) => t.key === v);
 
 export function SettingsPage() {
-  const [tab, setTabState] = useState<SettingsTab>(initialTab);
-  const setTab = (t: SettingsTab) => {
-    setTabState(t);
-    try { window.history.replaceState(null, "", `#${t}`); } catch { /* the address bar is a convenience */ }
-  };
+  // Each tab has its own address (/super-admin/settings/workers ...) so the Platform Settings
+  // menu can point at it. An old /super-admin/settings#workers link still opens that tab.
+  const { tab: tabParam } = useParams();
+  const navigate = useNavigate();
+  const hashTab = (typeof window !== "undefined" ? window.location.hash : "").replace("#", "");
+  const tab: SettingsTab = isTab(tabParam) ? tabParam : isTab(hashTab) ? hashTab : "controls";
+  useEffect(() => {
+    if (!isTab(tabParam)) navigate(`/super-admin/settings/${tab}`, { replace: true });
+  }, [tabParam, tab, navigate]);
+  const setTab = (t: SettingsTab) => navigate(`/super-admin/settings/${t}`);
   const activeTab = SETTINGS_TABS.find((t) => t.key === tab) ?? SETTINGS_TABS[0];
   const [settings, setSettings] = useState<systemSettingsApi.SystemSettings | null>(null);
   const [busyEmail, setBusyEmail] = useState(false);
@@ -92,19 +92,12 @@ export function SettingsPage() {
   const [engineError, setEngineError] = useState<string | null>(null);
   const [engineSaved, setEngineSaved] = useState(false);
 
-  // Per-tenant pricing reference (CARGORA + TrackContainer.in) - pure record-keeping, not
-  // tied to any billing enforcement. Picking a tenant loads (or defaults) its own numbers.
+  // Customer pricing moved to the Finance app (SaaS Finance > Pricing & Plans), 2026-11-29.
   const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [billingTenantId, setBillingTenantId] = useState("");
-  const [billingDraft, setBillingDraft] = useState<tenantsApi.TenantBillingConfig | null>(null);
-  const [loadingBilling, setLoadingBilling] = useState(false);
-  const [busyBilling, setBusyBilling] = useState(false);
-  const [billingError, setBillingError] = useState<string | null>(null);
-  const [billingSaved, setBillingSaved] = useState(false);
 
   // Per-tenant AI processing (extraction pause + OpenAI key routing) - independent of every
   // other tenant and of the global switches above. "aiTenantId" is its own picker, separate
-  // from billingTenantId, so pricing and AI settings can be looked at for different tenants
+  // from other pickers, so settings can be looked at for different tenants
   // at once without one overwriting the other's selection.
   const [aiTenantId, setAiTenantId] = useState("");
   const [aiConfig, setAiConfig] = useState<tenantsApi.TenantExtractionConfig | null>(null);
@@ -143,53 +136,6 @@ export function SettingsPage() {
     load();
     tenantsApi.listTenants().then(setTenants).catch(() => setTenants([]));
   }, []);
-
-  useEffect(() => {
-    if (!billingTenantId) {
-      setBillingDraft(null);
-      return;
-    }
-    let cancelled = false;
-    setLoadingBilling(true);
-    setBillingError(null);
-    setBillingSaved(false);
-    tenantsApi
-      .getTenantBillingConfig(billingTenantId)
-      .then((config) => {
-        if (!cancelled) setBillingDraft(config);
-      })
-      .catch(() => {
-        if (!cancelled) setBillingError("Could not load this tenant's pricing.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingBilling(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [billingTenantId]);
-
-  function patchBillingDraft(patch: Partial<tenantsApi.TenantBillingConfig>) {
-    setBillingDraft((prev) => (prev ? { ...prev, ...patch } : prev));
-  }
-
-  async function saveBillingConfig() {
-    if (!billingTenantId || !billingDraft) return;
-    setBusyBilling(true);
-    setBillingError(null);
-    setBillingSaved(false);
-    try {
-      const result = await tenantsApi.updateTenantBillingConfig(billingTenantId, billingDraft);
-      setBillingDraft(result);
-      setBillingSaved(true);
-    } catch (err) {
-      setBillingError(
-        axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not save this tenant's pricing." : "Could not save this tenant's pricing.",
-      );
-    } finally {
-      setBusyBilling(false);
-    }
-  }
 
   useEffect(() => {
     if (!aiTenantId) {
@@ -836,182 +782,6 @@ export function SettingsPage() {
             )}
           </div>
         )}
-
-        </>)}
-        {tab === "pricing" && (<>
-        <div className="border-t border-slate-200 px-5 py-5 dark:border-slate-800">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Tenant pricing</h3>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            CARGORA's own platform fee and AI page-processing rate, and which TrackContainer.in
-            plan a tenant is on. Pure reference numbers for your own records — nothing here
-            changes what the tenant can actually do on the platform.
-          </p>
-          <div className="mt-3 sm:max-w-xs">
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Tenant</label>
-            <select
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-              value={billingTenantId}
-              onChange={(e) => setBillingTenantId(e.target.value)}
-            >
-              <option value="">Choose a tenant…</option>
-              {tenants.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
-            </select>
-          </div>
-
-          {loadingBilling && <p className="mt-3 text-xs text-slate-400">Loading…</p>}
-
-          {billingDraft && !loadingBilling && (
-            <div className="mt-4 flex flex-col gap-5">
-              <div>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  CARGORA
-                </p>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Input
-                    label="Monthly fee (₹ + GST)"
-                    type="number"
-                    min={0}
-                    value={billingDraft.cargora_monthly_fee}
-                    onChange={(e) => patchBillingDraft({ cargora_monthly_fee: Number(e.target.value) })}
-                  />
-                  <Input
-                    label="Rate up to limit (₹/page + GST)"
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={billingDraft.cargora_tier1_rate_per_page}
-                    onChange={(e) => patchBillingDraft({ cargora_tier1_rate_per_page: Number(e.target.value) })}
-                  />
-                  <Input
-                    label="Page limit"
-                    type="number"
-                    min={0}
-                    value={billingDraft.cargora_tier1_page_limit}
-                    onChange={(e) => patchBillingDraft({ cargora_tier1_page_limit: Number(e.target.value) })}
-                  />
-                  <Input
-                    label="Rate above limit (₹/page + GST)"
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={billingDraft.cargora_tier2_rate_per_page}
-                    onChange={(e) => patchBillingDraft({ cargora_tier2_rate_per_page: Number(e.target.value) })}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  TrackContainer.in
-                </p>
-                <div className="mb-3 sm:max-w-xs">
-                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Plan
-                  </label>
-                  <select
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                    value={billingDraft.trackcontainer_plan ?? ""}
-                    onChange={(e) =>
-                      patchBillingDraft({
-                        trackcontainer_plan: (e.target.value || null) as tenantsApi.TenantBillingConfig["trackcontainer_plan"],
-                      })
-                    }
-                  >
-                    <option value="">Not subscribed</option>
-                    <option value="starter">Starter</option>
-                    <option value="professional">Professional</option>
-                  </select>
-                </div>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Input
-                    label="Starter price (₹ + GST)"
-                    type="number"
-                    min={0}
-                    value={billingDraft.trackcontainer_starter_price}
-                    onChange={(e) => patchBillingDraft({ trackcontainer_starter_price: Number(e.target.value) })}
-                  />
-                  <Input
-                    label="Starter container limit"
-                    type="number"
-                    min={0}
-                    value={billingDraft.trackcontainer_starter_container_limit}
-                    onChange={(e) =>
-                      patchBillingDraft({ trackcontainer_starter_container_limit: Number(e.target.value) })
-                    }
-                  />
-                  <Input
-                    label="Professional price (₹ + GST)"
-                    type="number"
-                    min={0}
-                    value={billingDraft.trackcontainer_professional_price}
-                    onChange={(e) =>
-                      patchBillingDraft({ trackcontainer_professional_price: Number(e.target.value) })
-                    }
-                  />
-                  <Input
-                    label="Professional container limit"
-                    type="number"
-                    min={0}
-                    value={billingDraft.trackcontainer_professional_container_limit}
-                    onChange={(e) =>
-                      patchBillingDraft({ trackcontainer_professional_container_limit: Number(e.target.value) })
-                    }
-                  />
-                </div>
-              </div>
-
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Invoicing
-                </p>
-                <div className="mt-2 max-w-xs">
-                  <Input
-                    label="GST (%)"
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={billingDraft.gst_percent}
-                    onChange={(e) => patchBillingDraft({ gst_percent: Number(e.target.value) })}
-                  />
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Applied to this tenant's own CARGORA bill (platform fee + usage charges).
-                  </p>
-                </div>
-                <div className="mt-4 max-w-xs">
-                  <Input
-                    label="Billing start date (go-live)"
-                    type="date"
-                    value={billingDraft.billing_start_date ?? ""}
-                    onChange={(e) => patchBillingDraft({ billing_start_date: e.target.value || null })}
-                  />
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Optional. If this tenant went live partway through a month, the platform
-                    fee for that one month is pro-rated to the days actually live — every month
-                    after bills in full. Leave blank for no proration.
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <Button size="sm" onClick={saveBillingConfig} disabled={busyBilling}>
-                  {busyBilling ? "Saving…" : "Save"}
-                </Button>
-              </div>
-              {billingSaved && (
-                <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
-                  Saved.
-                </p>
-              )}
-              {billingError && (
-                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                  {billingError}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
 
         </>)}
         {tab === "ai" && (<>

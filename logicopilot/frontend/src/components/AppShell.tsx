@@ -15,7 +15,7 @@ import {
   LayersIcon, DocumentIcon, CreditCardIcon, UsersIcon, DatabaseIcon, GearIcon,
   BriefcaseIcon, ChartBarIcon, ChevronDownIcon, BuildingIcon,
   CodeIcon, MonitorIcon, UserIcon, LockIcon, LogoutIcon,
-  ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, FilterIcon, PrinterIcon,
+  ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 
 
@@ -734,11 +734,12 @@ function UserMenu({
 const SA_GROUP_ICON: Record<string, (props: SVGProps<SVGSVGElement>) => ReactNode> = {
   "Customers": BuildingIcon,
   "Templates": DocumentIcon,
-  "Document Rules": FilterIcon,
+  "Platform Master Data": DatabaseIcon,
   "Customer Onboarding": LayersIcon,
   "ERP & Integrations": CodeIcon,
   "Operations": BriefcaseIcon,
   "Finance & System": CreditCardIcon,
+  "Platform Settings": GearIcon,
 };
 const SA_OPEN_KEY = "cargora.sa-nav-open";
 
@@ -763,7 +764,8 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
         const items = superAdminFeatures.filter((f) => f.group === g);
         const Icon = SA_GROUP_ICON[g] ?? LayersIcon;
         const here = inGroup(g);
-        if (items.length === 1) {
+        // A one-item group shows as a plain link - except a named data group, whose heading matters.
+        if (items.length === 1 && g !== "Platform Master Data") {
           const f = items[0];
           return (
             <Link key={g} to={f.path}

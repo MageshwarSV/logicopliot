@@ -7,7 +7,7 @@ import { PeopleTable, newBtnCls, sectionCls } from "./PeopleTable";
 import * as usersApi from "../../api/users";
 import type { User } from "../../types/auth";
 
-/** Finance & System > Platform Team: Axiora's OWN staff, working across every customer -
+/** Platform Settings > Platform Users: Axiora's OWN staff, working across every customer -
  *  Finance (usage, billing, invoices) and Production Support (every job, read-only, plus Retry).
  *  Customer administrators are on Customers > Tenant Admins. Split 2026-11-29. */
 export function PlatformTeamPage() {
@@ -58,7 +58,7 @@ export function PlatformTeamPage() {
   );
 
   return (
-    <AppShell title="Platform Team" subtitle="Axiora's own staff who work across every customer."
+    <AppShell title="Platform Users" subtitle="Axiora's own staff who work across every customer."
       icon={<UsersIcon className="h-6 w-6" />}>
       <div className="mx-auto max-w-[1400px] space-y-6">
         {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">{error}</div>}

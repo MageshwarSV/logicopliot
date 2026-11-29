@@ -1,22 +1,40 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
-import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
-import { DataTable, type Column } from "../../components/ui/DataTable";
+import { ActionMenu } from "../../components/ActionMenu";
+import { DocumentIcon, EyeIcon, GearIcon, PencilIcon, PlusIcon, SearchIcon, SortIcon, TrashIcon } from "../../components/ui/icons";
 import * as onboardingApi from "../../api/onboarding";
 import * as tenantsApi from "../../api/tenants";
 import { getSystemSettings, type SystemSettings } from "../../api/systemSettings";
 import type { TemplateGroup } from "../../types/onboarding";
 import type { Tenant } from "../../types/tenant";
 
-const STATUS_STYLE: Record<string, string> = {
-  draft: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-  ready: "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300",
-  approved: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
-  changes_requested: "bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
+const STATUS_STYLE: Record<string, { pill: string; dot: string }> = {
+  draft: { pill: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300", dot: "bg-slate-400" },
+  ready: { pill: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300", dot: "bg-indigo-500" },
+  approved: { pill: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300", dot: "bg-emerald-500" },
+  changes_requested: { pill: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300", dot: "bg-amber-500" },
 };
+const statusLabel = (s: string) => s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+function CopyIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round" className={className} aria-hidden>
+      <rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+    </svg>
+  );
+}
+function ChipIcon({ className = "h-7 w-7" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" className={className} aria-hidden>
+      <rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+      <text x="12" y="14.5" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="currentColor" stroke="none">AI</text>
+    </svg>
+  );
+}
+type SortKey = "name" | "tenant" | "status";
 
 export function TemplateListPage() {
   const navigate = useNavigate();
@@ -31,6 +49,10 @@ export function TemplateListPage() {
   const [copyDestTenantId, setCopyDestTenantId] = useState("");
   const [copying, setCopying] = useState(false);
   const [tenantFilter, setTenantFilter] = useState("");
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [renameTarget, setRenameTarget] = useState<TemplateGroup | null>(null);
   const [renameName, setRenameName] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -58,10 +80,18 @@ export function TemplateListPage() {
 
   const tenantName = useMemo(() => new Map(tenants.map((t) => [t.id, t.name])), [tenants]);
 
-  const filteredGroups = useMemo(
-    () => (tenantFilter ? groups.filter((g) => g.tenant_id === tenantFilter) : groups),
-    [groups, tenantFilter],
-  );
+  const filteredGroups = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const rows = groups
+      .filter((g) => !tenantFilter || g.tenant_id === tenantFilter)
+      .filter((g) => !needle || g.name.toLowerCase().includes(needle));
+    const val = (g: TemplateGroup) => (sort.key === "name" ? g.name : sort.key === "tenant" ? tenantName.get(g.tenant_id) ?? "" : g.status).toLowerCase();
+    return [...rows].sort((a, b) => val(a).localeCompare(val(b)) * sort.dir);
+  }, [groups, tenantFilter, q, sort, tenantName]);
+  useEffect(() => { setPage(1); }, [tenantFilter, q, pageSize]);
+  const lastPage = Math.max(1, Math.ceil(filteredGroups.length / pageSize));
+  const current = Math.min(page, lastPage);
+  const pageRows = filteredGroups.slice((current - 1) * pageSize, current * pageSize);
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -137,97 +167,148 @@ export function TemplateListPage() {
   }, [renameName, renameTarget, groups, tenantName]);
   const duplicateName = renameChecks.length > 0 && !renameChecks[renameChecks.length - 1].ok;
 
-  const columns: Column<TemplateGroup>[] = [
-    { header: "Template", render: (g) => <span className="font-medium text-slate-900 dark:text-slate-100">{g.name}</span> },
-    { header: "Tenant", render: (g) => tenantName.get(g.tenant_id) ?? "—" },
-    {
-      header: "AI model",
-      render: () =>
-        models ? (
-          <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-xs text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200"
-            title={models.reads_page_images ? "Reads the page images" : "Reads the OCR text"}>
-            {models.document_model}
-          </span>
-        ) : <span className="text-xs text-slate-400">—</span>,
-    },
-    {
-      header: "Status",
-      render: (g) => (
-        <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[g.status] ?? STATUS_STYLE.draft}`}>
-          {g.status.replace(/_/g, " ")}
-        </span>
-      ),
-    },
-    {
-      header: "",
-      className: "text-right",
-      render: (g) => (
-        <div className="flex justify-end gap-1">
-          <Button variant="ghost" size="sm" onClick={() => navigate(`/super-admin/template-creation?edit=${g.id}`)}>
-            View / Edit
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => { setRenameTarget(g); setRenameName(g.name); setRenameError(null); }}>
-            Rename
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setCopyTarget(g);
-              setCopyName(`${g.name}(excel)`);
-              setCopyDestTenantId(g.tenant_id);
-            }}
-          >
-            Duplicate
-          </Button>
-          <Button variant="danger" size="sm" onClick={() => setDeleteTarget(g)}>
-            Delete
-          </Button>
-        </div>
-      ),
-    },
-  ];
+  const sortHead = (key: SortKey, label: string) => (
+    <button type="button" onClick={() => setSort((x) => (x.key === key ? { key, dir: x.dir === 1 ? -1 : 1 } : { key, dir: 1 }))}
+      className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100">
+      {label}<SortIcon className={`h-3.5 w-3.5 ${sort.key === key ? "text-indigo-600 dark:text-indigo-400" : "text-slate-300 dark:text-slate-600"}`} />
+    </button>
+  );
+  const openRename = (g: TemplateGroup) => { setRenameTarget(g); setRenameName(g.name); setRenameError(null); };
+  const openCopy = (g: TemplateGroup) => { setCopyTarget(g); setCopyName(`${g.name}(excel)`); setCopyDestTenantId(g.tenant_id); };
 
   return (
-    <AppShell title="Template List" subtitle="Every template you've configured. Open one to view its crops and edit.">
-      {error && (
-        <div className="mb-6 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
-          {error}
-        </div>
-      )}
-      {models && (
-        <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
-          <span className="font-semibold">AI model used by every template</span>
-          <span>Documents (classify + extract): <b className="font-mono">{models.document_model}</b>{models.reads_page_images ? " · reads page images" : " · reads OCR text"}</span>
-          <span>Text calls (computed fields, helpers): <b className="font-mono">{models.text_model}</b></span>
-          <span className="text-xs text-sky-700/80 dark:text-sky-300/80">Set per server in .env (OPENAI_MODEL, VISION_ENGINE_MODEL)</span>
-        </div>
-      )}
-      <div className="mb-3 flex justify-end">
-        <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-          Tenant
-          <select
-            value={tenantFilter}
-            onChange={(e) => setTenantFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-600 dark:bg-slate-900"
-          >
-            <option value="">All tenants</option>
-            {tenants.map((t) => (
-              <option key={t.id} value={t.id}>{t.name}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <Card>
-        {!loading && (
-          <DataTable
-            columns={columns}
-            rows={filteredGroups}
-            keyFor={(g) => g.id}
-            emptyMessage={tenantFilter ? "No templates for this tenant." : "No templates yet — create one under Customer with Template Creation."}
-          />
+    <AppShell title="Template List" subtitle="Every template you've configured. Open one to view its crops and edit."
+      icon={<DocumentIcon className="h-6 w-6" />}>
+      <div className="mx-auto max-w-[1400px] space-y-5">
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
+            {error}
+          </div>
         )}
-      </Card>
+
+        {models && (
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-violet-50/60 px-5 py-4 dark:border-indigo-500/20 dark:from-indigo-500/10 dark:to-violet-500/5">
+            <span className="text-indigo-600 dark:text-indigo-300"><ChipIcon /></span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-slate-700 dark:text-slate-200">
+              <p className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+                <span className="font-semibold text-slate-900 dark:text-slate-50">AI model used by every template</span>
+                <span>Documents (classify + extract): <b className="font-semibold text-slate-900 dark:text-slate-50">{models.document_model}</b>
+                  <span className="text-slate-500">{models.reads_page_images ? " · reads page images" : " · reads OCR text"}</span></span>
+              </p>
+              <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span>Text calls (computed fields, helpers): <b className="font-semibold text-slate-900 dark:text-slate-50">{models.text_model}</b></span>
+                <span className="hidden text-slate-300 sm:inline">|</span>
+                <span className="text-xs text-indigo-700/80 dark:text-indigo-300/80">Set per server in .env (OPENAI_MODEL, VISION_ENGINE_MODEL)</span>
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[14rem] flex-1">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search template name…" aria-label="Search template name"
+              className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20" />
+          </div>
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
+            Tenant
+            <select value={tenantFilter} onChange={(e) => setTenantFilter(e.target.value)}
+              className="h-11 min-w-[14rem] rounded-xl border border-slate-200 bg-white pl-3 pr-8 text-sm text-slate-700 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              <option value="">All tenants</option>
+              {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </label>
+          <button type="button" title="Opens in a new window" onClick={() => window.open("/super-admin/template-creation", "_blank", "noopener")}
+            className="ml-auto inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-700 hover:to-violet-700">
+            <PlusIcon className="h-4 w-4" /> New Template
+          </button>
+        </div>
+
+        <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          {loading ? (
+            <p className="px-5 py-10 text-center text-sm text-slate-400">Loading templates…</p>
+          ) : filteredGroups.length === 0 ? (
+            <p className="px-5 py-12 text-center text-sm text-slate-500">
+              {groups.length === 0 ? "No templates yet — create one with New Template." : "No template matches these filters."}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-sm">
+                <thead>
+                  <tr className="bg-slate-50/80 text-left text-[13px] font-semibold text-slate-700 dark:bg-slate-800/40 dark:text-slate-200">
+                    <th className="py-3.5 pl-20 pr-4">{sortHead("name", "Template")}</th>
+                    <th className="px-4 py-3.5">{sortHead("tenant", "Tenant")}</th>
+                    <th className="px-4 py-3.5">AI Model</th>
+                    <th className="px-4 py-3.5">{sortHead("status", "Status")}</th>
+                    <th className="px-6 py-3.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageRows.map((g) => {
+                    const st = STATUS_STYLE[g.status] ?? STATUS_STYLE.draft;
+                    return (
+                      <tr key={g.id} className="border-t border-slate-100 transition-colors hover:bg-indigo-50/40 dark:border-slate-800 dark:hover:bg-indigo-500/5">
+                        <td className="px-4 py-3.5">
+                          <button type="button" onClick={() => navigate(`/super-admin/template-creation?edit=${g.id}`)} className="flex items-center gap-4 text-left">
+                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
+                              <DocumentIcon className="h-5 w-5" />
+                            </span>
+                            <span className="font-semibold text-slate-900 hover:text-indigo-700 dark:text-slate-100 dark:hover:text-indigo-300">{g.name}</span>
+                          </button>
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-700 dark:text-slate-300">{tenantName.get(g.tenant_id) ?? "—"}</td>
+                        <td className="px-4 py-3.5">
+                          {models ? (
+                            <span className="inline-flex items-center rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200"
+                              title={models.reads_page_images ? "Reads the page images" : "Reads the OCR text"}>
+                              {models.document_model}
+                            </span>
+                          ) : <span className="text-xs text-slate-400">—</span>}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${st.pill}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />{statusLabel(g.status)}
+                          </span>
+                        </td>
+                        <td className="px-6 py-3.5 text-right">
+                          <ActionMenu label={`Actions for ${g.name}`} items={[
+                            { label: "View / Edit", icon: <EyeIcon className="h-4 w-4" />, onClick: () => navigate(`/super-admin/template-creation?edit=${g.id}`) },
+                            { label: "Document Processing", icon: <GearIcon className="h-4 w-4" />, onClick: () => navigate(`/super-admin/document-processing?template=${g.id}`) },
+                            { label: "Rename", icon: <PencilIcon className="h-4 w-4" />, onClick: () => openRename(g) },
+                            { label: "Duplicate", icon: <CopyIcon />, onClick: () => openCopy(g) },
+                            { label: "Delete", icon: <TrashIcon className="h-4 w-4" />, onClick: () => setDeleteTarget(g), danger: true, divider: true },
+                          ]} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!loading && filteredGroups.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-4 text-sm dark:border-slate-800">
+              <p className="text-slate-500">
+                Showing {(current - 1) * pageSize + 1} – {Math.min(current * pageSize, filteredGroups.length)} of {filteredGroups.length} template{filteredGroups.length === 1 ? "" : "s"}
+              </p>
+              <div className="flex items-center gap-2">
+                <select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} aria-label="Rows per page"
+                  className="h-10 rounded-xl border border-slate-200 bg-white pl-3 pr-8 text-sm shadow-sm dark:border-slate-700 dark:bg-slate-900">
+                  {[10, 25, 50].map((n) => <option key={n} value={n}>{n} per page</option>)}
+                </select>
+                <button type="button" disabled={current <= 1} onClick={() => setPage(current - 1)} aria-label="Previous page"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">‹</button>
+                {Array.from({ length: lastPage }, (_, i) => i + 1).slice(Math.max(0, current - 3), Math.max(0, current - 3) + 5).map((n) => (
+                  <button key={n} type="button" onClick={() => setPage(n)} aria-current={n === current ? "page" : undefined}
+                    className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-3 font-semibold ${n === current ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm" : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"}`}>{n}</button>
+                ))}
+                <button type="button" disabled={current >= lastPage} onClick={() => setPage(current + 1)} aria-label="Next page"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">›</button>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
 
       <Modal open={copyTarget !== null} onClose={() => setCopyTarget(null)} title="Duplicate template?">
         <div className="flex flex-col gap-4">

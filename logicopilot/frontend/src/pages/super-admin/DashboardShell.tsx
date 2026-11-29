@@ -13,7 +13,7 @@ import { formatDateTime } from "../../utils/dateTime";
  *  healthy, what is deployed, how jobs are flowing through the pipeline, where time and failures
  *  go, which customers are active, and what shipped recently. Every number comes from existing
  *  endpoints (Production Support, Knowledge Hub, /system-info). Tenants and Tenant Admins are
- *  managed on their own pages (Customers > Tenants / Tenant Admins, Finance & System > Platform Team). */
+ *  managed on their own pages (Customers > Tenants / Tenant Admins, Platform Settings > Platform Users). */
 
 interface SystemInfo {
   build: { commit: string | null; committed_at: string | null; author: string | null; subject: string | null; branch: string | null };

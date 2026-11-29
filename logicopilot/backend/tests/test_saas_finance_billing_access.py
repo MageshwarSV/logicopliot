@@ -92,18 +92,25 @@ def test_saas_finance_can_view_pricing_config(client, db_session):
     assert resp.json()["cargora_monthly_fee"] == 4999.0
 
 
-def test_saas_finance_cannot_edit_pricing_config(client, db_session):
-    """The critical negative test: Finance is view-only on pricing. If this ever starts
-    passing with a 200, the role tuple on update_tenant_billing_config was copied wrong."""
+def test_saas_finance_can_edit_pricing_config(client, db_session):
+    """Since 2026-11-29 customer pricing is edited by SaaS Finance (Finance > Pricing & Plans);
+    it moved out of Super Admin > Platform Settings."""
     tenant = make_tenant(db_session)
     fin = make_user(db_session, role="saas_finance", email="fin-pricing2@example.com")
     login(client, fin.email)
     resp = client.put(f"/api/v1/tenants/{tenant.id}/billing-config", json={"cargora_monthly_fee": 1.0})
-    assert resp.status_code == 403
+    assert resp.status_code == 200 and resp.json()["cargora_monthly_fee"] == 1.0
 
     config = db_session.query(TenantBillingConfig).filter(
         TenantBillingConfig.tenant_id == tenant.id).first()
-    assert config is None  # nothing was ever written
+    assert config is not None and config.cargora_monthly_fee == 1.0
+
+
+def test_tenant_admin_still_cannot_edit_pricing(client, db_session):
+    tenant = make_tenant(db_session)
+    ta = make_user(db_session, role="tenant_admin", tenant=tenant, email="ta-pricing@example.com")
+    login(client, ta.email)
+    assert client.put(f"/api/v1/tenants/{tenant.id}/billing-config", json={"cargora_monthly_fee": 1.0}).status_code == 403
 
 
 def test_saas_finance_cannot_create_tenants(client, db_session):
