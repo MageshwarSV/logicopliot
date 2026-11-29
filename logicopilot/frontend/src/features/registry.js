@@ -26,7 +26,7 @@ export const superAdminFeatures = [
   // Pages removed from every document before classification (a supplier's terms and
   // conditions, a recurring cover sheet) - the page existed but had no menu entry.
   // The global Indian Customs Tariff (ICEGATE) CTH master - every tenant, every stream.
-  { path: "/super-admin/customs-tariff", navLabel: "Indian Customs Tariff (ICEGATE)", group: "Document Rules", order: 5.4 },
+  { path: "/super-admin/customs-tariff", navLabel: "Indian Customs Tariff (ICEGATE)", group: "Platform Master Data", order: 5.4 },
   { path: "/super-admin/filter-pages", navLabel: "Filter Pages", group: "Templates", order: 5.5 },
   // (Document Processing moved 2026-11-29: All Templates > ... > Document Processing, per template.)
   // Fields operators keep correcting on many different jobs - where an extraction prompt needs
@@ -65,7 +65,8 @@ export const superAdminFeatures = [
 export const SUPER_ADMIN_FEATURE_GROUPS = [
   "Customers",
   "Templates",
-  "Document Rules",
+  // Master lists shared by every customer (2026-11-29, was "Document Rules").
+  "Platform Master Data",
   "ERP & Integrations",
   "Finance & System",
   "Platform Settings",
