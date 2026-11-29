@@ -18,6 +18,13 @@
 !/logicopilot/frontend/
 # The Production Support phone app (Expo). Its own .gitignore keeps node_modules / builds out.
 !/logicopilot/mobile/
+# The Cargora Print Agent (runs in a customer's office). Its token file and log stay out.
+!/logicopilot/print-agent/
+/logicopilot/print-agent/*.json
+/logicopilot/print-agent/*.log*
+/logicopilot/print-agent/*.previous
+/logicopilot/print-agent/*.new
+/logicopilot/print-agent/*.exe
 # Knowledge Hub pages (read by the backend, shown in Super Admin > Knowledge Hub).
 !/logicopilot/docs/
 # Team rules (docs-with-code etc.) read by every developer and Claude session.

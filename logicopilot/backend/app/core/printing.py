@@ -1,0 +1,260 @@
+"""Office printing - the queue rules (2026-11-29, P1). Models: app/models/print_agent.py.
+
+    queue_pdf()       put a PDF in the queue for one printer
+    claim_next()      an agent takes the next job for one of ITS printers (a 5-minute lease)
+    report_result()   printed / failed; a retryable failure waits and goes back to the queue
+    pair_agent()      a one-time pairing code becomes the agent's own token
+
+Rules:
+  - A job is only ever given to the agent its printer belongs to, and only one agent holds it
+    (the lease: PICKUP until it downloads the PDF, then LEASE). If the agent goes silent past
+    the lease, the job is offered again. Only a job whose PDF was already downloaded is marked
+    possibly_duplicate (it may have printed); one never downloaded simply goes back.
+  - A failure is retried MAX_ATTEMPTS times in all, waiting 1, 2, 4 ... minutes.
+  - A job past its expires_at is never printed (status expired) - no flood of old paper.
+  - The PDF is deleted once the job is printed, expired or cancelled. A FAILED job keeps it, so
+    Support / the Tenant Admin can Retry; purge_failed_files() removes those after 7 days.
+  - Printing never touches the job itself and is never billed.
+"""
+from __future__ import annotations
+
+import secrets
+import string
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.security import hash_token
+from app.models.print_agent import PrintAgent, Printer, PrintJob
+
+MAX_ATTEMPTS = 3
+LEASE = timedelta(minutes=5)          # once the agent has the PDF (printing may take a while)
+PICKUP = timedelta(minutes=1)         # claimed but not downloaded yet
+PAIRING_VALID = timedelta(minutes=30)
+AGENT_OFFLINE_AFTER = timedelta(minutes=3)
+FINISHED = ("printed", "failed", "expired", "cancelled")
+TOKEN_PREFIX = "cpa_"            # Cargora print agent - easy to recognise in a config file
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(d: datetime | None) -> datetime | None:
+    """SQLite hands back naive datetimes; treat them as UTC so comparisons work everywhere."""
+    if d is None:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def print_dir() -> Path:
+    d = Path(get_settings().uploads_dir) / "print_jobs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+# ---------------------------------------------------------------- agents
+
+def new_pairing_code() -> str:
+    """8 characters, no look-alikes (0/O, 1/I/L), shown once, typed into the agent."""
+    alphabet = "".join(c for c in string.ascii_uppercase + string.digits if c not in "0O1IL")
+    return "".join(secrets.choice(alphabet) for _ in range(8))
+
+
+def set_pairing_code(agent: PrintAgent) -> str:
+    code = new_pairing_code()
+    agent.pairing_code_hash = hash_token(code)
+    agent.pairing_expires_at = _now() + PAIRING_VALID
+    return code
+
+
+def pair_agent(db: Session, code: str, *, platform: str = "", version: str = "") -> tuple[PrintAgent, str] | None:
+    """A valid, unexpired, unused code -> (agent, its new token). The code then stops working;
+    pairing again needs a new code (which also replaces the old token)."""
+    code = (code or "").strip().upper().replace("-", "").replace(" ", "")
+    if len(code) != 8:
+        return None
+    agent = db.query(PrintAgent).filter(PrintAgent.pairing_code_hash == hash_token(code)).first()
+    if agent is None or agent.revoked_at is not None:
+        return None
+    if not agent.pairing_expires_at or _aware(agent.pairing_expires_at) < _now():
+        return None
+    token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    agent.token_hash = hash_token(token)
+    agent.pairing_code_hash = None
+    agent.pairing_expires_at = None
+    agent.paired_at = agent.last_seen_at = _now()
+    agent.platform = (platform or "")[:40]
+    agent.version = (version or "")[:20]
+    return agent, token
+
+
+def agent_for_token(db: Session, token: str | None) -> PrintAgent | None:
+    if not token or not token.startswith(TOKEN_PREFIX):
+        return None
+    agent = db.query(PrintAgent).filter(PrintAgent.token_hash == hash_token(token)).first()
+    if agent is None or agent.revoked_at is not None:
+        return None
+    return agent
+
+
+def agent_online(agent: PrintAgent) -> bool:
+    seen = _aware(agent.last_seen_at)
+    return bool(seen and _now() - seen < AGENT_OFFLINE_AFTER and agent.revoked_at is None)
+
+
+# ---------------------------------------------------------------- queue
+
+def queue_pdf(db: Session, printer: Printer, pdf: bytes, *, kind: str, title: str, pages: int,
+              job_id: str | None = None, requested_by_id: str | None = None,
+              copies: int | None = None, expires_in: timedelta | None = None) -> PrintJob:
+    pj = PrintJob(tenant_id=printer.tenant_id, printer_id=printer.id, job_id=job_id, kind=kind,
+                  title=title[:200], pages=pages, copies=max(1, copies or printer.copies or 1),
+                  requested_by_id=requested_by_id, status="queued",
+                  expires_at=(_now() + expires_in) if expires_in else None)
+    db.add(pj)
+    db.flush()
+    path = print_dir() / f"{pj.id}.pdf"
+    path.write_bytes(pdf)
+    pj.file_path = str(path)
+    return pj
+
+
+def _drop_file(pj: PrintJob) -> None:
+    if pj.file_path:
+        try:
+            Path(pj.file_path).unlink(missing_ok=True)
+        except OSError:
+            pass
+        pj.file_path = None
+
+
+def _finish(pj: PrintJob, status: str, error: str | None = None) -> None:
+    pj.status = status
+    pj.error = error
+    pj.claimed_until = None
+    if status != "failed":
+        _drop_file(pj)
+
+
+def claim_next(db: Session, agent: PrintAgent) -> PrintJob | None:
+    """The oldest job this agent may print now, leased to it for LEASE. Expired jobs found on
+    the way are closed. A job whose previous lease ran out is offered again (possibly_duplicate)."""
+    now = _now()
+    printer_ids = [p.id for p in db.query(Printer.id).filter(Printer.agent_id == agent.id, Printer.active.is_(True))]
+    if not printer_ids:
+        return None
+    candidates = (
+        db.query(PrintJob)
+        .filter(PrintJob.printer_id.in_(printer_ids),
+                or_(PrintJob.status == "queued",
+                    (PrintJob.status == "printing") & (PrintJob.claimed_until < now)))
+        .order_by(PrintJob.created_at.asc())
+        .limit(20)
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+    for pj in candidates:
+        if pj.expires_at and _aware(pj.expires_at) < now:
+            _finish(pj, "expired", "Not printed: waited longer than allowed.")
+            continue
+        if pj.not_before and _aware(pj.not_before) > now:
+            continue
+        if pj.status == "printing" and pj.downloaded_at is not None:   # went silent mid-print
+            pj.possibly_duplicate = True
+            pj.attempts += 1
+            if pj.attempts >= MAX_ATTEMPTS:
+                _finish(pj, "failed", "The print agent stopped answering while printing.")
+                continue
+        pj.status = "printing"
+        pj.claimed_by_agent_id = agent.id
+        pj.claimed_until = now + PICKUP
+        pj.downloaded_at = None
+        return pj
+    return None
+
+
+def mark_downloaded(pj: PrintJob) -> None:
+    pj.downloaded_at = _now()
+    pj.claimed_until = pj.downloaded_at + LEASE
+
+
+def report_result(db: Session, agent: PrintAgent, pj: PrintJob, *, ok: bool, error: str = "",
+                  retryable: bool = True) -> PrintJob:
+    if ok:
+        pj.printed_at = _now()
+        _finish(pj, "printed")
+        return pj
+    pj.attempts += 1
+    msg = (error or "Printing failed.")[:1000]
+    if retryable and pj.attempts < MAX_ATTEMPTS:
+        pj.status = "queued"
+        pj.error = msg
+        pj.claimed_until = None
+        pj.not_before = _now() + timedelta(minutes=2 ** (pj.attempts - 1))
+    else:
+        _finish(pj, "failed", msg)
+    return pj
+
+
+def cancel(pj: PrintJob) -> bool:
+    if pj.status in FINISHED:
+        return False
+    _finish(pj, "cancelled")
+    return True
+
+
+def retry(pj: PrintJob) -> bool:
+    """Support / Tenant Admin: a failed job, once more from the start (its PDF is kept)."""
+    if pj.status != "failed" or not pj.file_path or not Path(pj.file_path).exists():
+        return False
+    pj.status = "queued"
+    pj.attempts = 0
+    pj.not_before = None
+    pj.error = None
+    pj.possibly_duplicate = False
+    return True
+
+
+def purge_failed_files(db: Session, older_than: timedelta = timedelta(days=7)) -> int:
+    cutoff = _now() - older_than
+    n = 0
+    for pj in db.query(PrintJob).filter(PrintJob.status == "failed", PrintJob.file_path.isnot(None),
+                                        PrintJob.updated_at < cutoff):
+        _drop_file(pj)
+        n += 1
+    return n
+
+
+# ---------------------------------------------------------------- test page
+
+def test_page_pdf(printer: Printer, agent: PrintAgent, tenant_name: str) -> bytes:
+    """One A4 page: 'Cargora test print', which printer, which agent, when."""
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.draw_rect(fitz.Rect(40, 40, 555, 160), color=(0.29, 0.27, 0.86), fill=(0.29, 0.27, 0.86))
+    page.insert_text((60, 95), "Cargora", fontsize=30, fontname="helv", color=(1, 1, 1))
+    page.insert_text((60, 130), "Test print - your office printer is connected", fontsize=14,
+                     fontname="helv", color=(1, 1, 1))
+    lines = [
+        ("Customer", tenant_name),
+        ("Printer", f"{printer.name}" + (f"  ({printer.location})" if printer.location else "")),
+        ("Device", printer.device),
+        ("Print agent", agent.name),
+        ("Sent", _now().astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y, %I:%M %p IST")),
+    ]
+    y = 220
+    for label, value in lines:
+        page.insert_text((60, y), label, fontsize=11, fontname="helv", color=(0.4, 0.45, 0.55))
+        page.insert_text((190, y), value[:70], fontsize=13, fontname="helv", color=(0.06, 0.09, 0.16))
+        y += 34
+    page.insert_text((60, 780), "If this page came out, automatic printing can reach this printer.",
+                     fontsize=10, fontname="helv", color=(0.4, 0.45, 0.55))
+    data = doc.tobytes(garbage=3, deflate=True)
+    doc.close()
+    return data
