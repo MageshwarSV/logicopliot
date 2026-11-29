@@ -24,9 +24,7 @@ export const superAdminFeatures = [
   // The global Indian Customs Tariff (ICEGATE) CTH master - every tenant, every stream.
   { path: "/super-admin/customs-tariff", navLabel: "Indian Customs Tariff (ICEGATE)", group: "Document Rules", order: 5.4 },
   { path: "/super-admin/filter-pages", navLabel: "Filter Pages", group: "Document Rules", order: 5.5 },
-  // Per template: start extraction automatically, hold it for a large zip, Excel by sheet and
-  // the Excel files never used - how documents are processed, so Super Admin only.
-  { path: "/super-admin/document-processing", navLabel: "Document Processing", group: "Document Rules", order: 5.6 },
+  // (Document Processing moved 2026-11-29: All Templates > ... > Document Processing, per template.)
   // Fields operators keep correcting on many different jobs - where an extraction prompt needs
   // work (app/core/field_edits.py).
   { path: "/super-admin/extraction-corrections", navLabel: "Extraction Corrections", group: "Templates", order: 5.7 },

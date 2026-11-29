@@ -4,7 +4,7 @@ import { AppShell } from "../../components/AppShell";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { ActionMenu } from "../../components/ActionMenu";
-import { DocumentIcon, EyeIcon, PencilIcon, PlusIcon, SearchIcon, SortIcon, TrashIcon } from "../../components/ui/icons";
+import { DocumentIcon, EyeIcon, GearIcon, PencilIcon, PlusIcon, SearchIcon, SortIcon, TrashIcon } from "../../components/ui/icons";
 import * as onboardingApi from "../../api/onboarding";
 import * as tenantsApi from "../../api/tenants";
 import { getSystemSettings, type SystemSettings } from "../../api/systemSettings";
@@ -273,6 +273,7 @@ export function TemplateListPage() {
                         <td className="px-6 py-3.5 text-right">
                           <ActionMenu label={`Actions for ${g.name}`} items={[
                             { label: "View / Edit", icon: <EyeIcon className="h-4 w-4" />, onClick: () => navigate(`/super-admin/template-creation?edit=${g.id}`) },
+                            { label: "Document Processing", icon: <GearIcon className="h-4 w-4" />, onClick: () => navigate(`/super-admin/document-processing?template=${g.id}`) },
                             { label: "Rename", icon: <PencilIcon className="h-4 w-4" />, onClick: () => openRename(g) },
                             { label: "Duplicate", icon: <CopyIcon />, onClick: () => openCopy(g) },
                             { label: "Delete", icon: <TrashIcon className="h-4 w-4" />, onClick: () => setDeleteTarget(g), danger: true, divider: true },

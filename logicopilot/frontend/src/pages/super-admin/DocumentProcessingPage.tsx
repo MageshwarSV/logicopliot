@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import axios from "axios";
+import { Link, useSearchParams } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import {
@@ -38,6 +39,10 @@ const listOf = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean)
  *  of the template, email and Smart Upload alike. Pick a template on the left; its settings on
  *  the right; one save per template (the same single call as before). */
 export function DocumentProcessingPage() {
+  // Opened from All Templates > ... > Document Processing with ?template=<id>: that template
+  // only (no template list). Without it, the old all-templates view.
+  const [params] = useSearchParams();
+  const only = params.get("template");
   const [groups, setGroups] = useState<TemplateGroup[]>([]);
   const [tenants, setTenants] = useState<Record<string, string>>({});
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -55,7 +60,7 @@ export function DocumentProcessingPage() {
         setGroups(g);
         setTenants(Object.fromEntries(t.map((x) => [x.id, x.name])));
         setDrafts(Object.fromEntries(g.map((x) => [x.id, draftOf(x)])));
-        setSelected((cur) => cur || g[0]?.id || "");
+        setSelected((cur) => (only && g.some((x) => x.id === only) ? only : cur || g[0]?.id || ""));
       })
       .catch(() => setError("Could not load the templates."))
       .finally(() => setLoading(false));
@@ -115,14 +120,21 @@ export function DocumentProcessingPage() {
   };
 
   return (
-    <AppShell title="Document Processing" subtitle="How each template's documents are read and extracted - applies to every job of the template, email and Smart Upload.">
+    <AppShell title="Document Processing" subtitle={only
+      ? "How this template's documents are read and extracted - applies to every job of the template, email and Smart Upload."
+      : "How each template's documents are read and extracted - applies to every job of the template, email and Smart Upload."}>
+      {only && (
+        <Link to="/super-admin/template-list" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+          ← All Templates
+        </Link>
+      )}
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
       {loading && <p className="text-sm text-slate-400">Loading…</p>}
 
       {!loading && (
-        <div className="grid gap-5 pb-24 lg:grid-cols-[20rem_1fr]">
-          {/* ---------- template list */}
-          <aside className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-4 lg:self-start">
+        <div className={`grid gap-5 pb-24 ${only ? "max-w-4xl" : "lg:grid-cols-[20rem_1fr]"}`}>
+          {/* ---------- template list (not when opened for one template) */}
+          <aside className={`${only ? "hidden" : ""} rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-4 lg:self-start`}>
             <div className="relative mb-3">
               <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a template…"
