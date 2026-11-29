@@ -60,3 +60,8 @@ legal & real estate, manufacturing & procurement - see [Product vision](/knowled
 ## One sentence
 Cargora transforms documents into validated data and automatically executes business
 transactions in any software system, eliminating manual data entry.
+
+## Where this message appears
+The login page's left panel (`frontend/src/pages/LoginPage.tsx`, FEATURES and BENEFITS) carries
+the short form of this page: headline "Every shipment, from email to ERP. Automatically.", the
+three "what it does" points and the six "what your business gains" benefits. Change both together.

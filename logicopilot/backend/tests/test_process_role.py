@@ -14,12 +14,12 @@ def _set(monkeypatch, value, redis_url=""):
 
 
 @pytest.mark.parametrize("value,expected", [
-    ("all", {"mail", "pipeline", "extraction", "erp"}),
+    ("all", {"mail", "pipeline", "extraction", "erp", "printing"}),
     ("web", set()),
-    ("worker", {"mail", "pipeline", "extraction"}),
+    ("worker", {"mail", "pipeline", "extraction", "printing"}),
     ("erp", {"erp"}),
     (" ERP ", {"erp"}),          # spaces / case from a hand-edited .env
-    ("", {"mail", "pipeline", "extraction", "erp"}),   # unset = all
+    ("", {"mail", "pipeline", "extraction", "erp", "printing"}),   # unset = all
     ("wroker", set()),           # typo: nothing, never a second mail reader
 ])
 def test_parts_per_role(monkeypatch, value, expected):

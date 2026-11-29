@@ -2,7 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { PDFDocument } from "pdf-lib";
 import * as jobsApi from "../../api/jobs";
+import * as printingApi from "../../api/printing";
+import { formatDateTime } from "../../utils/dateTime";
+import type { AvailablePrinters } from "../../api/printing";
 import type { JobDocument } from "../../types/jobs";
+
+const AUTO_STATUS: Record<string, string> = {
+  preparing: "being prepared", queued: "waiting for the printer", printing: "printing now", printed: "printed",
+  failed: "failed", expired: "not printed (waited too long)", cancelled: "cancelled",
+};
+
+// The office printer last used in this browser - preselected next time.
+const OFFICE_PRINTER_KEY = "cargora-office-printer";
 
 // The E-Docket's two sheets (front, back) print first, ticked to start.
 const EDOCKET_KEYS = ["e:1", "e:2"];
@@ -117,7 +128,23 @@ export function PrintPagesModal({
   // Starts with every page of every classified document ticked - untick what should not print.
   // Unclassified pages start unticked. Keys: page keys, Excel doc ids, "x:<file id>".
   const [picked, setPicked] = useState<Set<string>>(() => new Set([...EDOCKET_KEYS, ...docItems.map((i) => i.key), ...excelDocIds]));
-  const [busy, setBusy] = useState<"print" | "download" | null>(null);
+  const [busy, setBusy] = useState<"print" | "download" | "office" | null>(null);
+  // Office printing: the printers this job can go to (empty = feature off, button hidden).
+  const [office, setOffice] = useState<AvailablePrinters | null>(null);
+  const [officePrinter, setOfficePrinter] = useState("");
+  const [sent, setSent] = useState<string | null>(null);
+  useEffect(() => {
+    printingApi.availableForJob(jobId).then((a) => {
+      setOffice(a);
+      let last = "";
+      try { last = window.localStorage.getItem(OFFICE_PRINTER_KEY) ?? ""; } catch { /* storage blocked */ }
+      const mine = a.my_setting?.printer_id ?? "";
+      // Your own printer first (set by the Tenant Admin), then the one used last here, then the first.
+      setOfficePrinter(a.printers.some((p) => p.id === mine) ? mine
+        : a.printers.some((p) => p.id === last) ? last : (a.printers[0]?.id ?? ""));
+    }).catch(() => setOffice(null));
+  }, [jobId]);
+  const showOffice = !!office?.allowed && office.can_send && office.printers.length > 0;
   const [error, setError] = useState<string | null>(null);
   const [big, setBig] = useState<string | null>(null);
 
@@ -132,13 +159,14 @@ export function PrintPagesModal({
   const pageCount = [...picked].filter((k) => k.includes(":") && !k.startsWith("x:")).length;
   const sheetCount = picked.size - pageCount;
 
-  async function build(kind: "print" | "download") {
+  async function build(kind: "print" | "download" | "office") {
     if (picked.size === 0) {
       setError("Tick at least one page.");
       return;
     }
     setBusy(kind);
     setError(null);
+    setSent(null);
     try {
       const documentPages: Record<string, number[]> = {};
       for (const it of docItems) {
@@ -162,6 +190,14 @@ export function PrintPagesModal({
       const pdfBytes: BlobPart = docketPngs.length
         ? (await mergePdf(docketPngs, serverBlob)) as unknown as BlobPart
         : (serverBlob as Blob);
+      if (kind === "office") {
+        const r = await printingApi.sendJobToPrinter(jobId, officePrinter, new Blob([pdfBytes], { type: "application/pdf" }));
+        try { window.localStorage.setItem(OFFICE_PRINTER_KEY, officePrinter); } catch { /* storage blocked */ }
+        setSent(r.agent_online
+          ? `Sent to ${r.printer} - ${r.print_job.pages} page${r.print_job.pages === 1 ? "" : "s"}.`
+          : `Queued for ${r.printer}. Its print agent is offline - it prints as soon as the agent is back.`);
+        return;
+      }
       const url = URL.createObjectURL(new Blob([pdfBytes], { type: "application/pdf" }));
       if (kind === "download") {
         const a = document.createElement("a");
@@ -305,6 +341,22 @@ export function PrintPagesModal({
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700">
           {error && <p className="mr-auto text-xs text-rose-600">{error}</p>}
+          {!error && sent && <p className="mr-auto text-xs font-medium text-emerald-700 dark:text-emerald-300">✓ {sent}</p>}
+          {!error && !sent && office?.auto_print && (
+            <p className={`mr-auto text-xs ${office.auto_print.status === "failed" ? "text-rose-600" : "text-slate-600 dark:text-slate-300"}`}
+              title={office.auto_print.error ?? undefined}>
+              🖨 Printed automatically: {AUTO_STATUS[office.auto_print.status] ?? office.auto_print.status} on {office.auto_print.printer}
+              {" · "}{formatDateTime(office.auto_print.printed_at ?? office.auto_print.created_at)}
+              {office.auto_print.error ? " · see note" : ""}
+            </p>
+          )}
+          {!error && !sent && !office?.auto_print && showOffice && office?.my_setting?.printer_id && (
+            <p className="mr-auto text-xs text-slate-500" title="Set by your Tenant Admin">
+              Your printer: {office.printers.find((p) => p.id === office.my_setting?.printer_id)?.name ?? "—"}
+              {" · "}auto print {office.my_setting.auto_print && office.my_setting.auto_print_enabled
+                ? printingApi.PRINT_WHEN_LABEL[office.my_setting.print_when].toLowerCase() : "off"}
+            </p>
+          )}
           <button onClick={() => build("download")} disabled={busy !== null}
             className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
             {busy === "download" ? "Building…" : "Download PDF"}
@@ -313,6 +365,22 @@ export function PrintPagesModal({
             className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
             {busy === "print" ? "Building…" : "Print"}
           </button>
+          {showOffice && (
+            <div className="ml-2 flex items-center overflow-hidden rounded-lg border border-violet-300 dark:border-violet-500/40">
+              <button onClick={() => build("office")} disabled={busy !== null || !officePrinter}
+                title={office?.cover_sheet ? "Sends these pages to the office printer, with a cover sheet in front" : "Sends these pages to the office printer"}
+                className="bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50">
+                {busy === "office" ? "Sending…" : "🖨 Send to office printer"}
+              </button>
+              <select value={officePrinter} onChange={(e) => setOfficePrinter(e.target.value)} disabled={busy !== null}
+                aria-label="Office printer"
+                className="max-w-[14rem] border-0 bg-white py-1.5 pl-2 pr-7 text-sm text-slate-700 focus:ring-0 dark:bg-slate-900 dark:text-slate-200">
+                {office!.printers.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}{p.online ? "" : " (offline)"}</option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       </div>
       {big && (

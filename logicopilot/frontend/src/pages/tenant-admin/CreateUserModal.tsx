@@ -7,6 +7,8 @@ import { Alert } from "../../components/ui/Alert";
 import * as usersApi from "../../api/users";
 import * as jobsApi from "../../api/jobs";
 import * as userTypesApi from "../../api/userTypes";
+import * as printingApi from "../../api/printing";
+import type { OfficePrinter, PrintProfile } from "../../api/printing";
 import { customTypeIdOf, selectionFor, type TypeSelection, type UserType } from "../../api/userTypes";
 import type { Role, User } from "../../types/auth";
 import { PlaneIcon, ShipIcon } from "../../components/ui/icons";
@@ -138,6 +140,34 @@ export function CreateUserModal({
     });
   }
 
+  // Office printing (P3): this user's own print settings - only when editing an operator / GK2
+  // of a company that has office printing allowed. Saved with the user (separate call).
+  const [printPrinters, setPrintPrinters] = useState<OfficePrinter[] | null>(null);
+  const [printProfile, setPrintProfile] = useState<PrintProfile | null>(null);
+  const [printOriginal, setPrintOriginal] = useState<string>("");
+  useEffect(() => {
+    setPrintPrinters(null);
+    setPrintProfile(null);
+    if (!open || !editUser || (editUser.role !== "operator" && editUser.role !== "gk2")) return;
+    let alive = true;
+    (async () => {
+      try {
+        const st = await printingApi.getSettings();
+        if (!st.allowed) return;
+        const [ps, people] = await Promise.all([printingApi.listPrinters(), printingApi.listPeople()]);
+        const row = people.rows.find((r) => r.key === editUser.id);
+        if (!alive || !row) return;
+        const prof: PrintProfile = { auto_print: row.auto_print, print_when: row.print_when, printer_id: row.printer_id,
+          desk: row.desk, copies: row.copies, hours_from: row.hours_from, hours_to: row.hours_to };
+        setPrintPrinters(ps.filter((x) => x.active));
+        setPrintProfile(prof);
+        setPrintOriginal(JSON.stringify(prof));
+      } catch { /* printing not available for this admin - section stays hidden */ }
+    })();
+    return () => { alive = false; };
+  }, [open, editUser]);
+  const setPrint = (patch: Partial<PrintProfile>) => setPrintProfile((p) => (p ? { ...p, ...patch } : p));
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -158,6 +188,15 @@ export function CreateUserModal({
           ...(role === "operator" ? { template_ids: selectedTemplates } : {}),
           ...(role === "gk2" ? { assigned_operator_ids: selectedOperatorIds } : {}),
         });
+        if (printProfile && JSON.stringify(printProfile) !== printOriginal) {
+          try {
+            await printingApi.savePerson(editUser.id, printProfile);
+          } catch (e) {
+            setError(`The user was saved, but not the printing settings: ${
+              axios.isAxiosError(e) && typeof e.response?.data?.detail === "string" ? e.response.data.detail : "try again"}`);
+            return;
+          }
+        }
       } else {
         await usersApi.createUser({
           email, password, full_name: fullName, role: role as Role,
@@ -318,6 +357,53 @@ export function CreateUserModal({
           </p>
         )}
 
+        {printProfile && printPrinters && (
+          <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4 dark:border-violet-500/30 dark:bg-violet-500/5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">🖨 Printing</p>
+                <p className="text-xs text-slate-500">Jobs assigned to this user print automatically, once, on this printer.</p>
+              </div>
+              <label className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-medium text-slate-700 dark:text-slate-200">
+                <input type="checkbox" checked={printProfile.auto_print} onChange={(e) => setPrint({ auto_print: e.target.checked })} />
+                Auto print
+              </label>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">When
+                <select className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" value={printProfile.print_when}
+                  onChange={(e) => setPrint({ print_when: e.target.value as PrintProfile["print_when"] })}>
+                  {Object.entries(printingApi.PRINT_WHEN_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">Printer
+                <select className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" value={printProfile.printer_id ?? ""}
+                  onChange={(e) => setPrint({ printer_id: e.target.value || null })}>
+                  <option value="">— none —</option>
+                  {printPrinters.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              </label>
+              <label className="col-span-2 text-xs font-medium text-slate-600 dark:text-slate-300">Desk / location (printed on the cover sheet)
+                <input className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" maxLength={120} value={printProfile.desk} placeholder="1st floor, Row B"
+                  onChange={(e) => setPrint({ desk: e.target.value })} />
+              </label>
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">Copies
+                <select className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" value={printProfile.copies ?? ""}
+                  onChange={(e) => setPrint({ copies: e.target.value ? Number(e.target.value) : null })}>
+                  <option value="">Printer default</option>
+                  {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+              <div className="col-span-2 text-xs font-medium text-slate-600 dark:text-slate-300">Print hours (empty = any time)
+                <div className="mt-1 flex items-center gap-2">
+                  <input type="time" className="w-36 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" value={printProfile.hours_from} onChange={(e) => setPrint({ hours_from: e.target.value })} />
+                  <span className="text-slate-400">–</span>
+                  <input type="time" className="w-36 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" value={printProfile.hours_to} onChange={(e) => setPrint({ hours_to: e.target.value })} />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         {error && <Alert>{error}</Alert>}
         <Button type="submit" isLoading={isSubmitting} className="mt-1">
           {isEdit ? "Save changes" : "Create user"}

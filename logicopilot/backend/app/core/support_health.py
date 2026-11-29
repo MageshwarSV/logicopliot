@@ -159,12 +159,39 @@ def components(db: Session) -> dict:
             return _box("backup", "Database backup", DOWN, f"No successful backup for {when} - last: {rec.get('detail') or ''}")
         return _box("backup", "Database backup", OK, f"Last backup {when}: {rec.get('detail') or ''}")
 
+    def printing_box() -> dict | None:
+        """Office printing - only once some customer has it allowed."""
+        from app.core.printing import overview
+        from app.models.tenant import Tenant
+
+        if db.query(Tenant).filter(Tenant.print_allowed.is_(True)).first() is None:
+            return None
+        ov = overview(db)
+        live = [a for a in ov["agents"] if a["printers"]]
+        down = [a for a in live if a["problem"]]
+        detail = (f"{len(live) - len(down)}/{len(live)} print agents online · {ov['printed_today']} printed today"
+                  + (f" · {ov['failed_today']} failed" if ov["failed_today"] else "")
+                  + (f" · {ov['waiting_long']} waiting over 30 min" if ov["waiting_long"] else ""))
+        if down:
+            detail += " - offline: " + ", ".join(f"{a['name']} ({a['tenant_name']})" for a in down[:4])
+            # Offline outside office hours is expected (the office PC is switched off at night).
+            return _box("printing", "Office printing", DOWN if ov["office_hours"] else WARN, detail)
+        if ov["failed_today"] or ov["waiting_long"]:
+            return _box("printing", "Office printing", WARN, detail)
+        return _box("printing", "Office printing", OK, detail)
+
     boxes.append(_box("web", "Web Application", OK, "Answering (this page loaded)"))
     for fn, key, label in ((servers_box, "servers", "Servers"), (db_box, "database", "Database"),
                            (queues_box, "queues", "Redis / Queues"), (mail_box, "email", "Email Puller"),
                            (ai_box, "ai", "AI / OCR Services"), (erp_box, "erp", "ERP Automation"),
                            (disk_box, "disk", "Storage (uploads)"), (backup_box, "backup", "Database backup")):
         boxes.append(_safe(fn, key, label))
+    try:
+        pbox = printing_box()
+    except Exception as exc:  # noqa: BLE001 - one box must never break the page
+        pbox = _box("printing", "Office printing", UNKNOWN, f"Could not check: {exc}")
+    if pbox:
+        boxes.append(pbox)
     worst = DOWN if any(b["status"] == DOWN for b in boxes) else (
         WARN if any(b["status"] in (WARN, UNKNOWN) for b in boxes) else OK)
     return {"status": worst, "components": boxes, "queues": snap.get("queues") or [],

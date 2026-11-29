@@ -9,6 +9,7 @@ import { StatusBadge } from "../../components/ui/Badge";
 import { CreateTenantModal } from "./CreateTenantModal";
 import { TenantUsersModal } from "./TenantUsersModal";
 import { AutoErpSettingsPanel } from "../../components/AutoErpSettingsPanel";
+import { PrintingSettingsPanel } from "../../components/PrintingSettingsPanel";
 import * as tenantsApi from "../../api/tenants";
 import * as usersApi from "../../api/users";
 import type { Tenant } from "../../types/tenant";
@@ -33,6 +34,7 @@ export function TenantsPage() {
   const [usersOfTenant, setUsersOfTenant] = useState<Tenant | null>(null);
   const [irnLinkTenant, setIrnLinkTenant] = useState<Tenant | null>(null);
   const [autoErpTenant, setAutoErpTenant] = useState<Tenant | null>(null);
+  const [printTenant, setPrintTenant] = useState<Tenant | null>(null);
   const [irnLinkBusy, setIrnLinkBusy] = useState(false);
   const [irnLinkCopied, setIrnLinkCopied] = useState(false);
 
@@ -144,6 +146,10 @@ export function TenantsPage() {
               title="Send jobs to the ERP straight after extraction, with no review in Cargora">
               Auto ERP
             </Button>
+            <Button variant="ghost" size="sm" onClick={() => setPrintTenant(t)}
+              title="Office printing: allow it for this customer, its print agents and printers">
+              Printing
+            </Button>
             <Button variant="ghost" size="sm" onClick={() => handleToggleActive(t)}
               className={t.is_active ? "text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-500/10" : "text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"}
               title={t.is_active ? "Switch this customer off - nothing is deleted" : "Switch this customer back on"}>
@@ -201,6 +207,11 @@ export function TenantsPage() {
       <Modal open={autoErpTenant !== null} onClose={() => setAutoErpTenant(null)}
         title={`Auto ERP Submission${autoErpTenant ? ` · ${autoErpTenant.name}` : ""}`} maxWidth="max-w-3xl">
         {autoErpTenant && <AutoErpSettingsPanel tenantId={autoErpTenant.id} canAllow />}
+      </Modal>
+
+      <Modal open={printTenant !== null} onClose={() => setPrintTenant(null)}
+        title={`Office printing${printTenant ? ` · ${printTenant.name}` : ""}`} maxWidth="max-w-4xl">
+        {printTenant && <PrintingSettingsPanel tenantId={printTenant.id} canAllow />}
       </Modal>
 
       <Modal open={irnLinkTenant !== null} onClose={() => setIrnLinkTenant(null)} title="IRN Pending link">

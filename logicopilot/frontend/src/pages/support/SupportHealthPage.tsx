@@ -8,6 +8,7 @@ import { Alert } from "../../components/ui/Alert";
 import * as supportApi from "../../api/support";
 import type { SupportActivity, SupportHealth, SupportSettings } from "../../api/support";
 import { MonitorIcon } from "../../components/ui/icons";
+import { PrintingMonitorPanel } from "../../components/PrintingMonitorPanel";
 import { ActivityList, Badge, SectionCard, STATUS_STYLE, formatWhen } from "./supportUi";
 
 function errText(err: unknown, fallback: string): string {
@@ -171,6 +172,8 @@ export function SupportHealthPage() {
             </div>
           </Card>
         </div>
+
+        <PrintingMonitorPanel allCustomers />
 
         <Card className="p-5">
           <h2 className="mb-2 font-semibold text-slate-900 dark:text-slate-50">Recent alerts</h2>
