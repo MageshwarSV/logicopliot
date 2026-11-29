@@ -316,7 +316,8 @@ def update_tenant_billing_config(
     tenant_id: str,
     payload: TenantBillingConfigUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(SUPER_ADMIN)),
+    # SaaS Finance edits customer pricing (Finance > Pricing & Plans) since 2026-11-29.
+    user: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
 ) -> TenantBillingConfigOut:
     """Creates the row on first save (a tenant has none until a Super Admin actually sets
     something) or updates the existing one - only the fields sent are changed, same

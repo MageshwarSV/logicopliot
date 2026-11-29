@@ -47,9 +47,8 @@ export const superAdminFeatures = [
 
   // (Jobs removed from the Super Admin menu 2026-11-29; jobs still open from links, e.g. the dashboard.)
 
-  { path: "/super-admin/billing", navLabel: "Billing & Usage", group: "Finance & System", order: 11 },
   // OpenAI's real daily cost next to the pages it paid for - collected nightly (app/core/api_cost.py).
-  { path: "/super-admin/api-cost", navLabel: "API Cost & Usage", group: "Finance & System", order: 11.5 },
+  { path: "/super-admin/api-cost", navLabel: "API Cost & Usage", group: "Platform Settings", order: 13.45 },
   // Platform Settings (2026-11-29): its own menu - the platform's users, then each settings tab
   // (kill switches, workers, AI, keys, pricing, reference data) as its own item. Super Admin only.
   { path: "/super-admin/platform-team", navLabel: "Platform Users", group: "Platform Settings", order: 13 },
@@ -57,7 +56,6 @@ export const superAdminFeatures = [
   { path: "/super-admin/settings/workers", navLabel: "Workers", group: "Platform Settings", order: 13.2 },
   { path: "/super-admin/settings/ai", navLabel: "AI & Extraction", group: "Platform Settings", order: 13.3 },
   { path: "/super-admin/settings/keys", navLabel: "OpenAI Keys", group: "Platform Settings", order: 13.4 },
-  { path: "/super-admin/settings/pricing", navLabel: "Pricing", group: "Platform Settings", order: 13.5 },
   { path: "/super-admin/settings/reference", navLabel: "Reference Data", group: "Platform Settings", order: 13.6 },
 ].sort((a, b) => a.order - b.order);
 
@@ -68,6 +66,5 @@ export const SUPER_ADMIN_FEATURE_GROUPS = [
   // Master lists shared by every customer (2026-11-29, was "Document Rules").
   "Platform Master Data",
   "ERP & Integrations",
-  "Finance & System",
   "Platform Settings",
 ];
