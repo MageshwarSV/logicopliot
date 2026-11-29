@@ -51,6 +51,34 @@ Operators see their own setting (read-only) in Print pages; they cannot change i
 3. **Result.** `printed`, or a failure: retried 3 times in all (waiting 1, 2, 4 minutes), then
    `failed` - shown with the printer's message and a **Retry** button.
 
+```mermaid
+sequenceDiagram
+  box rgba(99,102,241,0.08) Cargora
+  participant C as Cargora server
+  end
+  box rgba(34,197,94,0.10) Customer office
+  participant A as Print agent (office PC)
+  participant P as Printer
+  end
+  Note over C: the job reaches the user's When moment
+  C->>C: build the PDF, add it to print_jobs as queued
+  A->>C: GET /print-agent/next (long poll)
+  C-->>A: the PDF, within about 1 second
+  A->>P: print
+  alt printed
+    rect rgba(16,185,129,0.14)
+    A->>C: result printed
+    end
+  else printer error
+    rect rgba(239,68,68,0.14)
+    A->>C: failure, retried after 1, 2 and 4 minutes, then Failed with a Retry button
+    end
+  end
+  loop every minute
+    A->>C: heartbeat with version and printers seen
+  end
+```
+
 ### What an automatic print contains
 Exactly what Print pages prints by default:
 1. Cover sheet (if on) - assigned user's name, desk, job number, BL/HAWB, mode, customer, branch, pages, time, why it printed.

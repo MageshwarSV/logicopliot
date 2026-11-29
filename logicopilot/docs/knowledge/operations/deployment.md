@@ -24,6 +24,27 @@ Rollback copy of the old single-server code: branch `single-server-code-backup`.
 | cargora-erp | ERP robot (Playwright) and its queue |
 | cargora-db | PostgreSQL + Redis; nightly backups to S3 |
 
+```mermaid
+flowchart LR
+  U("Users<br/>website and phone apps"):::people
+  MB("Customer mailboxes"):::intake
+  APP("cargora-app<br/>website + API"):::axiora
+  AI("cargora-ai<br/>email puller, extraction"):::ai
+  ERP("cargora-erp<br/>ERP robot and its queue"):::erp
+  DB[("cargora-db<br/>PostgreSQL + Redis")]:::store
+  X("Customer ERP<br/>LiveImpex"):::erp
+  OA("OpenAI"):::ai
+  S3[("S3 backups")]:::store
+  U --> APP
+  MB --> AI
+  APP <--> DB
+  AI <--> DB
+  ERP <--> DB
+  ERP --> X
+  AI --> OA
+  DB -- "nightly 11:45 PM" --> S3
+```
+
 ## How a change goes live
 1. Commit on `main` → `git push origin main`.
 2. SIT: `./deploy.sh --check` then `./deploy.sh` on the SIT server (pulls, installs, migrates, builds, restarts only `logicopilot-backend` / `logicopilot-frontend`).

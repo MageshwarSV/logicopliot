@@ -30,6 +30,26 @@ backup's result shows on **Production Support > Application Health** ("Database 
 Any failure stops the run, reports "failed" with the reason, and removes the half-written file.
 A `--dry-run` option dumps and checks without uploading.
 
+```mermaid
+flowchart TD
+  A(["11:45 PM cron"]):::axiora
+  B("pg_dump<br/>compressed"):::axiora
+  C{"Readable and<br/>over 100 KB?"}:::rule
+  F("Failed<br/>reason reported,<br/>half file removed"):::fail
+  D("Upload to S3 daily<br/>checksum, encrypted, locked"):::store
+  M("1st of month: monthly copy<br/>production only"):::store
+  E{"S3 size matches?"}:::rule
+  G("Keep newest 3 locally"):::axiora
+  H(["Report ok to Redis<br/>shown on Application Health"]):::done
+  A --> B --> C
+  C -- "no" --> F
+  C -- "yes" --> D
+  D --> M
+  D --> E
+  E -- "no" --> F
+  E -- "yes" --> G --> H
+```
+
 ## Retention
 | Copy | Kept | Notes |
 |---|---|---|

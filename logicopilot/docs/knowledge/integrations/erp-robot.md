@@ -42,6 +42,38 @@ customer/stream in the ERP Script Recorder, and the robot replays it for every j
    did: status, captured values (ERP job number), the screenshot of where a failed run stopped,
    and any ERP alerts the script did not cover.
 
+```mermaid
+sequenceDiagram
+  autonumber
+  box rgba(99,102,241,0.08) Cargora
+  participant J as Job
+  participant Q as ERP queue (oldest first)
+  participant W as ERP worker
+  participant L as ERP login (shared or branch)
+  end
+  box rgba(249,115,22,0.12) Customer
+  participant E as ERP (LiveImpex)
+  end
+  J->>Q: job id queued, status Preparing for ERP
+  Q->>W: oldest job first
+  W->>W: build ERP Excel, find the ready script
+  W->>L: ask for a logged-in session
+  L-->>W: saved session at the checkpoint
+  loop every step
+    W->>E: click, type, select or upload
+    E-->>W: next screen
+    alt Invalid Data Found on screen
+      rect rgba(239,68,68,0.14)
+      W->>J: Failed, with the ERP's words and a screenshot
+      end
+    end
+  end
+  rect rgba(16,185,129,0.14)
+  E-->>W: ERP job number
+  W->>J: persist_run_outcome, AI - ERP Submitted
+  end
+```
+
 ## Step types
 Recorded steps include: navigate, click, double click, fill, select, autocomplete, radio, check,
 pick date, upload, download, get text, assert text, screenshot, wait / wait for / wait until gone /

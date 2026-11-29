@@ -11,8 +11,25 @@ summary: One job from email to ERP entry - every stage, who acts, and where it l
 Cargora turns shipment documents into validated data and enters it into the customer's ERP.
 Today's customer: **4S Logistics** (ERP: LiveImpex / SOFTLINK, ICEGATE Bill of Entry).
 
-```
-Email / Upload ─► Classify ─► Extract ─► Review ─► ERP entry ─► Done
+```mermaid
+flowchart TD
+  A("Email Puller<br/>or Smart Upload"):::intake
+  B("Classify<br/>pages into document slots"):::ai
+  C("Extract<br/>AI fills fields and product lines"):::ai
+  D{"Auto ERP on for<br/>this template<br/>and branch?"}:::rule
+  E("Review<br/>GK1 checks, GK2 approves if required"):::people
+  F{"Pre-ERP check<br/>would the ERP accept<br/>every value?"}:::rule
+  G("Fix card<br/>operator fixes, presses Retry"):::fail
+  H("ERP robot<br/>logs in, fills screens, uploads Excel"):::erp
+  I(["Done<br/>ERP job number saved"]):::done
+  A --> B --> C --> D
+  D -- "no" --> E --> F
+  D -- "yes" --> F
+  F -- "no" --> G
+  G --> F
+  F -- "yes" --> H
+  H -- "ERP refuses" --> G
+  H -- "accepted" --> I
 ```
 
 ## 1. Documents arrive

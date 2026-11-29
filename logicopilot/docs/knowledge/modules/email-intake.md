@@ -21,6 +21,42 @@ Word and Excel files. After intake the documents go to [classification](classifi
 then [extraction](extraction.md).
 
 ## How it works - Email Puller
+
+```mermaid
+flowchart TD
+  P("Poll every EMAIL_POLL_MINUTES<br/>skipped while paused"):::intake
+  H("Harvest today's unread mail<br/>IMAP PEEK, mail stays unread"):::intake
+  C[("Claim by Message-ID<br/>in email_seen")]:::store
+  S{"Pre-alert covers<br/>several HAWBs?"}:::rule
+  SP("One task per shipment"):::intake
+  D{"Same sender and BL/AWB<br/>in the last 30 days?"}:::rule
+  DUP("Held on the<br/>Duplicate Emails list"):::fail
+  U("Unpack zips, convert images,<br/>Word and Excel"):::intake
+  R{"Mailbox routed<br/>to one template?"}:::rule
+  W{"AI matches exactly<br/>one customer?"}:::ai
+  PM("Pending Mail<br/>Super Admin chooses"):::people
+  J("Job and empty<br/>document slots created"):::intake
+  O("OCR and classify every page"):::ai
+  UC("Pages that fit no slot<br/>kept as Unclassified"):::people
+  X{"Start extraction automatically<br/>and required slots filled?"}:::rule
+  E(["Extraction starts"]):::ai
+  WT("Waits for the operator"):::people
+  P --> H --> C --> S
+  S -- "yes" --> SP --> D
+  S -- "no" --> D
+  D -- "yes" --> DUP
+  D -- "no" --> U --> R
+  R -- "no, shared inbox" --> W
+  W -- "no" --> PM
+  W -- "yes" --> J
+  R -- "yes" --> J
+  J --> O
+  O -.-> UC
+  O --> X
+  X -- "yes" --> E
+  X -- "no" --> WT
+```
+
 1. **Poll.** A background thread runs `pull_inbox` every few minutes (setting
    `EMAIL_POLL_MINUTES`). Only one worker process runs the poller. If the previous cycle is still
    running, the new one is skipped. A Super Admin can pause all pulling (`email_pull_paused`),

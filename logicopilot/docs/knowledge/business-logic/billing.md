@@ -41,6 +41,20 @@ own. The actual rates are set per tenant by the Super Admin - they are not writt
    when the gateway is configured, or by bank transfer; SaaS Finance (or Super Admin) can **mark paid**
    by hand for transfers.
 
+```mermaid
+flowchart TD
+  R("Pages read<br/>email, upload, Smart Upload,<br/>Excel intake, reclassify"):::intake
+  L[("billable_page_events<br/>permanent ledger")]:::store
+  U("Monthly usage<br/>by shipment type,<br/>original vs re-run"):::axiora
+  B("Bill<br/>platform fee x days live,<br/>plus Tier 1 and Tier 2 pages,<br/>plus GST"):::axiora
+  I("Tax invoice<br/>for each fully ended month"):::axiora
+  P{"How paid?"}:::rule
+  D(["Paid"]):::done
+  R --> L --> U --> B --> I --> P
+  P -- "Pay now - Razorpay" --> D
+  P -- "bank transfer, Finance marks paid" --> D
+```
+
 ## What counts as a page
 - **PDF / images:** every page read, blank pages included, once per pass. A large file read in
   several passes is still one original pass.
