@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../auth/useAuth";
@@ -22,19 +22,36 @@ function readRememberedEmail(): string {
   }
 }
 
+type IconProps = { className?: string };
+const svg = (paths: ReactNode) => ({ className }: IconProps) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+    {paths}
+  </svg>
+);
+const DocIcon = svg(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h6" /></>);
+const ShieldIcon = svg(<><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" /><path d="M9 12l2 2 4-4" /></>);
+const StackIcon = svg(<><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /><path d="M3 17.5l9 5 9-5" /></>);
+const BoltIcon = svg(<path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="currentColor" stroke="none" />);
+const ChartIcon = svg(<><path d="M4 20v-4M9 20v-7M14 20v-5M19 20V9" /><path d="M4 11l5-4 4 3 7-6" /><path d="M16 4h4v4" /></>);
+const LockIcon = svg(<><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor" stroke="none" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></>);
+const TargetIcon = svg(<><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><path d="M12 12l7-7M16 5h3v3" /></>);
+const EyeLineIcon = svg(<><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" fill="currentColor" /></>);
+const PeopleIcon = svg(<><circle cx="8" cy="8" r="2.6" fill="currentColor" stroke="none" /><circle cx="16.5" cy="8" r="2.6" fill="currentColor" stroke="none" /><path d="M3.5 19c.6-3 2.4-4.5 4.5-4.5S11.9 16 12.5 19M12 19c.6-3 2.4-4.5 4.5-4.5S20.4 16 21 19" /></>);
+
 const FEATURES = [
-  { title: "Reads every document", body: "Invoices, packing lists, B/L, AWB, even zips and Excel" },
-  { title: "Checks before the ERP does", body: "Mandatory fields, codes and ICEGATE tariff validation" },
-  { title: "Enters it for you", body: "Straight into your existing ERP, with every step tracked" },
+  { Icon: DocIcon, title: "Reads every document", body: "Invoices, packing lists, B/L, AWB, even zips and Excel" },
+  { Icon: ShieldIcon, title: "Checks before the ERP does", body: "Mandatory fields, codes and ICEGATE tariff validation" },
+  { Icon: StackIcon, title: "Enters it for you", body: "Straight into your existing ERP, with every step tracked" },
 ];
 
+// Benefit titles in two columns, read row by row (same order as the reference design).
 const BENEFITS = [
-  { icon: "⚡", title: "Faster clearance", body: "Jobs are ready minutes after the email arrives, not hours later" },
-  { icon: "🎯", title: "Fewer errors and rejections", body: "Wrong codes are caught before filing, not after" },
-  { icon: "📈", title: "Handle more shipments", body: "" },
-  { icon: "👀", title: "Full visibility", body: "See every job's status, and why one failed, in one place" },
-  { icon: "🔒", title: "Compliance built in", body: "Only valid ICEGATE tariff codes go out, with a full audit trail" },
-  { icon: "🧑‍💼", title: "Your people on real work", body: "Checking and deciding, not typing" },
+  { Icon: BoltIcon, tone: "text-amber-300", title: "Faster clearance" },
+  { Icon: TargetIcon, tone: "text-amber-300", title: "Fewer errors and rejections" },
+  { Icon: ChartIcon, tone: "text-amber-200", title: "Handle more shipments" },
+  { Icon: EyeLineIcon, tone: "text-indigo-100", title: "Full visibility" },
+  { Icon: LockIcon, tone: "text-amber-300", title: "Compliance built in" },
+  { Icon: PeopleIcon, tone: "text-indigo-50", title: "Your people on real work" },
 ];
 
 export function LoginPage() {
@@ -118,62 +135,69 @@ export function LoginPage() {
   return (
     <div className="flex min-h-svh">
       {/* Branding panel */}
-      <div className="relative hidden w-1/2 flex-col justify-between gap-8 overflow-y-auto bg-gradient-to-br from-indigo-700 via-indigo-800 to-violet-950 p-12 text-white lg:flex">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-20"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle at 20% 20%, white 0, transparent 40%), radial-gradient(circle at 80% 70%, white 0, transparent 35%)",
-          }}
-        />
-        <div className="relative flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 text-sm font-bold backdrop-blur-sm">C</div>
-          <span className="text-lg font-semibold tracking-tight">Cargora</span>
-          <span className="text-sm font-normal text-indigo-100/85">· for Customs &amp; Freight Forwarding</span>
+      <div className="relative hidden w-1/2 flex-col justify-between gap-8 overflow-y-auto bg-gradient-to-br from-[#3a2fd6] via-[#2d23b8] to-[#2a1a8f] px-16 py-10 text-white lg:flex">
+        {/* Soft waves, top-right and bottom (decoration only). */}
+        <svg className="pointer-events-none absolute -right-10 -top-10 h-72 w-[30rem]" viewBox="0 0 480 290" fill="none" aria-hidden>
+          <path d="M120 0c40 70 110 120 200 130 70 8 120 40 160 100V0z" fill="url(#lw1)" opacity=".55" />
+          <path d="M210 0c30 50 80 85 150 95 50 7 90 30 120 70V0z" fill="url(#lw1)" opacity=".45" />
+          <defs><linearGradient id="lw1" x1="0" y1="0" x2="480" y2="290" gradientUnits="userSpaceOnUse"><stop stopColor="#8b7bff" stopOpacity=".2" /><stop offset="1" stopColor="#c4b5fd" /></linearGradient></defs>
+        </svg>
+        <svg className="pointer-events-none absolute -bottom-6 right-0 h-40 w-[34rem]" viewBox="0 0 540 160" fill="none" aria-hidden>
+          <path d="M0 160c90-10 160-40 240-80 90-45 190-60 300-50v130z" fill="url(#lw2)" opacity=".6" />
+          <path d="M120 160c80-6 150-30 220-60 70-30 140-40 200-36v96z" fill="url(#lw2)" opacity=".5" />
+          <defs><linearGradient id="lw2" x1="0" y1="160" x2="540" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#6d5dfc" stopOpacity=".1" /><stop offset="1" stopColor="#a78bfa" /></linearGradient></defs>
+        </svg>
+
+        <div className="relative flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500 text-lg font-bold shadow-lg shadow-indigo-950/40">C</div>
+          <span className="text-xl font-semibold tracking-tight">Cargora</span>
+          <span className="text-[15px] text-indigo-50/90">· for Customs &amp; Freight Forwarding</span>
         </div>
 
         <div className="relative">
-          <h1 className="max-w-lg text-4xl font-semibold leading-tight tracking-tight">
-            Every shipment, from email to ERP. Automatically.
+          <h1 className="max-w-xl text-[2.6rem] font-bold leading-[1.15] tracking-tight">
+            Every shipment, from email to ERP.{" "}
+            <span className="relative inline-block bg-gradient-to-r from-violet-200 to-fuchsia-200 bg-clip-text text-transparent">
+              Automatically.
+              <svg className="absolute -bottom-3 left-0 h-3 w-full" viewBox="0 0 300 12" preserveAspectRatio="none" fill="none" aria-hidden>
+                <path d="M2 10C70 3 170 1 298 6" stroke="url(#lsw)" strokeWidth="3" strokeLinecap="round" />
+                <defs><linearGradient id="lsw" x1="0" y1="0" x2="300" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#c4b5fd" stopOpacity="0" /><stop offset=".4" stopColor="#c4b5fd" /><stop offset="1" stopColor="#e9d5ff" stopOpacity=".2" /></linearGradient></defs>
+              </svg>
+            </span>
           </h1>
-          <p className="mt-4 max-w-lg text-indigo-50/90">
+          <p className="mt-6 max-w-xl text-[17px] leading-7 text-indigo-50/95">
             Cargora reads the pre-alert documents, checks every value, and enters the job into your
             ERP. Your team only reviews what needs a decision.
           </p>
 
-          <div className="mt-8 flex flex-col gap-4">
-            {FEATURES.map((f) => (
-              <div key={f.title} className="flex gap-3">
-                <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/20">
-                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
+          <div className="mt-7 flex flex-col gap-5">
+            {FEATURES.map(({ Icon, title, body }) => (
+              <div key={title} className="flex items-center gap-5">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/20 backdrop-blur-sm">
+                  <Icon className="h-7 w-7" />
                 </div>
                 <div>
-                  <p className="font-medium">{f.title}</p>
-                  <p className="text-sm text-indigo-50/85">{f.body}</p>
+                  <p className="text-lg font-semibold">{title}</p>
+                  <p className="text-[15px] text-indigo-50/90">{body}</p>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="mt-10 rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-sm">
-            <p className="text-xs font-semibold uppercase tracking-wider text-indigo-100/90">What your business gains</p>
-            <div className="mt-4 grid gap-x-6 gap-y-4 xl:grid-cols-2">
-              {BENEFITS.map((b) => (
-                <div key={b.title} className="flex gap-3">
-                  <span aria-hidden className="text-lg leading-6">{b.icon}</span>
-                  <div>
-                    <p className="text-sm font-semibold">{b.title}</p>
-                    {b.body && <p className="text-xs leading-5 text-indigo-50/80">{b.body}</p>}
-                  </div>
+          <div className="mt-8 max-w-3xl rounded-2xl border border-white/20 bg-white/[0.08] px-9 py-6 backdrop-blur-sm">
+            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-indigo-50/90">What your business gains</p>
+            <div className="mt-4 grid grid-cols-1 gap-x-10 gap-y-4 xl:grid-cols-2">
+              {BENEFITS.map(({ Icon, tone, title }) => (
+                <div key={title} className="flex items-center gap-4">
+                  <Icon className={`h-7 w-7 shrink-0 ${tone}`} />
+                  <p className="text-[17px] font-semibold">{title}</p>
                 </div>
               ))}
             </div>
           </div>
         </div>
 
-        <p className="relative text-sm text-indigo-100/70">© {new Date().getFullYear() || "2026"} Cargora</p>
+        <p className="relative text-[15px] text-indigo-50/85">© {new Date().getFullYear() || "2026"} Cargora</p>
       </div>
 
       {/* Login form */}
