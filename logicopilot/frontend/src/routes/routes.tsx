@@ -233,14 +233,8 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/super-admin/screen-designer"
-        element={
-          <ProtectedRoute allowedRoles={["super_admin"]}>
-            <ScreenDesignerPage />
-          </ProtectedRoute>
-        }
-      />
+      {/* Templates > Screen Designer was removed from the menu (not used); old links open Step 5. */}
+      <Route path="/super-admin/screen-designer" element={<Navigate to="/super-admin/onboarding/screen-designer" replace />} />
       <Route
         path="/super-admin/onboarding/erp-fields"
         element={
