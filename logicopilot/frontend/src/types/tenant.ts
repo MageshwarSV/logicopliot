@@ -20,4 +20,9 @@ export interface Tenant {
   /** Read-only feature flags for the Tenants screen badges (changed in the Auto ERP / Printing panels). */
   auto_erp_allowed?: boolean;
   print_allowed?: boolean;
+  /** Head office city and the address / state (the same ones the tax invoice prints). */
+  hq_city?: string | null;
+  billing_state_name?: string | null;
+  billing_state_code?: string | null;
+  billing_address?: string | null;
 }

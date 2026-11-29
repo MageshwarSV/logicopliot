@@ -5,11 +5,12 @@ import { AppShell } from "../../components/AppShell";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import {
-  BuildingIcon, CheckCircleIcon, DownloadIcon, PlusIcon, PrinterIcon, SearchIcon,
+  BuildingIcon, CheckCircleIcon, DownloadIcon, MapPinIcon, PencilIcon, PlusIcon, PrinterIcon, SearchIcon,
   SortIcon, UserIcon, UsersIcon,
 } from "../../components/ui/icons";
 import { CreateTenantModal } from "./CreateTenantModal";
 import { TenantUsersModal } from "./TenantUsersModal";
+import { EditTenantModal } from "./EditTenantModal";
 import { AutoErpSettingsPanel } from "../../components/AutoErpSettingsPanel";
 import { PrintingSettingsPanel } from "../../components/PrintingSettingsPanel";
 import * as tenantsApi from "../../api/tenants";
@@ -23,7 +24,7 @@ function irnPendingLink(tenant: Tenant): string {
 }
 
 const ALL = "__all__";
-type SortKey = "index" | "name" | "region" | "currency";
+type SortKey = "index" | "name" | "location";
 
 function LinkIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
   return (
@@ -84,8 +85,8 @@ const selectCls = "h-10 rounded-xl border border-slate-200 bg-white pl-3 pr-8 te
 
 /** One row's "⋮" menu - opened in a portal at the button's position, so the table's scroll box
  *  never clips it. */
-function RowMenu({ tenant, busy, onUsers, onIrn, onAutoErp, onPrinting, onToggle, onDelete }: {
-  tenant: Tenant; busy: boolean; onUsers: () => void; onIrn: () => void; onAutoErp: () => void;
+function RowMenu({ tenant, busy, onEdit, onUsers, onIrn, onAutoErp, onPrinting, onToggle, onDelete }: {
+  tenant: Tenant; busy: boolean; onEdit: () => void; onUsers: () => void; onIrn: () => void; onAutoErp: () => void;
   onPrinting: () => void; onToggle: () => void; onDelete: () => void;
 }) {
   const [pos, setPos] = useState<{ top: number; right: number; up: boolean } | null>(null);
@@ -117,6 +118,7 @@ function RowMenu({ tenant, busy, onUsers, onIrn, onAutoErp, onPrinting, onToggle
           <div className="fixed inset-0 z-40" onClick={() => setPos(null)} />
           <div role="menu" style={{ top: pos.top, right: pos.right, transform: pos.up ? "translateY(-100%)" : undefined }}
             className="fixed z-50 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl shadow-slate-900/10 dark:border-slate-700 dark:bg-slate-900">
+            <button role="menuitem" className={item} onClick={act(onEdit)}><PencilIcon className="h-4 w-4 text-slate-400" /> Edit tenant</button>
             <button role="menuitem" className={item} onClick={act(onUsers)}><UsersIcon className="h-4 w-4 text-slate-400" /> Manage users</button>
             <button role="menuitem" className={item} disabled={busy} onClick={act(onIrn)}>
               <LinkIcon className="h-4 w-4 text-slate-400" /> {tenant.irn_pending_access_key ? "IRN link" : "Generate IRN link"}
@@ -148,6 +150,7 @@ export function TenantsPage() {
   const [error, setError] = useState<string | null>(null);
   const [tenantModalOpen, setTenantModalOpen] = useState(false);
   const [usersOfTenant, setUsersOfTenant] = useState<Tenant | null>(null);
+  const [editTenant, setEditTenant] = useState<Tenant | null>(null);
   const [irnLinkTenant, setIrnLinkTenant] = useState<Tenant | null>(null);
   const [autoErpTenant, setAutoErpTenant] = useState<Tenant | null>(null);
   const [printTenant, setPrintTenant] = useState<Tenant | null>(null);
@@ -156,8 +159,7 @@ export function TenantsPage() {
 
   const [q, setQ] = useState("");
   const [status, setStatus] = useState(ALL);
-  const [region, setRegion] = useState(ALL);
-  const [currency, setCurrency] = useState(ALL);
+  const [stateF, setStateF] = useState(ALL);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "index", dir: 1 });
   const [view, setView] = useState<"list" | "grid">(() => {
     try { return window.localStorage.getItem("cargora-tenants-view") === "grid" ? "grid" : "list"; } catch { return "list"; }
@@ -252,8 +254,8 @@ export function TenantsPage() {
     return m;
   }, [users]);
   const indexOf = useMemo(() => Object.fromEntries(tenants.map((t, i) => [t.id, i + 1])), [tenants]);
-  const regions = useMemo(() => [...new Set(tenants.map((t) => t.region).filter(Boolean) as string[])].sort(), [tenants]);
-  const currencies = useMemo(() => [...new Set(tenants.map((t) => t.currency).filter(Boolean) as string[])].sort(), [tenants]);
+  const states = useMemo(() => [...new Set(tenants.map((t) => t.billing_state_name).filter(Boolean) as string[])].sort(), [tenants]);
+  const location = (t: Tenant) => [t.hq_city, t.billing_state_name].filter(Boolean).join(", ");
   const kpi = {
     total: tenants.length,
     active: tenants.filter((t) => t.is_active).length,
@@ -266,21 +268,19 @@ export function TenantsPage() {
     const rows = tenants.filter((t) => {
       if (needle && !t.name.toLowerCase().includes(needle)) return false;
       if (status !== ALL && (status === "active") !== t.is_active) return false;
-      if (region !== ALL && (t.region ?? "") !== region) return false;
-      if (currency !== ALL && (t.currency ?? "") !== currency) return false;
+      if (stateF !== ALL && (t.billing_state_name ?? "") !== stateF) return false;
       return true;
     });
     const val = (t: Tenant): string | number =>
-      sort.key === "index" ? indexOf[t.id] : sort.key === "name" ? t.name.toLowerCase()
-        : sort.key === "region" ? (t.region ?? "~") : (t.currency ?? "~");
+      sort.key === "index" ? indexOf[t.id] : sort.key === "name" ? t.name.toLowerCase() : (location(t).toLowerCase() || "~");
     return [...rows].sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * sort.dir);
-  }, [tenants, q, status, region, currency, sort, indexOf]);
+  }, [tenants, q, status, stateF, sort, indexOf]);
 
-  useEffect(() => { setPage(1); }, [q, status, region, currency, pageSize, view]);
+  useEffect(() => { setPage(1); }, [q, status, stateF, pageSize, view]);
   const lastPage = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, lastPage);
   const pageRows = filtered.slice((current - 1) * pageSize, current * pageSize);
-  const filtersOn = q.trim() !== "" || status !== ALL || region !== ALL || currency !== ALL;
+  const filtersOn = q.trim() !== "" || status !== ALL || stateF !== ALL;
 
   function setViewSaved(v: "list" | "grid") {
     setView(v);
@@ -291,8 +291,8 @@ export function TenantsPage() {
   }
   function exportCsv() {
     const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-    const head = ["#", "Tenant Name", "Region", "Currency", "Status", "Users", "IRN Link", "Auto ERP", "Printing"];
-    const lines = filtered.map((t) => [indexOf[t.id], t.name, t.region ?? "", t.currency ?? "", t.is_active ? "Active" : "Disabled",
+    const head = ["#", "Tenant Name", "Headquarters City", "State", "Address", "Status", "Users", "IRN Link", "Auto ERP", "Printing"];
+    const lines = filtered.map((t) => [indexOf[t.id], t.name, t.hq_city ?? "", t.billing_state_name ?? "", t.billing_address ?? "", t.is_active ? "Active" : "Disabled",
       userCount[t.id] ?? 0, t.irn_pending_access_key ? "Yes" : "No", t.auto_erp_allowed ? "Yes" : "No", t.print_allowed ? "Yes" : "No"].map(esc).join(","));
     const blob = new Blob([[head.map(esc).join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -324,7 +324,7 @@ export function TenantsPage() {
     </div>
   );
   const menu = (t: Tenant) => (
-    <RowMenu tenant={t} busy={irnLinkBusy} onUsers={() => setUsersOfTenant(t)} onIrn={() => handleShowIrnLink(t)}
+    <RowMenu tenant={t} busy={irnLinkBusy} onEdit={() => setEditTenant(t)} onUsers={() => setUsersOfTenant(t)} onIrn={() => handleShowIrnLink(t)}
       onAutoErp={() => setAutoErpTenant(t)} onPrinting={() => setPrintTenant(t)}
       onToggle={() => handleToggleActive(t)} onDelete={() => handleDeleteTenant(t)} />
   );
@@ -387,14 +387,11 @@ export function TenantsPage() {
             <select className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
               <option value={ALL}>Status: All</option><option value="active">Active</option><option value="disabled">Disabled</option>
             </select>
-            <select className={selectCls} value={region} onChange={(e) => setRegion(e.target.value)} aria-label="Region">
-              <option value={ALL}>Region: All</option>{regions.map((r) => <option key={r} value={r}>{r}</option>)}
-            </select>
-            <select className={selectCls} value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Currency">
-              <option value={ALL}>Currency: All</option>{currencies.map((c) => <option key={c} value={c}>{c}</option>)}
+            <select className={selectCls} value={stateF} onChange={(e) => setStateF(e.target.value)} aria-label="State">
+              <option value={ALL}>State: All</option>{states.map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
             {filtersOn && (
-              <button type="button" onClick={() => { setQ(""); setStatus(ALL); setRegion(ALL); setCurrency(ALL); }}
+              <button type="button" onClick={() => { setQ(""); setStatus(ALL); setStateF(ALL); }}
                 className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">Clear filters</button>
             )}
             <div className="ml-auto flex items-center gap-2">
@@ -424,13 +421,11 @@ export function TenantsPage() {
             </div>
           ) : view === "list" ? (
             <div className="overflow-x-auto px-3">
-              <table className="w-full min-w-[960px] text-sm">
+              <table className="w-full min-w-[820px] text-sm">
                 <thead>
                   <tr className="bg-slate-50/80 text-left text-[13px] font-semibold text-slate-600 dark:bg-slate-800/40 dark:text-slate-300">
                     {sortHead("index", "#", "w-14")}
                     {sortHead("name", "Tenant Name")}
-                    {sortHead("region", "Region")}
-                    {sortHead("currency", "Currency")}
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Users</th>
                     <th className="px-4 py-3">Features</th>
@@ -446,11 +441,20 @@ export function TenantsPage() {
                           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
                             <BuildingIcon className="h-5 w-5" />
                           </span>
-                          <span className="font-semibold text-slate-900 dark:text-slate-100">{t.name}</span>
+                          <span className="min-w-0">
+                            <span className="block font-semibold text-slate-900 dark:text-slate-100">{t.name}</span>
+                            {location(t) ? (
+                              <span className="mt-0.5 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400" title={t.billing_address ?? undefined}>
+                                <MapPinIcon className="h-3.5 w-3.5 shrink-0" />{location(t)}
+                              </span>
+                            ) : (
+                              <button type="button" onClick={() => setEditTenant(t)} className="mt-0.5 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+                                + Add headquarters city &amp; state
+                              </button>
+                            )}
+                          </span>
                         </div>
                       </td>
-                      <td className="px-4 py-4 text-slate-700 dark:text-slate-300">{t.region ?? "—"}</td>
-                      <td className="px-4 py-4 text-slate-700 dark:text-slate-300">{t.currency ?? "—"}</td>
                       <td className="px-4 py-4"><StatusPill active={t.is_active} /></td>
                       <td className="px-4 py-4">
                         <button type="button" onClick={() => setUsersOfTenant(t)} title="Manage users"
@@ -475,7 +479,7 @@ export function TenantsPage() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-slate-900 dark:text-slate-100" title={t.name}>{t.name}</p>
-                      <p className="text-xs text-slate-500">{[t.region, t.currency].filter(Boolean).join(" · ") || "No region / currency"}</p>
+                      <p className="flex items-center gap-1 text-xs text-slate-500"><MapPinIcon className="h-3.5 w-3.5 shrink-0" />{location(t) || "No city / state yet"}</p>
                     </div>
                     {menu(t)}
                   </div>
@@ -525,6 +529,8 @@ export function TenantsPage() {
           refresh();
         }}
       />
+      <EditTenantModal tenant={editTenant} onClose={() => setEditTenant(null)}
+        onSaved={(saved) => { setTenants((prev) => prev.map((row) => (row.id === saved.id ? saved : row))); setEditTenant(null); }} />
       <TenantUsersModal
         tenant={usersOfTenant}
         users={users}

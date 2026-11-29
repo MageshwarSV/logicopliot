@@ -63,5 +63,8 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     billing_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
     billing_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     billing_ship_to: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Head office city, shown under the tenant's name on the Super Admin Tenants screen (the state
+    # shown there is billing_state_name, the same one the tax invoice uses).
+    hq_city: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     users: Mapped[list["User"]] = relationship(back_populates="tenant")
