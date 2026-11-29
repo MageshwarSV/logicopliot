@@ -30,7 +30,8 @@ const svg = (paths: ReactNode) => ({ className }: IconProps) => (
 );
 const DocIcon = svg(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h6" /></>);
 const ShieldIcon = svg(<><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" /><path d="M9 12l2 2 4-4" /></>);
-const StackIcon = svg(<><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /><path d="M3 17.5l9 5 9-5" /></>);
+// A screen with a lightning bolt on it: the robot entering the job into the ERP by itself.
+const AutoEntryIcon = svg(<><rect x="3" y="4" width="18" height="12.5" rx="2" /><path d="M8 20.5h8M12 16.5v4" /><path d="M12.8 6.8 9.6 11h2.8l-.8 3.2 3.2-4.2H12z" fill="currentColor" stroke="none" /></>);
 const BoltIcon = svg(<path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="currentColor" stroke="none" />);
 const ChartIcon = svg(<><path d="M4 20v-4M9 20v-7M14 20v-5M19 20V9" /><path d="M4 11l5-4 4 3 7-6" /><path d="M16 4h4v4" /></>);
 const LockIcon = svg(<><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor" stroke="none" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></>);
@@ -41,7 +42,7 @@ const PeopleIcon = svg(<><circle cx="8" cy="8" r="2.6" fill="currentColor" strok
 const FEATURES = [
   { Icon: DocIcon, title: "Reads every document", body: "Invoices, packing lists, B/L, AWB, even zips and Excel" },
   { Icon: ShieldIcon, title: "Checks before the ERP does", body: "Mandatory fields, codes and ICEGATE tariff validation" },
-  { Icon: StackIcon, title: "Enters it for you", body: "Straight into your existing ERP, with every step tracked" },
+  { Icon: AutoEntryIcon, title: "Auto enters it for you", body: "Straight into your existing ERP, with every step tracked" },
 ];
 
 // Benefit titles in two columns, read row by row (same order as the reference design).
@@ -135,27 +136,27 @@ export function LoginPage() {
   return (
     <div className="flex min-h-svh">
       {/* Branding panel */}
-      <div className="relative hidden w-1/2 flex-col justify-between gap-8 overflow-y-auto bg-gradient-to-br from-[#3a2fd6] via-[#2d23b8] to-[#2a1a8f] px-16 py-10 text-white lg:flex">
+      <div className="relative hidden w-1/2 flex-col justify-between gap-5 overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#3a2fd6] via-[#2d23b8] to-[#2a1a8f] px-14 py-7 [@media(min-height:900px)]:gap-8 [@media(min-height:900px)]:py-10 text-white lg:flex">
         {/* Soft waves, top-right and bottom (decoration only). */}
         <svg className="pointer-events-none absolute -right-10 -top-10 h-72 w-[30rem]" viewBox="0 0 480 290" fill="none" aria-hidden>
           <path d="M120 0c40 70 110 120 200 130 70 8 120 40 160 100V0z" fill="url(#lw1)" opacity=".55" />
           <path d="M210 0c30 50 80 85 150 95 50 7 90 30 120 70V0z" fill="url(#lw1)" opacity=".45" />
           <defs><linearGradient id="lw1" x1="0" y1="0" x2="480" y2="290" gradientUnits="userSpaceOnUse"><stop stopColor="#8b7bff" stopOpacity=".2" /><stop offset="1" stopColor="#c4b5fd" /></linearGradient></defs>
         </svg>
-        <svg className="pointer-events-none absolute -bottom-6 right-0 h-40 w-[34rem]" viewBox="0 0 540 160" fill="none" aria-hidden>
+        <svg className="pointer-events-none absolute bottom-0 right-0 h-36 w-[34rem]" viewBox="0 0 540 160" preserveAspectRatio="none" fill="none" aria-hidden>
           <path d="M0 160c90-10 160-40 240-80 90-45 190-60 300-50v130z" fill="url(#lw2)" opacity=".6" />
           <path d="M120 160c80-6 150-30 220-60 70-30 140-40 200-36v96z" fill="url(#lw2)" opacity=".5" />
           <defs><linearGradient id="lw2" x1="0" y1="160" x2="540" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#6d5dfc" stopOpacity=".1" /><stop offset="1" stopColor="#a78bfa" /></linearGradient></defs>
         </svg>
 
         <div className="relative flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500 text-lg font-bold shadow-lg shadow-indigo-950/40">C</div>
-          <span className="text-xl font-semibold tracking-tight">Cargora</span>
-          <span className="text-[15px] text-indigo-50/90">· for Customs &amp; Freight Forwarding</span>
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500 text-base font-bold shadow-lg shadow-indigo-950/40">C</div>
+          <span className="text-lg font-semibold tracking-tight">Cargora</span>
+          <span className="text-sm text-indigo-50/90">· for Customs &amp; Freight Forwarding</span>
         </div>
 
         <div className="relative">
-          <h1 className="max-w-xl text-[2.6rem] font-bold leading-[1.15] tracking-tight">
+          <h1 className="max-w-xl text-[2rem] font-bold leading-[1.15] [@media(min-height:900px)]:text-[2.5rem] tracking-tight">
             Every shipment, from email to ERP.{" "}
             <span className="relative inline-block bg-gradient-to-r from-violet-200 to-fuchsia-200 bg-clip-text text-transparent">
               Automatically.
@@ -165,39 +166,39 @@ export function LoginPage() {
               </svg>
             </span>
           </h1>
-          <p className="mt-6 max-w-xl text-[17px] leading-7 text-indigo-50/95">
+          <p className="mt-4 max-w-xl text-[15px] leading-6 [@media(min-height:900px)]:mt-6 [@media(min-height:900px)]:text-[17px] [@media(min-height:900px)]:leading-7 text-indigo-50/95">
             Cargora reads the pre-alert documents, checks every value, and enters the job into your
             ERP. Your team only reviews what needs a decision.
           </p>
 
-          <div className="mt-7 flex flex-col gap-5">
+          <div className="mt-5 flex flex-col gap-3 [@media(min-height:900px)]:mt-7 [@media(min-height:900px)]:gap-5">
             {FEATURES.map(({ Icon, title, body }) => (
-              <div key={title} className="flex items-center gap-5">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/20 backdrop-blur-sm">
-                  <Icon className="h-7 w-7" />
+              <div key={title} className="flex items-center gap-4">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15 [@media(min-height:900px)]:h-14 [@media(min-height:900px)]:w-14 [@media(min-height:900px)]:rounded-2xl ring-1 ring-white/20 backdrop-blur-sm">
+                  <Icon className="h-6 w-6 [@media(min-height:900px)]:h-7 [@media(min-height:900px)]:w-7" />
                 </div>
                 <div>
-                  <p className="text-lg font-semibold">{title}</p>
-                  <p className="text-[15px] text-indigo-50/90">{body}</p>
+                  <p className="text-base font-semibold [@media(min-height:900px)]:text-lg">{title}</p>
+                  <p className="text-sm text-indigo-50/90 [@media(min-height:900px)]:text-[15px]">{body}</p>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="mt-8 max-w-3xl rounded-2xl border border-white/20 bg-white/[0.08] px-9 py-6 backdrop-blur-sm">
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-indigo-50/90">What your business gains</p>
-            <div className="mt-4 grid grid-cols-1 gap-x-10 gap-y-4 xl:grid-cols-2">
+          <div className="mt-6 max-w-3xl rounded-2xl border border-white/20 bg-white/[0.08] px-6 py-4 [@media(min-height:900px)]:mt-8 [@media(min-height:900px)]:px-9 [@media(min-height:900px)]:py-6 backdrop-blur-sm">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-50/90">What your business gains</p>
+            <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 xl:grid-cols-2 [@media(min-height:900px)]:mt-4 [@media(min-height:900px)]:gap-y-4">
               {BENEFITS.map(({ Icon, tone, title }) => (
-                <div key={title} className="flex items-center gap-4">
-                  <Icon className={`h-7 w-7 shrink-0 ${tone}`} />
-                  <p className="text-[17px] font-semibold">{title}</p>
+                <div key={title} className="flex items-center gap-3">
+                  <Icon className={`h-6 w-6 shrink-0 ${tone}`} />
+                  <p className="whitespace-nowrap text-[15px] font-semibold [@media(min-height:900px)]:text-[17px]">{title}</p>
                 </div>
               ))}
             </div>
           </div>
         </div>
 
-        <p className="relative text-[15px] text-indigo-50/85">© {new Date().getFullYear() || "2026"} Cargora</p>
+        <p className="relative text-sm text-indigo-50/85">© {new Date().getFullYear() || "2026"} Cargora</p>
       </div>
 
       {/* Login form */}
