@@ -23,9 +23,18 @@ function readRememberedEmail(): string {
 }
 
 const FEATURES = [
-  { title: "AI document processing", body: "Extract shipment data automatically." },
-  { title: "Automated clearance workflow", body: "Reduce repetitive manual operations." },
-  { title: "Faster customs submission", body: "Improve speed, accuracy, and operational productivity." },
+  { title: "Reads every document", body: "Invoices, packing lists, B/L, AWB, even zips and Excel" },
+  { title: "Checks before the ERP does", body: "Mandatory fields, codes and ICEGATE tariff validation" },
+  { title: "Enters it for you", body: "Straight into your existing ERP, with every step tracked" },
+];
+
+const BENEFITS = [
+  { icon: "⚡", title: "Faster clearance", body: "Jobs are ready minutes after the email arrives, not hours later" },
+  { icon: "🎯", title: "Fewer errors and rejections", body: "Wrong codes are caught before filing, not after" },
+  { icon: "📈", title: "Handle more shipments", body: "" },
+  { icon: "👀", title: "Full visibility", body: "See every job's status, and why one failed, in one place" },
+  { icon: "🔒", title: "Compliance built in", body: "Only valid ICEGATE tariff codes go out, with a full audit trail" },
+  { icon: "🧑‍💼", title: "Your people on real work", body: "Checking and deciding, not typing" },
 ];
 
 export function LoginPage() {
@@ -109,7 +118,7 @@ export function LoginPage() {
   return (
     <div className="flex min-h-svh">
       {/* Branding panel */}
-      <div className="relative hidden w-1/2 flex-col justify-between overflow-hidden bg-gradient-to-br from-indigo-700 via-indigo-800 to-violet-950 p-12 text-white lg:flex">
+      <div className="relative hidden w-1/2 flex-col justify-between gap-8 overflow-y-auto bg-gradient-to-br from-indigo-700 via-indigo-800 to-violet-950 p-12 text-white lg:flex">
         <div
           className="pointer-events-none absolute inset-0 opacity-20"
           style={{
@@ -120,36 +129,51 @@ export function LoginPage() {
         <div className="relative flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 text-sm font-bold backdrop-blur-sm">C</div>
           <span className="text-lg font-semibold tracking-tight">Cargora</span>
-          <span className="text-sm font-normal text-indigo-200/70">for Customs Clearing</span>
+          <span className="text-sm font-normal text-indigo-100/85">· for Customs &amp; Freight Forwarding</span>
         </div>
 
         <div className="relative">
-          <h1 className="max-w-md text-4xl font-semibold leading-tight tracking-tight">
-            Stop Doing Clearance Operations Manually.
+          <h1 className="max-w-lg text-4xl font-semibold leading-tight tracking-tight">
+            Every shipment, from email to ERP. Automatically.
           </h1>
-          <p className="mt-4 max-w-md text-indigo-100/80">
-            With Cargora, every shipment is AI-assisted — from document collection to final
-            submission.
+          <p className="mt-4 max-w-lg text-indigo-50/90">
+            Cargora reads the pre-alert documents, checks every value, and enters the job into your
+            ERP. Your team only reviews what needs a decision.
           </p>
 
-          <div className="mt-10 flex flex-col gap-5">
+          <div className="mt-8 flex flex-col gap-4">
             {FEATURES.map((f) => (
               <div key={f.title} className="flex gap-3">
-                <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/15">
+                <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/20">
                   <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
                 <div>
                   <p className="font-medium">{f.title}</p>
-                  <p className="text-sm text-indigo-100/70">{f.body}</p>
+                  <p className="text-sm text-indigo-50/85">{f.body}</p>
                 </div>
               </div>
             ))}
           </div>
+
+          <div className="mt-10 rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-sm">
+            <p className="text-xs font-semibold uppercase tracking-wider text-indigo-100/90">What your business gains</p>
+            <div className="mt-4 grid gap-x-6 gap-y-4 xl:grid-cols-2">
+              {BENEFITS.map((b) => (
+                <div key={b.title} className="flex gap-3">
+                  <span aria-hidden className="text-lg leading-6">{b.icon}</span>
+                  <div>
+                    <p className="text-sm font-semibold">{b.title}</p>
+                    {b.body && <p className="text-xs leading-5 text-indigo-50/80">{b.body}</p>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
 
-        <p className="relative text-sm text-indigo-100/50">© {new Date().getFullYear() || "2026"} Cargora</p>
+        <p className="relative text-sm text-indigo-100/70">© {new Date().getFullYear() || "2026"} Cargora</p>
       </div>
 
       {/* Login form */}
