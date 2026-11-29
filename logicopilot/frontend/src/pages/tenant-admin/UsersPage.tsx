@@ -12,6 +12,7 @@ import { SearchIcon, UsersIcon } from "../../components/ui/icons";
 import { CreateUserModal } from "./CreateUserModal";
 import * as usersApi from "../../api/users";
 import * as userTypesApi from "../../api/userTypes";
+import * as printingApi from "../../api/printing";
 import { customTypeIdOf, type TypeSelection, type UserType } from "../../api/userTypes";
 import type { User } from "../../types/auth";
 
@@ -202,8 +203,27 @@ export function UsersPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  // Office printing (P3): a "Printing" column, only for a company with printing allowed.
+  const [printing, setPrinting] = useState<{ byUser: Record<string, string>; on: boolean } | null>(null);
+  async function loadPrinting() {
+    try {
+      const st = await printingApi.getSettings();
+      if (!st.allowed) { setPrinting(null); return; }
+      const [people, printers] = await Promise.all([printingApi.listPeople(), printingApi.listPrinters()]);
+      const pname = Object.fromEntries(printers.map((p) => [p.id, p.name]));
+      const byUser: Record<string, string> = {};
+      for (const r of people.rows) {
+        byUser[r.key] = !r.printer_id ? "" : `${pname[r.printer_id] ?? "?"} · ${r.auto_print ? printingApi.PRINT_WHEN_LABEL[r.print_when] : "auto off"}`;
+      }
+      setPrinting({ byUser, on: st.auto_print_enabled });
+    } catch {
+      setPrinting(null);
+    }
+  }
+
   async function refresh() {
     setError(null);
+    loadPrinting();
     try {
       const [userList, types] = await Promise.all([usersApi.listUsers(), userTypesApi.listUserTypes()]);
       setUsers(userList.filter((u) => u.role === "operator" || u.role === "gk2" || u.role === "manager"));
@@ -306,6 +326,16 @@ export function UsersPage() {
             ) : (
               <span className="text-slate-400">—</span>
             ),
+        } as Column<User>]
+      : []),
+    ...(printing
+      ? [{
+          header: "Printing",
+          render: (u: User) => {
+            const v = u.role === "manager" ? "" : printing.byUser[u.id];
+            return v ? <span className="whitespace-nowrap text-xs text-slate-700 dark:text-slate-300">🖨 {v}</span>
+              : <span className="text-slate-400">—</span>;
+          },
         } as Column<User>]
       : []),
     { header: "Status", render: (u) => <StatusBadge isActive={u.is_active} /> },

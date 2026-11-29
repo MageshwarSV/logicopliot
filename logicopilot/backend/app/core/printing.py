@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import hash_token
-from app.models.print_agent import PrintAgent, Printer, PrintJob
+from app.models.print_agent import PrintAgent, Printer, PrintJob, PrintProfile
 
 MAX_ATTEMPTS = 3
 LEASE = timedelta(minutes=5)          # once the agent has the PDF (printing may take a while)
@@ -227,6 +227,78 @@ def purge_failed_files(db: Session, older_than: timedelta = timedelta(days=7)) -
         _drop_file(pj)
         n += 1
     return n
+
+
+# ---------------------------------------------------------------- per-user settings (P3)
+
+PRINT_WHEN = ("ready_for_review", "after_erp")
+PROFILE_FIELDS = ("auto_print", "print_when", "printer_id", "desk", "copies", "hours_from", "hours_to")
+
+
+def get_profile(db: Session, tenant_id: str, user_id: str | None) -> PrintProfile | None:
+    """user_id None = the company's "Unassigned" row."""
+    q = db.query(PrintProfile).filter(PrintProfile.tenant_id == tenant_id)
+    q = q.filter(PrintProfile.user_id.is_(None)) if user_id is None else q.filter(PrintProfile.user_id == user_id)
+    return q.order_by(PrintProfile.created_at).first()
+
+
+def profile_dict(pp: PrintProfile | None) -> dict:
+    if pp is None:
+        return {"auto_print": False, "print_when": "ready_for_review", "printer_id": None, "desk": "",
+                "copies": None, "hours_from": "", "hours_to": ""}
+    return {k: getattr(pp, k) for k in PROFILE_FIELDS}
+
+
+def _hhmm(v: str) -> str:
+    v = (v or "").strip()
+    if not v:
+        return ""
+    try:
+        h, m = v.split(":")
+        if 0 <= int(h) <= 23 and 0 <= int(m) <= 59 and len(m) == 2:
+            return f"{int(h):02d}:{m}"
+    except ValueError:
+        pass
+    raise ValueError(f"'{v}' is not a time like 09:00")
+
+
+def save_profile(db: Session, tenant_id: str, user_id: str | None, changes: dict) -> PrintProfile:
+    """Apply only the given fields. Raises ValueError with a plain message on a bad value."""
+    pp = get_profile(db, tenant_id, user_id)
+    if pp is None:
+        pp = PrintProfile(tenant_id=tenant_id, user_id=user_id)
+        db.add(pp)
+    for k, v in changes.items():
+        if k not in PROFILE_FIELDS:
+            continue
+        if k == "print_when":
+            if v not in PRINT_WHEN:
+                raise ValueError("When to print must be 'Ready for review' or 'After ERP submitted'.")
+        elif k == "printer_id" and v:
+            p = db.get(Printer, v)
+            if p is None or p.tenant_id != tenant_id or not p.active:
+                raise ValueError("That printer is not available.")
+        elif k == "copies" and v is not None:
+            v = int(v)
+            if not 1 <= v <= 10:
+                raise ValueError("Copies must be between 1 and 10.")
+        elif k in ("hours_from", "hours_to"):
+            v = _hhmm(v)
+        elif k == "desk":
+            v = (v or "").strip()[:120]
+        elif k == "auto_print":
+            v = bool(v)
+        if k == "printer_id":
+            v = v or None
+        setattr(pp, k, v)
+    if pp.auto_print and not pp.printer_id:
+        raise ValueError("Choose a printer before switching automatic printing on.")
+    return pp
+
+
+def profile_for_job(db: Session, job) -> PrintProfile | None:
+    """Whose settings decide this job's automatic print: its assigned operator, else Unassigned."""
+    return get_profile(db, job.tenant_id, job.assigned_operator_id or None)
 
 
 # ---------------------------------------------------------------- cover sheet + sending a job's PDF

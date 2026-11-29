@@ -10,6 +10,7 @@ import * as api from "../api/printing";
 import type { OfficePrinter, PrintAgent, PrintJobRow, PrintSettings, PrinterInput } from "../api/printing";
 import { Modal } from "./ui/Modal";
 import { Toggle } from "./ui/Toggle";
+import { PrintPeopleSection } from "./PrintPeopleSection";
 import { formatDateTime } from "../utils/dateTime";
 
 function errText(e: unknown) {
@@ -139,7 +140,7 @@ export function PrintingSettingsPanel({ tenantId, canAllow }: { tenantId?: strin
               <div className="flex items-center gap-4 py-3 first:pt-0">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Automatic printing</p>
-                  <p className="text-xs text-slate-500">Print each job automatically for the users set up for it. Who, when and on which printer is set per user (Users &amp; Access) - coming in the next update.</p>
+                  <p className="text-xs text-slate-500">Print each job automatically for the users set up for it in “Who prints what” below. The automatic print itself starts in the next update.</p>
                 </div>
                 <Toggle checked={settings.auto_print_enabled} disabled={busy === "auto"} label="Automatic printing"
                   onChange={() => run("auto", () => api.saveSettings({ auto_print_enabled: !settings.auto_print_enabled }, tenantId))} />
@@ -225,6 +226,8 @@ export function PrintingSettingsPanel({ tenantId, canAllow }: { tenantId?: strin
               </div>
             )}
           </Section>
+
+          <PrintPeopleSection tenantId={tenantId} printers={printers} autoPrintEnabled={settings.auto_print_enabled} />
 
           <Section title="Recent prints" hint="Refreshes every 15 seconds.">
             {jobs.length === 0 ? <p className="text-sm text-slate-500">Nothing printed yet.</p> : (

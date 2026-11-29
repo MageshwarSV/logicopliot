@@ -13,6 +13,11 @@ Tenant Admin / Super Admin (Tenant Admin > Printers, Super Admin > Tenants > Pri
   GET  /printing/jobs                         the queue (newest first)
   POST /printing/jobs/{id}/cancel | /retry
 
+Per-user settings (Tenant Admin / Super Admin; "unassigned" = the company's Unassigned row):
+  GET  /printing/people                       every operator / GK2 + Unassigned, with their settings
+  PUT  /printing/people/{user_id|unassigned}  one person's settings
+  POST /printing/people/bulk                  the same change for many people at once
+
 Job users (Print pages dialog):
   GET  /printing/available?job_id=            the printers this job can be sent to
   POST /printing/send-job/{job_id}            the PDF built in Print pages -> an office printer
@@ -40,7 +45,7 @@ from sqlalchemy.orm import Session
 
 from app.core import printing as pr
 from app.core.deps import TenantScope, get_db, get_tenant_scope, require_role
-from app.models.print_agent import PrintAgent, Printer, PrintJob
+from app.models.print_agent import PrintAgent, Printer, PrintJob, PrintProfile
 from app.models.tenant import Tenant
 from app.models.user import ADMIN, GK2, MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
 
@@ -319,6 +324,96 @@ def retry_print(print_job_id: str, db: Session = Depends(get_db), scope: TenantS
     return _job_out(pj)
 
 
+# ======================================================================== per-user settings (P3)
+
+UNASSIGNED = "unassigned"
+
+
+def _people_users(db: Session, tenant_id: str) -> list[User]:
+    return (db.query(User).filter(User.tenant_id == tenant_id, User.role.in_((OPERATOR, GK2)))
+            .order_by(User.is_active.desc(), User.full_name).all())
+
+
+def _person_out(key: str, name: str, email: str, role: str, active: bool, pp: PrintProfile | None) -> dict:
+    return {"key": key, "name": name, "email": email, "role": role, "active": active, **pr.profile_dict(pp)}
+
+
+@router.get("/people")
+def list_people(tenant_id: str | None = None, db: Session = Depends(get_db),
+                scope: TenantScope = Depends(get_tenant_scope), _u: User = Depends(_admin)) -> dict:
+    tenant = _tenant_or_404(db, scope, tenant_id)
+    profiles = {pp.user_id: pp for pp in db.query(PrintProfile).filter(PrintProfile.tenant_id == tenant.id)}
+    rows = [_person_out(UNASSIGNED, "Unassigned", "", "unassigned", True, profiles.get(None))]
+    rows += [_person_out(u.id, u.full_name, u.email, u.role, bool(u.is_active), profiles.get(u.id))
+             for u in _people_users(db, tenant.id)]
+    return {"allowed": bool(tenant.print_allowed), "auto_print_enabled": bool(tenant.auto_print_enabled), "rows": rows}
+
+
+class ProfileIn(BaseModel):
+    tenant_id: str | None = None
+    auto_print: bool | None = None
+    print_when: str | None = None
+    printer_id: str | None = None
+    desk: str | None = Field(default=None, max_length=120)
+    copies: int | None = None
+    hours_from: str | None = None
+    hours_to: str | None = None
+
+
+def _person_user_id(db: Session, tenant_id: str, key: str) -> str | None:
+    if key == UNASSIGNED:
+        return None
+    u = db.get(User, key)
+    if u is None or u.tenant_id != tenant_id or u.role not in (OPERATOR, GK2):
+        raise HTTPException(status_code=404, detail="User not found")
+    return u.id
+
+
+@router.put("/people/{key}")
+def save_person(key: str, body: ProfileIn, db: Session = Depends(get_db),
+                scope: TenantScope = Depends(get_tenant_scope), _u: User = Depends(_admin)) -> dict:
+    tenant = _tenant_or_404(db, scope, body.tenant_id)
+    _require_allowed(tenant)
+    uid = _person_user_id(db, tenant.id, key)
+    try:
+        pp = pr.save_profile(db, tenant.id, uid, body.model_dump(exclude_unset=True, exclude={"tenant_id"}))
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    db.commit()
+    return {"key": key, **pr.profile_dict(pp)}
+
+
+class BulkIn(BaseModel):
+    tenant_id: str | None = None
+    keys: list[str] = Field(min_length=1, max_length=1000)
+    auto_print: bool | None = None
+    print_when: str | None = None
+    printer_id: str | None = None
+
+
+@router.post("/people/bulk")
+def save_people_bulk(body: BulkIn, db: Session = Depends(get_db),
+                     scope: TenantScope = Depends(get_tenant_scope), _u: User = Depends(_admin)) -> dict:
+    """All or nothing: one bad row (e.g. auto print on with no printer) saves none of them."""
+    tenant = _tenant_or_404(db, scope, body.tenant_id)
+    _require_allowed(tenant)
+    changes = body.model_dump(exclude_unset=True, exclude={"tenant_id", "keys"})
+    if not changes:
+        raise HTTPException(status_code=422, detail="Nothing to change.")
+    names = {u.id: u.full_name for u in _people_users(db, tenant.id)}
+    for key in dict.fromkeys(body.keys):
+        uid = _person_user_id(db, tenant.id, key)
+        try:
+            pr.save_profile(db, tenant.id, uid, changes)
+        except ValueError as e:
+            db.rollback()
+            who = "Unassigned" if uid is None else names.get(uid, "a user")
+            raise HTTPException(status_code=422, detail=f"{who}: {e}") from None
+    db.commit()
+    return {"saved": len(set(body.keys))}
+
+
 # ======================================================================== job users (Print pages)
 
 def _job_tenant(db: Session, job_id: str, scope: TenantScope, user: User):
@@ -343,8 +438,11 @@ def available_printers(job_id: str, db: Session = Depends(get_db), scope: Tenant
         if a is None or a.revoked_at is not None:
             continue
         printers.append({"id": p.id, "name": p.name, "location": p.location, "online": pr.agent_online(a)})
+    mine = pr.get_profile(db, tenant.id, user.id) if user.tenant_id == tenant.id else None
     return {"allowed": True, "printers": printers, "can_send": user.role != MANAGER,
-            "cover_sheet": bool(tenant.print_cover_sheet)}
+            "cover_sheet": bool(tenant.print_cover_sheet),
+            "my_setting": ({**pr.profile_dict(mine), "auto_print_enabled": bool(tenant.auto_print_enabled)}
+                           if mine is not None else None)}
 
 
 @router.post("/send-job/{job_id}")
@@ -367,7 +465,9 @@ async def send_job_to_printer(job_id: str, printer_id: str = Form(...), file: Up
     if not pdf.startswith(b"%PDF") or pages == 0:
         raise HTTPException(status_code=422, detail="That is not a readable PDF.")
     if tenant.print_cover_sheet:
-        cover = pr.cover_sheet_pdf(assigned=_operator_name(db, job), job_reference=job.reference,
+        owner_profile = pr.profile_for_job(db, job)
+        cover = pr.cover_sheet_pdf(assigned=_operator_name(db, job), desk=owner_profile.desk if owner_profile else "",
+                                   job_reference=job.reference,
                                    hbl=_hbl_no(db, job), mode=_shipment_mode(db, job),
                                    customer=_customer_name(db, job), branch=_erp_branch(db, job),
                                    pages=pages, kind="manual", sent_by=user.full_name)

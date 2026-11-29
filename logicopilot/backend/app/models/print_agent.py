@@ -90,3 +90,23 @@ class PrintJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     possibly_duplicate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     requested_by_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
+class PrintProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One user's printing settings, set by the Tenant Admin (P3). user_id NULL = the company's
+    "Unassigned" row: used for a job that has no assigned operator.
+
+    A job prints with its ASSIGNED OPERATOR's profile (or Unassigned's), once, at print_when."""
+
+    __tablename__ = "print_profiles"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    auto_print: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # ready_for_review (extraction finished) | after_erp (ERP entry succeeded)
+    print_when: Mapped[str] = mapped_column(String(20), nullable=False, default="ready_for_review")
+    printer_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("printers.id", ondelete="SET NULL"), nullable=True)
+    desk: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    copies: Mapped[int | None] = mapped_column(Integer, nullable=True)          # None = the printer's default
+    hours_from: Mapped[str] = mapped_column(String(5), nullable=False, default="")   # "09:00", "" = any time
+    hours_to: Mapped[str] = mapped_column(String(5), nullable=False, default="")

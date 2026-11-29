@@ -20,10 +20,21 @@ export interface PrintJobRow {
   pages: number; copies: number; attempts: number; error: string | null; possibly_duplicate: boolean;
   created_at: string; printed_at: string | null; expires_at: string | null;
 }
+export interface PrintProfile {
+  auto_print: boolean; print_when: "ready_for_review" | "after_erp"; printer_id: string | null; desk: string;
+  copies: number | null; hours_from: string; hours_to: string;
+}
+export interface PersonRow extends PrintProfile {
+  key: string; name: string; email: string; role: string; active: boolean;
+}
 export interface AvailablePrinters {
   allowed: boolean; can_send: boolean; cover_sheet?: boolean;
   printers: { id: string; name: string; location: string; online: boolean }[];
+  my_setting?: (PrintProfile & { auto_print_enabled: boolean }) | null;
 }
+export const PRINT_WHEN_LABEL: Record<string, string> = {
+  ready_for_review: "Ready for review", after_erp: "After ERP submitted",
+};
 
 const t = (tenantId?: string) => (tenantId ? { tenant_id: tenantId } : {});
 
@@ -74,3 +85,11 @@ export function sendJobToPrinter(jobId: string, printerId: string, pdf: Blob) {
     `/printing/send-job/${jobId}`, form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 180000 },
   ).then((r) => r.data);
 }
+
+export const listPeople = (tenantId?: string) =>
+  apiClient.get<{ allowed: boolean; auto_print_enabled: boolean; rows: PersonRow[] }>("/printing/people", { params: t(tenantId) })
+    .then((r) => r.data);
+export const savePerson = (key: string, body: Partial<PrintProfile>, tenantId?: string) =>
+  apiClient.put<PrintProfile & { key: string }>(`/printing/people/${key}`, { ...body, ...t(tenantId) }).then((r) => r.data);
+export const savePeopleBulk = (keys: string[], body: Partial<Pick<PrintProfile, "auto_print" | "print_when" | "printer_id">>, tenantId?: string) =>
+  apiClient.post<{ saved: number }>("/printing/people/bulk", { keys, ...body, ...t(tenantId) }).then((r) => r.data);

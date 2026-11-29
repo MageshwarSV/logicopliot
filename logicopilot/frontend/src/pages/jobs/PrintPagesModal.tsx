@@ -132,7 +132,10 @@ export function PrintPagesModal({
       setOffice(a);
       let last = "";
       try { last = window.localStorage.getItem(OFFICE_PRINTER_KEY) ?? ""; } catch { /* storage blocked */ }
-      setOfficePrinter(a.printers.some((p) => p.id === last) ? last : (a.printers[0]?.id ?? ""));
+      const mine = a.my_setting?.printer_id ?? "";
+      // Your own printer first (set by the Tenant Admin), then the one used last here, then the first.
+      setOfficePrinter(a.printers.some((p) => p.id === mine) ? mine
+        : a.printers.some((p) => p.id === last) ? last : (a.printers[0]?.id ?? ""));
     }).catch(() => setOffice(null));
   }, [jobId]);
   const showOffice = !!office?.allowed && office.can_send && office.printers.length > 0;
@@ -333,6 +336,13 @@ export function PrintPagesModal({
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700">
           {error && <p className="mr-auto text-xs text-rose-600">{error}</p>}
           {!error && sent && <p className="mr-auto text-xs font-medium text-emerald-700 dark:text-emerald-300">✓ {sent}</p>}
+          {!error && !sent && showOffice && office?.my_setting?.printer_id && (
+            <p className="mr-auto text-xs text-slate-500" title="Set by your Tenant Admin">
+              Your printer: {office.printers.find((p) => p.id === office.my_setting?.printer_id)?.name ?? "—"}
+              {" · "}auto print {office.my_setting.auto_print && office.my_setting.auto_print_enabled
+                ? printingApi.PRINT_WHEN_LABEL[office.my_setting.print_when].toLowerCase() : "off"}
+            </p>
+          )}
           <button onClick={() => build("download")} disabled={busy !== null}
             className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
             {busy === "download" ? "Building…" : "Download PDF"}
