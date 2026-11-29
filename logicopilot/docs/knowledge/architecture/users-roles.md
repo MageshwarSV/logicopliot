@@ -32,6 +32,32 @@ The cross-tenant roles are `super_admin`, `admin`, `saas_finance`, `support`
 (`CROSS_TENANT_ROLES`). The database enforces it: these roles **must** have no tenant, every
 other role **must** have one.
 
+```mermaid
+flowchart TD
+  subgraph AX["Axiora - no tenant"]
+    SA["Super Admin"]
+    AD["Admin"]
+    FIN["SaaS Finance"]
+    SUP["Production Support"]
+  end
+  subgraph CU["One customer - tenant"]
+    TA["Tenant Admin"]
+    OP["Gate Keeper 1 - Operator"]
+    G2["Gate Keeper 2"]
+    MG["Manager - read only"]
+    APP["App login - Manager phone app"]
+  end
+  SA -- "creates" --> AD
+  SA -- "creates" --> FIN
+  SA -- "creates" --> SUP
+  SA -- "creates" --> TA
+  SA -- "creates" --> APP
+  TA -- "creates" --> OP
+  TA -- "creates" --> G2
+  TA -- "creates" --> MG
+  OP -. "Final Submit for Approval" .-> G2
+```
+
 ### Custom user types
 A Tenant Admin can create their own types on **Masters** (for example "Supervisor"). Each type has
 a base role (operator, gk2 or manager) and its own **write allowed** switch. The user's real role is

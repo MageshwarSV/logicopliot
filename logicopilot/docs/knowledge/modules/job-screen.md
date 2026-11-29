@@ -87,6 +87,32 @@ The backend also tracks "Dump Data" and "Manual Data Entry" as operator stages.
 - Field labels come only from the template's `display_label` (since 2026-11-28).
 
 ### 5. GK1 submit and GK2 approval
+
+```mermaid
+stateDiagram-v2
+  state "Document Capture" as DC
+  state "Required Details Review" as RDR
+  state "Cross Docs Verification" as CDV
+  state "Pending GK2 Approval" as GK2
+  state "AI - Preparing for ERP" as PREP
+  state "ERP Entry Process Started" as ERP
+  state "AI - ERP Submitted" as DONE
+  state "Failed" as FAIL
+  [*] --> DC : mail or upload
+  DC --> RDR : extracted
+  RDR --> CDV
+  CDV --> GK2 : Final Submit for Approval
+  CDV --> PREP : Final Submit, GK2 off for the mode
+  GK2 --> RDR : sent back to GK1
+  GK2 --> PREP : Final Approve and Proceed
+  PREP --> FAIL : pre-ERP check fails
+  PREP --> ERP : Excel built and checked
+  ERP --> DONE : accepted
+  ERP --> FAIL : ERP refused
+  FAIL --> PREP : fix, Retry and Proceed
+  DONE --> [*]
+```
+
 - GK1 presses **Final Submit for Approval**. It requires Cross Docs Verification approved.
 - If GK2 is required for the job's shipment mode, the job goes to **Pending GK2 Approval**.
 - If the Tenant Admin turned GK2 off for that mode, the button reads **Final Submit** and the

@@ -4,7 +4,7 @@
  *
  *  Written pages come from docs/knowledge in the repository (they change in the same commit as
  *  the code); Database, APIs, Settings and Change History are read live from the code. */
-import { useEffect, useMemo, useState, type ReactNode, type SVGProps } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type SVGProps } from "react";
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -172,10 +172,52 @@ function Avatar({ name }: { name: string }) {
   );
 }
 
+/** Draws every ```mermaid block of a page as a diagram (flowcharts, sequences, states) - the
+ *  diagram's source stays plain text in the .md file, so it is changed in the same commit as the
+ *  code. Mermaid is loaded only when a page has a diagram. A diagram that fails to parse keeps
+ *  its source on screen instead of breaking the page. */
+let mermaidSeq = 0;
+async function drawDiagrams(root: HTMLElement) {
+  const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"));
+  if (!blocks.length) return;
+  const { default: mermaid } = await import("mermaid");
+  const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  mermaid.initialize({
+    startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "base",
+    fontFamily: "inherit",
+    // Plain SVG text, not HTML inside the drawing: the sanitizer below keeps SVG text but
+    // strips HTML labels, which left every box empty.
+    htmlLabels: false,
+    flowchart: { htmlLabels: false, useMaxWidth: true },
+    themeVariables: dark ? {} : {
+      primaryColor: "#eef2ff", primaryBorderColor: "#818cf8", primaryTextColor: "#1e293b",
+      lineColor: "#94a3b8", secondaryColor: "#ecfdf5", tertiaryColor: "#f8fafc",
+    },
+  });
+  for (const code of blocks) {
+    const pre = code.parentElement;
+    if (!pre || !root.contains(pre)) continue;
+    try {
+      const { svg } = await mermaid.render(`kb-diagram-${++mermaidSeq}`, code.textContent ?? "");
+      const fig = document.createElement("figure");
+      fig.className = "kb-diagram";
+      fig.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ["foreignObject"] });
+      pre.replaceWith(fig);
+    } catch {
+      // Leave the source visible - a typo in one diagram must not hide the page.
+    }
+  }
+}
+
 function Markdown({ text }: { text: string }) {
   const html = useMemo(() => DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }) as string), [text]);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (ref.current) void drawDiagrams(ref.current);
+  }, [html]);
   return (
     <div
+      ref={ref}
       className="kb-prose max-w-none text-[15px] leading-7 text-slate-700 dark:text-slate-300
         [&_a]:font-medium [&_a]:text-indigo-600 [&_a]:underline dark:[&_a]:text-indigo-400
         [&_blockquote]:my-4 [&_blockquote]:border-l-4 [&_blockquote]:border-indigo-300 [&_blockquote]:bg-indigo-50/50 [&_blockquote]:px-4 [&_blockquote]:py-2 dark:[&_blockquote]:bg-indigo-500/5
@@ -186,6 +228,8 @@ function Markdown({ text }: { text: string }) {
         [&_li]:my-1 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-3 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6
         [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-slate-900 [&_pre]:p-4 [&_pre]:text-[13px] [&_pre]:leading-6 [&_pre]:text-slate-100
         [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-slate-100
+        [&_.kb-diagram]:my-6 [&_.kb-diagram]:flex [&_.kb-diagram]:justify-center [&_.kb-diagram]:overflow-x-auto [&_.kb-diagram]:rounded-2xl [&_.kb-diagram]:border [&_.kb-diagram]:border-slate-200 [&_.kb-diagram]:bg-white [&_.kb-diagram]:p-5 dark:[&_.kb-diagram]:border-slate-700 dark:[&_.kb-diagram]:bg-slate-900
+        [&_.kb-diagram_svg]:h-auto [&_.kb-diagram_svg]:max-w-full
         [&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:text-sm
         [&_td]:border [&_td]:border-slate-200 [&_td]:px-3 [&_td]:py-2 [&_td]:align-top dark:[&_td]:border-slate-700
         [&_th]:border [&_th]:border-slate-200 [&_th]:bg-slate-50 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold dark:[&_th]:border-slate-700 dark:[&_th]:bg-slate-800"

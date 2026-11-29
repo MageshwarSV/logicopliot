@@ -37,6 +37,21 @@ It was asked for by 4S Logistics. Today it is used for Bangalore jobs on 4S temp
 8. **Workbook build.** When the ERP Excel is built for an auto job, `complete_for_erp` makes sure
    no mandatory column goes out empty, and the filled values are added to the note.
 
+```mermaid
+flowchart TD
+  A["Extraction finishes"] --> B{"Tenant allows Auto ERP<br/>and template rule on?"}
+  B -- "no" --> M["Normal review by people"]
+  B -- "yes" --> C{"Already sent<br/>to the ERP once?"}
+  C -- "yes" --> M
+  C -- "no" --> D{"Ready ERP script<br/>and Excel entry?"}
+  D -- "no" --> H["Held for review<br/>reason in the Auto ERP note"]
+  D -- "yes" --> E{"Job's branch in the rule's list?<br/>empty list = every branch"}
+  E -- "no" --> M
+  E -- "yes" --> F["Fill empty choices<br/>apply tariff codes"]
+  F --> G["Mark auto_erp_submitted<br/>skip GK2, write the note"]
+  G --> Q["Same ERP queue and robot<br/>as a manual submit"]
+```
+
 ## Filling empty values
 **Required operator-pick fields** (`fill_operator_defaults`, `auto_erp_match.py`):
 - **Importer name**: the importer name on the documents matched against the Importer master.

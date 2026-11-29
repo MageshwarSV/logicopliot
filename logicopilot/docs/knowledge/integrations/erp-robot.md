@@ -42,6 +42,30 @@ customer/stream in the ERP Script Recorder, and the robot replays it for every j
    did: status, captured values (ERP job number), the screenshot of where a failed run stopped,
    and any ERP alerts the script did not cover.
 
+```mermaid
+sequenceDiagram
+  autonumber
+  participant J as Job
+  participant Q as ERP queue (Redis, oldest first)
+  participant W as ERP worker
+  participant L as Login (shared or branch)
+  participant E as ERP (LiveImpex)
+  J->>Q: job id queued, status Preparing for ERP
+  Q->>W: oldest job first
+  W->>W: build ERP Excel, find the ready script
+  W->>L: ask for a logged-in session
+  L-->>W: saved session at the checkpoint
+  loop every step
+    W->>E: click, type, select or upload
+    E-->>W: next screen
+    alt Invalid Data Found on screen
+      W->>J: Failed, with the ERP's words and a screenshot
+    end
+  end
+  E-->>W: ERP job number
+  W->>J: persist_run_outcome, AI - ERP Submitted
+```
+
 ## Step types
 Recorded steps include: navigate, click, double click, fill, select, autocomplete, radio, check,
 pick date, upload, download, get text, assert text, screenshot, wait / wait for / wait until gone /

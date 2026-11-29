@@ -38,6 +38,16 @@ summary: One line shown in lists and search.
 - **Where in the code** (files / functions) and **settings** that change it.
 - **Design decisions**: what was chosen, what was rejected, and why (or a page in `decisions/`).
 
+## Diagrams
+Where a flow, a sequence or a status path is easier to see than to read, add a diagram as a
+` ```mermaid ` code block - the Hub draws it (flowchart, sequenceDiagram, stateDiagram-v2). It
+stays text in the page, so it is changed in the same commit as the code.
+
+- `flowchart TD` (top to bottom) reads best; left-to-right only for 5 boxes or fewer.
+- Put every label in double quotes; `<br/>` breaks a line. Do not start a line with `+` or `-`.
+- A diagram that does not parse shows its source instead - open the page and check it.
+- No server addresses, passwords or personal details in a diagram either.
+
 ## What you do NOT write by hand
 The Hub reads these live from the code: **database tables**, **API endpoints**, **settings names**
 and the **change history** - don't copy full lists of them into a page. Naming the few settings

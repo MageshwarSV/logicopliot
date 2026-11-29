@@ -74,6 +74,19 @@ behaviour instead.
 - The check is skipped for a template that is not Excel entry, or when the job has a hand-edited
   ERP Excel. A rule with a broken pattern never blocks a job.
 
+```mermaid
+flowchart TD
+  A["Job about to go to the ERP<br/>GK2 approval, Final Submit, Submit Entry, Auto ERP"] --> S{"Excel entry template and<br/>no hand-edited ERP Excel?"}
+  S -- "no" --> SK["Check skipped"] --> E
+  S -- "yes" --> C["Every cell checked against its column rules<br/>and the source field's own pattern"]
+  C --> OK{"All pass?"}
+  OK -- "yes" --> E["Sent to the ERP robot"]
+  OK -- "no" --> F["Stopped before the ERP<br/>ERP status failed, Fix card shown"]
+  F --> X["Operator fixes the boxes<br/>and presses Retry"]
+  X --> A
+  LV["Live check during review<br/>after every save"] -.-> C
+```
+
 ### 5. ERP Field Configuration page
 - Pick a template. Two views: **By document** (default - each field as the operator sees it,
   grouped by document, with every sheet / column it feeds) and **By column** (every ERP column,

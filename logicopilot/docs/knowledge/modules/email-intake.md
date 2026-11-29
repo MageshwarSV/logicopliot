@@ -21,6 +21,28 @@ Word and Excel files. After intake the documents go to [classification](classifi
 then [extraction](extraction.md).
 
 ## How it works - Email Puller
+
+```mermaid
+flowchart TD
+  P["Poll every EMAIL_POLL_MINUTES<br/>skipped while paused"] --> H["Harvest today's unread mail<br/>IMAP PEEK, mail stays unread"]
+  H --> C["Claim by Message-ID<br/>in email_seen"]
+  C --> S{"Pre-alert covers<br/>several HAWBs?"}
+  S -- "yes" --> SP["One task per shipment"] --> D
+  S -- "no" --> D{"Same sender and BL/AWB<br/>in the last 30 days?"}
+  D -- "yes" --> DUP["Held on the<br/>Duplicate Emails list"]
+  D -- "no" --> U["Unpack zips, convert images,<br/>Word and Excel"]
+  U --> R{"Mailbox routed<br/>to one template?"}
+  R -- "no, shared inbox" --> W{"AI matches exactly<br/>one customer?"}
+  W -- "no" --> PM["Pending Mail<br/>Super Admin chooses"]
+  W -- "yes" --> J
+  R -- "yes" --> J["Job and empty<br/>document slots created"]
+  J --> O["OCR and classify every page"]
+  O -.-> UC["Pages that fit no slot<br/>kept as Unclassified"]
+  O --> X{"Start extraction automatically<br/>and required slots filled?"}
+  X -- "yes" --> E["Extraction starts"]
+  X -- "no" --> WT["Waits for the operator"]
+```
+
 1. **Poll.** A background thread runs `pull_inbox` every few minutes (setting
    `EMAIL_POLL_MINUTES`). Only one worker process runs the poller. If the previous cycle is still
    running, the new one is skipped. A Super Admin can pause all pulling (`email_pull_paused`),
