@@ -14,6 +14,10 @@ export const superAdminFeatures = [
   { path: "/super-admin/tenant-admins", navLabel: "Tenant Admins", group: "Customers", order: 1.2 },
 
   { path: "/super-admin/template-list", navLabel: "All Templates", group: "Templates", order: 2 },
+  // Template Creation (2026-11-29, was the "Customer Onboarding" group with Steps 0-6): one item
+  // opening Step 0; the steps are reached through each step page's own step bar. The path is
+  // the whole /super-admin/onboarding area, so the item stays highlighted on every step.
+  { path: "/super-admin/onboarding", navLabel: "Template Creation", group: "Templates", order: 2.5 },
   // (Customer Template Mapping / template creation removed from the menu 2026-11-29: it opens
   // from All Templates - New Template in a new window, View / Edit in place.)
   // Where a template's marks and transformations are reviewed and approved - the work of
@@ -23,7 +27,7 @@ export const superAdminFeatures = [
   // conditions, a recurring cover sheet) - the page existed but had no menu entry.
   // The global Indian Customs Tariff (ICEGATE) CTH master - every tenant, every stream.
   { path: "/super-admin/customs-tariff", navLabel: "Indian Customs Tariff (ICEGATE)", group: "Document Rules", order: 5.4 },
-  { path: "/super-admin/filter-pages", navLabel: "Filter Pages", group: "Document Rules", order: 5.5 },
+  { path: "/super-admin/filter-pages", navLabel: "Filter Pages", group: "Templates", order: 5.5 },
   // (Document Processing moved 2026-11-29: All Templates > ... > Document Processing, per template.)
   // Fields operators keep correcting on many different jobs - where an extraction prompt needs
   // work (app/core/field_edits.py).
@@ -34,17 +38,6 @@ export const superAdminFeatures = [
   // Connect any Gmail/Zoho mailbox (independent of any operator user) and assign it a
   // Tenant + Template - replaces the old per-user mailbox card on the Tenant Admin's own
   // "New User" form.
-  // Customer Onboarding (2026-11-24): the new step-by-step onboarding, built alongside the
-  // existing wizard (which stays untouched until this replaces it). Step 1 - ERP fields.
-  { path: "/super-admin/onboarding/start", navLabel: "Step 0 - Choose Template", group: "Customer Onboarding", order: 5.94 },
-  { path: "/super-admin/onboarding/erp-fields", navLabel: "Step 1 - ERP Field Mapping", group: "Customer Onboarding", order: 5.95 },
-  { path: "/super-admin/onboarding/document-mapping", navLabel: "Step 2 - Document Mapping", group: "Customer Onboarding", order: 5.96 },
-  // Recommended workflow (2026-11-26): 3 Prompts & Test, 4 Field Configuration, 5 Screen Designer
-  // (layout once the fields are final), 6 Template Settings & Go Live.
-  { path: "/super-admin/onboarding/prompts", navLabel: "Step 3 - Prompts & Test", group: "Customer Onboarding", order: 5.965 },
-  { path: "/super-admin/onboarding/field-config", navLabel: "Step 4 - Field Configuration", group: "Customer Onboarding", order: 5.97 },
-  { path: "/super-admin/onboarding/screen-designer", navLabel: "Step 5 - Screen Designer", group: "Customer Onboarding", order: 5.98 },
-  { path: "/super-admin/onboarding/template-settings", navLabel: "Step 6 - Template Settings & Go Live", group: "Customer Onboarding", order: 5.99 },
 
   { path: "/super-admin/email-puller", navLabel: "Email Puller", group: "ERP & Integrations", order: 6 },
   { path: "/super-admin/erp-scripts", navLabel: "ERP Script Management", group: "ERP & Integrations", order: 7 },
@@ -73,7 +66,6 @@ export const SUPER_ADMIN_FEATURE_GROUPS = [
   "Customers",
   "Templates",
   "Document Rules",
-  "Customer Onboarding",
   "ERP & Integrations",
   "Finance & System",
   "Platform Settings",
