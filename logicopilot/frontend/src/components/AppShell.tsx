@@ -230,10 +230,18 @@ export function AppShell({
 
   // Office printing: the Tenant Admin's "Printers" link only once the SaaS Admin has allowed it.
   const [printingAllowed, setPrintingAllowed] = useState(false);
+  const [printingProblems, setPrintingProblems] = useState(0);
   useEffect(() => {
     if (user?.role !== "tenant_admin") return;
     let alive = true;
-    printingApi.getSettings().then((s) => alive && setPrintingAllowed(s.allowed)).catch(() => {});
+    printingApi.getSettings().then((s) => {
+      if (!alive) return;
+      setPrintingAllowed(s.allowed);
+      if (s.allowed) {
+        printingApi.getOverview().then((ov) => alive && setPrintingProblems(
+          ov.agents.filter((x) => x.problem).length + ov.failed_today)).catch(() => {});
+      }
+    }).catch(() => {});
     return () => { alive = false; };
   }, [user?.role]);
 
@@ -356,7 +364,10 @@ export function AppShell({
                   </Link>
                   {printingAllowed && (
                     <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>
-                      <PrinterIcon /> Printers
+                      <PrinterIcon /> <span className="min-w-0 flex-1 truncate">Printers</span>
+                      {printingProblems > 0 && (
+                        <span title="Printing needs attention" className="rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white">{printingProblems}</span>
+                      )}
                     </Link>
                   )}
 

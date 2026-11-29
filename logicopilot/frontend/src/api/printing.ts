@@ -94,3 +94,12 @@ export const savePerson = (key: string, body: Partial<PrintProfile>, tenantId?: 
   apiClient.put<PrintProfile & { key: string }>(`/printing/people/${key}`, { ...body, ...t(tenantId) }).then((r) => r.data);
 export const savePeopleBulk = (keys: string[], body: Partial<Pick<PrintProfile, "auto_print" | "print_when" | "printer_id">>, tenantId?: string) =>
   apiClient.post<{ saved: number }>("/printing/people/bulk", { keys, ...body, ...t(tenantId) }).then((r) => r.data);
+
+export interface PrintOverview {
+  agents: { id: string; tenant_id: string; tenant_name: string; name: string; online: boolean; last_seen_at: string | null;
+    version: string; printers: number; offline_minutes: number; problem: boolean }[];
+  printed_today: number; failed_today: number; waiting_long: number; office_hours: boolean;
+  failed: { id: string; tenant_id: string; tenant_name: string; title: string; printer: string; error: string | null;
+    kind: string; job_id: string | null; updated_at: string; can_retry: boolean }[];
+}
+export const getOverview = () => apiClient.get<PrintOverview>("/printing/overview").then((r) => r.data);

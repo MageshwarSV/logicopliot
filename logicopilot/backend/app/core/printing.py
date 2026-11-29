@@ -391,3 +391,59 @@ def test_page_pdf(printer: Printer, agent: PrintAgent, tenant_name: str) -> byte
     data = doc.tobytes(garbage=3, deflate=True)
     doc.close()
     return data
+
+
+# ---------------------------------------------------------------- monitoring (P5)
+
+AGENT_ALERT_AFTER = timedelta(minutes=10)      # silent this long (with printers) = a problem
+OFFICE_HOURS = (9, 19)                          # IST, Monday-Saturday: offline outside is expected
+WAITING_TOO_LONG = timedelta(minutes=30)
+
+
+def in_office_hours(now: datetime | None = None) -> bool:
+    local = (now or _now()).astimezone(timezone(timedelta(hours=5, minutes=30)))
+    return local.weekday() < 6 and OFFICE_HOURS[0] <= local.hour < OFFICE_HOURS[1]
+
+
+def overview(db: Session, tenant_id: str | None = None) -> dict:
+    """Agents, today's counts and recent failed prints - for Application Health, the Support
+    panel, the Tenant Admin's Printers banner and the alerts. tenant_id None = every customer."""
+    from app.models.tenant import Tenant
+
+    now = _now()
+    ist = timezone(timedelta(hours=5, minutes=30))
+    day_start = now.astimezone(ist).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+    def scoped(q, model):
+        return q.filter(model.tenant_id == tenant_id) if tenant_id else q
+
+    names = {t.id: t.name for t in db.query(Tenant.id, Tenant.name)}
+    printers_by_agent: dict[str, int] = {}
+    printer_names: dict[str, str] = {}
+    for p in scoped(db.query(Printer), Printer):
+        printer_names[p.id] = p.name
+        if p.active:
+            printers_by_agent[p.agent_id] = printers_by_agent.get(p.agent_id, 0) + 1
+    agents = []
+    for a in scoped(db.query(PrintAgent).filter(PrintAgent.revoked_at.is_(None), PrintAgent.paired_at.isnot(None)), PrintAgent):
+        seen = _aware(a.last_seen_at)
+        silent = (now - seen) if seen else None
+        agents.append({
+            "id": a.id, "tenant_id": a.tenant_id, "tenant_name": names.get(a.tenant_id, ""), "name": a.name,
+            "online": agent_online(a), "last_seen_at": a.last_seen_at, "version": a.version,
+            "printers": printers_by_agent.get(a.id, 0),
+            "offline_minutes": int(silent.total_seconds() // 60) if silent and not agent_online(a) else 0,
+            "problem": bool(printers_by_agent.get(a.id) and (silent is None or silent > AGENT_ALERT_AFTER)),
+        })
+    jobs = scoped(db.query(PrintJob), PrintJob)
+    printed_today = jobs.filter(PrintJob.status == "printed", PrintJob.printed_at >= day_start).count()
+    failed_today = jobs.filter(PrintJob.status == "failed", PrintJob.updated_at >= day_start).count()
+    waiting_long = jobs.filter(PrintJob.status == "queued", PrintJob.created_at < now - WAITING_TOO_LONG,
+                               (PrintJob.not_before.is_(None)) | (PrintJob.not_before < now)).count()
+    failed = [{"id": j.id, "tenant_id": j.tenant_id, "tenant_name": names.get(j.tenant_id, ""), "title": j.title,
+               "printer": printer_names.get(j.printer_id, ""), "error": j.error, "kind": j.kind, "job_id": j.job_id,
+               "updated_at": j.updated_at, "can_retry": bool(j.file_path) or j.kind in ("ready_for_review", "after_erp")}
+              for j in jobs.filter(PrintJob.status == "failed", PrintJob.updated_at >= now - timedelta(days=7))
+              .order_by(PrintJob.updated_at.desc()).limit(50)]
+    return {"agents": agents, "printed_today": printed_today, "failed_today": failed_today,
+            "waiting_long": waiting_long, "failed": failed, "office_hours": in_office_hours(now)}

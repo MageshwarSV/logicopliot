@@ -117,7 +117,7 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     health = components(db)
     for b in health["components"]:
-        if b["status"] == DOWN:
+        if b["status"] == DOWN and b["key"] != "printing":   # printing raises its own, per agent (below)
             out.append((f"down:{b['key']}", f"{b['label']} is DOWN - {b['detail']}"))
     for q in health.get("queues") or []:
         if q.get("stale"):
@@ -129,6 +129,7 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
         refs = ", ".join(j.reference for j in new_failed[:10])
         key = "failed:" + ",".join(sorted(j.reference for j in new_failed))
         out.append((key[:120], f"{len(new_failed)} new failed job(s): {refs}"))
+    out += _printing_alerts(db, since)
     sla = get_config(db)["sla"]
     from app.api.v1.support import _issues
 
@@ -137,6 +138,32 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
         refs = ", ".join(i["reference"] for i in slow[:10])
         out.append(("slow:" + ",".join(sorted(i["reference"] for i in slow))[:100],
                     f"{len(slow)} job(s) past the SLA (extraction {sla['extraction']} min / ERP {sla['erp']} min): {refs}"))
+    return out
+
+
+def _printing_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
+    """Office printing: a print agent with printers silent past AGENT_ALERT_AFTER during office
+    hours (one alert per agent), and prints that failed after their retries."""
+    from app.core.printing import overview
+    from app.models.print_agent import PrintJob
+    from app.models.tenant import Tenant
+
+    if db.query(Tenant).filter(Tenant.print_allowed.is_(True)).first() is None:
+        return []
+    out: list[tuple[str, str]] = []
+    ov = overview(db)
+    if ov["office_hours"]:
+        for a in ov["agents"]:
+            if a["problem"]:
+                mins = a["offline_minutes"]
+                out.append((f"print_agent:{a['id']}", f"Print agent '{a['name']}' ({a['tenant_name']}) is offline"
+                            + (f" for {mins} min" if mins else "") + f" - its {a['printers']} printer(s) get nothing."))
+    failed = (db.query(PrintJob).filter(PrintJob.status == "failed", PrintJob.updated_at >= since)
+              .order_by(PrintJob.updated_at).all())
+    if failed:
+        what = "; ".join(f"{j.title.split(' · ')[0]} ({(j.error or 'failed')[:60]})" for j in failed[:5])
+        out.append(("print_failed:" + ",".join(sorted(j.id[:8] for j in failed))[:100],
+                    f"{len(failed)} print(s) failed after retries: {what}"))
     return out
 
 
@@ -177,6 +204,7 @@ def _push(db: Session, raised: list[tuple[str, str]]) -> None:
             if job is not None:
                 data["job_id"] = job.id
         title = ("Job failed" if key.startswith("failed:") else "Job delayed" if key.startswith("slow:")
+                 else "Print agent offline" if key.startswith("print_agent:") else "Print failed" if key.startswith("print_failed:")
                  else "Queue stuck" if key.startswith("queue:") else "Cargora is DOWN" if key.startswith("down:")
                  else "Cargora alert")
         try:

@@ -11,7 +11,9 @@ Tenant Admin / Super Admin (Tenant Admin > Printers, Super Admin > Tenants > Pri
   GET|POST /printing/printers, PATCH|DELETE /printing/printers/{id}
   POST /printing/printers/{id}/test           a one-page test print
   GET  /printing/jobs                         the queue (newest first)
-  POST /printing/jobs/{id}/cancel | /retry
+  POST /printing/jobs/{id}/cancel | /retry   (Retry also for Production Support)
+  GET  /printing/overview                     agents online/offline, today's counts, failed prints
+                                              (Support / Super Admin: every customer)
 
 Per-user settings (Tenant Admin / Super Admin; "unassigned" = the company's Unassigned row):
   GET  /printing/people                       every operator / GK2 + Unassigned, with their settings
@@ -47,11 +49,12 @@ from app.core import printing as pr
 from app.core.deps import TenantScope, get_db, get_tenant_scope, require_role
 from app.models.print_agent import PrintAgent, Printer, PrintJob, PrintProfile
 from app.models.tenant import Tenant
-from app.models.user import ADMIN, GK2, MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
+from app.models.user import ADMIN, GK2, MANAGER, OPERATOR, SUPER_ADMIN, SUPPORT, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/printing", tags=["printing"])
 agent_router = APIRouter(prefix="/print-agent", tags=["print agent"])
 _admin = require_role(TENANT_ADMIN, SUPER_ADMIN)
+_watch = require_role(TENANT_ADMIN, SUPER_ADMIN, SUPPORT)       # monitoring + Retry (Production Support)
 _job_reader = require_role(OPERATOR, GK2, TENANT_ADMIN, SUPER_ADMIN, ADMIN, MANAGER)
 _job_sender = require_role(OPERATOR, GK2, TENANT_ADMIN, SUPER_ADMIN, ADMIN)
 MAX_SEND_BYTES = 150 * 1024 * 1024
@@ -318,14 +321,25 @@ def cancel_print(print_job_id: str, db: Session = Depends(get_db), scope: Tenant
     return _job_out(pj)
 
 
+@router.get("/overview")
+def printing_overview(db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
+                      _u: User = Depends(_watch)) -> dict:
+    return pr.overview(db, scope.tenant_id)
+
+
 @router.post("/jobs/{print_job_id}/retry")
 def retry_print(print_job_id: str, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
-                _u: User = Depends(_admin)) -> dict:
+                _u: User = Depends(_watch)) -> dict:
     pj = _get(db, PrintJob, print_job_id, scope)
     if pj.status == "failed" and not pj.file_path and pj.kind in ("ready_for_review", "after_erp") and pj.job_id:
         pj.status, pj.attempts, pj.error, pj.not_before = "preparing", 0, None, None   # built again
     elif not pr.retry(pj):
         raise HTTPException(status_code=409, detail="Only a failed print can be retried.")
+    if _u.role == SUPPORT:
+        from app.models.support_activity import SupportActivity
+
+        db.add(SupportActivity(kind="retry", text=f"Retried print: {pj.title}"[:4000], tenant_id=pj.tenant_id,
+                               job_id=pj.job_id, user_id=_u.id))
     db.commit()
     return _job_out(pj)
 

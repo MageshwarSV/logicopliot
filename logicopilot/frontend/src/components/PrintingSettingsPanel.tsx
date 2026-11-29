@@ -11,6 +11,7 @@ import type { OfficePrinter, PrintAgent, PrintJobRow, PrintSettings, PrinterInpu
 import { Modal } from "./ui/Modal";
 import { Toggle } from "./ui/Toggle";
 import { PrintPeopleSection } from "./PrintPeopleSection";
+import { PrintingMonitorPanel } from "./PrintingMonitorPanel";
 import { formatDateTime } from "../utils/dateTime";
 
 function errText(e: unknown) {
@@ -135,6 +136,7 @@ export function PrintingSettingsPanel({ tenantId, canAllow }: { tenantId?: strin
 
       {settings.allowed && (
         <>
+          {!tenantId && <PrintingMonitorPanel allCustomers={false} compact />}
           <Section title="Printing options">
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               <div className="flex items-center gap-4 py-3 first:pt-0">
