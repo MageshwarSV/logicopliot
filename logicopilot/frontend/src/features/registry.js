@@ -54,7 +54,7 @@ export const superAdminFeatures = [
   { path: "/super-admin/erp-column-rules", navLabel: "ERP Field Configuration", group: "ERP & Integrations", order: 7.5 },
   { path: "/super-admin/entry-browser", navLabel: "Entry Browser", group: "ERP & Integrations", order: 8 },
 
-  { path: "/jobs", navLabel: "Jobs", group: "Operations", order: 9 },
+  // (Jobs removed from the Super Admin menu 2026-11-29; jobs still open from links, e.g. the dashboard.)
 
   { path: "/super-admin/billing", navLabel: "Billing & Usage", group: "Finance & System", order: 11 },
   // OpenAI's real daily cost next to the pages it paid for - collected nightly (app/core/api_cost.py).
@@ -74,6 +74,5 @@ export const SUPER_ADMIN_FEATURE_GROUPS = [
   "Document Rules",
   "Customer Onboarding",
   "ERP & Integrations",
-  "Operations",
   "Finance & System",
 ];
