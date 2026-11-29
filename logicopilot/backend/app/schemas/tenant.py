@@ -46,6 +46,9 @@ class TenantOut(BaseModel):
     role_write_enabled: dict[str, bool] | None = None
     gk2_required_by_mode: dict[str, bool] | None = None
     irn_pending_access_key: str | None = None
+    # Read-only, for the Tenants screen's feature badges (set elsewhere: Auto ERP / Printing panels).
+    auto_erp_allowed: bool = False
+    print_allowed: bool = False
 
 
 TRACKCONTAINER_PLANS = ("starter", "professional")

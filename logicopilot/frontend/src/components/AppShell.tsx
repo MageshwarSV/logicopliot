@@ -300,31 +300,53 @@ export function AppShell({
               ? "/jobs"
               : "/operator";
 
+  // Super Admin pages (2026-11-29 redesign): a dark purple sidebar and a breadcrumb. Every other
+  // role - and any page with its own rail (the job screen) - keeps the light sidebar unchanged.
+  const saDark = user?.role === "super_admin" && !sidebar;
+  // Below lg the dark sidebar is a drawer (the ☰ button in the header), so a phone or tablet gets
+  // the whole width for the page. Closes on every navigation.
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => { setDrawer(false); }, [location.pathname]);
+  const crumb = saDark ? superAdminFeatures.find((f) => location.pathname === f.path || location.pathname.startsWith(f.path + "/")) : undefined;
+
   return (
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2.5 px-6 py-5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-bold text-white">
+      {saDark && drawer && (
+        <div className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden" onClick={() => setDrawer(false)} aria-hidden />
+      )}
+      <aside className={saDark
+        ? `fixed inset-y-0 left-0 z-50 flex h-svh w-64 shrink-0 flex-col overflow-hidden bg-gradient-to-b from-[#2a1f7a] via-[#221a63] to-[#1a1450] text-white transition-transform duration-200 lg:relative lg:z-auto lg:translate-x-0 ${drawer ? "translate-x-0 shadow-2xl" : "-translate-x-full"}`
+        : "flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"}>
+        {saDark && (
+          <svg className="pointer-events-none absolute bottom-0 left-0 h-48 w-full opacity-40" viewBox="0 0 256 190" preserveAspectRatio="none" aria-hidden>
+            <path d="M0 120c50-30 110-20 160-50 40-24 70-60 96-70v190H0z" fill="url(#saw)" />
+            <defs><linearGradient id="saw" x1="0" y1="190" x2="256" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#6d5dfc" stopOpacity=".05" /><stop offset="1" stopColor="#8b7bff" stopOpacity=".6" /></linearGradient></defs>
+          </svg>
+        )}
+        <div className="relative flex items-center gap-2.5 px-6 py-5">
+          <div className={`flex items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 font-bold text-white ${saDark ? "h-10 w-10 rounded-xl text-base shadow-lg shadow-violet-900/40" : "h-8 w-8 text-sm"}`}>
             C
           </div>
-          <span className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">Cargora</span>
+          <span className={saDark ? "text-xl font-semibold tracking-tight text-white" : "text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50"}>Cargora</span>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4">
+        <nav className={`relative flex-1 overflow-y-auto px-3 py-4 ${saDark ? "sa-dark-scroll" : ""}`}>
           {/* A page with its own rail REPLACES the app links rather than adding to them.
               Inside a job the seven stages are the navigation; leaving Dashboard and Jobs
               above them gave two lists doing different jobs in one column, and the way back
               out is the "← All jobs" link at the top of the page itself. */}
           {sidebar ?? (
             <>
-          <Link to={dashboardPath} className={navClass(dashboardPath)}>
+          <Link to={dashboardPath} className={saDark
+            ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white"}`
+            : navClass(dashboardPath)}>
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
             </svg>
             Dashboard
           </Link>
 
-          {user?.role === "super_admin" && <SuperAdminNav pathname={location.pathname} />}
+          {user?.role === "super_admin" && <SuperAdminNav pathname={location.pathname} dark={saDark} />}
 
           {/* A Tenant Admin's "Jobs" opens in its own tab, and there the jobs screens look
               exactly like an operator's: the Workspace list (New Jobs, Missing Documents, ERP
@@ -554,6 +576,7 @@ export function AppShell({
         </nav>
 
         <UserMenu
+          dark={saDark}
           user={user}
           initials={user ? initials(user.full_name) : ""}
           onLogout={() => logout()}
@@ -564,16 +587,31 @@ export function AppShell({
         {/* Sticky: on a long job screen the title, the status and the way back all scrolled
             away, so which job you were in and how it was doing had to be remembered rather
             than read. z-20 keeps it over the pinned document preview underneath. */}
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90">
+        <header className={`sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 py-4 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 ${saDark ? "px-4 sm:px-6 lg:px-8" : "px-8"}`}>
           <div className="flex min-w-0 items-center gap-4">
+            {saDark && (
+              <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu"
+                className="-ml-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden dark:border-slate-700 dark:text-slate-300">
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" d="M4 7h16M4 12h16M4 17h16" /></svg>
+              </button>
+            )}
             {icon && (
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+              <div className={`h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 ${saDark ? "hidden sm:flex" : "flex"}`}>
                 {icon}
               </div>
             )}
             <div className="min-w-0">
-              <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">{title}</h1>
-              {subtitle && <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{subtitle}</p>}
+              {crumb && (
+                <nav aria-label="Breadcrumb" className="mb-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  <Link to="/super-admin" className="hover:text-indigo-600" aria-label="Dashboard">
+                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10" /></svg>
+                  </Link>
+                  <span aria-hidden>›</span><span>{crumb.group}</span>
+                  <span aria-hidden>›</span><span className="font-semibold text-slate-700 dark:text-slate-200">{crumb.navLabel}</span>
+                </nav>
+              )}
+              <h1 className={`${saDark ? "text-2xl font-bold" : "text-xl font-semibold"} tracking-tight text-slate-900 dark:text-slate-50`}>{title}</h1>
+              {subtitle && <p className={`mt-0.5 text-sm text-slate-500 dark:text-slate-400 ${saDark ? "hidden sm:block" : ""}`}>{subtitle}</p>}
             </div>
           </div>
           {/* The bell lives in the SHELL, not on any one page: an ERP submission finishes
@@ -602,7 +640,7 @@ export function AppShell({
           </div>
         </header>
         {user?.role === "super_admin" && <SystemAlertBanner />}
-        <main className="p-8">{children}</main>
+        <main className={saDark ? "p-4 sm:p-6 lg:p-8" : "p-8"}>{children}</main>
       </div>
     </div>
   );
@@ -614,11 +652,13 @@ export function AppShell({
  *  the same account page) and the always-visible Log out button. The menu opens upward, since
  *  the card sits at the very bottom of the screen. */
 function UserMenu({
-  user, initials, onLogout,
+  user, initials, onLogout, dark = false,
 }: {
   user: ReturnType<typeof useAuth>["user"];
   initials: string;
   onLogout: () => void;
+  /** On the Super Admin's dark purple sidebar. */
+  dark?: boolean;
 }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -645,7 +685,7 @@ function UserMenu({
     "flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-slate-700 transition-colors hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800";
 
   return (
-    <div ref={rootRef} className="relative border-t border-slate-200 p-4 dark:border-slate-800">
+    <div ref={rootRef} className={`relative border-t p-4 ${dark ? "border-white/10" : "border-slate-200 dark:border-slate-800"}`}>
       {open && (
         <div
           role="menu"
@@ -669,14 +709,14 @@ function UserMenu({
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="-m-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800"
+        className={`-m-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg p-2 text-left transition-colors ${dark ? "hover:bg-white/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
       >
         <Avatar name={user?.full_name ?? initials} url={user?.avatar_url} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">{user?.full_name}</p>
-          <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user?.email}</p>
+          <p className={`truncate text-sm font-medium ${dark ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>{user?.full_name}</p>
+          <p className={`truncate text-xs ${dark ? "text-indigo-200/80" : "text-slate-500 dark:text-slate-400"}`}>{user?.email}</p>
         </div>
-        <ChevronDownIcon className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-indigo-200" : "text-slate-500"} ${open ? "rotate-180" : ""}`} />
       </button>
       {user && <div className="mt-3"><RoleBadge role={user.role} /></div>}
 
@@ -702,7 +742,7 @@ const SA_GROUP_ICON: Record<string, (props: SVGProps<SVGSVGElement>) => ReactNod
 };
 const SA_OPEN_KEY = "cargora.sa-nav-open";
 
-function SuperAdminNav({ pathname }: { pathname: string }) {
+function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: boolean }) {
   const inGroup = (g: string) => superAdminFeatures.some((f) => f.group === g && pathname.startsWith(f.path));
   const [open, setOpen] = useState<Record<string, boolean>>(() => {
     try {
@@ -727,7 +767,9 @@ function SuperAdminNav({ pathname }: { pathname: string }) {
           const f = items[0];
           return (
             <Link key={g} to={f.path}
-              className={`${rowBase} ${here ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+              className={`${rowBase} ${dark
+                ? (here ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white")
+                : (here ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}`}>
               <Icon className="h-5 w-5 shrink-0" />{f.navLabel}
             </Link>
           );
@@ -736,24 +778,27 @@ function SuperAdminNav({ pathname }: { pathname: string }) {
         return (
           <div key={g}>
             <button type="button" onClick={() => toggle(g)} aria-expanded={isOpen}
-              className={`${rowBase} ${here ? "text-indigo-700 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"} ${here && !isOpen ? "bg-indigo-50 dark:bg-indigo-500/10" : ""}`}>
+              className={`${rowBase} ${dark
+                ? `${here ? "text-white" : "text-indigo-100 hover:bg-white/10 hover:text-white"} ${here && !isOpen ? "bg-white/10" : ""}`
+                : `${here ? "text-indigo-700 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"} ${here && !isOpen ? "bg-indigo-50 dark:bg-indigo-500/10" : ""}`}`}>
               <Icon className="h-5 w-5 shrink-0" />
               <span className="flex-1 text-left">{g}</span>
-              <span className="rounded-full bg-slate-100 px-1.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">{items.length}</span>
-              <ChevronDownIcon className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${isOpen ? "rotate-180" : ""}`} />
+              <span className={`rounded-full px-1.5 text-[10px] font-semibold ${dark ? "bg-white/10 text-indigo-100" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{items.length}</span>
+              <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-indigo-200" : "text-slate-400"} ${isOpen ? "rotate-180" : ""}`} />
             </button>
             {isOpen && (
-              <div className="mb-2 ml-5 mt-1 space-y-0.5 border-l border-slate-200 pl-3 dark:border-slate-700">
+              <div className={`mb-2 ml-5 mt-1 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
                 {items.map((f) => {
                   const active = pathname === f.path || (f.path !== "/jobs" && pathname.startsWith(f.path + "/"));
                   const step = /^Step (\d+) - (.+)$/.exec(f.navLabel);
                   return (
                     <Link key={f.path} to={f.path}
-                      className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition ${active
-                        ? "bg-indigo-600 font-semibold text-white shadow-sm dark:bg-indigo-500"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"}`}>
+                      className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition ${dark
+                        ? (active ? "bg-gradient-to-r from-indigo-500 to-violet-500 font-semibold text-white shadow-md shadow-violet-950/40" : "text-indigo-100/85 hover:bg-white/10 hover:text-white")
+                        : (active ? "bg-indigo-600 font-semibold text-white shadow-sm dark:bg-indigo-500"
+                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100")}`}>
                       {step && (
-                        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{step[1]}</span>
+                        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${active ? "bg-white/20 text-white" : dark ? "bg-white/10 text-indigo-100" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{step[1]}</span>
                       )}
                       <span className="truncate">{step ? step[2] : f.navLabel}</span>
                     </Link>
