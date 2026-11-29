@@ -16,6 +16,7 @@ import { PrintingSettingsPanel } from "../../components/PrintingSettingsPanel";
 import * as tenantsApi from "../../api/tenants";
 import * as usersApi from "../../api/users";
 import type { Tenant } from "../../types/tenant";
+import { formatDayMonYear } from "../../utils/dateTime";
 import type { User } from "../../types/auth";
 
 /** The full, ready-to-paste IRN Pending link for a tenant that already has its key. */
@@ -443,6 +444,7 @@ export function TenantsPage() {
                           </span>
                           <span className="min-w-0">
                             <span className="block font-semibold text-slate-900 dark:text-slate-100">{t.name}</span>
+                            {t.created_at && <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">Created: {formatDayMonYear(t.created_at)}</span>}
                             {location(t) ? (
                               <span className="mt-0.5 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400" title={t.billing_address ?? undefined}>
                                 <MapPinIcon className="h-3.5 w-3.5 shrink-0" />{location(t)}
@@ -480,6 +482,7 @@ export function TenantsPage() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-slate-900 dark:text-slate-100" title={t.name}>{t.name}</p>
                       <p className="flex items-center gap-1 text-xs text-slate-500"><MapPinIcon className="h-3.5 w-3.5 shrink-0" />{location(t) || "No city / state yet"}</p>
+                      {t.created_at && <p className="text-xs text-slate-400">Created: {formatDayMonYear(t.created_at)}</p>}
                     </div>
                     {menu(t)}
                   </div>

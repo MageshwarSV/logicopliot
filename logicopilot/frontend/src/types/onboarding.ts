@@ -99,6 +99,7 @@ export interface TemplateGroup {
   status: string;
   /** Which transport mode this template is for — one of MODES below. */
   mode?: string | null;
+  created_at?: string | null;
   ruling_prompt?: string | null;
   // Document Processing (Super Admin) - see TemplateGroup in the backend.
   auto_extract?: boolean;
