@@ -36,6 +36,14 @@ Rules: never force-push; never deploy production before SIT; stop if `--check` r
 - `.env` per server (AI model, keys, SMTP, Redis URL …).
 - Template / reference-data configuration is changed through the admin screens **per environment** (SIT and production separately).
 
+## Office printing
+- Automatic printing runs in the **worker** process (`PROCESS_ROLE` all/worker) and draws the
+  E-Docket with Playwright's Chromium. On production that is the **AI server**: install it there
+  (`venv/bin/playwright install --with-deps chromium`) before a customer switches automatic printing
+  on. Without it, sets still print, without the E-Docket and with a note.
+- The print agent runs at the customer's office, not on our servers; install steps in
+  `logicopilot/print-agent/README.md`.
+
 ## Backups
 Nightly 11:45 PM: production and SIT databases dumped to S3 (`deploy/backup/cargora-db-backup.sh`). Production keeps 35 daily + 12 monthly copies (locked); SIT keeps one week. Application Health shows the last backup.
 

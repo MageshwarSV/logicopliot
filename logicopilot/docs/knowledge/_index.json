@@ -14,6 +14,7 @@
     {"key": "cth-tariff", "name": "Customs tariff (CTH)"},
     {"key": "support", "name": "Production Support"},
     {"key": "mobile-app", "name": "Support phone app"},
+    {"key": "printing", "name": "Office printing"},
     {"key": "billing", "name": "Billing & invoices"},
     {"key": "users-roles", "name": "Users, roles & access"},
     {"key": "deployment", "name": "Deployment & servers"},

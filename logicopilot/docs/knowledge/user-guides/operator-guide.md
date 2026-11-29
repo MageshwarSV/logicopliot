@@ -128,6 +128,16 @@ use **Mark all as read** or **Dismiss** to clear them.
 - On **Duplicate Emails**, **Process as New Job** turns a held email into a job; delete removes it
   without creating a job.
 
+## 12. Office printing
+If your company uses office printing:
+- **Print pages → 🖨 Send to office printer** prints the pages you ticked on the office printer
+  (your own printer is chosen first; pick another for this one print). A cover sheet with your name
+  may print first.
+- If your Tenant Admin switched **automatic printing** on for you, each of your jobs prints by itself,
+  once - when it is ready for review, or after the ERP entry, as they set it. Print pages shows
+  "🖨 Printed automatically: …" for that job.
+- Your printer and timing are set by your Tenant Admin; Print pages shows them ("Your printer: …").
+
 ## Common questions
 **Why can't I move to the next stage?** A message under the stage says what is missing - usually a
 document not yet reviewed or a mandatory field still blank.

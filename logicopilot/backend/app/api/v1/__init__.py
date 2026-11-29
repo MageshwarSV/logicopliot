@@ -25,6 +25,7 @@ from app.api.v1.saas_finance import router as saas_finance_router
 from app.api.v1.support import router as support_router
 from app.api.v1.support_app import router as support_app_router
 from app.api.v1.knowledge import router as knowledge_router
+from app.api.v1.system_info import router as system_info_router
 from app.api.v1.printing import agent_router as print_agent_router, router as printing_router
 from app.api.v1.erp_rules import router as erp_rules_router
 from app.api.v1.manual_invoices import router as manual_invoices_router
@@ -70,6 +71,7 @@ api_router.include_router(saas_finance_router)
 api_router.include_router(support_router)
 api_router.include_router(support_app_router)
 api_router.include_router(knowledge_router)
+api_router.include_router(system_info_router)
 api_router.include_router(printing_router)
 api_router.include_router(print_agent_router)
 api_router.include_router(erp_rules_router)

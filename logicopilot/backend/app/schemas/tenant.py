@@ -10,6 +10,9 @@ class TenantCreate(BaseModel):
     name: str
     region: str | None = None
     currency: str | None = None
+    # Head office city and state (the state is the one the tax invoice uses - billing_state_*).
+    hq_city: str | None = None
+    billing_state_code: str | None = None
     # Which transport modes (app/core/modes.py) this client is licensed for. Empty/omitted =
     # unrestricted — every template creation offers all of them, same as before this existed.
     allowed_modes: list[str] | None = None
@@ -32,6 +35,12 @@ class TenantUpdate(BaseModel):
     # means a job of that shipment type skips GK2 review entirely once GK1 approves it - same
     # merge-not-replace contract as role_write_enabled.
     gk2_required_by_mode: dict[str, bool] | None = None
+    # Super Admin only (Tenants > Edit tenant): the name, head office city, and the address and
+    # state - the same address / state the tax invoice prints (billing_*), so they stay one value.
+    name: str | None = None
+    hq_city: str | None = None
+    billing_address: str | None = None
+    billing_state_code: str | None = None
 
 
 class TenantOut(BaseModel):
@@ -46,6 +55,13 @@ class TenantOut(BaseModel):
     role_write_enabled: dict[str, bool] | None = None
     gk2_required_by_mode: dict[str, bool] | None = None
     irn_pending_access_key: str | None = None
+    # Read-only, for the Tenants screen's feature badges (set elsewhere: Auto ERP / Printing panels).
+    auto_erp_allowed: bool = False
+    print_allowed: bool = False
+    hq_city: str | None = None
+    billing_state_name: str | None = None
+    billing_state_code: str | None = None
+    billing_address: str | None = None
 
 
 TRACKCONTAINER_PLANS = ("starter", "professional")

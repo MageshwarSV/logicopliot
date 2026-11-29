@@ -10,7 +10,8 @@
 
 export const superAdminFeatures = [
   { path: "/super-admin/tenants", navLabel: "Tenants", group: "Customers", order: 1.1 },
-  { path: "/super-admin/users", navLabel: "Users & Tenant Admins", group: "Customers", order: 1.2 },
+  // Customers' own administrators. Axiora's staff (Finance, Support) are Finance & System > Platform Team.
+  { path: "/super-admin/tenant-admins", navLabel: "Tenant Admins", group: "Customers", order: 1.2 },
 
   { path: "/super-admin/template-list", navLabel: "Document Templates", group: "Templates", order: 2 },
   // The step-by-step onboarding wizard - pairs a new customer with the template that reads
@@ -63,6 +64,8 @@ export const superAdminFeatures = [
   // since it affects every tenant equally and nobody else should be able to stop the whole
   // platform's document processing.
   { path: "/super-admin/settings", navLabel: "Platform Settings", group: "Finance & System", order: 12 },
+  // Axiora's own staff working across every customer: Finance and Production Support accounts.
+  { path: "/super-admin/platform-team", navLabel: "Platform Team", group: "Finance & System", order: 12.5 },
 ].sort((a, b) => a.order - b.order);
 
 // The groups, in render order - every item's own `group` must be one of these.

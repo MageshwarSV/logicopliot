@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -99,8 +100,14 @@ def create_tenant(
                 detail=f"Not a valid mode: {', '.join(bad)}",
             )
 
+    from app.core.tax_invoice import GST_STATES
+
+    state_code = (payload.billing_state_code or "").strip().zfill(2)[:2] if payload.billing_state_code else None
+    if state_code and state_code not in GST_STATES:
+        raise HTTPException(status_code=422, detail="Choose a state from the list.")
     tenant = Tenant(name=payload.name, region=payload.region, currency=payload.currency,
-                    allowed_modes=allowed_modes)
+                    allowed_modes=allowed_modes, hq_city=(payload.hq_city or "").strip()[:120] or None,
+                    billing_state_code=state_code, billing_state_name=GST_STATES.get(state_code or "") or None)
     db.add(tenant)
     try:
         db.flush()  # assign tenant.id; still one transaction with the admin below
@@ -174,6 +181,33 @@ def update_tenant(
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+    sent = payload.model_dump(exclude_unset=True)
+    profile = {k for k in ("name", "hq_city", "billing_address", "billing_state_code") if k in sent}
+    if profile:
+        if user.role != SUPER_ADMIN:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Only the SaaS Admin can change a customer's name or address.")
+        if "name" in profile:
+            name = (payload.name or "").strip()
+            if not name:
+                raise HTTPException(status_code=422, detail="The tenant name cannot be empty.")
+            clash = db.query(Tenant).filter(func.lower(Tenant.name) == name.lower(), Tenant.id != tenant.id).first()
+            if clash is not None:
+                raise HTTPException(status_code=409, detail=f"Another tenant is already called \"{clash.name}\".")
+            tenant.name = name[:255]
+        if "hq_city" in profile:
+            tenant.hq_city = (payload.hq_city or "").strip()[:120] or None
+        if "billing_address" in profile:
+            tenant.billing_address = (payload.billing_address or "").strip() or None
+        if "billing_state_code" in profile:
+            from app.core.tax_invoice import GST_STATES
+
+            code = (payload.billing_state_code or "").strip()
+            if code and code.zfill(2)[:2] not in GST_STATES:
+                raise HTTPException(status_code=422, detail="Choose a state from the list.")
+            tenant.billing_state_code = code.zfill(2)[:2] if code else None
+            tenant.billing_state_name = GST_STATES.get(tenant.billing_state_code or "") or None
 
     if payload.allowed_modes is not None:
         allowed_modes = sorted(set(payload.allowed_modes)) if payload.allowed_modes else None
@@ -1132,7 +1166,7 @@ def delete_tenant(
     """Delete a tenant and everything scoped to it: its admins + operators, templates
     (documents, marks, cross-doc links, reviews), ERP scripts, jobs (docs + field values),
     assignments, access requests, and the sessions of its users. Super Admin only."""
-    from sqlalchemy import text
+    from sqlalchemy import func, text
 
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:

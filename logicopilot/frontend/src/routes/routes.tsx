@@ -4,7 +4,8 @@ import { LoginPage } from "../pages/LoginPage";
 import { NotAuthorizedPage } from "../pages/NotAuthorizedPage";
 import { SuperAdminDashboard } from "../pages/super-admin/DashboardShell";
 import { TenantsPage } from "../pages/super-admin/TenantsPage";
-import { UsersAndAdminsPage } from "../pages/super-admin/UsersAndAdminsPage";
+import { TenantAdminsPage } from "../pages/super-admin/TenantAdminsPage";
+import { PlatformTeamPage } from "../pages/super-admin/PlatformTeamPage";
 import { TemplateCreationWizard } from "../pages/super-admin/template-wizard/TemplateCreationWizard";
 import { TemplateListPage } from "../pages/super-admin/TemplateListPage";
 import { ErpScriptsPage } from "../pages/super-admin/ErpScriptsPage";
@@ -95,13 +96,23 @@ export function AppRoutes() {
         }
       />
       <Route
-        path="/super-admin/users"
+        path="/super-admin/tenant-admins"
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>
-            <UsersAndAdminsPage />
+            <TenantAdminsPage />
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/super-admin/platform-team"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <PlatformTeamPage />
+          </ProtectedRoute>
+        }
+      />
+      {/* The old combined "Users & Tenant Admins" page (split 2026-11-29) - old links still land somewhere sensible. */}
+      <Route path="/super-admin/users" element={<Navigate to="/super-admin/tenant-admins" replace />} />
       <Route
         path="/super-admin/template-creation"
         element={

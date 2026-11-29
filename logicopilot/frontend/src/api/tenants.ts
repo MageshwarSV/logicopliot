@@ -38,6 +38,11 @@ export async function updateTenant(
     allowed_modes?: string[];
     role_write_enabled?: Record<string, boolean>;
     gk2_required_by_mode?: Record<string, boolean>;
+    /** Super Admin only (Edit tenant). */
+    name?: string;
+    hq_city?: string;
+    billing_address?: string;
+    billing_state_code?: string;
   },
 ): Promise<Tenant> {
   const response = await apiClient.patch<Tenant>(`/tenants/${tenantId}`, payload);
@@ -530,6 +535,8 @@ export async function createTenant(payload: {
   name: string;
   region?: string;
   currency?: string;
+  hq_city?: string;
+  billing_state_code?: string;
   /** Transport modes this client is licensed for. Omit/empty = unrestricted. */
   allowed_modes?: string[];
   admin_full_name?: string;

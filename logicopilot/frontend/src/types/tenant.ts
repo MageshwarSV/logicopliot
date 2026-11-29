@@ -17,4 +17,12 @@ export interface Tenant {
   /** Gates this tenant's own IRN Pending link (see app/api/v1/public_irn.py) - null until a
    *  Super Admin presses "Generate Link" for them. Never rotates on its own. */
   irn_pending_access_key?: string | null;
+  /** Read-only feature flags for the Tenants screen badges (changed in the Auto ERP / Printing panels). */
+  auto_erp_allowed?: boolean;
+  print_allowed?: boolean;
+  /** Head office city and the address / state (the same ones the tax invoice prints). */
+  hq_city?: string | null;
+  billing_state_name?: string | null;
+  billing_state_code?: string | null;
+  billing_address?: string | null;
 }
