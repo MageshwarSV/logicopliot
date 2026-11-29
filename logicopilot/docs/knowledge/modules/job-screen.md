@@ -38,6 +38,18 @@ value beside the document, corrects it, and submits. Where the customer wants a 
   keeps them.
 - Rows load in small batches; the first batch is tiny so something shows at once, the rest
   streams in.
+- **Which date the date filter uses** (same date for the list order and the sidebar count):
+  New / Missing Documents = when the job arrived; ERP Submitted = when it went to the ERP
+  (`completed_at`); ERP Failed = when it was last **sent** to the ERP (`erp_submitted_at`, then
+  the failure time, then arrival). The server orders each screen by its own date - the list
+  stops loading older batches once they fall before the "From" date, so the order and the
+  filter date must be the same or rows go missing.
+- **Assigned To**: "All assignees" applies no assignee filter (unassigned jobs included);
+  "Unassigned" shows only jobs with no operator.
+- A filter dropdown always lists the value currently applied, even when it is not in the usual
+  list (e.g. the screen's own default of "me" for a non-operator, or a remembered branch), so
+  the screen never shows "All ..." while the list is still narrowed by a hidden value.
+- Search by Job No / BL / HAWB ignores every other filter and looks through the whole screen.
 
 ### 2. Who sees which job
 - **Operator with assigned shipment modes** (Sea Import, Air Export ...): every job of those

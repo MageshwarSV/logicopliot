@@ -38,6 +38,7 @@ export interface Job {
   completed_at?: string | null;
   /** When the ERP entry last failed - shown under the "Failed" badge. */
   erp_failed_at?: string | null;
+  erp_submitted_at?: string | null;
   /** Set when status is "possible_duplicate" - the job this one's extracted data matched.
    *  duplicate_of_reference is the Job No to show in the popup; the id alone means nothing
    *  to an operator. */
