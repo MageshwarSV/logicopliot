@@ -39,17 +39,25 @@ It was asked for by 4S Logistics. Today it is used for Bangalore jobs on 4S temp
 
 ```mermaid
 flowchart TD
-  A["Extraction finishes"] --> B{"Tenant allows Auto ERP<br/>and template rule on?"}
-  B -- "no" --> M["Normal review by people"]
-  B -- "yes" --> C{"Already sent<br/>to the ERP once?"}
+  A(["Extraction finishes"]):::ai
+  B{"Tenant allows Auto ERP<br/>and template rule on?"}:::rule
+  C{"Already sent<br/>to the ERP once?"}:::rule
+  D{"Ready ERP script<br/>and Excel entry?"}:::rule
+  E{"Job's branch in the rule's list?<br/>empty list = every branch"}:::rule
+  M("Normal review by people"):::people
+  H("Held for review<br/>reason in the Auto ERP note"):::fail
+  F("Fill empty choices<br/>apply tariff codes"):::ai
+  G("Mark auto_erp_submitted<br/>skip GK2, write the note"):::axiora
+  Q(["Same ERP queue and robot<br/>as a manual submit"]):::erp
+  A --> B
+  B -- "no" --> M
+  B -- "yes" --> C
   C -- "yes" --> M
-  C -- "no" --> D{"Ready ERP script<br/>and Excel entry?"}
-  D -- "no" --> H["Held for review<br/>reason in the Auto ERP note"]
-  D -- "yes" --> E{"Job's branch in the rule's list?<br/>empty list = every branch"}
+  C -- "no" --> D
+  D -- "no" --> H
+  D -- "yes" --> E
   E -- "no" --> M
-  E -- "yes" --> F["Fill empty choices<br/>apply tariff codes"]
-  F --> G["Mark auto_erp_submitted<br/>skip GK2, write the note"]
-  G --> Q["Same ERP queue and robot<br/>as a manual submit"]
+  E -- "yes" --> F --> G --> Q
 ```
 
 ## Filling empty values

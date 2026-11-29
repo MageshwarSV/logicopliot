@@ -24,23 +24,37 @@ then [extraction](extraction.md).
 
 ```mermaid
 flowchart TD
-  P["Poll every EMAIL_POLL_MINUTES<br/>skipped while paused"] --> H["Harvest today's unread mail<br/>IMAP PEEK, mail stays unread"]
-  H --> C["Claim by Message-ID<br/>in email_seen"]
-  C --> S{"Pre-alert covers<br/>several HAWBs?"}
-  S -- "yes" --> SP["One task per shipment"] --> D
-  S -- "no" --> D{"Same sender and BL/AWB<br/>in the last 30 days?"}
-  D -- "yes" --> DUP["Held on the<br/>Duplicate Emails list"]
-  D -- "no" --> U["Unpack zips, convert images,<br/>Word and Excel"]
-  U --> R{"Mailbox routed<br/>to one template?"}
-  R -- "no, shared inbox" --> W{"AI matches exactly<br/>one customer?"}
-  W -- "no" --> PM["Pending Mail<br/>Super Admin chooses"]
+  P("Poll every EMAIL_POLL_MINUTES<br/>skipped while paused"):::intake
+  H("Harvest today's unread mail<br/>IMAP PEEK, mail stays unread"):::intake
+  C[("Claim by Message-ID<br/>in email_seen")]:::store
+  S{"Pre-alert covers<br/>several HAWBs?"}:::rule
+  SP("One task per shipment"):::intake
+  D{"Same sender and BL/AWB<br/>in the last 30 days?"}:::rule
+  DUP("Held on the<br/>Duplicate Emails list"):::fail
+  U("Unpack zips, convert images,<br/>Word and Excel"):::intake
+  R{"Mailbox routed<br/>to one template?"}:::rule
+  W{"AI matches exactly<br/>one customer?"}:::ai
+  PM("Pending Mail<br/>Super Admin chooses"):::people
+  J("Job and empty<br/>document slots created"):::intake
+  O("OCR and classify every page"):::ai
+  UC("Pages that fit no slot<br/>kept as Unclassified"):::people
+  X{"Start extraction automatically<br/>and required slots filled?"}:::rule
+  E(["Extraction starts"]):::ai
+  WT("Waits for the operator"):::people
+  P --> H --> C --> S
+  S -- "yes" --> SP --> D
+  S -- "no" --> D
+  D -- "yes" --> DUP
+  D -- "no" --> U --> R
+  R -- "no, shared inbox" --> W
+  W -- "no" --> PM
   W -- "yes" --> J
-  R -- "yes" --> J["Job and empty<br/>document slots created"]
-  J --> O["OCR and classify every page"]
-  O -.-> UC["Pages that fit no slot<br/>kept as Unclassified"]
-  O --> X{"Start extraction automatically<br/>and required slots filled?"}
-  X -- "yes" --> E["Extraction starts"]
-  X -- "no" --> WT["Waits for the operator"]
+  R -- "yes" --> J
+  J --> O
+  O -.-> UC
+  O --> X
+  X -- "yes" --> E
+  X -- "no" --> WT
 ```
 
 1. **Poll.** A background thread runs `pull_inbox` every few minutes (setting

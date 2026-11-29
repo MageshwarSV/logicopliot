@@ -13,17 +13,23 @@ Today's customer: **4S Logistics** (ERP: LiveImpex / SOFTLINK, ICEGATE Bill of E
 
 ```mermaid
 flowchart TD
-  A["Email Puller<br/>or Smart Upload"] --> B["Classify<br/>pages into document slots"]
-  B --> C["Extract<br/>AI fills fields and product lines"]
-  C --> D{"Auto ERP on for<br/>this template<br/>and branch?"}
-  D -- "no" --> E["Review<br/>GK1 checks, GK2 approves if required"]
+  A("Email Puller<br/>or Smart Upload"):::intake
+  B("Classify<br/>pages into document slots"):::ai
+  C("Extract<br/>AI fills fields and product lines"):::ai
+  D{"Auto ERP on for<br/>this template<br/>and branch?"}:::rule
+  E("Review<br/>GK1 checks, GK2 approves if required"):::people
+  F{"Pre-ERP check<br/>would the ERP accept<br/>every value?"}:::rule
+  G("Fix card<br/>operator fixes, presses Retry"):::fail
+  H("ERP robot<br/>logs in, fills screens, uploads Excel"):::erp
+  I(["Done<br/>ERP job number saved"]):::done
+  A --> B --> C --> D
+  D -- "no" --> E --> F
   D -- "yes" --> F
-  E --> F["Pre-ERP check<br/>erp_rules.py"]
-  F -- "ERP would refuse" --> G["Fix card<br/>operator fixes, presses Retry"]
+  F -- "no" --> G
   G --> F
-  F -- "all values OK" --> H["ERP robot<br/>logs in, fills screens, uploads Excel"]
+  F -- "yes" --> H
   H -- "ERP refuses" --> G
-  H -- "accepted" --> I["Done<br/>ERP job number saved"]
+  H -- "accepted" --> I
 ```
 
 ## 1. Documents arrive

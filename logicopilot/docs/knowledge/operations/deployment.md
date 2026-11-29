@@ -26,14 +26,23 @@ Rollback copy of the old single-server code: branch `single-server-code-backup`.
 
 ```mermaid
 flowchart LR
-  U["Users<br/>website and phone apps"] --> APP["cargora-app<br/>website + API"]
-  MB["Customer mailboxes"] --> AI
-  APP <--> DB[("cargora-db<br/>PostgreSQL + Redis")]
-  AI["cargora-ai<br/>email puller, extraction"] <--> DB
-  ERP["cargora-erp<br/>ERP robot and its queue"] <--> DB
-  ERP --> X["Customer ERP<br/>LiveImpex"]
-  AI --> OA["OpenAI"]
-  DB -- "nightly 11:45 PM" --> S3[("S3 backups")]
+  U("Users<br/>website and phone apps"):::people
+  MB("Customer mailboxes"):::intake
+  APP("cargora-app<br/>website + API"):::axiora
+  AI("cargora-ai<br/>email puller, extraction"):::ai
+  ERP("cargora-erp<br/>ERP robot and its queue"):::erp
+  DB[("cargora-db<br/>PostgreSQL + Redis")]:::store
+  X("Customer ERP<br/>LiveImpex"):::erp
+  OA("OpenAI"):::ai
+  S3[("S3 backups")]:::store
+  U --> APP
+  MB --> AI
+  APP <--> DB
+  AI <--> DB
+  ERP <--> DB
+  ERP --> X
+  AI --> OA
+  DB -- "nightly 11:45 PM" --> S3
 ```
 
 ## How a change goes live

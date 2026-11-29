@@ -177,6 +177,42 @@ function Avatar({ name }: { name: string }) {
  *  code. Mermaid is loaded only when a page has a diagram. A diagram that fails to parse keeps
  *  its source on screen instead of breaking the page. */
 let mermaidSeq = 0;
+
+/** One colour per kind of step, the same on every diagram. A page tags a box with `:::ai` (or
+ *  `class X ai` in a state diagram); the colours are added here for light and dark mode, and a
+ *  legend lists the kinds a diagram uses. Writing-docs page: Diagrams. */
+const DIAGRAM_KINDS: { key: string; label: string; light: [string, string, string]; dark: [string, string, string] }[] = [
+  { key: "intake", label: "Documents in", light: ["#dbeafe", "#3b82f6", "#1e3a8a"], dark: ["#172554", "#60a5fa", "#dbeafe"] },
+  { key: "ai", label: "AI", light: ["#ede9fe", "#8b5cf6", "#4c1d95"], dark: ["#2e1065", "#a78bfa", "#ede9fe"] },
+  { key: "people", label: "People", light: ["#dcfce7", "#22c55e", "#14532d"], dark: ["#052e16", "#4ade80", "#dcfce7"] },
+  { key: "erp", label: "ERP", light: ["#ffedd5", "#f97316", "#7c2d12"], dark: ["#431407", "#fb923c", "#ffedd5"] },
+  { key: "axiora", label: "Cargora / Axiora", light: ["#e0e7ff", "#6366f1", "#312e81"], dark: ["#1e1b4b", "#818cf8", "#e0e7ff"] },
+  { key: "rule", label: "Decision / check", light: ["#fffbeb", "#f59e0b", "#78350f"], dark: ["#451a03", "#fbbf24", "#fef3c7"] },
+  { key: "store", label: "Stored data", light: ["#f1f5f9", "#64748b", "#0f172a"], dark: ["#1e293b", "#94a3b8", "#e2e8f0"] },
+  { key: "fail", label: "Stopped / failed", light: ["#fee2e2", "#ef4444", "#7f1d1d"], dark: ["#450a0a", "#f87171", "#fee2e2"] },
+  { key: "done", label: "Finished", light: ["#059669", "#047857", "#ffffff"], dark: ["#047857", "#34d399", "#ecfdf5"] },
+];
+
+function withKinds(src: string, dark: boolean): { text: string; used: typeof DIAGRAM_KINDS } {
+  const head = src.trimStart().split("\n", 1)[0];
+  if (!/^(flowchart|graph|stateDiagram)/.test(head)) return { text: src, used: [] };
+  const used = DIAGRAM_KINDS.filter((k) => new RegExp(`(:::${k.key}\\b)|(^\\s*class\\s+[\\w,]+\\s+${k.key}\\s*$)`, "m").test(src));
+  const defs = DIAGRAM_KINDS.map((k) => {
+    const [fill, stroke, color] = dark ? k.dark : k.light;
+    return `  classDef ${k.key} fill:${fill},stroke:${stroke},stroke-width:1.5px,color:${color}`;
+  });
+  const lines = src.trimStart().split("\n");
+  return { text: [lines[0], ...defs, ...lines.slice(1)].join("\n"), used };
+}
+
+function legendHtml(used: typeof DIAGRAM_KINDS, dark: boolean): string {
+  if (used.length < 2) return "";
+  return `<figcaption class="kb-legend">${used.map((k) => {
+    const [fill, stroke] = dark ? k.dark : k.light;
+    return `<span><i style="background:${fill};border-color:${stroke}"></i>${k.label}</span>`;
+  }).join("")}</figcaption>`;
+}
+
 async function drawDiagrams(root: HTMLElement) {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"));
   if (!blocks.length) return;
@@ -188,20 +224,24 @@ async function drawDiagrams(root: HTMLElement) {
     // Plain SVG text, not HTML inside the drawing: the sanitizer below keeps SVG text but
     // strips HTML labels, which left every box empty.
     htmlLabels: false,
-    flowchart: { htmlLabels: false, useMaxWidth: true },
     themeVariables: dark ? {} : {
       primaryColor: "#eef2ff", primaryBorderColor: "#818cf8", primaryTextColor: "#1e293b",
       lineColor: "#94a3b8", secondaryColor: "#ecfdf5", tertiaryColor: "#f8fafc",
+      edgeLabelBackground: "#ffffff", clusterBkg: "#f8fafc", clusterBorder: "#cbd5e1",
     },
+    flowchart: { htmlLabels: false, useMaxWidth: true, curve: "basis", padding: 14 },
+    sequence: { useMaxWidth: true, mirrorActors: false, boxMargin: 8 },
   });
   for (const code of blocks) {
     const pre = code.parentElement;
     if (!pre || !root.contains(pre)) continue;
     try {
-      const { svg } = await mermaid.render(`kb-diagram-${++mermaidSeq}`, code.textContent ?? "");
+      const { text, used } = withKinds(code.textContent ?? "", dark);
+      const { svg } = await mermaid.render(`kb-diagram-${++mermaidSeq}`, text);
       const fig = document.createElement("figure");
       fig.className = "kb-diagram";
-      fig.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ["foreignObject"] });
+      fig.innerHTML = `<div class="kb-diagram-art">${DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ["foreignObject"] })}</div>`
+        + DOMPurify.sanitize(legendHtml(used, dark));
       pre.replaceWith(fig);
     } catch {
       // Leave the source visible - a typo in one diagram must not hide the page.
@@ -228,7 +268,11 @@ function Markdown({ text }: { text: string }) {
         [&_li]:my-1 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-3 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6
         [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-slate-900 [&_pre]:p-4 [&_pre]:text-[13px] [&_pre]:leading-6 [&_pre]:text-slate-100
         [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-slate-100
-        [&_.kb-diagram]:my-6 [&_.kb-diagram]:flex [&_.kb-diagram]:justify-center [&_.kb-diagram]:overflow-x-auto [&_.kb-diagram]:rounded-2xl [&_.kb-diagram]:border [&_.kb-diagram]:border-slate-200 [&_.kb-diagram]:bg-white [&_.kb-diagram]:p-5 dark:[&_.kb-diagram]:border-slate-700 dark:[&_.kb-diagram]:bg-slate-900
+        [&_.kb-diagram-art]:flex [&_.kb-diagram-art]:justify-center
+        [&_.kb-legend]:mt-4 [&_.kb-legend]:flex [&_.kb-legend]:flex-wrap [&_.kb-legend]:justify-center [&_.kb-legend]:gap-x-4 [&_.kb-legend]:gap-y-1.5 [&_.kb-legend]:border-t [&_.kb-legend]:border-slate-100 [&_.kb-legend]:pt-3 [&_.kb-legend]:text-xs [&_.kb-legend]:text-slate-500 dark:[&_.kb-legend]:border-slate-800 dark:[&_.kb-legend]:text-slate-400
+        [&_.kb-legend_span]:inline-flex [&_.kb-legend_span]:items-center [&_.kb-legend_span]:gap-1.5
+        [&_.kb-legend_i]:inline-block [&_.kb-legend_i]:h-3 [&_.kb-legend_i]:w-3 [&_.kb-legend_i]:rounded [&_.kb-legend_i]:border
+        [&_.kb-diagram]:my-6 [&_.kb-diagram]:overflow-x-auto [&_.kb-diagram]:rounded-2xl [&_.kb-diagram]:border [&_.kb-diagram]:border-slate-200 [&_.kb-diagram]:bg-white [&_.kb-diagram]:p-5 dark:[&_.kb-diagram]:border-slate-700 dark:[&_.kb-diagram]:bg-slate-900
         [&_.kb-diagram_svg]:h-auto [&_.kb-diagram_svg]:max-w-full
         [&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:text-sm
         [&_td]:border [&_td]:border-slate-200 [&_td]:px-3 [&_td]:py-2 [&_td]:align-top dark:[&_td]:border-slate-700

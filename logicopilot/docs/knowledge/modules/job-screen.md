@@ -111,6 +111,14 @@ stateDiagram-v2
   ERP --> FAIL : ERP refused
   FAIL --> PREP : fix, Retry and Proceed
   DONE --> [*]
+  class DC intake
+  class RDR people
+  class CDV people
+  class GK2 people
+  class PREP ai
+  class ERP erp
+  class DONE done
+  class FAIL fail
 ```
 
 - GK1 presses **Final Submit for Approval**. It requires Cross Docs Verification approved.

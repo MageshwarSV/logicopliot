@@ -35,17 +35,17 @@ other role **must** have one.
 ```mermaid
 flowchart TD
   subgraph AX["Axiora - no tenant"]
-    SA["Super Admin"]
-    AD["Admin"]
-    FIN["SaaS Finance"]
-    SUP["Production Support"]
+    SA("Super Admin"):::axiora
+    AD("Admin"):::axiora
+    FIN("SaaS Finance"):::axiora
+    SUP("Production Support"):::axiora
   end
   subgraph CU["One customer - tenant"]
-    TA["Tenant Admin"]
-    OP["Gate Keeper 1 - Operator"]
-    G2["Gate Keeper 2"]
-    MG["Manager - read only"]
-    APP["App login - Manager phone app"]
+    TA("Tenant Admin"):::people
+    OP("Gate Keeper 1 - Operator"):::people
+    G2("Gate Keeper 2"):::people
+    MG("Manager - read only"):::people
+    APP("App login - Manager phone app"):::people
   end
   SA -- "creates" --> AD
   SA -- "creates" --> FIN

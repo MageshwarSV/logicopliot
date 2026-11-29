@@ -43,12 +43,15 @@ own. The actual rates are set per tenant by the Super Admin - they are not writt
 
 ```mermaid
 flowchart TD
-  R["Pages read<br/>email, upload, Smart Upload,<br/>Excel intake, reclassify"] --> L[("billable_page_events<br/>permanent ledger")]
-  L --> U["Monthly usage<br/>by shipment type,<br/>original vs re-run"]
-  U --> B["Bill<br/>platform fee x days live,<br/>plus Tier 1 and Tier 2 pages,<br/>plus GST"]
-  B --> I["Tax invoice<br/>for each fully ended month"]
-  I --> P{"How paid?"}
-  P -- "Pay now - Razorpay" --> D["Paid"]
+  R("Pages read<br/>email, upload, Smart Upload,<br/>Excel intake, reclassify"):::intake
+  L[("billable_page_events<br/>permanent ledger")]:::store
+  U("Monthly usage<br/>by shipment type,<br/>original vs re-run"):::axiora
+  B("Bill<br/>platform fee x days live,<br/>plus Tier 1 and Tier 2 pages,<br/>plus GST"):::axiora
+  I("Tax invoice<br/>for each fully ended month"):::axiora
+  P{"How paid?"}:::rule
+  D(["Paid"]):::done
+  R --> L --> U --> B --> I --> P
+  P -- "Pay now - Razorpay" --> D
   P -- "bank transfer, Finance marks paid" --> D
 ```
 

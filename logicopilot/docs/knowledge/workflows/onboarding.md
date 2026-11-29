@@ -20,13 +20,15 @@ jobs read). There is no separate onboarding copy that has to be synced later.
 
 ```mermaid
 flowchart TD
-  S0["Step 0 - Choose Template"] --> S1["Step 1 - ERP Field Mapping<br/>from the customer's ERP Excel"]
-  S1 --> S2["Step 2 - Document Mapping<br/>WHERE a value sits"]
-  S2 --> S3["Step 3 - Prompts and Test<br/>HOW a value is read"]
-  S3 --> S4["Step 4 - Field Configuration<br/>HOW every field behaves"]
-  S4 --> S5["Step 5 - Screen Designer<br/>layout only"]
-  S5 --> S6["Step 6 - Template Settings<br/>and Go Live"]
-  T[("Live template<br/>the same data jobs read")]
+  S0("Step 0 - Choose Template"):::people
+  S1("Step 1 - ERP Field Mapping<br/>from the customer's ERP Excel"):::erp
+  S2("Step 2 - Document Mapping<br/>WHERE a value sits"):::intake
+  S3("Step 3 - Prompts and Test<br/>HOW a value is read"):::ai
+  S4("Step 4 - Field Configuration<br/>HOW every field behaves"):::rule
+  S5("Step 5 - Screen Designer<br/>layout only"):::people
+  S6(["Step 6 - Template Settings<br/>and Go Live"]):::done
+  T[("Live template<br/>the same data jobs read")]:::store
+  S0 --> S1 --> S2 --> S3 --> S4 --> S5 --> S6
   S1 -.-> T
   S2 -.-> T
   S3 -.-> T
