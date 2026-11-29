@@ -17,8 +17,10 @@ def _print_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _admin(client, db_session, name="Print Co"):
+def _admin(client, db_session, name="Print Co", allowed=True):
     t = make_tenant(db_session, name=name)
+    t.print_allowed = allowed
+    db_session.commit()
     u = make_user(db_session, role=TENANT_ADMIN, tenant=t, email=f"ta-{name.replace(' ', '')}@x.com")
     assert login(client, u.email).status_code == 200
     return t

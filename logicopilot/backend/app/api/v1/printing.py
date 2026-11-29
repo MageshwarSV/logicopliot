@@ -1,6 +1,9 @@
 """Office printing API (2026-11-29, P1). Rules in app/core/printing.py.
 
-Tenant Admin / Super Admin (the screen comes in P2):
+Tenant Admin / Super Admin (Tenant Admin > Printers, Super Admin > Tenants > Printing):
+  GET  /printing/settings?tenant_id=          the customer's switches
+  PUT  /printing/settings/allowed             SaaS Admin only: allow office printing for a customer
+  PUT  /printing/settings                     automatic printing on/off, cover sheet on/off
   GET  /printing/agents                       agents, online or not, last seen, printers they see
   POST /printing/agents                       add one -> its one-time pairing code (shown once)
   POST /printing/agents/{id}/pairing-code     a new code (to install it again, e.g. a new PC)
@@ -9,6 +12,10 @@ Tenant Admin / Super Admin (the screen comes in P2):
   POST /printing/printers/{id}/test           a one-page test print
   GET  /printing/jobs                         the queue (newest first)
   POST /printing/jobs/{id}/cancel | /retry
+
+Job users (Print pages dialog):
+  GET  /printing/available?job_id=            the printers this job can be sent to
+  POST /printing/send-job/{job_id}            the PDF built in Print pages -> an office printer
 
 The print agent (logicopilot/print-agent/), authenticated by its own token in the
 X-Print-Agent-Token header - never a user login:
@@ -26,7 +33,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -35,11 +42,14 @@ from app.core import printing as pr
 from app.core.deps import TenantScope, get_db, get_tenant_scope, require_role
 from app.models.print_agent import PrintAgent, Printer, PrintJob
 from app.models.tenant import Tenant
-from app.models.user import SUPER_ADMIN, TENANT_ADMIN, User
+from app.models.user import ADMIN, GK2, MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/printing", tags=["printing"])
 agent_router = APIRouter(prefix="/print-agent", tags=["print agent"])
 _admin = require_role(TENANT_ADMIN, SUPER_ADMIN)
+_job_reader = require_role(OPERATOR, GK2, TENANT_ADMIN, SUPER_ADMIN, ADMIN, MANAGER)
+_job_sender = require_role(OPERATOR, GK2, TENANT_ADMIN, SUPER_ADMIN, ADMIN)
+MAX_SEND_BYTES = 150 * 1024 * 1024
 
 AGENT_FILE = Path(__file__).resolve().parents[4] / "print-agent" / "cargora_print_agent.py"
 
@@ -86,6 +96,76 @@ def _job_out(j: PrintJob) -> dict:
 
 # ======================================================================== admin
 
+def _tenant_or_404(db: Session, scope: TenantScope, tenant_id: str | None) -> Tenant:
+    tid = _tenant_for_write(scope, tenant_id)
+    tenant = db.get(Tenant, tid)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return tenant
+
+
+def _require_allowed(tenant: Tenant | None) -> None:
+    if tenant is None or not tenant.print_allowed:
+        raise HTTPException(status_code=409, detail="Office printing is not allowed for this customer. Ask the SaaS Admin to allow it first.")
+
+
+def _settings_out(t: Tenant) -> dict:
+    return {"tenant_id": t.id, "tenant_name": t.name, "allowed": bool(t.print_allowed),
+            "auto_print_enabled": bool(t.auto_print_enabled), "cover_sheet": bool(t.print_cover_sheet)}
+
+
+@router.get("/settings")
+def get_print_settings(tenant_id: str | None = None, db: Session = Depends(get_db),
+                       scope: TenantScope = Depends(get_tenant_scope), _u: User = Depends(_admin)) -> dict:
+    return _settings_out(_tenant_or_404(db, scope, tenant_id))
+
+
+class AllowedIn(BaseModel):
+    tenant_id: str
+    allowed: bool
+
+
+@router.put("/settings/allowed")
+def set_print_allowed(body: AllowedIn, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
+                      user: User = Depends(_admin)) -> dict:
+    """The SaaS Admin's switch. Off: nothing is printed for this customer (waiting prints are
+    cancelled); agents and printers are kept, so turning it back on restores them."""
+    if user.role != SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the SaaS Admin can allow office printing for a customer.")
+    tenant = _tenant_or_404(db, scope, body.tenant_id)
+    tenant.print_allowed = body.allowed
+    cancelled = 0
+    if not body.allowed:
+        for j in db.query(PrintJob).filter(PrintJob.tenant_id == tenant.id, PrintJob.status.in_(("queued", "printing"))):
+            cancelled += int(pr.cancel(j))
+    db.commit()
+    return {**_settings_out(tenant), "cancelled": cancelled}
+
+
+class SettingsIn(BaseModel):
+    tenant_id: str | None = None
+    auto_print_enabled: bool | None = None
+    cover_sheet: bool | None = None
+
+
+@router.put("/settings")
+def set_print_settings(body: SettingsIn, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
+                       _u: User = Depends(_admin)) -> dict:
+    tenant = _tenant_or_404(db, scope, body.tenant_id)
+    _require_allowed(tenant)
+    cancelled = 0
+    if body.auto_print_enabled is not None:
+        tenant.auto_print_enabled = body.auto_print_enabled
+        if not body.auto_print_enabled:   # automatic prints still waiting are dropped; hand-sent ones stay
+            for j in db.query(PrintJob).filter(PrintJob.tenant_id == tenant.id, PrintJob.status == "queued",
+                                               PrintJob.kind.in_(("ready_for_review", "after_erp"))):
+                cancelled += int(pr.cancel(j))
+    if body.cover_sheet is not None:
+        tenant.print_cover_sheet = body.cover_sheet
+    db.commit()
+    return {**_settings_out(tenant), "cancelled": cancelled}
+
+
 class AgentIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     tenant_id: str | None = None
@@ -101,8 +181,9 @@ def list_agents(db: Session = Depends(get_db), scope: TenantScope = Depends(get_
 def add_agent(body: AgentIn, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
               user: User = Depends(_admin)) -> dict:
     """The code is shown ONCE (only its hash is kept) and works for 30 minutes."""
-    agent = PrintAgent(tenant_id=_tenant_for_write(scope, body.tenant_id), name=body.name.strip(),
-                       created_by_id=user.id)
+    tenant = _tenant_or_404(db, scope, body.tenant_id)
+    _require_allowed(tenant)
+    agent = PrintAgent(tenant_id=tenant.id, name=body.name.strip(), created_by_id=user.id)
     code = pr.set_pairing_code(agent)
     db.add(agent)
     db.commit()
@@ -164,6 +245,7 @@ def list_printers(db: Session = Depends(get_db), scope: TenantScope = Depends(ge
 def add_printer(body: PrinterIn, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
                 _u: User = Depends(_admin)) -> dict:
     agent = _get(db, PrintAgent, body.agent_id, scope)
+    _require_allowed(db.get(Tenant, agent.tenant_id))
     p = Printer(tenant_id=agent.tenant_id, **body.model_dump())
     db.add(p)
     db.commit()
@@ -199,6 +281,9 @@ def test_print(printer_id: str, db: Session = Depends(get_db), scope: TenantScop
     p = _get(db, Printer, printer_id, scope)
     agent = db.get(PrintAgent, p.agent_id)
     tenant = db.get(Tenant, p.tenant_id)
+    _require_allowed(tenant)
+    if not p.active:
+        raise HTTPException(status_code=409, detail="This printer is turned off.")
     pj = pr.queue_pdf(db, p, pr.test_page_pdf(p, agent, tenant.name if tenant else ""), kind="test",
                       title=f"Test print - {p.name}", pages=1, requested_by_id=user.id, copies=1)
     db.commit()
@@ -232,6 +317,68 @@ def retry_print(print_job_id: str, db: Session = Depends(get_db), scope: TenantS
         raise HTTPException(status_code=409, detail="Only a failed print can be retried.")
     db.commit()
     return _job_out(pj)
+
+
+# ======================================================================== job users (Print pages)
+
+def _job_tenant(db: Session, job_id: str, scope: TenantScope, user: User):
+    from app.api.v1.jobs import _load_job
+
+    job = _load_job(db, job_id, scope, user)
+    return job, db.get(Tenant, job.tenant_id)
+
+
+@router.get("/available")
+def available_printers(job_id: str, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
+                       user: User = Depends(_job_reader)) -> dict:
+    """Shown in Print pages: the office printers this job can go to (empty when printing is not
+    allowed for the customer, so the button stays hidden)."""
+    _job, tenant = _job_tenant(db, job_id, scope, user)
+    if tenant is None or not tenant.print_allowed:
+        return {"allowed": False, "printers": [], "can_send": False}
+    agents = {a.id: a for a in db.query(PrintAgent).filter(PrintAgent.tenant_id == tenant.id)}
+    printers = []
+    for p in db.query(Printer).filter(Printer.tenant_id == tenant.id, Printer.active.is_(True)).order_by(Printer.name):
+        a = agents.get(p.agent_id)
+        if a is None or a.revoked_at is not None:
+            continue
+        printers.append({"id": p.id, "name": p.name, "location": p.location, "online": pr.agent_online(a)})
+    return {"allowed": True, "printers": printers, "can_send": user.role != MANAGER,
+            "cover_sheet": bool(tenant.print_cover_sheet)}
+
+
+@router.post("/send-job/{job_id}")
+async def send_job_to_printer(job_id: str, printer_id: str = Form(...), file: UploadFile = File(...),
+                              db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
+                              user: User = Depends(_job_sender)) -> dict:
+    """Print pages -> "Send to office printer": the exact PDF the dialog built (E-Docket first,
+    then the ticked pages), with the cover sheet in front when the customer has it on."""
+    from app.api.v1.jobs import _customer_name, _erp_branch, _hbl_no, _operator_name, _shipment_mode
+
+    job, tenant = _job_tenant(db, job_id, scope, user)
+    _require_allowed(tenant)
+    printer = db.query(Printer).filter(Printer.id == printer_id, Printer.tenant_id == job.tenant_id).first()
+    if printer is None or not printer.active:
+        raise HTTPException(status_code=404, detail="That printer is not available.")
+    pdf = await file.read(MAX_SEND_BYTES + 1)
+    if len(pdf) > MAX_SEND_BYTES:
+        raise HTTPException(status_code=413, detail="The PDF is too large to send (150 MB at most).")
+    pages = pr.pdf_page_count(pdf)
+    if not pdf.startswith(b"%PDF") or pages == 0:
+        raise HTTPException(status_code=422, detail="That is not a readable PDF.")
+    if tenant.print_cover_sheet:
+        cover = pr.cover_sheet_pdf(assigned=_operator_name(db, job), job_reference=job.reference,
+                                   hbl=_hbl_no(db, job), mode=_shipment_mode(db, job),
+                                   customer=_customer_name(db, job), branch=_erp_branch(db, job),
+                                   pages=pages, kind="manual", sent_by=user.full_name)
+        pdf = pr.prepend(cover, pdf)
+        pages += 1
+    pj = pr.queue_pdf(db, printer, pdf, kind="manual", title=f"{job.reference} · sent by {user.full_name}",
+                      pages=pages, job_id=job.id, requested_by_id=user.id)
+    agent = db.get(PrintAgent, printer.agent_id)
+    db.commit()
+    return {"print_job": _job_out(pj), "printer": printer.name,
+            "agent_online": bool(agent and pr.agent_online(agent))}
 
 
 # ======================================================================== the agent

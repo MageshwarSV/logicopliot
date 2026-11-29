@@ -229,6 +229,67 @@ def purge_failed_files(db: Session, older_than: timedelta = timedelta(days=7)) -
     return n
 
 
+# ---------------------------------------------------------------- cover sheet + sending a job's PDF
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+KIND_LABEL = {"manual": "Sent by hand", "ready_for_review": "Ready for review", "after_erp": "After ERP submitted",
+              "test": "Test print"}
+
+
+def cover_sheet_pdf(*, assigned: str | None, desk: str = "", job_reference: str, hbl: str | None,
+                    mode: str | None, customer: str | None, branch: str | None, pages: int, kind: str,
+                    sent_by: str | None = None) -> bytes:
+    """One A4 page in front of a printed set, so the person sorting the output tray can see at a
+    glance whose desk it goes to: the assigned user's name, very large, then the job."""
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    name = (assigned or "UNASSIGNED").strip()
+    size = 54 if len(name) <= 16 else 40 if len(name) <= 24 else 30
+    page.draw_rect(fitz.Rect(36, 36, 559, 250), color=(0.29, 0.27, 0.86), width=3)
+    page.insert_textbox(fitz.Rect(56, 70, 539, 170), name.upper(), fontsize=size, fontname="hebo",
+                        color=(0.06, 0.09, 0.16), align=fitz.TEXT_ALIGN_CENTER)
+    page.insert_textbox(fitz.Rect(56, 180, 539, 230), desk or ("Give to the team lead" if not assigned else ""),
+                        fontsize=18, fontname="helv", color=(0.25, 0.3, 0.4), align=fitz.TEXT_ALIGN_CENTER)
+    rows = [("Job", job_reference), ("BL / HAWB", hbl or "-"), ("Shipment", mode or "-"),
+            ("Customer", customer or "-"), ("Branch", branch or "-"), ("Pages", str(pages)),
+            ("Printed", f"{datetime.now(_IST).strftime('%d %b %Y, %I:%M %p')} · {KIND_LABEL.get(kind, kind)}")]
+    if sent_by:
+        rows.append(("Sent by", sent_by))
+    y = 310
+    for label, value in rows:
+        page.insert_text((70, y), label, fontsize=12, fontname="helv", color=(0.4, 0.45, 0.55))
+        page.insert_text((200, y), str(value)[:60], fontsize=16 if label == "Job" else 14,
+                         fontname="hebo" if label == "Job" else "helv", color=(0.06, 0.09, 0.16))
+        y += 40
+    page.insert_text((70, 800), "Cargora · cover sheet", fontsize=9, fontname="helv", color=(0.55, 0.6, 0.68))
+    data = doc.tobytes(garbage=3, deflate=True)
+    doc.close()
+    return data
+
+
+def pdf_page_count(pdf: bytes) -> int:
+    import fitz
+
+    try:
+        with fitz.open(stream=pdf, filetype="pdf") as d:
+            return d.page_count
+    except Exception:  # noqa: BLE001 - not a readable PDF
+        return 0
+
+
+def prepend(cover: bytes, pdf: bytes) -> bytes:
+    import fitz
+
+    out = fitz.open(stream=cover, filetype="pdf")
+    with fitz.open(stream=pdf, filetype="pdf") as body:
+        out.insert_pdf(body)
+    data = out.tobytes(garbage=3, deflate=True)
+    out.close()
+    return data
+
+
 # ---------------------------------------------------------------- test page
 
 def test_page_pdf(printer: Printer, agent: PrintAgent, tenant_name: str) -> bytes:

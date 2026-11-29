@@ -5,6 +5,7 @@ import { RoleBadge } from "./ui/Badge";
 import { superAdminFeatures, SUPER_ADMIN_FEATURE_GROUPS } from "../features/registry";
 import * as jobsApi from "../api/jobs";
 import * as duplicateEmailsApi from "../api/duplicateEmails";
+import * as printingApi from "../api/printing";
 import { NotificationBell } from "./NotificationBell";
 import { ErpBranchButton } from "./ErpBranchButton";
 import { SystemAlertBanner } from "./SystemAlertBanner";
@@ -14,7 +15,7 @@ import {
   LayersIcon, DocumentIcon, CreditCardIcon, UsersIcon, DatabaseIcon, GearIcon,
   BriefcaseIcon, ChartBarIcon, ChevronDownIcon, BuildingIcon,
   CodeIcon, MonitorIcon, UserIcon, LockIcon, LogoutIcon,
-  ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, FilterIcon,
+  ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, FilterIcon, PrinterIcon,
 } from "./ui/icons";
 
 
@@ -227,6 +228,15 @@ export function AppShell({
     return () => { alive = false; window.clearInterval(t); };
   }, [showsJobCategories]);
 
+  // Office printing: the Tenant Admin's "Printers" link only once the SaaS Admin has allowed it.
+  const [printingAllowed, setPrintingAllowed] = useState(false);
+  useEffect(() => {
+    if (user?.role !== "tenant_admin") return;
+    let alive = true;
+    printingApi.getSettings().then((s) => alive && setPrintingAllowed(s.allowed)).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.role]);
+
   const tenantJobsWorkspace =
     user?.role === "tenant_admin" &&
     (location.pathname === "/jobs" || location.pathname === "/duplicate-emails");
@@ -344,6 +354,11 @@ export function AppShell({
                   <Link to="/tenant-admin/users" className={navClass("/tenant-admin/users")}>
                     <UsersIcon /> Users &amp; Access
                   </Link>
+                  {printingAllowed && (
+                    <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>
+                      <PrinterIcon /> Printers
+                    </Link>
+                  )}
 
                   <button
                     type="button"

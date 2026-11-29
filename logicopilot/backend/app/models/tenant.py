@@ -36,6 +36,12 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # {template_group_id: {"enabled": bool, "branches": [str]}} - empty branches = every branch.
     # A template with no entry, or a tenant not allowed, keeps the normal manual review.
     auto_erp_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Office printing (app/core/printing.py). print_allowed is the SaaS Admin's switch (off = no
+    # printing at all for this customer); auto_print_enabled and print_cover_sheet are the Tenant
+    # Admin's: automatic printing on/off, and a cover sheet (assigned user, job) before each set.
+    print_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    auto_print_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    print_cover_sheet: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     auto_erp_rules: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # The one key that gets this tenant's IRN Pending link working (see
     # app/api/v1/public_irn.py) - generated once from the Super Admin dashboard's "Generate
