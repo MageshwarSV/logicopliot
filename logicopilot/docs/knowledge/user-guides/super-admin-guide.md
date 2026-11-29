@@ -124,6 +124,12 @@ holds these guides and the team's documentation (**Home**), plus **Database**, *
 **Settings (.env)** and **Change History**, which are read live from the code. Only Super Admins
 see the icon.
 
+## 10. Office printing for a customer
+Tenants → **Printing** → **Allow office printing**. Off by default; turning it off stops all printing
+for that customer (waiting prints are cancelled, agents and printers are kept). The same panel shows
+and manages that customer's agents, printers, people and prints. See
+[Office printing](/knowledge/p/modules/office-printing).
+
 ## Common questions
 **Can I edit job values?** Yes - as Super Admin you can correct values on a job, but the job
 actions (submit, approve) belong to operators and Gate Keeper 2.

@@ -95,6 +95,14 @@ Each alert is written to the support log (kind "alert"), sent as a **push notifi
 registered support phones, and **emailed** to the saved alert addresses. The same alert is not
 repeated within **60 minutes**. "Send test" on Application Health checks email setup.
 
+### 8. Office printing
+Once any customer has printing allowed, Application Health gets an **Office printing** box (agents
+online, printed / failed today, prints waiting over 30 minutes) and a panel listing every customer's
+print agents and failed prints with **Retry** (Support can only retry; logged in the activity).
+Alerts: **Print agent offline** (an agent with printers silent 10+ minutes, office hours Mon-Sat
+9:00-19:00 IST) and **Print failed** (after its retries). See
+[Office printing](/knowledge/p/modules/office-printing).
+
 ## Business rules
 - **Support sees all customers** - it is a cross-tenant role with no tenant of its own. Reason: one desk supports every customer.
 - **Read-only except Retry.** Reason: the desk should fix stuck runs, not change customer data. Retry rules are enforced on the server, not just by hiding buttons.

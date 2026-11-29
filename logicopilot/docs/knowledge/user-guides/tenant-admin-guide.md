@@ -109,6 +109,24 @@ Emails**) and a tab per shipment mode. Jobs open read-only for you.
   number. The invoice is marked paid once the payment is received.
 - **Subscription & Plans**: your current plan, rates and this month's usage against it.
 
+## 9. How to set up office printing
+Only when the SaaS Admin has allowed printing for your company - then **Printers** appears in the menu.
+
+1. **Printers → + Add agent** - name it after the office computer (e.g. "Chennai office PC"). Copy the
+   **pairing code** (shown once, valid 30 minutes) and install the agent on that computer with it
+   (the screen shows the exact command). The agent shows a green dot when it is online.
+2. **+ Add printer** under that agent - a name people recognise ("1st floor – Canon"), its location,
+   and the device (the printer name the agent sees is suggested). Press **Test print**.
+3. **Cover sheet** on/off - a first page with the assigned user's name in large letters and their desk.
+4. **Who prints what** - for each user (and the **Unassigned** row, for jobs nobody is assigned to):
+   **Auto** on/off, **When** (Ready for review / After ERP submitted), **Printer**, **Desk**, copies,
+   print hours. Tick several users to set them at once. The same settings are on **Edit User → Printing**,
+   and the Users list shows a **Printing** column.
+5. Switch **Automatic printing** on. From then on each job prints once, automatically, on its assigned
+   user's printer - only jobs from that moment, never the backlog.
+6. **Recent prints** shows every print; **Retry** a failed one, **Cancel** a waiting one. A red banner
+   (and a red count on the menu) tells you when an agent is offline or prints failed.
+
 ## Common questions
 **A new operator sees no jobs.** Check the templates ticked on the user. Jobs also follow the
 customer-to-operator assignment under **Shipments**.

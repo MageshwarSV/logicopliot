@@ -84,6 +84,15 @@ Every page in `frontend/src/routes/routes.tsx` is wrapped in `ProtectedRoute` wi
 
 This only hides screens. **The real check is always on the server** (`require_role`).
 
+### Office printing permissions
+| Who | Can |
+|---|---|
+| SaaS Admin | Allow office printing per customer; everything below for any customer |
+| Tenant Admin | Agents, printers, automatic printing / cover sheet switches, every user's print settings |
+| Operator / GK2 / Admin | Send a job to an office printer from Print pages; see their own print setting |
+| Manager | See the printers in Print pages; cannot send |
+| Support | See every customer's printing health; Retry a failed print |
+
 ## Business rules
 - **One role per user.** Reason: simple, predictable access.
 - **Creation hierarchy**: Super Admin creates tenant admins, app logins, admins, finance and support users; Tenant Admin creates operators, GK2s and managers (or their custom types) in their own company only. Reason: customers manage their own staff; Axiora issues its own and paid logins.
