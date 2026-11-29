@@ -1,3 +1,4 @@
+from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -290,6 +291,8 @@ class TemplateGroupOut(BaseModel):
     tenant_id: str
     name: str
     status: str
+    # Shown under the name on All Templates ("Created: 02-Dec-2026").
+    created_at: datetime | None = None
     mode: str | None = None
     pull_email: str | None = None
     pull_operator_id: str | None = None

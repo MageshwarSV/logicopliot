@@ -22,6 +22,8 @@ class UserOut(BaseModel):
     avatar_url: str | None = None
     is_active: bool
     last_login_at: datetime | None
+    # Shown on Super Admin > Tenant Admins ("Created At").
+    created_at: datetime | None = None
     # True until this account sets its OWN password via the self-service change-password
     # endpoint - see User.must_change_password. Drives the frontend's blocking "set a
     # permanent password" modal.

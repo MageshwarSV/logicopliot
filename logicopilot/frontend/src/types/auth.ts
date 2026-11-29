@@ -24,6 +24,7 @@ export interface User {
   tenant_id: string | null;
   is_active: boolean;
   last_login_at: string | null;
+  created_at?: string | null;
   mail_provider?: MailProvider | null;
   mail_email?: string | null;
   mail_connected?: boolean;

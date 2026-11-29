@@ -9,6 +9,7 @@ import * as onboardingApi from "../../api/onboarding";
 import * as tenantsApi from "../../api/tenants";
 import { getSystemSettings, type SystemSettings } from "../../api/systemSettings";
 import type { TemplateGroup } from "../../types/onboarding";
+import { formatDayMonYear } from "../../utils/dateTime";
 import type { Tenant } from "../../types/tenant";
 
 const STATUS_STYLE: Record<string, { pill: string; dot: string }> = {
@@ -253,7 +254,10 @@ export function TemplateListPage() {
                             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
                               <DocumentIcon className="h-5 w-5" />
                             </span>
-                            <span className="font-semibold text-slate-900 hover:text-indigo-700 dark:text-slate-100 dark:hover:text-indigo-300">{g.name}</span>
+                            <span className="min-w-0">
+                              <span className="block font-semibold text-slate-900 hover:text-indigo-700 dark:text-slate-100 dark:hover:text-indigo-300">{g.name}</span>
+                              {g.created_at && <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">Created: {formatDayMonYear(g.created_at)}</span>}
+                            </span>
                           </button>
                         </td>
                         <td className="px-4 py-3.5 text-slate-700 dark:text-slate-300">{tenantName.get(g.tenant_id) ?? "—"}</td>

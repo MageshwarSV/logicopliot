@@ -25,4 +25,5 @@ export interface Tenant {
   billing_state_name?: string | null;
   billing_state_code?: string | null;
   billing_address?: string | null;
+  created_at?: string | null;
 }

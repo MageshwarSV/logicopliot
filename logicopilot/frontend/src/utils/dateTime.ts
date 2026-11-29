@@ -26,6 +26,14 @@ export function formatDate(value: string | Date | null | undefined, opts: { year
   return d ? (opts.year ? DAY_MONTH_YEAR : DAY_MONTH).format(d) : "";
 }
 
+/** "02-Dec-2026" - "" when missing or unreadable. */
+export function formatDayMonYear(value: string | Date | null | undefined): string {
+  const d = toDate(value);
+  if (!d) return "";
+  const m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+  return `${String(d.getDate()).padStart(2, "0")}-${m}-${d.getFullYear()}`;
+}
+
 /** "13 Nov, 05:26 PM" (or "13 Nov 2026, 05:26 PM" with year) - "" when missing or unreadable. */
 export function formatDateTime(value: string | Date | null | undefined, opts: { year?: boolean } = {}): string {
   const d = toDate(value);

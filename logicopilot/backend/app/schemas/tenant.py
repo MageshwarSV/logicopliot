@@ -62,6 +62,8 @@ class TenantOut(BaseModel):
     billing_state_name: str | None = None
     billing_state_code: str | None = None
     billing_address: str | None = None
+    # Shown under the name on the Tenants screen ("Created: 02-Dec-2026").
+    created_at: datetime | None = None
 
 
 TRACKCONTAINER_PLANS = ("starter", "professional")
