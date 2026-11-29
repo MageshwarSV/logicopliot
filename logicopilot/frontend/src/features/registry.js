@@ -13,7 +13,7 @@ export const superAdminFeatures = [
   // Customers' own administrators. Axiora's staff (Finance, Support) are Finance & System > Platform Team.
   { path: "/super-admin/tenant-admins", navLabel: "Tenant Admins", group: "Customers", order: 1.2 },
 
-  { path: "/super-admin/template-list", navLabel: "Document Templates", group: "Templates", order: 2 },
+  { path: "/super-admin/template-list", navLabel: "All Templates", group: "Templates", order: 2 },
   // The step-by-step onboarding wizard - pairs a new customer with the template that reads
   // their documents.
   { path: "/super-admin/template-creation", navLabel: "Customer Template Mapping", group: "Templates", order: 3 },
