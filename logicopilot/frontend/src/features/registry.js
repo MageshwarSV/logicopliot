@@ -14,9 +14,8 @@ export const superAdminFeatures = [
   { path: "/super-admin/tenant-admins", navLabel: "Tenant Admins", group: "Customers", order: 1.2 },
 
   { path: "/super-admin/template-list", navLabel: "All Templates", group: "Templates", order: 2 },
-  // The step-by-step onboarding wizard - pairs a new customer with the template that reads
-  // their documents.
-  { path: "/super-admin/template-creation", navLabel: "Customer Template Mapping", group: "Templates", order: 3 },
+  // (Customer Template Mapping / template creation removed from the menu 2026-11-29: it opens
+  // from All Templates - New Template in a new window, View / Edit in place.)
   // Where a template's marks and transformations are reviewed and approved - the work of
   // whoever built the template, not the customer's.
   { path: "/super-admin/data-transformation", navLabel: "Data Transformation", group: "Templates", order: 5 },

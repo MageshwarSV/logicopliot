@@ -218,7 +218,7 @@ export function TemplateListPage() {
               {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => navigate("/super-admin/template-creation")}
+          <button type="button" title="Opens in a new window" onClick={() => window.open("/super-admin/template-creation", "_blank", "noopener")}
             className="ml-auto inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-700 hover:to-violet-700">
             <PlusIcon className="h-4 w-4" /> New Template
           </button>
