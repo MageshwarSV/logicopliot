@@ -1076,3 +1076,35 @@ export async function saveJobExcel(jobId: string, sheets: ErpExcelSheet[]): Prom
 export async function resetJobExcel(jobId: string): Promise<void> {
   await apiClient.delete(`/jobs/${jobId}/erp-excel/edited`);
 }
+
+/** Auto ERP submission checklist - one item per value Auto ERP filled (backend
+ *  app/core/auto_erp_items.py). A value is changed with correctFieldValue on each `fv_ids`. */
+export interface AutoErpItem {
+  key: string;
+  kind: "field" | "document" | "note";
+  label: string;
+  value: string;
+  how: string;
+  where: string;
+  status: "matched" | "suggested" | "default" | "confirm";
+  fv_ids: string[];
+  current: string;
+  changed: boolean;
+  checked: boolean;
+  confirmed_by?: string | null;
+  confirmed_at?: string | null;
+}
+
+export async function getAutoErpItems(jobId: string): Promise<{ items: AutoErpItem[]; open: number }> {
+  const { data } = await apiClient.get<{ items: AutoErpItem[]; open: number }>(`/jobs/${jobId}/auto-erp-items`);
+  return data;
+}
+
+export async function getAutoErpItemOptions(jobId: string, key: string): Promise<string[]> {
+  const { data } = await apiClient.get<{ options: string[] }>(`/jobs/${jobId}/auto-erp-items/${key}/options`);
+  return data.options;
+}
+
+export async function confirmAutoErpItem(jobId: string, key: string): Promise<void> {
+  await apiClient.post(`/jobs/${jobId}/auto-erp-items/${key}/confirm`);
+}

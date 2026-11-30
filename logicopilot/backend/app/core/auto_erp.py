@@ -96,7 +96,8 @@ _COUNTRY_LABELS = ("ERP Consignee Country",)
 _DOC_QUOTATION_LABELS = ("Quotation Name", "Document Quotation Name")
 
 
-def fill_operator_defaults(db: Session, job, branch: str | None = None) -> list[str]:
+def fill_operator_defaults(db: Session, job, branch: str | None = None,
+                           items: list | None = None) -> list[str]:
     """Give every required operator-pick field that is still empty (or holds only a junk value
     like ".") a value, the way an operator would pick it (app/core/auto_erp_match.py):
       * Importer name: the Document Importer Name matched against the Importer master;
@@ -137,6 +138,7 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None) -> list[
 
     country = val(_COUNTRY_LABELS)
     filled: list[str] = []
+    touched: list = []          # (label, value, how, fv) - the checklist items (auto_erp_items.py)
     for cf in fields:
         fv = current.get(cf.label_name)
         if fv is not None and (fv.value or "").strip():
@@ -196,7 +198,12 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None) -> list[
         else:
             fv.extracted_value = value
         filled.append(f"{cf.label_name} = {value} ({how})" if how else f"{cf.label_name} = {value}")
+        touched.append((cf.label_name, value, how, fv))
     db.flush()
+    if items is not None:
+        from app.core.auto_erp_items import field_item
+
+        items.extend(field_item(label, value, how, [fv]) for label, value, how, fv in touched)
     return filled
 
 
@@ -246,12 +253,13 @@ def maybe_auto_submit(db: Session, job) -> bool:
     if not branch_matches(rule, branch):
         return False            # another branch: the normal manual review
 
-    filled = fill_operator_defaults(db, job, branch)
+    items: list = []            # the job screen's checklist (app/core/auto_erp_items.py)
+    filled = fill_operator_defaults(db, job, branch, items=items)
     # Every dropdown field on the job (header and product lines) gets a value too, so the screen
     # shows what goes to the ERP - Total Quantity Unit, each line's unit, ...
     from app.core.auto_erp_complete import fill_job_values
 
-    filled += fill_job_values(db, job)
+    filled += fill_job_values(db, job, items=items)
     # Indian Customs Tariff (template switch on): each line's tariff code goes without a tick.
     from app.core.customs_tariff_jobs import auto_apply as _tariff_auto
 
@@ -269,6 +277,11 @@ def maybe_auto_submit(db: Session, job) -> bool:
     if tariff_notes:
         note += " " + ". ".join(tariff_notes) + "."
     job.auto_erp_note = note
+    from app.core.auto_erp_items import document_item, note_item
+
+    items += [document_item(m) for m in (missing or [])]
+    items += [note_item(t) for t in (tariff_notes or [])]
+    job.auto_erp_items = {"items": items}
     db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status="extracted",
                     stage="ERP Entry", note=note[:2000]))
     db.commit()
