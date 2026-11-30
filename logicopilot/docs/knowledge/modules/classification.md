@@ -50,6 +50,14 @@ from that.
    the Invoice and the Packing List slot.
 6. **Combined documents.** A deterministic keyword check adds a second type the AI missed when
    the page plainly carries it (for example, "SHIPPING INVOICE CUM PACKING LIST").
+7. **A page that bills for the shipping is freight, and nothing else.** A freight forwarder's
+   own "Tax Invoice" honestly carries both signatures - it is headed Tax Invoice with an
+   invoice number and date, and it itemises air freight charges, customs clearance, delivery
+   order fees and pickup fees. Such a page is never also offered to the Invoice slot, so the
+   real commercial invoice keeps Invoice 1. This only applies where the forwarder signature is
+   unmistakable (several of its service charge markers, not one): a **CIF goods invoice carries
+   one freight line and stays an Invoice**, and a tax invoice with no freight charges on it is
+   an ordinary invoice as before.
 7. **Place the pages.** Pages are split or merged into the job's documents. Several invoices in
    one file become several rows in the Invoice slot. A second copy of the same document (the
    same content arriving in two attachments) is skipped.
