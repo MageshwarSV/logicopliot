@@ -30,7 +30,7 @@ flowchart TD
   S{"Pre-alert covers<br/>several HAWBs?"}:::rule
   SP("One task per shipment"):::intake
   D{"Same sender and BL/AWB<br/>in the last 30 days?"}:::rule
-  DUP("Held on the<br/>Duplicate Emails list"):::fail
+  DUP("Held on the<br/>Duplicate Jobs list"):::fail
   U("Unpack zips, convert images,<br/>Word and Excel"):::intake
   R{"Mailbox routed<br/>to one template?"}:::rule
   W{"AI matches exactly<br/>one customer?"}:::ai
@@ -69,9 +69,14 @@ flowchart TD
    is never paid for again.
 4. **Split pre-alerts (optional).** If the template has *pre-alert shipments* switched on, a mail
    that covers several HAWBs is split into one task per shipment (see below).
-5. **Duplicate check.** The BL / AWB number is read from the **subject** (free, no OCR). If the
-   same sender already sent the same number in the last 30 days and it became a job, the mail is
-   held on the **Duplicate Emails** list instead of becoming a second job.
+5. **Duplicate check.** The house BL / HAWB number is read from the **subject** (free, no OCR):
+   sea labels (`BL NO`, `HBL`, `HB#`, `CBL`, `B/L`) and, since 30 Nov 2026, air labels (`HAWB`,
+   `HAWB No`, `House AWB`; `_HB#K695105_` counts). A master bill (`MAWB`, `MBL`, `MB#`) and a
+   number with no label are never used. If the same sender already sent the same number in the
+   last 30 days and it became a job, the mail is held on **Duplicate Jobs** instead of becoming a
+   second job. If another copy of the same number from the same sender is being read at that
+   moment (no job yet), the later copy is released and checked again on the next poll, when it is
+   held (`duplicate_bl.copy_being_read`) - two copies arriving together no longer make two jobs.
 6. **Unpack attachments.** Zips are opened at any depth (see rules below). Images that are not
    PDF/PNG/JPG (TIFF, BMP, WebP …) are turned into PDFs. Word becomes one PDF. Excel becomes
    one PDF per sheet, or is read sheet by sheet from its cells on an *Excel by sheet* template.
@@ -134,7 +139,8 @@ on the held-emails card and can rerun them.
 | A mail is claimed by Message-ID before any OCR | OCR and AI cost money; a mail must never be paid for twice or made into two jobs |
 | Duplicate BL check runs before anything is downloaded | A re-sent pre-alert would otherwise cost a full OCR + AI run and give the operator two identical jobs |
 | Duplicate check is per sender, 30-day window | Two customers can legitimately quote the same carrier number |
-| Nothing a duplicate mail contains is thrown away | A person decides: **Delete** or **Process as new job** |
+| Nothing a duplicate mail contains is thrown away | A person decides on **Duplicate Jobs**: **Archive** (no job; the mail is kept and can still be processed from Archived) or **Process Anyway** (the full pipeline, a new job) |
+| A master bill (MAWB / MBL) never keys the check | One master bill carries many separate house shipments |
 | Zip limits: depth 5, 300 files, 300 MB total, 50 MB per file, suspicious compression ratio refused | Protection against zip bombs; limits apply only to what comes out of a zip |
 | Files that could not be read are listed on the job ("Files not read") | Nothing should vanish without a trace |
 | Signature images, calendar invites, `.DS_Store` etc. are skipped silently | They are never documents and would only clutter the list |

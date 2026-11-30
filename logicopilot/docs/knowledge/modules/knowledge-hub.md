@@ -44,6 +44,11 @@ It holds two kinds of knowledge:
 4. **"Last updated" and "by" come from git** (the last commit that touched the file), not from anything typed. Without git the file's date is used.
 5. The page list is cached for 60 seconds.
 6. The browser renders the Markdown and cleans it (DOMPurify) before showing it.
+7. A ` ```mermaid ` block is drawn as a diagram (flowchart, sequence, status path) in the page's
+   colours, light or dark, with a legend of the kinds of step it uses (`:::ai`, `:::erp` ...). The
+   Mermaid library loads only on a page that has a diagram; a diagram that does not parse shows its
+   source instead. 12 pages carry one (since 29 Nov 2026). How to write one:
+   [How to write and update docs](/knowledge/p/admin/writing-docs).
 
 ### Modules and quick links
 `docs/knowledge/_index.json` lists the **modules** (key and name) and the Home page **quick links**.

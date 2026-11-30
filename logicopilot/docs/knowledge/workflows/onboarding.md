@@ -9,7 +9,7 @@ summary: How a Super Admin sets up a customer template in seven steps, with one 
 # Customer onboarding (Steps 0-6)
 
 ## What it does
-Customer Onboarding is the Super Admin's guided path for setting up one customer template
+Customer onboarding (Super Admin menu: **Templates → Template Creation**) is the Super Admin's guided path for setting up one customer template
 (for example "4S Air import") so that its jobs are read correctly and its ERP Excel comes out
 the way the customer's ERP accepts it. It starts from two things the customer already has:
 **their ERP import Excel** and **one sample of each document**.
@@ -182,7 +182,7 @@ Onboarding tables: `backend/app/models/erp_mapping.py` - `ErpWorkbook`, `ErpFiel
   per setting, one live data store. Built as phases A-G.
 - **Rejected:** keeping a separate onboarding copy that is pushed to the template at the end -
   it was the cause of configured values never reaching jobs.
-- **Kept as they are:** the older screens (Document Templates, Document Processing, Data
+- **Kept as they are:** the older screens (All Templates, Document Processing, Data
   Transformation, ERP Scripts, Email Puller, Zip Passwords). Step 6 edits the same settings;
   it does not replace those screens.
 - Steps 2, 4, 6 and the field editor overlap with the job screen, which is Mageshwar's area -
