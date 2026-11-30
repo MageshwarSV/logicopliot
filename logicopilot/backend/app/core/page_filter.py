@@ -10,7 +10,7 @@ The page position is NOT fixed — a BL may arrive with 4 pages and the terms si
 so every page is tested on its own content. Pure pattern matching, no AI: the decision must be
 identical on every run and explainable from the text.
 
-Two independent rules, either of which drops a page:
+Three independent rules, any one of which drops a page:
 
 1. SIGNATURE — distinctive clause headings and legal phrases from a carrier's terms. Measured
    across 17 real pages (3 bills of lading, 3 freight certificates, invoices, packing lists):
@@ -21,6 +21,10 @@ Two independent rules, either of which drops a page:
 2. SHAPE — for a carrier whose wording the signature does not know. Terms pages are long,
    almost digit-free, dense with legal phrasing and full of numbered clause headings, whereas
    data pages carry weights, dates, codes and container numbers. All four conditions must hold.
+
+3. TITLE — the page's own heading says it is terms ("TERMS AND CONDITIONS OF SERVICE"), it is
+   long, and it is almost digit-free. A freight FORWARDER's service terms are written in Title
+   Case with headings inline, so rules 1 and 2 both miss them (JOB-5BD175).
 
 Safety net: never drop every page. If a document looks entirely like boilerplate the filter
 stands down and passes it through, because a wrongly dropped page silently loses real data.
@@ -80,6 +84,24 @@ _SHAPE_MAX_DIGIT_PCT = 2.0
 _SHAPE_MIN_LEGAL_PER_1K = 4.0
 _SHAPE_MIN_HEADINGS = 4
 
+# A page whose own TITLE announces it as terms - see rule 3 in classify_page.
+_TERMS_TITLE = re.compile(
+    r"^\(?\s*(standard\s+)?(terms\s+(and|&)\s+conditions"
+    r"|conditions\s+of\s+(service|contract|carriage|trading)"
+    r"|standard\s+trading\s+conditions)\b",
+    re.IGNORECASE,
+)
+# How far down to look for that title, and how long the page must be. 3,000 is twice the shape
+# rule's floor on purpose: a SHORT page that merely prints a terms heading above real data
+# (an invoice with a conditions footnote) keeps every character it has.
+_TITLE_SCAN_LINES = 3
+_TITLE_MIN_CHARS = 3000
+
+
+def _head_lines(body: str) -> list[str]:
+    """The page's first few non-blank lines - where a document states what it is."""
+    return [ln.strip() for ln in body.splitlines() if ln.strip()][:_TITLE_SCAN_LINES]
+
 
 def _normalise(text: str) -> str:
     """Curly quotes to straight, so "Carrier’s Tariff" matches "Carrier's Tariff"."""
@@ -109,6 +131,34 @@ def classify_page(text: str) -> tuple[bool, str]:
             return True, (
                 f"shape: {length} chars, {digit_pct:.1f}% digits, "
                 f"{legal_per_1k:.1f} legal phrases/1k, {headings} clause headings"
+            )
+
+        # 3. TITLE - the page says what it is in its own heading.
+        #
+        # A freight FORWARDER's service terms (Expeditors' "TERMS AND CONDITIONS OF SERVICE",
+        # the NCBFAA standard wording) are not a carrier's bill-of-lading terms, and neither
+        # rule above sees them: the clause headings are Title Case running INLINE with their
+        # clause ("1. Definitions and Rules of Construction. \"Expeditors\" means...") where
+        # _CLAUSE_HEADING wants an ALL-CAPS heading alone on its line, and the vocabulary is
+        # "Customer" and "Company" rather than a carrier's "Merchant" and "Carrier", so the
+        # legal density stays under the bar too.
+        #
+        # Found live on JOB-5BD175 (production, 30 Nov 2026): 26,358 characters of Expeditors
+        # terms scored 1 signature marker, 0 clause headings and 1.4 legal phrases/1k, and so
+        # rode into the Fright Certificate as page 2 instead of going to Not Required.
+        #
+        # A page that ANNOUNCES itself as terms, runs this long and carries almost no digits
+        # is not a data page under any reading - a real one is dense with amounts, weights,
+        # dates and codes. This is the page's own title, not another shape guess.
+        head = _head_lines(body)
+        if (
+            length >= _TITLE_MIN_CHARS
+            and digit_pct <= _SHAPE_MAX_DIGIT_PCT
+            and any(_TERMS_TITLE.match(line) for line in head)
+        ):
+            return True, (
+                f"title: page headed {head[0][:40]!r}, "
+                f"{length} chars, {digit_pct:.1f}% digits"
             )
     return False, ""
 
