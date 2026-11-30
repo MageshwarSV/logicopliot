@@ -832,19 +832,49 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
 PAGE_CLASSIFY_WORKERS = 6
 
 
+# How many of Freight's own supporting markers a page must carry before it counts as a freight
+# forwarder's SERVICE bill and is kept out of Invoice - see _page_signature_keys. Deliberately
+# higher than the 1 a plain Freight match needs: a CIF goods invoice legitimately carries one
+# "Freight Charges" line, and that invoice must stay an Invoice.
+_FREIGHT_ONLY_MARKERS = 3
+
+
 def _page_signature_keys(text: str, candidates: list[dict]) -> list[str]:
     """The slots whose keyword signature THIS page's own text carries - one key per type, the
     first slot of that type. Deterministic: a required phrase plus supporting markers, the same
-    test _augment_combined_document_claims applies to a whole file (see _TYPE_SIGNATURES)."""
+    test _augment_combined_document_claims applies to a whole file (see _TYPE_SIGNATURES).
+
+    A page billing for the SHIPPING is a freight document and nothing else, so a page that is
+    unmistakably a forwarder's own bill never also claims Invoice (see below)."""
     out: list[str] = []
     seen: set[str] = set()
+    hits_by_type: dict[str, int] = {}
+    key_by_type: dict[str, str] = {}
     for c in candidates:
         doc_type = _effective_doc_type(c)
         if doc_type is None or doc_type in seen or doc_type not in _TYPE_SIGNATURES:
             continue
         seen.add(doc_type)
-        if _keyword_signature_match(text or "", doc_type)[0]:
+        is_match, hits = _keyword_signature_match(text or "", doc_type)
+        if is_match:
+            hits_by_type[doc_type] = hits
+            key_by_type[doc_type] = c["key"]
             out.append(c["key"])
+    # A freight forwarder's own "Tax Invoice" carries BOTH signatures at once: it is headed
+    # "Tax Invoice" with an ordinary invoice number and date (Invoice), and it itemises AIR
+    # FREIGHT CHARGES, CUSTOMS CLEARANCE, DELIVERY ORDER FEES, PICKUP FEES, CHARGES COLLECT
+    # FEES (Freight). Found live on JOB-5BD175 (production, 30 Nov 2026): Expeditors' own
+    # 2-page tax invoice went to Fright Certificate AND one of its pages became Invoice 1, so
+    # the real commercial invoice was pushed down to Invoice 2 and Invoice 1 had no supplier
+    # name and no total value to read - the job failed. 30 production jobs carried the same
+    # double placement.
+    #
+    # Only fires when the forwarder signature is unmistakable (_FREIGHT_ONLY_MARKERS of its
+    # service markers, not the 1 a plain Freight match needs). A page with no freight charges
+    # on it never matches Freight here at all, so an ordinary tax invoice still goes to
+    # Invoice exactly as before.
+    if hits_by_type.get("Freight", 0) >= _FREIGHT_ONLY_MARKERS and "Invoice" in key_by_type:
+        out = [k for k in out if k != key_by_type["Invoice"]]
     return out
 
 
