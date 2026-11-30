@@ -279,8 +279,12 @@ def lookup_reference_ai_assisted(
 
     from app.core.llm import normalize_place_name_with_ai, resolve_fuzzy_candidate_with_ai
 
-    normalized = normalize_place_name_with_ai(match_values[last_idx] or "",
-                                              field_description=field_description)
+    # A long last key is not a place name but a full text such as an address (4S Sea/Air Export:
+    # the exporter's branch is found by the address printed on the invoice) - asking for its
+    # "standard place name" would only rewrite it. Rank and let the model pick, as below.
+    long_text = len((match_values[last_idx] or "").strip()) > 40
+    normalized = None if long_text else normalize_place_name_with_ai(match_values[last_idx] or "",
+                                                                      field_description=field_description)
     if normalized:
         normalized_key = normalize_key(normalized)
         for row in candidates:

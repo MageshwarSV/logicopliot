@@ -11082,11 +11082,22 @@ def run_extraction(
     # composite field can name ANY other field (mark or custom field) as one of its pieces, so
     # it is held back the same way - last of all, after every other kind has already written
     # its own per-row value for this run.
+    # ... and a lookup field keyed on ANOTHER lookup field goes after that one (4S Sea/Air
+    # Export: ERP Exporter Branch is keyed on ERP Exporter Name, which is itself looked up from
+    # the document's exporter name) - otherwise it could run first and find its key empty.
+    _keyed_labels = {cf.label_name for cf in custom_fields if (getattr(cf, "lookup_key_label", None) or "").strip()}
+
+    def _lookup_depth(cf) -> int:
+        keys = [k.strip() for k in (getattr(cf, "lookup_key_label", None) or "").split(",") if k.strip()]
+        if not keys:
+            return 0
+        return 2 if any(k in _keyed_labels for k in keys) else 1
+
     custom_fields = sorted(
         custom_fields,
         key=lambda cf: (
             getattr(cf, "kind", None) == "composite",
-            bool(getattr(cf, "lookup_key_label", None)),
+            _lookup_depth(cf),
         ),
     )
 
