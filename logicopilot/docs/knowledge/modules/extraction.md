@@ -107,6 +107,7 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
 | Auto-extract waits only for required slots | Optional documents are never waited on |
 | Extraction can be paused by a Super Admin (`extraction_paused`) | Stop AI spend at once; jobs stay ready to extract again later |
 | Reference values match exactly by default | A near-miss on a material code or CTH is a wrong declaration |
+| A value read into a field with a dropdown is matched to one of its options at the end of extraction ("CHENNAI" -> "Chennai (INMAA4)", "Korea" -> "KR"); no confident match keeps the value as read | The box, the Excel and the ERP all expect the option, and the operator should not pick it again on every job; a guess is never written |
 | Prompt fixes are tested before they are applied, and can be reverted | A prompt change affects every future job of the template |
 
 ## Where in the code
