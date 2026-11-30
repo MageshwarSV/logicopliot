@@ -74,6 +74,8 @@ class TenantBillingConfigOut(BaseModel):
 
     platform_plan: str = "monthly"
     cargora_monthly_fee: float
+    special_price_until: str | None = None
+    plan_start_date: str | None = None
     cargora_tier1_rate_per_page: float
     cargora_tier1_page_limit: int
     cargora_tier2_rate_per_page: float
@@ -93,6 +95,11 @@ class TenantBillingConfigUpdate(BaseModel):
     # (or default) value rather than being reset, so editing one number never clobbers the rest.
     platform_plan: str | None = None
     cargora_monthly_fee: float | None = None
+    # "" clears it; YYYY-MM-DD sets it.
+    special_price_until: str | None = None
+    # When the plan began; set automatically to the 1st of this month when platform_plan changes
+    # and this is not sent.
+    plan_start_date: str | None = None
     cargora_tier1_rate_per_page: float | None = None
     cargora_tier1_page_limit: int | None = None
     cargora_tier2_rate_per_page: float | None = None

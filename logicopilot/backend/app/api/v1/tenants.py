@@ -338,6 +338,13 @@ def update_tenant_billing_config(
     if payload.platform_plan is not None and payload.platform_plan not in PLATFORM_PLANS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"platform_plan must be one of {', '.join(PLATFORM_PLANS)}")
+    for _name in ("special_price_until", "plan_start_date"):
+        _raw = getattr(payload, _name)
+        if _raw:
+            try:
+                date.fromisoformat(_raw)
+            except ValueError:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{_name} must be YYYY-MM-DD")
     if payload.billing_start_date is not None:
         try:
             date.fromisoformat(payload.billing_start_date)
@@ -349,9 +356,15 @@ def update_tenant_billing_config(
     if config is None:
         config = TenantBillingConfig(tenant_id=tenant_id)
         db.add(config)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    sent = payload.model_dump(exclude_unset=True)
+    if (sent.get("platform_plan") and sent["platform_plan"] != (config.platform_plan or "monthly")
+            and not sent.get("plan_start_date")):
+        sent["plan_start_date"] = date.today().replace(day=1).isoformat()   # a new plan starts this month
+    for field, value in sent.items():
         if field == "platform_plan" and value is None:
             continue
+        if field in ("special_price_until", "plan_start_date"):
+            value = value or None
         setattr(config, field, value)
     db.commit()
     db.refresh(config)

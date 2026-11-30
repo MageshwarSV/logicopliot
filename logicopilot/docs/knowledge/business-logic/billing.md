@@ -102,11 +102,16 @@ SaaS Finance → Pricing & Plans → **Platform plan**. Each customer is on one 
 | Annually | ₹4,999 | ₹59,988 every 12 months | 44.45% |
 
 - Picking a plan fills its standard price; **Price per month** can be changed for a negotiated
-  deal. 4S Logistics, our first customer, stays on **Monthly at ₹4,999** until it moves to a
-  yearly plan. New customers start on Monthly at ₹8,999.
+  deal. **Special price until** (optional) ends that deal by itself: the price holds up to and
+  including that date's month, then the plan's standard price is billed. New customers start on
+  Monthly at ₹8,999.
+- **4S Logistics** (our first customer): Monthly at ₹4,999 with Special price until 28 Feb 2027
+  (December, January, February), then ₹8,999 - unless it moves to a yearly plan first.
+- **Plan starts** is set to the current month when the plan is changed (editable). A longer
+  plan's cycles count from the later of Plan starts and go-live.
 - **Monthly**: the fee on every month's invoice, pro-rated in the go-live month (as before).
-- **Quarterly / Semi-Annually / Annually**: cycles counted from the go-live month (billing start
-  date; else the month pricing was first saved). The whole period's fee (price x months) is on
+- **Quarterly / Semi-Annually / Annually**: cycles counted from the later of the go-live month
+  and Plan starts (else the month pricing was first saved). The whole period's fee (price x months) is on
   the cycle's **first month's invoice** - "Cargora platform fee – Quarterly plan (December 2026 –
   February 2027)". The other months' invoices carry ₹0 for it, with the line "covered by the
   Quarterly plan (...)". No proration on these plans.

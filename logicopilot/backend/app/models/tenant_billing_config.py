@@ -28,6 +28,13 @@ class TenantBillingConfig(Base, TimestampMixin):
     platform_plan: Mapped[str] = mapped_column(String(20), nullable=False, default="monthly",
                                                server_default="monthly")
     cargora_monthly_fee: Mapped[float] = mapped_column(Float, nullable=False, default=8999.0)
+    # Optional end of a special price (YYYY-MM-DD): cargora_monthly_fee holds for every month up
+    # to and including this date's month; from the next month the plan's standard price
+    # (PLATFORM_PLANS) is billed. Null = the price above holds until someone changes it.
+    special_price_until: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # When the current plan began (YYYY-MM-DD) - set when the plan is changed, editable. A
+    # quarterly / semi-annual / annual plan's cycles count from the later of this and go-live.
+    plan_start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     cargora_tier1_rate_per_page: Mapped[float] = mapped_column(Float, nullable=False, default=2.50)
     cargora_tier1_page_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=25000)
     cargora_tier2_rate_per_page: Mapped[float] = mapped_column(Float, nullable=False, default=2.00)

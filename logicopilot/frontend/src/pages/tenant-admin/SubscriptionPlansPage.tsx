@@ -68,6 +68,11 @@ export function SubscriptionPlansPage() {
               <StatCard label={`Platform Fee · ${PLAN_LABEL[config.platform_plan ?? "monthly"]} plan`} value={formatInr(config.cargora_monthly_fee)}
                 valueCaption={planMonths(config) > 1 ? `per month · billed ${formatInr(config.cargora_monthly_fee * planMonths(config))} every ${planMonths(config)} months` : "per month"}
                 icon={<LayersIcon />} tone="indigo" />
+              {config.special_price_until && (
+                <p className="col-span-2 -mt-2 text-xs text-amber-700 dark:text-amber-400">
+                  Special price up to {new Date(`${config.special_price_until}T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}.
+                </p>
+              )}
               <StatCard label="GST" value={`${config.gst_percent}%`} icon={<CheckCircleIcon />} tone="emerald" />
             </div>
             <dl className="space-y-2 text-sm">
