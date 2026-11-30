@@ -272,7 +272,7 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
     return values, rows, notes
 
 
-def fill_job_values(db: Session, job) -> list[str]:
+def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
     """Save a value into every field of the job that has a list of choices and is empty (or
     holds something not in its list) - header fields and every product line - so the job screen
     shows what goes to the ERP instead of "not found". Same choice rules as complete_for_erp.
@@ -288,6 +288,7 @@ def fill_job_values(db: Session, job) -> list[str]:
         if fv.row_index is not None:
             lines.setdefault((fv.label_name, fv.set_index), []).append(fv)
     filled: dict[str, list] = {}
+    touched: list = []          # (fv, value, how, where) - the checklist items (auto_erp_items.py)
 
     def valid(label, v) -> bool:
         opts = info.options.get(label)
@@ -296,6 +297,7 @@ def fill_job_values(db: Session, job) -> list[str]:
     def set_value(fv, value, how, where):
         fv.extracted_value = value
         filled.setdefault(fv.label_name, []).append((where, value, how))
+        touched.append((fv, value, how, where))
 
     def header_qty_unit(options):
         for label, fv in header.items():
@@ -372,6 +374,10 @@ def fill_job_values(db: Session, job) -> list[str]:
             value = "0" if _numeric(label, info.past(label)) else "NA"
             set_value(fv, value, "placeholder", "")
     db.flush()
+    if items is not None:
+        from app.core.auto_erp_items import grouped_items
+
+        items.extend(grouped_items(touched))
 
     notes = []
     for label, items in filled.items():

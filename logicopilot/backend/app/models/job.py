@@ -170,6 +170,8 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # The ERP refused the Excel import: what to fix, per Cargora box, in plain words
     # (erp_rejection.build_help). None for every other outcome.
     erp_help: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Auto ERP Submission's checklist: one item per value it filled (app/core/auto_erp_items.py).
+    auto_erp_items: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # When run_extraction actually began reading, and when it finished (Production Support's
     # Processing Performance: queue wait = start - the "extracting" event; extraction = end -
     # start). Overwritten by every run.

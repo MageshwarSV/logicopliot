@@ -23,6 +23,7 @@ import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import { FloatingPanel } from "../../components/ui/FloatingPanel";
 import * as jobsApi from "../../api/jobs";
+import { AutoErpChecklist } from "./AutoErpChecklist";
 import { searchTariff, type TariffCode } from "../../api/customsTariff";
 import { CombinedDescriptionConfigModal } from "./CombinedDescriptionConfigModal";
 import { ProductQuantityUnitsModal } from "./ProductQuantityUnitsModal";
@@ -2859,13 +2860,17 @@ export function JobRunPage() {
           </div>
         </div>
       )}
+      {/* Auto ERP Submission: a checklist of every value it filled, each changed or confirmed in
+          place (AutoErpChecklist.tsx; agreed with Mageshwar 2026-11-30). A job sent before the
+          checklist existed, or held, shows the one-line note as before. */}
       {job.auto_erp_note && (
-        <div className={`mb-4 rounded-lg border px-4 py-3 text-sm ${job.auto_erp_submitted
-          ? "border-violet-200 bg-violet-50 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200"
-          : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"}`}>
-          <span className="font-medium">{job.auto_erp_submitted ? "Auto ERP Submission" : "Auto ERP Submission held"}</span>
-          {" · "}{job.auto_erp_note}
-        </div>
+        <AutoErpChecklist
+          jobId={job.id}
+          note={job.auto_erp_note}
+          held={!job.auto_erp_submitted}
+          canEdit={canEditValues}
+          onChanged={() => { void jobsApi.getJob(job.id).then(setJob).catch(() => {}); }}
+        />
       )}
       {/* What came with the mail/upload but could not be read - a password-protected zip, a
           damaged one, a file type that is not read - so nothing is missed without a trace. */}
