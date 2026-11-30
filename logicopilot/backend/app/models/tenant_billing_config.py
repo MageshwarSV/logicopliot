@@ -20,8 +20,14 @@ class TenantBillingConfig(Base, TimestampMixin):
         String(36), ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
     )
 
-    # CARGORA — platform fee + two-tier per-page AI processing rate.
-    cargora_monthly_fee: Mapped[float] = mapped_column(Float, nullable=False, default=4999.0)
+    # CARGORA — platform plan + fee + two-tier per-page AI processing rate.
+    # platform_plan: monthly / quarterly / semi_annual / annual (app/core/billing.py
+    # PLATFORM_PLANS). cargora_monthly_fee is the price PER MONTH on that plan - the plan's
+    # standard price, or a negotiated one (4S keeps 4,999 a month on the monthly plan). A plan
+    # longer than a month bills fee x months, in one go, every `months` months.
+    platform_plan: Mapped[str] = mapped_column(String(20), nullable=False, default="monthly",
+                                               server_default="monthly")
+    cargora_monthly_fee: Mapped[float] = mapped_column(Float, nullable=False, default=8999.0)
     cargora_tier1_rate_per_page: Mapped[float] = mapped_column(Float, nullable=False, default=2.50)
     cargora_tier1_page_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=25000)
     cargora_tier2_rate_per_page: Mapped[float] = mapped_column(Float, nullable=False, default=2.00)

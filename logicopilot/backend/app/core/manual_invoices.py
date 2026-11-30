@@ -73,6 +73,15 @@ def issue(db: Session, inv, tenant, settings) -> None:
     inv.issued_at = _now()
 
 
+def refresh_issued(inv, tenant, settings) -> None:
+    """After an issued invoice is edited: same number, Axiora's details as issued, the
+    customer's details and the tax split taken again for the new amounts."""
+    inv.buyer = buyer_snapshot(tenant)
+    seller = inv.seller or seller_snapshot(settings)
+    inv.tax_mode, inv.cgst_amount, inv.sgst_amount, inv.igst_amount = split_tax(
+        inv.gst_amount, seller.get("state_code"), inv.buyer.get("state_code"))
+
+
 def printable(inv, tenant, settings) -> dict:
     """Same shape as tax_invoice.printable, so the existing tax invoice page prints it. A draft
     prints from the current details, marked DRAFT."""

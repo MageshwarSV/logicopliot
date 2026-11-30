@@ -2,7 +2,7 @@
 
   GET    /finance/manual-invoices                 all (filter tenant_id, status)
   POST   /finance/manual-invoices                 new draft
-  PUT    /finance/manual-invoices/{id}            edit a draft
+  PUT    /finance/manual-invoices/{id}            edit a draft, or an issued (unpaid) one - number kept
   DELETE /finance/manual-invoices/{id}            delete a draft (an issued one is cancelled instead)
   POST   /finance/manual-invoices/{id}/issue      next number from the shared series, locked
   POST   /finance/manual-invoices/{id}/mark-paid  {"paid": true|false}
@@ -124,10 +124,21 @@ def create_draft(p: DraftIn, db: Session = Depends(get_db), user: User = Depends
 
 @router.put("/finance/manual-invoices/{inv_id}")
 def update_draft(inv_id: str, p: DraftIn, db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
+    """A draft, or an issued invoice not yet paid. An issued one keeps its number (so its date
+    must stay in the same financial year) and Axiora's details as issued; the customer's
+    details and the CGST+SGST / IGST split are taken again, as the customer may have changed."""
     inv = _load(db, inv_id)
-    if inv.status != "draft":
-        raise HTTPException(status_code=409, detail="An issued invoice cannot be changed - cancel it and make a new one")
+    if inv.status not in ("draft", "issued"):
+        raise HTTPException(status_code=409, detail="A paid or cancelled invoice cannot be changed"
+                            + (" - mark it unpaid first" if inv.status == "paid" else ""))
     _apply(db, inv, p)
+    if inv.status == "issued":
+        if mi.financial_year(date.fromisoformat(inv.invoice_date)) != inv.financial_year:
+            raise HTTPException(status_code=422, detail=f"The invoice date must stay in financial year "
+                                f"{inv.financial_year} - its number {inv.invoice_number} belongs to that year")
+        if not inv.lines:
+            raise HTTPException(status_code=422, detail="An issued invoice needs at least one line")
+        mi.refresh_issued(inv, db.get(Tenant, inv.tenant_id), _settings(db))
     db.commit()
     return _out(inv, _names(db))
 

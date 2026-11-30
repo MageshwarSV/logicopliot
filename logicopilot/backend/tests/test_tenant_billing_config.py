@@ -18,7 +18,7 @@ def test_get_returns_the_standard_defaults_when_nothing_saved_yet(client, db_ses
     resp = client.get(f"/api/v1/tenants/{tenant.id}/billing-config")
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["cargora_monthly_fee"] == 4999.0
+    assert body["cargora_monthly_fee"] == 8999.0 and body["platform_plan"] == "monthly"
     assert body["cargora_tier1_rate_per_page"] == 2.50
     assert body["cargora_tier1_page_limit"] == 25000
     assert body["cargora_tier2_rate_per_page"] == 2.00

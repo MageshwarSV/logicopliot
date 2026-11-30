@@ -267,15 +267,18 @@ def get_tenant_billing_config(
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    from app.core.billing import platform_plans_list
+
     config = db.get(TenantBillingConfig, tenant_id)
     if config is not None:
-        return TenantBillingConfigOut.model_validate(config)
+        return TenantBillingConfigOut.model_validate(config).model_copy(update={"platform_plans": platform_plans_list()})
     # No row saved yet - the model's own `default=` only ever applies at INSERT time, so a
     # transient, never-flushed instance has plain None on every column; the standard published
     # rates are spelled out again here instead; keep in sync with TenantBillingConfig's own
     # column defaults.
     return TenantBillingConfigOut(
-        cargora_monthly_fee=4999.0, cargora_tier1_rate_per_page=2.50, cargora_tier1_page_limit=25000,
+        platform_plan="monthly", platform_plans=platform_plans_list(),
+        cargora_monthly_fee=8999.0, cargora_tier1_rate_per_page=2.50, cargora_tier1_page_limit=25000,
         cargora_tier2_rate_per_page=2.00, trackcontainer_plan=None, trackcontainer_starter_price=2999.0,
         trackcontainer_starter_container_limit=500, trackcontainer_professional_price=5999.0,
         trackcontainer_professional_container_limit=1500, gst_percent=18.0, billing_start_date=None,
@@ -330,6 +333,11 @@ def update_tenant_billing_config(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"trackcontainer_plan must be one of {TRACKCONTAINER_PLANS}",
         )
+    from app.core.billing import PLATFORM_PLANS, platform_plans_list
+
+    if payload.platform_plan is not None and payload.platform_plan not in PLATFORM_PLANS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"platform_plan must be one of {', '.join(PLATFORM_PLANS)}")
     if payload.billing_start_date is not None:
         try:
             date.fromisoformat(payload.billing_start_date)
@@ -342,10 +350,12 @@ def update_tenant_billing_config(
         config = TenantBillingConfig(tenant_id=tenant_id)
         db.add(config)
     for field, value in payload.model_dump(exclude_unset=True).items():
+        if field == "platform_plan" and value is None:
+            continue
         setattr(config, field, value)
     db.commit()
     db.refresh(config)
-    return TenantBillingConfigOut.model_validate(config)
+    return TenantBillingConfigOut.model_validate(config).model_copy(update={"platform_plans": platform_plans_list()})
 
 
 @router.get("/{tenant_id}/extraction-config", response_model=TenantExtractionConfigOut)
@@ -546,6 +556,8 @@ def get_billing_usage(
             platform_fee=invoice.platform_fee,
             platform_fee_billed_days=invoice.platform_fee_billed_days,
             platform_fee_month_days=invoice.platform_fee_month_days,
+            platform_plan=invoice.platform_plan, platform_cycle_start=invoice.platform_cycle_start,
+            platform_cycle_end=invoice.platform_cycle_end,
             tier1_rate=invoice.tier1_rate, tier1_pages=invoice.tier1_pages, tier1_amount=invoice.tier1_amount,
             tier2_rate=invoice.tier2_rate, tier2_pages=invoice.tier2_pages, tier2_amount=invoice.tier2_amount,
             not_required_rate=invoice.not_required_rate, not_required_pages=invoice.not_required_pages,
@@ -579,6 +591,8 @@ def _live_usage_out(period_start: date, usage, bill, *, range_from: str | None =
         platform_fee=bill.platform_fee,
         platform_fee_billed_days=bill.platform_fee_billed_days,
         platform_fee_month_days=bill.platform_fee_month_days,
+        platform_plan=bill.platform_plan, platform_cycle_start=bill.platform_cycle_start,
+        platform_cycle_end=bill.platform_cycle_end,
         tier1_rate=bill.tier1_rate, tier1_pages=bill.tier1_pages,
         tier1_amount=bill.tier1_amount, tier2_rate=bill.tier2_rate, tier2_pages=bill.tier2_pages,
         tier2_amount=bill.tier2_amount,

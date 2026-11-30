@@ -19,6 +19,8 @@ belong to the server they were made on.
     PYTHONPATH=. venv/bin/python ../deploy/oneoff/template_bundle.py import /tmp/sea_export_bundle.tar.gz
         -> DRY RUN: checks everything, inserts inside a transaction, rolls it back, writes no file
     ... add --apply to really write it.
+    ... add --only erp_doc_samples,erp_field_marks to ADD just those tables to a template that
+        is already imported (nothing else is touched; still stops on any existing row).
     ... add --branch-login to keep the script's branch-login routing (branch_field). Without
         it the script logs in with its own recorded user, from step 1.
 
@@ -48,8 +50,8 @@ T = Base.metadata.tables
 # insert order (parents first)
 ORDER = ["template_groups", "template_documents", "field_marks", "custom_fields",
          "custom_field_reference_values", "cross_doc_links", "screen_layouts", "document_samples",
-         "erp_workbooks", "erp_fields"]
-PATH_COLS = {("template_documents", "file_path"), ("erp_workbooks", "stored_path")}
+         "erp_workbooks", "erp_fields", "erp_doc_samples", "erp_field_marks", "erp_mapping_history"]
+PATH_COLS = {("template_documents", "file_path"), ("erp_workbooks", "stored_path"), ("erp_doc_samples", "stored_dir")}
 
 
 def enc(v):
@@ -113,6 +115,12 @@ def export(a):
     tb["document_samples"] = rows(db, "document_samples", "template_document_id", docs)
     tb["erp_workbooks"] = rows(db, "erp_workbooks", "group_id", [G])
     tb["erp_fields"] = rows(db, "erp_fields", "group_id", [G])
+    wbs = [r["id"] for r in tb["erp_workbooks"]]
+    # hang off the ERP workbook, not the template: onboarding's sample documents, the boxes drawn
+    # in its Document Mapping step, and its change history
+    tb["erp_doc_samples"] = rows(db, "erp_doc_samples", "workbook_id", wbs)
+    tb["erp_field_marks"] = rows(db, "erp_field_marks", "workbook_id", wbs)
+    tb["erp_mapping_history"] = rows(db, "erp_mapping_history", "workbook_id", wbs)
     # a recording sample job is a job of THIS server - meaningless anywhere else
     for r in tb["template_groups"]:
         if isinstance(r.get("excel_config"), dict):
@@ -161,11 +169,21 @@ def do_import(a):
         sys.exit(f"STOP: no tenant named {b['tenant_name']!r} here")
     G = b["group_id"]; tb = b["tables"]
     tg = T["template_groups"]
-    clash = db.execute(select(tg.c.id, tg.c.name).where(
-        (tg.c.id == G) | ((tg.c.tenant_id == tenant.id) & (tg.c.name == b["group_name"])))).all()
-    if clash:
-        sys.exit(f"STOP: this server already has the template: {clash} - nothing done")
-    for k in ORDER:
+    only = [x.strip() for x in (a.only or "").split(",") if x.strip()]
+    for x in only:
+        if x not in ORDER:
+            sys.exit(f"STOP: --only {x!r} is not one of {ORDER}")
+    order = only or [k for k in ORDER if k in tb]
+    if only:
+        # adding to a template that is already here - it must BE here, and nothing else is touched
+        if db.execute(select(tg.c.id).where(tg.c.id == G)).first() is None:
+            sys.exit("STOP: --only adds to an imported template, and this server does not have it yet")
+    else:
+        clash = db.execute(select(tg.c.id, tg.c.name).where(
+            (tg.c.id == G) | ((tg.c.tenant_id == tenant.id) & (tg.c.name == b["group_name"])))).all()
+        if clash:
+            sys.exit(f"STOP: this server already has the template: {clash} - nothing done")
+    for k in order:
         pk = [c for c in T[k].primary_key.columns][0]
         ids = [r[pk.name] for r in tb[k] if not isinstance(pk.type, Integer)]
         for i in range(0, len(ids), 1000):
@@ -174,7 +192,7 @@ def do_import(a):
                 sys.exit(f"STOP: {k} row {n[0]} already exists here - nothing done")
 
     src_up = b["uploads_dir"].rstrip("/"); dst_up = str(get_settings().uploads_dir).rstrip("/")
-    bundled = set(ORDER)
+    bundled = set(ORDER) - (set(ORDER) - set(order)) if only else set(ORDER)
     exists_cache: dict = {}
 
     def exists(table, col, v):
@@ -187,7 +205,7 @@ def do_import(a):
     cleared = {}
     print(f"importing {b['group_name']!r} for {tenant.name} ({tenant.id})"
           f"{'' if a.apply else '  - DRY RUN'}")
-    for k in ORDER:
+    for k in order:
         t = T[k]; out = []
         int_pk = [c.name for c in t.primary_key.columns if isinstance(c.type, Integer)]
         for r in tb[k]:
@@ -216,7 +234,7 @@ def do_import(a):
     for (k, col), n in cleared.items():
         print(f"  note: {k}.{col} pointed at something only the source server has - left empty on {n} row(s)")
 
-    s = b.get("erp_script")
+    s = None if only else b.get("erp_script")
     if s:
         es = T["erp_scripts"]
         cur = db.execute(select(es).where(es.c.tenant_id == tenant.id, es.c.name == s["name"])).mappings().first()
@@ -264,5 +282,6 @@ e.add_argument("--tenant", required=True); e.add_argument("--group", required=Tr
 e.add_argument("--script"); e.add_argument("--out", required=True)
 i = sp.add_parser("import")
 i.add_argument("bundle"); i.add_argument("--apply", action="store_true"); i.add_argument("--branch-login", action="store_true")
+i.add_argument("--only", help="comma-separated tables to ADD to a template already imported here, e.g. erp_doc_samples")
 args = ap.parse_args()
 export(args) if args.cmd == "export" else do_import(args)

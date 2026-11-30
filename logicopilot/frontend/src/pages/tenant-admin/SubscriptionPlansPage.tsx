@@ -5,6 +5,7 @@ import { LayersIcon, CheckCircleIcon } from "../../components/ui/icons";
 import { useAuth } from "../../auth/useAuth";
 import * as tenantsApi from "../../api/tenants";
 import type { TenantBillingConfig, BillingUsage } from "../../api/tenants";
+import { PLAN_LABEL } from "../../utils/platformPlan";
 
 function formatInr(n: number): string {
   return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -32,6 +33,9 @@ function ProgressBar({ used, limit }: { used: number; limit: number }) {
 /** Read-only: a tenant admin can SEE their plan and this month's usage against it, but cannot
  *  change anything here - the rate/plan itself is still Super-Admin-only
  *  (update_tenant_billing_config stays gated). */
+const planMonths = (c: tenantsApi.TenantBillingConfig) =>
+  ({ monthly: 1, quarterly: 3, semi_annual: 6, annual: 12 } as const)[c.platform_plan ?? "monthly"] ?? 1;
+
 export function SubscriptionPlansPage() {
   const { user } = useAuth();
   const [config, setConfig] = useState<TenantBillingConfig | null>(null);
@@ -61,7 +65,9 @@ export function SubscriptionPlansPage() {
           <Card className="p-5">
             <h2 className="mb-4 font-semibold text-slate-900 dark:text-slate-50">Cargora Plan</h2>
             <div className="mb-5 grid grid-cols-2 gap-4">
-              <StatCard label="Platform Fee" value={formatInr(config.cargora_monthly_fee)} valueCaption="per month" icon={<LayersIcon />} tone="indigo" />
+              <StatCard label={`Platform Fee · ${PLAN_LABEL[config.platform_plan ?? "monthly"]} plan`} value={formatInr(config.cargora_monthly_fee)}
+                valueCaption={planMonths(config) > 1 ? `per month · billed ${formatInr(config.cargora_monthly_fee * planMonths(config))} every ${planMonths(config)} months` : "per month"}
+                icon={<LayersIcon />} tone="indigo" />
               <StatCard label="GST" value={`${config.gst_percent}%`} icon={<CheckCircleIcon />} tone="emerald" />
             </div>
             <dl className="space-y-2 text-sm">

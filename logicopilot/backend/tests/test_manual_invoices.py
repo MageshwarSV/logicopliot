@@ -52,8 +52,8 @@ def test_issue_takes_the_next_number_after_usage_invoices(client, db_session):
     d = _draft(client, t).json()
     r = client.post(f"{URL}/{d['id']}/issue")
     assert r.status_code == 200 and r.json()["invoice_number"] == "INV/2026-27/0005"
-    # locked once issued
-    assert client.put(f"{URL}/{d['id']}", json={"tenant_id": t.id, "lines": []}).status_code == 409
+    # issued: an empty edit is refused, a delete too (cancel instead)
+    assert client.put(f"{URL}/{d['id']}", json={"tenant_id": t.id, "lines": []}).status_code == 422
     assert client.delete(f"{URL}/{d['id']}").status_code == 409
     p = client.get(f"{URL}/{d['id']}/print").json()
     assert p["invoice_number"] == "INV/2026-27/0005" and p["lines"][0]["sac"] == "998316" and p["total"] == 11800
@@ -77,3 +77,27 @@ def test_paid_unpaid_cancel_and_customer_view(client, db_session):
     mine = client.get(f"/api/v1/tenants/{t.id}/billing/manual-invoices").json()
     assert [m["status"] for m in mine] == ["cancelled"]
     assert client.get(URL).status_code == 403
+
+
+def test_an_issued_unpaid_invoice_can_be_edited_keeping_its_number(client, db_session):
+    t = _setup(client, db_session)
+    d = _draft(client, t).json()
+    num = client.post(f"{URL}/{d['id']}/issue").json()["invoice_number"]
+    body = {"tenant_id": t.id, "invoice_date": "2026-11-28", "due_date": "2026-12-05", "period_label": "Nov 2026",
+            "lines": [{"description": "Linux VPS", "sac": "998316", "qty": 1, "rate": 5000},
+                      {"description": "Backup", "sac": "998316", "qty": 2, "rate": 250}], "gst_percent": 18}
+    r = client.put(f"{URL}/{d['id']}", json=body)
+    assert r.status_code == 200, r.text
+    e = r.json()
+    assert e["status"] == "issued" and e["invoice_number"] == num and e["total_amount"] == 6490
+    p = client.get(f"{URL}/{d['id']}/print").json()
+    assert p["invoice_number"] == num and len(p["lines"]) == 2 and p["cgst"] + p["sgst"] == 990
+    # the number belongs to FY 2026-27: a date in another year is refused
+    assert client.put(f"{URL}/{d['id']}", json={**body, "invoice_date": "2027-04-02", "due_date": "2027-04-09"}).status_code == 422
+    # paid: locked until marked unpaid; cancelled: locked
+    client.post(f"{URL}/{d['id']}/mark-paid", json={"paid": True})
+    assert client.put(f"{URL}/{d['id']}", json=body).status_code == 409
+    client.post(f"{URL}/{d['id']}/mark-paid", json={"paid": False})
+    assert client.put(f"{URL}/{d['id']}", json=body).status_code == 200
+    client.post(f"{URL}/{d['id']}/cancel", json={"reason": "x"})
+    assert client.put(f"{URL}/{d['id']}", json=body).status_code == 409

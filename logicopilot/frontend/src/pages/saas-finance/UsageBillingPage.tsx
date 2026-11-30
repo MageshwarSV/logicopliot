@@ -16,6 +16,7 @@ import * as tenantsApi from "../../api/tenants";
 import type { BillingUsage, JobBillingHighlight } from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 import { currentMonthStr, formatInr, monthLabel, shiftMonth } from "./financeFormat";
+import { platformFeeNote } from "../../utils/platformPlan";
 
 /** Platform-wide "Usage & Billing": a tenant picker + that tenant's own figures, reusing the
  *  EXISTING getBillingUsage (tenants.ts) unchanged. Deliberately a SEPARATE page from
@@ -220,10 +221,8 @@ export function SaasFinanceUsageBillingPage() {
               <div className="flex justify-between">
                 <dt className="text-slate-500 dark:text-slate-400">
                   Platform fee
-                  {usage.platform_fee_billed_days < usage.platform_fee_month_days && (
-                    <span className="ml-1.5 text-xs text-amber-600 dark:text-amber-400">
-                      (pro-rated: {usage.platform_fee_billed_days} of {usage.platform_fee_month_days} days)
-                    </span>
+                  {platformFeeNote(usage) && (
+                    <span className="ml-1.5 text-xs text-amber-600 dark:text-amber-400">({platformFeeNote(usage)})</span>
                   )}
                 </dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.platform_fee)}</dd>
