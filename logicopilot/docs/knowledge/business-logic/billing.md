@@ -85,8 +85,8 @@ flowchart TD
 ## Subscription plans and pricing
 - Each tenant's numbers live in `tenant_billing_configs` (one row per tenant, created on first save).
   A tenant with no row uses the standard rates from `default_billing_config`.
-- The Super Admin edits them (Tenants → billing config). SaaS Finance sees them on **Pricing Plans**,
-  read-only by design.
+- **SaaS Finance** edits them on **Pricing & Plans** (since 29 Nov 2026; a Super Admin can too).
+  A Tenant Admin cannot. The Super Admin menu no longer has a Pricing tab or Billing & Usage.
 - The same row records which **TrackContainer.in** plan the tenant is on (Starter / Professional,
   with price and container limit). These are stored for reference; the Cargora usage invoice is
   computed from the platform fee, page tiers and GST only.
@@ -108,8 +108,8 @@ If the gateway keys are not set, the Pay now button is simply not offered.
 ## Screens
 | Who | Screen |
 |---|---|
-| Tenant Admin / Super Admin | Billing & Usage (`frontend/src/pages/billing/BillingUsagePage.tsx`, per-job table `components/billing/JobBillingTable.tsx`) |
-| SaaS Finance | `frontend/src/pages/saas-finance/`: Dashboard (`DashboardPage.tsx`, `BusinessAnalytics.tsx` - revenue net of GST, investor view), Customers (view only), Customer detail, Usage & Billing, Invoices (+ Manual), Invoice print, Payments, Invoice Settings, Pricing Plans (read only), Reports (CSV / Excel export) |
+| Tenant Admin | Billing & Usage (`frontend/src/pages/billing/BillingUsagePage.tsx`, per-job table `components/billing/JobBillingTable.tsx`) |
+| SaaS Finance | `frontend/src/pages/saas-finance/`: Dashboard (`DashboardPage.tsx`, `BusinessAnalytics.tsx` - revenue net of GST, investor view), Customers (view only), Customer detail, Usage & Billing, Invoices (+ Manual), Invoice print, Payments, Invoice Settings, Pricing & Plans (edit each customer's pricing, `components/TenantPricingForm.tsx`), Reports (CSV / Excel export) |
 
 ## Where in the code
 | What | Where |

@@ -50,6 +50,14 @@ value beside the document, corrects it, and submits. Where the customer wants a 
   list (e.g. the screen's own default of "me" for a non-operator, or a remembered branch), so
   the screen never shows "All ..." while the list is still narrowed by a hidden value.
 - Search by Job No / BL / HAWB ignores every other filter and looks through the whole screen.
+- Layout (30 Nov 2026): four boxes on top - New Jobs, ERP Submitted, ERP Failed and Duplicate Jobs,
+  with the sidebar's counts for the same filters (each opens its screen); shipment tabs at the top
+  of the filter box; a toolbar with "Showing x - y of N jobs", the search box and **Download**
+  (a CSV of exactly the listed rows, in the listed order). **Date / ETA**, **Job No** and
+  **BL / HAWB** headers sort the list; a third click returns to the screen's own order. Footer:
+  rows per page (10 / 20 / 25 / 50 / 100) and first / previous / page / next / last.
+- **Duplicate Jobs** (sidebar, last; `/duplicate-jobs`, renamed from Duplicate Emails) is not a
+  job screen: it lists held pre-alert emails - see [Email intake](/knowledge/p/modules/email-intake).
 
 ### 2. Who sees which job
 - **Operator with assigned shipment modes** (Sea Import, Air Export ...): every job of those

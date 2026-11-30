@@ -4,7 +4,7 @@ category: user-guides
 module: templates
 owner: Senthil
 status: ready
-summary: For Axiora's Super Admin - tenants, templates and their naming standard, onboarding steps, document processing, email puller, platform settings, ERP scripts, system alerts and the Knowledge Hub.
+summary: For Axiora's Super Admin - tenants and tenant admins, templates and their naming standard, template creation, document processing, email puller, platform settings and users, ERP scripts, system alerts and the Knowledge Hub.
 ---
 # Super Admin guide
 
@@ -13,30 +13,51 @@ You are a **Super Admin** at Axiora. You create customers (tenants), build and t
 that read their documents, connect mailboxes and keep the platform running. Customers' own admins
 (Tenant Admins) manage their users and master data - see the *Tenant Admin guide*.
 
-Your left menu is grouped: **Customers**, **Templates**, **Document Rules**, **Customer
-Onboarding**, **ERP & Integrations**, **Operations** (Jobs) and **Finance & System**. A group opens
-by itself when you are on one of its pages.
+Your left menu is grouped (since 30 Nov 2026):
+
+| Group | Pages |
+| --- | --- |
+| Customers | Tenants, Tenant Admins |
+| Templates | All Templates, Template Creation, Data Transformation, Filter Pages, Extraction Corrections |
+| Platform Master Data | Indian Customs Tariff (ICEGATE) - master lists shared by every customer |
+| ERP & Integrations | Email Puller, ERP Script Management, ERP Field Configuration, Entry Browser |
+| Platform Settings | Platform Users, Controls, Workers, AI & Extraction, OpenAI Keys, API Cost & Usage, Reference Data |
+
+A group opens by itself when you are on one of its pages. Jobs are no longer in this menu (they
+still open from links, such as the dashboard). Customer pricing and Billing & Usage moved to the
+**SaaS Finance** app (Pricing & Plans), where Finance users can edit pricing.
 
 ## 1. How to create and manage a tenant
-1. Open **Customers → Tenants** (or the **Dashboard**) and press **+ New Tenant**.
-2. Fill **Company name**, **Region**, **Currency**, and the first admin's **Admin full name**,
-   **Admin email (username)** and **Temporary password**. Press create.
-3. Each tenant row has:
-   - **Users (n)** - the tenant's accounts; add more with **+ New Tenant Admin** or **+ New App
-     Login**.
-   - **Generate IRN Link** / **IRN Link** - a standalone, no-login link that shows only this
+1. Open **Customers → Tenants** and press **+ New Tenant**.
+2. Fill **Company name**, **Region**, **Currency**, **Headquarters city**, **State**, and the first
+   admin's **Admin full name**, **Admin email (username)** and **Temporary password**.
+3. The page shows totals on top (**Total Tenants**, **Active**, **Disabled**, **Total Users**), a
+   search, **Status** and **State** filters, and **Created: dd-Mon-yyyy** under each name.
+4. Each row has quick buttons (**IRN Link**, **Auto ERP**, **Printing**) and a **⋯** menu:
+   - **Edit tenant** - name, headquarters city, billing address and state code.
+   - **Users** - the tenant's accounts.
+   - **IRN link** / **Generate IRN link** - a standalone, no-login link that shows only this
      tenant's IRN Document Process jobs.
-   - **Auto ERP** - allow sending jobs to the ERP straight after extraction, with no review.
-     Turning it off stops every template at once; the template choices are kept.
-   - **Disable** / **Enable** - switch the customer off without deleting anything.
-   - **Delete**.
-4. **Customers → Users & Tenant Admins** lists all accounts across tenants.
+   - **Auto ERP settings** - allow sending jobs to the ERP straight after extraction, with no
+     review. Turning it off stops every template at once; the template choices are kept.
+   - **Printing settings** - see section 10.
+   - **Disable tenant** / **Enable tenant** - switch the customer off without deleting anything.
+   - **Delete tenant**.
 
-## 2. How to manage templates (Document Templates)
-1. Open **Templates → Document Templates** (page title **Template List**). Filter by **Tenant**.
-2. Row actions: **View / Edit**, **Rename**, **Duplicate** (to the same or another tenant) and
-   **Delete**.
-3. The top of the page shows the **AI model used by every template**. It is set per server, not
+### Tenant Admins
+**Customers → Tenant Admins** lists each customer's own administrators. Totals on top (**Total
+Admins**, **Active**, **Disabled**, **Tenants**), search, **Tenant** and **Status** filters, a
+sortable table with **Created At**, and **+ New Tenant Admin**. The **⋯** menu on a row:
+**Edit**, **Reset Password**, **Disable** / **Enable** and **Delete**. Axiora's own staff are on
+**Platform Settings → Platform Users** (section 7).
+
+## 2. How to manage templates (All Templates)
+1. Open **Templates → All Templates**. Search, filter by **Tenant**, sort the columns; each name
+   shows **Created: dd-Mon-yyyy**.
+2. The **⋯** menu on a row: **View / Edit**, **Document Processing** (that template's processing
+   settings - section 4), **Rename**, **Duplicate** (to the same or another tenant) and **Delete**.
+3. **New Template** opens template creation in a new browser tab.
+4. The top of the page shows the **AI model used by every template**. It is set per server, not
    per template.
 
 ### Template naming standard
@@ -50,13 +71,14 @@ by itself when you are on one of its pages.
 
 Good examples: *Air Import*, *Air Import – Bangalore*, *Sea Import – Excel*, *Sea Export*.
 
-Other pages under **Templates**: **Customer Template Mapping** (the older setup wizard),
-**Data Transformation** (review and approve a template's marks and transformations - a template
-must be approved before Tenant Admins can assign it to users), **Extraction Corrections** (fields
-operators keep correcting, where a prompt needs work) and **Screen Designer**.
+Other pages under **Templates**: **Data Transformation** (review and approve a template's marks
+and transformations - a template must be approved before Tenant Admins can assign it to users),
+**Filter Pages** (pages removed from every document before classification, such as a supplier's
+terms and conditions) and **Extraction Corrections** (fields operators keep correcting, where a
+prompt needs work).
 
 ## 3. How to onboard a customer (Steps 0-6)
-**Customer Onboarding** walks through one template from the customer's ERP Excel and one sample of
+**Templates → Template Creation** walks through one template from the customer's ERP Excel and one sample of
 each document. Every step saves on the live template. Full detail: *Customer onboarding (Steps
 0-6)*.
 - **Step 0 - Choose Template**: pick the template, upload the ERP Excel (.xlsx) and one sample per
@@ -69,8 +91,8 @@ each document. Every step saves on the live template. Full detail: *Customer onb
 - **Step 6 - Template Settings & Go Live**: final settings and go live.
 
 ## 4. How to set document processing
-**Document Rules → Document Processing** - pick a template on the left (or **Find a template…**),
-then set:
+Open **All Templates → ⋯ → Document Processing** on the template's row. The page opens for that
+template only (**← All Templates** goes back). Set:
 - **Start extraction automatically** (**Auto**).
 - **Hold extraction for a large zip** / **Use the large-job lane** (**Large lane**), with the size
   at which a zip counts as large.
@@ -80,9 +102,8 @@ then set:
 Save, or **Discard** / **Reset to default**. These apply to every job of the template, from email
 and Smart Upload alike.
 
-Also under Document Rules: **Indian Customs Tariff (ICEGATE)** (the CTH master for every tenant)
-and **Filter Pages** (pages removed from every document before classification, such as a
-supplier's terms and conditions).
+**Platform Master Data → Indian Customs Tariff (ICEGATE)** holds the CTH master used by every
+tenant.
 
 ## 5. How to connect a mailbox (Email Puller)
 1. Open **ERP & Integrations → Email Puller** and press **+ Connect mailbox**.
@@ -102,21 +123,27 @@ Related: **ERP Field Configuration** (what each ERP Excel column accepts - check
 is sent) and **Entry Browser**.
 
 ## 7. How to use Platform Settings
-**Finance & System → Platform Settings** has tabs:
-- **Controls** - system-wide switches, e.g. pausing email pull or extraction for every tenant.
-- **Workers** - queues and workers per server (waiting, running, oldest waiting, last seen).
-- **AI & extraction** - extraction engine, per-tenant AI processing, large jobs.
-- **OpenAI keys** - key pool and spend.
-- **Pricing** - tenant pricing.
-- **Reference data**.
-Also in this group: **Billing & Usage** and **API Cost & Usage** (real daily AI cost next to the
-pages it paid for).
+Each page is its own menu item under **Platform Settings** (the same pages also show as tabs):
+- **Platform Users** - Axiora's own staff: **Finance** and **Production Support** accounts (add,
+  edit, disable), and the Super Admins (read-only).
+- **Controls** - **Email Work** and **Extraction** cards with **Stop** / **Resume** and their worker
+  counts; **Queues Overview** (waiting and running per queue); **Server Monitoring** (each server's
+  role, workers and last heartbeat). **Last refreshed** and an **Auto refresh (5s)** switch at the
+  top. Stop really pauses that work for every tenant.
+- **Workers** - **Worker Capacity Management**: Email Poller and ERP Script workers (current, most
+  allowed, a − / + box, **Save**; **Auto** on ERP lets the server choose). **Extraction Workers**
+  shows the live count only - it is set per server in .env (`EXTRACTION_WORKERS`). Below: the
+  queue cards with **Refresh Now**, then **Large jobs**.
+- **AI & Extraction** - extraction engine, per-tenant AI processing.
+- **OpenAI Keys** - key pool and spend.
+- **API Cost & Usage** - real daily AI cost next to the pages it paid for.
+- **Reference Data**.
 
 ## 8. System alerts
 A banner at the top of every Super Admin screen appears when something needs attention now: the AI
 service is unavailable (mail reading paused), a queue's oldest item has waited too long, or a
 queue has no worker. It refreshes every 30 seconds and disappears when all is well. Check
-**Platform Settings → Workers** for detail.
+**Platform Settings → Controls** (Queues Overview, Server Monitoring) for detail.
 
 ## 9. Knowledge Hub
 The **book icon** in the header opens the **Knowledge Hub** in a new tab, already signed in. It

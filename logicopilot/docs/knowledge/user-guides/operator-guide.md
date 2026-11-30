@@ -22,13 +22,17 @@ customer template, so the words on your screen may differ slightly from the exam
    - **Missing Documents** - a mandatory document has not arrived yet.
    - **ERP Failed Jobs** - the ERP entry did not go through.
    - **ERP Submitted Jobs** - the entry reached the ERP.
-   - **Duplicate Emails** - pre-alerts held back because their BL / HAWB already came in.
+   - **Duplicate Jobs** - pre-alerts held back because their BL / HAWB already came in.
 3. Narrow the list with the filters above it: **Quick filter** (Today, Yesterday, Last 7 days,
    Last 30 days, This month, Previous month, All time), **From / To**, **Customer**,
    **ERP Branch**, **Assigned To** and **Type of shipment**. Your filters are remembered per list.
+   Four boxes on top show **New Jobs**, **ERP Submitted**, **ERP Failed** and **Duplicate Jobs**
+   counts for the same filters; click one to open that list.
 4. If you were given shipment modes, tabs ("All" plus one per mode, e.g. Air Import) appear at the
-   top of the list.
-5. Search by **Job No** (or **BL / HAWB** for import jobs) in the search box.
+   top of the filter box.
+5. Search by **Job No** (or **BL / HAWB** for import jobs) in the search box above the table.
+   Click **Date / ETA**, **Job No** or **BL / HAWB** at the top of the table to sort; the
+   **download** button next to the search saves the listed jobs as a CSV file (opens in Excel).
 6. Press **✉ Check Email** to pull new document emails for you right now instead of waiting for
    the next automatic check.
 
@@ -125,8 +129,11 @@ use **Mark all as read** or **Dismiss** to clear them.
 - **"This job may already exist"** pops up when a job's data matches another job. **Open ... to
   compare**, then **Approve - it's a different job** (a genuinely separate shipment), **Delete** (a real repeat) or
   **Hold - decide later**.
-- On **Duplicate Emails**, **Process as New Job** turns a held email into a job; delete removes it
-  without creating a job.
+- **Duplicate Jobs** lists pre-alerts whose BL / HAWB the same sender already sent in the last 30
+  days. Each row shows the job it matches (with that job's received date and time) and when the
+  repeat arrived. Open the matched job, then press **Archive** (the same shipment sent again: no
+  job, the email moves to **Archived**) or **Process Anyway** (a different shipment: the email goes
+  through the full normal flow and becomes a new job). Process Anyway also works from Archived.
 
 ## 12. Office printing
 If your company uses office printing:

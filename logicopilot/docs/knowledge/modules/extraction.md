@@ -125,8 +125,9 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
 | Document Processing page | `frontend/src/pages/super-admin/DocumentProcessingPage.tsx`; API `template_groups.set_group_processing_settings` |
 
 ## Document Processing page
-Super Admin > **Document Processing**: pick a template on the left and set, for every job of
-that template (email and Smart Upload alike):
+Super Admin > **All Templates** > a template's **⋯** > **Document Processing** opens the page for that
+template only (`?template=<id>`; no longer a menu item of its own). Set, for every job of the
+template (email and Smart Upload alike):
 - **Start extraction automatically** (`auto_extract`);
 - **Hold extraction for a large zip** and the size limit in MB (`large_zip_hold`, `large_zip_mb`, 1-500);
 - **Use the large-job lane** (`large_job_lane`);

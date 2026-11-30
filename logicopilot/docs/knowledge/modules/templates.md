@@ -79,7 +79,7 @@ Set on Template Settings (Step 6) or on Document Processing:
 - **Classifier samples** and **prompt history**.
 
 ## Rename and the naming standard
-- **Rename** (Template List > Rename, `rename_group`; Super Admin or the tenant's own Tenant
+- **Rename** (All Templates > ⋯ > Rename, `rename_group`; Super Admin or the tenant's own Tenant
   Admin) changes only the name. Jobs, fields, scripts and assignments point to the template by
   id, so nothing moves and job history is untouched.
 - The server refuses an empty name, and refuses a name another template of **the same customer**

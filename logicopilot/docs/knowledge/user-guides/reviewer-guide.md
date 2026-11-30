@@ -33,7 +33,7 @@ screen come from each customer template, so your screen may word them slightly d
 
 ### 2. How to find jobs waiting for you
 1. After login you go straight to the jobs list. The **Workspace** menu shows **New Jobs**,
-   **Missing Documents**, **ERP Failed Jobs**, **ERP Submitted Jobs** and **Duplicate Emails**,
+   **Missing Documents**, **ERP Failed Jobs**, **ERP Submitted Jobs** and **Duplicate Jobs**,
    each with a count.
 2. Mode tabs ("All" plus one per mode) appear at the top when modes are assigned to you.
 3. Use **Quick filter**, **Customer**, **ERP Branch**, **Assigned To** and **Type of shipment** to
