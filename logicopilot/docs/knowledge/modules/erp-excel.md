@@ -76,6 +76,9 @@ Each column in a sheet plan can carry:
   whose Scheme Code is 99. Checked when the workbook is built, so changing that field on the
   job screen changes the column with it - and saving the watched field on the job screen also
   sets the column's own field on that line (FTS, or empty), so the screen shows the same.
+- **`required_if`** - the column's field is mandatory on the job screen only on rows where another
+  field has one of the listed values (DBK Sr No only where the line's Scheme Code is 19), and
+  optional on every other row. It follows the deciding field as the operator changes it.
 
 ### How cells are written
 - Everything is written as **text**: leading zeros ("007") and container numbers must not turn

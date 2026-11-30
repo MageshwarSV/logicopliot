@@ -4402,6 +4402,28 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
                             lookup_source_by_fv[fv.id] = CTH_SOURCE_REFERENCE
                             break
 
+    # A field the Excel only needs on some lines (its column's `required_if`, e.g. DBK Sr No only
+    # where the line's Scheme Code is 19) is mandatory on exactly those lines - it follows the
+    # deciding field as the operator changes it, since the screen reloads after every save.
+    required_if: dict[str, dict] = {}
+    for _plan in ((group.excel_config or {}).get("sheets") or []):
+        for _col in _plan.get("columns") or []:
+            _cond = _col.get("required_if")
+            if isinstance(_cond, dict) and _col.get("field") and _cond.get("field"):
+                required_if[str(_col["field"]).split("@@")[0]] = _cond
+    _value_at = {
+        (f.label_name, f.row_index, f.set_index): ((f.corrected_value if f.corrected_value is not None
+                                                     else f.extracted_value) or "").strip().upper()
+        for f in fvs
+    } if required_if else {}
+
+    def _required_here(fv) -> bool | None:
+        cond = required_if.get(fv.label_name)
+        if cond is None:
+            return None
+        have = _value_at.get((cond["field"], fv.row_index, fv.set_index), "")
+        return have in {str(x).strip().upper() for x in (cond.get("in") or [])}
+
     field_values = []
     for fv in fvs:
         mp = mark_pos.get(fv.mark_id)
@@ -4435,8 +4457,10 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
                 ask_operator_required=(fv.mark_id in required_ids) or (fv.custom_field_id in required_ids),
                 # Nothing on a hand-entered document (no file - see _manual_entry_slots) is
                 # mandatory: the operator fills what they have.
-                mandatory=((fv.mark_id in raw_required_ids) or (fv.custom_field_id in raw_required_ids))
-                and fv.job_document_id not in manual_slots,
+                mandatory=(
+                    _required_here(fv) if _required_here(fv) is not None
+                    else ((fv.mark_id in raw_required_ids) or (fv.custom_field_id in raw_required_ids))
+                ) and fv.job_document_id not in manual_slots,
                 ask_operator_hint=hints.get(fv.mark_id) or hints.get(fv.custom_field_id),
                 self_filled=fv.custom_field_id in self_fill_ids,
                 job_document_id=fv.job_document_id,
