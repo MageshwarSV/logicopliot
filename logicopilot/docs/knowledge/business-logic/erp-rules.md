@@ -58,6 +58,8 @@ value feeding another column is untouched.
 On the job screen, a box that feeds a country or currency column becomes a **search dropdown
 that saves the code**, and saving checks it. A box with its own AI-aided condition keeps that
 behaviour instead.
+Names shown in the country list are the plain short names the operator recognises - KR shows as
+"Korea" (typing "South Korea" still finds it); North Korea is KP.
 
 ### 4. The pre-ERP check (stop before ERP)
 - Every cell of the workbook, as it would be built, is checked against the column rules. The

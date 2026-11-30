@@ -26,7 +26,7 @@ _COUNTRY_TEXT = (
     "HK:Hong Kong|HM:Heard Island and McDonald Islands|HN:Honduras|HR:Croatia|HT:Haiti|HU:Hungary|"
     "ID:Indonesia|IE:Ireland|IL:Israel|IM:Isle of Man|IN:India|IO:British Indian Ocean Territory|IQ:Iraq|"
     "IR:Iran|IS:Iceland|IT:Italy|JE:Jersey|JM:Jamaica|JO:Jordan|JP:Japan|KE:Kenya|KG:Kyrgyzstan|KH:Cambodia|"
-    "KI:Kiribati|KM:Comoros|KN:Saint Kitts and Nevis|KP:North Korea|KR:South Korea|KW:Kuwait|"
+    "KI:Kiribati|KM:Comoros|KN:Saint Kitts and Nevis|KP:North Korea|KR:Korea|KW:Kuwait|"
     "KY:Cayman Islands|KZ:Kazakhstan|LA:Laos|LB:Lebanon|LC:Saint Lucia|LI:Liechtenstein|LK:Sri Lanka|"
     "LR:Liberia|LS:Lesotho|LT:Lithuania|LU:Luxembourg|LV:Latvia|LY:Libya|MA:Morocco|MC:Monaco|MD:Moldova|"
     "ME:Montenegro|MF:Saint Martin|MG:Madagascar|MH:Marshall Islands|MK:North Macedonia|ML:Mali|MM:Myanmar|"
@@ -55,7 +55,7 @@ _ALIASES = {
     "USA": "US", "U.S.A.": "US", "U.S.": "US", "UNITED STATES OF AMERICA": "US", "AMERICA": "US",
     "UAE": "AE", "U.A.E.": "AE", "DUBAI": "AE", "PRC": "CN", "P.R. CHINA": "CN", "PR CHINA": "CN",
     "PEOPLE'S REPUBLIC OF CHINA": "CN", "PEOPLES REPUBLIC OF CHINA": "CN", "MAINLAND CHINA": "CN",
-    "KOREA": "KR", "REPUBLIC OF KOREA": "KR", "KOREA, REPUBLIC OF": "KR", "KOREA (SOUTH)": "KR",
+    "KOREA": "KR", "SOUTH KOREA": "KR", "REPUBLIC OF KOREA": "KR", "KOREA, REPUBLIC OF": "KR", "KOREA (SOUTH)": "KR",
     "KOREA REPUBLIC": "KR", "VIET NAM": "VN", "RUSSIAN FEDERATION": "RU", "TAIWAN, PROVINCE OF CHINA": "TW",
     "TAIWAN (R.O.C.)": "TW", "REPUBLIC OF CHINA": "TW", "HONG KONG SAR": "HK", "HONGKONG": "HK",
     "HONG KONG, CHINA": "HK", "MACAU": "MO", "CZECHIA": "CZ", "HOLLAND": "NL", "THE NETHERLANDS": "NL",
