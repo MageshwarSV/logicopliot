@@ -493,14 +493,16 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      {/* "Duplicate Jobs" (renamed from Duplicate Emails 2026-11-30); old links still land here. */}
       <Route
-        path="/duplicate-emails"
+        path="/duplicate-jobs"
         element={
           <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin"]}>
             <DuplicateEmailsPage />
           </ProtectedRoute>
         }
       />
+      <Route path="/duplicate-emails" element={<Navigate to="/duplicate-jobs" replace />} />
       <Route
         path="/jobs/:jobId"
         element={

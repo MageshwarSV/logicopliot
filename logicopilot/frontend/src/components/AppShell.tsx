@@ -247,7 +247,7 @@ export function AppShell({
 
   const tenantJobsWorkspace =
     user?.role === "tenant_admin" &&
-    (location.pathname === "/jobs" || location.pathname === "/duplicate-emails");
+    (location.pathname === "/jobs" || location.pathname === "/duplicate-jobs");
 
   const totalJobsCount = categoryCounts
     ? Object.values(categoryCounts).reduce((a, b) => a + b, 0)
@@ -270,11 +270,11 @@ export function AppShell({
     links.push((
       <Link
         key="duplicates"
-        to="/duplicate-emails"
-        className={location.pathname === "/duplicate-emails" ? NAV_ACTIVE : NAV_INACTIVE}
+        to="/duplicate-jobs"
+        className={location.pathname === "/duplicate-jobs" ? NAV_ACTIVE : NAV_INACTIVE}
       >
         <DuplicateEmailsIcon />
-        <span className="min-w-0 flex-1 truncate">Duplicate Emails</span>
+        <span className="min-w-0 flex-1 truncate">Duplicate Jobs</span>
         {duplicateCount !== null && (
           <CountBadge
             count={duplicateCount}
@@ -350,7 +350,7 @@ export function AppShell({
 
           {/* A Tenant Admin's "Jobs" opens in its own tab, and there the jobs screens look
               exactly like an operator's: the Workspace list (New Jobs, Missing Documents, ERP
-              Failed, ERP Submitted, Duplicate Emails) instead of the whole admin menu - so new
+              Failed, ERP Submitted, Duplicate Jobs) instead of the whole admin menu - so new
               and submitted jobs are one click apart, as they are for the people doing the work. */}
           {tenantJobsWorkspace && (
             <div className="mt-8">

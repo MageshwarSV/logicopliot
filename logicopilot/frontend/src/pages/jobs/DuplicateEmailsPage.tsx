@@ -68,9 +68,10 @@ const ALL = "__all__";
  *  pre-alert costs a full OCR and AI run if it is let through, and leaves the operator two
  *  identical jobs to tell apart.
  *
- *  Two ways out, and only two. Delete, when it really was a re-send. Process as new job,
- *  when it really is a separate shipment - which replays the kept mail through the ordinary
- *  pipeline from the beginning. */
+ *  Shown as "Duplicate Jobs" (2026-11-30). Two ways out: Archive, when it really was a re-send
+ *  (the mail is kept, so the Archived view can still process it), and Process Anyway, when it
+ *  really is a separate shipment - which replays the kept mail through the ordinary pipeline
+ *  from the beginning and makes a new job. Filters match the Jobs list. */
 export function DuplicateEmailsPage() {
   const [rows, setRows] = useState<dupApi.DuplicateEmail[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,20 +85,24 @@ export function DuplicateEmailsPage() {
   const [dateTo, setDateTo] = useState(initial.to);
   const [customer, setCustomer] = useState<string>(ALL);
   const [blFilter, setBlFilter] = useState("");
+  const [branch, setBranch] = useState<string>(ALL);
+  const [assignee, setAssignee] = useState<string>(ALL);
+  // Waiting on a decision, or archived (still processable while its mail is kept).
+  const [view, setView] = useState<"pending" | "archived">("pending");
   const [modeTab, setModeTab] = useState<string>(ALL);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
   const load = useCallback(async () => {
     try {
-      setRows(await dupApi.listDuplicateEmails());
+      setRows(await dupApi.listDuplicateEmails(undefined, view));
     } catch (err) {
       if (axios.isAxiosError(err)) {
-        setError(err.response?.data?.detail ?? "Could not load the duplicate emails.");
+        setError(err.response?.data?.detail ?? "Could not load the duplicate jobs.");
       }
       setRows([]);
     }
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     void load();
@@ -111,14 +116,27 @@ export function DuplicateEmailsPage() {
     () => [...new Set((rows ?? []).map((r) => r.mode).filter(Boolean) as string[])].sort(),
     [rows],
   );
+  // From the job each duplicate matches, as on the Jobs list.
+  const branches = useMemo(
+    () => [...new Set((rows ?? []).map((r) => r.erp_branch).filter(Boolean) as string[])].sort(),
+    [rows],
+  );
+  const assignees = useMemo(
+    () => [...new Set((rows ?? []).map((r) => r.assigned_to).filter(Boolean) as string[])].sort(),
+    [rows],
+  );
 
   /** Everything except the mode tab - so each tab can show its own count against the same
    *  filters, the way the Jobs list's tabs do. */
   const filtered = useMemo(() => {
+    // Job No or BL / HAWB, any spelling - like the Jobs list's search.
     const needle = blFilter.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+    const flat = (v: string | null | undefined) => (v ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
     return (rows ?? []).filter((r) => {
-      if (needle && !r.bl_number.includes(needle)) return false;
+      if (needle && !r.bl_number.includes(needle) && !flat(r.original_reference).includes(needle)) return false;
       if (customer !== ALL && r.customer !== customer) return false;
+      if (branch !== ALL && (r.erp_branch ?? "") !== branch) return false;
+      if (assignee !== ALL && (r.assigned_to ?? "") !== assignee) return false;
       if (dateFrom || dateTo) {
         const day = rowDayKey(r.received_at);
         if (!day) return false;
@@ -127,7 +145,7 @@ export function DuplicateEmailsPage() {
       }
       return true;
     });
-  }, [rows, blFilter, customer, dateFrom, dateTo]);
+  }, [rows, blFilter, customer, branch, assignee, dateFrom, dateTo]);
 
   const shown = useMemo(
     () => (modeTab === ALL ? filtered : filtered.filter((r) => (r.mode ?? "") === modeTab)),
@@ -138,7 +156,7 @@ export function DuplicateEmailsPage() {
   // one page reads as "nothing here".
   useEffect(() => {
     setPage(1);
-  }, [blFilter, customer, dateFrom, dateTo, modeTab, pageSize]);
+  }, [blFilter, customer, branch, assignee, dateFrom, dateTo, modeTab, pageSize, view]);
 
   const pageRows = useMemo(
     () => shown.slice((page - 1) * pageSize, page * pageSize),
@@ -151,25 +169,27 @@ export function DuplicateEmailsPage() {
     setDateFrom(r.from);
     setDateTo(r.to);
     setCustomer(ALL);
+    setBranch(ALL);
+    setAssignee(ALL);
     setBlFilter("");
     setModeTab(ALL);
   }
 
-  async function remove(row: dupApi.DuplicateEmail) {
+  async function archive(row: dupApi.DuplicateEmail) {
     if (!window.confirm(
-      `Delete this email?\n\nBL ${row.bl_number} already came in from this sender`
+      `Archive this duplicate?\n\nBL ${row.bl_number} already came in from this sender`
       + `${row.original_reference ? ` and became ${row.original_reference}` : ""}.`
-      + `\n\nNo job is created, and the copy of the email is removed. This cannot be undone.`,
+      + `\n\nNo job is created. It moves to Archived, where it can still be processed later.`,
     )) return;
     setBusyId(row.id);
     setError(null);
     setNotice(null);
     try {
-      await dupApi.deleteDuplicateEmail(row.id);
-      setNotice(`Deleted — BL ${row.bl_number} stays on ${row.original_reference ?? "its original job"}.`);
+      await dupApi.archiveDuplicateEmail(row.id);
+      setNotice(`Archived — BL ${row.bl_number} stays on ${row.original_reference ?? "its original job"}.`);
       await load();
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.detail ?? "Could not delete it.");
+      if (axios.isAxiosError(err)) setError(err.response?.data?.detail ?? "Could not archive it.");
     } finally {
       setBusyId(null);
     }
@@ -177,7 +197,7 @@ export function DuplicateEmailsPage() {
 
   async function process(row: dupApi.DuplicateEmail) {
     if (!window.confirm(
-      `Process this as a new job?\n\nBL ${row.bl_number} already came in from this sender`
+      `Process anyway, as a new job?\n\nBL ${row.bl_number} already came in from this sender`
       + `${row.original_reference ? ` and became ${row.original_reference}` : ""}.`
       + `\n\nUse this only when it really is a separate shipment. The email goes through the`
       + ` normal reading and extraction, which takes a few minutes.`,
@@ -217,26 +237,16 @@ export function DuplicateEmailsPage() {
       render: (r) => <span className="text-slate-400">{rowNumber.get(r.id)}</span>,
     },
     {
-      header: "",
-      className: "w-8",
-      render: () => (
-        <svg className="h-4 w-4 text-indigo-400" fill="none" viewBox="0 0 24 24"
-             stroke="currentColor" strokeWidth={2} aria-label="email">
-          <rect x="3" y="5" width="18" height="14" rx="2" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3.5 6.5L12 13l8.5-6.5" />
-        </svg>
-      ),
-    },
-    {
-      header: "Received Date",
+      header: "Duplicate Received",
       render: (r) => <span className="whitespace-nowrap text-slate-700 dark:text-slate-200">{when(r.received_at)}</span>,
     },
     {
-      header: "Sender / Customer",
+      header: "Customer / Email",
       render: (r) => (
-        <div className="min-w-0">
+        <div className="min-w-0 max-w-[13rem]">
           <div className="truncate text-slate-800 dark:text-slate-100">{r.customer ?? "—"}</div>
           <div className="truncate text-[11px] text-slate-400">{r.sender ?? ""}</div>
+          <div className="truncate text-[11px] text-slate-500 dark:text-slate-400" title={r.subject ?? ""}>{r.subject ?? ""}</div>
         </div>
       ),
     },
@@ -245,42 +255,50 @@ export function DuplicateEmailsPage() {
       render: (r) => <span className="font-mono text-slate-700 dark:text-slate-200">{r.bl_number}</span>,
     },
     {
-      header: "Email Subject",
+      // The job this one duplicates, and when that original job came in.
+      header: "Matches Job",
       render: (r) => (
-        <span className="block max-w-xs truncate text-slate-600 dark:text-slate-300" title={r.subject ?? ""}>
-          {r.subject ?? "—"}
-        </span>
+        <div className="min-w-0">
+          {r.original_job_id ? (
+            <Link
+              to={`/jobs/${r.original_job_id}`}
+              className="font-mono text-indigo-600 underline decoration-dotted underline-offset-2 hover:text-indigo-700 dark:text-indigo-400"
+            >
+              {r.original_reference ?? "open"}
+            </Link>
+          ) : (
+            // The job it duplicated has since been deleted. The mail is still a real thing
+            // that arrived, and still needs a decision.
+            <span className="font-mono text-slate-400" title="That job has since been deleted">
+              {r.original_reference ?? "—"}
+            </span>
+          )}
+          <div className="whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400">
+            Original received {when(r.original_received_at)}
+          </div>
+        </div>
       ),
     },
     {
-      header: "Original Job No",
-      render: (r) =>
-        r.original_job_id ? (
-          <Link
-            to={`/jobs/${r.original_job_id}`}
-            className="font-mono text-indigo-600 underline decoration-dotted underline-offset-2 hover:text-indigo-700 dark:text-indigo-400"
-          >
-            {r.original_reference ?? "open"}
-          </Link>
-        ) : (
-          // The job it duplicated has since been deleted. The mail is still a real thing
-          // that arrived, and still needs a decision.
-          <span className="text-slate-400" title="That job has since been deleted">
-            {r.original_reference ?? "—"}
-          </span>
-        ),
+      header: "Branch / Assignee",
+      render: (r) => (
+        <div className="min-w-0 text-[13px]">
+          <div className="truncate text-slate-700 dark:text-slate-200">{r.erp_branch ?? "—"}</div>
+          <div className="truncate text-[11px] text-slate-400">{r.assigned_to ?? ""}</div>
+        </div>
+      ),
     },
-    {
-      header: "Original Received Date",
-      render: (r) => <span className="whitespace-nowrap text-slate-500 dark:text-slate-400">{when(r.original_received_at)}</span>,
-    },
+    ...(view === "archived" ? [{
+      header: "Archived",
+      render: (r: dupApi.DuplicateEmail) => <span className="whitespace-nowrap text-slate-500 dark:text-slate-400">{when(r.handled_at ?? null)}</span>,
+    }] : []),
     {
       header: "Actions",
       render: (r) => (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col items-stretch gap-1.5">
           <Button
             size="sm"
-            variant="secondary"
+            variant="primary"
             disabled={busyId !== null || !r.can_process}
             isLoading={busyId === r.id}
             onClick={() => process(r)}
@@ -288,17 +306,19 @@ export function DuplicateEmailsPage() {
               ? "Run this email through the normal reading and extraction, as a new job"
               : "The copy of this email is no longer on disk, so it cannot be processed"}
           >
-            Process as New Job
+            Process Anyway
           </Button>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busyId !== null}
-            onClick={() => remove(r)}
-            title="Delete this email. No job is created."
-          >
-            Delete
-          </Button>
+          {view === "pending" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busyId !== null}
+              onClick={() => archive(r)}
+              title="It was a re-send - no job is created. It moves to Archived and can still be processed later."
+            >
+              Archive
+            </Button>
+          )}
         </div>
       ),
     },
@@ -312,12 +332,13 @@ export function DuplicateEmailsPage() {
     }`;
 
   return (
-    <AppShell title="Duplicate Emails">
+    <AppShell title="Duplicate Jobs">
       <div className="mb-5">
-        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-50">Duplicate Emails</h1>
+        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-50">Duplicate Jobs</h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Emails with the same BL number from the same customer within the last 30 days.
-          Nothing has been read out of these — no job, no extraction, no AI — until you decide.
+          Emails with the same BL / HAWB from the same customer within 30 days of a job.
+          Nothing has been read out of these — no job, no extraction, no AI — until you choose
+          Archive or Process Anyway.
         </p>
       </div>
 
@@ -329,6 +350,16 @@ export function DuplicateEmailsPage() {
       )}
 
       <Card className="mb-4 p-5">
+        <div className="mb-4 max-w-2xl">
+          <label className="mb-1 block text-xs font-medium text-slate-500">Search</label>
+          <div className="relative">
+            <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+              <circle cx="11" cy="11" r="7" /><path strokeLinecap="round" d="m20 20-3.5-3.5" />
+            </svg>
+            <input type="text" className={`${FIELD} w-full pl-9`} placeholder="Search by Job No or BL / HAWB..."
+                   value={blFilter} onChange={(e) => setBlFilter(e.target.value)} aria-label="Search" />
+          </div>
+        </div>
         <div className="flex flex-wrap items-end gap-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-500">Quick filter</label>
@@ -372,15 +403,19 @@ export function DuplicateEmailsPage() {
               {customers.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
-          <div className="min-w-[14rem] flex-1">
-            <label className="mb-1 block text-xs font-medium text-slate-500">BL / HAWB</label>
-            <input
-              type="text"
-              className={`${FIELD} w-full`}
-              placeholder="Search BL / HAWB"
-              value={blFilter}
-              onChange={(e) => setBlFilter(e.target.value)}
-            />
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-500">ERP Branch</label>
+            <select className={FIELD} value={branch} onChange={(e) => setBranch(e.target.value)}>
+              <option value={ALL}>All branches</option>
+              {branches.map((b) => <option key={b} value={b}>{b}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-500">Assigned To</label>
+            <select className={FIELD} value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+              <option value={ALL}>All assignees</option>
+              {assignees.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
           </div>
           <button
             type="button"
@@ -392,8 +427,8 @@ export function DuplicateEmailsPage() {
         </div>
       </Card>
 
-      {modes.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {modes.length > 0 && (<>
           <button type="button" className={tabCls(modeTab === ALL)} onClick={() => setModeTab(ALL)}>
             All
             <span className="rounded-full bg-indigo-100 px-1.5 text-[11px] text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
@@ -408,8 +443,18 @@ export function DuplicateEmailsPage() {
               </span>
             </button>
           ))}
+        </>)}
+        <div className="ml-auto inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist" aria-label="View">
+          {(["pending", "archived"] as const).map((v) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
+              className={`rounded-md px-3 py-1 text-sm font-medium ${view === v
+                ? "bg-indigo-600 text-white"
+                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+              {v === "pending" ? "Pending" : "Archived"}
+            </button>
+          ))}
         </div>
-      )}
+      </div>
 
       <Card className="p-4">
         <DataTable
@@ -420,7 +465,9 @@ export function DuplicateEmailsPage() {
             rows === null
               ? "Loading…"
               : (rows.length === 0
-                  ? "No duplicate emails. Every pre-alert that arrived had a BL number nobody had sent before."
+                  ? (view === "pending"
+                      ? "No duplicate jobs waiting. Every pre-alert that arrived had a BL / HAWB nobody had sent before."
+                      : "Nothing archived.")
                   : "Nothing matches these filters.")
           }
         />
@@ -430,7 +477,7 @@ export function DuplicateEmailsPage() {
             pageSize={pageSize}
             total={shown.length}
             onPageChange={setPage}
-            noun="duplicate emails"
+            noun="duplicate jobs"
             extra={
               <label className="mr-3 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 Rows per page
