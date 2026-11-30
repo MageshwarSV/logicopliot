@@ -166,3 +166,88 @@ def test_filter_pages_extra_classifier_not_consulted_when_builtin_rule_already_m
 
     filter_pages([BLUE_ANCHOR_TERMS_PAGE], "test doc", extra_classifier=extra)
     assert calls == []
+
+
+# --- Rule 3: the page's own title ------------------------------------------------------------
+# A freight FORWARDER's service terms, not a carrier's bill-of-lading terms. Expeditors'
+# standard wording (the NCBFAA form), as it arrived on JOB-5BD175 in production on
+# 30 Nov 2026: 26,358 characters that scored 1 signature marker, 0 clause headings and
+# 1.4 legal phrases/1k, so rules 1 and 2 both passed it through and it rode into the Fright
+# Certificate as page 2. The headings are Title Case and run INLINE with their clause.
+FORWARDER_TERMS_PAGE = """TERMS AND CONDITIONS OF SERVICE
+(Please Read Carefully)
+By requesting or accepting goods or services from Expeditors, the Customer agrees to the
+following terms and conditions of service ("Terms and Conditions of Service").
+1. Definitions and Rules of Construction. "Expeditors" means Expeditors International of
+Washington, Inc., and its subsidiaries and affiliates. "Customer" means the Person for whom
+Expeditors directly or indirectly renders services, including all of the Person's agents,
+contractors and other representatives, including shippers, importers, exporters, carriers,
+secured parties, warehousemen, buyers and sellers, insurers and underwriters, break-bulk
+agents, consignees, holders and assignees of Transport Documents.
+2. Expeditors as Agent. Expeditors acts as the agent of the Customer for the purpose of
+performing the services described herein, and shall not be liable for any loss or damage.
+3. Choosing Routes or Agents. Expeditors may in its discretion select the routing, means and
+procedure to be followed in the handling, transportation and delivery of the goods.
+4. Quotations Not Binding. Quotations as to fees, rates of duty, freight charges, insurance
+premiums or other charges given by Expeditors to the Customer are for informational purposes
+only and are subject to change without notice.
+5. Customer Responsibility. The Customer warrants that it is the owner or authorised agent of
+the goods and accepts these Terms and Conditions of Service for itself and as agent.
+6. Insurance. Expeditors shall not procure insurance on the Customer's behalf unless
+instructed in writing, and the Customer shall bear the cost thereof.
+7. Disclaimers and Limitation of Liability. Expeditors shall not be liable for any loss,
+damage, expense or delay to the goods for any reason whatsoever where such goods are in the
+custody, possession or control of third parties selected by Expeditors to forward, enter and
+clear, transport or render other services with respect to such goods.
+8. Advancing Money. All charges must be paid by the Customer in advance unless Expeditors
+agrees in writing to extend credit, and the granting of credit in a single instance shall not
+oblige Expeditors to extend credit thereafter.
+9. Indemnification and Security. The Customer agrees to indemnify, defend and hold Expeditors
+harmless from any claims, liability or penalty asserted by any government or other party.
+10. Costs of Collection. In any dispute involving money due to Expeditors, the Customer shall
+pay the costs of collection, including reasonable attorney fees and interest.
+11. General Lien and Right to Sell Customer's Property. Expeditors shall have a continuing
+lien on any and all property of the Customer coming into its actual or constructive
+possession, custody or control, for all claims of whatsoever nature.
+12. No Duty to Maintain Records. The Customer acknowledges that it has the duty and sole
+responsibility to maintain all records required under the customs laws and regulations.
+13. Governing Law, Consent to Jurisdiction and Venue. These Terms and Conditions of Service
+and the relationship of the parties shall be construed according to the laws of the State of
+Washington without giving consideration to principles of conflict of law.
+14. Severability. In the event any paragraph herein is held to be invalid or unenforceable,
+the remaining provisions shall remain in full force and effect notwithstanding.
+"""
+
+
+def test_classify_page_flags_a_forwarder_terms_page_by_its_title():
+    is_boilerplate, why = classify_page(FORWARDER_TERMS_PAGE)
+    assert is_boilerplate
+    assert why.startswith("title:"), why
+
+
+def test_a_short_page_printing_a_terms_heading_keeps_its_data():
+    """An invoice with a conditions footnote is not a terms page - the length bar is why."""
+    short = "TERMS AND CONDITIONS OF SERVICE\nSee our website for full conditions.\n"
+    assert classify_page(short)[0] is False
+
+
+def test_the_title_rule_needs_a_digit_free_page():
+    """Same title and length, but full of amounts and dates: real data, never dropped."""
+    data = ("TERMS AND CONDITIONS OF SERVICE\n"
+            + "Invoice 12345 dated 29/11/2026 amount 35,713.00 weight 820.00 kgs\n" * 80)
+    assert len(data) >= 3000
+    assert classify_page(data)[0] is False
+
+
+def test_the_title_must_be_at_the_top_not_buried_in_the_prose():
+    buried = ("COMMERCIAL INVOICE\nInvoice No ABC-123\nQty 400 PCS\nPart 7788-X\n"
+              + "Goods are supplied subject to our terms and conditions of service.\n" * 60)
+    assert len(buried) >= 3000
+    assert classify_page(buried)[0] is False
+
+
+def test_filter_pages_sends_the_forwarder_terms_page_away_and_keeps_the_invoice():
+    invoice = "Tax Invoice\nInvoice No KA202627T043233\nAIR FREIGHT CHARGES 11,798.00\n"
+    kept, dropped = filter_pages([invoice, FORWARDER_TERMS_PAGE], "Tax Invoice.pdf")
+    assert kept == [invoice]
+    assert dropped == [2]

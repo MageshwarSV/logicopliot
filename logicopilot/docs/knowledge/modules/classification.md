@@ -23,10 +23,17 @@ from that.
 1. **Pick the classifier for the mode.** `classifier_module(group.mode)` loads one of four
    independent modules: Air Import, Sea Import, Air Export, Sea Export. A mode with no module of
    its own falls back to Sea Import.
-2. **Drop junk pages.** Carrier terms-and-conditions pages are removed by fixed pattern rules
-   (`page_filter.py`). Pages that match a Super Admin's **Filter Pages** reference page are
-   removed too (`custom_page_filter.py`). Both are plain text comparison, not AI, so the result
-   is the same on every run.
+2. **Drop junk pages.** Terms-and-conditions pages are removed by fixed pattern rules
+   (`page_filter.py`), on any of three independent grounds: the page carries enough **carrier
+   terms phrases**; its **shape** is a terms page (long, almost digit-free, dense with legal
+   phrasing and numbered clause headings); or its own **title** announces it
+   ("TERMS AND CONDITIONS OF SERVICE") on a long, digit-free page. The third exists because a
+   freight **forwarder's** service terms are written in Title Case with the clause headings
+   inline, which neither of the first two recognises. Pages that match a Super Admin's
+   **Filter Pages** reference page are removed too (`custom_page_filter.py`). All of it is
+   plain text comparison, not AI, so the result is the same on every run. A dropped page is
+   not lost - it goes to the job's **Not Required / Unclassified** tray, and the filter never
+   drops every page of a document.
 3. **Build the candidates.** Each template slot is described to the AI by:
    - its name and document type;
    - a built-in hint for that type (also recognised from the slot's name, even when misspelt -
