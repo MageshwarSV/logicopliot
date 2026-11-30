@@ -53,6 +53,51 @@ def find_original(db: Session, *, bl_number: str, sender: str,
     )
 
 
+def copy_being_read(db: Session, *, bl_number: str, sender: str, message_id: str):
+    """Another copy of this BL from this sender that is being read RIGHT NOW, or None.
+
+    Two copies of a pre-alert can arrive in the same second (production, 28 Nov 2026: one
+    HAWB, two mails at 20:15, two jobs). find_original() cannot see the first one yet - it has
+    no job until it finishes - so both went through. The later copy now waits for the next poll
+    instead; by then the first has its job and find_original() holds the copy as a duplicate.
+
+    "Later" is decided by when each mail was claimed, then by message id, so of two copies
+    claimed in the same instant exactly one waits - never both. A claim older than
+    CLAIM_STALE_MINUTES is a crashed run, not a copy being read, and does not count.
+    """
+    from app.core.email_puller import CLAIM_STALE_MINUTES
+    from app.models.email_seen import EmailSeen
+
+    if not bl_number or not sender:
+        return None
+    mine = db.query(EmailSeen).filter(EmailSeen.message_id == message_id).one_or_none()
+    if mine is None or mine.created_at is None:
+        return None
+    fresh_after = datetime.now(timezone.utc) - timedelta(minutes=CLAIM_STALE_MINUTES)
+    rows = (
+        db.query(EmailSeen)
+        .filter(
+            EmailSeen.bl_number == bl_number,
+            EmailSeen.sender == sender,
+            EmailSeen.verdict == "working",
+            EmailSeen.message_id != message_id,
+        )
+        .all()
+    )
+
+    def _utc(value):
+        # Stored without a timezone (UTC) on both SQLite and Postgres.
+        return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
+
+    for row in rows:
+        seen = _utc(row.updated_at or row.created_at)
+        if seen is None or seen < fresh_after or row.created_at is None:
+            continue
+        if (_utc(row.created_at), row.message_id) < (_utc(mine.created_at), message_id):
+            return row
+    return None
+
+
 def already_queued(db: Session, message_id: str) -> bool:
     """This exact message is already sitting in the duplicate queue - a re-poll, not a new
     arrival. Without this a mailbox re-read would stack up copies of the same duplicate."""

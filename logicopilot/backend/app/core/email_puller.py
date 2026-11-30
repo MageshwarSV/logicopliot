@@ -1992,12 +1992,22 @@ def _process_one_message(
     # an AI classification and an extraction run - and leaves the operator two identical
     # jobs to tell apart. The message is kept whole, so a person who decides it really is a
     # separate shipment can still process it (app/core/duplicate_bl.py).
-    from app.core.duplicate_bl import already_queued, find_original, record_duplicate
+    from app.core.duplicate_bl import already_queued, copy_being_read, find_original, record_duplicate
     from app.core.email_bl import extract_bl_number
 
     bl_number = extract_bl_number(subject)
     if bl_number and not reexamine:
         original = find_original(db, bl_number=bl_number, sender=sender)
+        if original is None and resume_job is None and copy_being_read(
+                db, bl_number=bl_number, sender=sender, message_id=mid) is not None:
+            # A copy of the same pre-alert is being read this minute and has no job yet.
+            # Released, not recorded: the next poll looks again, finds that copy's job, and
+            # holds this one on Duplicate Emails (duplicate_bl.copy_being_read).
+            _unclaim(db, mid)
+            return {"from": sender, "subject": subject, "matched": None,
+                    "reason": f"BL {bl_number} is being read from another copy of this mail - "
+                              "checked again on the next poll",
+                    "deferred": True}
         if original is not None:
             if not already_queued(db, mid):
                 record_duplicate(db, message_id=mid, sender=sender, subject=subject,

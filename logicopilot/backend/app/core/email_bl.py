@@ -18,6 +18,13 @@ The real shapes, taken from this product's own 2,383 processed emails:
     Fwd: FW: 72G0085735/AUTOMOTIVE COMPONENTS .../HB# 6840355813/MB# OOLU8883030720/ETA: ...
     Fwd: AFT LYO - CBL - 5970000523 - PALLAVA TEXTILES
 
+Air import pre-alerts name the house bill HAWB (added 2026-11-30 - until then not one of 34
+air subjects in a month had its number read, so no air re-send was ever held):
+
+    Fwd: Pre Advice : MAWB: 828-57289190 / HAWB: 1078971533 / Multek Hong Kong Limited / ...
+    Fwd: PRE ALERT // HAWB No : HEL0173278 // Shipper : SP Moulding Finland Oy // ...
+    Fwd: PRE ALERT_HB#K695105_SHPR:WT MICROELECTRONICS CO LTD_CONS:NOKIA ...
+
 THE MASTER BL IS NOT THE ONE. `MB#`, `MBL`, `MAWB` and "master" name the carrier's own bill,
 which several different house shipments can share - keying duplicates off it would call two
 genuinely separate jobs the same one. The subject above carries both: `HB# 6840355813` is
@@ -28,7 +35,8 @@ import re
 # The house bill, by every name these senders give it. Longest first so "HBL NO" wins over
 # a bare "BL" inside it.
 _LABEL = (
-    r"(?:HBL\s*(?:NO|NUMBER)?|HOUSE\s*B/?L(?:\s*NO)?|HB\s*#|CBL|B/?L\s*(?:NO|NUMBER)|B/?L)"
+    r"(?:HAWB\s*(?:NO|NUMBER)?|HOUSE\s*AWB(?:\s*NO)?|HBL\s*(?:NO|NUMBER)?|HOUSE\s*B/?L(?:\s*NO)?"
+    r"|HB\s*#|CBL|B/?L\s*(?:NO|NUMBER)|B/?L)"
 )
 # A master-bill label right before the number means this is not the one we want. "MASTER"
 # stands on its own here because in "MASTER BL : X" the match itself starts at "BL", so by
@@ -38,11 +46,13 @@ _MASTER = re.compile(
     re.IGNORECASE,
 )
 
+# The label must not be the tail of a longer word, but "_" counts as a separator: senders write
+# "PRE ALERT_HB#K695105_SHPR:..." and a plain \b (which treats "_" as a letter) missed it.
 # No "/" inside the number itself. In every real subject it is a SEPARATOR - "HB# 6840355813/
 # MB# OOLU8883030720" is two different bills - and allowing it swallowed the next label,
 # giving "6840355813MB" as the house bill.
 _BL = re.compile(
-    rf"\b{_LABEL}\s*[:\-#]?\s*([A-Z0-9][A-Z0-9-]{{4,24}})",
+    rf"(?<![A-Z0-9]){_LABEL}\s*[:\-#.]?\s*([A-Z0-9][A-Z0-9-]{{4,24}})",
     re.IGNORECASE,
 )
 

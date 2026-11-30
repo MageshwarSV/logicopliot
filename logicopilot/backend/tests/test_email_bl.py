@@ -90,3 +90,37 @@ def test_the_same_bill_typed_two_ways_matches():
     a = extract_bl_number("Fwd: HBL no: SHAS-00427635")
     b = extract_bl_number("Fwd: HBL NO: shas00427635")
     assert a == b == "SHAS00427635"
+
+
+@pytest.mark.parametrize("subject,expected", [
+    # Real air import subjects from production (28-29 Nov 2026), none of which was read before.
+    ("Fwd: Pre Advice : MAWB: 828-57289190 / HAWB: 1078971533 / Multek Hong Kong Limited / Nokia So",
+     "1078971533"),
+    ("Fwd: Pre Advice : MAWB: 160-17996893 / HAWB: 1079006900 / SUZHOU\r\n CHEERSSON PRECISION METAL /",
+     "1079006900"),
+    ("Fwd: PRE ALERT // HAWB No : HEL0173278 // Shipper : SP Moulding\r\n Finland Oy // CNEE : NOKIA SO",
+     "HEL0173278"),
+    ("Fwd: PRE ALERT_HB#K695105_SHPR:WT MICROELECTRONICS CO\r\n LTD_CONS:NOKIA SOLUTIONS AND NETWOR",
+     "K695105"),
+    ("Fwd: FW: PRE ALERT_HB#K690564_SHPR:SHENNAN CIRCUITS CO LTD_CONS:NOKIA", "K690564"),
+    ("Pre-alert HAWB NO. 1078933559 for Arrow Electronics", "1078933559"),
+])
+def test_air_import_house_waybill(subject, expected):
+    assert extract_bl_number(subject) == expected
+
+
+def test_the_house_waybill_wins_over_the_master_waybill():
+    """MAWB is the airline's bill, shared by every house shipment on the flight - the same
+    MAWB 828-57289190 carried three different HAWBs on 28 Nov 2026."""
+    assert extract_bl_number("Fwd: Pre Advice : MAWB: 828-57289190 / HAWB: 1079032828 / Multek") \
+        == "1079032828"
+
+
+@pytest.mark.parametrize("subject", [
+    "Fwd: Pre Advice : MAWB: 828-57289190 / Multek Hong Kong Limited",
+    "FW: PRE ALERT // FXC/ AIR EXW REQUEST/ SZX-MAA/ 921-62869085// ESHAN26B0097// ETD 28-Nov",
+    "FW: Pre-Alert: JUNIPER NETWORKS SOLUTION INDIA PVT //4720799378",
+])
+def test_no_house_waybill_label_reads_nothing(subject):
+    """A master waybill alone, or a number with no label, is not guessed at."""
+    assert extract_bl_number(subject) is None
