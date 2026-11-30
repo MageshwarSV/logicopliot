@@ -21,12 +21,24 @@ export interface DuplicateEmail {
   /** False once the kept copy of the message is gone, which is the only thing
    *  "Process as new job" has to work from. */
   can_process: boolean;
+  /** Read off the original job - for the ERP Branch / Assigned To filters. */
+  erp_branch?: string | null;
+  assigned_to?: string | null;
+  /** When it was archived (Archived view). */
+  handled_at?: string | null;
 }
 
-export async function listDuplicateEmails(bl?: string): Promise<DuplicateEmail[]> {
+/** Shown as "Duplicate Jobs". `view`: waiting on a decision (default) or archived. */
+export async function listDuplicateEmails(bl?: string, view: "pending" | "archived" = "pending"): Promise<DuplicateEmail[]> {
   const { data } = await apiClient.get<DuplicateEmail[]>("/duplicate-emails", {
-    params: bl ? { bl } : undefined,
+    params: { ...(bl ? { bl } : {}), ...(view !== "pending" ? { view } : {}) },
   });
+  return data;
+}
+
+/** It was a re-send: off the list, mail kept so Process Anyway still works from Archived. */
+export async function archiveDuplicateEmail(id: string): Promise<DuplicateEmail> {
+  const { data } = await apiClient.post<DuplicateEmail>(`/duplicate-emails/${id}/archive`);
   return data;
 }
 

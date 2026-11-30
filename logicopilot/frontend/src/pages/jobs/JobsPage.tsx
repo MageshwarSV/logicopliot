@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { AppShell } from "../../components/AppShell";
 import { ModeIcon } from "../../components/ModeIcon";
@@ -7,8 +7,11 @@ import { BUCKETS, GROUP_LABELS } from "../../components/JobsOverview";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { DataTable, type Column } from "../../components/ui/DataTable";
-import { Pagination } from "../../components/ui/Pagination";
-import { CalendarIcon, SearchIcon } from "../../components/ui/icons";
+import {
+  ArrowPathIcon, CalendarIcon, CheckCircleIcon, DocumentIcon, DownloadIcon, ExclamationTriangleIcon,
+  LayersIcon, MailIcon, PlusIcon, SearchIcon, SortIcon,
+} from "../../components/ui/icons";
+import * as duplicateApi from "../../api/duplicateEmails";
 import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
@@ -950,20 +953,86 @@ export function JobsPage() {
   // slice is on screen - the batch loading and live refresh underneath are untouched. Back to
   // page 1 whenever WHAT is listed changes (menu, tab, any filter, rows per page), but not
   // when a background batch simply adds more rows to the same list.
+  const [sortBy, setSortBy] = useState<{ key: "date" | "job" | "bl"; dir: 1 | -1 } | null>(null);
   const [listPage, setListPage] = useState(1);
   const [listPageSize, setListPageSize] = useState(20);
   useEffect(() => {
     setListPage(1);
-  }, [category, activeModeTab, customer, erpBranch, assignedTo, shipmentType, quickRange, listPageSize, tenantFilter, group, bucket, searchKey]);
+  }, [category, activeModeTab, customer, erpBranch, assignedTo, shipmentType, quickRange, listPageSize, tenantFilter, group, bucket, searchKey, sortBy]);
   // A search belongs to the menu it was typed on.
   useEffect(() => {
     setJobSearch("");
   }, [category, group]);
-  const listLastPage = Math.max(1, Math.ceil(visibleJobs.length / listPageSize));
+  // A header sort (Date / Job No / BL), when picked, overrides each screen's own order above;
+  // a third click on the same header goes back to that order.
+  const sortedJobs = useMemo(() => {
+    if (!sortBy) return visibleJobs;
+    const val = (j: Job) => sortBy.key === "date" ? (j.created_at ?? "")
+      : sortBy.key === "job" ? (j.reference ?? "") : (j.hbl_no ?? "");
+    return [...visibleJobs].sort((a, b) => val(a).localeCompare(val(b), undefined, { numeric: true }) * sortBy.dir);
+  }, [visibleJobs, sortBy]);
+  const toggleSort = (key: "date" | "job" | "bl") => setSortBy((cur) =>
+    !cur || cur.key !== key ? { key, dir: key === "date" ? -1 : 1 }
+      : cur.dir === (key === "date" ? -1 : 1) ? { key, dir: cur.dir === 1 ? -1 : 1 } : null);
+  const sortHead = (key: "date" | "job" | "bl", label: string) => (
+    <button type="button" onClick={() => toggleSort(key)}
+      className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-indigo-600 dark:text-slate-200 dark:hover:text-indigo-400"
+      title="Sort">
+      {label}
+      <SortIcon className={`h-3.5 w-3.5 ${sortBy?.key === key ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400"}`} />
+    </button>
+  );
+
+  const listLastPage = Math.max(1, Math.ceil(sortedJobs.length / listPageSize));
   const currentListPage = Math.min(listPage, listLastPage);
-  const pageJobs = visibleJobs.slice((currentListPage - 1) * listPageSize, currentListPage * listPageSize);
+  const pageJobs = sortedJobs.slice((currentListPage - 1) * listPageSize, currentListPage * listPageSize);
   // S.No counts across pages (page 2 of 20-per-page starts at 21), in the list's own order.
-  const slNoById = useMemo(() => new Map(visibleJobs.map((j, i) => [j.id, i + 1])), [visibleJobs]);
+  const slNoById = useMemo(() => new Map(sortedJobs.map((j, i) => [j.id, i + 1])), [sortedJobs]);
+
+  // The four boxes on top: the same counts as the sidebar badges (same filters), plus the
+  // Duplicate Jobs queue. Re-read every 30 seconds, like the sidebar.
+  const [cardCounts, setCardCounts] = useState<{ c: jobsApi.JobCategoryCounts; dup: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const filters = {
+      dateFrom: quickRange.from || undefined, dateTo: quickRange.to || undefined,
+      assignedTo: assignedTo !== QUICK_ALL ? assignedTo : undefined,
+      customer: customer !== QUICK_ALL ? customer : undefined,
+      erpBranch: erpBranch !== QUICK_ALL ? erpBranch : undefined,
+      shipmentType: shipmentType !== QUICK_ALL ? shipmentType : undefined,
+    };
+    const load = () => {
+      Promise.all([
+        jobsApi.getJobCategoryCounts(filters),
+        duplicateApi.listDuplicateEmails().then((r) => r.length).catch(() => 0),
+      ]).then(([c, dup]) => { if (alive) setCardCounts({ c, dup }); }).catch(() => {});
+    };
+    load();
+    const t = window.setInterval(load, 30000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [quickRange.from, quickRange.to, assignedTo, customer, erpBranch, shipmentType]);
+
+  // The list as a spreadsheet (CSV) - exactly the rows the filters show, in the shown order.
+  function downloadCsv() {
+    const cell = (v: unknown) => {
+      const t = String(v ?? "");
+      return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const head = ["S.No", "Date", "ETA", "Job No", ...(hideBlColumn ? [] : ["BL / HAWB"]), "Status",
+      "Assigned To", "Importer/Exporter", "ERP Branch", "Shipment Type"];
+    const lines = sortedJobs.map((j, i) => [
+      i + 1, formatDateTime(j.created_at), j.eta_date ?? "", j.reference,
+      ...(hideBlColumn ? [] : [j.hbl_no ?? ""]),
+      displayStatusLabel(j.outer_status ?? j.stage), j.operator_name ?? j.pulled_from_sender ?? "",
+      j.customer_name ?? "", j.erp_branch ?? "", j.mode ?? "",
+    ].map(cell).join(","));
+    const blob = new Blob(["\ufeff" + [head.join(","), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(category ? CATEGORY_TITLES[category] : "Jobs").replace(/\s+/g, "-")}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
 
   const columns: Column<Job>[] = [
     {
@@ -982,9 +1051,12 @@ export function JobsPage() {
             window.open(`/jobs/${j.id}/e-docket`, "_blank", "noopener");
           }}
           title="E-docket"
-          className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          className="rounded-lg p-1.5 text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 dark:text-slate-300 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
         >
-          🖨️
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden>
+            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" /><path d="M14 3v5h5" />
+            <path d="M9 17c1.5-1 3-3.5 3-6 0-1-1-1.2-1.2-.2-.4 2 2.7 5 5.2 5.7.9.3 1-.9.2-1.1-2.4-.6-6 .3-7.2 1.6Z" />
+          </svg>
         </button>
       ),
     },
@@ -992,6 +1064,7 @@ export function JobsPage() {
       // Created date and ETA in one column: the created date/time on top (click for the status
       // history, as before), the ETA under it with a calendar icon that opens the date picker.
       header: "Date / ETA",
+      headerNode: sortHead("date", "Date / ETA"),
       render: (j) => (
         <div className="flex flex-col gap-1">
           <button
@@ -1017,14 +1090,16 @@ export function JobsPage() {
     },
     {
       header: "Job No",
+      headerNode: sortHead("job", "Job No"),
       render: (j) => (
-        <span className="font-mono font-medium text-slate-900 dark:text-slate-100">{j.reference}</span>
+        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{j.reference}</span>
       ),
     },
     ...(hideBlColumn
       ? []
       : [{
           header: "BL / HAWB",
+          headerNode: sortHead("bl", "BL / HAWB"),
           render: (j: Job) => (
             <span className="font-mono text-slate-600 dark:text-slate-300">{j.hbl_no || "—"}</span>
           ),
@@ -1120,10 +1195,9 @@ export function JobsPage() {
             title="More"
             className="rounded p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
           >
-            <span className="flex flex-col items-center gap-0.5 px-1">
-              <span className="h-1 w-1 rounded-full bg-current" />
-              <span className="h-1 w-1 rounded-full bg-current" />
-            </span>
+            <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden>
+              <circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" />
+            </svg>
           </button>
           {openMenuId === j.id && (
             <>
@@ -1171,6 +1245,9 @@ export function JobsPage() {
     <AppShell
       title={category ? CATEGORY_TITLES[category] : "Jobs"}
       subtitle="Upload a transaction's documents, extract, and cross-verify."
+      icon={category === "failed" ? <ExclamationTriangleIcon className="h-6 w-6" />
+        : category === "submitted" || category === "completed" ? <CheckCircleIcon className="h-6 w-6" />
+        : <DocumentIcon className="h-6 w-6" />}
       // The sidebar's own 5 badges, kept in step with whichever of these filters is actually
       // narrowing the list open right now (found live: a badge read 7 while its own filtered
       // list, "Last 7 days" + assigned to "malar", showed 1) - QUICK_ALL ("All customers"/"All
@@ -1202,10 +1279,10 @@ export function JobsPage() {
           {user?.role !== "gk2" && user?.role !== "manager" && (
             <>
               <Button size="sm" variant="secondary" onClick={checkEmail} isLoading={checkingMail}>
-                ✉ Check Email
+                <span className="inline-flex items-center gap-1.5"><MailIcon className="h-4 w-4" /> Check Email</span>
               </Button>
               <Button size="sm" onClick={() => setModalOpen(true)} disabled={groups.length === 0}>
-                + New Job
+                <span className="inline-flex items-center gap-1.5"><PlusIcon className="h-4 w-4" /> New Job</span>
               </Button>
             </>
           )}
@@ -1241,30 +1318,50 @@ export function JobsPage() {
         </div>
       )}
 
-      <Card className="mb-4 p-5">
-        <div className="mb-4">
-          <label htmlFor="job-search" className="mb-1 block text-xs font-medium text-slate-500">
-            Search
-          </label>
-          <div className="relative max-w-xl">
-            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              id="job-search"
-              type="search"
-              value={jobSearch}
-              onChange={(e) => setJobSearch(e.target.value)}
-              placeholder={hideBlColumn ? "Search by Job No..." : "Search by Job No or BL / HAWB..."}
-              className={`${quickField} w-full pl-9`}
-              autoComplete="off"
-            />
-          </div>
-          {searchKey && (
-            <p className="mt-1.5 text-xs text-indigo-700 dark:text-indigo-300">
-              Searching every job in this menu - the date, customer, status and assignee filters
-              below are paused while there is text here.
-            </p>
-          )}
+      {cardCounts && (
+        <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {([
+            { key: "new", label: "New Jobs", n: cardCounts.c.new, to: "/jobs?category=new", Icon: DocumentIcon,
+              box: "border-indigo-100 from-indigo-50/80 dark:border-slate-800", tile: "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300" },
+            { key: "submitted", label: "ERP Submitted", n: cardCounts.c.submitted, to: "/jobs?category=submitted", Icon: CheckCircleIcon,
+              box: "border-emerald-100 from-emerald-50/80 dark:border-slate-800", tile: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300" },
+            { key: "failed", label: "ERP Failed", n: cardCounts.c.failed, to: "/jobs?category=failed", Icon: ExclamationTriangleIcon,
+              box: "border-rose-100 from-rose-50/80 dark:border-slate-800", tile: "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300" },
+            { key: "duplicate", label: "Duplicate Jobs", n: cardCounts.dup, to: "/duplicate-jobs", Icon: LayersIcon,
+              box: "border-violet-100 from-violet-50/80 dark:border-slate-800", tile: "bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300" },
+          ]).map((c) => (
+            <Link key={c.key} to={c.to}
+              className={`flex items-center gap-4 rounded-2xl border bg-gradient-to-br to-white p-4 shadow-sm transition hover:shadow-md dark:from-slate-900 dark:to-slate-900 ${c.box} ${category === c.key ? "ring-2 ring-indigo-300 dark:ring-indigo-500/40" : ""}`}>
+              <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${c.tile}`}><c.Icon className="h-6 w-6" /></span>
+              <span>
+                <span className="block text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{c.n}</span>
+                <span className="text-sm text-slate-600 dark:text-slate-300">{c.label}</span>
+              </span>
+            </Link>
+          ))}
         </div>
+      )}
+
+      <Card className="mb-4 p-5">
+        {showModeTabs && (
+          <div className="-mt-1 mb-4 flex gap-1.5 overflow-x-auto border-b border-slate-100 pb-4 dark:border-slate-800">
+            {["All", ...modeTabModes].map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setActiveModeTab(mode)}
+                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+                  activeModeTab === mode
+                    ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                {mode !== "All" && <ModeIcon mode={mode} />}
+                {mode}
+              </button>
+            ))}
+          </div>
+        )}
         <div className={`flex flex-wrap items-end gap-4 ${searchKey ? "opacity-50" : ""}`}>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-500">Quick filter</label>
@@ -1385,33 +1482,44 @@ export function JobsPage() {
                 setAssignedTo(QUICK_ALL);
                 setShipmentType(QUICK_ALL);
               }}
-              className="pb-2 text-xs text-slate-500 hover:underline dark:text-slate-400"
+              className="inline-flex items-center gap-1.5 pb-2 text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
             >
-              Reset
+              <ArrowPathIcon className="h-4 w-4" /> Reset
             </button>
           )}
         </div>
       </Card>
 
-      {showModeTabs && (
-        <div className="mb-4 flex gap-1.5 overflow-x-auto">
-          {["All", ...modeTabModes].map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setActiveModeTab(mode)}
-              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                activeModeTab === mode
-                  ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              {mode !== "All" && <ModeIcon mode={mode} />}
-              {mode}
-            </button>
-          ))}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          {loading ? "Loading…" : sortedJobs.length === 0 ? "No jobs"
+            : `Showing ${(currentListPage - 1) * listPageSize + 1} – ${Math.min(currentListPage * listPageSize, sortedJobs.length)} of ${sortedJobs.length} jobs`}
+        </p>
+        <div className="relative ml-auto w-full max-w-md">
+          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            id="job-search"
+            type="search"
+            value={jobSearch}
+            onChange={(e) => setJobSearch(e.target.value)}
+            placeholder={hideBlColumn ? "Search by Job No..." : "Search by Job No or BL / HAWB..."}
+            aria-label="Search"
+            className={`${quickField} h-10 w-full rounded-xl pl-9 shadow-sm`}
+            autoComplete="off"
+          />
         </div>
-      )}
+        <button type="button" onClick={downloadCsv} disabled={sortedJobs.length === 0}
+          title="Download this list (CSV, opens in Excel)" aria-label="Download"
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800">
+          <DownloadIcon className="h-5 w-5" />
+        </button>
+        {searchKey && (
+          <p className="w-full text-right text-xs text-indigo-700 dark:text-indigo-300">
+            Searching every job in this menu - the date, customer, branch and assignee filters are
+            paused while there is text here.
+          </p>
+        )}
+      </div>
 
       <Card>
         {!loading && (
@@ -1428,6 +1536,7 @@ export function JobsPage() {
             columns={columns}
             rows={pageJobs}
             keyFor={(j) => j.id}
+            headClassName="bg-slate-50/80 dark:bg-slate-800/40"
             emptyMessage={
               filterLabel
                 ? "No jobs match this filter."
@@ -1439,27 +1548,39 @@ export function JobsPage() {
             }
           />
         )}
-        {!loading && visibleJobs.length > 0 && (
-          <div className="px-5 pb-4">
-            <Pagination
-              page={currentListPage}
-              pageSize={listPageSize}
-              total={visibleJobs.length}
-              onPageChange={setListPage}
-              noun="jobs"
-              extra={
-                <label className="mr-3 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  Rows per page
-                  <select
-                    value={listPageSize}
-                    onChange={(e) => setListPageSize(Number(e.target.value))}
-                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                  >
-                    {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </label>
-              }
-            />
+        {!loading && sortedJobs.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 dark:border-slate-800">
+            <label className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+              Rows per page
+              <select
+                value={listPageSize}
+                onChange={(e) => setListPageSize(Number(e.target.value))}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                {[10, 20, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            <div className="flex items-center gap-1">
+              {([
+                ["«", 1, "First page"], ["‹", currentListPage - 1, "Previous page"],
+              ] as const).map(([t, n, l]) => (
+                <button key={l} type="button" aria-label={l} disabled={currentListPage <= 1} onClick={() => setListPage(n)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800">{t}</button>
+              ))}
+              {Array.from({ length: listLastPage }, (_, i) => i + 1)
+                .slice(Math.max(0, Math.min(currentListPage - 3, listLastPage - 5)), Math.max(0, Math.min(currentListPage - 3, listLastPage - 5)) + 5)
+                .map((n) => (
+                  <button key={n} type="button" onClick={() => setListPage(n)} aria-current={n === currentListPage ? "page" : undefined}
+                    className={`flex h-9 min-w-9 items-center justify-center rounded-lg px-2 text-sm font-semibold ${n === currentListPage
+                      ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>{n}</button>
+                ))}
+              {([
+                ["›", currentListPage + 1, "Next page"], ["»", listLastPage, "Last page"],
+              ] as const).map(([t, n, l]) => (
+                <button key={l} type="button" aria-label={l} disabled={currentListPage >= listLastPage} onClick={() => setListPage(n)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800">{t}</button>
+              ))}
+            </div>
           </div>
         )}
       </Card>

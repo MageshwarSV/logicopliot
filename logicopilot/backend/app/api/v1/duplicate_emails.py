@@ -1,11 +1,15 @@
 """Pre-alerts that announce a BL this customer already sent us, and what to do with them.
+Shown on screen as "Duplicate Jobs" (renamed from Duplicate Emails, 2026-11-30).
 
 Held rather than acted on: the mail is kept whole and nothing is read out of it, so the
-decision stays with a person. Two ways out, and they are the only two -
+decision stays with a person. Two ways out -
 
-    Delete              it really was a re-send; drop it and the copy of the message with it
-    Process as new job  it really is a separate shipment; run it exactly as if it had just
-                        arrived, through the same pipeline, from the beginning
+    Archive         it really was a re-send; it leaves the list, the mail is kept so it can
+                    still be processed later from the Archived view
+    Process Anyway  it really is a separate shipment; run it exactly as if it had just
+                    arrived, through the same pipeline, from the beginning, as a new job
+
+(Delete - the older way out, which also removes the kept mail - is still accepted by the API.)
 
 See app/core/duplicate_bl.py for why this never becomes a job on its own.
 """
@@ -43,13 +47,37 @@ class DuplicateEmailOut(BaseModel):
     original_received_at: datetime | None = None
     status: str
     can_process: bool
+    # Read off the ORIGINAL job, like customer and mode - for the ERP Branch and Assigned To
+    # filters the Jobs list has. None when that job is gone.
+    erp_branch: str | None = None
+    assigned_to: str | None = None
+    handled_at: datetime | None = None
+
+
+# Rows the Archived view shows. "deleted" is the older way out; it is shown there too, just
+# without Process Anyway (its kept mail is gone).
+_ARCHIVED = ("archived", "deleted")
+
+
+def _original_extras(db: Session, row: DuplicateEmail) -> dict:
+    from app.api.v1.jobs import _erp_branch, _operator_name
+    from app.models.job import Job
+
+    job = db.get(Job, row.original_job_id) if row.original_job_id else None
+    if job is None:
+        return {}
+    try:
+        return {"erp_branch": _erp_branch(db, job), "assigned_to": _operator_name(db, job)}
+    except Exception:  # noqa: BLE001 - a filter value is never worth failing the list over
+        logger.exception("could not read branch / operator for duplicate %s", row.id)
+        return {}
 
 
 def _out(row: DuplicateEmail, customer: str | None,
-         mode: str | None = None) -> DuplicateEmailOut:
+         mode: str | None = None, extras: dict | None = None) -> DuplicateEmailOut:
     return DuplicateEmailOut(
         id=row.id, message_id=row.message_id, sender=row.sender, customer=customer,
-        mode=mode,
+        mode=mode, handled_at=row.handled_at, **(extras or {}),
         subject=row.subject, received_at=row.received_at, bl_number=row.bl_number,
         original_job_id=row.original_job_id, original_reference=row.original_reference,
         original_received_at=row.original_received_at, status=row.status,
@@ -126,16 +154,22 @@ def _visible_duplicates(db: Session, scope, user: User):
 @router.get("", response_model=list[DuplicateEmailOut])
 def list_duplicate_emails(
     bl: str | None = Query(None, description="filter by BL number, any spelling"),
+    view: str = Query("pending", pattern="^(pending|archived)$",
+                      description="pending (waiting on a decision) or archived"),
     db: Session = Depends(get_db),
     scope=Depends(get_tenant_scope),
     user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN, GK2,
                                       MANAGER)),
 ) -> list[DuplicateEmailOut]:
-    """Everything still waiting on a decision. Handled rows stay in the table (so the same
-    message arriving again is recognised rather than queued twice) but never show here."""
+    """Everything still waiting on a decision (`view=pending`), or what was archived
+    (`view=archived`). Handled rows stay in the table either way, so the same message arriving
+    again is recognised rather than queued twice; processed ones show in neither view - they
+    are jobs now."""
     from app.core.email_bl import normalise_bl
 
-    q = _visible_duplicates(db, scope, user).filter(DuplicateEmail.status == "pending")
+    q = _visible_duplicates(db, scope, user)
+    q = q.filter(DuplicateEmail.status == "pending") if view == "pending" \
+        else q.filter(DuplicateEmail.status.in_(_ARCHIVED))
     if bl and bl.strip():
         q = q.filter(DuplicateEmail.bl_number.like(f"%{normalise_bl(bl)}%"))
     rows = q.order_by(DuplicateEmail.received_at.desc()).all()
@@ -143,9 +177,32 @@ def list_duplicate_emails(
     groups = {g.id: g for g in db.query(TemplateGroup).all()}
     return [
         _out(r, (groups.get(r.group_id).name if groups.get(r.group_id) else None),
-             (groups.get(r.group_id).mode if groups.get(r.group_id) else None))
+             (groups.get(r.group_id).mode if groups.get(r.group_id) else None),
+             _original_extras(db, r))
         for r in rows
     ]
+
+
+@router.post("/{duplicate_id}/archive", response_model=DuplicateEmailOut)
+def archive_duplicate_email(
+    duplicate_id: str,
+    db: Session = Depends(get_db),
+    scope=Depends(get_tenant_scope),
+    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN)),
+) -> DuplicateEmailOut:
+    """It was a re-send. The row leaves the list but the kept mail stays, so Process Anyway
+    still works from the Archived view if it turns out to be a separate shipment after all."""
+    row = _visible_duplicates(db, scope, user).filter(
+        DuplicateEmail.id == duplicate_id).first()
+    if row is None or row.status != "pending":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    row.status = "archived"
+    row.handled_by_id = user.id
+    row.handled_at = datetime.now(timezone.utc)
+    db.commit()
+    logger.info("duplicate %s (BL %s) archived by %s", row.id, row.bl_number, user.email)
+    g = db.get(TemplateGroup, row.group_id) if row.group_id else None
+    return _out(row, g.name if g else None, g.mode if g else None, _original_extras(db, row))
 
 
 @router.delete("/{duplicate_id}", response_model=DuplicateEmailOut)
@@ -201,7 +258,8 @@ def process_duplicate_email(
 
     row = _visible_duplicates(db, scope, user).filter(
         DuplicateEmail.id == duplicate_id).first()
-    if row is None or row.status != "pending":
+    # An archived one can still be processed - archiving keeps the mail for exactly this.
+    if row is None or row.status not in ("pending", "archived"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     if not row.raw_path or not Path(row.raw_path).exists():
         raise HTTPException(

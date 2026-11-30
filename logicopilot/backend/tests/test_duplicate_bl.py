@@ -107,3 +107,84 @@ def test_a_handled_duplicate_is_still_recognised(db_session):
                                   bl_number="BL9", status="deleted"))
     db_session.commit()
     assert already_queued(db_session, "<dup-2@x>") is True
+
+
+# ---- two copies arriving at the same moment (production, 28 Nov 2026: one HAWB, two jobs)
+
+def _claimed(db, *, mid, bl="1078971533", sender="airimport@4slogistics.com",
+             seconds_ago=0, verdict="working"):
+    from app.models.email_seen import EmailSeen
+
+    row = EmailSeen(message_id=mid, sender=sender, subject=f"HAWB: {bl}", verdict=verdict,
+                    bl_number=bl)
+    db.add(row)
+    db.flush()
+    at = datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)
+    row.created_at = at
+    row.updated_at = at
+    db.commit()
+    return row
+
+
+def test_a_later_copy_waits_while_the_first_is_being_read(db_session):
+    from app.core.duplicate_bl import copy_being_read
+
+    _claimed(db_session, mid="<first@x>", seconds_ago=20)
+    _claimed(db_session, mid="<second@x>", seconds_ago=5)
+    got = copy_being_read(db_session, bl_number="1078971533",
+                          sender="airimport@4slogistics.com", message_id="<second@x>")
+    assert got is not None and got.message_id == "<first@x>"
+
+
+def test_the_first_copy_does_not_wait_for_the_later_one(db_session):
+    from app.core.duplicate_bl import copy_being_read
+
+    _claimed(db_session, mid="<first@x>", seconds_ago=20)
+    _claimed(db_session, mid="<second@x>", seconds_ago=5)
+    assert copy_being_read(db_session, bl_number="1078971533",
+                           sender="airimport@4slogistics.com", message_id="<first@x>") is None
+
+
+def test_two_copies_claimed_in_the_same_instant_never_both_wait(db_session):
+    from app.core.duplicate_bl import copy_being_read
+
+    _claimed(db_session, mid="<aaa@x>", seconds_ago=3)
+    b = _claimed(db_session, mid="<bbb@x>", seconds_ago=3)
+    a = db_session.query(type(b)).filter_by(message_id="<aaa@x>").one()
+    b.created_at = a.created_at
+    db_session.commit()
+    waits = [copy_being_read(db_session, bl_number="1078971533", sender="airimport@4slogistics.com",
+                             message_id=m) is not None for m in ("<aaa@x>", "<bbb@x>")]
+    assert waits == [False, True]
+
+
+def test_a_crashed_claim_does_not_hold_a_copy_back(db_session):
+    from app.core.duplicate_bl import copy_being_read
+    from app.core.email_puller import CLAIM_STALE_MINUTES
+
+    _claimed(db_session, mid="<first@x>", seconds_ago=(CLAIM_STALE_MINUTES + 5) * 60)
+    _claimed(db_session, mid="<second@x>", seconds_ago=5)
+    assert copy_being_read(db_session, bl_number="1078971533",
+                           sender="airimport@4slogistics.com", message_id="<second@x>") is None
+
+
+def test_a_finished_first_copy_is_left_to_find_original(db_session):
+    """Once the first copy is done it is no longer 'being read' - the normal duplicate check
+    (find_original, on its job) takes over."""
+    from app.core.duplicate_bl import copy_being_read
+
+    _claimed(db_session, mid="<first@x>", seconds_ago=20, verdict="matched")
+    _claimed(db_session, mid="<second@x>", seconds_ago=5)
+    assert copy_being_read(db_session, bl_number="1078971533",
+                           sender="airimport@4slogistics.com", message_id="<second@x>") is None
+
+
+def test_another_sender_or_bl_is_not_a_copy(db_session):
+    from app.core.duplicate_bl import copy_being_read
+
+    _claimed(db_session, mid="<first@x>", seconds_ago=20)
+    _claimed(db_session, mid="<second@x>", seconds_ago=5, bl="1079006993")
+    _claimed(db_session, mid="<third@x>", seconds_ago=5, sender="other@x.com")
+    for mid, bl, sender in (("<second@x>", "1079006993", "airimport@4slogistics.com"),
+                            ("<third@x>", "1078971533", "other@x.com")):
+        assert copy_being_read(db_session, bl_number=bl, sender=sender, message_id=mid) is None
