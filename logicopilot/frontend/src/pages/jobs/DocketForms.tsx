@@ -74,7 +74,10 @@ const receivedOn: Pick = (f) => dmy(f.job.created_at);
 const exporter: Pick = (f) => f.first(/^exporter name$/i, /^exporter$/i, /^shipper$/i, /^shipper name$/i, /^consignor$/i);
 const importer: Pick = (f) => f.first(/^consignee$/i, /^consignee name$/i, /^importer$/i, /^importer name$/i);
 const quotation: Pick = (f) => f.first(/^erp entry name$/i, /^quotation name$/i);
-const pkgs: Pick = (f) => f.join(" ", f.first(/^package_count$/i, /^no\.? of (pkgs|packages)$/i, /^packages$/i), f.first(/^package unit$/i));
+// "package[ _]count", not "package_count": the two IMPORT templates spell it with an
+// underscore and the two EXPORT templates with a space, so matching only the underscore left
+// PKG / WEIGHT showing the weight alone on both export sheets (checked on SIT 2026-11-30).
+const pkgs: Pick = (f) => f.join(" ", f.first(/^package[ _]count$/i, /^no\.? of (pkgs|packages)$/i, /^packages$/i), f.first(/^package unit$/i));
 const gross: Pick = (f) => f.first(/^gross wt\.?$/i, /^gross weight$/i);
 const net: Pick = (f) => f.join(" ", f.first(/^net weight$/i, /^net wt\.?$/i), f.first(/^net weight unit$/i));
 const pkgWeight: Pick = (f) => f.join(" / ", pkgs(f), gross(f));
