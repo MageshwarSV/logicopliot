@@ -160,11 +160,10 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   the template's docket format.
 - **Transaction Mode** (Transaction / Deferred) and **Priority Type** (Advance / Prior /
   Normal) are tick boxes, not dropdowns: the docket is printed, and a dropdown prints as a box
-  showing one value with no sign of the alternatives. Clicking the ticked box clears it. Both
-  still start from the job's own Payment Method and Bill of Entry Type.
-- **FCL / LCL / B.B is never pre-ticked.** It is ticked by hand on the printed sheet, so a
-  guess read off Consignment Type would only be something to cross out. Consignment Type still
-  prints on the Shipment Type row.
+  showing one value with no sign of the alternatives. Clicking the ticked box clears it.
+- **Transaction Mode starts blank** and is never filled from the job - it is ticked by hand on
+  the printed sheet. **Priority Type and FCL / LCL / B.B are pre-ticked** from the job's Bill
+  of Entry Type and Consignment Type.
 - The operator's choices and edits (transaction mode, priority, FCL / LCL, edited rows, back
   page tables) save as they edit, so the docket prints the same from the E-Docket page and from
   Print pages.

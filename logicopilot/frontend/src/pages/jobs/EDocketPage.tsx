@@ -63,20 +63,18 @@ const OLD_ETA_ROW = "ERP Date";
 const HAWB_ROW = "HAWB BL No. / HAWB BL Date";
 const MAWB_ROW = "MAWB BL No. / MAWB BL Date";
 const CATEGORY_OPTIONS = ["HOME CONSUMPTION", "BOND", "EX-BOND", "DEEC", "EPCG", "100% EOU", "SEZ"] as const;
-const TRANSACTION_MODES = ["Deferred", "Transaction"] as const;
-const PRIORITY_TYPES = ["Advance", "Prior", "Normal"] as const;
 // Transaction Mode and Priority Type are printable tick boxes, not dropdowns (asked for
-// 2026-11-30). This file is the Sea Import docket only - every other mode has its own form in
-// DocketForms.tsx - so no mode check guards them. Order is left to right as the paper reads:
-// TRANSACTION_MODES keeps the order it has because [0] is still the fallback starting value.
-const TICK_TRANSACTION_MODES = ["Transaction", "Deferred"] as const;
-// The docket's own Transaction Mode is the same choice as the job's "Payment Method" field
-// (shown under Additional Details, stored as the single letter the ERP itself expects - T for
-// Transaction, D for Deferred) - never a separate decision the operator makes twice.
-const PAYMENT_METHOD_TO_TRANSACTION_MODE: Record<string, (typeof TRANSACTION_MODES)[number]> = {
-  T: "Transaction",
-  D: "Deferred",
-};
+// 2026-11-30): the docket is printed and filled in by hand, and a <select> prints as a box
+// showing one value with no sign of the alternatives. This file is the Sea Import docket only
+// - every other mode has its own form in DocketForms.tsx - so no mode check guards them.
+// Order is left to right, as the paper reads.
+const TRANSACTION_MODES = ["Transaction", "Deferred"] as const;
+const PRIORITY_TYPES = ["Advance", "Prior", "Normal"] as const;
+// Transaction Mode starts BLANK and is never filled from the job (asked for 2026-11-30, on
+// seeing it arrive pre-ticked): the operator ticks Transaction or Deferred by hand. The job's
+// "Payment Method" field used to pre-tick it (T -> Transaction, D -> Deferred) and that
+// mapping is deleted rather than left sitting unused. Priority Type is NOT the same - it is
+// still filled from the job, by the same request.
 // Same pairing for Priority Type - the job's own "AdvancePriorNormal" field, shown under
 // Additional Details as "Bill of Entry Type" (see JobRunPage's own FIELD_LABEL_OVERRIDES -
 // not to be confused with "BETypeCode", a different field shown there as "BE Type").
@@ -374,7 +372,7 @@ export function EDocketPage() {
   const [erpJobNo, setErpJobNo] = useState("");
   const [fclLcl, setFclLcl] = useState<string | null>(null);
   const [categories, setCategories] = useState<Set<string>>(new Set());
-  const [transactionMode, setTransactionMode] = useState<string>(TRANSACTION_MODES[0]);
+  const [transactionMode, setTransactionMode] = useState<string>("");
   const [priorityType, setPriorityType] = useState<string>(PRIORITY_TYPES[2]);
   // Keyed by row label (the paired Date row uses "<label> / Date") - editable from whatever
   // was auto-mapped, or blank where nothing was.
@@ -413,11 +411,6 @@ export function EDocketPage() {
   // overwrites something the operator has already typed on a re-render.
   useEffect(() => {
     if (!job) return;
-    const paymentMethod = job.field_values.find(
-      (f) => f.label_name.toLowerCase() === "payment method",
-    );
-    const mappedMode = PAYMENT_METHOD_TO_TRANSACTION_MODE[(paymentMethod?.value ?? "").trim().toUpperCase()];
-    if (mappedMode) setTransactionMode(mappedMode);
     const billOfEntryType = job.field_values.find(
       (f) => f.label_name.toLowerCase() === "advancepriornormal",
     );
@@ -429,10 +422,10 @@ export function EDocketPage() {
     const mappedFclLcl = SHIPMENT_TYPE_TO_FCL_OPTION[
       (shipmentType?.value ?? "").trim().toUpperCase().replace(/[^A-Z]/g, "")
     ];
-    // FCL / LCL / B.B is deliberately NOT pre-ticked (asked for 2026-11-30): the docket is
-    // printed and that box is ticked by hand, so a guess read off Consignment Type is only
-    // something to cross out. mappedFclLcl is still worked out above because the Shipment Type
-    // row below prints it - it just no longer ticks a box on its own.
+    // FCL / LCL / B.B IS pre-ticked from Consignment Type (confirmed 2026-11-30: of the three
+    // tick rows only Transaction Mode is left blank for hand-ticking). Clicking the ticked box
+    // clears it, so a wrong guess is rubbed out on screen rather than on the printed sheet.
+    if (mappedFclLcl) setFclLcl(mappedFclLcl);
     const receivedOn = formatDateDDMMYYYY(job.created_at);
     // "Vessel Name / Voyage No" - the Bill of Lading's own "vessel_name" + "voyage_number"
     // (e.g. "TS SINGAPORE / 2607W"). Either one alone still shows on its own, rather than
@@ -809,7 +802,7 @@ export function EDocketPage() {
           <div className="flex flex-1 items-center border-2 border-black" style={{ minWidth: 200 }}>
             <label className="border-r border-black px-2 py-1.5 font-bold" style={{ fontSize: 11 }}>Transaction Mode</label>
             <div className="flex flex-1">
-              {TICK_TRANSACTION_MODES.map((o, i) => (
+              {TRANSACTION_MODES.map((o, i) => (
                 <TickOption
                   key={o}
                   label={o}
