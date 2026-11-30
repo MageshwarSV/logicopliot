@@ -48,6 +48,13 @@ class Invoice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # falls in, where the fee is pro-rated to the days actually live.
     platform_fee_billed_days: Mapped[int] = mapped_column(Integer, nullable=False)
     platform_fee_month_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The customer's platform plan when this was raised (app/core/billing.py PLATFORM_PLANS) and
+    # the months its platform fee covers. A quarterly / semi-annual / annual plan charges the
+    # whole period on the first month's invoice; the other months show it as already covered.
+    # None on invoices raised before plans existed (30 Nov 2026) - those were all monthly.
+    platform_plan: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    platform_cycle_start: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    platform_cycle_end: Mapped[str | None] = mapped_column(String(10), nullable=True)
     total_jobs: Mapped[int] = mapped_column(Integer, nullable=False)
     total_pages: Mapped[int] = mapped_column(Integer, nullable=False)
     tier1_rate: Mapped[float] = mapped_column(Float, nullable=False)

@@ -10,7 +10,7 @@ summary: How Cargora counts billable pages (PDF and Excel), turns them into a mo
 
 ## What it does
 Cargora bills each customer (tenant) every calendar month for:
-- a **platform fee** (monthly, pro-rated in the go-live month), and
+- a **platform fee** from the customer's plan (Monthly, Quarterly, Semi-Annually or Annually - see Platform plans), and
 - **usage**: every page the AI read, in two price tiers (Tier 1 up to a page limit, Tier 2 beyond).
 
 GST is added and a proper **tax invoice** is raised for each finished month. SaaS Finance (Axiora's
@@ -90,6 +90,28 @@ flowchart TD
 - The same row records which **TrackContainer.in** plan the tenant is on (Starter / Professional,
   with price and container limit). These are stored for reference; the Cargora usage invoice is
   computed from the platform fee, page tiers and GST only.
+
+## Platform plans (from 30 Nov 2026)
+SaaS Finance → Pricing & Plans → **Platform plan**. Each customer is on one plan:
+
+| Plan | Price per month | Billed | Discount |
+| --- | --- | --- | --- |
+| Monthly | ₹8,999 | ₹8,999 every month | - |
+| Quarterly | ₹7,499 | ₹22,497 every 3 months | 16.67% |
+| Semi-Annually | ₹6,999 | ₹41,994 every 6 months | 22.22% |
+| Annually | ₹4,999 | ₹59,988 every 12 months | 44.45% |
+
+- Picking a plan fills its standard price; **Price per month** can be changed for a negotiated
+  deal. 4S Logistics, our first customer, stays on **Monthly at ₹4,999** until it moves to a
+  yearly plan. New customers start on Monthly at ₹8,999.
+- **Monthly**: the fee on every month's invoice, pro-rated in the go-live month (as before).
+- **Quarterly / Semi-Annually / Annually**: cycles counted from the go-live month (billing start
+  date; else the month pricing was first saved). The whole period's fee (price x months) is on
+  the cycle's **first month's invoice** - "Cargora platform fee – Quarterly plan (December 2026 –
+  February 2027)". The other months' invoices carry ₹0 for it, with the line "covered by the
+  Quarterly plan (...)". No proration on these plans.
+- The plans and prices are in `core/billing.py` (`PLATFORM_PLANS`). Changing a customer's plan
+  affects invoices raised after the change only.
 
 ## Manual invoices
 SaaS Finance → Invoices → Manual: one-off invoices. **Draft** (editable, no number) → **Issue** (takes

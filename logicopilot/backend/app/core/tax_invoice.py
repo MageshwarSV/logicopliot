@@ -146,7 +146,15 @@ def printable(invoice, tenant, settings) -> dict:
         })
 
     fee_desc = f"Cargora platform fee – {month}"
-    if invoice.platform_fee_billed_days != invoice.platform_fee_month_days:
+    plan = getattr(invoice, "platform_plan", None)
+    if plan and plan != "monthly" and invoice.platform_cycle_start and invoice.platform_cycle_end:
+        from app.core.billing import PLATFORM_PLANS
+
+        label = PLATFORM_PLANS.get(plan, {}).get("label", plan)
+        span = f"{_month_label(invoice.platform_cycle_start)} – {_month_label(invoice.platform_cycle_end[:8] + '01')}"
+        fee_desc = (f"Cargora platform fee – {label} plan ({span})" if invoice.platform_fee
+                    else f"Cargora platform fee – covered by the {label} plan ({span})")
+    elif invoice.platform_fee_billed_days != invoice.platform_fee_month_days:
         fee_desc += f" ({invoice.platform_fee_billed_days} of {invoice.platform_fee_month_days} days)"
     add(fee_desc, settings.sac_platform or "998315", 1, invoice.platform_fee, invoice.platform_fee)
     add(f"Document processing – Tier 1 (per page) – {month}", settings.sac_usage or "998313",

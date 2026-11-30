@@ -20,6 +20,29 @@ from app.models.tenant_billing_config import TenantBillingConfig
 
 UNASSIGNED_SHIPMENT_TYPE = "Unassigned"
 
+# Cargora platform plans (pricing from 30 Nov 2026). monthly_price = the standard price per
+# month on that plan; a plan is billed in advance, fee x months, every `months` months. A
+# customer's own fee (TenantBillingConfig.cargora_monthly_fee) may differ - a negotiated price.
+PLATFORM_PLANS: dict[str, dict] = {
+    "monthly": {"label": "Monthly", "months": 1, "monthly_price": 8999.0},
+    "quarterly": {"label": "Quarterly", "months": 3, "monthly_price": 7499.0},
+    "semi_annual": {"label": "Semi-Annually", "months": 6, "monthly_price": 6999.0},
+    "annual": {"label": "Annually", "months": 12, "monthly_price": 4999.0},
+}
+
+
+def plan_months(plan: str | None) -> int:
+    return PLATFORM_PLANS.get(plan or "monthly", PLATFORM_PLANS["monthly"])["months"]
+
+
+def platform_plans_list() -> list[dict]:
+    """The plans as the pricing screens show them: price per month, billed amount, discount."""
+    base = PLATFORM_PLANS["monthly"]["monthly_price"]
+    return [{"key": k, "label": v["label"], "months": v["months"], "monthly_price": v["monthly_price"],
+             "billed_amount": round(v["monthly_price"] * v["months"], 2),
+             "discount_percent": round((1 - v["monthly_price"] / base) * 100, 2)}
+            for k, v in PLATFORM_PLANS.items()]
+
 
 def _month_bounds(period_start: date) -> tuple[datetime, datetime]:
     """[start, end) half-open UTC datetime range covering period_start's calendar month."""
@@ -463,6 +486,11 @@ class BillBreakdown(NamedTuple):
     platform_fee: float
     platform_fee_billed_days: int
     platform_fee_month_days: int
+    # The plan, and the months the platform fee covers (YYYY-MM-01 .. last day). On a plan
+    # longer than a month only the cycle's first month carries the fee; the others are 0.
+    platform_plan: str
+    platform_cycle_start: str
+    platform_cycle_end: str
     tier1_rate: float
     tier1_pages: int
     tier1_amount: float
@@ -504,6 +532,48 @@ def _platform_fee_proration(config: TenantBillingConfig, period_start: date) -> 
     return month_days, month_days
 
 
+def _add_months(d: date, n: int) -> date:
+    y, m = divmod(d.month - 1 + n, 12)
+    return date(d.year + y, m + 1, 1)
+
+
+def _platform_fee(config: TenantBillingConfig, period_start: date) -> tuple[float, int, int, str, date, date]:
+    """(fee, billed_days, month_days, plan, cycle_start, cycle_end) for one calendar month.
+
+    Monthly plan: the fee every month, pro-rated in the go-live month (_platform_fee_proration).
+    Longer plans: cycles of `months` months counted from the go-live month (billing_start_date),
+    else from the month pricing was first saved; the whole fee x months is on the cycle's first
+    month, the other months of the cycle carry 0. No proration - the cycle starts in the
+    go-live month. Before go-live: nothing."""
+    plan = config.platform_plan or "monthly"
+    if plan not in PLATFORM_PLANS:
+        plan = "monthly"
+    months = plan_months(plan)
+    month_days = calendar.monthrange(period_start.year, period_start.month)[1]
+    period = period_start.replace(day=1)
+    if months == 1:
+        billed_days, month_days = _platform_fee_proration(config, period_start)
+        fee = round(config.cargora_monthly_fee * billed_days / month_days, 2)
+        end = period.replace(day=month_days)
+        return fee, billed_days, month_days, plan, period, end
+    anchor = None
+    if config.billing_start_date:
+        try:
+            anchor = date.fromisoformat(config.billing_start_date).replace(day=1)
+        except ValueError:
+            anchor = None
+    if anchor is None:
+        anchor = config.created_at.date().replace(day=1) if getattr(config, "created_at", None) else period
+    if period < anchor:
+        return 0.0, 0, month_days, plan, period, period.replace(day=month_days)
+    offset = (period.year - anchor.year) * 12 + period.month - anchor.month
+    start = _add_months(anchor, offset - offset % months)
+    last = _add_months(start, months - 1)
+    end = last.replace(day=calendar.monthrange(last.year, last.month)[1])
+    fee = round(config.cargora_monthly_fee * months, 2) if offset % months == 0 else 0.0
+    return fee, month_days, month_days, plan, start, end
+
+
 def default_billing_config(tenant_id: str) -> TenantBillingConfig:
     """A transient (never added to the session) config carrying the standard published rates,
     for a tenant with no TenantBillingConfig row saved yet. Assigned explicitly rather than
@@ -511,7 +581,8 @@ def default_billing_config(tenant_id: str) -> TenantBillingConfig:
     time - a plain unflushed instance would otherwise read back None on every column and
     blow up calculate_bill's arithmetic. Keep in sync with TenantBillingConfig's own defaults."""
     config = TenantBillingConfig(tenant_id=tenant_id)
-    config.cargora_monthly_fee = 4999.0
+    config.platform_plan = "monthly"
+    config.cargora_monthly_fee = PLATFORM_PLANS["monthly"]["monthly_price"]
     config.cargora_tier1_rate_per_page = 2.50
     config.cargora_tier1_page_limit = 25000
     config.cargora_tier2_rate_per_page = 2.00
@@ -530,8 +601,7 @@ def calculate_bill(
     those pages must flow through the normal tier math, not a separate rate. The
     not_required_pages param and BillBreakdown's not_required_* fields are kept only so the
     already-migrated columns/schema stay populated (always 0), not because they affect billing."""
-    billed_days, month_days = _platform_fee_proration(config, period_start)
-    platform_fee = round(config.cargora_monthly_fee * billed_days / month_days, 2)
+    platform_fee, billed_days, month_days, plan, cycle_start, cycle_end = _platform_fee(config, period_start)
     not_required_pages = 0
     tier1_pages = min(total_pages, config.cargora_tier1_page_limit)
     tier2_pages = max(0, total_pages - config.cargora_tier1_page_limit)
@@ -544,6 +614,7 @@ def calculate_bill(
     total_amount = round(subtotal + gst_amount, 2)
     return BillBreakdown(
         platform_fee=platform_fee, platform_fee_billed_days=billed_days, platform_fee_month_days=month_days,
+        platform_plan=plan, platform_cycle_start=cycle_start.isoformat(), platform_cycle_end=cycle_end.isoformat(),
         tier1_rate=config.cargora_tier1_rate_per_page, tier1_pages=tier1_pages, tier1_amount=tier1_amount,
         tier2_rate=config.cargora_tier2_rate_per_page, tier2_pages=tier2_pages, tier2_amount=tier2_amount,
         not_required_rate=config.not_required_page_rate, not_required_pages=not_required_pages,
@@ -631,6 +702,8 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
                 platform_fee=bill.platform_fee,
                 platform_fee_billed_days=bill.platform_fee_billed_days,
                 platform_fee_month_days=bill.platform_fee_month_days,
+                platform_plan=bill.platform_plan, platform_cycle_start=bill.platform_cycle_start,
+                platform_cycle_end=bill.platform_cycle_end,
                 total_jobs=usage.total_jobs, total_pages=usage.total_pages,
                 tier1_rate=bill.tier1_rate, tier1_pages=bill.tier1_pages, tier1_amount=bill.tier1_amount,
                 tier2_rate=bill.tier2_rate, tier2_pages=bill.tier2_pages, tier2_amount=bill.tier2_amount,

@@ -52,7 +52,17 @@ export async function updateTenant(
 /** Pure reference data for the Super Admin's own records - what this tenant is billed for
  *  CARGORA itself (platform fee + two-tier AI page rate) and which TrackContainer.in plan
  *  they're on. Returns the standard published rates when nothing has been saved yet. */
+/** A standard Cargora platform plan (backend app/core/billing.py PLATFORM_PLANS). */
+export interface PlatformPlan {
+  key: PlatformPlanKey; label: string; months: number; monthly_price: number; billed_amount: number; discount_percent: number;
+}
+export type PlatformPlanKey = "monthly" | "quarterly" | "semi_annual" | "annual";
+
 export interface TenantBillingConfig {
+  /** Which plan the customer is on. cargora_monthly_fee is the price PER MONTH on it (standard
+   *  or negotiated); a longer plan bills fee x months, in advance, every `months` months. */
+  platform_plan: PlatformPlanKey;
+  platform_plans?: PlatformPlan[];
   cargora_monthly_fee: number;
   cargora_tier1_rate_per_page: number;
   cargora_tier1_page_limit: number;
@@ -195,6 +205,11 @@ export interface BillingUsage {
    *  (a go-live date fell partway through it). Equal means a normal, full-month charge. */
   platform_fee_billed_days: number;
   platform_fee_month_days: number;
+  /** The plan and the months the platform fee covers (YYYY-MM-DD); null on invoices from
+   *  before plans existed (all monthly). */
+  platform_plan?: PlatformPlanKey | null;
+  platform_cycle_start?: string | null;
+  platform_cycle_end?: string | null;
   tier1_rate: number;
   tier1_pages: number;
   tier1_amount: number;
@@ -221,6 +236,11 @@ export interface Invoice {
   platform_fee: number;
   platform_fee_billed_days: number;
   platform_fee_month_days: number;
+  /** The plan and the months the platform fee covers (YYYY-MM-DD); null on invoices from
+   *  before plans existed (all monthly). */
+  platform_plan?: PlatformPlanKey | null;
+  platform_cycle_start?: string | null;
+  platform_cycle_end?: string | null;
   total_jobs: number;
   total_pages: number;
   tier1_rate: number;

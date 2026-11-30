@@ -89,7 +89,7 @@ def test_saas_finance_can_view_pricing_config(client, db_session):
     login(client, fin.email)
     resp = client.get(f"/api/v1/tenants/{tenant.id}/billing-config")
     assert resp.status_code == 200, resp.text
-    assert resp.json()["cargora_monthly_fee"] == 4999.0
+    assert resp.json()["cargora_monthly_fee"] == 8999.0
 
 
 def test_saas_finance_can_edit_pricing_config(client, db_session):

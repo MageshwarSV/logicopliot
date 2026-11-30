@@ -72,6 +72,7 @@ TRACKCONTAINER_PLANS = ("starter", "professional")
 class TenantBillingConfigOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    platform_plan: str = "monthly"
     cargora_monthly_fee: float
     cargora_tier1_rate_per_page: float
     cargora_tier1_page_limit: int
@@ -83,11 +84,14 @@ class TenantBillingConfigOut(BaseModel):
     trackcontainer_professional_container_limit: int
     gst_percent: float
     billing_start_date: str | None
+    # The standard plans (app/core/billing.py PLATFORM_PLANS), for the pricing screens.
+    platform_plans: list[dict] = []
 
 
 class TenantBillingConfigUpdate(BaseModel):
     # All optional — only provided fields are changed. A field left out keeps its current
     # (or default) value rather than being reset, so editing one number never clobbers the rest.
+    platform_plan: str | None = None
     cargora_monthly_fee: float | None = None
     cargora_tier1_rate_per_page: float | None = None
     cargora_tier1_page_limit: int | None = None
@@ -179,6 +183,11 @@ class BillingUsageOut(BaseModel):
     platform_fee: float
     platform_fee_billed_days: int
     platform_fee_month_days: int
+    # monthly / quarterly / semi_annual / annual and the months the platform fee covers - None on
+    # an invoice raised before plans existed (all monthly).
+    platform_plan: str | None = None
+    platform_cycle_start: str | None = None
+    platform_cycle_end: str | None = None
     tier1_rate: float
     tier1_pages: int
     tier1_amount: float
@@ -313,6 +322,11 @@ class InvoiceOut(BaseModel):
     platform_fee: float
     platform_fee_billed_days: int
     platform_fee_month_days: int
+    # monthly / quarterly / semi_annual / annual and the months the platform fee covers - None on
+    # an invoice raised before plans existed (all monthly).
+    platform_plan: str | None = None
+    platform_cycle_start: str | None = None
+    platform_cycle_end: str | None = None
     total_jobs: int
     total_pages: int
     tier1_rate: float

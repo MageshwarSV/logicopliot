@@ -5,7 +5,8 @@ import { Input } from "./ui/Input";
 import * as tenantsApi from "../api/tenants";
 import type { Tenant } from "../types/tenant";
 
-/** Customer pricing - CARGORA's platform fee and page rates, the TrackContainer.in plan, GST and
+/** Customer pricing - CARGORA's platform plan (Monthly / Quarterly / Semi-Annually / Annually),
+ *  platform fee and page rates, the TrackContainer.in plan, GST and
  *  the billing start date, per customer. Edited by SaaS Finance (Pricing & Plans); moved out of
  *  Super Admin > Platform Settings on 2026-11-29. Same fields and API as before. */
 export function TenantPricingForm() {
@@ -76,9 +77,9 @@ export function TenantPricingForm() {
         <div className="px-5 py-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Tenant pricing</h3>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            CARGORA's own platform fee and AI page-processing rate, and which TrackContainer.in
-            plan a tenant is on. Pure reference numbers for your own records — nothing here
-            changes what the tenant can actually do on the platform.
+            The customer's platform plan, page rates and GST - every monthly invoice is worked out
+            from these. Changes apply to invoices raised from now on; an invoice already raised
+            is never changed.
           </p>
           <div className="mt-3 sm:max-w-xs">
             <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Tenant</label>
@@ -100,11 +101,50 @@ export function TenantPricingForm() {
             <div className="mt-4 flex flex-col gap-5">
               <div>
                 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Platform plan
+                </p>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  {(billingDraft.platform_plans ?? []).map((p) => {
+                    const on = billingDraft.platform_plan === p.key;
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        onClick={() => patchBillingDraft({ platform_plan: p.key, cargora_monthly_fee: p.monthly_price })}
+                        className={`rounded-xl border p-3 text-left transition ${on
+                          ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:bg-indigo-500/10"
+                          : "border-slate-200 hover:border-indigo-300 dark:border-slate-700"}`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{p.label}</span>
+                          {p.discount_percent > 0 && (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                              −{p.discount_percent}%
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-lg font-bold tabular-nums text-slate-900 dark:text-slate-50">₹{p.monthly_price.toLocaleString("en-IN")}<span className="text-xs font-normal text-slate-500"> /month</span></div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {p.months === 1 ? "Billed every month" : `₹${p.billed_amount.toLocaleString("en-IN")} every ${p.months} months`}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  Picking a plan fills its standard price. Change the price per month below for a negotiated deal (4S: ₹4,999 on Monthly).
+                  A plan longer than a month is billed in one go on the first month's invoice, counted from the billing start date; the
+                  other months show as covered.
+                </p>
+              </div>
+
+              <div>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   CARGORA
                 </p>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <Input
-                    label="Monthly fee (₹ + GST)"
+                    label="Price per month (₹ + GST)"
                     type="number"
                     min={0}
                     value={billingDraft.cargora_monthly_fee}

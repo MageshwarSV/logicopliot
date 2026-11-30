@@ -12,6 +12,7 @@ import { useAuth } from "../../auth/useAuth";
 import * as tenantsApi from "../../api/tenants";
 import type { BillingUsage, Invoice, JobBillingHighlight } from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
+import { platformFeeNote } from "../../utils/platformPlan";
 
 function formatInr(n: number): string {
   return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -323,11 +324,9 @@ export function BillingUsagePage() {
             <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
               <div className="flex justify-between sm:col-span-2">
                 <dt className="text-slate-500 dark:text-slate-400">
-                  Platform Fee (Monthly)
-                  {usage.platform_fee_billed_days < usage.platform_fee_month_days && (
-                    <span className="ml-1.5 text-xs text-amber-600 dark:text-amber-400">
-                      (pro-rated: {usage.platform_fee_billed_days} of {usage.platform_fee_month_days} days)
-                    </span>
+                  Platform Fee
+                  {platformFeeNote(usage) && (
+                    <span className="ml-1.5 text-xs text-amber-600 dark:text-amber-400">({platformFeeNote(usage)})</span>
                   )}
                 </dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.platform_fee)}</dd>
