@@ -155,7 +155,16 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 
 ### 8. E-Docket
 - `/jobs/{id}/e-docket` reproduces the customer's paper docket (front and back page), filled
-  from the job's values, the Bill of Lading and the job's ETA.
+  from the job's values, the Bill of Lading and the job's ETA. This yellow form is the **Sea
+  Import** docket; the other formats are their own white forms (`DocketForms.tsx`), chosen by
+  the template's docket format.
+- **Transaction Mode** (Transaction / Deferred) and **Priority Type** (Advance / Prior /
+  Normal) are tick boxes, not dropdowns: the docket is printed, and a dropdown prints as a box
+  showing one value with no sign of the alternatives. Clicking the ticked box clears it. Both
+  still start from the job's own Payment Method and Bill of Entry Type.
+- **FCL / LCL / B.B is never pre-ticked.** It is ticked by hand on the printed sheet, so a
+  guess read off Consignment Type would only be something to cross out. Consignment Type still
+  prints on the Shipment Type row.
 - The operator's choices and edits (transaction mode, priority, FCL / LCL, edited rows, back
   page tables) save as they edit, so the docket prints the same from the E-Docket page and from
   Print pages.
