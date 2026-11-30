@@ -74,7 +74,8 @@ Each column in a sheet plan can carry:
 - **`only_if`** - the column is filled only on rows where another field has one of the listed
   values, and left empty on every other row - e.g. NFEI_Category_Code is FTS only on a line
   whose Scheme Code is 99. Checked when the workbook is built, so changing that field on the
-  job screen changes the column with it.
+  job screen changes the column with it - and saving the watched field on the job screen also
+  sets the column's own field on that line (FTS, or empty), so the screen shows the same.
 
 ### How cells are written
 - Everything is written as **text**: leading zeros ("007") and container numbers must not turn

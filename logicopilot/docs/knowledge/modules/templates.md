@@ -112,6 +112,7 @@ copies the mail routing, the material master, ERP scripts or learned reference v
 | Processing settings are Super Admin only | They change cost and behaviour of every job of the template |
 | `use_customs_tariff` needs the tariff uploaded first | Otherwise every CTH would be empty |
 | A copy never takes the original's mailbox | It would steal the original's incoming mail |
+| An Excel column's `only_if` rule also drives the job screen | When the watched field is saved (Scheme Code), the column's own field on that line is set to the column's value when the rule is met (NFEI Category = FTS for 99) and emptied otherwise - one rule for the workbook and the screen, so they never disagree (see ERP Excel) |
 
 ## Where in the code
 | What | Where |
