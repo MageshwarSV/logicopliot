@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 
 export interface Column<T> {
+  /** Also the column's key - keep it unique. */
   header: string;
+  /** Drawn in place of `header` when given (e.g. a sort button). */
+  headerNode?: ReactNode;
   render: (row: T) => ReactNode;
   className?: string;
 }
@@ -16,6 +19,8 @@ interface DataTableProps<T> {
    *  inside a clickable row must stop the event, or Delete would also open the thing it
    *  just deleted. */
   onRowClick?: (row: T) => void;
+  /** Extra classes for the header row (e.g. a tinted background). */
+  headClassName?: string;
 }
 
 export function DataTable<T>({
@@ -24,6 +29,7 @@ export function DataTable<T>({
   keyFor,
   emptyMessage = "Nothing here yet.",
   onRowClick,
+  headClassName = "",
 }: DataTableProps<T>) {
   if (rows.length === 0) {
     return (
@@ -37,10 +43,10 @@ export function DataTable<T>({
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-slate-200 dark:border-slate-800">
+          <tr className={`border-b border-slate-200 dark:border-slate-800 ${headClassName}`}>
             {columns.map((col) => (
               <th key={col.header} className="whitespace-nowrap px-5 py-3 font-medium text-slate-500 dark:text-slate-400">
-                {col.header}
+                {col.headerNode ?? col.header}
               </th>
             ))}
           </tr>
