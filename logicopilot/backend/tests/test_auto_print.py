@@ -44,7 +44,8 @@ def _setup(db_session, when="ready_for_review", auto_on=True, enabled_ago=timede
     t.print_allowed = True
     t.auto_print_enabled = auto_on
     t.auto_print_enabled_at = NOW - enabled_ago
-    g = TemplateGroup(tenant_id=t.id, name="Air", status="approved", mode="Air Import")
+    g = TemplateGroup(tenant_id=t.id, name="Air", status="approved", mode="Air Import",
+                      docket_format="air_import")
     db_session.add(g)
     db_session.commit()
     make_user(db_session, role=TENANT_ADMIN, tenant=t, email=f"ta-{uuid.uuid4().hex[:5]}@x.com")
@@ -209,3 +210,18 @@ def test_documents_pdf_uses_template_order_and_page_images(db_session, tmp_path,
     with fitz.open(stream=pdf, filetype="pdf") as d:
         widths = [round(p.rect.width) for p in d]
     assert widths[0] > widths[2]                             # BL pages (wider test images) come first
+
+
+
+def test_a_template_with_no_docket_prints_the_documents_only(db_session, monkeypatch):
+    """TemplateGroup.docket_format None (the default since 30 Nov 2026): no docket is drawn and
+    the print carries no "could not be drawn" note - cover + documents only."""
+    calls = []
+    monkeypatch.setattr(ap, "render_edocket_png", lambda db, job: calls.append(job.id) or [])
+    t, g, op, _p = _setup(db_session)
+    g.docket_format = None
+    db_session.commit()
+    job = _job(db_session, t, g, op, extraction_finished_at=NOW)
+    ap.sweep(db_session)
+    [pj] = _auto(db_session, job)
+    assert calls == [] and pj.pages == 1 + 2 and pj.error is None

@@ -442,6 +442,11 @@ class ProcessingSettingsPayload(BaseModel):
     use_customs_tariff: bool | None = None
     excel_mode: str | None = None                     # "legacy" | "sheet"
     excel_ignore_patterns: list[str] | None = None
+    # "none" clears it; else one of DOCKET_FORMATS.
+    docket_format: str | None = None
+
+
+DOCKET_FORMATS = ("sea_import", "sea_export", "air_import", "air_export")
 
 
 @router.patch("/{group_id}/processing-settings", response_model=TemplateGroupOut)
@@ -478,6 +483,10 @@ def set_group_processing_settings(
             if not is_loaded(db):
                 raise HTTPException(status_code=422, detail="Upload the Indian Customs Tariff first (Platform Configuration).")
         group.use_customs_tariff = payload.use_customs_tariff
+    if payload.docket_format is not None:
+        if payload.docket_format not in ("none", *DOCKET_FORMATS):
+            raise HTTPException(status_code=422, detail="Unknown docket.")
+        group.docket_format = None if payload.docket_format == "none" else payload.docket_format
     if payload.excel_ignore_patterns is not None:
         group.excel_ignore_patterns = [p.strip() for p in payload.excel_ignore_patterns if p.strip()][:50]
     db.commit()

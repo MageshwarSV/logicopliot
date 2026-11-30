@@ -187,8 +187,12 @@ def prepare(db: Session, pj: PrintJob) -> None:
         return
     docs, doc_pages = documents_pdf(db, job)
     note = None
+    from app.models.template_group import TemplateGroup
+
+    grp = db.get(TemplateGroup, job.group_id) if job.group_id else None
     try:
-        docket = edocket_pdf(render_edocket_png(db, job))
+        # A template with no docket (TemplateGroup.docket_format None) prints its documents only.
+        docket = edocket_pdf(render_edocket_png(db, job)) if grp is not None and grp.docket_format else None
     except Exception as e:  # noqa: BLE001 - no browser, page did not load ...: print the documents anyway
         logger.warning("auto print %s: E-Docket not drawn: %s", job.reference, e)
         docket, note = None, f"E-Docket could not be drawn ({str(e)[:160]}) - printed the documents only."

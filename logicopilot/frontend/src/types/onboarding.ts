@@ -107,6 +107,8 @@ export interface TemplateGroup {
   large_zip_mb?: number;
   large_job_lane?: boolean;
   use_customs_tariff?: boolean;
+  /** Which paper docket the template's jobs print; null = none. */
+  docket_format?: string | null;
   excel_mode?: string;
   excel_ignore_patterns?: string[] | null;
 }

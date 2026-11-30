@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ExcelSheetModal, ExcelSheetViewer, UnclassifiedExcelFiles } from "./ExcelPanels";
 import { HeldPasswordPanel } from "./HeldPasswordPanel";
 import { PrintPagesModal } from "./PrintPagesModal";
+import { docketPages } from "./DocketForms";
 import { ErpExcelEditor, type ErpExcelSubmit } from "./ErpExcelEditor";
 import { ErpFixCard } from "./ErpFixCard";
 import { LiveErpCheck } from "./LiveErpCheck";
@@ -5037,6 +5038,7 @@ export function JobRunPage() {
           slots={docSlots}
           pages={unclassifiedPages}
           files={unclassifiedFiles}
+          docketPages={docketPages(job.docket_format)}
           onClose={() => setPrintPagesOpen(false)}
         />
       )}

@@ -1043,7 +1043,8 @@ export function JobsPage() {
       // A placeholder button only, for now — opens a blank tab of its own so a real E-docket
       // feature has somewhere to land later without this column having to change again.
       header: "E-docket",
-      render: (j) => (
+      // Only when the job's template has a docket (Document Processing, 2026-11-30).
+      render: (j) => !j.docket_format ? <span className="text-slate-300 dark:text-slate-600">—</span> : (
         <button
           type="button"
           onClick={(e) => {
