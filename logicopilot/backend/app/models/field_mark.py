@@ -98,10 +98,6 @@ class FieldMark(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # AI-aided (4S, 2026-11-27): the condition a typed value is converted by - e.g. "Port Name
     # (UN/LOCODE)". Null = an ordinary field. See app/api/v1/jobs.py correct_field_value.
     ai_aided_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # When THIS field is saved on the job screen, set another field on the same product line:
-    # [{"target": "NFEI_Category_Code", "when_in": ["99"], "then": "FTS", "else": ""}].
-    # Per template, set in its settings - e.g. Sea Export's Scheme Code 99 -> NFEI FTS.
-    value_links: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # A closed list of choices for this field - the operator PICKS one on the job screen instead
     # of typing. Mirrors CustomField.fixed_options / dropdown_style exactly (same "CODE:Label"
     # form, same None/"plain" | "search" | "search_free" styles), which until now only a custom

@@ -12209,45 +12209,40 @@ def _carry_to_synced_partners(db: Session, fv: JobFieldValue, value: str) -> Non
 
 
 def _apply_value_links(db: Session, fv: JobFieldValue, value: str) -> None:
-    """Set the fields this one is linked to (its owner's value_links) on the SAME line.
+    """Keep a field the Excel only fills on some lines in step with the field that decides it.
 
-    Each link: {"target": <label_name>, "when_in": [values], "then": <value>, "else": <value>}.
-    The saved value is compared trimmed and case-insensitively; a link with no "else" leaves
-    the target alone when the value does not match. Same line = same set_index and row_index,
-    as _carry_to_synced_partners. Does not commit; the caller does.
+    An Excel column with `only_if` (see excel_entry) - e.g. NFEI_Category_Code: field
+    "NFEI_Category_Code", value "FTS", only_if {"field": "Scheme Code", "in": ["99"]} - is the
+    rule. When the field it watches (Scheme Code) is saved, that column's own field on the SAME
+    line is set from the same rule: its literal (FTS) when the new value is one of the listed
+    ones, empty otherwise. One rule drives both the workbook and the screen, so they can never
+    disagree. Same line = same set_index and row_index, as _carry_to_synced_partners. Does not
+    commit; the caller does.
     """
-    owner = None
-    if fv.mark_id:
-        owner = db.get(FieldMark, fv.mark_id)
-    elif fv.custom_field_id:
-        from app.models.custom_field import CustomField
-
-        owner = db.get(CustomField, fv.custom_field_id)
-    links = getattr(owner, "value_links", None) or []
-    if not isinstance(links, list) or not links:
-        return
+    job = db.get(Job, fv.job_id)
+    group = db.get(TemplateGroup, job.group_id) if job is not None else None
+    cfg = (group.excel_config or {}) if group is not None else {}
     have = (value or "").strip().upper()
-    for link in links:
-        if not isinstance(link, dict) or not str(link.get("target") or "").strip():
-            continue
-        if have in {str(x).strip().upper() for x in (link.get("when_in") or [])}:
-            new = link.get("then")
-        elif "else" in link:
-            new = link.get("else")
-        else:
-            continue
-        new = "" if new is None else str(new)
-        targets = db.query(JobFieldValue).filter(
-            JobFieldValue.job_id == fv.job_id,
-            JobFieldValue.label_name == str(link["target"]).strip(),
-            JobFieldValue.row_index == fv.row_index,
-            JobFieldValue.set_index == fv.set_index,
-        ).all()
-        for target in targets:
-            current = (target.corrected_value if target.corrected_value is not None
-                       else target.extracted_value) or ""
-            if current.strip() != new.strip():
-                _apply_correction(db, target, new)
+    for plan in cfg.get("sheets") or []:
+        for col in plan.get("columns") or []:
+            cond = col.get("only_if")
+            target_label = str(col.get("field") or "").strip()
+            if (not isinstance(cond, dict) or str(cond.get("field") or "").strip() != fv.label_name
+                    or not target_label or target_label.startswith("#") or "[[" in target_label):
+                continue
+            met = have in {str(x).strip().upper() for x in (cond.get("in") or [])}
+            new = str(col.get("value") or "") if met else ""
+            targets = db.query(JobFieldValue).filter(
+                JobFieldValue.job_id == fv.job_id,
+                JobFieldValue.label_name == target_label,
+                JobFieldValue.row_index == fv.row_index,
+                JobFieldValue.set_index == fv.set_index,
+            ).all()
+            for target in targets:
+                current = (target.corrected_value if target.corrected_value is not None
+                           else target.extracted_value) or ""
+                if current.strip() != new.strip():
+                    _apply_correction(db, target, new)
 
 
 @router.post("/jobs/{job_id}/carry-across-rows")
@@ -12481,8 +12476,8 @@ def correct_field_value(
     # frontend already walked the link forwards; nothing walked it back, so typing into the
     # CTH box left "Dump CTH Number" - the field the entry sheet's CTH column reads - empty.
     _carry_to_synced_partners(db, fv, saved)
-    # ... and into the fields this one is linked to on the same line (Scheme Code 99 -> NFEI
-    # Category FTS, anything else -> empty) - see FieldMark.value_links.
+    # ... and into the field an only_if Excel column ties to this one on the same line (Scheme
+    # Code 99 -> NFEI Category FTS, anything else -> empty) - see _apply_value_links.
     _apply_value_links(db, fv, saved)
     # A required field cleared takes every field that depends on it with it (MAWB Number
     # emptied -> MAWB Date emptied) - see _enforce_requires_value_of.
