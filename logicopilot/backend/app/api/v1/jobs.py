@@ -12208,6 +12208,48 @@ def _carry_to_synced_partners(db: Session, fv: JobFieldValue, value: str) -> Non
         _apply_correction(db, target, value)
 
 
+def _apply_value_links(db: Session, fv: JobFieldValue, value: str) -> None:
+    """Set the fields this one is linked to (its owner's value_links) on the SAME line.
+
+    Each link: {"target": <label_name>, "when_in": [values], "then": <value>, "else": <value>}.
+    The saved value is compared trimmed and case-insensitively; a link with no "else" leaves
+    the target alone when the value does not match. Same line = same set_index and row_index,
+    as _carry_to_synced_partners. Does not commit; the caller does.
+    """
+    owner = None
+    if fv.mark_id:
+        owner = db.get(FieldMark, fv.mark_id)
+    elif fv.custom_field_id:
+        from app.models.custom_field import CustomField
+
+        owner = db.get(CustomField, fv.custom_field_id)
+    links = getattr(owner, "value_links", None) or []
+    if not isinstance(links, list) or not links:
+        return
+    have = (value or "").strip().upper()
+    for link in links:
+        if not isinstance(link, dict) or not str(link.get("target") or "").strip():
+            continue
+        if have in {str(x).strip().upper() for x in (link.get("when_in") or [])}:
+            new = link.get("then")
+        elif "else" in link:
+            new = link.get("else")
+        else:
+            continue
+        new = "" if new is None else str(new)
+        targets = db.query(JobFieldValue).filter(
+            JobFieldValue.job_id == fv.job_id,
+            JobFieldValue.label_name == str(link["target"]).strip(),
+            JobFieldValue.row_index == fv.row_index,
+            JobFieldValue.set_index == fv.set_index,
+        ).all()
+        for target in targets:
+            current = (target.corrected_value if target.corrected_value is not None
+                       else target.extracted_value) or ""
+            if current.strip() != new.strip():
+                _apply_correction(db, target, new)
+
+
 @router.post("/jobs/{job_id}/carry-across-rows")
 def carry_across_rows(
     job_id: str,
@@ -12439,6 +12481,9 @@ def correct_field_value(
     # frontend already walked the link forwards; nothing walked it back, so typing into the
     # CTH box left "Dump CTH Number" - the field the entry sheet's CTH column reads - empty.
     _carry_to_synced_partners(db, fv, saved)
+    # ... and into the fields this one is linked to on the same line (Scheme Code 99 -> NFEI
+    # Category FTS, anything else -> empty) - see FieldMark.value_links.
+    _apply_value_links(db, fv, saved)
     # A required field cleared takes every field that depends on it with it (MAWB Number
     # emptied -> MAWB Date emptied) - see _enforce_requires_value_of.
     if fv.row_index is None and (not saved.strip() or _SAYS_NONE.match(saved)):

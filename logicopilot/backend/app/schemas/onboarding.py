@@ -270,6 +270,7 @@ class CustomFieldEdit(BaseModel):
     validation_uppercase: bool | None = None
     validation_message: str | None = None
     ai_aided_prompt: str | None = None
+    value_links: list[dict] | None = None
     full_width: bool | None = None
     quarter_width: bool | None = None
     third_width: bool | None = None
@@ -382,6 +383,7 @@ class MarkEdit(BaseModel):
     validation_uppercase: bool | None = None
     validation_message: str | None = None
     ai_aided_prompt: str | None = None
+    value_links: list[dict] | None = None
     full_width: bool | None = None
     quarter_width: bool | None = None
     third_width: bool | None = None
