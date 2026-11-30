@@ -11599,6 +11599,15 @@ def run_extraction(
     has_shipment_type_field = shipment_type_row is not None
     is_fcl = has_shipment_type_field and (shipment_type_row[0] or "").strip().upper() == "FCL"
     container_field_labels = {"container_type", "ContainerTypeCode"}
+    # A value read into a field with a dropdown becomes one of its options ("CHENNAI" ->
+    # "Chennai (INMAA4)", "Korea" -> "KR") - see app/core/dropdown_snap.py. Before the summary
+    # below is built, so it records what the boxes now hold.
+    from app.core.dropdown_snap import snap_job
+
+    snapped = snap_job(db, job)
+    if snapped:
+        db.flush()
+        logger.info("job %s: %d value(s) matched to their dropdown option", job.reference, snapped)
     keyouted: dict[str, dict] = {}
     for fv in sorted(
         db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all(),
