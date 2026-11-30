@@ -482,7 +482,22 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
             seq_ = rows.get(lbl)
             return seq_[i] if isinstance(seq_, list) and seq_ and i < len(seq_) else values.get(lbl, "")
 
+        def _condition_met(cond) -> bool:
+            """only_if: {"field": "Scheme Code", "in": ["99"]} - this row's (or the job's) value of
+            that field must be one of the listed values. Compared case-insensitively, trimmed."""
+            if not isinstance(cond, dict) or not cond.get("field"):
+                return True
+            have = str(_field_value(cond["field"]) or "").strip().upper()
+            return have in {str(x).strip().upper() for x in (cond.get("in") or [])}
+
         for col, label, lit in zip(cols, labels, lits):
+            if not _condition_met(col.get("only_if")):
+                # A column that only applies on some rows (4S Sea/Air Export, 2026-11-30: NFEI
+                # category is FTS only on a line whose scheme code is 99 - every other line
+                # leaves it blank). Decided when the workbook is built, so changing the scheme
+                # on the screen changes this column with it.
+                line.append("")
+                continue
             if label and (lit is not None or col.get("fallback_fields")):
                 # A column carrying BOTH a field and a literal (and/or fallback_fields) reads
                 # them as a CHAIN, not a choice: the field first, then each fallback field in
