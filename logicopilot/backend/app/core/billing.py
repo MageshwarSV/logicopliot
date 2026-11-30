@@ -537,12 +537,27 @@ def _add_months(d: date, n: int) -> date:
     return date(d.year + y, m + 1, 1)
 
 
+def price_for_month(config: TenantBillingConfig, plan: str, period: date) -> float:
+    """The price per month billed for `period`: the customer's own price, unless a special price
+    has ended (special_price_until's month is before `period`) - then the plan's standard price."""
+    until = getattr(config, "special_price_until", None)
+    if until:
+        try:
+            end = date.fromisoformat(until).replace(day=1)
+        except ValueError:
+            end = None
+        if end is not None and period > end:
+            return PLATFORM_PLANS[plan]["monthly_price"]
+    return config.cargora_monthly_fee
+
+
 def _platform_fee(config: TenantBillingConfig, period_start: date) -> tuple[float, int, int, str, date, date]:
     """(fee, billed_days, month_days, plan, cycle_start, cycle_end) for one calendar month.
 
     Monthly plan: the fee every month, pro-rated in the go-live month (_platform_fee_proration).
-    Longer plans: cycles of `months` months counted from the go-live month (billing_start_date),
-    else from the month pricing was first saved; the whole fee x months is on the cycle's first
+    Longer plans: cycles of `months` months counted from the later of the go-live month
+    (billing_start_date) and the plan's start (plan_start_date), else from the month pricing
+    was first saved; the whole fee x months is on the cycle's first
     month, the other months of the cycle carry 0. No proration - the cycle starts in the
     go-live month. Before go-live: nothing."""
     plan = config.platform_plan or "monthly"
@@ -551,18 +566,21 @@ def _platform_fee(config: TenantBillingConfig, period_start: date) -> tuple[floa
     months = plan_months(plan)
     month_days = calendar.monthrange(period_start.year, period_start.month)[1]
     period = period_start.replace(day=1)
+    price = price_for_month(config, plan, period)
     if months == 1:
         billed_days, month_days = _platform_fee_proration(config, period_start)
-        fee = round(config.cargora_monthly_fee * billed_days / month_days, 2)
+        fee = round(price * billed_days / month_days, 2)
         end = period.replace(day=month_days)
         return fee, billed_days, month_days, plan, period, end
-    anchor = None
-    if config.billing_start_date:
+    starts = []
+    for raw in (config.billing_start_date, getattr(config, "plan_start_date", None)):
         try:
-            anchor = date.fromisoformat(config.billing_start_date).replace(day=1)
+            starts.append(date.fromisoformat(raw).replace(day=1)) if raw else None
         except ValueError:
-            anchor = None
-    if anchor is None:
+            pass
+    if starts:
+        anchor = max(starts)
+    else:
         anchor = config.created_at.date().replace(day=1) if getattr(config, "created_at", None) else period
     if period < anchor:
         return 0.0, 0, month_days, plan, period, period.replace(day=month_days)
@@ -570,7 +588,7 @@ def _platform_fee(config: TenantBillingConfig, period_start: date) -> tuple[floa
     start = _add_months(anchor, offset - offset % months)
     last = _add_months(start, months - 1)
     end = last.replace(day=calendar.monthrange(last.year, last.month)[1])
-    fee = round(config.cargora_monthly_fee * months, 2) if offset % months == 0 else 0.0
+    fee = round(price * months, 2) if offset % months == 0 else 0.0
     return fee, month_days, month_days, plan, start, end
 
 

@@ -78,4 +78,26 @@ def test_pricing_api_saves_a_plan_and_refuses_an_unknown_one(client, db_session)
     assert got["platform_plan"] == "monthly" and got["cargora_monthly_fee"] == 8999 and len(got["platform_plans"]) == 4
     r = client.put(url, json={"platform_plan": "semi_annual", "cargora_monthly_fee": 6999})
     assert r.status_code == 200 and r.json()["platform_plan"] == "semi_annual"
+    assert r.json()["plan_start_date"] == date.today().replace(day=1).isoformat()   # set on change
     assert client.put(url, json={"platform_plan": "triennial"}).status_code == 400
+
+
+def test_special_price_holds_to_its_month_then_the_standard_price():
+    c = _cfg("monthly", 4999.0, start="2026-10-15")                     # 4S: 3 more months at 4,999
+    c.special_price_until = "2027-02-28"
+    assert billing._platform_fee(c, date(2026, 12, 1))[0] == 4999.0
+    assert billing._platform_fee(c, date(2027, 2, 1))[0] == 4999.0
+    assert billing._platform_fee(c, date(2027, 3, 1))[0] == 8999.0      # standard Monthly from March
+    c.platform_plan, c.plan_start_date = "annual", "2027-03-01"          # moved to the yearly plan in March
+    assert billing._platform_fee(c, date(2027, 3, 1))[0] == round(4999 * 12, 2)
+    assert billing._platform_fee(c, date(2027, 4, 1))[0] == 0
+
+
+def test_special_price_until_is_saved_validated_and_cleared(client, db_session):
+    t = make_tenant(db_session, name=f"S-{uuid.uuid4().hex[:5]}")
+    sa = make_user(db_session, role=SUPER_ADMIN, email=f"sa-{uuid.uuid4().hex[:6]}@example.com")
+    assert login(client, sa.email).status_code == 200
+    url = f"/api/v1/tenants/{t.id}/billing-config"
+    assert client.put(url, json={"cargora_monthly_fee": 4999, "special_price_until": "2027-02-28"}).json()["special_price_until"] == "2027-02-28"
+    assert client.put(url, json={"special_price_until": "28-02-2027"}).status_code == 400
+    assert client.put(url, json={"special_price_until": ""}).json()["special_price_until"] is None

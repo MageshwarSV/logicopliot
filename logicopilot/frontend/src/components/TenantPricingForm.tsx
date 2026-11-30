@@ -9,6 +9,11 @@ import type { Tenant } from "../types/tenant";
  *  platform fee and page rates, the TrackContainer.in plan, GST and
  *  the billing start date, per customer. Edited by SaaS Finance (Pricing & Plans); moved out of
  *  Super Admin > Platform Settings on 2026-11-29. Same fields and API as before. */
+const standardPrice = (c: tenantsApi.TenantBillingConfig) =>
+  c.platform_plans?.find((p) => p.key === c.platform_plan)?.monthly_price ?? 0;
+const standardLabel = (c: tenantsApi.TenantBillingConfig) =>
+  c.platform_plans?.find((p) => p.key === c.platform_plan)?.label ?? "Monthly";
+
 export function TenantPricingForm() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [billingTenantId, setBillingTenantId] = useState("");
@@ -132,10 +137,36 @@ export function TenantPricingForm() {
                   })}
                 </div>
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  Picking a plan fills its standard price. Change the price per month below for a negotiated deal (4S: ₹4,999 on Monthly).
-                  A plan longer than a month is billed in one go on the first month's invoice, counted from the billing start date; the
-                  other months show as covered.
+                  Picking a plan fills its standard price. Change the price per month below for a negotiated deal, and set
+                  Special price until if it is for a limited time. A plan longer than a month is billed in one go on the first month's
+                  invoice; the other months show as covered.
                 </p>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <Input
+                      label="Special price until (optional)"
+                      type="date"
+                      value={billingDraft.special_price_until ?? ""}
+                      onChange={(e) => patchBillingDraft({ special_price_until: e.target.value || "" })}
+                    />
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {billingDraft.special_price_until
+                        ? `₹${billingDraft.cargora_monthly_fee.toLocaleString("en-IN")}/month up to ${new Date(`${billingDraft.special_price_until}T00:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" })}, then the ${standardLabel(billingDraft)} standard price of ₹${standardPrice(billingDraft).toLocaleString("en-IN")}/month.`
+                        : "Leave empty to keep the price per month until it is changed."}
+                    </p>
+                  </div>
+                  <div>
+                    <Input
+                      label="Plan starts"
+                      type="date"
+                      value={billingDraft.plan_start_date ?? ""}
+                      onChange={(e) => patchBillingDraft({ plan_start_date: e.target.value || "" })}
+                    />
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Set to this month when the plan is changed. A longer plan's billing periods count from here (or go-live, if later).
+                    </p>
+                  </div>
+                </div>
               </div>
 
               <div>

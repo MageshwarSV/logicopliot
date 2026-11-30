@@ -64,6 +64,11 @@ export interface TenantBillingConfig {
   platform_plan: PlatformPlanKey;
   platform_plans?: PlatformPlan[];
   cargora_monthly_fee: number;
+  /** YYYY-MM-DD: the price above holds up to this date's month, then the plan's standard price. */
+  special_price_until?: string | null;
+  /** YYYY-MM-DD: when the current plan began (set when the plan changes); longer plans count
+   *  their cycles from the later of this and the billing start date. */
+  plan_start_date?: string | null;
   cargora_tier1_rate_per_page: number;
   cargora_tier1_page_limit: number;
   cargora_tier2_rate_per_page: number;
