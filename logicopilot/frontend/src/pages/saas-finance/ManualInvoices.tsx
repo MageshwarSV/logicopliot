@@ -1,6 +1,6 @@
 /** Manual (one-off) invoices - SaaS Finance > Invoices > Manual. Draft (editable, no number) ->
- *  Issue (next number from the same series as usage invoices, locked) -> Paid / Unpaid ->
- *  Cancel (number kept). Backend: app/api/v1/manual_invoices.py. */
+ *  Issue (next number from the same series as usage invoices) -> still editable while unpaid,
+ *  number kept -> Paid / Unpaid -> Cancel (number kept). Backend: app/api/v1/manual_invoices.py. */
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { Modal } from "../../components/ui/Modal";
@@ -43,8 +43,8 @@ function emptyDraft(): ManualInvoiceDraft {
     lines: [{ description: "", sac: "", qty: 1, rate: 0 }] };
 }
 
-function Editor({ open, initial, editingId, tenants, onClose, onSaved }: {
-  open: boolean; initial: ManualInvoiceDraft; editingId: string | null; tenants: Tenant[];
+function Editor({ open, initial, editingId, issuedNumber, tenants, onClose, onSaved }: {
+  open: boolean; initial: ManualInvoiceDraft; editingId: string | null; issuedNumber: string | null; tenants: Tenant[];
   onClose: () => void; onSaved: () => void;
 }) {
   const [d, setD] = useState<ManualInvoiceDraft>(initial);
@@ -64,7 +64,7 @@ function Editor({ open, initial, editingId, tenants, onClose, onSaved }: {
       if (!d.tenant_id) throw new Error("Choose the customer");
       const saved = editingId ? await financeApi.updateManualInvoice(editingId, d) : await financeApi.createManualInvoice(d);
       if (issueAfter) {
-        if (!window.confirm("Issue this invoice? It gets the next invoice number and can no longer be edited (only cancelled).")) {
+        if (!window.confirm("Issue this invoice? It gets the next invoice number (it can still be edited until it is paid).")) {
           onSaved();
           return;
         }
@@ -81,9 +81,14 @@ function Editor({ open, initial, editingId, tenants, onClose, onSaved }: {
   const field = "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900";
   const label = "mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300";
   return (
-    <Modal open={open} onClose={onClose} title={editingId ? "Edit draft invoice" : "New invoice"} maxWidth="max-w-4xl">
+    <Modal open={open} onClose={onClose} title={issuedNumber ? `Edit invoice ${issuedNumber}` : editingId ? "Edit draft invoice" : "New invoice"} maxWidth="max-w-4xl">
       <div className="space-y-4">
         {error && <Alert>{error}</Alert>}
+        {issuedNumber && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+            Already issued - it keeps the number {issuedNumber}. If the customer already has the old copy, send them the new one.
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="sm:col-span-2">
             <label className={label}>Customer</label>
@@ -162,8 +167,14 @@ function Editor({ open, initial, editingId, tenants, onClose, onSaved }: {
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium dark:border-slate-700">Close</button>
-          <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-60 dark:text-indigo-300">Save draft</button>
-          <button type="button" disabled={busy} onClick={() => save(true)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">Save & issue</button>
+          {issuedNumber ? (
+            <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">Save changes</button>
+          ) : (
+            <>
+              <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-60 dark:text-indigo-300">Save draft</button>
+              <button type="button" disabled={busy} onClick={() => save(true)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">Save & issue</button>
+            </>
+          )}
         </div>
       </div>
     </Modal>
@@ -173,7 +184,11 @@ function Editor({ open, initial, editingId, tenants, onClose, onSaved }: {
 export function ManualInvoicesPanel() {
   const [rows, setRows] = useState<ManualInvoice[] | null>(null);
   const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [editor, setEditor] = useState<{ open: boolean; id: string | null; draft: ManualInvoiceDraft }>({ open: false, id: null, draft: emptyDraft() });
+  const [editor, setEditor] = useState<{ open: boolean; id: string | null; number: string | null; draft: ManualInvoiceDraft }>({ open: false, id: null, number: null, draft: emptyDraft() });
+  const edit = (r: ManualInvoice) => setEditor({ open: true, id: r.id, number: r.status === "issued" ? r.invoice_number : null,
+    draft: { tenant_id: r.tenant_id, invoice_date: r.invoice_date, due_date: r.due_date, period_label: r.period_label ?? "",
+      gst_percent: r.gst_percent, notes: r.notes ?? "",
+      lines: r.lines.map((l) => ({ description: l.description, sac: l.sac, qty: l.qty, rate: l.rate })) } });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -215,7 +230,7 @@ export function ManualInvoicesPanel() {
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Unpaid <b className="tabular-nums">{formatInr(totals.unpaid)}</b> · Paid <b className="tabular-nums">{formatInr(totals.paid)}</b>
         </p>
-        <button type="button" onClick={() => setEditor({ open: true, id: null, draft: emptyDraft() })}
+        <button type="button" onClick={() => setEditor({ open: true, id: null, number: null, draft: emptyDraft() })}
           className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
           <PlusIcon className="h-4 w-4" />New invoice
         </button>
@@ -257,9 +272,7 @@ export function ManualInvoicesPanel() {
                     {r.status === "draft" && (
                       <>
                         <button type="button" disabled={busy === r.id} className={`${btn} border border-indigo-300 text-indigo-700 dark:text-indigo-300`}
-                          onClick={() => setEditor({ open: true, id: r.id, draft: { tenant_id: r.tenant_id, invoice_date: r.invoice_date, due_date: r.due_date,
-                            period_label: r.period_label ?? "", gst_percent: r.gst_percent, notes: r.notes ?? "",
-                            lines: r.lines.map((l) => ({ description: l.description, sac: l.sac, qty: l.qty, rate: l.rate })) } })}>Edit</button>
+                          onClick={() => edit(r)}>Edit</button>
                         <button type="button" disabled={busy === r.id} className={`${btn} bg-indigo-600 text-white hover:bg-indigo-500`}
                           onClick={() => window.confirm(`Issue this invoice to ${r.tenant_name}? It gets the next number and is locked.`) && act(r, () => financeApi.issueManualInvoice(r.id))}>Issue</button>
                         <button type="button" disabled={busy === r.id} className={`${btn} text-rose-600 hover:bg-rose-50`}
@@ -267,8 +280,12 @@ export function ManualInvoicesPanel() {
                       </>
                     )}
                     {r.status === "issued" && (
-                      <button type="button" disabled={busy === r.id} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
-                        onClick={() => act(r, () => financeApi.markManualInvoicePaid(r.id, true))}>Mark paid</button>
+                      <>
+                        <button type="button" disabled={busy === r.id} className={`${btn} border border-indigo-300 text-indigo-700 dark:text-indigo-300`}
+                          onClick={() => edit(r)}>Edit</button>
+                        <button type="button" disabled={busy === r.id} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+                          onClick={() => act(r, () => financeApi.markManualInvoicePaid(r.id, true))}>Mark paid</button>
+                      </>
                     )}
                     {r.status === "paid" && (
                       <button type="button" disabled={busy === r.id} className={`${btn} border border-amber-300 text-amber-800 dark:text-amber-300`}
@@ -288,7 +305,7 @@ export function ManualInvoicesPanel() {
           </tbody>
         </table>
       </div>
-      <Editor open={editor.open} initial={editor.draft} editingId={editor.id} tenants={tenants}
+      <Editor open={editor.open} initial={editor.draft} editingId={editor.id} issuedNumber={editor.number} tenants={tenants}
         onClose={() => setEditor({ ...editor, open: false })}
         onSaved={() => { setEditor({ ...editor, open: false }); load(); }} />
     </div>

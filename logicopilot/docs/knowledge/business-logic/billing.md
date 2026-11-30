@@ -93,8 +93,13 @@ flowchart TD
 
 ## Manual invoices
 SaaS Finance → Invoices → Manual: one-off invoices. **Draft** (editable, no number) → **Issue** (takes
-the next number from the shared series, then locked) → **Paid / Unpaid** → **Cancel** (number kept).
+the next number from the shared series) → **Paid / Unpaid** → **Cancel** (number kept).
 They print with the same tax-invoice layout.
+
+An issued invoice can still be **edited while it is unpaid**: it keeps its number and Axiora's details
+as issued; the customer's details and the CGST + SGST / IGST split are taken again. Its date must stay
+in the same financial year as its number. A paid invoice must be marked unpaid first; a cancelled one
+cannot be edited.
 
 ## Online payment (Razorpay)
 1. The server creates an order for invoice total + the gateway charge passed on to the tenant (a
