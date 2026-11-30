@@ -313,6 +313,8 @@ class TemplateGroupOut(BaseModel):
     large_zip_mb: int = 5
     large_job_lane: bool = False
     use_customs_tariff: bool = False
+    # See TemplateGroup.docket_format (None = no docket).
+    docket_format: str | None = None
 
 
 class TemplateGroupDetailOut(TemplateGroupOut):

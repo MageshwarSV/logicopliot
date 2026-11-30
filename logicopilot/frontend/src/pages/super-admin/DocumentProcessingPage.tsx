@@ -20,6 +20,7 @@ type Draft = {
   large_job_lane: boolean;
   excel_sheet: boolean;
   ignore: string;
+  docket: string;
 };
 
 function draftOf(g: TemplateGroup): Draft {
@@ -30,8 +31,18 @@ function draftOf(g: TemplateGroup): Draft {
     large_job_lane: g.large_job_lane === true,
     excel_sheet: (g.excel_mode ?? "legacy") === "sheet",
     ignore: (g.excel_ignore_patterns ?? DEFAULT_EXCEL_IGNORE).join("\n"),
+    docket: g.docket_format ?? "none",
   };
 }
+
+// TemplateGroup.docket_format - the four paper forms (2026-11-30); none is the default.
+const DOCKET_CHOICES: [string, string][] = [
+  ["none", "No docket"],
+  ["sea_import", "Sea Import docket (yellow)"],
+  ["sea_export", "Sea Export docket"],
+  ["air_import", "Air Import - Billing To"],
+  ["air_export", "Air Export - Billing To"],
+];
 
 const listOf = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
@@ -82,6 +93,7 @@ export function DocumentProcessingPage() {
         large_job_lane: d.large_job_lane,
         excel_mode: d.excel_sheet ? "sheet" : "legacy",
         excel_ignore_patterns: listOf(d.ignore),
+        docket_format: d.docket,
       });
       setGroups((gs) => gs.map((x) => (x.id === g.id ? { ...x, ...out } : x)));
       setDrafts((ds) => ({ ...ds, [g.id]: draftOf({ ...g, ...out }) }));
@@ -175,6 +187,7 @@ export function DocumentProcessingPage() {
                                 {td.large_job_lane && <Chip on label="Large lane" />}
                                 {td.large_zip_hold && <Chip on label={`Hold > ${td.large_zip_mb} MB`} />}
                                 {td.excel_sheet && <Chip on label="Excel by sheet" />}
+                                {td.docket !== "none" && <Chip on label="Docket" />}
                               </span>
                             )}
                           </span>
@@ -228,6 +241,21 @@ export function DocumentProcessingPage() {
                   title="Use the large-job lane"
                   text={`A mail with a zip over ${d.large_zip_mb} MB gets its own worker, one large job at a time - the mail cycle does not wait for it and small jobs keep their workers. Its Run extraction also waits its turn there.`}
                   on={d.large_job_lane} onChange={(v) => set(g.id, { large_job_lane: v })} />
+              </Panel>
+
+              <Panel title="Docket" icon={<DocumentIcon className="h-4 w-4" />}>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">Paper docket for this template's jobs</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                      Shown from the Jobs list (E-docket), printed first by Print pages and by automatic printing. No docket: none of those show it.
+                    </p>
+                  </div>
+                  <select value={d.docket} onChange={(e) => set(g.id, { docket: e.target.value })} aria-label="Docket"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900">
+                    {DOCKET_CHOICES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                  </select>
+                </div>
               </Panel>
 
               <Panel title="Excel files" icon={<DocumentIcon className="h-4 w-4" />}>

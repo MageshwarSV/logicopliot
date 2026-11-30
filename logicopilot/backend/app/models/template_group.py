@@ -72,6 +72,10 @@ class TemplateGroup(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # template only take codes from the global tariff - dump codes outside it are not used, an
     # empty line gets the AI's nearest tariff code for the operator to confirm. Off by default.
     use_customs_tariff: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Which paper docket this template's jobs print (E-Docket page, Print pages, auto print):
+    # sea_import | sea_export | air_import | air_export, or None = no docket (the default,
+    # 2026-11-30). Set by a Super Admin on Document Processing.
+    docket_format: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # What each ERP Excel column accepts, checked before the workbook goes to the ERP -
     # {"SHEET|Header": rule} (app/core/erp_rules.py). NULL = built-in rules only.
     erp_column_rules: Mapped[dict | None] = mapped_column(JSON, nullable=True)

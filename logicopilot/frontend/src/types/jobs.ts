@@ -22,6 +22,8 @@ export interface Job {
   /** "Sea Import", "Air Export" — worked out from the job's own values. Empty when the
    *  documents do not say. */
   mode?: string | null;
+  /** The template's paper docket (sea_import / sea_export / air_import / air_export); null = none. */
+  docket_format?: string | null;
   assigned_operator_id?: string | null;
   operator_name?: string | null;
   /** Who actually emailed this job in, while it is still genuinely unassigned - an
@@ -274,6 +276,8 @@ export interface JobDetail {
   status: string;
   /** "Sea Import", "Air Export" — worked out from the job's own values. */
   mode?: string | null;
+  /** The template's paper docket (sea_import / sea_export / air_import / air_export); null = none. */
+  docket_format?: string | null;
   stage?: string | null;
   outer_status?: string | null;
   /** Names of the mandatory documents still missing, in template order - set only when

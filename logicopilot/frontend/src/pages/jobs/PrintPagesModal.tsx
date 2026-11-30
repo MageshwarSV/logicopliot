@@ -16,7 +16,6 @@ const AUTO_STATUS: Record<string, string> = {
 const OFFICE_PRINTER_KEY = "cargora-office-printer";
 
 // The E-Docket's two sheets (front, back) print first, ticked to start.
-const EDOCKET_KEYS = ["e:1", "e:2"];
 const A4 = { width: 595.28, height: 841.89 };
 
 /** Render the job's saved E-Docket sheets as PNGs: the E-Docket page is loaded off-screen in
@@ -103,6 +102,7 @@ export function PrintPagesModal({
   slots,
   pages,
   files,
+  docketPages = 2,
   onClose,
 }: {
   jobId: string;
@@ -110,8 +110,12 @@ export function PrintPagesModal({
   slots: { tdocId: string; name: string; files: JobDocument[] }[];
   pages: jobsApi.UnclassifiedPage[];
   files: jobsApi.UnclassifiedFile[];
+  /** Sheets in this template's docket (DocketForms.docketPages): 0 = no docket, 1 or 2. */
+  docketPages?: number;
   onClose: () => void;
 }) {
+  // The docket's sheets print first, ticked to start - as many as the template's docket has.
+  const EDOCKET_KEYS = useMemo(() => Array.from({ length: docketPages }, (_, i) => `e:${i + 1}`), [docketPages]);
   const classified = useMemo(
     () => slots.map((s) => ({ ...s, files: s.files.filter((f) => f.is_uploaded) })).filter((s) => s.files.length > 0),
     [slots],
@@ -284,16 +288,16 @@ export function PrintPagesModal({
           </span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3 text-sm">
-          <div className="mb-4 rounded-lg border border-yellow-300 bg-yellow-50/60 p-3 dark:border-yellow-500/30 dark:bg-yellow-500/5">
+          {docketPages > 0 && <div className="mb-4 rounded-lg border border-yellow-300 bg-yellow-50/60 p-3 dark:border-yellow-500/30 dark:bg-yellow-500/5">
             <div className="mb-2">{headingBox(EDOCKET_KEYS, "E-Docket · printed first", true)}</div>
             <div className="flex flex-wrap gap-3">
-              {[1, 2].map((n) => tile(`e:${n}`, `Page ${n}`,
+              {EDOCKET_KEYS.map((_k, i) => i + 1).map((n) => tile(`e:${n}`, `Page ${n}`,
                 <div className="flex h-32 w-24 flex-col items-center justify-center gap-1 rounded border border-yellow-400 bg-[#f7f700] px-1 text-center text-[11px] font-semibold text-black">
                   <span>E-DOCKET</span><span className="font-normal">{n === 1 ? "front" : "back"}</span>
                 </div>))}
             </div>
             <p className="mt-2 text-[11px] text-slate-500">As saved on the E-Docket page (its choices are saved automatically).</p>
-          </div>
+          </div>}
           {classified.length > 0 && <div className="mb-3 border-b border-slate-100 pb-2 dark:border-slate-800">{headingBox(classifiedKeys, "Classified", true)}</div>}
           {classified.map((s) => (
             <div key={s.tdocId} className="mb-4 ml-2">

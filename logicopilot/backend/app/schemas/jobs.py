@@ -45,6 +45,8 @@ class JobOut(BaseModel):
     # the job's own values, so it is empty when the documents do not say rather than guessed
     # from the template's name.
     mode: str | None = None
+    # The template's paper docket (TemplateGroup.docket_format); None = this job has no docket.
+    docket_format: str | None = None
     assigned_operator_id: str | None = None
     # Whoever created the job (a logged-in Operator), or failing that whoever a mail pull
     # routed it to — the list column is for Admin/Super Admin only, so they can see which
@@ -371,6 +373,7 @@ class JobDetailOut(BaseModel):
     # The ERP Excel was edited in the app and saved (app/core/erp_excel_edit.py): who, when.
     erp_excel_edited: dict | None = None
     mode: str | None = None
+    docket_format: str | None = None
     # Same meaning as on JobOut - who this job is assigned to, and their name, so the Jobs
     # list's assign dropdown reflects a change immediately without waiting for its own
     # separate list refresh to land.
@@ -514,3 +517,4 @@ class AvailableGroup(BaseModel):
     large_zip_mb: int = 5
     large_job_lane: bool = False
     use_customs_tariff: bool = False
+    docket_format: str | None = None

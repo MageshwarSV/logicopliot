@@ -1755,6 +1755,8 @@ def _job_out(
         rows=job_level_fvs_by_job.get(job.id, []) if job_level_fvs_by_job is not None else None,
     )
     out.mode = _shipment_mode(db, job)
+    _g = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    out.docket_format = _g.docket_format if _g is not None else None
     out.operator_name = _operator_name(db, job)
     out.pulled_from_sender = _pulled_from_sender(db, job)
     out.duplicate_of_reference = _duplicate_of_reference(db, job)
@@ -4628,6 +4630,7 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
         attachment_notes=job.attachment_notes,
         erp_excel_edited=_erp_excel_edited_meta(job.id),
         mode=_shipment_mode(db, job),
+        docket_format=group.docket_format,
         assigned_operator_id=job.assigned_operator_id,
         operator_name=_operator_name(db, job),
         excel_entry=(group.entry_mode or "fields") == "excel",
