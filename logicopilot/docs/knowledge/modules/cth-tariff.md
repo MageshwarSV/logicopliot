@@ -54,8 +54,8 @@ CTH outside the tariff** (`submit_problems`). The tariff search sits on the CTH 
 On the product card the Document / Dump picker sits right under the main fields, next to the CTH
 box it fills, and above the card's group boxes (e.g. Item Details, Scheme Details).
 
-Templates set up this way: Sea import, Sea Export, Air Export (on the exports the CTH box is shown as
-"HS Code", and Document CTH reads the code printed on the invoice).
+Templates set up this way: Sea import, Sea Export, Air Export (on the exports Document CTH reads the
+code printed on the invoice, and the ERP Excel's RITC column takes the CTH box).
 
 ### The matching engine (`customs_tariff_match.py`)
 For each line (document CTH, part code, description):
