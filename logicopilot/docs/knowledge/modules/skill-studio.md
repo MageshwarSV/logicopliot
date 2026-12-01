@@ -20,6 +20,13 @@ A Super Admin checks the cards, saves them, and later approves or retires each r
 Opened from the microphone icon in the header (Super Admin only); it opens in a new tab like the
 Knowledge Hub.
 
+## Library view
+The Studio opens on the **Library**: three totals - **Draft** (taught, waiting to be checked) →
+**Approved** (checked, ready to be used) → **In action** (applied on jobs; stays 0 until Cargora
+starts using the rules, a later phase) - then one card per Skill Set listing its skills with how many
+rules each has in Draft, Approved and In action. Clicking a skill opens its rules. **Teach & rules**
+is the teaching screen and the rules list.
+
 ## How it works
 1. **Speak or type.** The mic records in the browser; the recording is sent to speech-to-text and
    the text appears in the box (it can be corrected). The recording is kept with the note, even

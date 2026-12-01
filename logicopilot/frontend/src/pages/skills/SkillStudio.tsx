@@ -48,7 +48,9 @@ export function SkillStudioPage() {
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
+  const [view, setView] = useState<"library" | "teach">("library");
   const [reload, setReload] = useState(0);
+  const pick = (id: string | null) => { setSkillId(id); setView("teach"); };
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -65,7 +67,7 @@ export function SkillStudioPage() {
   return (
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
       <aside className="flex w-72 shrink-0 flex-col bg-[#1d1433] text-white">
-        <button type="button" onClick={() => setSkillId(null)} className="flex items-center gap-3 px-5 py-5 text-left">
+        <button type="button" onClick={() => { setSkillId(null); setView("library"); }} className="flex items-center gap-3 px-5 py-5 text-left">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skill Studio</span></span>
         </button>
@@ -74,9 +76,13 @@ export function SkillStudioPage() {
           <div className="rounded-lg bg-white/5 py-2"><b className="block text-lg">{totals.draft}</b>drafts</div>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-4">
-          <button type="button" onClick={() => setSkillId(null)}
-            className={`mb-2 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${skillId === null ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-            All rules
+          <button type="button" onClick={() => { setSkillId(null); setView("library"); }}
+            className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "library" ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+            Library overview
+          </button>
+          <button type="button" onClick={() => pick(null)}
+            className={`mb-2 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "teach" && skillId === null ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+            Teach &amp; all rules
           </button>
           {sets.map((s, i) => (
             <div key={s.id} className="mb-3">
@@ -84,8 +90,8 @@ export function SkillStudioPage() {
               {s.skills.map((k) => {
                 const n = (k.rules.approved || 0) + (k.rules.draft || 0);
                 return (
-                  <button key={k.id} type="button" onClick={() => setSkillId(k.id)} title={k.description}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${skillId === k.id ? "bg-violet-600 text-white" : "text-slate-200 hover:bg-white/5"}`}>
+                  <button key={k.id} type="button" onClick={() => pick(k.id)} title={k.description}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${view === "teach" && skillId === k.id ? "bg-violet-600 text-white" : "text-slate-200 hover:bg-white/5"}`}>
                     <span className="truncate">{k.name}{k.status === "proposed" && <span className="ml-1 text-[10px] text-amber-300">proposed</span>}</span>
                     {n > 0 && <span className="rounded-full bg-white/10 px-2 text-[11px]">{n}</span>}
                   </button>
@@ -106,19 +112,123 @@ export function SkillStudioPage() {
             <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skill Studio</h1>
             <p className="text-xs text-slate-500">Teach Cargora by voice. Rules are stored in Cargora's own words, so they can be used with any ERP later.</p>
           </div>
-          <a href="/" className="ml-auto hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
+          <div className="ml-auto flex gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
+            {([["library", "Library"], ["teach", "Teach & rules"]] as const).map(([v, label]) => (
+              <button key={v} type="button" onClick={() => { setView(v); if (v === "library") setSkillId(null); }}
+                className={`rounded-md px-3 py-1 ${view === v ? "bg-white font-semibold shadow-sm dark:bg-slate-900" : "text-slate-500"}`}>{label}</button>
+            ))}
+          </div>
+          <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
         </header>
         <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
             First version: rules are captured and stored only. Jobs do not use them yet.
           </p>
-          {meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} />}
-          <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All rules"}
-            description={selected?.description} onChanged={() => setReload((n) => n + 1)} />
+          {view === "library" ? <LibraryOverview sets={sets} onPick={pick} /> : <>
+            {meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} />}
+            <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All rules"}
+              description={selected?.description} onChanged={() => setReload((n) => n + 1)} />
+          </>}
         </main>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- library overview
+
+/** The whole library at a glance: Skill Set -> Skill, with how many rules each has as Draft,
+ *  Approved and In action (applied to jobs - comes when Cargora starts using the rules). */
+function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skillId: string) => void }) {
+  const skills = sets.flatMap((s) => s.skills);
+  const sum = (k: RuleStatus) => skills.reduce((a, x) => a + (x.rules[k] || 0), 0);
+  const draft = sum("draft"), approved = sum("approved"), retired = sum("retired");
+  const inAction = 0;                       // nothing applies rules to jobs yet
+  const withRules = skills.filter((x) => (x.rules.draft || 0) + (x.rules.approved || 0) > 0).length;
+  const proposed = skills.filter((x) => x.status === "proposed").length;
+  const stage = "flex-1 rounded-xl border p-4";
+  const num = (n: number, tone: string) => (
+    <span className={`inline-flex min-w-7 justify-center rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${n ? tone : "text-slate-300 dark:text-slate-600"}`}>{n || "–"}</span>
+  );
+  return (
+    <section className="grid gap-5">
+      <div className="flex flex-col gap-3 md:flex-row md:items-stretch">
+        <div className={`${stage} border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Draft</p>
+          <p className="mt-1 text-3xl font-bold tabular-nums text-slate-800 dark:text-slate-100">{draft}</p>
+          <p className="text-xs text-slate-500">taught, waiting to be checked</p>
+        </div>
+        <span className="hidden self-center text-2xl text-slate-300 md:block">→</span>
+        <div className={`${stage} border-emerald-200 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-500/10`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Approved</p>
+          <p className="mt-1 text-3xl font-bold tabular-nums text-emerald-800 dark:text-emerald-200">{approved}</p>
+          <p className="text-xs text-emerald-700/80 dark:text-emerald-300/80">checked, ready to be used</p>
+        </div>
+        <span className="hidden self-center text-2xl text-slate-300 md:block">→</span>
+        <div className={`${stage} border-dashed border-violet-300 bg-violet-50/50 dark:border-violet-500/40 dark:bg-violet-500/10`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">In action</p>
+          <p className="mt-1 text-3xl font-bold tabular-nums text-violet-800 dark:text-violet-200">{inAction}</p>
+          <p className="text-xs text-violet-700/80 dark:text-violet-300/80">applied on jobs · starts in the next phase</p>
+        </div>
+      </div>
+      <p className="text-xs text-slate-500">
+        {sets.length} skill sets · {skills.length} skills · {withRules} with rules
+        {proposed ? ` · ${proposed} proposed by teaching notes` : ""}{retired ? ` · ${retired} retired` : ""}
+      </p>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {sets.map((s, i) => {
+          const d = s.skills.reduce((a, x) => a + (x.rules.draft || 0), 0);
+          const ap = s.skills.reduce((a, x) => a + (x.rules.approved || 0), 0);
+          const total = d + ap;
+          return (
+            <article key={s.id} className="flex flex-col rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+              <header className="flex items-start gap-3 border-b border-slate-100 px-4 py-3 dark:border-slate-800">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-100 text-sm font-bold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-semibold text-slate-900 dark:text-slate-50">{s.name}</h3>
+                  <p className="text-xs text-slate-500">{s.description}</p>
+                </div>
+                <div className="w-24 shrink-0 text-right">
+                  <p className="text-xs tabular-nums text-slate-500">{total} rule{total === 1 ? "" : "s"}</p>
+                  <div className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    {total > 0 && <>
+                      <i className="block bg-emerald-500" style={{ width: `${(ap / total) * 100}%` }} />
+                      <i className="block bg-slate-400" style={{ width: `${(d / total) * 100}%` }} />
+                    </>}
+                  </div>
+                </div>
+              </header>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="px-4 py-1.5 text-left font-semibold">Skill</th>
+                    <th className="w-16 py-1.5 text-center font-semibold">Draft</th>
+                    <th className="w-20 py-1.5 text-center font-semibold">Approved</th>
+                    <th className="w-20 py-1.5 pr-3 text-center font-semibold">In action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {s.skills.map((k) => (
+                    <tr key={k.id} onClick={() => onPick(k.id)} title={k.description}
+                      className="cursor-pointer border-t border-slate-50 hover:bg-violet-50/60 dark:border-slate-800/60 dark:hover:bg-violet-500/10">
+                      <td className="px-4 py-1.5">
+                        <span className={(k.rules.draft || k.rules.approved) ? "text-slate-800 dark:text-slate-100" : "text-slate-500"}>{k.name}</span>
+                        {k.status === "proposed" && <span className="ml-2 rounded-full bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">proposed</span>}
+                      </td>
+                      <td className="text-center">{num(k.rules.draft || 0, "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200")}</td>
+                      <td className="text-center">{num(k.rules.approved || 0, "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300")}</td>
+                      <td className="pr-3 text-center">{num(0, "")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </article>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
