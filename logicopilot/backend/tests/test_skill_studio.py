@@ -141,3 +141,61 @@ def test_translate_and_understand_from_the_english_window(client, db_session):
     note = db_session.get(SkillNote, r.json()["note_id"])
     assert note.transcript.startswith("நோக்கியா")                       # the words as said
     assert note.english == "For Nokia, insurance is 0.018 percent."    # the English checked by the teacher
+
+
+def test_importer_list_job_fields_and_example_job(client, db_session):
+    from app.models.custom_field import CustomField
+    from app.models.custom_field_reference import CustomFieldReferenceValue
+    from app.models.field_mark import FieldMark
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_document import TemplateDocument
+    from app.models.template_group import TemplateGroup
+
+    t = make_tenant(db_session, name="4S Logistics")
+    other = make_tenant(db_session, name="Other CHA")
+    g = TemplateGroup(tenant_id=t.id, name="Sea Import BLR", status="approved", mode="Sea Import")
+    db_session.add(g)
+    db_session.commit()
+    name_cf = CustomField(tenant_id=t.id, group_id=g.id, label_name="ERP Consignee Name", kind="hardcoded")
+    ins_cf = CustomField(tenant_id=t.id, group_id=g.id, label_name="insurance_percentage", kind="hardcoded",
+                         display_label="Insurance Rate (%)")
+    doc = TemplateDocument(tenant_id=t.id, group_id=g.id, name="Invoice")
+    db_session.add_all([name_cf, ins_cf, doc])
+    db_session.commit()
+    db_session.add(FieldMark(tenant_id=t.id, document_id=doc.id, label_name="Invoice No", x=0, y=0, width=1, height=1))
+    for n in ("NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", "NOKIA SOLUTIONS AND NETWORKS OY", "A NOKIA GROUP COMPANY"):
+        db_session.add(CustomFieldReferenceValue(custom_field_id=name_cf.id, match_value_1=n, resolved_value=n))
+    job = Job(tenant_id=t.id, group_id=g.id, reference="JOB-D5EE5A", status="extracted")
+    db_session.add(job)
+    db_session.commit()
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="insurance_percentage", extracted_value="1.125"))
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa4@x.com")
+    login(client, "sa4@x.com")
+
+    names = client.get("/api/v1/skills/parties", params={"customer_id": t.id, "q": "nokia"}).json()["names"]
+    assert names[0].startswith("NOKIA") and names[-1] == "A NOKIA GROUP COMPANY"     # starts-with first
+    assert client.get("/api/v1/skills/parties", params={"customer_id": other.id, "q": "nokia"}).json()["names"] == []
+    fields = client.get("/api/v1/skills/job-fields", params={"customer_id": t.id, "stream": "Sea Import"}).json()["fields"]
+    assert {"label": "insurance_percentage", "display": "Insurance Rate (%)", "where": "Job details"} in fields
+    assert any(f["label"] == "Invoice No" and f["where"] == "Invoice" for f in fields)
+    assert client.get("/api/v1/skills/job-fields", params={"customer_id": t.id, "stream": "Air Import"}).json()["fields"] == []
+    jobs = client.get("/api/v1/skills/jobs", params={"customer_id": t.id, "q": "D5EE"}).json()["jobs"]
+    assert jobs[0]["reference"] == "JOB-D5EE5A"
+
+    card = {"skill_id": None, "proposed_skill": {"set_key": "deciding", "name": "Insurance"}, "rule_type": "default_value",
+            "title": "Nokia insurance", "plain": "Nokia insurance rate is 0.018.", "when": [], "then": {"value": "0.018"},
+            "scope_kind": "customer", "tenant_id": t.id, "applies_in": "cargora",
+            "party_name": names[0], "job_field": "insurance_percentage", "job_field_display": "Insurance Rate (%)",
+            "example_job_id": job.id}
+    saved = client.post("/api/v1/skills/rules", json={"cards": [card]}).json()["rules"][0]
+    assert saved["job_field_display"] == "Insurance Rate (%)" and saved["example_job_id"] == job.id
+    listed = client.get("/api/v1/skills/rules").json()["rules"][0]
+    assert listed["example"] == {"job_id": job.id, "reference": "JOB-D5EE5A", "value": "1.125"}
+    # an ERP rule has no job-screen field; another customer's job cannot be the example
+    erp = client.patch(f"/api/v1/skills/rules/{saved['id']}", json={"applies_in": "erp"}).json()
+    assert erp["job_field"] == ""
+    other_job = Job(tenant_id=other.id, group_id=g.id, reference="JOB-OTHER", status="extracted")
+    db_session.add(other_job)
+    db_session.commit()
+    assert client.patch(f"/api/v1/skills/rules/{saved['id']}", json={"example_job_id": other_job.id}).status_code == 400

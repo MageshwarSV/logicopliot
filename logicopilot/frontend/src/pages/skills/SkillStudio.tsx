@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/skills";
-import type { Condition, RuleCard, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
+import type { Condition, JobFieldOption, JobOption, RuleCard, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
 
@@ -385,6 +385,9 @@ function CardEditor({ card, sets, meta, onChange }: {
           </div>
           <div className="rounded-lg bg-violet-50 p-3 dark:bg-violet-500/10">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">Then</p>
+            {card.applies_in === "cargora" && card.scope_kind === "customer" && card.tenant_id && (
+              <JobFieldPicker card={card} onChange={onChange} />
+            )}
             {CHECK_TYPES.has(card.rule_type) ? (
               <textarea value={card.then.check || ""} onChange={(e) => onChange({ then: { ...card.then, check: e.target.value } })} rows={2} placeholder="What must hold, or what happens" className={`${input} mt-2`} />
             ) : null}
@@ -454,8 +457,95 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
         <span className={q}>4 · Importer / party</span>
         <Choice on={!partySpecific} label="All importers" onClick={() => { setPartySpecific(false); onChange({ party_name: "" }); }} />
         <Choice on={partySpecific} label="One importer / party" onClick={() => setPartySpecific(true)} />
-        {partySpecific && <input value={card.party_name} onChange={(e) => onChange({ party_name: e.target.value })} placeholder="e.g. Nokia Solutions and Networks India" className={`${field} w-80`} />}
+        {partySpecific && <PartySearch value={card.party_name} customerId={card.scope_kind === "customer" ? card.tenant_id || null : null}
+          onPick={(name) => onChange({ party_name: name })} />}
       </div>
+      {card.scope_kind === "customer" && card.tenant_id && (
+        <div className={row}>
+          <span className={q}>5 · Example job</span>
+          <ExampleJobPicker card={card} onChange={onChange} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Search the customer's importer list (Importer master); typing a name not in the list is allowed. */
+function PartySearch({ value, customerId, onPick }: { value: string; customerId: string | null; onPick: (name: string) => void }) {
+  const [names, setNames] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const term = value.trim();
+    if (term.length < 2 || !open) { setNames([]); return; }
+    const t = window.setTimeout(() => { api.searchParties(customerId, term).then(setNames).catch(() => setNames([])); }, 300);
+    return () => window.clearTimeout(t);
+  }, [value, customerId, open]);
+  return (
+    <div className="relative">
+      <input value={value} onChange={(e) => { onPick(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
+        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        placeholder={customerId ? "Search the importer list, e.g. nokia" : "e.g. Nokia Solutions and Networks India"} className={`${field} w-96`} />
+      {open && names.length > 0 && (
+        <div className="absolute z-30 mt-1 max-h-64 w-[28rem] overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          {names.map((n) => (
+            <button key={n} type="button" onMouseDown={(e) => { e.preventDefault(); onPick(n); setOpen(false); }}
+              className="block w-full px-3 py-1.5 text-left text-sm hover:bg-violet-50 dark:hover:bg-violet-500/10">{n}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The exact field on the customer's job screen this rule sets (Cargora rules for one customer). */
+function JobFieldPicker({ card, onChange }: { card: RuleCard; onChange: (c: Partial<RuleCard>) => void }) {
+  const [fields, setFields] = useState<JobFieldOption[] | null>(null);
+  useEffect(() => {
+    if (!card.tenant_id) return;
+    api.getJobFields(card.tenant_id, card.stream).then(setFields).catch(() => setFields([]));
+  }, [card.tenant_id, card.stream]);
+  return (
+    <label className="mt-2 grid gap-1">
+      <span className="text-[11px] text-slate-500">Field on the job screen{card.stream ? ` (${card.stream})` : ""}</span>
+      <select value={card.job_field || ""} className={input}
+        onChange={(e) => { const f = (fields || []).find((x) => x.label === e.target.value); onChange({ job_field: f?.label || "", job_field_display: f?.display || "" }); }}>
+        <option value="">{fields === null ? "Loading…" : fields.length ? "Pick the field" : "No templates for this customer / stream"}</option>
+        {card.job_field && !(fields || []).some((f) => f.label === card.job_field) && <option value={card.job_field}>{card.job_field_display || card.job_field}</option>}
+        {(fields || []).map((f) => <option key={f.label} value={f.label}>{f.display}{f.where ? ` · ${f.where}` : ""}</option>)}
+      </select>
+      <span className="text-[11px] text-slate-400">General name below is kept for other ERPs.</span>
+    </label>
+  );
+}
+
+/** A real job of this customer as the rule's example. */
+function ExampleJobPicker({ card, onChange }: { card: RuleCard; onChange: (c: Partial<RuleCard>) => void }) {
+  const [q, setQ] = useState("");
+  const [jobs, setJobs] = useState<JobOption[]>([]);
+  const [picked, setPicked] = useState<JobOption | null>(null);
+  useEffect(() => {
+    if (!card.tenant_id || card.example_job_id) return;
+    const t = window.setTimeout(() => { api.searchJobs(card.tenant_id!, q, card.stream).then(setJobs).catch(() => setJobs([])); }, 300);
+    return () => window.clearTimeout(t);
+  }, [q, card.tenant_id, card.stream, card.example_job_id]);
+  if (card.example_job_id) {
+    return (
+      <span className="flex items-center gap-2 text-sm">
+        <span className="rounded-full bg-violet-600 px-3 py-1 font-semibold text-white">{picked?.reference || "Linked job"}</span>
+        <a href={`/jobs/${card.example_job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">Open job ↗</a>
+        <button type="button" className="text-slate-400 hover:text-rose-600" onClick={() => { setPicked(null); onChange({ example_job_id: null }); }}>Remove</button>
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Job number, e.g. JOB-D5EE5A (optional)" className={`${field} w-72`} />
+      {jobs.slice(0, 6).map((j) => (
+        <button key={j.id} type="button" onClick={() => { setPicked(j); onChange({ example_job_id: j.id }); }}
+          className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs hover:border-violet-400 dark:border-slate-700 dark:bg-slate-900" title={j.template}>
+          {j.reference}
+        </button>
+      ))}
     </div>
   );
 }
@@ -524,6 +614,13 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
                   <b className="font-sans text-violet-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}
                 </p>
               </div>
+            )}
+            {(r.job_field_display || r.example) && (
+              <p className="mt-2 flex flex-wrap gap-3 text-xs text-slate-600 dark:text-slate-300">
+                {r.job_field_display && <span>Job-screen field: <b>{r.job_field_display}</b></span>}
+                {r.example && <span>Example: <a href={`/jobs/${r.example.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{r.example.reference} ↗</a>
+                  {r.job_field && <> · on that job now: <b>{r.example.value ?? "empty"}</b></>}</span>}
+              </p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
               <span>Taught by {r.taught_by_name || "—"}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>

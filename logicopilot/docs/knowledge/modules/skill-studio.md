@@ -50,7 +50,13 @@ Knowledge Hub.
   2. *Customer*: **all customers** (universal knowledge) or **one customer** (private to them -
      the customer must be picked);
   3. *Stream*: **all streams** or one (Sea Import, Air Import ...);
-  4. *Importer / party*: **all importers** or one (e.g. Nokia Solutions and Networks India).
+  4. *Importer / party*: **all importers** or one - for one customer, searched in that customer's importer list
+     (the Importer master), so the exact name is used.
+- **A Cargora rule for one customer** can also name:
+  - the exact **field on that customer's job screen** (for the chosen stream), named as the screen
+    names it (e.g. *Insurance Rate (%)*); the general field name is kept for other ERPs;
+  - an **example job** of that customer - the rules list links to it and shows what the field holds
+    on that job now.
 - **Rule types:** match preference, default value, field source, validation, cross-document,
   document requirement, classification hint, mapping, exception routing, and knowledge note
   (experience that fits no structured type - kept as guidance).

@@ -11,6 +11,9 @@ See app/core/skill_library.py.
   GET   /skills/rules?skill_id=&status= rules, newest first
   PATCH /skills/rules/{id}              edit, approve or retire (never delete)
   GET   /skills/notes/{id}/audio        the original recording
+  GET   /skills/parties?customer_id=&q= importer names from that customer's importer list
+  GET   /skills/job-fields?customer_id=&stream=  the fields on that customer's job screen
+  GET   /skills/jobs?customer_id=&q=    jobs to link as a rule's example
 """
 from __future__ import annotations
 
@@ -45,6 +48,8 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str]) -
         "then": r.then or {}, "scope_kind": r.scope_kind, "tenant_id": r.tenant_id,
         "tenant_name": tenants.get(r.tenant_id or "", ""), "erp_name": r.erp_name,
         "applies_in": r.applies_in or "cargora", "stream": r.stream or "", "party_name": r.party_name or "",
+        "job_field": r.job_field or "", "job_field_display": r.job_field_display or "",
+        "example_job_id": r.example_job_id,
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -181,6 +186,9 @@ class CardIn(BaseModel):
     erp_name: str | None = None
     stream: str = ""
     party_name: str = ""
+    job_field: str = ""
+    job_field_display: str = ""
+    example_job_id: str | None = None
     priority: int = 100
 
 
@@ -211,6 +219,22 @@ def _scope(db: Session, scope_kind: str, tenant_id: str | None, applies_in: str,
             "stream": stream, "party_name": (party_name or "").strip()[:255]}
 
 
+def _example(db: Session, where: dict, job_field: str, job_field_display: str, example_job_id: str | None) -> dict:
+    """The job-screen field (Cargora rules only) and the example job (must be the rule's customer's)."""
+    from app.models.job import Job
+
+    out = {"job_field": "", "job_field_display": "", "example_job_id": None}
+    if where["applies_in"] == "cargora":
+        out["job_field"] = (job_field or "").strip()[:100]
+        out["job_field_display"] = (job_field_display or "").strip()[:255] if out["job_field"] else ""
+    if example_job_id:
+        job = db.get(Job, example_job_id)
+        if job is None or (where["tenant_id"] and job.tenant_id != where["tenant_id"]):
+            raise HTTPException(status_code=400, detail="The example job must be one of this customer's jobs.")
+        out["example_job_id"] = job.id
+    return out
+
+
 @router.post("/rules")
 def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
     sl.ensure_catalog(db)
@@ -220,6 +244,7 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
         if c.rule_type not in sl.RULE_TYPES:
             raise HTTPException(status_code=400, detail=f"Unknown rule type: {c.rule_type}")
         where = _scope(db, c.scope_kind, c.tenant_id, c.applies_in, c.erp_name, c.stream, c.party_name)
+        where.update(_example(db, where, c.job_field, c.job_field_display, c.example_job_id))
         skill = db.get(Skill, c.skill_id) if c.skill_id else None
         if skill is None:
             p = c.proposed_skill or {}
@@ -271,8 +296,26 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
         n = notes.get(r.note_id or "")
         item["note"] = ({"source": n.source, "transcript": n.transcript, "english": n.english,
                          "has_audio": bool(n.audio_path)} if n else None)
+        item["example"] = _example_view(db, r)
         out.append(item)
     return {"rules": out}
+
+
+def _example_view(db: Session, r: SkillRule) -> dict | None:
+    """The example job's reference and what the rule's job field holds on it today."""
+    from app.models.job import Job, JobFieldValue
+
+    if not r.example_job_id:
+        return None
+    job = db.get(Job, r.example_job_id)
+    if job is None:
+        return None
+    value = None
+    if r.job_field:
+        fv = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name == r.job_field,
+                                            JobFieldValue.row_index.is_(None)).first()
+        value = fv.value if fv is not None else None
+    return {"job_id": job.id, "reference": job.reference, "value": value}
 
 
 class RulePatch(BaseModel):
@@ -286,6 +329,9 @@ class RulePatch(BaseModel):
     erp_name: str | None = None
     stream: str | None = None
     party_name: str | None = None
+    job_field: str | None = None
+    job_field_display: str | None = None
+    example_job_id: str | None = None
     priority: int | None = None
     skill_id: str | None = None
     status: str | None = None
@@ -312,6 +358,9 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
     where = _scope(db, data.pop("scope_kind", r.scope_kind), data.pop("tenant_id", r.tenant_id),
                    data.pop("applies_in", r.applies_in or "cargora"), data.pop("erp_name", r.erp_name),
                    data.pop("stream", r.stream or ""), data.pop("party_name", r.party_name or ""))
+    where.update(_example(db, where, data.pop("job_field", r.job_field or ""),
+                          data.pop("job_field_display", r.job_field_display or ""),
+                          data.pop("example_job_id", r.example_job_id)))
     for k, v in {**data, **where}.items():
         setattr(r, k, v)
     db.commit()
@@ -326,3 +375,77 @@ def note_audio(note_id: str, db: Session = Depends(get_db), _u: User = Depends(_
     if n is None or not n.audio_path or not Path(n.audio_path).is_file():
         raise HTTPException(status_code=404, detail="No recording for this note")
     return FileResponse(n.audio_path, media_type=n.audio_type or "audio/webm")
+
+
+@router.get("/parties")
+def parties(customer_id: str | None = None, q: str = "", db: Session = Depends(get_db),
+            _u: User = Depends(_admin)) -> dict:
+    """Importer names from the customer's importer list (Importer master behind ERP Consignee
+    Name), names starting with the typed text first."""
+    from app.models.custom_field import CustomField
+    from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
+    from app.models.template_group import TemplateGroup
+
+    term = q.strip()
+    if len(term) < 2:
+        return {"names": []}
+    groups = db.query(TemplateGroup.id)
+    if customer_id:
+        groups = groups.filter(TemplateGroup.tenant_id == customer_id)
+    group_ids = [g for (g,) in groups.all()]
+    field_ids = [c.id for c in db.query(CustomField).filter(CustomField.group_id.in_(group_ids))
+                 .all() if (c.label_name or "").strip().lower() == "erp consignee name"]
+    if not field_ids:
+        return {"names": []}
+    like = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    rows = (db.query(Ref.resolved_value).filter(Ref.custom_field_id.in_(field_ids), Ref.is_active.is_(True),
+                                                Ref.resolved_value.ilike(f"%{like}%", escape="\\"))
+            .distinct().limit(200).all())
+    names = sorted({(v or "").strip() for (v,) in rows if (v or "").strip()},
+                   key=lambda n: (not n.upper().startswith(term.upper()), n.upper()))
+    return {"names": names[:25]}
+
+
+@router.get("/job-fields")
+def job_fields(customer_id: str, stream: str = "", db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """The fields on the customer's job screen (its templates, one stream or all), named as the
+    screen names them (display_label, else the label)."""
+    from app.models.custom_field import CustomField
+    from app.models.field_mark import FieldMark
+    from app.models.template_document import TemplateDocument
+    from app.models.template_group import TemplateGroup
+
+    gq = db.query(TemplateGroup).filter(TemplateGroup.tenant_id == customer_id)
+    if stream:
+        gq = gq.filter(TemplateGroup.mode == stream)
+    groups = {g.id: g for g in gq.all()}
+    if not groups:
+        return {"fields": []}
+    seen: dict[str, dict] = {}
+    docs = {d.id: d for d in db.query(TemplateDocument).filter(TemplateDocument.group_id.in_(list(groups))).all()}
+    for m in db.query(FieldMark).filter(FieldMark.document_id.in_(list(docs))).all():
+        d = docs.get(m.document_id)
+        seen.setdefault(m.label_name, {"label": m.label_name, "display": (m.display_label or "").strip() or m.label_name,
+                                       "where": d.name if d else ""})
+    for c in db.query(CustomField).filter(CustomField.group_id.in_(list(groups))).all():
+        seen.setdefault(c.label_name, {"label": c.label_name, "display": (c.display_label or "").strip() or c.label_name,
+                                       "where": "Job details"})
+    return {"fields": sorted(seen.values(), key=lambda f: f["display"].lower())}
+
+
+@router.get("/jobs")
+def jobs(customer_id: str, q: str = "", stream: str = "", db: Session = Depends(get_db),
+         _u: User = Depends(_admin)) -> dict:
+    """The customer's recent jobs, to link one as a rule's example."""
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    query = db.query(Job, TemplateGroup).join(TemplateGroup, TemplateGroup.id == Job.group_id).filter(
+        Job.tenant_id == customer_id)
+    if q.strip():
+        query = query.filter(Job.reference.ilike(f"%{q.strip()}%"))
+    if stream:
+        query = query.filter(TemplateGroup.mode == stream)
+    rows = query.order_by(Job.created_at.desc()).limit(15).all()
+    return {"jobs": [{"id": j.id, "reference": j.reference, "template": g.name, "stream": g.mode or "",
+                      "created_at": j.created_at.isoformat() if j.created_at else None} for j, g in rows]}

@@ -23,13 +23,16 @@ export interface RuleCard {
   proposed_skill: { set_key: string; name: string; description: string } | null;
   rule_type: string; title: string; plain: string; when: Condition[]; then: RuleThen;
   scope_kind: ScopeKind; tenant_id?: string | null; applies_in: AppliesIn; erp_name: string | null;
-  stream: string; party_name: string; applies_to?: string; priority?: number; confidence?: number; unknown_fields?: string[];
+  stream: string; party_name: string; job_field?: string; job_field_display?: string; example_job_id?: string | null;
+  applies_to?: string; priority?: number; confidence?: number; unknown_fields?: string[];
 }
 export interface Understood { note_id: string; english: string; questions: string[]; rules: RuleCard[] }
 export interface SkillRule {
   id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
   plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
   tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
+  job_field: string; job_field_display: string; example_job_id: string | null;
+  example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
   note?: { source: "voice" | "text"; transcript: string; english: string; has_audio: boolean } | null;
@@ -56,3 +59,12 @@ export const listRules = (params: { skill_id?: string; status?: string }) =>
 export const patchRule = (id: string, body: Partial<SkillRule>) =>
   apiClient.patch<SkillRule>(`/skills/rules/${id}`, body).then((r) => r.data);
 export const audioUrl = (noteId: string) => `${apiClient.defaults.baseURL}/skills/notes/${noteId}/audio`;
+
+export interface JobFieldOption { label: string; display: string; where: string }
+export interface JobOption { id: string; reference: string; template: string; stream: string; created_at: string | null }
+export const searchParties = (customer_id: string | null, q: string) =>
+  apiClient.get<{ names: string[] }>("/skills/parties", { params: { customer_id: customer_id || undefined, q } }).then((r) => r.data.names);
+export const getJobFields = (customer_id: string, stream: string) =>
+  apiClient.get<{ fields: JobFieldOption[] }>("/skills/job-fields", { params: { customer_id, stream } }).then((r) => r.data.fields);
+export const searchJobs = (customer_id: string, q: string, stream: string) =>
+  apiClient.get<{ jobs: JobOption[] }>("/skills/jobs", { params: { customer_id, q, stream } }).then((r) => r.data.jobs);

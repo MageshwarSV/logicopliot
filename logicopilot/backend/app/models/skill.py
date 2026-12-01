@@ -90,6 +90,12 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     applies_in: Mapped[str] = mapped_column(String(10), nullable=False, default="cargora")
     stream: Mapped[str] = mapped_column(String(50), nullable=False, default="")
     party_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # A rule that applies in Cargora can name the exact field on that customer's job screen
+    # (label_name, as the template has it, e.g. "insurance_percentage", shown as job_field_display
+    # "Insurance Rate (%)") and a real job as its example (2026-12-02).
+    job_field: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    job_field_display: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    example_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
