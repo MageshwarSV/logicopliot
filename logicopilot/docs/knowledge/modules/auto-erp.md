@@ -66,7 +66,9 @@ flowchart TD
 - **Billing customer** (ERP Quotation Name): matched from the forwarder / quotation name on the
   documents.
 - **A master's branch** (e.g. importer address branch): among that name's own branches, the one
-  that names the job's branch, else the AI picks from the consignee address, else the first.
+  whose ERP address is nearest to the document's Consignee Address (shared words, same PIN code -
+  no AI, `importer_suggest.nearest_branch`), else the one that names the job's branch, else the AI
+  picks from the consignee address, else the first.
 - **Anything else**: the first real option of its list (never a junk row like "."), else the
   field's first fixed choice.
 - A field with nothing to choose from stays blank and the job still goes.
@@ -128,6 +130,7 @@ the values and press **Retry** directly.
 |---|---|
 | Switch, rules, hook | `backend/app/core/auto_erp.py` - `rule_for`, `branch_matches`, `ready_script`, `fill_operator_defaults`, `maybe_auto_submit`, `safe_maybe_auto_submit` |
 | Name / branch matching | `core/auto_erp_match.py` - `match_name`, `pick_branch`, `is_junk` |
+| Nearest branch address, manual-review suggestion | `core/importer_suggest.py` - `address_score`, `nearest_branch`, `suggest_importer` |
 | Column completion | `core/auto_erp_complete.py` - `complete_for_erp`, `fill_job_values`, `nearest_option` |
 | Called from | `api/v1/jobs.py` - end of extraction and duplicate approval (`safe_maybe_auto_submit`); `_build_job_excel` (completion + `pre_check`); `_note_auto_fills` |
 | Settings API | `api/v1/auto_erp.py` - `get_settings`, `set_allowed` (Super Admin only), `set_template_rule` |

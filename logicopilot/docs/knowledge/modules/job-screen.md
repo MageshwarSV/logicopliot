@@ -181,6 +181,14 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 - **No "Missing Documents" while a mail job is still being classified** - the puller marks the
   job as "Document Classifying" until its attachments are placed.
 - **Auto ERP jobs** skip review entirely (see the Auto ERP page).
+- **ERP importer suggested from the documents** - when a job's documents have been read and it
+  goes to manual review, the empty ERP Consignee Name is matched from the document's Consignee
+  against the Importer master; the branch (ERP Importer Address / Branch Code) is the one whose ERP
+  address is nearest to the document's Consignee Address (shared words, same PIN code - no AI);
+  ERP Branch Address is that branch's address. They are suggestions, not a person's choice: the
+  operator changes them in the usual dropdowns. A field that already holds a value, or was emptied
+  on purpose (by a person or the GSTIN rule), is never touched; no close match = left empty. Jobs
+  already in review are not changed until their documents are read again.
 
 ## Where in the code
 | Area | Code |
@@ -194,6 +202,7 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 | Access | `backend/app/api/v1/jobs.py` - `_load_job`, `list_jobs` |
 | Assignment | `backend/app/api/v1/jobs.py` - `assign_job_operator` |
 | GK1 / GK2 | `backend/app/api/v1/jobs.py` - `submit_for_gk2_approval`, `reopen_gk2_submission`, `gk2_approve`, `_gk2_required_for_job`, `_finalize_job_approval` |
+| Importer suggestion | `backend/app/core/importer_suggest.py` - `suggest_importer`, `nearest_branch`; called from `jobs._suggest_importer_for_review` |
 | Job table | `backend/app/models/job.py` - `Job` |
 
 ## Settings

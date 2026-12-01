@@ -57,6 +57,7 @@ import { AccountSettingsPage } from "../pages/AccountSettingsPage";
 import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
+import { SkillStudioPage } from "../pages/skills/SkillStudio";
 import { SupportOverviewPage } from "../pages/support/SupportOverviewPage";
 import { SupportIssuesPage } from "../pages/support/SupportIssuesPage";
 import { SupportHealthPage } from "../pages/support/SupportHealthPage";
@@ -668,6 +669,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["saas_finance"]}>
             <SaasFinanceReportsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/skills/*"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <SkillStudioPage />
           </ProtectedRoute>
         }
       />

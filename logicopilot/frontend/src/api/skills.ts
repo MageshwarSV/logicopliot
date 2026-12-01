@@ -1,0 +1,87 @@
+import { apiClient } from "./client";
+
+/** Skill Studio (backend: api/v1/skills.py, app/core/skill_library.py) - Super Admin only.
+ *  Teach Cargora by voice or text; rules are kept as drafts, then approved or retired. */
+export type ScopeKind = "universal" | "customer" | "erp";
+export type RuleStatus = "draft" | "approved" | "retired";
+export type AppliesIn = "cargora" | "erp";
+
+export interface Condition { field: string; op: string; value: string | number | string[] | null }
+export interface RuleThen { field?: string; value?: string; check?: string }
+
+export interface SkillItem {
+  id: string; key: string; name: string; description: string; status: "active" | "proposed";
+  rules: Partial<Record<RuleStatus, number>>;
+}
+export interface SkillSetItem { id: string; key: string; name: string; description: string; skills: SkillItem[] }
+export interface SkillMeta {
+  rule_types: Record<string, string>; ops: string[]; fields: Record<string, string>; streams: string[];
+  customers: { id: string; name: string }[];
+}
+export interface RuleCard {
+  skill_id: string | null; skill_key?: string; skill_name?: string | null;
+  proposed_skill: { set_key: string; name: string; description: string } | null;
+  rule_type: string; title: string; plain: string; when: Condition[]; then: RuleThen;
+  scope_kind: ScopeKind; tenant_id?: string | null; applies_in: AppliesIn; erp_name: string | null;
+  stream: string; party_name: string; job_field?: string; job_field_display?: string; example_job_id?: string | null;
+  template_id?: string | null; template_name?: string; page_key?: string; page_name?: string; erp_screen?: string;
+  where_done?: boolean;
+  applies_to?: string; priority?: number; confidence?: number; unknown_fields?: string[];
+}
+export interface Understood { note_id: string; english: string; questions: string[]; rules: RuleCard[] }
+export interface SkillRule {
+  id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
+  plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
+  tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
+  job_field: string; job_field_display: string; example_job_id: string | null;
+  template_id: string | null; template_name: string; page_key: string; page_name: string; erp_screen: string;
+  tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
+  example?: { job_id: string; reference: string; value: string | null } | null;
+  applies_to: string; priority: number; status: RuleStatus;
+  taught_by_name: string; approved_by_name: string | null; created_at: string | null;
+  note?: { source: "voice" | "text"; transcript: string; english: string; has_audio: boolean } | null;
+}
+
+export const getLibrary = () => apiClient.get<{ sets: SkillSetItem[] }>("/skills/library").then((r) => r.data.sets);
+export const getMeta = () => apiClient.get<SkillMeta>("/skills/meta").then((r) => r.data);
+export const sendVoice = (blob: Blob, filename: string) => {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  return apiClient.post<{ note_id: string; transcript: string; english: string; language: string }>("/skills/teach/voice", form, { timeout: 180000 })
+    .then((r) => r.data);
+};
+export const translate = (text: string) =>
+  apiClient.post<{ english: string; language: string }>("/skills/teach/translate", { text }, { timeout: 90000 }).then((r) => r.data);
+/** `text` is the English the rules are built from; `original` what was said, in any language. */
+export const understand = (text: string, original: string, note_id: string | null, customer_id: string | null) =>
+  apiClient.post<Understood>("/skills/teach/understand", { text, original, note_id, customer_id }, { timeout: 180000 })
+    .then((r) => r.data);
+export const saveRules = (note_id: string | null, cards: RuleCard[]) =>
+  apiClient.post<{ rules: SkillRule[] }>("/skills/rules", { note_id, cards }).then((r) => r.data.rules);
+export const listRules = (params: { skill_id?: string; status?: string }) =>
+  apiClient.get<{ rules: SkillRule[] }>("/skills/rules", { params }).then((r) => r.data.rules);
+export const patchRule = (id: string, body: Partial<SkillRule>) =>
+  apiClient.patch<SkillRule>(`/skills/rules/${id}`, body).then((r) => r.data);
+export const audioUrl = (noteId: string) => `${apiClient.defaults.baseURL}/skills/notes/${noteId}/audio`;
+
+export interface JobFieldOption { label: string; display: string; where: string }
+export interface JobOption { id: string; reference: string; template: string; stream: string; created_at: string | null }
+export const searchParties = (customer_id: string | null, q: string, template_id?: string | null) =>
+  apiClient.get<{ names: string[] }>("/skills/parties", { params: { customer_id: customer_id || undefined, q, template_id: template_id || undefined } }).then((r) => r.data.names);
+export const getJobFields = (customer_id: string, stream: string) =>
+  apiClient.get<{ fields: JobFieldOption[] }>("/skills/job-fields", { params: { customer_id, stream } }).then((r) => r.data.fields);
+export const searchJobs = (customer_id: string, q: string, stream: string) =>
+  apiClient.get<{ jobs: JobOption[] }>("/skills/jobs", { params: { customer_id, q, stream } }).then((r) => r.data.jobs);
+export interface TemplateOption { id: string; name: string; stream: string; status: string; documents: number; custom_fields: number; erp_scripts: string[] }
+export interface TemplatePage { key: string; name: string; kind: string; fields: { label: string; display: string; code: string; asked: boolean }[] }
+export interface TemplateDetail {
+  id: string; name: string; stream: string; status: string; entry_mode: string; erp_scripts: string[];
+  pages: TemplatePage[]; erp_screens: { name: string; script: string }[];
+}
+export const getTemplates = (customer_id: string) =>
+  apiClient.get<{ templates: TemplateOption[] }>("/skills/templates", { params: { customer_id } }).then((r) => r.data.templates);
+export const getTemplate = (id: string) => apiClient.get<TemplateDetail>(`/skills/templates/${id}`).then((r) => r.data);
+export interface TestLine { job_id: string; reference: string; importer: string; now: string; rule: string; verdict: "agrees" | "differs" | "fills"; example: boolean }
+export interface TestResult { testable: boolean; reason?: string; checked?: number; matched?: number; agrees?: number; differs?: number; fills?: number; lines?: TestLine[] }
+export const testRule = (id: string) =>
+  apiClient.post<{ result: TestResult; rule: SkillRule }>(`/skills/rules/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
