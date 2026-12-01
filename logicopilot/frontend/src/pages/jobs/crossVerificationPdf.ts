@@ -11,6 +11,11 @@ const COLS = [150, 150, 150, 73.28];            // Field, Source 1, Source 2, St
 const SIZE = 8.5;
 const LINE = 11;
 const PAD = 5;
+const FOOTER = "Prepared by Cargora using Cross-Document Validation Skill.";
+const GREETING = [
+  "Dear Respective Documentation Specialist, Good Day.",
+  "Please use the Cross Verification Indicator below also to finalize the Check List Preparation.",
+];
 
 const ORDER: Record<string, number> = { mismatch: 0, review: 1, missing: 2 };
 const STATUS_TEXT: Record<string, string> = { mismatch: "Mismatch", review: "Review", missing: "Missing", match: "Match" };
@@ -75,9 +80,11 @@ export async function addCrossVerificationPages(
   let page: PDFPage;
   let y = 0;
   let pages = 0;
+  const made: PDFPage[] = [];
 
   const newPage = (first: boolean) => {
     page = out.addPage([A4.width, A4.height]);
+    made.push(page);
     pages++;
     y = A4.height - M;
     page.drawText(safe(bold, first ? "Document Cross-Verification" : "Document Cross-Verification (continued)"), { x: M, y: y - 12, size: 14, font: bold, color: ink });
@@ -88,7 +95,13 @@ export async function addCrossVerificationPages(
       const sub = safe(font, `${job.groupName} - printed ${new Date().toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
         + ` - ${toCheck.length} to check, ${matched.length} matched`);
       page.drawText(sub, { x: M, y: y - 2, size: 9, font, color: grey });
-      y -= 16;
+      y -= 22;
+      // Note to the person preparing the checklist (wording from the user, 1 Dec 2026).
+      for (const [i, line] of GREETING.entries()) {
+        page.drawText(line, { x: M, y: y - 2, size: 9.5, font: i === 0 ? bold : font, color: ink });
+        y -= 14;
+      }
+      y -= 2;
     }
   };
   const header = () => {
@@ -147,5 +160,10 @@ export async function addCrossVerificationPages(
   toCheck.forEach(row);
   section("Matched", matched.length, [0.06, 0.6, 0.4]);
   matched.forEach(row);
+  // Footer on every page of the sheet - the skill that made it (Human Work to AI Skills vision).
+  for (const pg of made) {
+    const w = font.widthOfTextAtSize(FOOTER, 7.5);
+    pg.drawText(FOOTER, { x: (A4.width - w) / 2, y: M / 2, size: 7.5, font, color: grey });
+  }
   return pages;
 }

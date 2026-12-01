@@ -19,7 +19,9 @@ Two ways a job is printed:
 - **Print pages contents** (since 1 Dec 2026): the E-Docket, then a **Document Cross-Verification**
   sheet (ticked by default when the template has checks; *To check* - mismatch, review, missing -
   at the top, then *Matched* incl. accepted), then the documents. Drawn in the browser
-  (`pages/jobs/crossVerificationPdf.ts`); ₹ prints as "Rs.".
+  (`pages/jobs/crossVerificationPdf.ts`); ₹ prints as "Rs.". It opens with a note to the
+  Documentation Specialist (use the indicator to finalize the Check List) and every page ends
+  "Prepared by Cargora using Cross-Document Validation Skill."
 - **Automatically** - once per job, on the **assigned user's** printer, at the moment the
   Tenant Admin set for that user: **Ready for review** (extraction finished) or **After ERP
   submitted** (the ERP entry succeeded).
