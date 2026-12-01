@@ -7893,9 +7893,11 @@ function ExtractionReview({
           return { heading: section.title, items };
         })
         .filter((section) => section.items.length > 0);
+      // ...except a field the layout hides on purpose (its "hidden" list) - kept, never shown.
+      const hiddenRefs = new Set<string>(activeLayout.hidden ?? []);
       const leftover = all.filter((fv) => {
         const ref = screenLayoutRef(fv);
-        return !ref || !placed.has(ref);
+        return !ref || (!placed.has(ref) && !hiddenRefs.has(ref));
       });
       if (leftover.length) sections.push({ heading: "Other", items: leftover });
       return sections;
@@ -8815,10 +8817,11 @@ function ExtractionReview({
                           const items = pick(group.fields);
                           if (items.length) cellGroups.push({ heading: group.title, items });
                         }
+                        const hiddenRefs = new Set<string>(activeLayout?.hidden ?? []);
                         plainCells = plainCells.concat(
                           visibleCells.filter((fv) => {
                             const ref = screenLayoutRef(fv);
-                            return !ref || !used.has(ref);
+                            return !ref || (!used.has(ref) && !hiddenRefs.has(ref));
                           }),
                         );
                       } else if (!docIsStandalone) {

@@ -385,6 +385,8 @@ export interface ScreenLayout {
     fields: ScreenLayoutRef[];
     groups: { id: string; title: string; fields: ScreenLayoutRef[] }[];
   };
+  /** Fields kept off the job screen on purpose - still extracted, saved and sent to the ERP. */
+  hidden?: ScreenLayoutRef[];
 }
 
 /** The layout ref of one job field value - which placed field it is. */

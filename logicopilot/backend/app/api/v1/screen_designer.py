@@ -102,8 +102,15 @@ def save_layout(
     doc = _document(db, document_id)
     marks, cfs = _fields(db, doc)
     section_refs, product_refs = allowed_refs(marks, cfs)
+    incoming = body.layout
+    # The Screen Designer page sends sections + product card only; a "hidden" list set through
+    # the API must survive its saves, so it is carried over unless the save names its own.
+    if isinstance(incoming, dict) and "hidden" not in incoming:
+        current = db.query(ScreenLayout).filter(ScreenLayout.template_document_id == doc.id).first()
+        if current is not None and isinstance(current.layout, dict) and current.layout.get("hidden"):
+            incoming = {**incoming, "hidden": current.layout["hidden"]}
     try:
-        layout, dropped = clean_layout(body.layout, section_refs, product_refs)
+        layout, dropped = clean_layout(incoming, section_refs, product_refs)
     except LayoutError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return _out(_save(db, doc, layout, user, "save"), dropped)
