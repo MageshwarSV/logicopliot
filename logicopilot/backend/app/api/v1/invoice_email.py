@@ -70,8 +70,9 @@ def send(p: SendIn, db: Session = Depends(get_db), user: User = Depends(_finance
     """Checks the addresses, makes the PDF from the tax invoice page, sends, and records when and
     to whom. Nothing is recorded when sending fails (502, with the reason)."""
     inv, tenant = _load(db, p.kind, p.invoice_id)
-    to = [a.strip() for a in p.to if a and a.strip()]
-    cc = [a.strip() for a in p.cc if a and a.strip()]
+    to = ie.split_addresses(p.to)                      # "Name <email>" accepted, repeats dropped
+    to_addrs = {x.lower() for x in (ie.parseaddr(a)[1] for a in to)}
+    cc = [a for a in ie.split_addresses(p.cc) if ie.parseaddr(a)[1].lower() not in to_addrs]
     if not to:
         raise HTTPException(status_code=422, detail="Add at least one To address")
     try:

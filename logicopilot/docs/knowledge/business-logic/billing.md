@@ -144,6 +144,7 @@ box with everything filled in and editable:
 - **Attachment**: the tax invoice as a PDF - the same page as Preview, printed by a headless browser,
   so the PDF and the screen are always the same.
 
+Addresses may be typed plainly or pasted as `"Name" <email>`; the same address twice is sent once.
 Send records when and to whom (**Emailed …** under the status). A failed send records nothing and
 says why. Sending goes through the billing mailbox in the server settings (`BILLING_SMTP_HOST`,
 `BILLING_SMTP_PORT`, `BILLING_SMTP_USER`, `BILLING_SMTP_PASSWORD`; empty = the general `SMTP_*`). The

@@ -68,6 +68,18 @@ def snap(value: str | None, fixed_options: list, style: str | None, *, use_ai: b
         hits = [s for s, c, _ in opts if _norm(c) == _norm(inside)]
         if len(hits) == 1:
             return hits[0]
+    # 2b. a 3-character code where the options carry it after a 2-letter country code - Air
+    #     Export airports "SEOUL, SOUTH KOREA (KRICN)": "ROME, ITALY (FCO)" -> the one option whose
+    #     code is "..FCO"; several -> the one whose country the value also names. Never a guess.
+    bare = [raw] if re.fullmatch(r"[A-Za-z0-9]{3}", raw) else []
+    for inside in re.findall(r"\(([A-Za-z0-9]{3})\)", raw) + bare:
+        tail = inside.upper()
+        hits = [(s, label) for s, c, label in opts if len(c) == 5 and c.upper().endswith(tail)]
+        if len(hits) > 1:
+            hits = [(s, label) for s, label in hits
+                    if (_norm(_without_code(label).rsplit(",", 1)[-1]) or "?") in key]
+        if len(hits) == 1:
+            return hits[0][0]
     # 3. the label's own name, without its code: "CHENNAI" -> "Chennai (INMAA4)", "COIMBATORE" ->
     #    "569 - COIMBATORE", "Paid" -> "P (Paid)"
     def names(label: str) -> set[str]:

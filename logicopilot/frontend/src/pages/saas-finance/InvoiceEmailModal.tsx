@@ -10,7 +10,8 @@ import * as financeApi from "../../api/saasFinance";
 import type { InvoiceEmailDraft, InvoiceKind } from "../../api/saasFinance";
 
 const field = "w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
-const split = (s: string) => s.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+/** Comma / semicolon separated; a pasted "Name" <email> stays whole (the server reads it). */
+const split = (s: string) => s.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
 
 export function emailedNote(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -79,7 +80,7 @@ export function InvoiceEmailModal({ target, onClose, onSent }: {
             </p>
           )}
           <p className="text-xs text-slate-500">From <b className="text-slate-700 dark:text-slate-200">{d.from}</b> - change it on Invoice Settings.</p>
-          {label("To", <input className={field} value={to} onChange={(e) => setTo(e.target.value)} placeholder="accounts@customer.com" />, "comma-separated")}
+          {label("To", <input className={field} value={to} onChange={(e) => setTo(e.target.value)} placeholder="accounts@customer.com" />, "comma-separated; \"Name\" <email> is fine")}
           {label("CC", <input className={field} value={cc} onChange={(e) => setCc(e.target.value)} />, "the customer's CC and your organisation CC")}
           {!d.to.length && (
             <p className="text-xs text-amber-700 dark:text-amber-300">This customer has no billing email yet - add it on Customers → the customer → Billing details, or type it here.</p>

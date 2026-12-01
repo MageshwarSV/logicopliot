@@ -20,7 +20,7 @@ import smtplib
 import ssl
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, getaddresses, parseaddr
 
 from sqlalchemy.orm import Session
 
@@ -43,18 +43,27 @@ def due_date_for(settings, invoice_date: date) -> date:
 
 # ------------------------------------------------------------------ addresses
 
-def split_addresses(text: str | None) -> list[str]:
-    """"a@x.com, b@y.com; c@z.com" -> the addresses, each once, in order."""
+def split_addresses(text: str | list[str] | None) -> list[str]:
+    """"a@x.com, "Senthil" <b@y.in>; c@z.co" -> each address once, in order. A display name is
+    kept ("Senthil" <b@y.in>), as pasted from a mail program; the same address twice counts once."""
+    raw = ", ".join(text) if isinstance(text, list) else (text or "")
     out: list[str] = []
-    for part in re.split(r"[,;\s]+", text or ""):
-        part = part.strip()
-        if part and part.lower() not in {o.lower() for o in out}:
-            out.append(part)
+    seen: set[str] = set()
+    for name, addr in getaddresses([raw.replace(";", ",")]):
+        addr = addr.strip()
+        if not addr:
+            if name.strip():
+                out.append(name.strip())          # left for check_addresses to refuse
+            continue
+        if addr.lower() in seen:
+            continue
+        seen.add(addr.lower())
+        out.append(formataddr((name.strip(), addr)) if name.strip() else addr)
     return out
 
 
 def check_addresses(addrs: list[str]) -> None:
-    bad = [a for a in addrs if not _EMAIL.match(a)]
+    bad = [a for a in addrs if not _EMAIL.match(parseaddr(a)[1] or "")]
     if bad:
         raise ValueError(f"Not an email address: {', '.join(bad)}")
 
@@ -90,8 +99,9 @@ def draft(db: Session, kind: str, inv, tenant, settings) -> dict:
 
     to = split_addresses(getattr(tenant, "billing_email", None))
     cc = split_addresses(getattr(tenant, "billing_email_cc", None))
+    have = {parseaddr(x)[1].lower() for x in to + cc}
     for a in split_addresses(getattr(settings, "email_cc", None)):
-        if a.lower() not in {x.lower() for x in to + cc}:
+        if parseaddr(a)[1].lower() not in have:
             cc.append(a)
     seller = (settings.seller_name or "Axiora Labs").strip()
     customer = (getattr(tenant, "billing_legal_name", None) or tenant.name or "").strip()

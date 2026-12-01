@@ -19,7 +19,10 @@ def test_due_date_is_the_first_of_next_month_by_default():
 
 
 def test_split_and_check_addresses():
-    assert ie.split_addresses("a@x.com; b@y.in, A@x.com  c@z.co") == ["a@x.com", "b@y.in", "c@z.co"]
+    assert ie.split_addresses("a@x.com; b@y.in, A@x.com, c@z.co") == ["a@x.com", "b@y.in", "c@z.co"]
+    named = ie.split_addresses('"Sivasakthi" <siva@axioralabs.ai>, "Senthil Pitchai" <sp@axioralabs.ai>')
+    assert named == ["Sivasakthi <siva@axioralabs.ai>", "Senthil Pitchai <sp@axioralabs.ai>"]
+    ie.check_addresses(named)
     with pytest.raises(ValueError):
         ie.check_addresses(["not-an-email"])
 
@@ -58,11 +61,11 @@ def test_draft_has_customer_to_cc_and_org_cc_and_summary(client, setup):
 def test_send_attaches_the_pdf_and_records_it(client, db_session, setup):
     t, inv, sent = setup
     r = client.post("/api/v1/finance/invoice-email/send", json={
-        "kind": "manual", "invoice_id": inv.id, "to": ["ap@acme.in"], "cc": ["cfo@acme.in"],
+        "kind": "manual", "invoice_id": inv.id, "to": ["ap@acme.in"], "cc": ['"CFO" <cfo@acme.in>', "ap@acme.in"],
         "subject": "Invoice", "body": "Please find attached."})
     assert r.status_code == 200, r.text
     (sender, to, cc, subject, body, pdf, filename), kw = sent[0]
-    assert to == ["ap@acme.in"] and cc == ["cfo@acme.in"] and pdf.startswith(b"%PDF") and filename.endswith(".pdf")
+    assert to == ["ap@acme.in"] and cc == ["CFO <cfo@acme.in>"] and pdf.startswith(b"%PDF") and filename.endswith(".pdf")
     db_session.refresh(inv)
     assert inv.emailed_at and "ap@acme.in" in inv.emailed_to
 
