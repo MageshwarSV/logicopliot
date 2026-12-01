@@ -5,7 +5,8 @@ import * as jobsApi from "../../api/jobs";
 import * as printingApi from "../../api/printing";
 import { formatDateTime } from "../../utils/dateTime";
 import type { AvailablePrinters } from "../../api/printing";
-import type { JobDocument } from "../../types/jobs";
+import type { JobDocument, VerificationRow } from "../../types/jobs";
+import { addCrossVerificationPages, splitVerifications } from "./crossVerificationPdf";
 
 const AUTO_STATUS: Record<string, string> = {
   preparing: "being prepared", queued: "waiting for the printer", printing: "printing now", printed: "printed",
@@ -14,6 +15,7 @@ const AUTO_STATUS: Record<string, string> = {
 
 // The office printer last used in this browser - preselected next time.
 const OFFICE_PRINTER_KEY = "cargora-office-printer";
+const CV_KEY = "cv:1";
 
 // The E-Docket's two sheets (front, back) print first, ticked to start.
 const A4 = { width: 595.28, height: 841.89 };
@@ -38,14 +40,17 @@ async function renderEDocket(jobId: string, pages: number[]): Promise<string[]> 
   }
 }
 
-/** One PDF: the e-docket sheets first, then the documents' PDF from the server. */
-async function mergePdf(docketPngs: string[], serverPdf: Blob | null): Promise<Uint8Array> {
+/** One PDF: the e-docket sheets first, then the Cross-Verification sheet, then the documents'
+ *  PDF from the server. */
+async function mergePdf(docketPngs: string[], serverPdf: Blob | null,
+  cross: { reference: string; groupName: string; rows: VerificationRow[] } | null): Promise<Uint8Array> {
   const out = await PDFDocument.create();
   for (const png of docketPngs) {
     const img = await out.embedPng(png);
     const page = out.addPage([A4.width, A4.height]);
     page.drawImage(img, { x: 0, y: 0, width: A4.width, height: A4.height });
   }
+  if (cross) await addCrossVerificationPages(out, cross);
   if (serverPdf) {
     const src = await PDFDocument.load(await serverPdf.arrayBuffer());
     for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
@@ -151,6 +156,17 @@ export function PrintPagesModal({
   const showOffice = !!office?.allowed && office.can_send && office.printers.length > 0;
   const [error, setError] = useState<string | null>(null);
   const [big, setBig] = useState<string | null>(null);
+  // Document Cross-Verification: one sheet after the E-Docket, ticked to start when the job has
+  // checks - what needs checking first, then what matched (crossVerificationPdf.ts).
+  const [cross, setCross] = useState<{ groupName: string; rows: VerificationRow[] } | null>(null);
+  useEffect(() => {
+    jobsApi.getJob(jobId).then((j) => {
+      const rows = j.verifications ?? [];
+      setCross({ groupName: j.group_name, rows });
+      if (rows.length) setPicked((cur) => new Set([...cur, CV_KEY]));
+    }).catch(() => setCross(null));
+  }, [jobId]);
+  const crossSplit = cross ? splitVerifications(cross.rows) : null;
 
   const flip = (keys: string[], on?: boolean) => {
     const n = new Set(picked);
@@ -182,6 +198,8 @@ export function PrintPagesModal({
       const unclassifiedFiles = files.filter((f) => picked.has(`x:${f.id}`)).map((f) => f.id);
       const docketPages = [1, 2].filter((n) => picked.has(`e:${n}`));
       const wantsServer = documents.length + unclassifiedPages.length + unclassifiedFiles.length > 0;
+      const crossSheet = cross && cross.rows.length && picked.has(CV_KEY)
+        ? { reference: jobReference, groupName: cross.groupName, rows: cross.rows } : null;
       const [serverBlob, docketPngs] = await Promise.all([
         wantsServer
           ? jobsApi.printDocuments(jobId, { documents, document_pages: documentPages,
@@ -191,8 +209,8 @@ export function PrintPagesModal({
           ? renderEDocket(jobId, docketPages).catch(() => { throw new Error("Could not draw the e-docket."); })
           : Promise.resolve([] as string[]),
       ]);
-      const pdfBytes: BlobPart = docketPngs.length
-        ? (await mergePdf(docketPngs, serverBlob)) as unknown as BlobPart
+      const pdfBytes: BlobPart = docketPngs.length || crossSheet
+        ? (await mergePdf(docketPngs, serverBlob, crossSheet)) as unknown as BlobPart
         : (serverBlob as Blob);
       if (kind === "office") {
         const r = await printingApi.sendJobToPrinter(jobId, officePrinter, new Blob([pdfBytes], { type: "application/pdf" }));
@@ -270,12 +288,12 @@ export function PrintPagesModal({
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-700">
           <div>
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">Print pages</h3>
-            <p className="text-xs text-slate-500">The E-Docket's two pages and all classified pages are ticked to start - untick any page you do not want. The E-Docket prints first. The job's documents are not changed.</p>
+            <p className="text-xs text-slate-500">The E-Docket, the Cross-Verification sheet and all classified pages are ticked to start - untick any page you do not want. The E-Docket prints first, then the Cross-Verification. The job's documents are not changed.</p>
           </div>
           <button onClick={onClose} className="text-sm text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">Close</button>
         </div>
         <div className="flex flex-wrap gap-2 border-b border-slate-200 px-5 py-2 text-xs dark:border-slate-700">
-          <button onClick={() => flip([...EDOCKET_KEYS, ...classifiedKeys, ...unclassifiedKeys], true)} className={btn}>Select all</button>
+          <button onClick={() => flip([...EDOCKET_KEYS, ...(cross?.rows.length ? [CV_KEY] : []), ...classifiedKeys, ...unclassifiedKeys], true)} className={btn}>Select all</button>
           <button onClick={() => flip(classifiedKeys, true)} disabled={classifiedKeys.length === 0}
             title={classifiedKeys.length === 0 ? "Nothing classified on this job" : undefined}
             className={`${btn} disabled:cursor-not-allowed disabled:opacity-40`}>Select all classified</button>
@@ -298,6 +316,23 @@ export function PrintPagesModal({
             </div>
             <p className="mt-2 text-[11px] text-slate-500">As saved on the E-Docket page (its choices are saved automatically).</p>
           </div>}
+          {cross && cross.rows.length > 0 && crossSplit && (
+            <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+              <div className="mb-2">{headingBox([CV_KEY], "Document Cross-Verification · after the E-Docket", true)}</div>
+              <div className="flex flex-wrap items-end gap-3">
+                {tile(CV_KEY, "Cross-Verification",
+                  <div className="flex h-32 w-24 flex-col items-center justify-center gap-1 rounded border border-indigo-200 bg-white px-1 text-center text-[11px] dark:border-indigo-500/30 dark:bg-slate-900">
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">CROSS-CHECK</span>
+                    <span className="font-semibold text-rose-600">{crossSplit.toCheck.length} to check</span>
+                    <span className="text-emerald-600">{crossSplit.matched.length} matched</span>
+                  </div>)}
+                <p className="max-w-md text-[11px] text-slate-500">
+                  The same table as the Document Cross-Verification tab: fields to check (mismatch, review, missing) at the top,
+                  then the matched and accepted ones.
+                </p>
+              </div>
+            </div>
+          )}
           {classified.length > 0 && <div className="mb-3 border-b border-slate-100 pb-2 dark:border-slate-800">{headingBox(classifiedKeys, "Classified", true)}</div>}
           {classified.map((s) => (
             <div key={s.tdocId} className="mb-4 ml-2">

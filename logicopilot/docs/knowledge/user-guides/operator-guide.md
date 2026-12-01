@@ -42,7 +42,8 @@ customer template, so the words on your screen may differ slightly from the exam
   **Document Capture → Required Details Review → Cross Docs Verification → IRN Processing →
   ERP Submission**. Use **← All jobs** at the top to go back.
 - A stage only lets you move forward once it is finished; you can always *look* at any stage.
-- **Print pages** in the header prints document pages from any stage.
+- **Print pages** in the header prints document pages from any stage: the E-Docket first, then the
+  Document Cross-Verification sheet (what to check at the top, matched below), then the documents.
 
 ## 3. How to add documents (Smart Upload)
 On **Document Capture**:
