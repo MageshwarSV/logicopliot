@@ -8931,19 +8931,9 @@ function ExtractionReview({
                               />
                             ))}
                           </div>
-                          {cellGroups.map((group) => (
-                            <div
-                              key={group.heading}
-                              className="mt-3 rounded-md border border-indigo-100 bg-indigo-50/40 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/5"
-                            >
-                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                                {group.heading}
-                              </p>
-                              <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                                {group.items.map(renderCell)}
-                              </div>
-                            </div>
-                          ))}
+                          {/* The Document / Dump picker sits right under the main fields, next
+                              to the CTH (HS Code) box it fills - not below the card's group
+                              boxes (Item Details, Scheme Details), where it was out of sight. */}
                           {pairs.length > 0 && (
                             <div className="mt-3 flex flex-col gap-3">
                               {pairs.map(({ primary, other, syncTargets }) => (
@@ -8974,6 +8964,19 @@ function ExtractionReview({
                               ))}
                             </div>
                           )}
+                          {cellGroups.map((group) => (
+                            <div
+                              key={group.heading}
+                              className="mt-3 rounded-md border border-indigo-100 bg-indigo-50/40 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/5"
+                            >
+                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                                {group.heading}
+                              </p>
+                              <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                                {group.items.map(renderCell)}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       );
                     })}

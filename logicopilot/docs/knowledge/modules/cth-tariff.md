@@ -51,6 +51,12 @@ The operator may change the suggestion; a typed or picked code must be in the ta
 (`check_correction`). No tick is needed - the suggestion goes as it is. **Submit is blocked only by a
 CTH outside the tariff** (`submit_problems`). The tariff search sits on the CTH box.
 
+On the product card the Document / Dump picker sits right under the main fields, next to the CTH
+box it fills, and above the card's group boxes (e.g. Item Details, Scheme Details).
+
+Templates set up this way: Sea import, Sea Export, Air Export (on the exports the CTH box is shown as
+"HS Code", and Document CTH reads the code printed on the invoice).
+
 ### The matching engine (`customs_tariff_match.py`)
 For each line (document CTH, part code, description):
 1. **Document CTH is an active tariff code** → used as it is, no AI.
