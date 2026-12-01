@@ -62,6 +62,8 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     billing_state_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     billing_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
     billing_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Invoice email: billing_email is the To (comma-separated for several); this is the CC.
+    billing_email_cc: Mapped[str | None] = mapped_column(Text, nullable=True)
     billing_ship_to: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Head office city, shown under the tenant's name on the Super Admin Tenants screen (the state
     # shown there is billing_state_name, the same one the tax invoice uses).

@@ -136,6 +136,14 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = ""
 
+    # Invoice email (app/core/invoice_email.py) - the billing mailbox (e.g. sales@axioralabs.ai)
+    # that SaaS Finance sends invoices from. Empty = the SMTP_* settings above are used. The
+    # sender shown on the email is set on SaaS Finance -> Invoice Settings. Never commit these.
+    billing_smtp_host: str = ""
+    billing_smtp_port: int = 0
+    billing_smtp_user: str = ""
+    billing_smtp_password: str = ""
+
     # Automatic printing (app/core/auto_print.py) draws the E-Docket by opening the website's own
     # E-Docket page in a headless browser. Empty = the first CORS origin (the website address).
     print_render_base_url: str = ""

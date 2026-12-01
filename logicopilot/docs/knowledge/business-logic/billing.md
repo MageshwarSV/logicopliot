@@ -133,6 +133,29 @@ cannot be edited.
 The customer's Tenant Admin sees issued, paid and cancelled manual invoices (never drafts) on their
 **Invoices** page under **Other invoices**, with **View / Download**. They pay these by bank transfer.
 
+## Invoice email (from 1 Dec 2026)
+SaaS Finance → Invoices → **Email** (monthly and manual invoices; a manual one once issued) opens a
+box with everything filled in and editable:
+- **To**: the customer's *Invoice email - To* (Customers → customer → Billing details).
+- **CC**: the customer's *Invoice email - CC* + the organisation CC on **Invoice Settings → Invoice email**.
+- **From**: Invoice Settings' sender name and email (default *Axiora Labs <sales@axioralabs.ai>*).
+- **Subject and message**: a summary (number, date, period, amount, due date, pay-online link for a
+  monthly invoice, bank details).
+- **Attachment**: the tax invoice as a PDF - the same page as Preview, printed by a headless browser,
+  so the PDF and the screen are always the same.
+
+Send records when and to whom (**Emailed …** under the status). A failed send records nothing and
+says why. Sending goes through the billing mailbox in the server settings (`BILLING_SMTP_HOST`,
+`BILLING_SMTP_PORT`, `BILLING_SMTP_USER`, `BILLING_SMTP_PASSWORD`; empty = the general `SMTP_*`). The
+mailbox must be allowed to send as the sender email. The app server needs Playwright's Chromium
+(`venv/bin/playwright install --with-deps chromium`) to make the PDF.
+
+## Due date
+Invoice Settings → **Due date**: **1st of next month** (default since 1 Dec 2026 - an invoice dated
+1 Dec is due 1 Jan) or **days after the invoice date**. It applies to invoices raised from then on,
+monthly and manual (a manual invoice's due date can still be changed by hand). Remember to make the
+**Terms** text match (it prints on the invoice).
+
 ## Online payment (Razorpay)
 1. The server creates an order for invoice total + the gateway charge passed on to the tenant (a
    percentage, plus GST on that charge).
@@ -155,6 +178,7 @@ If the gateway keys are not set, the Pay now button is simply not offered.
 | Excel page rule | `core/excel_text.py` (`Sheet.billable_pages`, `ROWS_PER_BILLED_PAGE`), `core/excel_intake.py` |
 | Tax invoice | `core/tax_invoice.py` - `financial_year`, `split_tax`, `amount_in_words`, `seller_snapshot`, `buyer_snapshot`, `printable` |
 | Manual invoices | `core/manual_invoices.py`, `api/v1/manual_invoices.py` |
+| Invoice email + due date rule | `core/invoice_email.py`, `api/v1/invoice_email.py`, `pages/saas-finance/InvoiceEmailModal.tsx` |
 | Payments | `core/razorpay_gateway.py`, `api/v1/payments.py`; manual `mark_invoice_paid` in `api/v1/tenants.py` |
 | Finance portal | `api/v1/saas_finance.py`, `core/finance_aggregation.py`, `core/finance_analytics.py`, `core/finance_export.py` |
 | Tenant billing APIs | `api/v1/tenants.py` (billing-config, billing/usage, billing/jobs, billing/invoices, billing-details) |
@@ -164,8 +188,9 @@ If the gateway keys are not set, the Pay now button is simply not offered.
 - Per tenant (`TenantBillingConfig`): `cargora_monthly_fee`, `cargora_tier1_rate_per_page`,
   `cargora_tier1_page_limit`, `cargora_tier2_rate_per_page`, `gst_percent`, `billing_start_date`,
   `trackcontainer_plan` (+ its price / limit fields)
-- Invoice Settings (singleton): `number_prefix`, `due_days`, `terms`, `sac_platform`, `sac_usage`,
-  seller details, `bank_details`
+- Invoice Settings (singleton): `number_prefix`, `due_rule` + `due_days`, `terms`, `sac_platform`,
+  `sac_usage`, seller details, `bank_details`, `email_from_name`, `email_from`, `email_cc`
+- Per customer (`Tenant`): `billing_email` (invoice email To), `billing_email_cc`
 - Template: `excel_mode`, `excel_ignore_patterns`
 - Server config: `razorpay_fee_percent`, `razorpay_fee_gst_percent` (gateway keys are secrets, kept
   out of docs)

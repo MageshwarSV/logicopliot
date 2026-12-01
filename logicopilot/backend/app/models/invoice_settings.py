@@ -29,3 +29,11 @@ class InvoiceSettings(Base, TimestampMixin):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True, default="Thanks for your business.")
     bank_details: Mapped[str | None] = mapped_column(Text, nullable=True)
     number_prefix: Mapped[str | None] = mapped_column(String(10), nullable=True, default="INV")
+    # Invoice email (app/core/invoice_email.py): the sender, and CC addresses (comma-separated)
+    # added to every invoice email on top of the customer's own To / CC.
+    email_from_name: Mapped[str | None] = mapped_column(String(120), nullable=True, default="Axiora Labs")
+    email_from: Mapped[str | None] = mapped_column(String(255), nullable=True, default="sales@axioralabs.ai")
+    email_cc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # When an invoice falls due: "next_month_first" = the 1st of the month after the invoice
+    # date (the default); "days" = the invoice date + due_days.
+    due_rule: Mapped[str] = mapped_column(String(20), nullable=False, default="next_month_first")

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core import manual_invoices as mi
+from app.core.invoice_email import due_date_for
 from app.core.deps import get_current_user, get_db, require_role
 from app.models.manual_invoice import ManualInvoice
 from app.models.tenant import Tenant
@@ -27,7 +28,7 @@ from app.models.user import SAAS_FINANCE, SUPER_ADMIN, TENANT_ADMIN, User
 
 router = APIRouter(tags=["manual invoices"])
 _finance = require_role(SUPER_ADMIN, SAAS_FINANCE)
-DEFAULT_DUE_DAYS = 7
+
 
 
 class LineIn(BaseModel):
@@ -61,6 +62,7 @@ def _out(inv: ManualInvoice, names: dict[str, str]) -> dict:
         "gst_percent": inv.gst_percent, "subtotal": inv.subtotal, "gst_amount": inv.gst_amount,
         "total_amount": inv.total_amount, "notes": inv.notes, "issued_at": inv.issued_at,
         "paid_at": inv.paid_at, "cancelled_at": inv.cancelled_at, "cancel_reason": inv.cancel_reason,
+        "emailed_at": inv.emailed_at, "emailed_to": inv.emailed_to,
         "created_at": inv.created_at.isoformat() if inv.created_at else None,
     }
 
@@ -81,7 +83,7 @@ def _apply(db: Session, inv: ManualInvoice, p: DraftIn) -> None:
         raise HTTPException(status_code=404, detail="Customer not found")
     try:
         inv_date = date.fromisoformat(p.invoice_date) if p.invoice_date else date.today()
-        due = date.fromisoformat(p.due_date) if p.due_date else inv_date + timedelta(days=DEFAULT_DUE_DAYS)
+        due = date.fromisoformat(p.due_date) if p.due_date else due_date_for(_settings(db), inv_date)
     except ValueError:
         raise HTTPException(status_code=422, detail="Dates must be YYYY-MM-DD")
     try:

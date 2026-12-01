@@ -46,6 +46,9 @@ class ManualInvoice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     buyer: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     issued_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
     paid_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Last time this invoice was emailed (app/core/invoice_email.py) and the addresses it went to.
+    emailed_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    emailed_to: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancelled_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
     cancel_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_id: Mapped[str | None] = mapped_column(

@@ -34,7 +34,7 @@ def test_draft_totals_and_default_due_date(client, db_session):
     d = r.json()
     assert d["status"] == "draft" and d["invoice_number"] is None
     assert (d["subtotal"], d["gst_amount"], d["total_amount"]) == (10000, 1800, 11800)
-    assert d["due_date"] == (date(2026, 11, 27) + timedelta(days=7)).isoformat()
+    assert d["due_date"] == "2026-12-01"                     # 1st of next month (Invoice Settings default)
     # same-day due date allowed; due before invoice date refused
     assert _draft(client, t, due_date="2026-11-27").status_code == 200
     assert _draft(client, t, due_date="2026-11-20").status_code == 422

@@ -59,6 +59,36 @@ class DuplicateEmailOut(BaseModel):
 _ARCHIVED = ("archived", "deleted")
 
 
+def _plain_subject(subject: str | None) -> str:
+    # str.split() also splits on the non-breaking space mail clients put after "Fwd:".
+    return " ".join((subject or "").split()).casefold()
+
+
+def _copies_of_same_mail(db: Session, row: DuplicateEmail,
+                         statuses: tuple[str, ...]) -> list[DuplicateEmail]:
+    """The OTHER held copies of this very mail: the same customer, the same sender, the same BL
+    and the same subject - one pre-alert sent more than once, each copy with its own Message-ID.
+
+    A decision on one copy is a decision on all of them. Found live 2026-11-30 (HAWB 4489294450):
+    the sender's mail client sent one forward three times within a second; the first became the
+    job, the other two were held here. Process Anyway on one made the new job, and its twin sat on
+    the list as if nobody had looked at it - pressing it too would have made a third job.
+
+    A different mail about the same BL (a revised invoice, a new subject) is not a copy and is
+    left for its own decision."""
+    subject = _plain_subject(row.subject)
+    sender = (row.sender or "").strip().lower()
+    q = db.query(DuplicateEmail).filter(
+        DuplicateEmail.id != row.id,
+        DuplicateEmail.bl_number == row.bl_number,
+        DuplicateEmail.status.in_(statuses),
+    )
+    q = (q.filter(DuplicateEmail.tenant_id == row.tenant_id) if row.tenant_id
+         else q.filter(DuplicateEmail.tenant_id.is_(None)))
+    return [c for c in q.all()
+            if (c.sender or "").strip().lower() == sender and _plain_subject(c.subject) == subject]
+
+
 def _original_extras(db: Session, row: DuplicateEmail) -> dict:
     from app.api.v1.jobs import _erp_branch, _operator_name
     from app.models.job import Job
@@ -196,11 +226,15 @@ def archive_duplicate_email(
         DuplicateEmail.id == duplicate_id).first()
     if row is None or row.status != "pending":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    row.status = "archived"
-    row.handled_by_id = user.id
-    row.handled_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    copies = _copies_of_same_mail(db, row, ("pending",))
+    for r in (row, *copies):
+        r.status = "archived"
+        r.handled_by_id = user.id
+        r.handled_at = now
     db.commit()
-    logger.info("duplicate %s (BL %s) archived by %s", row.id, row.bl_number, user.email)
+    logger.info("duplicate %s (BL %s) archived by %s%s", row.id, row.bl_number, user.email,
+                f", with {len(copies)} other copy(ies) of the same mail" if copies else "")
     g = db.get(TemplateGroup, row.group_id) if row.group_id else None
     return _out(row, g.name if g else None, g.mode if g else None, _original_extras(db, row))
 
@@ -295,14 +329,20 @@ def process_duplicate_email(
             detail=result.get("reason") or "No job could be created from this email.",
         )
 
-    row.status = "processed"
-    row.processed_job_id = job_id
-    row.handled_by_id = user.id
-    row.handled_at = datetime.now(timezone.utc)
-    discard_raw(row)
-    row.raw_path = None
+    # The other copies of this same mail are now this job too - pending or archived alike, so
+    # neither list offers Process Anyway on them again.
+    now = datetime.now(timezone.utc)
+    copies = _copies_of_same_mail(db, row, ("pending", "archived"))
+    for r in (row, *copies):
+        r.status = "processed"
+        r.processed_job_id = job_id
+        r.handled_by_id = user.id
+        r.handled_at = now
+        discard_raw(r)
+        r.raw_path = None
     db.commit()
-    logger.info("duplicate %s (BL %s) processed into job %s by %s",
-                row.id, row.bl_number, job_id, user.email)
+    logger.info("duplicate %s (BL %s) processed into job %s by %s%s",
+                row.id, row.bl_number, job_id, user.email,
+                f", with {len(copies)} other copy(ies) of the same mail" if copies else "")
     g = db.get(TemplateGroup, row.group_id) if row.group_id else None
     return _out(row, g.name if g else None, g.mode if g else None)

@@ -6924,12 +6924,70 @@ def upload_job_document(
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-    _land_file_in_slot(db, job, template_document_id, ext, content, original_name)
+    groups = (_invoices_in_upload(db, template_document_id, content, original_name)
+              if ext == ".pdf" else [])
+    if groups:
+        from app.core.page_filter import extract_pdf_pages
+
+        for i, pages in enumerate(groups, start=1):
+            _land_file_in_slot(db, job, template_document_id, ".pdf",
+                               extract_pdf_pages(content, pages),
+                               f"{original_name or 'upload.pdf'} (invoice {i} of {len(groups)})")
+        logger.info("job %s: upload %s holds %d separate invoices (pages %s), each placed as "
+                    "its own document", job.reference, original_name, len(groups), groups)
+    else:
+        _land_file_in_slot(db, job, template_document_id, ext, content, original_name)
 
     db.commit()
     _maybe_auto_extract(db, job)
     db.refresh(job)
     return _build_detail(db, job)
+
+
+def _invoices_in_upload(db: Session, template_document_id: str, content: bytes,
+                        name: str | None) -> list[list[int]]:
+    """The separate invoices one PDF uploaded into a slot holds, as page groups - [] when it is
+    one document (or anything goes wrong: then it lands whole, exactly as it always did).
+
+    The mail and Smart Upload both split a combined multi-invoice PDF wherever the invoice
+    number printed on its pages changes (doc_sets.split_claim_pages_by_invoice_number). A file
+    put straight into a slot with that slot's own Upload button went through neither, so three
+    invoices in one PDF were read as ONE: the first one's number and date, all three products
+    under it, the other two invoices nowhere. Found live 2026-12-01, JOB-060872: "201
+    invoice-1.pdf", invoices 2490658 / 2490659 / 2490660, one a page.
+
+    Only for a slot of a type that is split everywhere else (Invoice, Packing List). The pages
+    are rendered the same way the slot renders them, and OCR is cached on the image's content,
+    so the extraction that follows reads these same pages without a second OCR call."""
+    import uuid
+
+    from app.core import doc_sets
+    from app.core.parallel_ocr import ocr_pages, workers_for
+
+    td = db.get(TemplateDocument, template_document_id)
+    doc_type = (td.doc_type or "").strip() if td else ""
+    if doc_type not in doc_sets.GROUPABLE_DOC_TYPES:
+        return []
+    work = Path(get_settings().uploads_dir) / "_slot_split" / uuid.uuid4().hex
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        original = work / "original.pdf"
+        original.write_bytes(content)
+        count = _render_pages(original, work / "pages")
+        if count < 2:
+            return []
+        got = ocr_pages([work / "pages" / f"page_{i}.png" for i in range(1, count + 1)],
+                        workers=workers_for(False), label=name or "", ocr=ocr_page_image)
+        texts = {i: (g.get("text") or "") for i, g in enumerate(got, start=1)}
+        tokens = {i: (g.get("tokens") or []) for i, g in enumerate(got, start=1)}
+        groups = doc_sets.split_claim_pages_by_invoice_number(doc_type, texts, tokens)
+    except Exception:  # noqa: BLE001 - never a reason to refuse an upload
+        logger.warning("could not check %s for several invoices - landing it whole", name,
+                       exc_info=True)
+        return []
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return groups if len(groups) > 1 else []
 
 
 @router.post("/jobs/{job_id}/documents/{job_document_id}/copy-to/{template_document_id}",

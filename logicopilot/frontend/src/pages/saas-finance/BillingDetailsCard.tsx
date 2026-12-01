@@ -66,7 +66,8 @@ export function BillingDetailsCard({ tenantId }: { tenantId: string }) {
               {financeApi.GST_STATES.map(([c, n]) => <option key={c} value={c}>{n} ({c})</option>)}
             </select>
           ), "Same state as Axiora: CGST + SGST. Other state: IGST.")}
-          {label("Billing email", <input className={field} value={d.billing_email ?? ""} onChange={(e) => set("billing_email", e.target.value)} />)}
+          {label("Invoice email - To", <input className={field} value={d.billing_email ?? ""} onChange={(e) => set("billing_email", e.target.value)} placeholder="accounts@customer.com" />, "Invoices are emailed here. Several: comma-separated.")}
+          {label("Invoice email - CC", <input className={field} value={d.billing_email_cc ?? ""} onChange={(e) => set("billing_email_cc", e.target.value)} />, "Optional, comma-separated. Your organisation CC is added too.")}
         </div>
         {label("Ship to (optional)", <textarea className={field} rows={2} value={d.billing_ship_to ?? ""} onChange={(e) => set("billing_ship_to", e.target.value)} />, "Left empty: the GSTIN is shown under Ship To.")}
         <div className="flex items-end gap-3">
