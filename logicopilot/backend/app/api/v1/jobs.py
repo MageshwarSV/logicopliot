@@ -12635,7 +12635,12 @@ def correct_field_value(
 
             _owner = db.get(_CFa, fv.custom_field_id)
         _condition = (getattr(_owner, "ai_aided_prompt", None) or "").strip() if _owner else ""
-        if _condition:
+        # A value picked from the field's own dropdown is already in the right form - the AI is
+        # for typed text only. It used to re-write a pick too: Air Export's "SEOUL - INCHEON
+        # INT', SOUTH KOREA (KRICN)" came back as "SEOUL, SOUTH KOREA (KRINC)" (2026-12-01).
+        _picked = _condition and saved.strip() in {
+            str(o).strip() for o in (getattr(_owner, "fixed_options", None) or [])}
+        if _condition and not _picked:
             from app.core.llm import ai_aided_convert
 
             saved = ai_aided_convert(saved, _condition, getattr(_owner, "display_label", None) or fv.label_name,
