@@ -10,6 +10,7 @@ import type { FinanceInvoiceRow } from "../../api/saasFinance";
 import { useFinanceInvoices } from "./useFinanceInvoices";
 import { formatInr, isOverdue, monthLabel } from "./financeFormat";
 import { ManualInvoicesPanel } from "./ManualInvoices";
+import { InvoiceEmailModal, emailedNote } from "./InvoiceEmailModal";
 
 function InvoiceStatusBadge({ row }: { row: FinanceInvoiceRow }) {
   if (row.status === "paid") {
@@ -32,6 +33,7 @@ export function SaasFinanceInvoicesPage() {
     statusFilter ? { status: statusFilter } : {},
   );
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [emailing, setEmailing] = useState<{ kind: "usage"; invoiceId: string; tenantId: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function remove(r: FinanceInvoiceRow) {
@@ -54,7 +56,12 @@ export function SaasFinanceInvoicesPage() {
     { header: "Invoice #", render: (r) => r.invoice_number },
     { header: "Period", render: (r) => monthLabel(r.period_start.slice(0, 7)) },
     { header: "Total Amount", render: (r) => <span className="font-medium">{formatInr(r.total_amount)}</span> },
-    { header: "Status", render: (r) => <InvoiceStatusBadge row={r} /> },
+    { header: "Status", render: (r) => (
+      <div>
+        <InvoiceStatusBadge row={r} />
+        {emailedNote(r.emailed_at) && <span className="mt-1 block text-xs text-slate-400">{emailedNote(r.emailed_at)}</span>}
+      </div>
+    ) },
     {
       header: "",
       render: (r) => (
@@ -66,6 +73,9 @@ export function SaasFinanceInvoicesPage() {
           >
             Preview / Download
           </button>
+          <Button variant="secondary" size="sm" onClick={() => setEmailing({ kind: "usage", invoiceId: r.id, tenantId: r.tenant_id })}>
+            Email
+          </Button>
           {r.status === "unpaid" && (
             <Button variant="secondary" size="sm" isLoading={markingId === r.id} onClick={() => markPaid(r.id, r.tenant_id)}>
               Mark Paid
@@ -118,6 +128,7 @@ export function SaasFinanceInvoicesPage() {
         )}
       </Card>
       </>)}
+      <InvoiceEmailModal target={emailing} onClose={() => setEmailing(null)} onSent={reload} />
     </AppShell>
   );
 }

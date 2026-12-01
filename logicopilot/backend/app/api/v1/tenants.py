@@ -1086,6 +1086,7 @@ class TenantBillingDetailsIO(BaseModel):
     billing_state_name: str | None = None
     billing_state_code: str | None = None
     billing_email: str | None = None
+    billing_email_cc: str | None = None
     billing_ship_to: str | None = None
 
 
@@ -1129,6 +1130,18 @@ def save_tenant_billing_details(
         data["billing_state_code"] = code.zfill(2)[:2]
         if not data.get("billing_state_name"):
             data["billing_state_name"] = GST_STATES.get(data["billing_state_code"])
+    from app.core import invoice_email as ie
+
+    for key in ("billing_email", "billing_email_cc"):   # invoice email To / CC, comma-separated
+        if data.get(key):
+            addrs = ie.split_addresses(data[key])
+            try:
+                ie.check_addresses(addrs)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
+            data[key] = ", ".join(addrs)
+            if key == "billing_email" and len(data[key]) > 255:
+                raise HTTPException(status_code=422, detail="Too many To addresses - put the rest in CC.")
     for k, v in data.items():
         setattr(tenant, k, (v.strip() if isinstance(v, str) else v) or None)
     db.commit()

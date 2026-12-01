@@ -634,7 +634,7 @@ export function AppRoutes() {
       <Route
         path="/saas-finance/invoices/:tenantId/:invoiceId/print"
         element={
-          <ProtectedRoute allowedRoles={["saas_finance"]}>
+          <ProtectedRoute allowedRoles={["saas_finance", "super_admin"]}>
             <SaasFinanceInvoicePrintPage />
           </ProtectedRoute>
         }

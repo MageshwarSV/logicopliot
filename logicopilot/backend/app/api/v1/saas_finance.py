@@ -107,7 +107,7 @@ def list_finance_invoices(
             invoice_number=inv.invoice_number, period_start=inv.period_start, period_end=inv.period_end,
             total_jobs=inv.total_jobs, total_pages=inv.total_pages, platform_fee=inv.platform_fee,
             usage_charges=inv.usage_charges, gst_amount=inv.gst_amount, total_amount=inv.total_amount,
-            status=inv.status, paid_at=inv.paid_at,
+            status=inv.status, paid_at=inv.paid_at, emailed_at=inv.emailed_at,
             removable=_invoice_removable(configs.get(inv.tenant_id), inv),
         )
         for inv in invoices
@@ -293,6 +293,10 @@ class InvoiceSettingsIO(_BaseModel):
     notes: str | None = None
     bank_details: str | None = None
     number_prefix: str | None = None
+    due_rule: str | None = None
+    email_from_name: str | None = None
+    email_from: str | None = None
+    email_cc: str | None = None
 
 
 def _settings_row(db: Session):
@@ -302,7 +306,8 @@ def _settings_row(db: Session):
     if row is None:
         row = InvoiceSettings(id=SINGLETON_ID, country="India", sac_platform="998315", sac_usage="998313",
                               terms="Due on Receipt", due_days=0, notes="Thanks for your business.",
-                              number_prefix="INV")
+                              number_prefix="INV", due_rule="next_month_first", email_from_name="Axiora Labs",
+                              email_from="sales@axioralabs.ai")
         db.add(row)
         db.flush()
     return row
@@ -334,6 +339,20 @@ def save_invoice_settings(
             data["state_code"] = data["gstin"][:2]
     if "due_days" in data and (data["due_days"] is None or not 0 <= data["due_days"] <= 365):
         raise HTTPException(status_code=422, detail="Due days must be between 0 and 365.")
+    from app.core import invoice_email as ie
+
+    if "due_rule" in data and data["due_rule"] not in ie.DUE_RULES:
+        raise HTTPException(status_code=422, detail="Due date rule must be next_month_first or days.")
+    for key in ("email_from", "email_cc"):
+        if data.get(key):
+            addrs = ie.split_addresses(data[key])
+            try:
+                ie.check_addresses(addrs)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
+            if key == "email_from" and len(addrs) != 1:
+                raise HTTPException(status_code=422, detail="The sender is one email address.")
+            data[key] = ", ".join(addrs)
     for k, v in data.items():
         setattr(row, k, (v.strip() if isinstance(v, str) else v))
     db.commit()

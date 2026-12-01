@@ -697,6 +697,7 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
     # in (INV/2026-27/0001), with Axiora's and the customer's details frozen on it.
     from sqlalchemy import func as _func
 
+    from app.core.invoice_email import due_date_for
     from app.core.tax_invoice import buyer_snapshot, financial_year, seller_snapshot, split_tax
     from app.models.invoice_settings import SINGLETON_ID, InvoiceSettings
     from app.models.tenant import Tenant
@@ -727,7 +728,7 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
             seller = seller_snapshot(inv_settings)
             buyer = buyer_snapshot(tenant_row) if tenant_row is not None else {}
             tax_mode, cgst, sgst, igst = split_tax(bill.gst_amount, seller.get("state_code"), buyer.get("state_code"))
-            due = raised + timedelta(days=inv_settings.due_days or 0)
+            due = due_date_for(inv_settings, raised)   # 1st of next month by default
             db.add(Invoice(
                 tenant_id=tenant_id,
                 invoice_number=f"{prefix}/{fy}/{next_seq:04d}",

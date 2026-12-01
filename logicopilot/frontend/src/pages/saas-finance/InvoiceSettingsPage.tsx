@@ -78,13 +78,37 @@ export function SaasFinanceInvoiceSettingsPage() {
             <div className="grid gap-4 md:grid-cols-3">
               {label("Number prefix", <input className={field} value={s.number_prefix ?? ""} onChange={(e) => set("number_prefix", e.target.value)} />, "Numbers run per financial year: INV/2026-27/0001")}
               {label("Terms", <input className={field} value={s.terms ?? ""} onChange={(e) => set("terms", e.target.value)} placeholder="Due on Receipt" />)}
-              {label("Due in (days)", <input className={field} type="number" min={0} max={365} value={s.due_days ?? 0} onChange={(e) => set("due_days", Number(e.target.value) || 0)} />, "0 = due on the invoice date")}
+              {label("Due date", (
+                <div className="flex gap-2">
+                  <select className={field} value={s.due_rule ?? "next_month_first"} onChange={(e) => set("due_rule", e.target.value)}>
+                    <option value="next_month_first">1st of next month</option>
+                    <option value="days">Days after the invoice date</option>
+                  </select>
+                  {s.due_rule === "days" && (
+                    <input className={`${field} w-24`} type="number" min={0} max={365} value={s.due_days ?? 0}
+                      onChange={(e) => set("due_days", Number(e.target.value) || 0)} />
+                  )}
+                </div>
+              ), "For invoices raised from now on")}
               {label("SAC – platform fee", <input className={field} value={s.sac_platform ?? ""} onChange={(e) => set("sac_platform", e.target.value)} placeholder="998315" />)}
               {label("SAC – document processing", <input className={field} value={s.sac_usage ?? ""} onChange={(e) => set("sac_usage", e.target.value)} placeholder="998313" />)}
             </div>
             <div className="mt-4 grid gap-4 md:grid-cols-2">
               {label("Notes", <textarea className={field} rows={3} value={s.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />)}
               {label("Bank details", <textarea className={field} rows={3} value={s.bank_details ?? ""} onChange={(e) => set("bank_details", e.target.value)} placeholder={"Bank, A/c no, IFSC"} />, "Printed at the bottom of the invoice (optional).")}
+            </div>
+          </Card>
+
+          <Card className="p-5">
+            <h2 className="mb-1 font-semibold text-slate-900 dark:text-slate-50">Invoice email</h2>
+            <p className="mb-4 text-xs text-slate-500">
+              Invoices are emailed from here with the PDF attached (Invoices → Email). Each customer's own To and CC are on
+              Customers → the customer → Billing details.
+            </p>
+            <div className="grid gap-4 md:grid-cols-3">
+              {label("Sender name", <input className={field} value={s.email_from_name ?? ""} onChange={(e) => set("email_from_name", e.target.value)} placeholder="Axiora Labs" />)}
+              {label("Sender email", <input className={field} value={s.email_from ?? ""} onChange={(e) => set("email_from", e.target.value)} placeholder="sales@axioralabs.ai" />, "The billing mailbox set up on the server")}
+              {label("CC on every invoice email", <input className={field} value={s.email_cc ?? ""} onChange={(e) => set("email_cc", e.target.value)} placeholder="accounts@axioralabs.ai" />, "Comma-separated")}
             </div>
           </Card>
 

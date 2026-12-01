@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -95,3 +95,6 @@ class Invoice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     igst_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="unpaid")
     paid_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Last time this invoice was emailed (app/core/invoice_email.py) and the addresses it went to.
+    emailed_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    emailed_to: Mapped[str | None] = mapped_column(Text, nullable=True)

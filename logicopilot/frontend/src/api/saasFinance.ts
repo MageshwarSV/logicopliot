@@ -57,6 +57,7 @@ export interface FinanceInvoiceRow {
   paid_at: string | null;
   /** Unpaid and for a month before the customer's go-live date - Finance may delete it. */
   removable?: boolean;
+  emailed_at?: string | null;
 }
 
 export interface FinanceInvoiceFilters {
@@ -131,6 +132,12 @@ export interface InvoiceSettings {
   notes?: string | null;
   bank_details?: string | null;
   number_prefix?: string | null;
+  /** next_month_first = due on the 1st of the month after the invoice date; days = + due_days. */
+  due_rule?: "next_month_first" | "days" | null;
+  /** Invoice email sender and the organisation CC (comma-separated) on every invoice email. */
+  email_from_name?: string | null;
+  email_from?: string | null;
+  email_cc?: string | null;
 }
 
 export async function getInvoiceSettings(): Promise<InvoiceSettings> {
@@ -151,6 +158,8 @@ export interface BillingDetails {
   billing_state_name?: string | null;
   billing_state_code?: string | null;
   billing_email?: string | null;
+  /** Invoice email CC for this customer (comma-separated); billing_email is the To. */
+  billing_email_cc?: string | null;
   billing_ship_to?: string | null;
 }
 
@@ -211,6 +220,7 @@ export interface ManualInvoice {
   lines: ManualInvoiceLine[]; gst_percent: number; subtotal: number; gst_amount: number; total_amount: number;
   notes: string | null; issued_at: string | null; paid_at: string | null; cancelled_at: string | null;
   cancel_reason: string | null; created_at: string | null;
+  emailed_at?: string | null; emailed_to?: string | null;
 }
 export interface ManualInvoiceDraft {
   tenant_id: string; invoice_date: string; due_date: string; period_label: string;
@@ -305,3 +315,21 @@ export const getFinCustomers = async (month?: string) =>
   (await apiClient.get<{ month: string; rows: FinCustomerRow[]; total: number }>("/finance/analytics/customers", { params: month ? { month } : undefined })).data;
 export const getFinProducts = async (fy?: number) =>
   (await apiClient.get<FinProducts>("/finance/analytics/products", { params: fy ? { fy } : undefined })).data;
+
+/** Invoice email (backend app/api/v1/invoice_email.py): the tax invoice PDF attached + a summary. */
+export type InvoiceKind = "usage" | "manual";
+export interface InvoiceEmailDraft {
+  to: string[]; cc: string[]; subject: string; body: string; from: string; filename: string;
+  invoice_number: string; customer: string; emailed_at: string | null; emailed_to: string | null;
+  mail_configured: boolean;
+}
+export async function getInvoiceEmailDraft(kind: InvoiceKind, invoiceId: string): Promise<InvoiceEmailDraft> {
+  const { data } = await apiClient.get<InvoiceEmailDraft>("/finance/invoice-email/draft", { params: { kind, invoice_id: invoiceId } });
+  return data;
+}
+export async function sendInvoiceEmail(body: {
+  kind: InvoiceKind; invoice_id: string; to: string[]; cc: string[]; subject: string; body: string;
+}): Promise<{ emailed_at: string; emailed_to: string }> {
+  const { data } = await apiClient.post<{ emailed_at: string; emailed_to: string }>("/finance/invoice-email/send", body, { timeout: 120000 });
+  return data;
+}

@@ -11,6 +11,7 @@ import * as tenantsApi from "../../api/tenants";
 import type { ManualInvoice, ManualInvoiceDraft, ManualInvoiceLine } from "../../api/saasFinance";
 import type { Tenant } from "../../types/tenant";
 import { formatInr } from "./financeFormat";
+import { InvoiceEmailModal, emailedNote } from "./InvoiceEmailModal";
 
 function errText(err: unknown, fallback: string): string {
   return axios.isAxiosError(err) && typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback;
@@ -21,10 +22,11 @@ function todayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function plusDays(iso: string, n: number): string {
+/** The 1st of the month after `iso` - Invoice Settings' default due date rule. */
+function nextMonthFirst(iso: string): string {
   const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const n = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
 const ddmmyyyy = (iso: string | null) => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "—");
@@ -39,7 +41,7 @@ const STATUS_LABEL: Record<ManualInvoice["status"], string> = { draft: "Draft", 
 
 function emptyDraft(): ManualInvoiceDraft {
   const t = todayIso();
-  return { tenant_id: "", invoice_date: t, due_date: plusDays(t, 7), period_label: "", gst_percent: 18, notes: "",
+  return { tenant_id: "", invoice_date: t, due_date: nextMonthFirst(t), period_label: "", gst_percent: 18, notes: "",
     lines: [{ description: "", sac: "", qty: 1, rate: 0 }] };
 }
 
@@ -100,10 +102,10 @@ function Editor({ open, initial, editingId, issuedNumber, tenants, onClose, onSa
           <div>
             <label className={label}>Invoice date</label>
             <input type="date" value={d.invoice_date} className={field}
-              onChange={(e) => setD({ ...d, invoice_date: e.target.value, due_date: d.due_date < e.target.value ? e.target.value : d.due_date })} />
+              onChange={(e) => setD({ ...d, invoice_date: e.target.value, due_date: e.target.value ? nextMonthFirst(e.target.value) : d.due_date })} />
           </div>
           <div>
-            <label className={label}>Due date <span className="text-slate-400">(7 days by default)</span></label>
+            <label className={label}>Due date <span className="text-slate-400">(1st of next month by default)</span></label>
             <input type="date" value={d.due_date} min={d.invoice_date} onChange={(e) => setD({ ...d, due_date: e.target.value })} className={field} />
           </div>
           <div className="sm:col-span-2">
@@ -191,6 +193,7 @@ export function ManualInvoicesPanel() {
       lines: r.lines.map((l) => ({ description: l.description, sac: l.sac, qty: l.qty, rate: l.rate })) } });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [emailing, setEmailing] = useState<{ kind: "manual"; invoiceId: string; tenantId: string } | null>(null);
 
   async function load() {
     try {
@@ -262,7 +265,10 @@ export function ManualInvoicesPanel() {
                 <td className="whitespace-nowrap px-4 py-3">{ddmmyyyy(r.invoice_date)}</td>
                 <td className="whitespace-nowrap px-4 py-3">{ddmmyyyy(r.due_date)}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">{formatInr(r.total_amount)}</td>
-                <td className="px-4 py-3"><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${STATUS[r.status]}`}>{STATUS_LABEL[r.status]}</span></td>
+                <td className="px-4 py-3">
+                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${STATUS[r.status]}`}>{STATUS_LABEL[r.status]}</span>
+                  {emailedNote(r.emailed_at) && <span className="mt-1 block whitespace-nowrap text-xs text-slate-400">{emailedNote(r.emailed_at)}</span>}
+                </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap justify-end gap-1.5">
                     <button type="button" onClick={() => window.open(`/saas-finance/invoices/${r.tenant_id}/${r.id}/print?manual=1`, "_blank", "noopener")}
@@ -278,6 +284,10 @@ export function ManualInvoicesPanel() {
                         <button type="button" disabled={busy === r.id} className={`${btn} text-rose-600 hover:bg-rose-50`}
                           onClick={() => window.confirm("Delete this draft?") && act(r, () => financeApi.deleteManualInvoice(r.id))}>Delete</button>
                       </>
+                    )}
+                    {(r.status === "issued" || r.status === "paid") && (
+                      <button type="button" className={`${btn} border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200`}
+                        onClick={() => setEmailing({ kind: "manual", invoiceId: r.id, tenantId: r.tenant_id })}>Email</button>
                     )}
                     {r.status === "issued" && (
                       <>
@@ -308,6 +318,7 @@ export function ManualInvoicesPanel() {
       <Editor open={editor.open} initial={editor.draft} editingId={editor.id} issuedNumber={editor.number} tenants={tenants}
         onClose={() => setEditor({ ...editor, open: false })}
         onSaved={() => { setEditor({ ...editor, open: false }); load(); }} />
+      <InvoiceEmailModal target={emailing} onClose={() => setEmailing(null)} onSent={load} />
     </div>
   );
 }
