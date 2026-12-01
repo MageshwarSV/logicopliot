@@ -81,8 +81,10 @@ Set on Template Settings (Step 6) or on Document Processing:
 ### Hiding a field from the job screen
 A document's Screen Designer layout can list fields under `hidden` (set through the API, e.g.
 "LUT No" on Sea/Air Export). Those fields are still extracted, saved and sent to the ERP - they
-just never show on the job screen, not even under "Other". Placing a hidden field in a section
-or on the product card shows it again. Saves from the Screen Designer page keep the list.
+just never show on the job screen, not even under "Other", and a hidden document field's
+cross-document check is skipped on Cross Docs Verification (the link itself is kept). Placing a
+hidden field in a section or on the product card shows both again. Saves from the Screen Designer
+page keep the list.
 
 ### Combined Description per consignee
 The job screen's Combined Description Configuration remembers one format per consignee. The
