@@ -28,7 +28,10 @@ each has in Draft, Approved and In action. Clicking a skill area opens its skill
 
 ## How it works - Teach a skill, a five-step wizard
 The Studio opens on **Teach a skill**. The side menu has only **Teach a skill**, **All skills** and
-**Skill library**. One step on screen at a time, with a step bar at the top and **Back / Next**:
+**Skill library**. One step on screen at a time, with a step bar at the top and **Back / Next** on
+every step (inside *Where it applies* each question also has its own Back). Going back after the
+skill was added and changing it updates the same draft (*Save Changes to This Skill*) - no duplicate -
+and clears its test, so it is tested again:
 1. **Say it.** Pick *Teaching for* (a customer, or all customers). Tap the mic and speak (Tamil,
    Hindi, English or mixed), or type. Two windows side by side: what you said, and its English
    (filled in automatically - names, codes and numbers copied exactly; correct it if needed). The

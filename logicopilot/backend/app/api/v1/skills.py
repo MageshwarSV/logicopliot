@@ -365,6 +365,7 @@ def _example_view(db: Session, r: SkillRule) -> dict | None:
 
 
 class RulePatch(BaseModel):
+    rule_type: str | None = None
     title: str | None = None
     plain: str | None = None
     when: list[Condition] | None = None
@@ -393,6 +394,12 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
     if r is None:
         raise HTTPException(status_code=404, detail="No such skill")
     data = payload.model_dump(exclude_unset=True)
+    if "rule_type" in data and data["rule_type"] not in sl.RULE_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unknown skill type: {data['rule_type']}")
+    # Anything but a status change makes the last test out of date - the skill is tested again.
+    if set(data) - {"status"}:
+        r.tested_at = None
+        r.test_result = None
     if "status" in data:
         if data["status"] not in STATUSES:
             raise HTTPException(status_code=400, detail="Status must be draft, approved or retired.")

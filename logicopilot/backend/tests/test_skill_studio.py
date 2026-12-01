@@ -359,3 +359,22 @@ def test_import_importer_list_comes_from_the_dump_india_only(client, db_session)
     login(client, "sa7@x.com")
     out = client.get("/api/v1/skills/parties", params={"customer_id": t.id, "q": "nokia", "template_id": g.id}).json()
     assert out["names"] == ["NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED"]
+
+
+def test_editing_a_skill_clears_its_test(client, db_session):
+    from app.models.template_group import TemplateGroup
+
+    t = make_tenant(db_session, name="4S Logistics")
+    g = TemplateGroup(tenant_id=t.id, name="Air import", status="approved", mode="Air Import")
+    db_session.add(g)
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa8@x.com")
+    login(client, "sa8@x.com")
+    card = {"skill_id": None, "proposed_skill": {"set_key": "deciding", "name": "Insurance"}, "rule_type": "default_value",
+            "title": "Nokia insurance", "plain": "x", "then": {"value": "0.12"}, "scope_kind": "customer", "tenant_id": t.id,
+            "applies_in": "cargora", "template_id": g.id, "page_key": "additional", "job_field": "insurance_percentage"}
+    rid = client.post("/api/v1/skills/rules", json={"cards": [card]}).json()["rules"][0]["id"]
+    assert client.post(f"/api/v1/skills/rules/{rid}/test").json()["rule"]["tested_at"]
+    out = client.patch(f"/api/v1/skills/rules/{rid}", json={"then": {"value": "0.018"}, "rule_type": "default_value"}).json()
+    assert out["tested_at"] is None and out["then"]["value"] == "0.018"
+    assert client.patch(f"/api/v1/skills/rules/{rid}", json={"rule_type": "bogus"}).status_code == 400

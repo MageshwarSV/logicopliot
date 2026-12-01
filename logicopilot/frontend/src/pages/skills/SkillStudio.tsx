@@ -316,7 +316,15 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
     try {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, where_done: _w, template_name: _t, ...c }) => c);
-      const added = await api.saveRules(noteId, clean);
+      let added: SkillRule[];
+      if (savedSkills.length === clean.length) {
+        // Came back after adding: update the same drafts (their test is cleared and run again).
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        added = await Promise.all(clean.map(({ proposed_skill: _p, skill_id, ...c }, i) =>
+          api.patchRule(savedSkills[i].id, { ...(c as Partial<SkillRule>), ...(skill_id ? { skill_id } : {}) })));
+      } else {
+        added = await api.saveRules(noteId, clean);
+      }
       setSavedSkills(added);
       setStep(4);
       onSaved();
@@ -435,7 +443,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
                 onChange={(next) => setCards((cs) => cs.map((x, j) => (j === i ? { ...x, ...next } : x)))} />
             ))}
           </div>
-          {footer(() => setStep(1), <button type="button" className={btnPrimary} disabled={!kept.length} onClick={() => setStep(3)}>Next →</button>)}
+          {footer(savedSkills.length ? null : () => setStep(1), <button type="button" className={btnPrimary} disabled={!kept.length} onClick={() => setStep(3)}>Next →</button>)}
         </>}
 
         {step === 3 && <>
@@ -450,7 +458,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
             ))}
           </div>
           {footer(() => setStep(2), <button type="button" className={btnPrimary} disabled={busy !== "" || kept.some((c) => !c.where_done)} onClick={save}>
-            {busy === "save" ? "Adding…" : kept.length === 1 ? "Add This Skill as Draft" : `Add These ${kept.length} Skills as Draft`}</button>)}
+            {busy === "save" ? "Saving…" : savedSkills.length ? (kept.length === 1 ? "Save Changes to This Skill" : "Save Changes to These Skills") : kept.length === 1 ? "Add This Skill as Draft" : `Add These ${kept.length} Skills as Draft`}</button>)}
         </>}
 
         {step === 4 && <>
@@ -472,7 +480,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
               </div>
             ))}
           </div>
-          {footer(null, <button type="button" className={btnPrimary} disabled={savedSkills.some((r) => r.testable && !r.tested_at)} onClick={() => setStep(5)}>Next →</button>)}
+          {footer(() => setStep(3), <button type="button" className={btnPrimary} disabled={savedSkills.some((r) => r.testable && !r.tested_at)} onClick={() => setStep(5)}>Next →</button>)}
         </>}
 
         {step === 5 && <>
@@ -490,7 +498,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
               </div>
             ))}
           </div>
-          {footer(null, <>
+          {footer(() => setStep(4), <>
             <button type="button" className={btn} onClick={onOpenRules}>See all skills</button>
             <button type="button" className={btnPrimary} onClick={reset}>Teach another skill</button>
           </>)}
@@ -643,8 +651,10 @@ type WhereStep = "applies" | "customer" | "template" | "page" | "field" | "scree
 function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta; onChange: (c: Partial<RuleCard>) => void }) {
   // What is already known counts as answered: where (from what was said) and the customer (from
   // "Teaching for"). Every answer can still be changed from its row.
-  const [done, setDone] = useState<Partial<Record<WhereStep, boolean>>>(() => ({
-    applies: true, customer: Boolean(card.scope_kind === "customer" && card.tenant_id) }));
+  const [done, setDone] = useState<Partial<Record<WhereStep, boolean>>>(() => (card.where_done
+    // Back from a later step: every answer is already given - keep them ticked.
+    ? { applies: true, customer: true, stream: true, template: true, page: true, field: true, screen: true, extras: true }
+    : { applies: true, customer: Boolean(card.scope_kind === "customer" && card.tenant_id) }));
   const [editing, setEditing] = useState<WhereStep | null>(null);
   const [templates, setTemplates] = useState<TemplateOption[] | null>(null);
   const [detail, setDetail] = useState<TemplateDetail | null>(null);
@@ -716,7 +726,10 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
                   <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setEditing(st)}>Change</button>
                 </>}
               </div>
-              {isCur && <div className="mt-3 grid gap-3 pl-9">{body(st)}</div>}
+              {isCur && <div className="mt-3 grid gap-3 pl-9">
+                {body(st)}
+                {i > 0 && <div><button type="button" className="text-xs font-semibold text-slate-500 hover:text-violet-600" onClick={() => setEditing(steps[i - 1])}>← Back to “{question[steps[i - 1]]}”</button></div>}
+              </div>}
             </li>
           );
         })}
