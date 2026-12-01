@@ -17,6 +17,9 @@ A Super Admin checks the cards, saves them, and later approves or retires each s
 **First version:** skills are captured, tested on past jobs and approved here. No job uses them yet -
 applying them on jobs is the next phase.
 
+**On / off:** `frontend/src/features/skillStudio.ts` (`SKILL_STUDIO_ENABLED`). Off hides the header
+icon and the page; the backend and its data stay deployed.
+
 Opened from the microphone icon in the header (Super Admin only); it opens in a new tab like the
 Knowledge Hub.
 
