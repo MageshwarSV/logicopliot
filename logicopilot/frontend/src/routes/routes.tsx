@@ -366,6 +366,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/tenant-admin/invoices/:tenantId/:invoiceId/print"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+            <SaasFinanceInvoicePrintPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/tenant-admin/subscription"
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>

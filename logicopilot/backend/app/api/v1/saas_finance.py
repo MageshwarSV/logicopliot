@@ -97,6 +97,10 @@ def list_finance_invoices(
         q = q.filter(Invoice.period_start <= f"{period_to}-01")
     invoices = q.order_by(Invoice.period_start.desc()).all()
     tenant_names = {t.id: t.name for t in db.query(Tenant).all()}
+    from app.api.v1.tenants import _invoice_removable
+    from app.models.tenant_billing_config import TenantBillingConfig
+
+    configs = {c.tenant_id: c for c in db.query(TenantBillingConfig).all()}
     return [
         FinanceInvoiceRow(
             id=inv.id, tenant_id=inv.tenant_id, tenant_name=tenant_names.get(inv.tenant_id, "—"),
@@ -104,6 +108,7 @@ def list_finance_invoices(
             total_jobs=inv.total_jobs, total_pages=inv.total_pages, platform_fee=inv.platform_fee,
             usage_charges=inv.usage_charges, gst_amount=inv.gst_amount, total_amount=inv.total_amount,
             status=inv.status, paid_at=inv.paid_at,
+            removable=_invoice_removable(configs.get(inv.tenant_id), inv),
         )
         for inv in invoices
     ]

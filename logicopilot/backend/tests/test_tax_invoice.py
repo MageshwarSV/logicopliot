@@ -41,6 +41,7 @@ def _tenant_with_billing(db_session, name, gstin):
     db_session.add(cfg)
     db_session.commit()
     cfg.created_at = datetime.now(timezone.utc) - timedelta(days=75)   # ~2 finished months
+    cfg.billing_start_date = cfg.created_at.date().replace(day=1).isoformat()   # gone live then
     db_session.commit()
     return t
 

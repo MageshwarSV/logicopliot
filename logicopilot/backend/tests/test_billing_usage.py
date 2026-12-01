@@ -63,6 +63,11 @@ def _make_job_with_pages(db_session, tenant, group, template_doc, *, pages, crea
 
 
 def _save_billing_config(db_session, tenant, *, created_at=None, **overrides):
+    # Billing starts only from a go-live date (billing.billing_started): live from the 1st of
+    # the month pricing was saved, unless the test sets its own.
+    if "billing_start_date" not in overrides:
+        from datetime import datetime as _dt, timezone as _tz
+        overrides["billing_start_date"] = (created_at or _dt.now(_tz.utc)).date().replace(day=1).isoformat()
     config = TenantBillingConfig(tenant_id=tenant.id, **overrides)
     db_session.add(config)
     db_session.commit()
@@ -80,7 +85,8 @@ def test_current_month_usage_is_live_and_not_finalized(client, db_session):
     tdoc = _make_template_document(db_session, tenant, group)
     now = datetime.now(timezone.utc)
     _make_job_with_pages(db_session, tenant, group, tdoc, pages=10, created_at=now)
-    _save_billing_config(db_session, tenant, created_at=now - timedelta(days=5))
+    _save_billing_config(db_session, tenant, created_at=now - timedelta(days=5),
+                         billing_start_date=now.date().replace(day=1).isoformat())
 
     resp = client.get(f"/api/v1/tenants/{tenant.id}/billing/usage")
     assert resp.status_code == 200, resp.text
@@ -333,3 +339,42 @@ def test_no_invoice_finalized_for_a_month_before_go_live(client, db_session):
     }
     assert two_months_ago_start.date().isoformat() not in periods
     assert last_month_start.date().isoformat() in periods
+
+
+def test_no_go_live_date_means_nothing_billed_and_no_invoice(client, db_session):
+    """Work not started (no billing_start_date): no invoice for past months, the live month bills
+    0 and says so. Once a go-live date is set, billing starts from that month only."""
+    tenant = make_tenant(db_session)
+    _login_super_admin(client, db_session)
+    group = _make_group(db_session, tenant)
+    tdoc = _make_template_document(db_session, tenant, group)
+    now = datetime.now(timezone.utc)
+    _make_job_with_pages(db_session, tenant, group, tdoc, pages=10, created_at=now)
+    config = _save_billing_config(db_session, tenant, created_at=now - timedelta(days=70),
+                                  billing_start_date=None, cargora_monthly_fee=4999.0)
+    body = client.get(f"/api/v1/tenants/{tenant.id}/billing/usage").json()
+    assert body["billing_started"] is False and body["total_amount"] == 0 and body["total_pages"] == 10
+    assert client.get(f"/api/v1/tenants/{tenant.id}/billing/invoices").json() == []
+    nxt = (now.date().replace(day=1) + timedelta(days=32)).replace(day=1)
+    config.billing_start_date = nxt.isoformat()                       # goes live next month
+    db_session.commit()
+    assert client.get(f"/api/v1/tenants/{tenant.id}/billing/invoices").json() == []
+    assert client.get(f"/api/v1/tenants/{tenant.id}/billing/usage").json()["billing_started"] is False
+
+
+def test_an_invoice_raised_before_go_live_can_be_deleted(client, db_session):
+    tenant = make_tenant(db_session)
+    _login_super_admin(client, db_session)
+    now = datetime.now(timezone.utc)
+    last_month = (now.date().replace(day=1) - timedelta(days=1)).replace(day=1)
+    config = _save_billing_config(db_session, tenant, created_at=now - timedelta(days=70),
+                                  billing_start_date=last_month.isoformat())
+    [inv] = client.get(f"/api/v1/tenants/{tenant.id}/billing/invoices").json()
+    assert inv["removable"] is False                                   # live that month: kept
+    assert client.delete(f"/api/v1/tenants/{tenant.id}/billing/invoices/{inv['id']}").status_code == 409
+    config.billing_start_date = None                                   # work had not started
+    db_session.commit()
+    [inv] = client.get(f"/api/v1/tenants/{tenant.id}/billing/invoices").json()
+    assert inv["removable"] is True
+    assert client.delete(f"/api/v1/tenants/{tenant.id}/billing/invoices/{inv['id']}").status_code == 204
+    assert client.get(f"/api/v1/tenants/{tenant.id}/billing/invoices").json() == []   # not raised again

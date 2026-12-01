@@ -77,8 +77,10 @@ flowchart TD
 | Bill from the permanent ledger, not live page counts | Deleting pages or jobs must not erase incurred cost |
 | Excel: 20 rows = 1 page, min 1 per non-empty sheet (agreed 2026-11-19, re-confirmed 2026-11-23) | Classification and server work cost money even when a sheet is not extracted. A "40 table rows" variant was tried and dropped - **do not change without the owner's explicit confirmation** |
 | "Not Required" (unmatched) pages go through the normal tiers | A separate flat rate was tried on 2026-11-09 and reverted the same day; the columns stay but are always 0 |
-| Platform fee pro-rated only in the go-live month (`billing_start_date`) | Go-live on the 15th of a 31-day month bills 17/31; earlier months bill nothing |
-| No invoice for months before billing was configured | Never manufacture invoices for history that was never billed |
+| **Billing starts on the go-live date** (`billing_start_date`, Pricing & Plans → Billing start date). No date yet = work not started: nothing is billed (no platform fee, no page charges) and no invoice is raised (since 1 Dec 2026) | A customer still onboarding must not get invoices. Set the date when their work actually starts |
+| Platform fee pro-rated only in the go-live month | Go-live on the 15th of a 31-day month bills 17/31; earlier months bill nothing |
+| No invoice for months before go-live, or before pricing was saved | Never manufacture invoices for history that was never billed |
+| An unpaid monthly invoice for a month before go-live (or with no go-live date) can be **deleted** (Invoices → Delete) | Removes an invoice raised by mistake; it is not raised again while the go-live date is later. Any other invoice cannot be deleted |
 | A raised invoice keeps the seller/buyer details it was raised with | A tax invoice must not change after issue |
 | The server works out the online payment amount | The browser never sends an amount, so it cannot change one |
 
@@ -128,6 +130,9 @@ as issued; the customer's details and the CGST + SGST / IGST split are taken aga
 in the same financial year as its number. A paid invoice must be marked unpaid first; a cancelled one
 cannot be edited.
 
+The customer's Tenant Admin sees issued, paid and cancelled manual invoices (never drafts) on their
+**Invoices** page under **Other invoices**, with **View / Download**. They pay these by bank transfer.
+
 ## Online payment (Razorpay)
 1. The server creates an order for invoice total + the gateway charge passed on to the tenant (a
    percentage, plus GST on that charge).
@@ -140,7 +145,7 @@ If the gateway keys are not set, the Pay now button is simply not offered.
 ## Screens
 | Who | Screen |
 |---|---|
-| Tenant Admin | Billing & Usage (`frontend/src/pages/billing/BillingUsagePage.tsx`, per-job table `components/billing/JobBillingTable.tsx`) |
+| Tenant Admin | Billing & Usage (`frontend/src/pages/billing/BillingUsagePage.tsx`, per-job table `components/billing/JobBillingTable.tsx`), Invoices (`pages/tenant-admin/InvoicesPage.tsx` - monthly invoices with Pay now, plus Other invoices = manual) |
 | SaaS Finance | `frontend/src/pages/saas-finance/`: Dashboard (`DashboardPage.tsx`, `BusinessAnalytics.tsx` - revenue net of GST, investor view), Customers (view only), Customer detail, Usage & Billing, Invoices (+ Manual), Invoice print, Payments, Invoice Settings, Pricing & Plans (edit each customer's pricing, `components/TenantPricingForm.tsx`), Reports (CSV / Excel export) |
 
 ## Where in the code

@@ -231,6 +231,8 @@ export interface BillingUsage {
   gst_percent: number;
   gst_amount: number;
   total_amount: number;
+  /** false before the customer's go-live date (or with none set) - nothing is billed. */
+  billing_started?: boolean;
 }
 
 export interface Invoice {

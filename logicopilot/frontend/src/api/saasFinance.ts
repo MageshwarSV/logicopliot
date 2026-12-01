@@ -55,6 +55,8 @@ export interface FinanceInvoiceRow {
   total_amount: number;
   status: "unpaid" | "paid";
   paid_at: string | null;
+  /** Unpaid and for a month before the customer's go-live date - Finance may delete it. */
+  removable?: boolean;
 }
 
 export interface FinanceInvoiceFilters {
@@ -245,6 +247,19 @@ export async function cancelManualInvoice(id: string, reason: string): Promise<M
 export async function getManualTaxInvoice(id: string): Promise<TaxInvoice> {
   const { data } = await apiClient.get<TaxInvoice>(`/finance/manual-invoices/${id}/print`);
   return data;
+}
+/** A customer's own manual invoices (issued, paid, cancelled - never drafts for a Tenant Admin). */
+export async function listCustomerManualInvoices(tenantId: string): Promise<ManualInvoice[]> {
+  const { data } = await apiClient.get<ManualInvoice[]>(`/tenants/${tenantId}/billing/manual-invoices`);
+  return data;
+}
+export async function getCustomerManualTaxInvoice(tenantId: string, id: string): Promise<TaxInvoice> {
+  const { data } = await apiClient.get<TaxInvoice>(`/tenants/${tenantId}/billing/manual-invoices/${id}/print`);
+  return data;
+}
+/** Deletes a monthly invoice raised for a month the customer was not live in (removable). */
+export async function deleteUsageInvoice(tenantId: string, invoiceId: string): Promise<void> {
+  await apiClient.delete(`/tenants/${tenantId}/billing/invoices/${invoiceId}`);
 }
 
 /** Business analytics (backend app/core/finance_analytics.py). Revenue is net of GST. */

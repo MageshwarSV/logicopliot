@@ -10,6 +10,17 @@ import * as tenantsApi from "../../api/tenants";
 import type { Invoice } from "../../api/tenants";
 import * as paymentsApi from "../../api/payments";
 import type { PaymentOptions } from "../../api/payments";
+import * as financeApi from "../../api/saasFinance";
+import type { ManualInvoice } from "../../api/saasFinance";
+
+const ddmmyyyy = (iso: string) => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso);
+
+function ManualStatusPill({ status }: { status: ManualInvoice["status"] }) {
+  if (status === "cancelled") {
+    return <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">Cancelled</span>;
+  }
+  return <StatusPill status={status === "paid" ? "paid" : "unpaid"} />;
+}
 
 function formatInr(n: number): string {
   return `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -63,7 +74,8 @@ type RazorpayCtor = new (options: Record<string, unknown>) => RazorpayInstance;
 
 /** Invoices, split out of Billing & Usage into its own sidebar destination. "View" jumps to the
  *  Usage page scoped to that invoice's month. A Tenant Admin can pay an unpaid invoice online
- *  (Pay now, Razorpay); bank transfer details stay shown for anyone who prefers that. */
+ *  (Pay now, Razorpay); bank transfer details stay shown for anyone who prefers that. Manual
+ *  (one-off) invoices from SaaS Finance are listed below as "Other invoices", with View / Download. */
 export function InvoicesPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -75,6 +87,7 @@ export function InvoicesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Invoice | null>(null);
   const [paying, setPaying] = useState<string | null>(null);
+  const [manual, setManual] = useState<ManualInvoice[]>([]);
 
   const load = useCallback(() => {
     if (!tenantId) return;
@@ -84,8 +97,11 @@ export function InvoicesPage() {
     paymentsApi
       .getPaymentOptions(tenantId)
       .then(setOptions, () => setOptions(null))
-      .then(() => tenantsApi.listInvoices(tenantId))
-      .then(setInvoices)
+      .then(() => Promise.all([
+        tenantsApi.listInvoices(tenantId),
+        financeApi.listCustomerManualInvoices(tenantId).catch(() => [] as ManualInvoice[]),
+      ]))
+      .then(([usage, other]) => { setInvoices(usage); setManual(other); })
       .catch((err) => setError(errText(err, "Could not load invoices.")))
       .finally(() => setLoading(false));
   }, [tenantId]);
@@ -154,7 +170,7 @@ export function InvoicesPage() {
         {loading ? (
           <p className="py-10 text-center text-sm text-slate-400">Loading…</p>
         ) : invoices.length === 0 ? (
-          <p className="py-10 text-center text-sm text-slate-400">No invoices raised yet.</p>
+          <p className="py-10 text-center text-sm text-slate-400">No monthly invoices raised yet.</p>
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -200,7 +216,48 @@ export function InvoicesPage() {
         )}
       </Card>
 
-      {options?.bank_details && invoices.some((i) => i.status === "unpaid") && (
+      {manual.length > 0 && (
+        <Card className="mt-4 p-5">
+          <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-slate-100">Other invoices</h3>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-400 dark:border-slate-800">
+                <th className="py-2 font-medium">Invoice #</th>
+                <th className="py-2 font-medium">For</th>
+                <th className="py-2 font-medium">Date</th>
+                <th className="py-2 font-medium">Due</th>
+                <th className="py-2 font-medium">Total</th>
+                <th className="py-2 font-medium">Status</th>
+                <th className="py-2 font-medium" />
+              </tr>
+            </thead>
+            <tbody>
+              {manual.map((m) => (
+                <tr key={m.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800/60">
+                  <td className="py-2 text-slate-700 dark:text-slate-300">{m.invoice_number}</td>
+                  <td className="py-2 text-slate-700 dark:text-slate-300">
+                    {m.lines[0]?.description || "—"}
+                    {m.period_label ? <span className="text-slate-400"> ({m.period_label})</span> : null}
+                  </td>
+                  <td className="py-2 text-slate-700 dark:text-slate-300">{ddmmyyyy(m.invoice_date)}</td>
+                  <td className="py-2 text-slate-700 dark:text-slate-300">{ddmmyyyy(m.due_date)}</td>
+                  <td className="py-2 font-medium text-slate-900 dark:text-slate-100">{formatInr(m.total_amount)}</td>
+                  <td className="py-2"><ManualStatusPill status={m.status} /></td>
+                  <td className="py-2 text-right whitespace-nowrap">
+                    <Button variant="ghost" size="sm"
+                      onClick={() => window.open(`/tenant-admin/invoices/${m.tenant_id}/${m.id}/print?manual=1`, "_blank", "noopener")}>
+                      View / Download
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-2 text-xs text-slate-500">One-off invoices, such as a dedicated server. Pay these by bank transfer.</p>
+        </Card>
+      )}
+
+      {options?.bank_details && (invoices.some((i) => i.status === "unpaid") || manual.some((m) => m.status === "issued")) && (
         <Card className="mt-4 p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             {canPay ? "Prefer a bank transfer?" : "Pay by bank transfer"}

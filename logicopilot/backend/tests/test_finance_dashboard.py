@@ -51,6 +51,11 @@ def _make_job_with_pages(db_session, tenant, group, template_doc, *, pages, crea
 
 
 def _save_billing_config(db_session, tenant, *, created_at=None, **overrides):
+    # Billing starts only from a go-live date (billing.billing_started): live from the 1st of
+    # the month pricing was saved, unless the test sets its own.
+    if "billing_start_date" not in overrides:
+        from datetime import datetime as _dt, timezone as _tz
+        overrides["billing_start_date"] = (created_at or _dt.now(_tz.utc)).date().replace(day=1).isoformat()
     config = TenantBillingConfig(tenant_id=tenant.id, **overrides)
     db_session.add(config)
     db_session.commit()
