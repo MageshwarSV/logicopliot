@@ -57,7 +57,8 @@ value feeding another column is untouched.
 
 On the job screen, a box that feeds a country or currency column becomes a **search dropdown
 that saves the code**, and saving checks it. A box with its own AI-aided condition keeps that
-behaviour instead.
+behaviour instead. The AI-aided condition rewrites only what the operator **typed**: a value
+picked exactly from the box's own dropdown is saved as picked.
 Names shown in the country list are the plain short names the operator recognises - KR shows as
 "Korea" (typing "South Korea" still finds it); North Korea is KP.
 
