@@ -9,7 +9,9 @@ voice or typed teaching note, kept with every rule made from it.
 First version: capture and store only. Nothing here is read by the job pipeline yet."""
 from __future__ import annotations
 
-from sqlalchemy import JSON, Integer, String, Text
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -103,6 +105,10 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     page_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     page_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     erp_screen: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # Test (2026-12-02): the rule run against the template's recent jobs - when, and the summary
+    # with one line per job (what the field holds now, what the rule says, agrees / differs / fills).
+    tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    test_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

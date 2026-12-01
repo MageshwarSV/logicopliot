@@ -250,3 +250,49 @@ def test_template_pages_fields_and_erp_screens(client, db_session):
     other = make_tenant(db_session, name="Other CHA")
     bad = dict(card, tenant_id=other.id)
     assert client.post("/api/v1/skills/rules", json={"cards": [bad]}).status_code == 400
+
+
+def test_rule_test_then_approve(client, db_session):
+    from app.models.custom_field import CustomField
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    t = make_tenant(db_session, name="4S Logistics")
+    g = TemplateGroup(tenant_id=t.id, name="Air import", status="approved", mode="Air Import")
+    db_session.add(g)
+    db_session.commit()
+    db_session.add(CustomField(tenant_id=t.id, group_id=g.id, label_name="insurance_percentage", kind="hardcoded", ask_operator=True))
+    jobs = []
+    for ref, importer, ins in (("J1", "NOKIA SOLUTIONS AND NETWORKS INDIA PVT LTD", "0.018"),
+                               ("J2", "Nokia Solutions and Networks India Private Limited", "1.125"),
+                               ("J3", "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", ""),
+                               ("J4", "JUNIPER NETWORKS INDIA", "0.5")):
+        j = Job(tenant_id=t.id, group_id=g.id, reference=ref, status="extracted")
+        db_session.add(j)
+        db_session.commit()
+        jobs.append(j)
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Consignee", extracted_value=importer))
+        if ins:
+            db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="insurance_percentage", extracted_value=ins))
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa6@x.com")
+    login(client, "sa6@x.com")
+    card = {"skill_id": None, "proposed_skill": {"set_key": "deciding", "name": "Insurance"}, "rule_type": "default_value",
+            "title": "Nokia insurance", "plain": "x", "then": {"field": "invoice.insurance", "value": "0.018"},
+            "scope_kind": "customer", "tenant_id": t.id, "applies_in": "cargora", "template_id": g.id,
+            "page_key": "additional", "page_name": "Additional Details", "job_field": "insurance_percentage",
+            "job_field_display": "Insurance Rate (%)", "party_name": "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED",
+            "example_job_id": jobs[1].id}
+    rule = client.post("/api/v1/skills/rules", json={"cards": [card]}).json()["rules"][0]
+    assert rule["testable"] and rule["tested_at"] is None
+    assert client.patch(f"/api/v1/skills/rules/{rule['id']}", json={"status": "approved"}).status_code == 400   # test first
+    out = client.post(f"/api/v1/skills/rules/{rule['id']}/test").json()
+    res = out["result"]
+    assert (res["checked"], res["matched"], res["agrees"], res["differs"], res["fills"]) == (4, 3, 1, 1, 1)
+    assert res["lines"][0]["reference"] == "J2" and res["lines"][0]["example"]          # the example job first
+    assert out["rule"]["tested_at"]
+    assert client.patch(f"/api/v1/skills/rules/{rule['id']}", json={"status": "approved"}).json()["status"] == "approved"
+    # a knowledge note cannot be tested and needs no test to be approved
+    note = client.post("/api/v1/skills/rules", json={"cards": [dict(card, rule_type="knowledge_note")]}).json()["rules"][0]
+    assert not note["testable"] and client.post(f"/api/v1/skills/rules/{note['id']}/test").json()["result"]["testable"] is False
+    assert client.patch(f"/api/v1/skills/rules/{note['id']}", json={"status": "approved"}).status_code == 200

@@ -371,3 +371,69 @@ def understand(db: Session, text: str, *, customer_name: str | None = None) -> d
     rules = [_clean_card(c, skill_keys, set_keys) for c in (data.get("rules") or []) if isinstance(c, dict)]
     questions = [str(q) for q in (data.get("questions") or []) if str(q).strip()][:6]
     return {"english": str(data.get("english") or ""), "questions": questions, "rules": rules}
+
+
+# ------------------------------------------------------------------------------------ test
+_PARTY_LABELS = ("ERP Consignee Name", "Consignee", "consignee_full_name", "consignee_name",
+                 "Document Importer Name")
+TEST_JOBS = 30
+
+
+def testable(rule) -> str:
+    """"" when the rule can be tested on jobs, else why not (shown on the card)."""
+    if rule.rule_type == "knowledge_note":
+        return "A knowledge note is guidance only - there is nothing to test."
+    if rule.applies_in != "cargora":
+        return "ERP rules are tested when Cargora works in the ERP (a later phase)."
+    if not rule.template_id or not rule.job_field:
+        return "Pick the template and the field (Where it applies) to test this rule."
+    if not str((rule.then or {}).get("value") or "").strip():
+        return "The rule has no value in Then to compare with."
+    return ""
+
+
+def _same(a: str, b: str) -> bool:
+    a, b = (a or "").strip(), (b or "").strip()
+    try:
+        return abs(float(a.replace(",", "")) - float(b.replace(",", ""))) < 1e-9
+    except ValueError:
+        return a.upper() == b.upper()
+
+
+def test_rule(db: Session, rule) -> dict:
+    """Run the rule on the template's recent jobs (the example job first): for each job of the
+    rule's importer, what the field holds now against what the rule says. Changes nothing."""
+    from app.core.auto_erp_match import norm_company
+    from app.models.job import Job, JobFieldValue
+
+    why = testable(rule)
+    if why:
+        return {"testable": False, "reason": why}
+    want = str(rule.then.get("value")).strip()
+    party = norm_company(rule.party_name) if rule.party_name else ""
+    jobs = db.query(Job).filter(Job.group_id == rule.template_id).order_by(Job.created_at.desc()).limit(TEST_JOBS).all()
+    if rule.example_job_id and all(j.id != rule.example_job_id for j in jobs):
+        ex = db.get(Job, rule.example_job_id)
+        if ex is not None:
+            jobs.insert(0, ex)
+    jobs.sort(key=lambda j: j.id != rule.example_job_id)
+    values: dict[str, dict[str, str]] = {}
+    labels = set(_PARTY_LABELS) | {rule.job_field}
+    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id.in_([j.id for j in jobs]),
+                                             JobFieldValue.row_index.is_(None),
+                                             JobFieldValue.label_name.in_(labels)).all():
+        values.setdefault(fv.job_id, {})[fv.label_name] = fv.value or ""
+    lines, counts = [], {"agrees": 0, "differs": 0, "fills": 0}
+    for j in jobs:
+        v = values.get(j.id, {})
+        importer = next((v[lbl] for lbl in _PARTY_LABELS if (v.get(lbl) or "").strip()), "")
+        if party:
+            n = norm_company(importer)
+            if not n or (party not in n and n not in party):
+                continue
+        now = (v.get(rule.job_field) or "").strip()
+        verdict = "fills" if not now else ("agrees" if _same(now, want) else "differs")
+        counts[verdict] += 1
+        lines.append({"job_id": j.id, "reference": j.reference, "importer": importer, "now": now,
+                      "rule": want, "verdict": verdict, "example": j.id == rule.example_job_id})
+    return {"testable": True, "checked": len(jobs), "matched": len(lines), **counts, "lines": lines[:50]}

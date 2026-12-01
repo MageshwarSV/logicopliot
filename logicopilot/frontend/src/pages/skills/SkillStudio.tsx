@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/skills";
-import type { Condition, JobOption, RuleCard, TemplateDetail, TemplateOption, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
+import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
 
@@ -341,7 +341,7 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, where_done: _w, template_name: _t, ...c }) => c);
       const rules = await api.saveRules(noteId, clean);
-      setSaved(`${rules.length} rule${rules.length === 1 ? "" : "s"} saved as draft${rules.length === 1 ? "" : "s"}.`);
+      setSaved(`${rules.length} skill rule${rules.length === 1 ? "" : "s"} added as draft. Next: test it below.`);
       setResult(null); setCards([]); setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setNoteId(null);
       onSaved();
     } catch (e) {
@@ -432,7 +432,7 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
             <div>
               {cards.some((c) => c.keep && !c.where_done) && <p className="mb-2 text-xs text-amber-700 dark:text-amber-300">Finish “Where it applies” on each card you keep, then save.</p>}
               <button type="button" className={btnPrimary} disabled={busy !== "" || !cards.some((c) => c.keep) || cards.some((c) => c.keep && !c.where_done)} onClick={save}>
-                {busy === "save" ? "Saving…" : `Save ${cards.filter((c) => c.keep).length} as draft`}
+                {busy === "save" ? "Adding…" : cards.filter((c) => c.keep).length === 1 ? "Add This Skill as Draft" : `Add These ${cards.filter((c) => c.keep).length} Skills as Draft`}
               </button>
               {error && <span className="ml-3 text-sm text-rose-600">{error}</span>}
             </div>
@@ -771,6 +771,16 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
       .then(setRules).catch((e) => setError(apiError(e, "Could not load the rules.")));
   }, [skillId, status]);
 
+  const [testing, setTesting] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const runTest = async (r: SkillRule) => {
+    setTesting(r.id); setError("");
+    try {
+      const out = await api.testRule(r.id);
+      setRules((rs) => (rs || []).map((x) => (x.id === r.id ? { ...x, ...out.rule } : x)));
+      setShown(r.id);
+    } catch (e) { setError(apiError(e, "Could not test the rule.")); } finally { setTesting(null); }
+  };
   const change = async (r: SkillRule, next: RuleStatus) => {
     try {
       const out = await api.patchRule(r.id, { status: next });
@@ -836,12 +846,27 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
                 {open === r.id ? "Hide what was said" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
               </button>}
               <span className="ml-auto flex gap-2">
-                {r.status !== "approved" && r.status !== "retired" && <button type="button" className={btnPrimary} onClick={() => change(r, "approved")}>Approve</button>}
+                {r.status !== "retired" && r.testable && (
+                  <button type="button" className={r.tested_at ? btn : btnPrimary} disabled={testing === r.id} onClick={() => runTest(r)}>
+                    {testing === r.id ? "Testing…" : r.tested_at ? "Test again" : "Test on jobs"}
+                  </button>
+                )}
+                {r.status !== "approved" && r.status !== "retired" && (
+                  <button type="button" className={r.tested_at || !r.testable ? btnPrimary : btn} disabled={r.testable && !r.tested_at}
+                    title={r.testable && !r.tested_at ? "Test the rule first" : undefined} onClick={() => change(r, "approved")}>Approve</button>
+                )}
                 {r.status === "approved" && <button type="button" className={btn} onClick={() => change(r, "draft")}>Back to draft</button>}
                 {r.status !== "retired" ? <button type="button" className={btn} onClick={() => change(r, "retired")}>Retire</button>
                   : <button type="button" className={btn} onClick={() => change(r, "draft")}>Restore</button>}
               </span>
             </div>
+            {r.status !== "retired" && <Lifecycle r={r} />}
+            {r.test_result && shown === r.id && <TestPanel res={r.test_result} />}
+            {r.test_result && shown !== r.id && (
+              <button type="button" className="mt-2 text-xs font-semibold text-violet-600 hover:underline" onClick={() => setShown(r.id)}>
+                Show test result ({r.test_result.matched} job{r.test_result.matched === 1 ? "" : "s"}: {r.test_result.agrees} agree · {r.test_result.differs} differ · {r.test_result.fills} would fill)
+              </button>
+            )}
             {open === r.id && r.note && (
               <div className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
                 {r.note.has_audio && r.note_id && <audio controls preload="none" src={api.audioUrl(r.note_id)} className="w-full max-w-md" />}
@@ -852,6 +877,71 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
           </article>
         ))}
     </section>
+  );
+}
+
+/** Draft -> Tested -> Approved -> In action, for one rule. */
+function Lifecycle({ r }: { r: SkillRule }) {
+  const steps: { label: string; state: "done" | "now" | "todo" | "skip" | "locked"; note: string }[] = [
+    { label: "Draft", state: "done", note: "added" },
+    { label: "Tested", state: !r.testable ? "skip" : r.tested_at ? "done" : "now",
+      note: !r.testable ? r.untestable_reason : r.tested_at ? `on ${r.test_result?.matched ?? 0} jobs` : "run Test on jobs" },
+    { label: "Approved", state: r.status === "approved" ? "done" : (r.tested_at || !r.testable) ? "now" : "todo",
+      note: r.status === "approved" ? `by ${r.approved_by_name || "admin"}` : "after the test" },
+    { label: "In action", state: "locked", note: "applied on jobs · next phase" },
+  ];
+  const tone = { done: "bg-emerald-500 text-white", now: "bg-violet-600 text-white", todo: "bg-slate-200 text-slate-500 dark:bg-slate-700",
+    skip: "bg-slate-200 text-slate-500 dark:bg-slate-700", locked: "bg-slate-100 text-slate-400 dark:bg-slate-800" } as const;
+  return (
+    <ol className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/50">
+      {steps.map((st, i) => (
+        <li key={st.label} className="flex items-center gap-2" title={st.note}>
+          <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${tone[st.state]}`}>
+            {st.state === "done" ? "✓" : st.state === "locked" ? "🔒" : st.state === "skip" ? "–" : i + 1}
+          </span>
+          <span className={st.state === "now" ? "font-semibold text-violet-700 dark:text-violet-300" : st.state === "done" ? "text-slate-700 dark:text-slate-200" : "text-slate-400"}>{st.label}</span>
+          <span className="text-slate-400">{st.state === "skip" ? "not needed" : st.note}</span>
+          {i < steps.length - 1 && <span className="mx-1 text-slate-300">→</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** What the test found, one line per job of the rule's importer. */
+function TestPanel({ res }: { res: TestResult }) {
+  const verdict = { agrees: ["Agrees", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
+    differs: ["Differs", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
+    fills: ["Would fill", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"] } as const;
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-700">
+      <p className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+        Checked the last <b>{res.checked}</b> jobs of this template · <b>{res.matched}</b> are for this importer ·
+        <span className="text-emerald-700 dark:text-emerald-300"> {res.agrees} agree</span> ·
+        <span className="text-rose-700 dark:text-rose-300"> {res.differs} differ</span> ·
+        <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>. Nothing was changed.
+      </p>
+      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No recent job of this template matches the rule.</p> : (
+        <div className="max-h-72 overflow-auto">
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
+              <th className="px-3 py-1.5">Job</th><th className="py-1.5">Importer</th><th className="py-1.5">Now on the job</th><th className="py-1.5">Rule says</th><th className="py-1.5 pr-3">Result</th>
+            </tr></thead>
+            <tbody>
+              {(res.lines || []).map((l) => (
+                <tr key={l.job_id} className="border-t border-slate-50 dark:border-slate-800">
+                  <td className="px-3 py-1.5"><a href={`/jobs/${l.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{l.reference}</a>{l.example && <span className="ml-1 text-[10px] text-slate-400">example</span>}</td>
+                  <td className="max-w-[16rem] truncate py-1.5" title={l.importer}>{l.importer}</td>
+                  <td className="py-1.5 font-mono">{l.now || <span className="text-slate-400">empty</span>}</td>
+                  <td className="py-1.5 font-mono">{l.rule}</td>
+                  <td className="py-1.5 pr-3"><span className={`rounded-full px-2 py-0.5 font-semibold ${verdict[l.verdict][1]}`}>{verdict[l.verdict][0]}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
 

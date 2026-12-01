@@ -35,6 +35,7 @@ export interface SkillRule {
   tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
   job_field: string; job_field_display: string; example_job_id: string | null;
   template_id: string | null; template_name: string; page_key: string; page_name: string; erp_screen: string;
+  tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
   example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
@@ -80,3 +81,7 @@ export interface TemplateDetail {
 export const getTemplates = (customer_id: string) =>
   apiClient.get<{ templates: TemplateOption[] }>("/skills/templates", { params: { customer_id } }).then((r) => r.data.templates);
 export const getTemplate = (id: string) => apiClient.get<TemplateDetail>(`/skills/templates/${id}`).then((r) => r.data);
+export interface TestLine { job_id: string; reference: string; importer: string; now: string; rule: string; verdict: "agrees" | "differs" | "fills"; example: boolean }
+export interface TestResult { testable: boolean; reason?: string; checked?: number; matched?: number; agrees?: number; differs?: number; fills?: number; lines?: TestLine[] }
+export const testRule = (id: string) =>
+  apiClient.post<{ result: TestResult; rule: SkillRule }>(`/skills/rules/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);

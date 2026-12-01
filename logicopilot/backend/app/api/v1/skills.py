@@ -16,6 +16,7 @@ See app/core/skill_library.py.
   GET   /skills/jobs?customer_id=&q=    jobs to link as a rule's example
   GET   /skills/templates?customer_id=  the customer's templates
   GET   /skills/templates/{id}          one template's set-up: pages and fields, ERP screens
+  POST  /skills/rules/{id}/test         run the rule on the template's recent jobs (changes nothing)
 """
 from __future__ import annotations
 
@@ -55,6 +56,8 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "example_job_id": r.example_job_id, "template_id": r.template_id,
         "template_name": (templates or {}).get(r.template_id or "", ""), "page_key": r.page_key or "",
         "page_name": r.page_name or "", "erp_screen": r.erp_screen or "",
+        "tested_at": r.tested_at.isoformat() if r.tested_at else None, "test_result": r.test_result,
+        "testable": sl.testable(r) == "", "untestable_reason": sl.testable(r),
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -393,6 +396,8 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
     if "status" in data:
         if data["status"] not in STATUSES:
             raise HTTPException(status_code=400, detail="Status must be draft, approved or retired.")
+        if data["status"] == "approved" and r.status != "approved" and sl.testable(r) == "" and r.tested_at is None:
+            raise HTTPException(status_code=400, detail="Test the rule first, then approve it.")
         r.status = data.pop("status")
         if r.status == "approved":
             r.approved_by_name = user.full_name
@@ -589,3 +594,21 @@ def template_detail(template_id: str, db: Session = Depends(get_db), _u: User = 
     return {"id": g.id, "name": g.name, "stream": g.mode or "", "status": g.status,
             "entry_mode": g.entry_mode or "fields", "erp_scripts": [x.name for x in scripts],
             "pages": pages, "erp_screens": screens}
+
+
+@router.post("/rules/{rule_id}/test")
+def test_rule(rule_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Run the rule on the template's recent jobs and keep the result on the rule. Changes no job."""
+    from datetime import datetime, timezone
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such rule")
+    result = sl.test_rule(db, r)
+    if result.get("testable"):
+        r.tested_at = datetime.now(timezone.utc)
+        r.test_result = result
+        db.commit()
+    skills = {x.id: x for x in db.query(Skill).all()}
+    tenants = {t.id: t.name for t in db.query(Tenant).all()}
+    return {"result": result, "rule": _rule_out(r, skills, tenants, _template_names(db))}

@@ -42,8 +42,16 @@ is the teaching screen and the rules list.
    answer to a question is added to the note and it is understood again. Nothing is saved yet.
 4. **Check each card.** Skill, rule type, title, plain sentence, *When* conditions, *Then*
    action, and the four *where it applies* answers. Untick a card to drop it.
-5. **Save as draft.** Then **Approve**, **Back to draft**, **Retire** or **Restore** from the
-   rules list. Rules are never deleted. "What was said" shows the original words, the English
+5. **Add This Skill as Draft.**
+6. **Test on jobs.** Each rule shows its path **Draft → Tested → Approved → In action**. *Test on
+   jobs* runs a Cargora rule on the last 30 jobs of its template (the example job first), keeps the
+   jobs for the rule's importer, and shows per job what the field holds now against what the rule
+   says - **agrees**, **differs**, or **would fill** an empty field. Nothing on any job is changed.
+   The result is kept on the rule.
+7. **Approve.** A testable rule can be approved only after a test. Knowledge notes and ERP rules
+   have nothing to test yet and can be approved directly. **In action** (applying the rule on jobs)
+   is the next phase - the step is shown locked. **Back to draft**, **Retire** and **Restore** stay
+   available; rules are never deleted. "What was said" shows the original words, the English
    reading and plays the recording.
 
 ## Business rules
