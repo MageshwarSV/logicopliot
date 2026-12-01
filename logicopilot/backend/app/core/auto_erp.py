@@ -20,10 +20,15 @@ Agreed rules for the auto path (2026-11-25):
   * BUSINESS RULE: with Auto ERP Submission on, nothing in Cargora blocks the job - no review,
     no validation, no approval. Wrong or incomplete values go as they are and 4S corrects them
     in the ERP. The billing customer (ERP Quotation Name) and the importer are matched from the
-    documents, else the first option; a missing document does not stop it either;
+    documents, else the first option;
+  * EXCEPT a missing MANDATORY document (changed 2026-12-01, JOB-060872): the job waits under
+    Missing Documents instead of going without it - sent with no invoice, the ERP refuses the
+    entry anyway ("INVOICES Invoice_No ... This field is mandatory"). Once the document is added
+    and read, the extraction's end calls this again and the job goes by itself;
   * the only things it will not do: send a job flagged as a possible duplicate (that would be a
-    second ERP entry), send the same job twice, or send when the template has no ready ERP
-    script / no Excel entry (nothing could reach the ERP - noted in Job.auto_erp_note);
+    second ERP entry), send the same job twice, send while a mandatory document is missing, or
+    send when the template has no ready ERP script / no Excel entry (nothing could reach the
+    ERP - noted in Job.auto_erp_note);
   * Verified stays a manual step, as for every other submitted job.
 """
 from __future__ import annotations
@@ -233,8 +238,6 @@ def maybe_auto_submit(db: Session, job) -> bool:
     if rule is None:
         return False
 
-    # Business rule (2026-11-25): with Auto ERP Submission on, nothing in Cargora blocks the
-    # job - a missing document included. It goes with what was read; 4S corrects it in the ERP.
     missing = _missing_mandatory_documents(db, job)
     grp = db.get(TemplateGroup, job.group_id)
     script = ready_script(db, job)
@@ -252,6 +255,16 @@ def maybe_auto_submit(db: Session, job) -> bool:
         branch = str(values.get(branch_field) or "").strip()
     if not branch_matches(rule, branch):
         return False            # another branch: the normal manual review
+    if missing:
+        # A mandatory document has not come (2026-12-01, see the module docstring): the job
+        # waits under Missing Documents (jobs._outer_status) - it is not sent without it.
+        names = ", ".join(missing)
+        job.auto_erp_note = (f"waiting for {names} - mandatory, not received yet. The job is under "
+                             f"Missing Documents; once it is added and read, the job goes to the ERP "
+                             f"by itself.")
+        db.commit()
+        logger.info("job %s: auto ERP submission waits - %s not received", job.reference, names)
+        return False
 
     items: list = []            # the job screen's checklist (app/core/auto_erp_items.py)
     filled = fill_operator_defaults(db, job, branch, items=items)
@@ -270,16 +283,13 @@ def maybe_auto_submit(db: Session, job) -> bool:
     note = "Sent to the ERP automatically after extraction (Auto ERP Submission)."
     if branch:
         note += f" Branch: {branch}."
-    if missing:
-        note += " Sent without: " + ", ".join(missing) + " (not received)."
     if filled:
         note += " Picked automatically: " + "; ".join(filled) + "."
     if tariff_notes:
         note += " " + ". ".join(tariff_notes) + "."
     job.auto_erp_note = note
-    from app.core.auto_erp_items import document_item, note_item
+    from app.core.auto_erp_items import note_item
 
-    items += [document_item(m) for m in (missing or [])]
     items += [note_item(t) for t in (tariff_notes or [])]
     job.auto_erp_items = {"items": items}
     db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status="extracted",
