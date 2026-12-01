@@ -333,3 +333,29 @@ def test_a_rare_importer_is_found_beyond_the_newest_jobs(db_session, monkeypatch
                   template_id=g.id, job_field="insurance_percentage", party_name="Nokia")
     res = sl.test_rule(db_session, r)
     assert res["checked"] == 6 and res["matched"] == 2 and [x["reference"] for x in res["lines"]] == ["J1", "J0"]
+
+
+def test_import_importer_list_comes_from_the_dump_india_only(client, db_session):
+    from app.models.custom_field import CustomField
+    from app.models.custom_field_reference import CustomFieldReferenceValue
+    from app.models.template_group import TemplateGroup
+
+    t = make_tenant(db_session, name="4S Logistics")
+    g = TemplateGroup(tenant_id=t.id, name="Air import", status="approved", mode="Air Import", importer_requires_gstin=True)
+    db_session.add(g)
+    db_session.commit()
+    addr = CustomField(tenant_id=t.id, group_id=g.id, label_name="ERP Branch Address", kind="hardcoded")
+    db_session.add(addr)
+    db_session.commit()
+    for name, branch, country, gstin in (
+            ("NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", "ORAGADAM", "INDIA", "33AACCN3871F1ZN"),
+            ("NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", "SEZ ORAGADAM", "INDIA", "33AACCN3871F1ZN"),
+            ("NOKIA SOLUTIONS INDIA PRIVATE LIMITED", "0", "INDIA", None),          # no GSTIN
+            ("NOKIA ARABIA LIMITED", "RIYADH", "SAUDI ARABIA", None)):              # not India
+        db_session.add(CustomFieldReferenceValue(custom_field_id=addr.id, match_value_1=name, match_value_2=branch,
+                                                 match_value_3=country, resolved_value="addr", gstin=gstin))
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa7@x.com")
+    login(client, "sa7@x.com")
+    out = client.get("/api/v1/skills/parties", params={"customer_id": t.id, "q": "nokia", "template_id": g.id}).json()
+    assert out["names"] == ["NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED"]

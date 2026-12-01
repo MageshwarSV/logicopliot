@@ -66,8 +66,8 @@ export const audioUrl = (noteId: string) => `${apiClient.defaults.baseURL}/skill
 
 export interface JobFieldOption { label: string; display: string; where: string }
 export interface JobOption { id: string; reference: string; template: string; stream: string; created_at: string | null }
-export const searchParties = (customer_id: string | null, q: string) =>
-  apiClient.get<{ names: string[] }>("/skills/parties", { params: { customer_id: customer_id || undefined, q } }).then((r) => r.data.names);
+export const searchParties = (customer_id: string | null, q: string, template_id?: string | null) =>
+  apiClient.get<{ names: string[] }>("/skills/parties", { params: { customer_id: customer_id || undefined, q, template_id: template_id || undefined } }).then((r) => r.data.names);
 export const getJobFields = (customer_id: string, stream: string) =>
   apiClient.get<{ fields: JobFieldOption[] }>("/skills/job-fields", { params: { customer_id, stream } }).then((r) => r.data.fields);
 export const searchJobs = (customer_id: string, q: string, stream: string) =>

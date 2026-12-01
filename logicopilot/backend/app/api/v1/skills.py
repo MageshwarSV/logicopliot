@@ -11,7 +11,7 @@ See app/core/skill_library.py.
   GET   /skills/rules?skill_id=&status= rules, newest first
   PATCH /skills/rules/{id}              edit, approve or retire (never delete)
   GET   /skills/notes/{id}/audio        the original recording
-  GET   /skills/parties?customer_id=&q= importer names from that customer's importer list
+  GET   /skills/parties?customer_id=&q=&template_id=  importer names (import: the importer dump, India)
   GET   /skills/job-fields?customer_id=&stream=  the fields on that customer's job screen
   GET   /skills/jobs?customer_id=&q=    jobs to link as a rule's example
   GET   /skills/templates?customer_id=  the customer's templates
@@ -433,10 +433,14 @@ def note_audio(note_id: str, db: Session = Depends(get_db), _u: User = Depends(_
 
 
 @router.get("/parties")
-def parties(customer_id: str | None = None, q: str = "", db: Session = Depends(get_db),
-            _u: User = Depends(_admin)) -> dict:
-    """Importer names from the customer's importer list (Importer master behind ERP Consignee
-    Name), names starting with the typed text first."""
+def parties(customer_id: str | None = None, q: str = "", template_id: str | None = None,
+            db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Importer names, names starting with the typed text first.
+
+    For an IMPORT template: the importer dump the job screen uses (ERP Master Data - Importer, the
+    ERP Branch Address table) - Indian importers only, and only those with a GSTIN when the template
+    has the GSTIN rule on (importer_gstin.py) - so the list matches what an operator can pick.
+    Otherwise: the customer's importer name list (behind ERP Consignee Name)."""
     from app.models.custom_field import CustomField
     from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
     from app.models.template_group import TemplateGroup
@@ -444,6 +448,22 @@ def parties(customer_id: str | None = None, q: str = "", db: Session = Depends(g
     term = q.strip()
     if len(term) < 2:
         return {"names": []}
+    grp = db.get(TemplateGroup, template_id) if template_id else None
+    if grp is not None and "import" in (grp.mode or "").lower():
+        from app.core.importer_gstin import ADDRESS_LABEL, GSTIN_COUNTRY, _has_gstin
+
+        addr_ids = [c.id for c in db.query(CustomField).filter(CustomField.group_id == grp.id).all()
+                    if (c.label_name or "").strip().lower() == ADDRESS_LABEL]
+        if addr_ids:
+            like = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            qy = db.query(Ref.match_value_1).filter(Ref.custom_field_id.in_(addr_ids), Ref.is_active.is_(True),
+                                                    Ref.match_value_3 == GSTIN_COUNTRY,
+                                                    Ref.match_value_1.ilike(f"%{like}%", escape="\\"))
+            if getattr(grp, "importer_requires_gstin", False):
+                qy = qy.filter(_has_gstin())
+            names = sorted({(v or "").strip() for (v,) in qy.distinct().limit(300).all() if (v or "").strip()},
+                           key=lambda n: (not n.upper().startswith(term.upper()), n.upper()))
+            return {"names": names[:25], "source": "importer dump (India)"}
     groups = db.query(TemplateGroup.id)
     if customer_id:
         groups = groups.filter(TemplateGroup.tenant_id == customer_id)

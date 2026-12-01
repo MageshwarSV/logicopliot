@@ -67,7 +67,9 @@ shows the original words, the English and plays the recording.
   - **In the ERP:** customer → template → ERP screen (the screens the template's ERP script opens,
     or another screen typed by name, e.g. IGM details) → optional extras;
   - **All customers** (a general skill) skips the template and asks for the stream instead;
-  - **extras (optional):** one importer / party (searched in the customer's importer list) and an
+  - **extras (optional):** one importer / party - for an import template, searched in the importer
+    dump the job screen uses (Indian importers only; with a GSTIN when the template's GSTIN rule is
+    on), otherwise in the customer's importer list - and an
     example job of that customer - the skills list links to it and shows what the field holds on it.
   The stream follows the template. The general field name in *Then* is kept for other ERPs.
 - **Skill types:** match preference, default value, field source, validation, cross-document,

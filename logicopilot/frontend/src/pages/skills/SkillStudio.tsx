@@ -793,7 +793,8 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
               <span className="w-40 text-xs font-semibold uppercase tracking-wider text-slate-400">Importer / party</span>
               <Choice on={!partyOn} label="All importers" onClick={() => { setPartyOn(false); onChange({ party_name: "" }); }} />
               <Choice on={partyOn} label="One importer / party" onClick={() => setPartyOn(true)} />
-              {partyOn && <PartySearch value={card.party_name} customerId={customer} onPick={(name) => onChange({ party_name: name })} />}
+              {partyOn && <PartySearch value={card.party_name} customerId={customer} templateId={card.template_id}
+                isImport={(card.stream || "").toLowerCase().includes("import")} onPick={(name) => onChange({ party_name: name })} />}
             </div>
             {customer && <div className="flex flex-wrap items-center gap-2">
               <span className="w-40 text-xs font-semibold uppercase tracking-wider text-slate-400">Example job</span>
@@ -806,20 +807,22 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
 }
 
 /** Search the customer's importer list (Importer master); typing a name not in the list is allowed. */
-function PartySearch({ value, customerId, onPick }: { value: string; customerId: string | null; onPick: (name: string) => void }) {
+function PartySearch({ value, customerId, templateId, isImport, onPick }: {
+  value: string; customerId: string | null; templateId?: string | null; isImport?: boolean; onPick: (name: string) => void;
+}) {
   const [names, setNames] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const term = value.trim();
     if (term.length < 2 || !open) { setNames([]); return; }
-    const t = window.setTimeout(() => { api.searchParties(customerId, term).then(setNames).catch(() => setNames([])); }, 300);
+    const t = window.setTimeout(() => { api.searchParties(customerId, term, templateId).then(setNames).catch(() => setNames([])); }, 300);
     return () => window.clearTimeout(t);
-  }, [value, customerId, open]);
+  }, [value, customerId, templateId, open]);
   return (
     <div className="relative">
       <input value={value} onChange={(e) => { onPick(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        placeholder={customerId ? "Search the importer list, e.g. nokia" : "e.g. Nokia Solutions and Networks India"} className={`${field} w-96`} />
+        placeholder={isImport ? "Search Indian importers (importer dump), e.g. nokia" : customerId ? "Search the importer list, e.g. nokia" : "e.g. Nokia Solutions and Networks India"} className={`${field} w-96`} />
       {open && names.length > 0 && (
         <div className="absolute z-30 mt-1 max-h-64 w-[28rem] overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
           {names.map((n) => (
