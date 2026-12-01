@@ -24,8 +24,9 @@ Knowledge Hub.
 The Studio opens on the **Library**: three totals - **Draft** (taught, waiting to be checked) →
 **Approved** (checked, ready to be used) → **In action** (applied on jobs; stays 0 until Cargora
 starts using the rules, a later phase) - then one card per Skill Set listing its skills with how many
-rules each has in Draft, Approved and In action. Clicking a skill opens its rules. **Teach & rules**
-is the teaching screen and the rules list.
+rules each has in Draft, Approved and In action. Clicking a skill opens its rules. **Teach** is the
+teaching screen only; after a skill is added, *Next: test it in Rules* opens **Rules**, the list of
+rules with their Draft → Tested → Approved → In action path.
 
 ## How it works
 1. **Speak or type.** The mic records in the browser; the recording is sent to speech-to-text and

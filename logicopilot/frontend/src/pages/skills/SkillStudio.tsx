@@ -49,9 +49,9 @@ export function SkillStudioPage() {
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
-  const [view, setView] = useState<"library" | "teach">("library");
+  const [view, setView] = useState<"library" | "teach" | "rules">("library");
   const [reload, setReload] = useState(0);
-  const pick = (id: string | null) => { setSkillId(id); setView("teach"); };
+  const pick = (id: string | null) => { setSkillId(id); setView("rules"); };
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -81,9 +81,13 @@ export function SkillStudioPage() {
             className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "library" ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
             Library overview
           </button>
+          <button type="button" onClick={() => setView("teach")}
+            className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "teach" ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+            Teach a skill
+          </button>
           <button type="button" onClick={() => pick(null)}
-            className={`mb-2 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "teach" && skillId === null ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-            Teach &amp; all rules
+            className={`mb-2 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "rules" && skillId === null ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+            All rules
           </button>
           {sets.map((s, i) => (
             <div key={s.id} className="mb-3">
@@ -92,7 +96,7 @@ export function SkillStudioPage() {
                 const n = (k.rules.approved || 0) + (k.rules.draft || 0);
                 return (
                   <button key={k.id} type="button" onClick={() => pick(k.id)} title={k.description}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${view === "teach" && skillId === k.id ? "bg-violet-600 text-white" : "text-slate-200 hover:bg-white/5"}`}>
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${view === "rules" && skillId === k.id ? "bg-violet-600 text-white" : "text-slate-200 hover:bg-white/5"}`}>
                     <span className="truncate">{k.name}{k.status === "proposed" && <span className="ml-1 text-[10px] text-amber-300">proposed</span>}</span>
                     {n > 0 && <span className="rounded-full bg-white/10 px-2 text-[11px]">{n}</span>}
                   </button>
@@ -114,8 +118,8 @@ export function SkillStudioPage() {
             <p className="text-xs text-slate-500">Teach Cargora by voice. Rules are stored in Cargora's own words, so they can be used with any ERP later.</p>
           </div>
           <div className="ml-auto flex gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
-            {([["library", "Library"], ["teach", "Teach & rules"]] as const).map(([v, label]) => (
-              <button key={v} type="button" onClick={() => { setView(v); if (v === "library") setSkillId(null); }}
+            {([["library", "Library"], ["teach", "Teach"], ["rules", "Rules"]] as const).map(([v, label]) => (
+              <button key={v} type="button" onClick={() => { setView(v); if (v !== "teach") setSkillId(null); }}
                 className={`rounded-md px-3 py-1 ${view === v ? "bg-white font-semibold shadow-sm dark:bg-slate-900" : "text-slate-500"}`}>{label}</button>
             ))}
           </div>
@@ -126,11 +130,10 @@ export function SkillStudioPage() {
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
             First version: rules are captured and stored only. Jobs do not use them yet.
           </p>
-          {view === "library" ? <LibraryOverview sets={sets} onPick={pick} /> : <>
-            {meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} />}
-            <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All rules"}
-              description={selected?.description} onChanged={() => setReload((n) => n + 1)} />
-          </>}
+          {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
+          {view === "teach" && meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} onOpenRules={() => pick(null)} />}
+          {view === "rules" && <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All rules"}
+            description={selected?.description} onChanged={() => setReload((n) => n + 1)} />}
         </main>
       </div>
     </div>
@@ -235,7 +238,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
 
 // ---------------------------------------------------------------- teach
 
-function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: SkillMeta; onSaved: () => void }) {
+function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]; meta: SkillMeta; onSaved: () => void; onOpenRules: () => void }) {
   const [customerId, setCustomerId] = useState("");
   const [text, setText] = useState("");            // what was said, any language
   const [english, setEnglish] = useState("");      // the English window - rules are built from this
@@ -341,7 +344,7 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, where_done: _w, template_name: _t, ...c }) => c);
       const rules = await api.saveRules(noteId, clean);
-      setSaved(`${rules.length} skill rule${rules.length === 1 ? "" : "s"} added as draft. Next: test it below.`);
+      setSaved(`${rules.length} skill rule${rules.length === 1 ? "" : "s"} added as draft.`);
       setResult(null); setCards([]); setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setNoteId(null);
       onSaved();
     } catch (e) {
@@ -405,7 +408,8 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
           {busy === "understand" ? "Understanding…" : "Understand"}
         </button>
         {(text || result) && <button type="button" className={btn} disabled={busy !== ""} onClick={() => { setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setResult(null); setCards([]); setNoteId(null); }}>Clear</button>}
-        {saved && <span className="text-sm font-medium text-emerald-600">{saved}</span>}
+        {saved && <span className="flex items-center gap-3 text-sm font-medium text-emerald-600">{saved}
+          <button type="button" className={btnPrimary} onClick={onOpenRules}>Next: test it in Rules →</button></span>}
         {error && <span className="text-sm text-rose-600">{error}</span>}
       </div>
 
@@ -900,7 +904,9 @@ function Lifecycle({ r }: { r: SkillRule }) {
             {st.state === "done" ? "✓" : st.state === "locked" ? "🔒" : st.state === "skip" ? "–" : i + 1}
           </span>
           <span className={st.state === "now" ? "font-semibold text-violet-700 dark:text-violet-300" : st.state === "done" ? "text-slate-700 dark:text-slate-200" : "text-slate-400"}>{st.label}</span>
-          <span className="text-slate-400">{st.state === "skip" ? "not needed" : st.note}</span>
+          <span className={st.state === "skip" && r.rule_type !== "knowledge_note" && r.applies_in !== "erp" ? "text-amber-600" : "text-slate-400"}>
+            {st.state !== "skip" ? st.note : r.rule_type === "knowledge_note" ? "not needed (guidance)" : r.applies_in === "erp" ? "later (ERP phase)" : "pick template + field to test"}
+          </span>
           {i < steps.length - 1 && <span className="mx-1 text-slate-300">→</span>}
         </li>
       ))}
