@@ -24,6 +24,8 @@ export interface RuleCard {
   rule_type: string; title: string; plain: string; when: Condition[]; then: RuleThen;
   scope_kind: ScopeKind; tenant_id?: string | null; applies_in: AppliesIn; erp_name: string | null;
   stream: string; party_name: string; job_field?: string; job_field_display?: string; example_job_id?: string | null;
+  template_id?: string | null; template_name?: string; page_key?: string; page_name?: string; erp_screen?: string;
+  where_done?: boolean;
   applies_to?: string; priority?: number; confidence?: number; unknown_fields?: string[];
 }
 export interface Understood { note_id: string; english: string; questions: string[]; rules: RuleCard[] }
@@ -32,6 +34,7 @@ export interface SkillRule {
   plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
   tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
   job_field: string; job_field_display: string; example_job_id: string | null;
+  template_id: string | null; template_name: string; page_key: string; page_name: string; erp_screen: string;
   example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
@@ -68,3 +71,12 @@ export const getJobFields = (customer_id: string, stream: string) =>
   apiClient.get<{ fields: JobFieldOption[] }>("/skills/job-fields", { params: { customer_id, stream } }).then((r) => r.data.fields);
 export const searchJobs = (customer_id: string, q: string, stream: string) =>
   apiClient.get<{ jobs: JobOption[] }>("/skills/jobs", { params: { customer_id, q, stream } }).then((r) => r.data.jobs);
+export interface TemplateOption { id: string; name: string; stream: string; status: string; documents: number; custom_fields: number; erp_scripts: string[] }
+export interface TemplatePage { key: string; name: string; kind: string; fields: { label: string; display: string; asked: boolean }[] }
+export interface TemplateDetail {
+  id: string; name: string; stream: string; status: string; entry_mode: string; erp_scripts: string[];
+  pages: TemplatePage[]; erp_screens: { name: string; script: string }[];
+}
+export const getTemplates = (customer_id: string) =>
+  apiClient.get<{ templates: TemplateOption[] }>("/skills/templates", { params: { customer_id } }).then((r) => r.data.templates);
+export const getTemplate = (id: string) => apiClient.get<TemplateDetail>(`/skills/templates/${id}`).then((r) => r.data);

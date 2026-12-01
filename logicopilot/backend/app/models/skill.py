@@ -96,6 +96,13 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     job_field: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     job_field_display: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     example_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Picked step by step on the card (2026-12-02): the customer's template, then for a Cargora
+    # rule the page of the job screen (a template document id, or "additional" for Additional
+    # Details) and its field; for an ERP rule the ERP screen. The stream follows the template.
+    template_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    page_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    page_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    erp_screen: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/skills";
-import type { Condition, JobFieldOption, JobOption, RuleCard, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
+import type { Condition, JobOption, RuleCard, TemplateDetail, TemplateOption, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
 
@@ -31,11 +31,12 @@ const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold t
 
 function whereText(r: SkillRule) {
   return [
-    r.applies_in === "erp" ? `In ERP${r.erp_name ? ` (${r.erp_name})` : " (any)"}` : "In Cargora",
+    r.applies_in === "erp" ? `In ERP${r.erp_name ? ` (${r.erp_name})` : ""}` : "In Cargora",
     r.scope_kind === "customer" ? r.tenant_name || "One customer" : "All customers",
-    r.stream || "All streams",
-    r.party_name || "All importers",
-  ].join(" · ");
+    r.template_name || r.stream || "All streams",
+    r.applies_in === "erp" ? r.erp_screen : [r.page_name, r.job_field_display].filter(Boolean).join(" › "),
+    r.party_name,
+  ].filter(Boolean).join(" · ");
 }
 
 function condText(c: Condition) {
@@ -338,7 +339,7 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
     setBusy("save"); setError("");
     try {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, ...c }) => c);
+      const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, where_done: _w, template_name: _t, ...c }) => c);
       const rules = await api.saveRules(noteId, clean);
       setSaved(`${rules.length} rule${rules.length === 1 ? "" : "s"} saved as draft${rules.length === 1 ? "" : "s"}.`);
       setResult(null); setCards([]); setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setNoteId(null);
@@ -429,7 +430,8 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
           ))}
           {cards.length > 0 && (
             <div>
-              <button type="button" className={btnPrimary} disabled={busy !== "" || !cards.some((c) => c.keep)} onClick={save}>
+              {cards.some((c) => c.keep && !c.where_done) && <p className="mb-2 text-xs text-amber-700 dark:text-amber-300">Finish “Where it applies” on each card you keep, then save.</p>}
+              <button type="button" className={btnPrimary} disabled={busy !== "" || !cards.some((c) => c.keep) || cards.some((c) => c.keep && !c.where_done)} onClick={save}>
                 {busy === "save" ? "Saving…" : `Save ${cards.filter((c) => c.keep).length} as draft`}
               </button>
               {error && <span className="ml-3 text-sm text-rose-600">{error}</span>}
@@ -495,9 +497,7 @@ function CardEditor({ card, sets, meta, onChange }: {
           </div>
           <div className="rounded-lg bg-violet-50 p-3 dark:bg-violet-500/10">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">Then</p>
-            {card.applies_in === "cargora" && card.scope_kind === "customer" && card.tenant_id && (
-              <JobFieldPicker card={card} onChange={onChange} />
-            )}
+            {card.job_field_display && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Job-screen field: <b>{card.job_field_display}</b> (picked below)</p>}
             {CHECK_TYPES.has(card.rule_type) ? (
               <textarea value={card.then.check || ""} onChange={(e) => onChange({ then: { ...card.then, check: e.target.value } })} rows={2} placeholder="What must hold, or what happens" className={`${input} mt-2`} />
             ) : null}
@@ -527,53 +527,161 @@ function Choice({ on, label, onClick }: { on: boolean; label: string; onClick: (
   );
 }
 
-/** Where the rule applies, as four questions (asked 2026-12-02): in Cargora or in the ERP (any
- *  ERP or a named one), every customer or one, every stream or one, every importer / party or one. */
+type WhereStep = "applies" | "customer" | "template" | "page" | "field" | "screen" | "stream" | "extras";
+
+/** Where the rule applies, one question at a time (asked 2026-12-02):
+ *  Cargora: in Cargora -> customer -> template -> (its set-up) -> page -> field -> optional extras;
+ *  ERP: in the ERP -> customer -> template -> ERP screen -> optional extras.
+ *  "All customers" skips the template and asks for the stream instead. */
 function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta; onChange: (c: Partial<RuleCard>) => void }) {
-  const [erpSpecific, setErpSpecific] = useState(Boolean(card.erp_name));
-  const [partySpecific, setPartySpecific] = useState(Boolean(card.party_name));
-  const row = "flex flex-wrap items-center gap-2";
-  const q = "w-40 shrink-0 text-xs font-semibold uppercase tracking-wider text-slate-400";
+  const [done, setDone] = useState<Partial<Record<WhereStep, boolean>>>({});
+  const [editing, setEditing] = useState<WhereStep | null>(null);
+  const [templates, setTemplates] = useState<TemplateOption[] | null>(null);
+  const [detail, setDetail] = useState<TemplateDetail | null>(null);
+  const [otherScreen, setOtherScreen] = useState("");
+  const [fieldFilter, setFieldFilter] = useState("");
+  const [partyOn, setPartyOn] = useState(Boolean(card.party_name));
+  const customer = card.scope_kind === "customer" && card.tenant_id ? card.tenant_id : null;
+
+  useEffect(() => { setTemplates(null); if (customer) api.getTemplates(customer).then(setTemplates).catch(() => setTemplates([])); }, [customer]);
+  useEffect(() => { setDetail(null); if (card.template_id) api.getTemplate(card.template_id).then(setDetail).catch(() => setDetail(null)); }, [card.template_id]);
+
+  const steps: WhereStep[] = ["applies", "customer"];
+  if (done.customer && !customer) steps.push("stream");
+  if (customer) steps.push("template", ...(card.applies_in === "erp" ? ["screen"] as WhereStep[] : ["page", "field"] as WhereStep[]));
+  steps.push("extras");
+  const current: WhereStep | null = editing ?? steps.find((st) => !done[st]) ?? null;
+  const finish = (st: WhereStep, change: Partial<RuleCard>, clear: WhereStep[] = []) => {
+    const next = { ...done, [st]: true };
+    clear.forEach((c) => { next[c] = false; });
+    setDone(next); setEditing(null);
+    const allDone = steps.every((x) => (x === st ? true : clear.includes(x) ? false : next[x]));
+    onChange({ ...change, where_done: allDone && st === "extras" ? true : allDone });
+  };
+  useEffect(() => { if (current && card.where_done) onChange({ where_done: false }); }, [current]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  const customerName = meta.customers.find((c) => c.id === card.tenant_id)?.name;
+  const page = detail?.pages.find((p) => p.key === card.page_key);
+  const answer: Partial<Record<WhereStep, string>> = {
+    applies: card.applies_in === "erp" ? "In the ERP" : "In Cargora",
+    customer: customer ? customerName || "One customer" : "All customers",
+    stream: card.stream || "All streams",
+    template: card.template_name || detail?.name || (card.template_id ? "Template" : ""),
+    page: card.page_name,
+    field: card.job_field_display,
+    screen: card.erp_screen,
+    extras: [card.party_name && `Importer: ${card.party_name}`, card.example_job_id && "Example job linked"].filter(Boolean).join(" · ") || "No extras",
+  };
+  const opt = (on: boolean, label: string, sub: string | null, onClick: () => void, key?: string) => (
+    <button key={key || label} type="button" onClick={onClick}
+      className={`rounded-xl border px-4 py-2.5 text-left transition ${on ? "border-violet-500 bg-violet-50 ring-2 ring-violet-200 dark:bg-violet-500/10 dark:ring-violet-500/30" : "border-slate-200 bg-white hover:border-violet-300 dark:border-slate-700 dark:bg-slate-900"}`}>
+      <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100">{label}</span>
+      {sub && <span className="block text-xs text-slate-500">{sub}</span>}
+    </button>
+  );
+  const question: Record<WhereStep, string> = {
+    applies: "Where should this rule be applied?", customer: "Which customer is it for?",
+    template: "Which template?", page: "Which page of the job screen?", field: "Which field?",
+    screen: "Which ERP screen?", stream: "Which stream?", extras: "Anything else? (optional)",
+  };
+  const stepNo = current ? steps.indexOf(current) + 1 : steps.length;
+
   return (
-    <div className="mt-3 grid gap-2.5 rounded-lg border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/30">
-      <div className={row}>
-        <span className={q}>1 · Applies in</span>
-        <Choice on={card.applies_in === "cargora"} label="Cargora (preparing the job)" onClick={() => onChange({ applies_in: "cargora", erp_name: null })} />
-        <Choice on={card.applies_in === "erp"} label="ERP (after the job is created)" onClick={() => onChange({ applies_in: "erp" })} />
-        {card.applies_in === "erp" && <>
-          <span className="mx-1 text-slate-300">|</span>
-          <Choice on={!erpSpecific} label="Any ERP" onClick={() => { setErpSpecific(false); onChange({ erp_name: null }); }} />
-          <Choice on={erpSpecific} label="One ERP" onClick={() => setErpSpecific(true)} />
-          {erpSpecific && <input value={card.erp_name || ""} onChange={(e) => onChange({ erp_name: e.target.value })} placeholder="e.g. Live IMPEX" className={`${field} w-44`} />}
-        </>}
+    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="mr-1 font-semibold uppercase tracking-wider text-slate-400">Where it applies</span>
+        {steps.filter((st) => done[st] && st !== current).map((st, i, arr) => (
+          <span key={st} className="flex items-center gap-1.5">
+            <button type="button" onClick={() => setEditing(st)} title="Change"
+              className="rounded-full bg-violet-600 px-2.5 py-1 font-semibold text-white hover:bg-violet-700">{answer[st]}</button>
+            {i < arr.length - 1 && <span className="text-slate-300">›</span>}
+          </span>
+        ))}
+        {!current && <span className="ml-1 text-emerald-600">✓ done · click any step to change it</span>}
       </div>
-      <div className={row}>
-        <span className={q}>2 · Customer</span>
-        <Choice on={card.scope_kind !== "customer"} label="All customers (universal)" onClick={() => onChange({ scope_kind: "universal", tenant_id: null })} />
-        <Choice on={card.scope_kind === "customer"} label="One customer" onClick={() => onChange({ scope_kind: "customer" })} />
-        {card.scope_kind === "customer" && (
-          <select value={card.tenant_id || ""} onChange={(e) => onChange({ tenant_id: e.target.value || null })} className={`${field} w-52`}>
-            <option value="">Pick the customer</option>
-            {meta.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        )}
-      </div>
-      <div className={row}>
-        <span className={q}>3 · Stream</span>
-        <Choice on={!card.stream} label="All streams" onClick={() => onChange({ stream: "" })} />
-        {meta.streams.map((m) => <Choice key={m} on={card.stream === m} label={m} onClick={() => onChange({ stream: m })} />)}
-      </div>
-      <div className={row}>
-        <span className={q}>4 · Importer / party</span>
-        <Choice on={!partySpecific} label="All importers" onClick={() => { setPartySpecific(false); onChange({ party_name: "" }); }} />
-        <Choice on={partySpecific} label="One importer / party" onClick={() => setPartySpecific(true)} />
-        {partySpecific && <PartySearch value={card.party_name} customerId={card.scope_kind === "customer" ? card.tenant_id || null : null}
-          onPick={(name) => onChange({ party_name: name })} />}
-      </div>
-      {card.scope_kind === "customer" && card.tenant_id && (
-        <div className={row}>
-          <span className={q}>5 · Example job</span>
-          <ExampleJobPicker card={card} onChange={onChange} />
+
+      {current && (
+        <div className="mt-3 grid gap-3">
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+            <span className="mr-2 rounded-md bg-violet-100 px-1.5 py-0.5 text-xs text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">Step {stepNo}</span>
+            {question[current]}
+          </p>
+
+          {current === "applies" && <div className="grid gap-2 md:grid-cols-2">
+            {opt(card.applies_in === "cargora", "In Cargora", "While the job is being prepared - reading, checking, deciding values on the job screen",
+              () => finish("applies", { applies_in: "cargora", erp_name: null, erp_screen: "" }, ["page", "field", "screen"]))}
+            {opt(card.applies_in === "erp", "In the ERP", "Work done in the ERP screens after the job is created",
+              () => finish("applies", { applies_in: "erp", page_key: "", page_name: "", job_field: "", job_field_display: "" }, ["page", "field", "screen"]))}
+          </div>}
+
+          {current === "customer" && <div className="grid gap-2 md:grid-cols-3">
+            {opt(!customer && !!done.customer, "All customers", "General rule, true for every customer",
+              () => finish("customer", { scope_kind: "universal", tenant_id: null, template_id: null, template_name: "", page_key: "", page_name: "", job_field: "", job_field_display: "", erp_screen: "", example_job_id: null }, ["template", "page", "field", "screen"]))}
+            {meta.customers.map((c) => opt(card.tenant_id === c.id && card.scope_kind === "customer", c.name, null,
+              () => finish("customer", { scope_kind: "customer", tenant_id: c.id, ...(c.id !== card.tenant_id ? { template_id: null, template_name: "", page_key: "", page_name: "", job_field: "", job_field_display: "", erp_screen: "", example_job_id: null } : {}) }, c.id !== card.tenant_id ? ["template", "page", "field", "screen"] : []), c.id))}
+          </div>}
+
+          {current === "stream" && <div className="flex flex-wrap gap-2">
+            {["", ...meta.streams].map((m) => opt(card.stream === m, m || "All streams", null, () => finish("stream", { stream: m }), m || "all"))}
+          </div>}
+
+          {current === "template" && (templates === null ? <p className="text-sm text-slate-400">Loading templates…</p>
+            : templates.length === 0 ? <p className="text-sm text-slate-500">This customer has no templates.</p>
+            : <div className="grid gap-2 md:grid-cols-2">
+              {templates.map((t) => opt(card.template_id === t.id, t.name,
+                `${t.stream || "No stream"} · ${t.documents} document${t.documents === 1 ? "" : "s"} · ${t.custom_fields} job field${t.custom_fields === 1 ? "" : "s"}${t.erp_scripts.length ? ` · ERP: ${t.erp_scripts.join(", ")}` : ""}`,
+                () => finish("template", { template_id: t.id, template_name: t.name, stream: t.stream, ...(t.id !== card.template_id ? { page_key: "", page_name: "", job_field: "", job_field_display: "", erp_screen: "" } : {}) }, t.id !== card.template_id ? ["page", "field", "screen"] : []), t.id))}
+            </div>)}
+
+          {(current === "page" || current === "screen") && detail && (
+            <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+              <b className="text-slate-800 dark:text-slate-100">{detail.name}</b> · {detail.stream || "no stream"} · status {detail.status} · entry {detail.entry_mode === "excel" ? "Excel import" : "screen fields"}
+              {" · "}{detail.pages.length} page{detail.pages.length === 1 ? "" : "s"} · {detail.pages.reduce((a, p) => a + p.fields.length, 0)} fields
+              {detail.erp_scripts.length > 0 && ` · ERP script: ${detail.erp_scripts.join(", ")}`}
+            </div>
+          )}
+
+          {current === "page" && (!detail ? <p className="text-sm text-slate-400">Loading the template…</p>
+            : <div className="grid gap-2 md:grid-cols-3">
+              {detail.pages.map((p) => opt(card.page_key === p.key, p.name, `${p.kind} · ${p.fields.length} field${p.fields.length === 1 ? "" : "s"}`,
+                () => { setFieldFilter(""); finish("page", { page_key: p.key, page_name: p.name, ...(p.key !== card.page_key ? { job_field: "", job_field_display: "" } : {}) }, p.key !== card.page_key ? ["field"] : []); }, p.key))}
+            </div>)}
+
+          {current === "field" && (!page ? <p className="text-sm text-slate-400">Loading…</p> : <>
+            {page.fields.length > 12 && <input value={fieldFilter} onChange={(e) => setFieldFilter(e.target.value)} placeholder="Filter fields" className={`${field} w-64`} />}
+            <div className="flex flex-wrap gap-2">
+              {page.fields.filter((f) => !fieldFilter || f.display.toLowerCase().includes(fieldFilter.toLowerCase())).map((f) =>
+                opt(card.job_field === f.label, f.display, f.asked ? "asked to the operator" : null,
+                  () => finish("field", { job_field: f.label, job_field_display: f.display }), f.label))}
+              {page.fields.length === 0 && <p className="text-sm text-slate-500">This page has no fields.</p>}
+            </div>
+          </>)}
+
+          {current === "screen" && (!detail ? <p className="text-sm text-slate-400">Loading the template…</p> : <>
+            <div className="grid gap-2 md:grid-cols-3">
+              {detail.erp_screens.map((sc) => opt(card.erp_screen === sc.name, sc.name, `ERP script: ${sc.script}`,
+                () => finish("screen", { erp_screen: sc.name, erp_name: sc.script }), sc.name))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input value={otherScreen} onChange={(e) => setOtherScreen(e.target.value)} placeholder="Another screen, e.g. IGM details" className={`${field} w-72`} />
+              <button type="button" className={btn} disabled={!otherScreen.trim()}
+                onClick={() => finish("screen", { erp_screen: otherScreen.trim(), erp_name: detail.erp_scripts[0] || null })}>Use this screen</button>
+            </div>
+          </>)}
+
+          {current === "extras" && <div className="grid gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-40 text-xs font-semibold uppercase tracking-wider text-slate-400">Importer / party</span>
+              <Choice on={!partyOn} label="All importers" onClick={() => { setPartyOn(false); onChange({ party_name: "" }); }} />
+              <Choice on={partyOn} label="One importer / party" onClick={() => setPartyOn(true)} />
+              {partyOn && <PartySearch value={card.party_name} customerId={customer} onPick={(name) => onChange({ party_name: name })} />}
+            </div>
+            {customer && <div className="flex flex-wrap items-center gap-2">
+              <span className="w-40 text-xs font-semibold uppercase tracking-wider text-slate-400">Example job</span>
+              <ExampleJobPicker card={card} onChange={onChange} />
+            </div>}
+            <div><button type="button" className={btnPrimary} onClick={() => finish("extras", {})}>Done</button></div>
+          </div>}
         </div>
       )}
     </div>
@@ -604,27 +712,6 @@ function PartySearch({ value, customerId, onPick }: { value: string; customerId:
         </div>
       )}
     </div>
-  );
-}
-
-/** The exact field on the customer's job screen this rule sets (Cargora rules for one customer). */
-function JobFieldPicker({ card, onChange }: { card: RuleCard; onChange: (c: Partial<RuleCard>) => void }) {
-  const [fields, setFields] = useState<JobFieldOption[] | null>(null);
-  useEffect(() => {
-    if (!card.tenant_id) return;
-    api.getJobFields(card.tenant_id, card.stream).then(setFields).catch(() => setFields([]));
-  }, [card.tenant_id, card.stream]);
-  return (
-    <label className="mt-2 grid gap-1">
-      <span className="text-[11px] text-slate-500">Field on the job screen{card.stream ? ` (${card.stream})` : ""}</span>
-      <select value={card.job_field || ""} className={input}
-        onChange={(e) => { const f = (fields || []).find((x) => x.label === e.target.value); onChange({ job_field: f?.label || "", job_field_display: f?.display || "" }); }}>
-        <option value="">{fields === null ? "Loading…" : fields.length ? "Pick the field" : "No templates for this customer / stream"}</option>
-        {card.job_field && !(fields || []).some((f) => f.label === card.job_field) && <option value={card.job_field}>{card.job_field_display || card.job_field}</option>}
-        {(fields || []).map((f) => <option key={f.label} value={f.label}>{f.display}{f.where ? ` · ${f.where}` : ""}</option>)}
-      </select>
-      <span className="text-[11px] text-slate-400">General name below is kept for other ERPs.</span>
-    </label>
   );
 }
 

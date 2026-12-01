@@ -199,3 +199,51 @@ def test_importer_list_job_fields_and_example_job(client, db_session):
     db_session.add(other_job)
     db_session.commit()
     assert client.patch(f"/api/v1/skills/rules/{saved['id']}", json={"example_job_id": other_job.id}).status_code == 400
+
+
+def test_template_pages_fields_and_erp_screens(client, db_session):
+    from app.models.custom_field import CustomField
+    from app.models.erp_script import ErpScript
+    from app.models.field_mark import FieldMark
+    from app.models.template_document import TemplateDocument
+    from app.models.template_group import TemplateGroup
+
+    t = make_tenant(db_session, name="4S Logistics")
+    g = TemplateGroup(tenant_id=t.id, name="Air import", status="approved", mode="Air Import")
+    db_session.add(g)
+    db_session.commit()
+    inv = TemplateDocument(tenant_id=t.id, group_id=g.id, name="Invoice", order_index=1)
+    db_session.add(inv)
+    db_session.commit()
+    db_session.add_all([
+        FieldMark(tenant_id=t.id, document_id=inv.id, label_name="Invoice No", x=0, y=0, width=1, height=1),
+        CustomField(tenant_id=t.id, group_id=g.id, label_name="insurance_percentage", kind="hardcoded",
+                    display_label="Insurance Rate (%)", ask_operator=True),
+        ErpScript(tenant_id=t.id, name="Live IMPEX", url="https://erp", status="ready", template_ids=[g.id],
+                  steps=[{"action": "navigate", "value": "https://erp/be/create", "description": "Bill of Entry"},
+                         {"action": "click", "selector": "#x"}]),
+    ])
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa5@x.com")
+    login(client, "sa5@x.com")
+
+    tl = client.get("/api/v1/skills/templates", params={"customer_id": t.id}).json()["templates"]
+    assert tl == [{"id": g.id, "name": "Air import", "stream": "Air Import", "status": "approved",
+                   "documents": 1, "custom_fields": 1, "erp_scripts": ["Live IMPEX"]}]
+    d = client.get(f"/api/v1/skills/templates/{g.id}").json()
+    assert [p["name"] for p in d["pages"]] == ["Invoice", "Additional Details"]
+    assert d["pages"][1]["fields"] == [{"label": "insurance_percentage", "display": "Insurance Rate (%)", "asked": True}]
+    assert d["erp_screens"] == [{"name": "Bill of Entry", "script": "Live IMPEX"}]
+
+    card = {"skill_id": None, "proposed_skill": {"set_key": "deciding", "name": "Insurance"}, "rule_type": "default_value",
+            "title": "Nokia insurance", "plain": "x", "then": {"value": "0.018"}, "scope_kind": "customer", "tenant_id": t.id,
+            "applies_in": "cargora", "template_id": g.id, "page_key": "additional", "page_name": "Additional Details",
+            "job_field": "insurance_percentage", "job_field_display": "Insurance Rate (%)"}
+    r = client.post("/api/v1/skills/rules", json={"cards": [card]}).json()["rules"][0]
+    assert (r["template_name"], r["stream"], r["page_name"], r["job_field_display"]) == \
+        ("Air import", "Air Import", "Additional Details", "Insurance Rate (%)")
+    e = client.patch(f"/api/v1/skills/rules/{r['id']}", json={"applies_in": "erp", "erp_screen": "Bill of Entry"}).json()
+    assert e["erp_screen"] == "Bill of Entry" and e["page_name"] == "" and e["job_field"] == ""
+    other = make_tenant(db_session, name="Other CHA")
+    bad = dict(card, tenant_id=other.id)
+    assert client.post("/api/v1/skills/rules", json={"cards": [bad]}).status_code == 400

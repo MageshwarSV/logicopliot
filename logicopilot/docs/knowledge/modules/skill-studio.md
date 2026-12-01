@@ -50,20 +50,17 @@ is the teaching screen and the rules list.
   (`importer.location`, `invoice.terms`, `line.cth` ...) and business meaning - never one ERP's
   field names or codes - so the same rule can later drive Live IMPEX, other ERPs, prints and
   reports through an adapter per ERP.
-- **Where a rule applies - four questions on every card** (the AI fills them from what was
-  said and asks when unclear):
-  1. *Applies in*: **Cargora** (while the job is being prepared) or the **ERP** (work after the
-     job is created) - for the ERP, **any ERP** or **one ERP** (e.g. Live IMPEX);
-  2. *Customer*: **all customers** (universal knowledge) or **one customer** (private to them -
-     the customer must be picked);
-  3. *Stream*: **all streams** or one (Sea Import, Air Import ...);
-  4. *Importer / party*: **all importers** or one - for one customer, searched in that customer's importer list
-     (the Importer master), so the exact name is used.
-- **A Cargora rule for one customer** can also name:
-  - the exact **field on that customer's job screen** (for the chosen stream), named as the screen
-    names it (e.g. *Insurance Rate (%)*); the general field name is kept for other ERPs;
-  - an **example job** of that customer - the rules list links to it and shows what the field holds
-    on that job now.
+- **Where a rule applies - asked one question at a time** on each card (answered steps show as
+  chips; click one to change it; a card cannot be saved until this is finished):
+  - **In Cargora:** customer → template (its set-up is shown: stream, entry, pages, fields, ERP
+    script) → page of the job screen (each document, then Additional Details) → field → optional
+    extras;
+  - **In the ERP:** customer → template → ERP screen (the screens the template's ERP script opens,
+    or another screen typed by name, e.g. IGM details) → optional extras;
+  - **All customers** (a general rule) skips the template and asks for the stream instead;
+  - **extras (optional):** one importer / party (searched in the customer's importer list) and an
+    example job of that customer - the rules list links to it and shows what the field holds on it.
+  The stream follows the template. The general field name in *Then* is kept for other ERPs.
 - **Rule types:** match preference, default value, field source, validation, cross-document,
   document requirement, classification hint, mapping, exception routing, and knowledge note
   (experience that fits no structured type - kept as guidance).

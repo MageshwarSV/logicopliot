@@ -14,6 +14,8 @@ See app/core/skill_library.py.
   GET   /skills/parties?customer_id=&q= importer names from that customer's importer list
   GET   /skills/job-fields?customer_id=&stream=  the fields on that customer's job screen
   GET   /skills/jobs?customer_id=&q=    jobs to link as a rule's example
+  GET   /skills/templates?customer_id=  the customer's templates
+  GET   /skills/templates/{id}          one template's set-up: pages and fields, ERP screens
 """
 from __future__ import annotations
 
@@ -40,7 +42,8 @@ _EXT = {"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mp4": ".m4a", "audio/
 STATUSES = ("draft", "approved", "retired")
 
 
-def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str]) -> dict:
+def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
+              templates: dict[str, str] | None = None) -> dict:
     sk = skills.get(r.skill_id)
     return {
         "id": r.id, "skill_id": r.skill_id, "skill_name": sk.name if sk else "", "note_id": r.note_id,
@@ -49,7 +52,9 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str]) -
         "tenant_name": tenants.get(r.tenant_id or "", ""), "erp_name": r.erp_name,
         "applies_in": r.applies_in or "cargora", "stream": r.stream or "", "party_name": r.party_name or "",
         "job_field": r.job_field or "", "job_field_display": r.job_field_display or "",
-        "example_job_id": r.example_job_id,
+        "example_job_id": r.example_job_id, "template_id": r.template_id,
+        "template_name": (templates or {}).get(r.template_id or "", ""), "page_key": r.page_key or "",
+        "page_name": r.page_name or "", "erp_screen": r.erp_screen or "",
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -189,6 +194,10 @@ class CardIn(BaseModel):
     job_field: str = ""
     job_field_display: str = ""
     example_job_id: str | None = None
+    template_id: str | None = None
+    page_key: str = ""
+    page_name: str = ""
+    erp_screen: str = ""
     priority: int = 100
 
 
@@ -235,6 +244,37 @@ def _example(db: Session, where: dict, job_field: str, job_field_display: str, e
     return out
 
 
+def _target(db: Session, where: dict, template_id: str | None, page_key: str, page_name: str,
+            erp_screen: str) -> dict:
+    """The template (one of the rule's customer's), then the job-screen page (Cargora) or the
+    ERP screen (ERP). A template sets the stream to its own mode."""
+    from app.models.template_group import TemplateGroup
+
+    out = {"template_id": None, "page_key": "", "page_name": "", "erp_screen": ""}
+    if not template_id:
+        if where["applies_in"] == "erp":
+            out["erp_screen"] = (erp_screen or "").strip()[:255]
+        return out
+    grp = db.get(TemplateGroup, template_id)
+    if grp is None or not where["tenant_id"] or grp.tenant_id != where["tenant_id"]:
+        raise HTTPException(status_code=400, detail="The template must be one of this customer's templates.")
+    out["template_id"] = grp.id
+    if grp.mode:
+        out["stream"] = grp.mode
+    if where["applies_in"] == "cargora":
+        out["page_key"] = (page_key or "").strip()[:64]
+        out["page_name"] = (page_name or "").strip()[:255] if out["page_key"] else ""
+    else:
+        out["erp_screen"] = (erp_screen or "").strip()[:255]
+    return out
+
+
+def _template_names(db: Session) -> dict[str, str]:
+    from app.models.template_group import TemplateGroup
+
+    return {g.id: g.name for g in db.query(TemplateGroup.id, TemplateGroup.name).all()}
+
+
 @router.post("/rules")
 def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
     sl.ensure_catalog(db)
@@ -245,6 +285,7 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
             raise HTTPException(status_code=400, detail=f"Unknown rule type: {c.rule_type}")
         where = _scope(db, c.scope_kind, c.tenant_id, c.applies_in, c.erp_name, c.stream, c.party_name)
         where.update(_example(db, where, c.job_field, c.job_field_display, c.example_job_id))
+        where.update(_target(db, where, c.template_id, c.page_key, c.page_name, c.erp_screen))
         skill = db.get(Skill, c.skill_id) if c.skill_id else None
         if skill is None:
             p = c.proposed_skill or {}
@@ -275,7 +316,8 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
     db.commit()
     skills = {s.id: s for s in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
-    return {"rules": [_rule_out(r, skills, tenants) for r in saved]}
+    templates = _template_names(db)
+    return {"rules": [_rule_out(r, skills, tenants, templates) for r in saved]}
 
 
 @router.get("/rules")
@@ -289,10 +331,11 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
     rows = q.order_by(SkillRule.priority, SkillRule.created_at.desc()).limit(500).all()
     skills = {s.id: s for s in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
+    templates = _template_names(db)
     notes = {n.id: n for n in db.query(SkillNote).filter(SkillNote.id.in_({r.note_id for r in rows if r.note_id})).all()}
     out = []
     for r in rows:
-        item = _rule_out(r, skills, tenants)
+        item = _rule_out(r, skills, tenants, templates)
         n = notes.get(r.note_id or "")
         item["note"] = ({"source": n.source, "transcript": n.transcript, "english": n.english,
                          "has_audio": bool(n.audio_path)} if n else None)
@@ -332,6 +375,10 @@ class RulePatch(BaseModel):
     job_field: str | None = None
     job_field_display: str | None = None
     example_job_id: str | None = None
+    template_id: str | None = None
+    page_key: str | None = None
+    page_name: str | None = None
+    erp_screen: str | None = None
     priority: int | None = None
     skill_id: str | None = None
     status: str | None = None
@@ -361,12 +408,15 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
     where.update(_example(db, where, data.pop("job_field", r.job_field or ""),
                           data.pop("job_field_display", r.job_field_display or ""),
                           data.pop("example_job_id", r.example_job_id)))
+    where.update(_target(db, where, data.pop("template_id", r.template_id), data.pop("page_key", r.page_key or ""),
+                         data.pop("page_name", r.page_name or ""), data.pop("erp_screen", r.erp_screen or "")))
     for k, v in {**data, **where}.items():
         setattr(r, k, v)
     db.commit()
     skills = {s.id: s for s in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
-    return _rule_out(r, skills, tenants)
+    templates = _template_names(db)
+    return _rule_out(r, skills, tenants, templates)
 
 
 @router.get("/notes/{note_id}/audio")
@@ -449,3 +499,71 @@ def jobs(customer_id: str, q: str = "", stream: str = "", db: Session = Depends(
     rows = query.order_by(Job.created_at.desc()).limit(15).all()
     return {"jobs": [{"id": j.id, "reference": j.reference, "template": g.name, "stream": g.mode or "",
                       "created_at": j.created_at.isoformat() if j.created_at else None} for j, g in rows]}
+
+
+@router.get("/templates")
+def templates(customer_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """The customer's templates, with how much each has set up."""
+    from app.models.custom_field import CustomField
+    from app.models.erp_script import ErpScript
+    from app.models.template_document import TemplateDocument
+    from app.models.template_group import TemplateGroup
+
+    groups = db.query(TemplateGroup).filter(TemplateGroup.tenant_id == customer_id).order_by(TemplateGroup.name).all()
+    scripts = db.query(ErpScript).filter(ErpScript.tenant_id == customer_id).all()
+    out = []
+    for g in groups:
+        out.append({"id": g.id, "name": g.name, "stream": g.mode or "", "status": g.status,
+                    "documents": db.query(TemplateDocument).filter(TemplateDocument.group_id == g.id).count(),
+                    "custom_fields": db.query(CustomField).filter(CustomField.group_id == g.id).count(),
+                    "erp_scripts": [x.name for x in scripts if g.id in (x.template_ids or [])]})
+    return {"templates": out}
+
+
+@router.get("/templates/{template_id}")
+def template_detail(template_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """One template's set-up for the card: its job-screen pages (each document, then Additional
+    Details) with their fields as the screen names them, and the ERP screens its ERP script opens."""
+    from urllib.parse import urlparse
+
+    from app.models.custom_field import CustomField
+    from app.models.erp_script import ErpScript
+    from app.models.field_mark import FieldMark
+    from app.models.template_document import TemplateDocument
+    from app.models.template_group import TemplateGroup
+
+    g = db.get(TemplateGroup, template_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="No such template")
+    docs = db.query(TemplateDocument).filter(TemplateDocument.group_id == g.id).order_by(TemplateDocument.order_index).all()
+    cfs = db.query(CustomField).filter(CustomField.group_id == g.id).all()
+    marks = db.query(FieldMark).filter(FieldMark.document_id.in_([d.id for d in docs])).all() if docs else []
+
+    def fld(label, display, asked=False):
+        return {"label": label, "display": (display or "").strip() or label, "asked": asked}
+
+    pages = []
+    for d in docs:
+        fields = [fld(m.label_name, m.display_label) for m in marks if m.document_id == d.id]
+        fields += [fld(c.label_name, c.display_label, bool(c.ask_operator)) for c in cfs if c.display_document_id == d.id]
+        pages.append({"key": d.id, "name": d.name, "kind": d.doc_type, "fields": fields})
+    extra = [fld(c.label_name, c.display_label, bool(c.ask_operator)) for c in cfs if not c.display_document_id]
+    pages.append({"key": "additional", "name": "Additional Details", "kind": "Job details", "fields": extra})
+
+    screens: list[dict] = []
+    scripts = [x for x in db.query(ErpScript).filter(ErpScript.tenant_id == g.tenant_id).all()
+               if g.id in (x.template_ids or [])]
+    for sc in scripts:
+        seen = set()
+        for st in sc.steps or []:
+            if not isinstance(st, dict) or st.get("action") != "navigate":
+                continue
+            name = (st.get("description") or "").strip() or (urlparse(str(st.get("value") or "")).path or "").strip("/")
+            if name and name not in seen:
+                seen.add(name)
+                screens.append({"name": name, "script": sc.name})
+        if not seen:
+            screens.append({"name": f"{sc.name} - job entry", "script": sc.name})
+    return {"id": g.id, "name": g.name, "stream": g.mode or "", "status": g.status,
+            "entry_mode": g.entry_mode or "fields", "erp_scripts": [x.name for x in scripts],
+            "pages": pages, "erp_screens": screens}
