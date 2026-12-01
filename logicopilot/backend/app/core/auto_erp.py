@@ -101,6 +101,28 @@ _COUNTRY_LABELS = ("ERP Consignee Country",)
 _DOC_QUOTATION_LABELS = ("Quotation Name", "Document Quotation Name")
 
 
+def _nearest_importer_branch(db: Session, group_id, name: str, country: str, opts: list,
+                             doc_address: str) -> tuple[str | None, str]:
+    from app.core.erp_ui_fields import master_of
+    from app.core.importer_suggest import branch_addresses, nearest_branch
+    from app.core.reference_cache import normalize_key
+    from app.models.custom_field import CustomField
+
+    if not doc_address:
+        return None, ""
+    addr_cf = next((c for c in db.query(CustomField).filter(CustomField.group_id == group_id).all()
+                    if (master_of(c.label_name) or {}).get("source") == "importer_master"
+                    and (master_of(c.label_name) or {}).get("level") == "address"), None)
+    if addr_cf is None:
+        return None, ""
+    by_key = {normalize_key(str(o["value"])): str(o["value"]).strip() for o in opts if o.get("value")}
+    addresses = {k: a for k, a in branch_addresses(db, addr_cf.id, name, country).items() if k in by_key}
+    pick, score = nearest_branch(addresses, doc_address, name)
+    if not pick:
+        return None, ""
+    return by_key[pick], f"address nearest to the consignee address ({score:.2f})"
+
+
 def fill_operator_defaults(db: Session, job, branch: str | None = None,
                            items: list | None = None) -> list[str]:
     """Give every required operator-pick field that is still empty (or holds only a junk value
@@ -162,8 +184,13 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
             # No name picked = no way to choose among its branches; leave it.
             opts = (_reference_options_payload(db, cf.id, key=key, country=country, gstin=gst)["options"]
                     if key else [])
-            if opts:
-                importer = master.get("source") == "importer_master"
+            importer = master.get("source") == "importer_master"
+            if opts and importer and len(opts) > 1 and master.get("level") == "branch":
+                # The branch whose ERP address is nearest to the document's Consignee Address
+                # (app/core/importer_suggest.py) - before the job-branch name and the AI.
+                value, how = _nearest_importer_branch(db, job.group_id, key, country, opts,
+                                                      val(_DOC_ADDRESS_LABELS))
+            if opts and not value:
                 value, how = pick_branch(
                     [str(o["value"]).strip() for o in opts], job_branch=branch,
                     address=val(_DOC_ADDRESS_LABELS) if importer else None, company=key,

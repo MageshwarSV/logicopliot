@@ -11918,6 +11918,19 @@ def run_extraction(
     from app.core.auto_erp import safe_maybe_auto_submit
 
     safe_maybe_auto_submit(db, job)
+    _suggest_importer_for_review(db, job)
+
+
+def _suggest_importer_for_review(db: Session, job: Job) -> None:
+    """A job left for manual review gets the ERP importer, its branch and the branch address
+    suggested from the documents (app/core/importer_suggest.py). Not for a job Auto ERP has
+    just sent - that run picks its own values."""
+    db.refresh(job)
+    if job.status != "extracted" or job.auto_erp_submitted:
+        return
+    from app.core.importer_suggest import safe_suggest_importer
+
+    safe_suggest_importer(db, job)
 
 
 @router.post("/jobs/{job_id}/extract", response_model=JobDetailOut)
@@ -12038,6 +12051,7 @@ def resolve_duplicate(
     from app.core.auto_erp import safe_maybe_auto_submit
 
     safe_maybe_auto_submit(db, job)
+    _suggest_importer_for_review(db, job)
     db.refresh(job)
     return _build_detail(db, job)
 
