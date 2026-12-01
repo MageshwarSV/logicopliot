@@ -575,6 +575,19 @@ def _link_source_key(link: CrossDocLink) -> str:
     return link.source_mark_id or link.source_custom_field_id
 
 
+def _hidden_mark_ids(db: Session, group_id: str) -> set[str]:
+    """Document fields (marks) any of this template's screen layouts lists as hidden."""
+    from app.models.screen_layout import ScreenLayout
+
+    out: set[str] = set()
+    for (layout,) in db.query(ScreenLayout.layout).filter(ScreenLayout.group_id == group_id).all():
+        refs = layout.get("hidden") if isinstance(layout, dict) else None
+        for ref in refs or []:
+            if isinstance(ref, str) and ref.startswith("m:"):
+                out.add(ref[2:])
+    return out
+
+
 def _verification_findings(db: Session, job: Job, links: list | None = None) -> list[dict]:
     """Every cross-document check on this job — one per (link, set).
 
@@ -593,6 +606,13 @@ def _verification_findings(db: Session, job: Job, links: list | None = None) -> 
     """
     links = links if links is not None else db.query(CrossDocLink).filter(
         CrossDocLink.group_id == job.group_id).all()
+    # A field the template hides from the job screen (Screen Designer layout "hidden" list -
+    # e.g. LUT No on Sea/Air Export) is not checked here either: a check the operator can
+    # neither see the field of nor fix would only block the job. The link itself is kept, so
+    # taking the field off the hidden list brings the check back.
+    hidden = _hidden_mark_ids(db, job.group_id)
+    if hidden:
+        links = [l for l in links if l.source_mark_id not in hidden and l.target_mark_id not in hidden]
     if not links:
         return []
 
