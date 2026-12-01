@@ -54,4 +54,6 @@ class FinanceInvoiceRow(BaseModel):
     gst_amount: float
     total_amount: float
     status: str
+    # Unpaid and for a month before the customer's go-live date - may be deleted.
+    removable: bool = False
     paid_at: str | None

@@ -507,6 +507,24 @@ class BillBreakdown(NamedTuple):
     gst_percent: float
     gst_amount: float
     total_amount: float
+    # False when the customer has not gone live for this month (no billing_start_date yet, or
+    # a later month): nothing is billed - see billing_started.
+    billing_started: bool = True
+
+
+def billing_started(config: TenantBillingConfig, period_start: date) -> bool:
+    """Billing starts only from the customer's go-live date (billing_start_date, set by Finance
+    once the work actually starts). No date yet, or a month before it: nothing is billed and no
+    invoice is raised - not even the platform fee (since 1 Dec 2026; before that a customer with
+    no date was billed from the month pricing was saved)."""
+    raw = getattr(config, "billing_start_date", None)
+    if not raw:
+        return False
+    try:
+        start = date.fromisoformat(raw)
+    except ValueError:
+        return False
+    return (period_start.year, period_start.month) >= (start.year, start.month)
 
 
 def _platform_fee_proration(config: TenantBillingConfig, period_start: date) -> tuple[int, int]:
@@ -620,6 +638,9 @@ def calculate_bill(
     not_required_pages param and BillBreakdown's not_required_* fields are kept only so the
     already-migrated columns/schema stay populated (always 0), not because they affect billing."""
     platform_fee, billed_days, month_days, plan, cycle_start, cycle_end = _platform_fee(config, period_start)
+    started = billing_started(config, period_start)
+    if not started:
+        platform_fee, billed_days, total_pages = 0.0, 0, 0
     not_required_pages = 0
     tier1_pages = min(total_pages, config.cargora_tier1_page_limit)
     tier2_pages = max(0, total_pages - config.cargora_tier1_page_limit)
@@ -639,6 +660,7 @@ def calculate_bill(
         not_required_amount=not_required_amount,
         usage_charges=usage_charges, subtotal=subtotal,
         gst_percent=config.gst_percent, gst_amount=gst_amount, total_amount=total_amount,
+        billing_started=started,
     )
 
 
@@ -653,13 +675,11 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
     since it's a no-op the moment every past month already has its row. The current,
     still-running month is never finalized here - callers always compute that one live.
 
-    Starts counting from TenantBillingConfig.created_at's month, or from billing_start_date's
-    month when that is set and later (a tenant onboarded, then actually gone live partway
-    through a later month) - a tenant with no billing config saved yet has nothing to raise,
-    and one just configured today doesn't retroactively get invoices manufactured for years of
-    history it was never billed for."""
+    Starts counting from billing_start_date's month (the go-live date), or from
+    TenantBillingConfig.created_at's month when that is later. A tenant with no billing config,
+    or no go-live date yet (work not started), has nothing to raise - see billing_started."""
     config = db.get(TenantBillingConfig, tenant_id)
-    if config is None:
+    if config is None or not config.billing_start_date:
         return
 
     today = datetime.now(timezone.utc).date()

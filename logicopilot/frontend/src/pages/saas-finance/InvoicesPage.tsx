@@ -1,4 +1,6 @@
 import { useState } from "react";
+import axios from "axios";
+import * as financeApi from "../../api/saasFinance";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -26,9 +28,26 @@ function InvoiceStatusBadge({ row }: { row: FinanceInvoiceRow }) {
 export function SaasFinanceInvoicesPage() {
   const [statusFilter, setStatusFilter] = useState<"" | "unpaid" | "paid">("");
   const [tab, setTab] = useState<"usage" | "manual">("usage");
-  const { rows, loading, error, markingId, markPaid } = useFinanceInvoices(
+  const { rows, loading, error, markingId, markPaid, reload } = useFinanceInvoices(
     statusFilter ? { status: statusFilter } : {},
   );
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  async function remove(r: FinanceInvoiceRow) {
+    if (!window.confirm(`Delete ${r.invoice_number} (${r.tenant_name}, ${monthLabel(r.period_start.slice(0, 7))})? `
+      + "It was raised for a month before the customer's go-live date. This cannot be undone.")) return;
+    setDeletingId(r.id);
+    setDeleteError(null);
+    try {
+      await financeApi.deleteUsageInvoice(r.tenant_id, r.id);
+      reload();
+    } catch (err) {
+      setDeleteError(axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not delete the invoice." : "Could not delete the invoice.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   const columns: Column<FinanceInvoiceRow>[] = [
     { header: "Customer", render: (r) => <span className="font-medium text-slate-900 dark:text-slate-100">{r.tenant_name}</span> },
@@ -50,6 +69,14 @@ export function SaasFinanceInvoicesPage() {
           {r.status === "unpaid" && (
             <Button variant="secondary" size="sm" isLoading={markingId === r.id} onClick={() => markPaid(r.id, r.tenant_id)}>
               Mark Paid
+            </Button>
+          )}
+          {r.removable && (
+            <Button variant="ghost" size="sm" isLoading={deletingId === r.id}
+              title="Raised for a month before this customer's go-live date"
+              onClick={() => remove(r)}
+              className="text-rose-600 hover:text-rose-700 dark:text-rose-400">
+              Delete
             </Button>
           )}
         </div>
@@ -81,7 +108,7 @@ export function SaasFinanceInvoicesPage() {
         </select>
       </Card>
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+      {(error || deleteError) && <div className="mb-4"><Alert>{error || deleteError}</Alert></div>}
 
       <Card className="p-5">
         {loading ? (

@@ -6,7 +6,8 @@ import type { TaxInvoice } from "../../api/saasFinance";
 /** A proper GST tax invoice, laid out like Axiora's own (seller block, invoice #/date/terms/due
  *  date, place of supply, Bill To / Ship To, HSN/SAC lines with CGST+SGST or IGST, totals, amount
  *  in words, balance due). "Download" is the browser's Print -> Save as PDF; no AppShell here so
- *  only the invoice is printed. Data from GET .../billing/invoices/{id}/print. */
+ *  only the invoice is printed. Data from GET .../billing/invoices/{id}/print (manual: .../billing/
+ *  manual-invoices/{id}/print). Also opened by a Tenant Admin at /tenant-admin/invoices/.../print. */
 const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const ddmmyyyy = (iso: string) => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso);
 
@@ -18,7 +19,7 @@ export function SaasFinanceInvoicePrintPage() {
 
   useEffect(() => {
     if (!tenantId || !invoiceId) return;
-    (manual ? financeApi.getManualTaxInvoice(invoiceId) : financeApi.getTaxInvoice(tenantId, invoiceId))
+    (manual ? financeApi.getCustomerManualTaxInvoice(tenantId, invoiceId) : financeApi.getTaxInvoice(tenantId, invoiceId))
       .then(setInv).catch(() => setError("Could not load this invoice."));
   }, [tenantId, invoiceId, manual]);
 

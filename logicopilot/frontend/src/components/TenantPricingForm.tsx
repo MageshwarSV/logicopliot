@@ -292,10 +292,15 @@ export function TenantPricingForm() {
                     onChange={(e) => patchBillingDraft({ billing_start_date: e.target.value || null })}
                   />
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Optional. If this tenant went live partway through a month, the platform
-                    fee for that one month is pro-rated to the days actually live — every month
-                    after bills in full. Leave blank for no proration.
+                    Billing starts on this date - nothing is billed and no invoice is raised before
+                    it. Leave blank until the customer's work actually starts. A start partway
+                    through a month pro-rates that month's platform fee; every month after bills in full.
                   </p>
+                  {!billingDraft.billing_start_date && (
+                    <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                      Not billing yet - no go-live date set.
+                    </p>
+                  )}
                 </div>
               </div>
 

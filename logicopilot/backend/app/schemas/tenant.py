@@ -211,6 +211,9 @@ class BillingUsageOut(BaseModel):
     gst_percent: float
     gst_amount: float
     total_amount: float
+    # False before the customer's go-live date (billing_start_date) or when none is set yet -
+    # nothing is billed (app/core/billing.billing_started).
+    billing_started: bool = True
 
 
 class JobBillingRowOut(BaseModel):
@@ -321,6 +324,10 @@ class WorkforceDashboardOut(BaseModel):
 
 class InvoiceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+    # An unpaid invoice for a month before the customer's go-live date (or with none set) -
+    # raised by mistake, so SaaS Finance may delete it (DELETE .../billing/invoices/{id}).
+    removable: bool = False
 
     id: str
     invoice_number: str

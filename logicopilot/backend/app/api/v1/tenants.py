@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.billing import (
-    HIGHLIGHTS, calculate_bill, compute_usage, default_billing_config, ensure_invoices_finalized,
+    HIGHLIGHTS, billing_started, calculate_bill, compute_usage, default_billing_config, ensure_invoices_finalized,
     list_job_billing, list_job_billing_export,
 )
 from app.core.dashboard_metrics import (
@@ -613,6 +613,7 @@ def _live_usage_out(period_start: date, usage, bill, *, range_from: str | None =
         not_required_amount=bill.not_required_amount,
         usage_charges=bill.usage_charges, subtotal=bill.subtotal,
         gst_percent=bill.gst_percent, gst_amount=bill.gst_amount, total_amount=bill.total_amount,
+        billing_started=bill.billing_started,
     )
 
 
@@ -944,12 +945,28 @@ def list_invoices(
         .filter(InvoicePayment.tenant_id == tenant_id, InvoicePayment.status == "paid")
         .all()
     )
+    config = db.get(TenantBillingConfig, tenant_id)
     out = []
     for inv in invoices:
         row = InvoiceOut.model_validate(inv)
         row.payment_reference = refs.get(inv.id)
+        row.removable = _invoice_removable(config, inv)
         out.append(row)
     return out
+
+
+def _invoice_removable(config: TenantBillingConfig | None, inv: Invoice) -> bool:
+    """Unpaid, and for a month the customer was not live in (before billing_start_date, or no
+    date set) - an invoice that should never have been raised."""
+    if inv.status != "unpaid":
+        return False
+    if config is None:
+        return True
+    try:
+        period = date.fromisoformat(inv.period_start)
+    except ValueError:
+        return False
+    return not billing_started(config, period)
 
 
 TENANT_REPORT_TYPES = ("monthly-usage", "billing-summary", "revenue-trend", "outstanding-payments")
@@ -1161,6 +1178,28 @@ def mark_invoice_paid(
     db.commit()
     db.refresh(invoice)
     return InvoiceOut.model_validate(invoice)
+
+
+@router.delete("/{tenant_id}/billing/invoices/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_invoice(
+    tenant_id: str,
+    invoice_id: str,
+    db: Session = Depends(get_db),
+    _=Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
+) -> None:
+    """Removes a monthly invoice raised for a month the customer was not live in (work not
+    started: no go-live date, or a month before it). Only an unpaid one - any other invoice is
+    kept (409). It is not raised again while the go-live date is later than its month."""
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None or invoice.tenant_id != tenant_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+    if not _invoice_removable(db.get(TenantBillingConfig, tenant_id), invoice):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only an unpaid invoice for a month before the customer's go-live date can be deleted",
+        )
+    db.delete(invoice)
+    db.commit()
 
 
 @router.post("/{tenant_id}/irn-pending-key", response_model=TenantOut)
