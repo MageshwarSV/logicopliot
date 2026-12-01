@@ -75,7 +75,10 @@ Each column in a sheet plan can carry:
   values, and left empty on every other row - e.g. NFEI_Category_Code is FTS only on a line
   whose Scheme Code is 99. Checked when the workbook is built, so changing that field on the
   job screen changes the column with it - and saving the watched field on the job screen also
-  sets the column's own field on that line (FTS, or empty), so the screen shows the same.
+  sets the column's own field on that line (FTS, or empty), so the screen shows the same. That
+  screen sync is only for a column with a fixed value; a column that just sends a field when the
+  condition holds (Buyer_Name / Buyer_Address / Buyer_City only when Buyer Other Than Consignee
+  = Y) leaves the field on the job untouched.
 - **`required_if`** - the column's field is mandatory on the job screen only on rows where another
   field has one of the listed values (DBK Sr No only where the line's Scheme Code is 19), and
   optional on every other row. It follows the deciding field as the operator changes it.

@@ -12488,6 +12488,12 @@ def _apply_value_links(db: Session, fv: JobFieldValue, value: str) -> None:
             if (not isinstance(cond, dict) or str(cond.get("field") or "").strip() != fv.label_name
                     or not target_label or target_label.startswith("#") or "[[" in target_label):
                 continue
+            # Only a column that WRITES a fixed value (NFEI_Category_Code -> FTS) mirrors it onto the
+            # screen. A column that just sends a field when the condition holds (Buyer_Name only
+            # when Buyer Other Than Consignee = Y) leaves the field alone - syncing it would empty
+            # the buyer's name and address on the job.
+            if not str(col.get("value") or "").strip():
+                continue
             met = have in {str(x).strip().upper() for x in (cond.get("in") or [])}
             new = str(col.get("value") or "") if met else ""
             targets = db.query(JobFieldValue).filter(
