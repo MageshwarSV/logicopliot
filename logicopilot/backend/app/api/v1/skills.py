@@ -5,7 +5,8 @@ See app/core/skill_library.py.
   GET   /skills/library                 sets -> skills with rule counts (catalog filled on first use)
   GET   /skills/meta                    rule types, condition operators, standard fields, customers
   POST  /skills/teach/voice             audio file -> saved note + transcript
-  POST  /skills/teach/understand        text (+ note) -> rule cards and questions (not saved)
+  POST  /skills/teach/translate         what was said (Tamil / Hindi / mixed) -> English
+  POST  /skills/teach/understand        English text (+ original, note) -> rule cards and questions
   POST  /skills/rules                   save cards as DRAFT rules (creates proposed skills)
   GET   /skills/rules?skill_id=&status= rules, newest first
   PATCH /skills/rules/{id}              edit, approve or retire (never delete)
@@ -98,12 +99,35 @@ async def teach_voice(file: UploadFile = File(...), db: Session = Depends(get_db
         db.commit()       # keep the recording; the teacher can type what they said instead
         raise HTTPException(status_code=502, detail=f"Could not turn the recording into text ({exc}). "
                                                     "The recording is kept - type the note instead, or try again.")
+    # The English window: rules are always built from English, whatever language was spoken.
+    english, language = "", ""
+    try:
+        t = sl.translate(note.transcript)
+        english, language = t["english"], t["language"]
+    except Exception:  # noqa: BLE001
+        pass          # the screen asks again (translate) or the teacher types the English
+    note.english = english
     db.commit()
-    return {"note_id": note.id, "transcript": note.transcript}
+    return {"note_id": note.id, "transcript": note.transcript, "english": english, "language": language}
+
+
+class TranslateIn(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/teach/translate")
+def teach_translate(payload: TranslateIn, _u: User = Depends(_admin)) -> dict:
+    try:
+        return sl.translate(payload.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"The AI could not be reached ({exc}). Try again.")
 
 
 class UnderstandIn(BaseModel):
-    text: str = Field(min_length=1, max_length=20000)
+    text: str = Field(min_length=1, max_length=20000)        # the English the rules are built from
+    original: str | None = Field(default=None, max_length=20000)  # what was said, any language
     note_id: str | None = None
     customer_id: str | None = None
 
@@ -122,8 +146,10 @@ def teach_understand(payload: UnderstandIn, db: Session = Depends(get_db), user:
     if note is None:
         note = SkillNote(source="text", taught_by_id=user.id, taught_by_name=user.full_name)
         db.add(note)
-    note.transcript = payload.text.strip()
-    note.english = out["english"]
+    original = (payload.original or "").strip()
+    note.transcript = original or payload.text.strip()
+    # The English the teacher checked in the English window is what the rules were built from.
+    note.english = payload.text.strip() if original and original != payload.text.strip() else out["english"]
     db.commit()
     skills = {s.key: s for s in db.query(Skill).all()}
     for card in out["rules"]:

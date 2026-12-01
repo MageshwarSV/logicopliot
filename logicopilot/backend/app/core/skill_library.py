@@ -303,6 +303,39 @@ def _clean_card(card: dict, skill_keys: set[str], set_keys: set[str]) -> dict:
     }
 
 
+def translate(text: str) -> dict:
+    """What the teacher said (Tamil script, Tamil written in English letters, Hindi, English or a
+    mix) -> {"english", "language"}. Rules are always built from the English; the original words
+    are kept with the note. Names, codes and numbers are copied exactly. Raises on failure."""
+    from app.core.config import get_settings
+    from app.core.llm import create_chat_completion_with_retry
+
+    if not (text or "").strip():
+        return {"english": "", "language": ""}
+    resp = create_chat_completion_with_retry(
+        timeout=60, model=get_settings().openai_model, temperature=0, max_tokens=1500,
+        response_format={"type": "json_object"},
+        messages=[{"role": "system", "content": (
+            "You translate what an Indian customs documentation specialist said into clear, plain "
+            "English. The input may be Tamil script, Tamil written in English letters, Hindi, "
+            "English, or a mix. Keep every company name, place, code, document name and number "
+            "EXACTLY as said (e.g. 0.018, SEZ ORAGADAM, CTH 8484, FOB, Live IMPEX). Do not add "
+            "anything that was not said, and do not explain. Customs words: insurance, invoice, "
+            "packing list, BL, AWB, consignee, importer, branch, duty, notification.\n"
+            'Reply with JSON only: {"english": "...", "language": "Tamil|Hindi|English|Mixed"}')},
+            {"role": "user", "content": text.strip()}])
+    raw = resp.choices[0].message.content or ""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(m.group(0)) if m else {}
+    english = str((data or {}).get("english") or "").strip()
+    if not english:
+        raise ValueError("The AI gave no English for this note. Type the English yourself, or try again.")
+    return {"english": english, "language": str(data.get("language") or "")}
+
+
 def understand(db: Session, text: str, *, customer_name: str | None = None) -> dict:
     """The note -> {"english", "questions", "rules": [card]}. Nothing is saved. Raises
     ValueError when the AI gives no usable answer."""

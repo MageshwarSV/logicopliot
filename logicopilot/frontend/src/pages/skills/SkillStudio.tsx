@@ -126,7 +126,11 @@ export function SkillStudioPage() {
 
 function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: SkillMeta; onSaved: () => void }) {
   const [customerId, setCustomerId] = useState("");
-  const [text, setText] = useState("");
+  const [text, setText] = useState("");            // what was said, any language
+  const [english, setEnglish] = useState("");      // the English window - rules are built from this
+  const [language, setLanguage] = useState("");
+  const [translating, setTranslating] = useState(false);
+  const translatedFor = useRef("");                // the `text` the English window was made from
   const [noteId, setNoteId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -141,6 +145,25 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
   const timer = useRef<number | null>(null);
 
   useEffect(() => () => { if (timer.current) window.clearInterval(timer.current); }, []);
+
+  const doTranslate = async (source: string) => {
+    translatedFor.current = source;
+    setTranslating(true);
+    try {
+      const out = await api.translate(source);
+      if (translatedFor.current === source) { setEnglish(out.english); setLanguage(out.language); }
+    } catch (e) {
+      setError(apiError(e, "Could not show the note in English. Type the English yourself."));
+    } finally { setTranslating(false); }
+  };
+  // Whatever language was typed, the English window follows a moment after typing stops.
+  useEffect(() => {
+    const src = text.trim();
+    if (!src || recording || busy === "transcribe" || src === translatedFor.current) return;
+    const t = window.setTimeout(() => { void doTranslate(src); }, 1200);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, recording, busy]);
 
   const start = async () => {
     setError(""); setSaved("");
@@ -158,7 +181,13 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
         try {
           const out = await api.sendVoice(blob, `note.${ext}`);
           setNoteId(out.note_id);
-          setText((t) => (t.trim() ? `${t.trim()}\n${out.transcript}` : out.transcript));
+          const said = text.trim() ? `${text.trim()}\n${out.transcript}` : out.transcript;
+          setText(said);
+          if (out.english) {
+            translatedFor.current = said.trim();
+            setEnglish((e) => (e.trim() ? `${e.trim()}\n${out.english}` : out.english));
+            setLanguage(out.language);
+          }
         } catch (e) {
           setError(apiError(e, "Could not turn the recording into text."));
         } finally { setBusy(""); }
@@ -178,11 +207,12 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
   };
 
   const runUnderstand = async (extra = "") => {
-    const full = extra ? `${text.trim()}\n${extra}` : text;
-    if (extra) setText(full);
+    const said = extra ? `${text.trim()}\n${extra}` : text;
+    const eng = extra ? `${(english || text).trim()}\n${extra}` : english || text;
+    if (extra) { translatedFor.current = said.trim(); setText(said); setEnglish(eng); }
     setBusy("understand"); setError(""); setSaved("");
     try {
-      const out = await api.understand(full, noteId, customerId || null);
+      const out = await api.understand(eng, said, noteId, customerId || null);
       setNoteId(out.note_id);
       setResult(out);
       setCards(out.rules.map((c) => ({ ...c, keep: true, tenant_id: c.tenant_id ?? (c.scope_kind === "customer" ? customerId || null : null) })));
@@ -201,7 +231,7 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
       const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, ...c }) => c);
       const rules = await api.saveRules(noteId, clean);
       setSaved(`${rules.length} rule${rules.length === 1 ? "" : "s"} saved as draft${rules.length === 1 ? "" : "s"}.`);
-      setResult(null); setCards([]); setText(""); setNoteId(null);
+      setResult(null); setCards([]); setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setNoteId(null);
       onSaved();
     } catch (e) {
       setError(apiError(e, "Could not save the rules."));
@@ -214,7 +244,7 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">Teach a rule</h2>
-          <p className="text-xs text-slate-500">Speak the way you would explain it to a new joiner. Tamil and English mixed is fine. One note can hold several rules.</p>
+          <p className="text-xs text-slate-500">Speak the way you would explain it to a new joiner, in Tamil, Hindi or English. One note can hold several rules. Rules are always built from the English.</p>
         </div>
         <label className="flex items-center gap-2 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">
           Teaching for
@@ -238,26 +268,38 @@ function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: Skill
         </div>
       </div>
 
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4}
-        placeholder={'e.g. "Nokia address-la SEZ illa Electronic Hardware nu vandha, SEZ ORAGADAM branch dhaan podanum."'}
-        className={`${input} mt-4 text-[15px]`} />
+      <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <label className="grid gap-1">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">What was said · any language</span>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
+            placeholder={'e.g. "Nokia address-la SEZ illa Electronic Hardware nu vandha, SEZ ORAGADAM branch dhaan podanum."'}
+            className={`${input} text-[15px]`} />
+        </label>
+        <label className="grid gap-1">
+          <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">
+            In English · rules are built from this
+            {translating ? <span className="font-normal normal-case tracking-normal text-slate-400">translating…</span>
+              : language && <span className="rounded-full bg-violet-50 px-2 font-normal normal-case tracking-normal text-violet-700 dark:bg-violet-500/10 dark:text-violet-300">from {language}</span>}
+            {text.trim() && !translating && (
+              <button type="button" className="ml-auto font-semibold normal-case tracking-normal text-violet-600 hover:underline" onClick={() => void doTranslate(text.trim())}>Translate again</button>
+            )}
+          </span>
+          <textarea value={english} onChange={(e) => setEnglish(e.target.value)} rows={5}
+            placeholder="The English appears here. Correct it if anything is wrong."
+            className={`${input} border-violet-200 bg-violet-50/40 text-[15px] dark:border-violet-500/30 dark:bg-violet-500/5`} />
+        </label>
+      </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className={btnPrimary} disabled={!text.trim() || busy !== "" || recording} onClick={() => runUnderstand()}>
+        <button type="button" className={btnPrimary} disabled={!(english || text).trim() || busy !== "" || recording || translating} onClick={() => runUnderstand()}>
           {busy === "understand" ? "Understanding…" : "Understand"}
         </button>
-        {(text || result) && <button type="button" className={btn} disabled={busy !== ""} onClick={() => { setText(""); setResult(null); setCards([]); setNoteId(null); }}>Clear</button>}
+        {(text || result) && <button type="button" className={btn} disabled={busy !== ""} onClick={() => { setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setResult(null); setCards([]); setNoteId(null); }}>Clear</button>}
         {saved && <span className="text-sm font-medium text-emerald-600">{saved}</span>}
         {error && <span className="text-sm text-rose-600">{error}</span>}
       </div>
 
       {result && (
         <div className="mt-6 grid gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">
-          {result.english && (
-            <div className="rounded-lg bg-slate-50 px-4 py-3 text-sm dark:bg-slate-800/60">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">In plain English</p>
-              <p className="mt-1 text-slate-700 dark:text-slate-200">{result.english}</p>
-            </div>
-          )}
           {result.questions.length > 0 && (
             <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-500/30 dark:bg-sky-500/10">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">Cargora asks</p>

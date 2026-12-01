@@ -10,7 +10,7 @@ summary: An experienced documentation specialist teaches Cargora by voice or tex
 
 ## What it does
 A documentation specialist with years of experience (Pandiyan) says a rule out loud, the way they
-would explain it to a new joiner - Tamil and English mixed is fine. Cargora turns the note into
+would explain it to a new joiner - in Tamil, Hindi or English. Cargora turns the note into
 **rule cards**, files each one under the right **Skill Set → Skill**, and keeps it as a **draft**.
 A Super Admin checks the cards, saves them, and later approves or retires each rule.
 
@@ -24,12 +24,17 @@ Knowledge Hub.
 1. **Speak or type.** The mic records in the browser; the recording is sent to speech-to-text and
    the text appears in the box (it can be corrected). The recording is kept with the note, even
    when speech-to-text fails.
-2. **Understand.** The AI reads the note with the skill catalog, the rule types and the standard
+2. **English window.** Whatever language was used (Tamil script, Tamil in English letters, Hindi,
+   English or mixed), the note appears in English in a second window beside it - straight after a
+   recording, and a moment after typing stops. Names, codes and numbers are copied exactly. The
+   English can be corrected; **rules are always built from the English**, and the original words
+   stay with the note.
+3. **Understand.** The AI reads the English note with the skill catalog, the rule types and the standard
    field names, and returns one card per rule plus questions where something is unclear. An
    answer to a question is added to the note and it is understood again. Nothing is saved yet.
-3. **Check each card.** Skill, rule type, title, plain sentence, *When* conditions, *Then*
+4. **Check each card.** Skill, rule type, title, plain sentence, *When* conditions, *Then*
    action, and the four *where it applies* answers. Untick a card to drop it.
-4. **Save as draft.** Then **Approve**, **Back to draft**, **Retire** or **Restore** from the
+5. **Save as draft.** Then **Approve**, **Back to draft**, **Retire** or **Restore** from the
    rules list. Rules are never deleted. "What was said" shows the original words, the English
    reading and plays the recording.
 

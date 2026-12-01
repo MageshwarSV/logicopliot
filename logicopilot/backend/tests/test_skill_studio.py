@@ -106,9 +106,11 @@ def test_voice_note_is_kept_even_when_transcription_fails(client, db_session, tm
     monkeypatch.setattr(sl, "audio_folder", lambda: tmp_path)
     make_user(db_session, role=SUPER_ADMIN, email="sa2@x.com")
     login(client, "sa2@x.com")
-    with patch("app.core.skill_library.transcribe", return_value="Nokia SEZ vandha SEZ ORAGADAM"):
+    with patch("app.core.skill_library.transcribe", return_value="நோக்கியாக்கு இன்சூரன்ஸ் 0.018"), \
+            patch("app.core.skill_library.translate", return_value={"english": "For Nokia, insurance is 0.018.", "language": "Tamil"}):
         r = client.post("/api/v1/skills/teach/voice", files={"file": ("n.webm", b"abc", "audio/webm")})
-    assert r.status_code == 200 and r.json()["transcript"].startswith("Nokia")
+    assert r.status_code == 200 and r.json()["transcript"].startswith("நோக்கியா")
+    assert r.json()["english"] == "For Nokia, insurance is 0.018." and r.json()["language"] == "Tamil"
     assert client.get(f"/api/v1/skills/notes/{r.json()['note_id']}/audio").content == b"abc"
     with patch("app.core.skill_library.transcribe", side_effect=RuntimeError("no key")):
         r = client.post("/api/v1/skills/teach/voice", files={"file": ("n.webm", b"xyz", "audio/webm")})
@@ -121,3 +123,21 @@ def test_only_super_admin(client, db_session):
     make_user(db_session, role=TENANT_ADMIN, tenant=t, email="ta@x.com")
     login(client, "ta@x.com")
     assert client.get("/api/v1/skills/library").status_code == 403
+
+
+def test_translate_and_understand_from_the_english_window(client, db_session):
+    make_user(db_session, role=SUPER_ADMIN, email="sa3@x.com")
+    login(client, "sa3@x.com")
+    with patch("app.core.llm.create_chat_completion_with_retry",
+               return_value=_ai({"english": "For Nokia, insurance is 0.018.", "language": "Tamil"})):
+        r = client.post("/api/v1/skills/teach/translate", json={"text": "நோக்கியாக்கு இன்சூரன்ஸ் 0.018"})
+    assert r.json() == {"english": "For Nokia, insurance is 0.018.", "language": "Tamil"}
+    with patch("app.core.llm.create_chat_completion_with_retry", return_value=_ai({"english": "", "language": ""})):
+        assert client.post("/api/v1/skills/teach/translate", json={"text": "x"}).status_code == 422
+
+    with patch("app.core.llm.create_chat_completion_with_retry", return_value=_ai(AI_ANSWER)):
+        r = client.post("/api/v1/skills/teach/understand", json={
+            "text": "For Nokia, insurance is 0.018 percent.", "original": "நோக்கியாக்கு இன்சூரன்ஸ் 0.018"})
+    note = db_session.get(SkillNote, r.json()["note_id"])
+    assert note.transcript.startswith("நோக்கியா")                       # the words as said
+    assert note.english == "For Nokia, insurance is 0.018 percent."    # the English checked by the teacher

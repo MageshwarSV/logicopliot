@@ -40,11 +40,14 @@ export const getMeta = () => apiClient.get<SkillMeta>("/skills/meta").then((r) =
 export const sendVoice = (blob: Blob, filename: string) => {
   const form = new FormData();
   form.append("file", blob, filename);
-  return apiClient.post<{ note_id: string; transcript: string }>("/skills/teach/voice", form, { timeout: 180000 })
+  return apiClient.post<{ note_id: string; transcript: string; english: string; language: string }>("/skills/teach/voice", form, { timeout: 180000 })
     .then((r) => r.data);
 };
-export const understand = (text: string, note_id: string | null, customer_id: string | null) =>
-  apiClient.post<Understood>("/skills/teach/understand", { text, note_id, customer_id }, { timeout: 180000 })
+export const translate = (text: string) =>
+  apiClient.post<{ english: string; language: string }>("/skills/teach/translate", { text }, { timeout: 90000 }).then((r) => r.data);
+/** `text` is the English the rules are built from; `original` what was said, in any language. */
+export const understand = (text: string, original: string, note_id: string | null, customer_id: string | null) =>
+  apiClient.post<Understood>("/skills/teach/understand", { text, original, note_id, customer_id }, { timeout: 180000 })
     .then((r) => r.data);
 export const saveRules = (note_id: string | null, cards: RuleCard[]) =>
   apiClient.post<{ rules: SkillRule[] }>("/skills/rules", { note_id, cards }).then((r) => r.data.rules);
