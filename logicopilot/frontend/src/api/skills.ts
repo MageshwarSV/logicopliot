@@ -1,0 +1,53 @@
+import { apiClient } from "./client";
+
+/** Skill Studio (backend: api/v1/skills.py, app/core/skill_library.py) - Super Admin only.
+ *  Teach Cargora by voice or text; rules are kept as drafts, then approved or retired. */
+export type ScopeKind = "universal" | "customer" | "erp";
+export type RuleStatus = "draft" | "approved" | "retired";
+
+export interface Condition { field: string; op: string; value: string | number | string[] | null }
+export interface RuleThen { field?: string; value?: string; check?: string }
+
+export interface SkillItem {
+  id: string; key: string; name: string; description: string; status: "active" | "proposed";
+  rules: Partial<Record<RuleStatus, number>>;
+}
+export interface SkillSetItem { id: string; key: string; name: string; description: string; skills: SkillItem[] }
+export interface SkillMeta {
+  rule_types: Record<string, string>; ops: string[]; fields: Record<string, string>;
+  customers: { id: string; name: string }[];
+}
+export interface RuleCard {
+  skill_id: string | null; skill_key?: string; skill_name?: string | null;
+  proposed_skill: { set_key: string; name: string; description: string } | null;
+  rule_type: string; title: string; plain: string; when: Condition[]; then: RuleThen;
+  scope_kind: ScopeKind; tenant_id?: string | null; erp_name: string | null; applies_to: string;
+  priority?: number; confidence?: number; unknown_fields?: string[];
+}
+export interface Understood { note_id: string; english: string; questions: string[]; rules: RuleCard[] }
+export interface SkillRule {
+  id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
+  plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
+  tenant_name: string; erp_name: string | null; applies_to: string; priority: number; status: RuleStatus;
+  taught_by_name: string; approved_by_name: string | null; created_at: string | null;
+  note?: { source: "voice" | "text"; transcript: string; english: string; has_audio: boolean } | null;
+}
+
+export const getLibrary = () => apiClient.get<{ sets: SkillSetItem[] }>("/skills/library").then((r) => r.data.sets);
+export const getMeta = () => apiClient.get<SkillMeta>("/skills/meta").then((r) => r.data);
+export const sendVoice = (blob: Blob, filename: string) => {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  return apiClient.post<{ note_id: string; transcript: string }>("/skills/teach/voice", form, { timeout: 180000 })
+    .then((r) => r.data);
+};
+export const understand = (text: string, note_id: string | null, customer_id: string | null) =>
+  apiClient.post<Understood>("/skills/teach/understand", { text, note_id, customer_id }, { timeout: 180000 })
+    .then((r) => r.data);
+export const saveRules = (note_id: string | null, cards: RuleCard[]) =>
+  apiClient.post<{ rules: SkillRule[] }>("/skills/rules", { note_id, cards }).then((r) => r.data.rules);
+export const listRules = (params: { skill_id?: string; status?: string }) =>
+  apiClient.get<{ rules: SkillRule[] }>("/skills/rules", { params }).then((r) => r.data.rules);
+export const patchRule = (id: string, body: Partial<SkillRule>) =>
+  apiClient.patch<SkillRule>(`/skills/rules/${id}`, body).then((r) => r.data);
+export const audioUrl = (noteId: string) => `${apiClient.defaults.baseURL}/skills/notes/${noteId}/audio`;

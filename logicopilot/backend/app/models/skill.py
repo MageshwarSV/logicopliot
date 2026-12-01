@@ -1,0 +1,88 @@
+"""Skill Library (Skill Studio, 2026-12-01) - an expert's experience stored as rules, in Cargora's
+own words (standard field names, never one ERP's codes), so it can later be applied to any ERP,
+print or report. See app/core/skill_library.py and docs/knowledge/modules/skill-studio.md.
+
+Skill Library -> SkillSet (an area of the documentation job) -> Skill (one task a person does)
+-> SkillRule (one piece of experience: when ... then ..., in priority order). A SkillNote is one
+voice or typed teaching note, kept with every rule made from it.
+
+First version: capture and store only. Nothing here is read by the job pipeline yet."""
+from __future__ import annotations
+
+from sqlalchemy import JSON, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base_class import Base
+from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class SkillSet(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """An area of the documentation job: Receiving, Understanding, Extracting, Checking,
+    Deciding, ERP Preparation, ERP Execution, Exceptions."""
+
+    __tablename__ = "skill_sets"
+
+    key: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class Skill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One task a documentation specialist does (Importer branch, Tariff (CTH), ...).
+    status "active" for the catalog, "proposed" for one suggested from a teaching note that
+    fitted no existing skill (waits for an admin)."""
+
+    __tablename__ = "skills"
+
+    set_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class SkillNote(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One teaching note: what the expert said (or typed), its English reading, and the audio
+    file when spoken. Every rule made from it points back here (the audit trail)."""
+
+    __tablename__ = "skill_notes"
+
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default="voice")  # voice | text
+    transcript: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    english: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    audio_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    audio_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    taught_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One rule. `when` is a list of conditions [{"field", "op", "value"}] and `then` is
+    {"field", "value"} (or {"check"} for a validation), both on standard field names
+    (skill_library.STANDARD_FIELDS); `plain` is the rule read back in plain words.
+
+    rule_type: one of skill_library.RULE_TYPES ("knowledge_note" = guidance with no structure).
+    Scope - the three kinds of knowledge: scope_kind "universal" (every customer, every ERP),
+    "customer" (tenant_id set; private to that customer), "erp" (erp_name set).
+    status: draft -> approved -> retired (rules are retired, never deleted)."""
+
+    __tablename__ = "skill_rules"
+
+    skill_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    note_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    rule_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    plain: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    when: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    then: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    scope_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="universal")
+    tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    erp_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    applies_to: Mapped[str] = mapped_column(String(255), nullable=False, default="")  # e.g. "Sea Import"
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
+    taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    taught_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    approved_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

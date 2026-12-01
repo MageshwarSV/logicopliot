@@ -1,0 +1,63 @@
+---
+title: Skill Studio (teach by voice)
+category: modules
+module: skill-studio
+owner: Senthil
+status: draft
+summary: An experienced documentation specialist teaches Cargora by voice or text; each note becomes rule cards filed under a Skill Set and Skill, saved as drafts, then approved or retired. First version - capture and store only.
+---
+# Skill Studio (teach by voice)
+
+## What it does
+A documentation specialist with years of experience (Pandiyan) says a rule out loud, the way they
+would explain it to a new joiner - Tamil and English mixed is fine. Cargora turns the note into
+**rule cards**, files each one under the right **Skill Set → Skill**, and keeps it as a **draft**.
+A Super Admin checks the cards, saves them, and later approves or retires each rule.
+
+**First version: capture and store only.** No job reads these rules yet. Applying them to jobs
+(and replaying them on past jobs first) is a later phase.
+
+Opened from the microphone icon in the header (Super Admin only); it opens in a new tab like the
+Knowledge Hub.
+
+## How it works
+1. **Speak or type.** The mic records in the browser; the recording is sent to speech-to-text and
+   the text appears in the box (it can be corrected). The recording is kept with the note, even
+   when speech-to-text fails.
+2. **Understand.** The AI reads the note with the skill catalog, the rule types and the standard
+   field names, and returns one card per rule plus questions where something is unclear. An
+   answer to a question is added to the note and it is understood again. Nothing is saved yet.
+3. **Check each card.** Skill, rule type, title, plain sentence, *When* conditions, *Then*
+   action, scope. Untick a card to drop it.
+4. **Save as draft.** Then **Approve**, **Back to draft**, **Retire** or **Restore** from the
+   rules list. Rules are never deleted. "What was said" shows the original words, the English
+   reading and plays the recording.
+
+## Business rules
+- **Acquire once, apply anywhere.** Rules are written on standard field names
+  (`importer.location`, `invoice.terms`, `line.cth` ...) and business meaning - never one ERP's
+  field names or codes - so the same rule can later drive Live IMPEX, other ERPs, prints and
+  reports through an adapter per ERP.
+- **Three kinds of knowledge (scope):** *Universal* (every customer), *Customer* (private to one
+  customer - the customer must be picked), *ERP* (how one ERP writes a value - the ERP must be
+  named).
+- **Rule types:** match preference, default value, field source, validation, cross-document,
+  document requirement, classification hint, mapping, exception routing, and knowledge note
+  (experience that fits no structured type - kept as guidance).
+- **A note that fits no skill** creates a *proposed* skill under the nearest Skill Set, shown
+  as "proposed" in the library until an admin decides.
+- **Skill Sets:** Receiving, Understanding, Extracting, Checking, Deciding, ERP Preparation,
+  ERP Execution, Exceptions. The catalog is created on first use and never overwritten.
+
+## Settings
+- `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.
+- Understanding uses the main AI model (`OPENAI_MODEL`). With Practice AI in replay mode (SIT
+  only) the AI gives no answer for a new note - switch Practice AI off to try the Studio there.
+
+## Where in the code
+| What | Where |
+|---|---|
+| Catalog, rule types, standard fields, speech-to-text, understanding | `backend/app/core/skill_library.py` |
+| API | `backend/app/api/v1/skills.py` |
+| Tables | `backend/app/models/skill.py` - `SkillSet`, `Skill`, `SkillNote`, `SkillRule` |
+| Screen | `frontend/src/pages/skills/SkillStudio.tsx` |

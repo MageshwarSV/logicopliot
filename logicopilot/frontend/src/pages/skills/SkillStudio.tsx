@@ -1,0 +1,473 @@
+/** Skill Studio (2026-12-01) - teach Cargora by voice. A module application of its own (like
+ *  Knowledge Hub), Super Admin only, opened from the header's app icons in a new tab.
+ *
+ *  An experienced documentation specialist speaks (or types) a rule; Cargora turns the note into
+ *  rule cards filed under the right Skill Set and Skill, written on standard field names (never
+ *  one ERP's codes). Cards are edited and saved as drafts, then approved or retired.
+ *  First version: capture and store only - nothing in the job pipeline reads these rules yet. */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "../../auth/useAuth";
+import * as api from "../../api/skills";
+import type { Condition, RuleCard, RuleStatus, ScopeKind, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
+import { apiError } from "../../api/onboardingTemplate";
+import { formatDateTime } from "../../utils/dateTime";
+
+const TYPE_LABEL: Record<string, string> = {
+  match_preference: "Match preference", default_value: "Default value", field_source: "Field source",
+  validation: "Validation", cross_document: "Cross-document", document_requirement: "Document requirement",
+  classification_hint: "Classification hint", mapping: "Mapping", exception_routing: "Exception routing",
+  knowledge_note: "Knowledge note",
+};
+const CHECK_TYPES = new Set(["validation", "cross_document", "document_requirement", "exception_routing"]);
+const SCOPE_LABEL: Record<ScopeKind, string> = { universal: "Universal", customer: "Customer", erp: "ERP" };
+const STATUS_TONE: Record<RuleStatus, string> = {
+  draft: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+  approved: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+  retired: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300",
+};
+const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-violet-500/20";
+const input = `w-full ${field}`;
+const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
+const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
+
+function condText(c: Condition) {
+  const v = Array.isArray(c.value) ? c.value.join(", ") : c.value ?? "";
+  return `${c.field} ${c.op.replace(/_/g, " ")}${c.op === "exists" || c.op === "missing" ? "" : ` "${v}"`}`;
+}
+
+export function SkillStudioPage() {
+  const { user } = useAuth();
+  const [sets, setSets] = useState<SkillSetItem[]>([]);
+  const [meta, setMeta] = useState<SkillMeta | null>(null);
+  const [skillId, setSkillId] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.getLibrary().then(setSets).catch((e) => setError(apiError(e, "Could not load the Skill Library.")));
+  }, [reload]);
+  useEffect(() => { api.getMeta().then(setMeta).catch(() => undefined); }, []);
+
+  const allSkills = useMemo(() => sets.flatMap((s) => s.skills.map((k) => ({ ...k, setName: s.name }))), [sets]);
+  const selected = allSkills.find((k) => k.id === skillId) || null;
+  const totals = useMemo(() => allSkills.reduce((a, k) => ({
+    draft: a.draft + (k.rules.draft || 0), approved: a.approved + (k.rules.approved || 0),
+  }), { draft: 0, approved: 0 }), [allSkills]);
+
+  return (
+    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
+      <aside className="flex w-72 shrink-0 flex-col bg-[#1d1433] text-white">
+        <button type="button" onClick={() => setSkillId(null)} className="flex items-center gap-3 px-5 py-5 text-left">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
+          <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skill Studio</span></span>
+        </button>
+        <div className="mx-5 mb-3 grid grid-cols-2 gap-2 text-center text-xs">
+          <div className="rounded-lg bg-white/5 py-2"><b className="block text-lg">{totals.approved}</b>approved</div>
+          <div className="rounded-lg bg-white/5 py-2"><b className="block text-lg">{totals.draft}</b>drafts</div>
+        </div>
+        <nav className="flex-1 overflow-y-auto px-3 pb-4">
+          <button type="button" onClick={() => setSkillId(null)}
+            className={`mb-2 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${skillId === null ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+            All rules
+          </button>
+          {sets.map((s, i) => (
+            <div key={s.id} className="mb-3">
+              <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-violet-300/70">{i + 1} · {s.name}</p>
+              {s.skills.map((k) => {
+                const n = (k.rules.approved || 0) + (k.rules.draft || 0);
+                return (
+                  <button key={k.id} type="button" onClick={() => setSkillId(k.id)} title={k.description}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${skillId === k.id ? "bg-violet-600 text-white" : "text-slate-200 hover:bg-white/5"}`}>
+                    <span className="truncate">{k.name}{k.status === "proposed" && <span className="ml-1 text-[10px] text-amber-300">proposed</span>}</span>
+                    {n > 0 && <span className="rounded-full bg-white/10 px-2 text-[11px]">{n}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="border-t border-white/10 px-5 py-4 text-xs text-violet-200/70">
+          <p className="truncate font-medium text-slate-100">{user?.full_name || user?.email}</p>
+          <p>Super Admin</p>
+        </div>
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+          <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skill Studio</h1>
+            <p className="text-xs text-slate-500">Teach Cargora by voice. Rules are stored in Cargora's own words, so they can be used with any ERP later.</p>
+          </div>
+          <a href="/" className="ml-auto hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
+        </header>
+        <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
+          {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+            First version: rules are captured and stored only. Jobs do not use them yet.
+          </p>
+          {meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} />}
+          <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All rules"}
+            description={selected?.description} onChanged={() => setReload((n) => n + 1)} />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- teach
+
+function TeachPanel({ sets, meta, onSaved }: { sets: SkillSetItem[]; meta: SkillMeta; onSaved: () => void }) {
+  const [customerId, setCustomerId] = useState("");
+  const [text, setText] = useState("");
+  const [noteId, setNoteId] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [busy, setBusy] = useState<"" | "transcribe" | "understand" | "save">("");
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<Understood | null>(null);
+  const [cards, setCards] = useState<(RuleCard & { keep: boolean })[]>([]);
+  const [answer, setAnswer] = useState("");
+  const [saved, setSaved] = useState("");
+  const rec = useRef<MediaRecorder | null>(null);
+  const chunks = useRef<Blob[]>([]);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => () => { if (timer.current) window.clearInterval(timer.current); }, []);
+
+  const start = async () => {
+    setError(""); setSaved("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
+      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      chunks.current = [];
+      r.ondataavailable = (e) => { if (e.data.size) chunks.current.push(e.data); };
+      r.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks.current, { type: r.mimeType || "audio/webm" });
+        const ext = (r.mimeType || "").includes("mp4") ? "m4a" : (r.mimeType || "").includes("ogg") ? "ogg" : "webm";
+        setBusy("transcribe");
+        try {
+          const out = await api.sendVoice(blob, `note.${ext}`);
+          setNoteId(out.note_id);
+          setText((t) => (t.trim() ? `${t.trim()}\n${out.transcript}` : out.transcript));
+        } catch (e) {
+          setError(apiError(e, "Could not turn the recording into text."));
+        } finally { setBusy(""); }
+      };
+      r.start();
+      rec.current = r;
+      setRecording(true); setSeconds(0);
+      timer.current = window.setInterval(() => setSeconds((s) => s + 1), 1000);
+    } catch {
+      setError("The microphone could not be opened. Allow microphone access for this site, or type the note.");
+    }
+  };
+  const stop = () => {
+    rec.current?.stop();
+    setRecording(false);
+    if (timer.current) window.clearInterval(timer.current);
+  };
+
+  const runUnderstand = async (extra = "") => {
+    const full = extra ? `${text.trim()}\n${extra}` : text;
+    if (extra) setText(full);
+    setBusy("understand"); setError(""); setSaved("");
+    try {
+      const out = await api.understand(full, noteId, customerId || null);
+      setNoteId(out.note_id);
+      setResult(out);
+      setCards(out.rules.map((c) => ({ ...c, keep: true, tenant_id: c.tenant_id ?? (c.scope_kind === "customer" ? customerId || null : null) })));
+      setAnswer("");
+    } catch (e) {
+      setError(apiError(e, "Could not understand the note."));
+    } finally { setBusy(""); }
+  };
+
+  const save = async () => {
+    const keep = cards.filter((c) => c.keep);
+    if (!keep.length) return;
+    setBusy("save"); setError("");
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, ...c }) => c);
+      const rules = await api.saveRules(noteId, clean);
+      setSaved(`${rules.length} rule${rules.length === 1 ? "" : "s"} saved as draft${rules.length === 1 ? "" : "s"}.`);
+      setResult(null); setCards([]); setText(""); setNoteId(null);
+      onSaved();
+    } catch (e) {
+      setError(apiError(e, "Could not save the rules."));
+    } finally { setBusy(""); }
+  };
+
+  const mm = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">Teach a rule</h2>
+          <p className="text-xs text-slate-500">Speak the way you would explain it to a new joiner. Tamil and English mixed is fine. One note can hold several rules.</p>
+        </div>
+        <label className="flex items-center gap-2 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">
+          Teaching for
+          <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={`${field} w-56`}>
+            <option value="">All customers (general)</option>
+            {meta.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="mt-5 flex flex-wrap items-center gap-4">
+        <button type="button" onClick={recording ? stop : start} disabled={busy !== ""}
+          aria-label={recording ? "Stop recording" : "Start recording"}
+          className={`flex h-16 w-16 items-center justify-center rounded-full text-white shadow-lg transition disabled:opacity-50 ${recording ? "bg-rose-600 ring-8 ring-rose-100 dark:ring-rose-500/20" : "bg-violet-600 ring-8 ring-violet-100 hover:bg-violet-700 dark:ring-violet-500/20"}`}>
+          {recording ? <span className="h-5 w-5 rounded-sm bg-white" /> : <MicGlyph className="h-7 w-7" />}
+        </button>
+        <div className="text-sm">
+          {recording ? <p className="font-mono text-rose-600"><span className="animate-pulse">●</span> Recording {mm} · tap to stop</p>
+            : busy === "transcribe" ? <p className="text-violet-600">Turning your voice into text…</p>
+              : <p className="text-slate-500">Tap the mic and speak, or type below.</p>}
+        </div>
+      </div>
+
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4}
+        placeholder={'e.g. "Nokia address-la SEZ illa Electronic Hardware nu vandha, SEZ ORAGADAM branch dhaan podanum."'}
+        className={`${input} mt-4 text-[15px]`} />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className={btnPrimary} disabled={!text.trim() || busy !== "" || recording} onClick={() => runUnderstand()}>
+          {busy === "understand" ? "Understanding…" : "Understand"}
+        </button>
+        {(text || result) && <button type="button" className={btn} disabled={busy !== ""} onClick={() => { setText(""); setResult(null); setCards([]); setNoteId(null); }}>Clear</button>}
+        {saved && <span className="text-sm font-medium text-emerald-600">{saved}</span>}
+        {error && <span className="text-sm text-rose-600">{error}</span>}
+      </div>
+
+      {result && (
+        <div className="mt-6 grid gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+          {result.english && (
+            <div className="rounded-lg bg-slate-50 px-4 py-3 text-sm dark:bg-slate-800/60">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">In plain English</p>
+              <p className="mt-1 text-slate-700 dark:text-slate-200">{result.english}</p>
+            </div>
+          )}
+          {result.questions.length > 0 && (
+            <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-500/30 dark:bg-sky-500/10">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">Cargora asks</p>
+              <ul className="mt-1 list-disc pl-5 text-sky-900 dark:text-sky-100">{result.questions.map((q) => <li key={q}>{q}</li>)}</ul>
+              <div className="mt-2 flex gap-2">
+                <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer, then press Understand again" className={input} />
+                <button type="button" className={btn} disabled={!answer.trim() || busy !== ""} onClick={() => runUnderstand(`Answer: ${answer.trim()}`)}>Answer</button>
+              </div>
+            </div>
+          )}
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+            I understood {cards.length} rule{cards.length === 1 ? "" : "s"}. Check each one, then save.
+          </p>
+          {cards.map((c, i) => (
+            <CardEditor key={i} card={c} sets={sets} meta={meta}
+              onChange={(next) => setCards((cs) => cs.map((x, j) => (j === i ? { ...x, ...next } : x)))} />
+          ))}
+          {cards.length > 0 && (
+            <div>
+              <button type="button" className={btnPrimary} disabled={busy !== "" || !cards.some((c) => c.keep)} onClick={save}>
+                {busy === "save" ? "Saving…" : `Save ${cards.filter((c) => c.keep).length} as draft`}
+              </button>
+              {error && <span className="ml-3 text-sm text-rose-600">{error}</span>}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CardEditor({ card, sets, meta, onChange }: {
+  card: RuleCard & { keep: boolean }; sets: SkillSetItem[]; meta: SkillMeta; onChange: (c: Partial<RuleCard & { keep: boolean }>) => void;
+}) {
+  const fields = Object.keys(meta.fields);
+  const isNote = card.rule_type === "knowledge_note";
+  const setWhen = (i: number, part: Partial<Condition>) => onChange({ when: card.when.map((w, j) => (j === i ? { ...w, ...part } : w)) });
+  return (
+    <div className={`rounded-xl border p-4 ${card.keep ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-slate-50 opacity-60 dark:border-slate-800 dark:bg-slate-900/40"}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={card.keep} onChange={(e) => onChange({ keep: e.target.checked })} /> Keep
+        </label>
+        <select value={card.skill_id || ""} onChange={(e) => onChange({ skill_id: e.target.value || null })} className={`${field} w-auto`}>
+          {!card.skill_id && <option value="">{card.proposed_skill ? `New skill: ${card.proposed_skill.name}` : "Pick a skill"}</option>}
+          {sets.map((s) => (
+            <optgroup key={s.id} label={s.name}>
+              {s.skills.filter((k) => k.status === "active").map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+            </optgroup>
+          ))}
+        </select>
+        <select value={card.rule_type} onChange={(e) => onChange({ rule_type: e.target.value })} className={`${field} w-auto`}>
+          {Object.keys(meta.rule_types).map((t) => <option key={t} value={t}>{TYPE_LABEL[t] || t}</option>)}
+        </select>
+        {typeof card.confidence === "number" && card.confidence > 0 && (
+          <span className="ml-auto text-xs text-slate-400">AI confidence {Math.round(card.confidence * 100)}%</span>
+        )}
+      </div>
+      {!card.skill_id && card.proposed_skill && (
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">This fits no existing skill. Saving creates a proposed skill “{card.proposed_skill.name}” for review, or pick a skill above.</p>
+      )}
+      <input value={card.title} onChange={(e) => onChange({ title: e.target.value })} placeholder="Short title" className={`${input} mt-3 font-semibold`} />
+      <textarea value={card.plain} onChange={(e) => onChange({ plain: e.target.value })} rows={2} placeholder="The rule in one plain sentence" className={`${input} mt-2`} />
+
+      {!isNote && (
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">When</p>
+            {card.when.map((w, i) => (
+              <div key={i} className="mt-2 flex gap-1.5">
+                <select value={w.field} onChange={(e) => setWhen(i, { field: e.target.value })} className={`${input} min-w-0`}>
+                  {!fields.includes(w.field) && <option value={w.field}>{w.field || "field"} (not standard)</option>}
+                  {fields.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+                <select value={w.op} onChange={(e) => setWhen(i, { op: e.target.value })} className={`${field} w-32 shrink-0`}>
+                  {meta.ops.map((o) => <option key={o} value={o}>{o.replace(/_/g, " ")}</option>)}
+                </select>
+                <input value={Array.isArray(w.value) ? w.value.join(", ") : String(w.value ?? "")} onChange={(e) => setWhen(i, { value: e.target.value })} className={`${input} min-w-0`} />
+                <button type="button" aria-label="Remove condition" className="px-1 text-slate-400 hover:text-rose-600" onClick={() => onChange({ when: card.when.filter((_, j) => j !== i) })}>×</button>
+              </div>
+            ))}
+            <button type="button" className="mt-2 text-xs font-semibold text-violet-600" onClick={() => onChange({ when: [...card.when, { field: fields[0], op: "equals", value: "" }] })}>+ Add condition</button>
+          </div>
+          <div className="rounded-lg bg-violet-50 p-3 dark:bg-violet-500/10">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">Then</p>
+            {CHECK_TYPES.has(card.rule_type) ? (
+              <textarea value={card.then.check || ""} onChange={(e) => onChange({ then: { ...card.then, check: e.target.value } })} rows={2} placeholder="What must hold, or what happens" className={`${input} mt-2`} />
+            ) : null}
+            <div className="mt-2 flex gap-1.5">
+              <select value={card.then.field || ""} onChange={(e) => onChange({ then: { ...card.then, field: e.target.value } })} className={`${input} min-w-0`}>
+                <option value="">(no field)</option>
+                {card.then.field && !fields.includes(card.then.field) && <option value={card.then.field}>{card.then.field} (not standard)</option>}
+                {fields.map((f) => <option key={f} value={f}>{f}</option>)}
+              </select>
+              <input value={card.then.value || ""} onChange={(e) => onChange({ then: { ...card.then, value: e.target.value } })} placeholder="value" className={`${input} min-w-0`} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-slate-500">Scope</span>
+        {(["universal", "customer", "erp"] as ScopeKind[]).map((s) => (
+          <label key={s} className="flex items-center gap-1">
+            <input type="radio" checked={card.scope_kind === s} onChange={() => onChange({ scope_kind: s })} /> {SCOPE_LABEL[s]}
+          </label>
+        ))}
+        {card.scope_kind === "customer" && (
+          <select value={card.tenant_id || ""} onChange={(e) => onChange({ tenant_id: e.target.value || null })} className={`${field} w-52`}>
+            <option value="">Pick the customer</option>
+            {meta.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        )}
+        {card.scope_kind === "erp" && (
+          <input value={card.erp_name || ""} onChange={(e) => onChange({ erp_name: e.target.value })} placeholder="ERP name, e.g. Live IMPEX" className={`${field} w-52`} />
+        )}
+        <input value={card.applies_to} onChange={(e) => onChange({ applies_to: e.target.value })} placeholder="Only for (e.g. Sea Import)" className={`${field} w-56`} />
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- rules
+
+function RulesList({ skillId, title, description, onChanged }: { skillId: string | null; title: string; description?: string; onChanged: () => void }) {
+  const [status, setStatus] = useState<"" | RuleStatus>("");
+  const [rules, setRules] = useState<SkillRule[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setRules(null);
+    api.listRules({ skill_id: skillId || undefined, status: status || undefined })
+      .then(setRules).catch((e) => setError(apiError(e, "Could not load the rules.")));
+  }, [skillId, status]);
+
+  const change = async (r: SkillRule, next: RuleStatus) => {
+    try {
+      const out = await api.patchRule(r.id, { status: next });
+      setRules((rs) => (rs || []).map((x) => (x.id === r.id ? { ...x, ...out } : x)));
+      onChanged();
+    } catch (e) { setError(apiError(e, "Could not change the rule.")); }
+  };
+
+  return (
+    <section className="grid gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">{title}</h2>
+          {description && <p className="text-xs text-slate-500">{description}</p>}
+        </div>
+        <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
+          {(["", "draft", "approved", "retired"] as const).map((s) => (
+            <button key={s} type="button" onClick={() => setStatus(s)}
+              className={`rounded-md px-3 py-1 ${status === s ? "bg-white font-semibold shadow-sm dark:bg-slate-900" : "text-slate-500"}`}>
+              {s ? s[0].toUpperCase() + s.slice(1) : "All"}
+            </button>
+          ))}
+        </div>
+      </div>
+      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {rules === null ? <p className="text-sm text-slate-400">Loading…</p>
+        : rules.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500 dark:border-slate-700">
+            No rules here yet. Teach one above.
+          </p>
+        ) : rules.map((r) => (
+          <article key={r.id} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${STATUS_TONE[r.status]}`}>{r.status}</span>
+              <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
+              <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
+              <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                {r.scope_kind === "customer" ? r.tenant_name || "Customer" : r.scope_kind === "erp" ? r.erp_name : "Universal"}
+                {r.applies_to ? ` · ${r.applies_to}` : ""}
+              </span>
+            </div>
+            {r.plain && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
+            {(r.when.length > 0 || r.then.field || r.then.check) && (
+              <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
+                <p className="rounded-md bg-slate-50 px-2 py-1.5 font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                  <b className="font-sans text-slate-400">WHEN </b>{r.when.map(condText).join(" AND ") || "always"}
+                </p>
+                <p className="rounded-md bg-violet-50 px-2 py-1.5 font-mono text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">
+                  <b className="font-sans text-violet-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}
+                </p>
+              </div>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+              <span>Taught by {r.taught_by_name || "—"}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
+              {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
+              {r.note && <button type="button" className="font-semibold text-violet-600" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                {open === r.id ? "Hide what was said" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
+              </button>}
+              <span className="ml-auto flex gap-2">
+                {r.status !== "approved" && r.status !== "retired" && <button type="button" className={btnPrimary} onClick={() => change(r, "approved")}>Approve</button>}
+                {r.status === "approved" && <button type="button" className={btn} onClick={() => change(r, "draft")}>Back to draft</button>}
+                {r.status !== "retired" ? <button type="button" className={btn} onClick={() => change(r, "retired")}>Retire</button>
+                  : <button type="button" className={btn} onClick={() => change(r, "draft")}>Restore</button>}
+              </span>
+            </div>
+            {open === r.id && r.note && (
+              <div className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
+                {r.note.has_audio && r.note_id && <audio controls preload="none" src={api.audioUrl(r.note_id)} className="w-full max-w-md" />}
+                <p className="text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
+                {r.note.english && r.note.english !== r.note.transcript && <p className="text-xs text-slate-500">{r.note.english}</p>}
+              </div>
+            )}
+          </article>
+        ))}
+    </section>
+  );
+}
+
+function MicGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2z" />
+    </svg>
+  );
+}
