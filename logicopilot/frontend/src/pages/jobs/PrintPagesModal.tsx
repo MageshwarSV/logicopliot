@@ -136,7 +136,9 @@ export function PrintPagesModal({
 
   // Starts with every page of every classified document ticked - untick what should not print.
   // Unclassified pages start unticked. Keys: page keys, Excel doc ids, "x:<file id>".
-  const [picked, setPicked] = useState<Set<string>>(() => new Set([...EDOCKET_KEYS, ...docItems.map((i) => i.key), ...excelDocIds]));
+  // The Cross-Verification sheet (CV_KEY) is ticked from the start too; it only prints, and only
+  // counts, when the job turns out to have checks.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set([...EDOCKET_KEYS, CV_KEY, ...docItems.map((i) => i.key), ...excelDocIds]));
   const [busy, setBusy] = useState<"print" | "download" | "office" | null>(null);
   // Office printing: the printers this job can go to (empty = feature off, button hidden).
   const [office, setOffice] = useState<AvailablePrinters | null>(null);
@@ -163,7 +165,6 @@ export function PrintPagesModal({
     jobsApi.getJob(jobId).then((j) => {
       const rows = j.verifications ?? [];
       setCross({ groupName: j.group_name, rows });
-      if (rows.length) setPicked((cur) => new Set([...cur, CV_KEY]));
     }).catch(() => setCross(null));
   }, [jobId]);
   const crossSplit = cross ? splitVerifications(cross.rows) : null;
@@ -176,11 +177,12 @@ export function PrintPagesModal({
   };
   const classifiedKeys = [...docItems.map((i) => i.key), ...excelDocIds];
   const unclassifiedKeys = [...looseItems.map((i) => i.key), ...files.map((f) => `x:${f.id}`)];
-  const pageCount = [...picked].filter((k) => k.includes(":") && !k.startsWith("x:")).length;
-  const sheetCount = picked.size - pageCount;
+  const hasCross = !!cross?.rows.length;
+  const pageCount = [...picked].filter((k) => k.includes(":") && !k.startsWith("x:") && (k !== CV_KEY || hasCross)).length;
+  const sheetCount = [...picked].filter((k) => !k.includes(":") || k.startsWith("x:")).length;
 
   async function build(kind: "print" | "download" | "office") {
-    if (picked.size === 0) {
+    if (pageCount + sheetCount === 0) {
       setError("Tick at least one page.");
       return;
     }
@@ -198,7 +200,7 @@ export function PrintPagesModal({
       const unclassifiedFiles = files.filter((f) => picked.has(`x:${f.id}`)).map((f) => f.id);
       const docketPages = [1, 2].filter((n) => picked.has(`e:${n}`));
       const wantsServer = documents.length + unclassifiedPages.length + unclassifiedFiles.length > 0;
-      const crossSheet = cross && cross.rows.length && picked.has(CV_KEY)
+      const crossSheet = cross && hasCross && picked.has(CV_KEY)
         ? { reference: jobReference, groupName: cross.groupName, rows: cross.rows } : null;
       const [serverBlob, docketPngs] = await Promise.all([
         wantsServer
@@ -293,7 +295,7 @@ export function PrintPagesModal({
           <button onClick={onClose} className="text-sm text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">Close</button>
         </div>
         <div className="flex flex-wrap gap-2 border-b border-slate-200 px-5 py-2 text-xs dark:border-slate-700">
-          <button onClick={() => flip([...EDOCKET_KEYS, ...(cross?.rows.length ? [CV_KEY] : []), ...classifiedKeys, ...unclassifiedKeys], true)} className={btn}>Select all</button>
+          <button onClick={() => flip([...EDOCKET_KEYS, ...(hasCross ? [CV_KEY] : []), ...classifiedKeys, ...unclassifiedKeys], true)} className={btn}>Select all</button>
           <button onClick={() => flip(classifiedKeys, true)} disabled={classifiedKeys.length === 0}
             title={classifiedKeys.length === 0 ? "Nothing classified on this job" : undefined}
             className={`${btn} disabled:cursor-not-allowed disabled:opacity-40`}>Select all classified</button>
@@ -306,7 +308,8 @@ export function PrintPagesModal({
           </span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3 text-sm">
-          {docketPages > 0 && <div className="mb-4 rounded-lg border border-yellow-300 bg-yellow-50/60 p-3 dark:border-yellow-500/30 dark:bg-yellow-500/5">
+          {(docketPages > 0 || hasCross) && <div className="mb-4 grid gap-3 md:grid-cols-2">
+          {docketPages > 0 && <div className="rounded-lg border border-yellow-300 bg-yellow-50/60 p-3 dark:border-yellow-500/30 dark:bg-yellow-500/5">
             <div className="mb-2">{headingBox(EDOCKET_KEYS, "E-Docket · printed first", true)}</div>
             <div className="flex flex-wrap gap-3">
               {EDOCKET_KEYS.map((_k, i) => i + 1).map((n) => tile(`e:${n}`, `Page ${n}`,
@@ -316,23 +319,21 @@ export function PrintPagesModal({
             </div>
             <p className="mt-2 text-[11px] text-slate-500">As saved on the E-Docket page (its choices are saved automatically).</p>
           </div>}
-          {cross && cross.rows.length > 0 && crossSplit && (
-            <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
-              <div className="mb-2">{headingBox([CV_KEY], "Document Cross-Verification · after the E-Docket", true)}</div>
-              <div className="flex flex-wrap items-end gap-3">
+          {hasCross && crossSplit && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+              <div className="mb-2">{headingBox([CV_KEY], "Cross-Verification · after the E-Docket", true)}</div>
+              <div className="flex flex-wrap gap-3">
                 {tile(CV_KEY, "Cross-Verification",
                   <div className="flex h-32 w-24 flex-col items-center justify-center gap-1 rounded border border-indigo-200 bg-white px-1 text-center text-[11px] dark:border-indigo-500/30 dark:bg-slate-900">
                     <span className="font-semibold text-slate-800 dark:text-slate-100">CROSS-CHECK</span>
                     <span className="font-semibold text-rose-600">{crossSplit.toCheck.length} to check</span>
                     <span className="text-emerald-600">{crossSplit.matched.length} matched</span>
                   </div>)}
-                <p className="max-w-md text-[11px] text-slate-500">
-                  The same table as the Document Cross-Verification tab: fields to check (mismatch, review, missing) at the top,
-                  then the matched and accepted ones.
-                </p>
               </div>
+              <p className="mt-2 text-[11px] text-slate-500">To check (mismatch, review, missing) at the top, then matched and accepted.</p>
             </div>
           )}
+          </div>}
           {classified.length > 0 && <div className="mb-3 border-b border-slate-100 pb-2 dark:border-slate-800">{headingBox(classifiedKeys, "Classified", true)}</div>}
           {classified.map((s) => (
             <div key={s.tdocId} className="mb-4 ml-2">
