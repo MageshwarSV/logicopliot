@@ -5,7 +5,7 @@
  *  rule cards filed under the right Skill Set and Skill, written on standard field names (never
  *  one ERP's codes). Cards are edited and saved as drafts, then approved or retired.
  *  First version: capture and store only - nothing in the job pipeline reads these rules yet. */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/skills";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
@@ -87,7 +87,7 @@ export function SkillStudioPage() {
           </button>
           <button type="button" onClick={() => pick(null)}
             className={`mb-2 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "rules" && skillId === null ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-            All rules
+            All skills
           </button>
           {sets.map((s, i) => (
             <div key={s.id} className="mb-3">
@@ -115,10 +115,10 @@ export function SkillStudioPage() {
           <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skill Studio</h1>
-            <p className="text-xs text-slate-500">Teach Cargora by voice. Rules are stored in Cargora's own words, so they can be used with any ERP later.</p>
+            <p className="text-xs text-slate-500">Teach Cargora by voice. Skills are stored in Cargora's own words, so they can be used with any ERP later.</p>
           </div>
           <div className="ml-auto flex gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
-            {([["library", "Library"], ["teach", "Teach"], ["rules", "Rules"]] as const).map(([v, label]) => (
+            {([["library", "Library"], ["teach", "Teach"], ["rules", "Skills"]] as const).map(([v, label]) => (
               <button key={v} type="button" onClick={() => { setView(v); if (v !== "teach") setSkillId(null); }}
                 className={`rounded-md px-3 py-1 ${view === v ? "bg-white font-semibold shadow-sm dark:bg-slate-900" : "text-slate-500"}`}>{label}</button>
             ))}
@@ -128,11 +128,11 @@ export function SkillStudioPage() {
         <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            First version: rules are captured and stored only. Jobs do not use them yet.
+            First version: skills are captured, tested and approved here. Jobs do not use them yet.
           </p>
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
           {view === "teach" && meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} onOpenRules={() => pick(null)} />}
-          {view === "rules" && <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All rules"}
+          {view === "rules" && <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All skills"}
             description={selected?.description} onChanged={() => setReload((n) => n + 1)} />}
         </main>
       </div>
@@ -177,7 +177,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
         </div>
       </div>
       <p className="text-xs text-slate-500">
-        {sets.length} skill sets · {skills.length} skills · {withRules} with rules
+        {sets.length} skill sets · {skills.length} skill areas · {withRules} with skills
         {proposed ? ` · ${proposed} proposed by teaching notes` : ""}{retired ? ` · ${retired} retired` : ""}
       </p>
 
@@ -195,7 +195,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
                   <p className="text-xs text-slate-500">{s.description}</p>
                 </div>
                 <div className="w-24 shrink-0 text-right">
-                  <p className="text-xs tabular-nums text-slate-500">{total} rule{total === 1 ? "" : "s"}</p>
+                  <p className="text-xs tabular-nums text-slate-500">{total} skill{total === 1 ? "" : "s"}</p>
                   <div className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                     {total > 0 && <>
                       <i className="block bg-emerald-500" style={{ width: `${(ap / total) * 100}%` }} />
@@ -207,7 +207,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-[10px] uppercase tracking-wider text-slate-400">
-                    <th className="px-4 py-1.5 text-left font-semibold">Skill</th>
+                    <th className="px-4 py-1.5 text-left font-semibold">Skill area</th>
                     <th className="w-16 py-1.5 text-center font-semibold">Draft</th>
                     <th className="w-20 py-1.5 text-center font-semibold">Approved</th>
                     <th className="w-20 py-1.5 pr-3 text-center font-semibold">In action</th>
@@ -253,7 +253,9 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
   const [result, setResult] = useState<Understood | null>(null);
   const [cards, setCards] = useState<(RuleCard & { keep: boolean })[]>([]);
   const [answer, setAnswer] = useState("");
-  const [saved, setSaved] = useState("");
+  const [step, setStep] = useState(1);
+  const [savedSkills, setSavedSkills] = useState<SkillRule[]>([]);
+  const [testing, setTesting] = useState<string | null>(null);
   const rec = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const timer = useRef<number | null>(null);
@@ -280,7 +282,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
   }, [text, recording, busy]);
 
   const start = async () => {
-    setError(""); setSaved("");
+    setError("");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
@@ -324,13 +326,14 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
     const said = extra ? `${text.trim()}\n${extra}` : text;
     const eng = extra ? `${(english || text).trim()}\n${extra}` : english || text;
     if (extra) { translatedFor.current = said.trim(); setText(said); setEnglish(eng); }
-    setBusy("understand"); setError(""); setSaved("");
+    setBusy("understand"); setError("");
     try {
       const out = await api.understand(eng, said, noteId, customerId || null);
       setNoteId(out.note_id);
       setResult(out);
       setCards(out.rules.map((c) => ({ ...c, keep: true, tenant_id: c.tenant_id ?? (c.scope_kind === "customer" ? customerId || null : null) })));
       setAnswer("");
+      setStep(3);
     } catch (e) {
       setError(apiError(e, "Could not understand the note."));
     } finally { setBusy(""); }
@@ -343,106 +346,189 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
     try {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, where_done: _w, template_name: _t, ...c }) => c);
-      const rules = await api.saveRules(noteId, clean);
-      setSaved(`${rules.length} skill rule${rules.length === 1 ? "" : "s"} added as draft.`);
-      setResult(null); setCards([]); setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setNoteId(null);
+      const added = await api.saveRules(noteId, clean);
+      setSavedSkills(added);
+      setStep(5);
       onSaved();
     } catch (e) {
-      setError(apiError(e, "Could not save the rules."));
+      setError(apiError(e, "Could not add the skill."));
     } finally { setBusy(""); }
   };
 
+  const runTest = async (r: SkillRule) => {
+    setTesting(r.id); setError("");
+    try {
+      const out = await api.testRule(r.id);
+      setSavedSkills((xs) => xs.map((x) => (x.id === r.id ? { ...x, ...out.rule } : x)));
+    } catch (e) { setError(apiError(e, "Could not test the skill.")); } finally { setTesting(null); }
+  };
+  const approve = async (r: SkillRule) => {
+    setError("");
+    try {
+      const out = await api.patchRule(r.id, { status: "approved" });
+      setSavedSkills((xs) => xs.map((x) => (x.id === r.id ? { ...x, ...out } : x)));
+      onSaved();
+    } catch (e) { setError(apiError(e, "Could not approve the skill.")); }
+  };
+  const reset = () => {
+    setStep(1); setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setResult(null);
+    setCards([]); setNoteId(null); setSavedSkills([]); setError(""); setAnswer("");
+  };
+
+  const kept = cards.filter((c) => c.keep);
   const mm = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const STEPS = ["Say it", "Check the English", "Check the skill", "Where it applies", "Add & test", "Finish"];
+  const footer = (back: (() => void) | null, next: ReactNode) => (
+    <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+      {back ? <button type="button" className={btn} disabled={busy !== ""} onClick={back}>← Back</button> : <span />}
+      <div className="flex items-center gap-3">{error && <span className="text-sm text-rose-600">{error}</span>}{next}</div>
+    </div>
+  );
+
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">Teach a rule</h2>
-          <p className="text-xs text-slate-500">Speak the way you would explain it to a new joiner, in Tamil, Hindi or English. One note can hold several rules. Rules are always built from the English.</p>
-        </div>
-        <label className="flex items-center gap-2 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">
-          Teaching for
-          <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={`${field} w-56`}>
-            <option value="">All customers (general)</option>
-            {meta.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </label>
-      </div>
+    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <ol className="flex flex-wrap gap-y-2 border-b border-slate-100 px-6 py-4 dark:border-slate-800">
+        {STEPS.map((label, i) => {
+          const n = i + 1;
+          const state = n < step ? "done" : n === step ? "now" : "todo";
+          return (
+            <li key={label} className="flex items-center">
+              <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${state === "done" ? "bg-emerald-500 text-white" : state === "now" ? "bg-violet-600 text-white ring-4 ring-violet-100 dark:ring-violet-500/20" : "bg-slate-100 text-slate-400 dark:bg-slate-800"}`}>
+                {state === "done" ? "✓" : n}
+              </span>
+              <span className={`ml-2 text-sm ${state === "now" ? "font-semibold text-slate-900 dark:text-slate-50" : state === "done" ? "text-slate-600 dark:text-slate-300" : "text-slate-400"}`}>{label}</span>
+              {n < STEPS.length && <span className="mx-3 h-px w-6 bg-slate-200 dark:bg-slate-700" />}
+            </li>
+          );
+        })}
+      </ol>
 
-      <div className="mt-5 flex flex-wrap items-center gap-4">
-        <button type="button" onClick={recording ? stop : start} disabled={busy !== ""}
-          aria-label={recording ? "Stop recording" : "Start recording"}
-          className={`flex h-16 w-16 items-center justify-center rounded-full text-white shadow-lg transition disabled:opacity-50 ${recording ? "bg-rose-600 ring-8 ring-rose-100 dark:ring-rose-500/20" : "bg-violet-600 ring-8 ring-violet-100 hover:bg-violet-700 dark:ring-violet-500/20"}`}>
-          {recording ? <span className="h-5 w-5 rounded-sm bg-white" /> : <MicGlyph className="h-7 w-7" />}
-        </button>
-        <div className="text-sm">
-          {recording ? <p className="font-mono text-rose-600"><span className="animate-pulse">●</span> Recording {mm} · tap to stop</p>
-            : busy === "transcribe" ? <p className="text-violet-600">Turning your voice into text…</p>
-              : <p className="text-slate-500">Tap the mic and speak, or type below.</p>}
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-3 md:grid-cols-2">
-        <label className="grid gap-1">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">What was said · any language</span>
+      <div className="p-6">
+        {step === 1 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 1 · Say the skill</h2>
+          <p className="text-sm text-slate-500">Speak the way you would explain it to a new joiner - in Tamil, Hindi or English - or type it.</p>
+          <label className="mt-4 flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+            Teaching for
+            <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={`${field} w-60`}>
+              <option value="">All customers (general)</option>
+              {meta.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <div className="mt-5 flex flex-wrap items-center gap-4">
+            <button type="button" onClick={recording ? stop : start} disabled={busy !== ""} aria-label={recording ? "Stop recording" : "Start recording"}
+              className={`flex h-16 w-16 items-center justify-center rounded-full text-white shadow-lg transition disabled:opacity-50 ${recording ? "bg-rose-600 ring-8 ring-rose-100 dark:ring-rose-500/20" : "bg-violet-600 ring-8 ring-violet-100 hover:bg-violet-700 dark:ring-violet-500/20"}`}>
+              {recording ? <span className="h-5 w-5 rounded-sm bg-white" /> : <MicGlyph className="h-7 w-7" />}
+            </button>
+            <div className="text-sm">
+              {recording ? <p className="font-mono text-rose-600"><span className="animate-pulse">●</span> Recording {mm} · tap to stop</p>
+                : busy === "transcribe" ? <p className="text-violet-600">Turning your voice into text…</p>
+                  : <p className="text-slate-500">Tap the mic and speak, or type below.</p>}
+            </div>
+          </div>
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
-            placeholder={'e.g. "Nokia address-la SEZ illa Electronic Hardware nu vandha, SEZ ORAGADAM branch dhaan podanum."'}
-            className={`${input} text-[15px]`} />
-        </label>
-        <label className="grid gap-1">
-          <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">
-            In English · rules are built from this
+            placeholder={'e.g. "Nokia-ku insurance percentage eppavume 0.018"'} className={`${input} mt-4 text-[15px]`} />
+          {footer(null, <button type="button" className={btnPrimary} disabled={!text.trim() || recording || busy !== ""}
+            onClick={() => { setStep(2); if (!english.trim() && !translating) void doTranslate(text.trim()); }}>Next →</button>)}
+        </>}
+
+        {step === 2 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 2 · Check the English</h2>
+          <p className="text-sm text-slate-500">Skills are always built from the English. Correct it if anything is wrong.</p>
+          <p className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+            <span className="mr-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">You said</span>{text}
+          </p>
+          <div className="mt-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">
+            In English
             {translating ? <span className="font-normal normal-case tracking-normal text-slate-400">translating…</span>
               : language && <span className="rounded-full bg-violet-50 px-2 font-normal normal-case tracking-normal text-violet-700 dark:bg-violet-500/10 dark:text-violet-300">from {language}</span>}
-            {text.trim() && !translating && (
-              <button type="button" className="ml-auto font-semibold normal-case tracking-normal text-violet-600 hover:underline" onClick={() => void doTranslate(text.trim())}>Translate again</button>
-            )}
-          </span>
-          <textarea value={english} onChange={(e) => setEnglish(e.target.value)} rows={5}
-            placeholder="The English appears here. Correct it if anything is wrong."
-            className={`${input} border-violet-200 bg-violet-50/40 text-[15px] dark:border-violet-500/30 dark:bg-violet-500/5`} />
-        </label>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className={btnPrimary} disabled={!(english || text).trim() || busy !== "" || recording || translating} onClick={() => runUnderstand()}>
-          {busy === "understand" ? "Understanding…" : "Understand"}
-        </button>
-        {(text || result) && <button type="button" className={btn} disabled={busy !== ""} onClick={() => { setText(""); setEnglish(""); setLanguage(""); translatedFor.current = ""; setResult(null); setCards([]); setNoteId(null); }}>Clear</button>}
-        {saved && <span className="flex items-center gap-3 text-sm font-medium text-emerald-600">{saved}
-          <button type="button" className={btnPrimary} onClick={onOpenRules}>Next: test it in Rules →</button></span>}
-        {error && <span className="text-sm text-rose-600">{error}</span>}
-      </div>
+            {!translating && <button type="button" className="ml-auto font-semibold normal-case tracking-normal text-violet-600 hover:underline" onClick={() => void doTranslate(text.trim())}>Translate again</button>}
+          </div>
+          <textarea value={english} onChange={(e) => setEnglish(e.target.value)} rows={5} placeholder="The English appears here."
+            className={`${input} mt-1 border-violet-200 bg-violet-50/40 text-[15px] dark:border-violet-500/30 dark:bg-violet-500/5`} />
+          {footer(() => setStep(1), <button type="button" className={btnPrimary} disabled={!(english || text).trim() || translating || busy !== ""}
+            onClick={() => runUnderstand()}>{busy === "understand" ? "Understanding…" : "Next: understand →"}</button>)}
+        </>}
 
-      {result && (
-        <div className="mt-6 grid gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+        {step === 3 && result && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 3 · Check the skill</h2>
+          <p className="text-sm text-slate-500">Cargora understood {cards.length} skill{cards.length === 1 ? "" : "s"}. Check what it does; untick any you do not want.</p>
           {result.questions.length > 0 && (
-            <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-500/30 dark:bg-sky-500/10">
+            <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-500/30 dark:bg-sky-500/10">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">Cargora asks</p>
               <ul className="mt-1 list-disc pl-5 text-sky-900 dark:text-sky-100">{result.questions.map((q) => <li key={q}>{q}</li>)}</ul>
               <div className="mt-2 flex gap-2">
-                <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer, then press Understand again" className={input} />
+                <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer here" className={input} />
                 <button type="button" className={btn} disabled={!answer.trim() || busy !== ""} onClick={() => runUnderstand(`Answer: ${answer.trim()}`)}>Answer</button>
               </div>
             </div>
           )}
-          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            I understood {cards.length} rule{cards.length === 1 ? "" : "s"}. Check each one, then save.
-          </p>
-          {cards.map((c, i) => (
-            <CardEditor key={i} card={c} sets={sets} meta={meta}
-              onChange={(next) => setCards((cs) => cs.map((x, j) => (j === i ? { ...x, ...next } : x)))} />
-          ))}
-          {cards.length > 0 && (
-            <div>
-              {cards.some((c) => c.keep && !c.where_done) && <p className="mb-2 text-xs text-amber-700 dark:text-amber-300">Finish “Where it applies” on each card you keep, then save.</p>}
-              <button type="button" className={btnPrimary} disabled={busy !== "" || !cards.some((c) => c.keep) || cards.some((c) => c.keep && !c.where_done)} onClick={save}>
-                {busy === "save" ? "Adding…" : cards.filter((c) => c.keep).length === 1 ? "Add This Skill as Draft" : `Add These ${cards.filter((c) => c.keep).length} Skills as Draft`}
-              </button>
-              {error && <span className="ml-3 text-sm text-rose-600">{error}</span>}
-            </div>
-          )}
-        </div>
-      )}
+          <div className="mt-4 grid gap-4">
+            {cards.map((c, i) => (
+              <CardEditor key={i} card={c} sets={sets} meta={meta}
+                onChange={(next) => setCards((cs) => cs.map((x, j) => (j === i ? { ...x, ...next } : x)))} />
+            ))}
+          </div>
+          {footer(() => setStep(2), <button type="button" className={btnPrimary} disabled={!kept.length} onClick={() => setStep(4)}>Next →</button>)}
+        </>}
+
+        {step === 4 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 4 · Where it applies</h2>
+          <p className="text-sm text-slate-500">Answer the questions for {kept.length === 1 ? "the skill" : "each skill"}, one at a time.</p>
+          <div className="mt-4 grid gap-4">
+            {cards.map((c, i) => c.keep && (
+              <div key={i}>
+                {kept.length > 1 && <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">Skill {kept.indexOf(c) + 1} of {kept.length} · {c.title}</p>}
+                <WhereEditor card={c} meta={meta} onChange={(next) => setCards((cs) => cs.map((x, j) => (j === i ? { ...x, ...next } : x)))} />
+              </div>
+            ))}
+          </div>
+          {footer(() => setStep(3), <button type="button" className={btnPrimary} disabled={busy !== "" || kept.some((c) => !c.where_done)} onClick={save}>
+            {busy === "save" ? "Adding…" : kept.length === 1 ? "Add This Skill as Draft" : `Add These ${kept.length} Skills as Draft`}</button>)}
+        </>}
+
+        {step === 5 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 5 · Test on real jobs</h2>
+          <p className="text-sm text-slate-500">Added as draft. Test the skill on the template's recent jobs - nothing on any job is changed.</p>
+          <div className="mt-4 grid gap-4">
+            {savedSkills.map((r) => (
+              <div key={r.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain}</h3>
+                  <span className="text-xs text-slate-400">{whereText(r)}</span>
+                  {r.testable ? (
+                    <button type="button" className={`ml-auto ${r.tested_at ? btn : btnPrimary}`} disabled={testing === r.id} onClick={() => runTest(r)}>
+                      {testing === r.id ? "Testing…" : r.tested_at ? "Test again" : "Test on jobs"}
+                    </button>
+                  ) : <span className="ml-auto text-xs text-slate-500">{r.untestable_reason}</span>}
+                </div>
+                {r.test_result && <TestPanel res={r.test_result} />}
+              </div>
+            ))}
+          </div>
+          {footer(null, <button type="button" className={btnPrimary} disabled={savedSkills.some((r) => r.testable && !r.tested_at)} onClick={() => setStep(6)}>Next →</button>)}
+        </>}
+
+        {step === 6 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 6 · Finish</h2>
+          <p className="text-sm text-slate-500">Approve the skill now, or leave it as a draft and approve it later from Skills.</p>
+          <div className="mt-4 grid gap-3">
+            {savedSkills.map((r) => (
+              <div key={r.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain}</h3>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${STATUS_TONE[r.status]}`}>{r.status}</span>
+                  {r.status !== "approved" && <button type="button" className={`ml-auto ${btnPrimary}`} onClick={() => approve(r)}>Approve</button>}
+                </div>
+                <Lifecycle r={r} />
+              </div>
+            ))}
+          </div>
+          {footer(null, <>
+            <button type="button" className={btn} onClick={onOpenRules}>See all skills</button>
+            <button type="button" className={btnPrimary} onClick={reset}>Teach another skill</button>
+          </>)}
+        </>}
+      </div>
     </section>
   );
 }
@@ -460,7 +546,7 @@ function CardEditor({ card, sets, meta, onChange }: {
           <input type="checkbox" checked={card.keep} onChange={(e) => onChange({ keep: e.target.checked })} /> Keep
         </label>
         <select value={card.skill_id || ""} onChange={(e) => onChange({ skill_id: e.target.value || null })} className={`${field} w-auto`}>
-          {!card.skill_id && <option value="">{card.proposed_skill ? `New skill: ${card.proposed_skill.name}` : "Pick a skill"}</option>}
+          {!card.skill_id && <option value="">{card.proposed_skill ? `New skill area: ${card.proposed_skill.name}` : "Pick a skill area"}</option>}
           {sets.map((s) => (
             <optgroup key={s.id} label={s.name}>
               {s.skills.filter((k) => k.status === "active").map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
@@ -475,10 +561,10 @@ function CardEditor({ card, sets, meta, onChange }: {
         )}
       </div>
       {!card.skill_id && card.proposed_skill && (
-        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">This fits no existing skill. Saving creates a proposed skill “{card.proposed_skill.name}” for review, or pick a skill above.</p>
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">This fits no existing skill area. Adding it creates a proposed skill area “{card.proposed_skill.name}” for review, or pick one above.</p>
       )}
       <input value={card.title} onChange={(e) => onChange({ title: e.target.value })} placeholder="Short title" className={`${input} mt-3 font-semibold`} />
-      <textarea value={card.plain} onChange={(e) => onChange({ plain: e.target.value })} rows={2} placeholder="The rule in one plain sentence" className={`${input} mt-2`} />
+      <textarea value={card.plain} onChange={(e) => onChange({ plain: e.target.value })} rows={2} placeholder="The skill in one plain sentence" className={`${input} mt-2`} />
 
       {!isNote && (
         <div className="mt-3 grid gap-3 md:grid-cols-2">
@@ -517,7 +603,6 @@ function CardEditor({ card, sets, meta, onChange }: {
         </div>
       )}
 
-      <WhereEditor card={card} meta={meta} onChange={onChange} />
     </div>
   );
 }
@@ -587,7 +672,7 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
     </button>
   );
   const question: Record<WhereStep, string> = {
-    applies: "Where should this rule be applied?", customer: "Which customer is it for?",
+    applies: "Where should this skill be applied?", customer: "Which customer is it for?",
     template: "Which template?", page: "Which page of the job screen?", field: "Which field on that page?",
     screen: "Which ERP screen?", stream: "Which stream?", extras: "Anything else? (optional)",
   };
@@ -631,7 +716,7 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
           </div>}
 
           {current === "customer" && <div className="grid gap-2 md:grid-cols-3">
-            {opt(!customer && !!done.customer, "All customers", "General rule, true for every customer",
+            {opt(!customer && !!done.customer, "All customers", "General skill, true for every customer",
               () => finish("customer", { scope_kind: "universal", tenant_id: null, template_id: null, template_name: "", page_key: "", page_name: "", job_field: "", job_field_display: "", erp_screen: "", example_job_id: null }, ["template", "page", "field", "screen"]))}
             {meta.customers.map((c) => opt(card.tenant_id === c.id && card.scope_kind === "customer", c.name, null,
               () => finish("customer", { scope_kind: "customer", tenant_id: c.id, ...(c.id !== card.tenant_id ? { template_id: null, template_name: "", page_key: "", page_name: "", job_field: "", job_field_display: "", erp_screen: "", example_job_id: null } : {}) }, c.id !== card.tenant_id ? ["template", "page", "field", "screen"] : []), c.id))}
@@ -772,7 +857,7 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
   useEffect(() => {
     setRules(null);
     api.listRules({ skill_id: skillId || undefined, status: status || undefined })
-      .then(setRules).catch((e) => setError(apiError(e, "Could not load the rules.")));
+      .then(setRules).catch((e) => setError(apiError(e, "Could not load the skills.")));
   }, [skillId, status]);
 
   const [testing, setTesting] = useState<string | null>(null);
@@ -783,14 +868,14 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
       const out = await api.testRule(r.id);
       setRules((rs) => (rs || []).map((x) => (x.id === r.id ? { ...x, ...out.rule } : x)));
       setShown(r.id);
-    } catch (e) { setError(apiError(e, "Could not test the rule.")); } finally { setTesting(null); }
+    } catch (e) { setError(apiError(e, "Could not test the skill.")); } finally { setTesting(null); }
   };
   const change = async (r: SkillRule, next: RuleStatus) => {
     try {
       const out = await api.patchRule(r.id, { status: next });
       setRules((rs) => (rs || []).map((x) => (x.id === r.id ? { ...x, ...out } : x)));
       onChanged();
-    } catch (e) { setError(apiError(e, "Could not change the rule.")); }
+    } catch (e) { setError(apiError(e, "Could not change the skill.")); }
   };
 
   return (
@@ -813,7 +898,7 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
       {rules === null ? <p className="text-sm text-slate-400">Loading…</p>
         : rules.length === 0 ? (
           <p className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500 dark:border-slate-700">
-            No rules here yet. Teach one above.
+            No skills here yet. Teach one from Teach.
           </p>
         ) : rules.map((r) => (
           <article key={r.id} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -857,7 +942,7 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
                 )}
                 {r.status !== "approved" && r.status !== "retired" && (
                   <button type="button" className={r.tested_at || !r.testable ? btnPrimary : btn} disabled={r.testable && !r.tested_at}
-                    title={r.testable && !r.tested_at ? "Test the rule first" : undefined} onClick={() => change(r, "approved")}>Approve</button>
+                    title={r.testable && !r.tested_at ? "Test the skill first" : undefined} onClick={() => change(r, "approved")}>Approve</button>
                 )}
                 {r.status === "approved" && <button type="button" className={btn} onClick={() => change(r, "draft")}>Back to draft</button>}
                 {r.status !== "retired" ? <button type="button" className={btn} onClick={() => change(r, "retired")}>Retire</button>
@@ -927,11 +1012,11 @@ function TestPanel({ res }: { res: TestResult }) {
         <span className="text-rose-700 dark:text-rose-300"> {res.differs} differ</span> ·
         <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>. Nothing was changed.
       </p>
-      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No recent job of this template matches the rule.</p> : (
+      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No recent job of this template matches the skill.</p> : (
         <div className="max-h-72 overflow-auto">
           <table className="w-full text-xs">
             <thead><tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
-              <th className="px-3 py-1.5">Job</th><th className="py-1.5">Importer</th><th className="py-1.5">Now on the job</th><th className="py-1.5">Rule says</th><th className="py-1.5 pr-3">Result</th>
+              <th className="px-3 py-1.5">Job</th><th className="py-1.5">Importer</th><th className="py-1.5">Now on the job</th><th className="py-1.5">Skill says</th><th className="py-1.5 pr-3">Result</th>
             </tr></thead>
             <tbody>
               {(res.lines || []).map((l) => (

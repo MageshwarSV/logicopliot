@@ -218,7 +218,7 @@ def _scope(db: Session, scope_kind: str, tenant_id: str | None, applies_in: str,
     if scope_kind not in ("universal", "customer", "erp"):
         raise HTTPException(status_code=400, detail="Customer must be all customers or one customer.")
     if scope_kind == "customer" and (not tenant_id or db.get(Tenant, tenant_id) is None):
-        raise HTTPException(status_code=400, detail="Pick the customer this rule belongs to.")
+        raise HTTPException(status_code=400, detail="Pick the customer this skill is for.")
     if applies_in not in ("cargora", "erp"):
         raise HTTPException(status_code=400, detail="Applies in must be Cargora or the ERP.")
     stream = (stream or "").strip()
@@ -285,7 +285,7 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
     saved = []
     for c in payload.cards:
         if c.rule_type not in sl.RULE_TYPES:
-            raise HTTPException(status_code=400, detail=f"Unknown rule type: {c.rule_type}")
+            raise HTTPException(status_code=400, detail=f"Unknown skill type: {c.rule_type}")
         where = _scope(db, c.scope_kind, c.tenant_id, c.applies_in, c.erp_name, c.stream, c.party_name)
         where.update(_example(db, where, c.job_field, c.job_field_display, c.example_job_id))
         where.update(_target(db, where, c.template_id, c.page_key, c.page_name, c.erp_screen))
@@ -295,7 +295,7 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
             name = str(p.get("name") or "").strip()
             sset = sets.get(str(p.get("set_key") or "")) or sets.get("exceptions")
             if not name or sset is None:
-                raise HTTPException(status_code=400, detail="Pick the skill this rule belongs to.")
+                raise HTTPException(status_code=400, detail="Pick the skill area this skill belongs to.")
             # A note that fitted no skill: a PROPOSED skill, waiting for an admin.
             key = "proposed_" + "".join(ch if ch.isalnum() else "_" for ch in name.lower())[:60]
             skill = db.query(Skill).filter(Skill.key == key).first()
@@ -391,13 +391,13 @@ class RulePatch(BaseModel):
 def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
     r = db.get(SkillRule, rule_id)
     if r is None:
-        raise HTTPException(status_code=404, detail="No such rule")
+        raise HTTPException(status_code=404, detail="No such skill")
     data = payload.model_dump(exclude_unset=True)
     if "status" in data:
         if data["status"] not in STATUSES:
             raise HTTPException(status_code=400, detail="Status must be draft, approved or retired.")
         if data["status"] == "approved" and r.status != "approved" and sl.testable(r) == "" and r.tested_at is None:
-            raise HTTPException(status_code=400, detail="Test the rule first, then approve it.")
+            raise HTTPException(status_code=400, detail="Test the skill first, then approve it.")
         r.status = data.pop("status")
         if r.status == "approved":
             r.approved_by_name = user.full_name
@@ -603,7 +603,7 @@ def test_rule(rule_id: str, db: Session = Depends(get_db), _u: User = Depends(_a
 
     r = db.get(SkillRule, rule_id)
     if r is None:
-        raise HTTPException(status_code=404, detail="No such rule")
+        raise HTTPException(status_code=404, detail="No such skill")
     result = sl.test_rule(db, r)
     if result.get("testable"):
         r.tested_at = datetime.now(timezone.utc)

@@ -384,11 +384,11 @@ def testable(rule) -> str:
     if rule.rule_type == "knowledge_note":
         return "A knowledge note is guidance only - there is nothing to test."
     if rule.applies_in != "cargora":
-        return "ERP rules are tested when Cargora works in the ERP (a later phase)."
+        return "ERP skills are tested when Cargora works in the ERP (a later phase)."
     if not rule.template_id or not rule.job_field:
-        return "Pick the template and the field (Where it applies) to test this rule."
+        return "Pick the template and the field (Where it applies) to test this skill."
     if not str((rule.then or {}).get("value") or "").strip():
-        return "The rule has no value in Then to compare with."
+        return "The skill has no value in Then to compare with."
     return ""
 
 
