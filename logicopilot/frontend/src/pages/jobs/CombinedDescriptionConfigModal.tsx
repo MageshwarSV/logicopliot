@@ -149,6 +149,9 @@ export function CombinedDescriptionConfigModal({
         // Always back to ONE set on open. A range left over from last time would otherwise
         // silently skip most of the job on the next save.
         setSets([{ id: newId(), rows: toRows(cfg.pieces, cfg.separators), from: "", to: "" }]);
+        // The template's own combined field, which may be named differently (Sea/Air Export:
+        // "Combined Product Description") - the server says which one it opened.
+        if (cfg.label_name) setLabelName(cfg.label_name);
         setAvailableLabels(cfg.available_labels);
         setSampleRows(cfg.sample_rows);
       })
