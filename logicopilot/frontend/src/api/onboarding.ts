@@ -100,6 +100,8 @@ export async function createCustomField(
     full_width?: boolean;
     quarter_width?: boolean;
     third_width?: boolean;
+    /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+    show_if?: { field: string; in: string[] } | null;
     multiline?: boolean;
     date_picker?: boolean;
     date_format?: string | null;
@@ -325,6 +327,8 @@ export async function createMark(
     full_width?: boolean;
     quarter_width?: boolean;
     third_width?: boolean;
+    /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+    show_if?: { field: string; in: string[] } | null;
     multiline?: boolean;
     date_picker?: boolean;
     date_format?: string | null;
@@ -370,6 +374,8 @@ export async function editMark(
     full_width: boolean;
     quarter_width?: boolean;
     third_width?: boolean;
+    /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+    show_if?: { field: string; in: string[] } | null;
     multiline: boolean;
     date_picker: boolean;
     date_format: string | null;
@@ -483,6 +489,8 @@ export async function updateCustomField(
     full_width: boolean;
     quarter_width?: boolean;
     third_width?: boolean;
+    /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+    show_if?: { field: string; in: string[] } | null;
     multiline: boolean;
     date_picker: boolean;
     date_format: string | null;

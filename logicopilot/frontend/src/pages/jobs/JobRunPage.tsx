@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ExcelSheetModal, ExcelSheetViewer, UnclassifiedExcelFiles } from "./ExcelPanels";
 import { HeldPasswordPanel } from "./HeldPasswordPanel";
 import { PrintPagesModal } from "./PrintPagesModal";
@@ -7448,6 +7448,35 @@ function ExtractionReview({
 
   // Values for the file on screen. Older jobs — extracted before values recorded which file
   // they came from — fall back to matching on the document name, so they still display.
+  // A field with a "show only when" setting (show_if - e.g. the DBK fields and Marks & Nos only
+  // for Scheme Code 19 / 21 / RD) is hidden, heading and all, unless the deciding field holds
+  // one of the values: a product-line field checks its OWN line, a job-level one any line. Same
+  // matching as the backend's app/core/show_if.py ("19", "19:19-DRAWBACK", "19-DRAWBACK" -> 19).
+  // Re-evaluated on every reload, so changing the Scheme Code shows / hides it straight away.
+  const isShown = useCallback(
+    (fv: JobFieldValue): boolean => {
+      const cond = fv.show_if;
+      if (!cond || !cond.field) return true;
+      const allowed = new Set(cond.in.map((x) => x.trim().toUpperCase()));
+      const keys = (raw: string): string[] => {
+        const v = raw.trim().toUpperCase();
+        if (!v) return [];
+        const out = [v, v.split(":")[0].trim(), v.split("-")[0].trim(), v.split(" ")[0].trim()];
+        const m = v.match(/\(([^()]+)\)\s*$/);
+        if (m) out.push(m[1].trim());
+        return out;
+      };
+      return job.field_values.some(
+        (f) =>
+          f.label_name === cond.field &&
+          (fv.row_index == null ||
+            (f.row_index === fv.row_index && (f.set_index ?? 1) === (fv.set_index ?? 1))) &&
+          keys(f.corrected_value != null ? f.corrected_value : f.extracted_value ?? "").some((k) => allowed.has(k)),
+      );
+    },
+    [job.field_values],
+  );
+
   const fields = useMemo(() => {
     if (!active) return [];
     const mine = job.field_values.filter((fv) => fv.job_document_id === active.id);
@@ -7863,7 +7892,8 @@ function ExtractionReview({
 
   const groupedDocFields = useMemo(() => {
     if (!active) return null;
-    const all = [...visibleFields, ...relocatedFields];
+    // ... minus fields hidden by their show_if (see isShown).
+    const all = [...visibleFields, ...relocatedFields].filter(isShown);
     if (activeLayout) {
       // Sections and their order straight from the layout. A placed job-level field (a custom
       // field with no box on any document) is shown here even when it is not otherwise on this
@@ -7965,7 +7995,7 @@ function ExtractionReview({
     const leftover = all.filter((fv) => !used.has(fv.label_name));
     if (leftover.length) sections.push({ heading: "Other", items: leftover });
     return sections;
-  }, [active, visibleFields, relocatedFields, activeLayout, job.field_values]);
+  }, [active, visibleFields, relocatedFields, activeLayout, job.field_values, isShown]);
 
   const lineRows = useMemo(() => {
     if (!active) return [];
@@ -8701,7 +8731,7 @@ function ExtractionReview({
                       // container_type) belongs on THAT mark's own card (Container Detail),
                       // never a product card and vice versa - see standalone_multi_value's
                       // own derivation (job-detail serialization, cf_standalone).
-                      const lookedUp = (lookedUpByRow.get(n) ?? []).filter((fv) =>
+                      const lookedUp = (lookedUpByRow.get(n) ?? []).filter(isShown).filter((fv) =>
                         docIsStandalone ? fv.standalone_multi_value === true : !fv.standalone_multi_value,
                       );
                       // Any field whose own config names a pairing (primary) gets matched, on
@@ -8775,7 +8805,7 @@ function ExtractionReview({
                       // used to be the thing wrong with this field, and there is nothing left to
                       // warn about once nothing is ever translated. Still never shown as its own
                       // box on screen.
-                      const visibleCells = cells.filter((fv) => fv.label_name !== "Product Description Language");
+                      const visibleCells = cells.filter((fv) => fv.label_name !== "Product Description Language" && isShown(fv));
                       // A product card follows the template's own order (FieldMark.field_order)
                       // when EVERY field on it has one - otherwise the order values were saved in,
                       // which an edit changes: a corrected field was saved again and jumped to the

@@ -4248,6 +4248,9 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     mark_third_width: dict[str, bool] = {
         m.id: m.third_width for tdoc in group.documents for m in tdoc.marks
     }
+    mark_show_if: dict[str, dict] = {
+        m.id: m.show_if for tdoc in group.documents for m in tdoc.marks if getattr(m, "show_if", None)
+    }
     mark_multiline: dict[str, bool] = {
         m.id: m.multiline for tdoc in group.documents for m in tdoc.marks
     }
@@ -4292,6 +4295,7 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     cf_full_width = {c.id: c.full_width for c in cf_rows}
     cf_quarter_width = {c.id: c.quarter_width for c in cf_rows}
     cf_third_width = {c.id: c.third_width for c in cf_rows}
+    cf_show_if = {c.id: c.show_if for c in cf_rows if getattr(c, "show_if", None)}
     cf_multiline = {c.id: c.multiline for c in cf_rows}
     cf_date_picker = {c.id: c.date_picker for c in cf_rows}
     cf_date_format = {c.id: c.date_format for c in cf_rows}
@@ -4444,6 +4448,29 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
         have = _value_at.get((cond["field"], fv.row_index, fv.set_index), "")
         return have in {str(x).strip().upper() for x in (cond.get("in") or [])}
 
+    # A field shown only when another field holds one of the listed values (its `show_if` - e.g.
+    # the DBK fields and Marks & Nos only for Scheme Code 19 / 21 / RD). Hidden = not mandatory;
+    # the screen hides it and the Excel leaves it blank. See app/core/show_if.py.
+    from app.core.show_if import met as _show_met
+
+    _vals_by_label: dict[str, list] = {}
+    if mark_show_if or cf_show_if:
+        for f in fvs:
+            _vals_by_label.setdefault(f.label_name, []).append(
+                (f.row_index, f.set_index, (f.corrected_value if f.corrected_value is not None
+                                            else f.extracted_value) or ""))
+
+    def _shown(fv) -> bool:
+        cond = mark_show_if.get(fv.mark_id) or cf_show_if.get(fv.custom_field_id)
+        if not cond:
+            return True
+        seen = _vals_by_label.get(cond["field"], [])
+        if fv.row_index is not None:
+            seen = [v for r, st, v in seen if r == fv.row_index and (st or 1) == (fv.set_index or 1)]
+        else:
+            seen = [v for _r, _st, v in seen]
+        return _show_met(cond, seen)
+
     field_values = []
     for fv in fvs:
         mp = mark_pos.get(fv.mark_id)
@@ -4480,7 +4507,8 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
                 mandatory=(
                     _required_here(fv) if _required_here(fv) is not None
                     else ((fv.mark_id in raw_required_ids) or (fv.custom_field_id in raw_required_ids))
-                ) and fv.job_document_id not in manual_slots,
+                ) and fv.job_document_id not in manual_slots and _shown(fv),
+                show_if=mark_show_if.get(fv.mark_id) or cf_show_if.get(fv.custom_field_id),
                 ask_operator_hint=hints.get(fv.mark_id) or hints.get(fv.custom_field_id),
                 self_filled=fv.custom_field_id in self_fill_ids,
                 job_document_id=fv.job_document_id,
@@ -5895,6 +5923,41 @@ class _UnionFind:
             self._parent[ra] = rb
 
 
+def _show_if_hidden(db: Session, job: Job) -> tuple[set, set, set]:
+    """Fields hidden on this job by their `show_if` (app/core/show_if.py): (mark ids hidden on
+    every line / the whole job, job-level custom field ids hidden, {(custom field id, set,
+    row)} per-row custom field slots hidden). Hidden fields are never required."""
+    from app.core.show_if import met
+    from app.models.custom_field import CustomField
+
+    marks = [m for m in db.query(FieldMark).join(TemplateDocument, TemplateDocument.id == FieldMark.document_id)
+             .filter(TemplateDocument.group_id == job.group_id, FieldMark.show_if.isnot(None)).all() if m.show_if]
+    cfs = [c for c in db.query(CustomField).filter(CustomField.group_id == job.group_id,
+                                                   CustomField.show_if.isnot(None)).all() if c.show_if]
+    if not marks and not cfs:
+        return set(), set(), set()
+    by_label: dict[str, list] = {}
+    for f in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all():
+        by_label.setdefault(f.label_name, []).append(
+            (f.row_index, f.set_index or 1,
+             (f.corrected_value if f.corrected_value is not None else f.extracted_value) or ""))
+
+    def anywhere(cond) -> bool:
+        return met(cond, [v for _r, _s, v in by_label.get(cond["field"], [])])
+
+    hidden_marks = {m.id for m in marks if not anywhere(m.show_if)}
+    hidden_cfs = {c.id for c in cfs if not c.per_row and not anywhere(c.show_if)}
+    hidden_rows = set()
+    for c in cfs:
+        if c.per_row:
+            rows = {(r, st) for r, st, _v in by_label.get(c.label_name, []) if r is not None}
+            for r, st in rows:
+                here = [v for rr, ss, v in by_label.get(c.show_if["field"], []) if rr == r and ss == st]
+                if not met(c.show_if, here):
+                    hidden_rows.add((c.id, st, r))
+    return hidden_marks, hidden_cfs, hidden_rows
+
+
 def _unanswered_operator_fields(db: Session, job: Job) -> list[str]:
     """Labels of ask_operator fields this job still needs the operator to confirm."""
     from app.models.custom_field import CustomField
@@ -5925,6 +5988,11 @@ def _unanswered_operator_fields(db: Session, job: Job) -> list[str]:
     # A per-row field is not one question but N. Line 7 being filled says nothing about line 8,
     # so each slot is checked on its own and named individually when it is missing.
     per_row_ids = {c.id: c.label_name for c in asked_custom_rows if getattr(c, "per_row", False)}
+    # A field hidden by its `show_if` on this job (DBK fields when no line's Scheme Code is 19 /
+    # 21 / RD) is not asked at all - see _show_if_hidden.
+    hidden_marks, hidden_cfs, hidden_rows = _show_if_hidden(db, job)
+    asked_marks = {k: v for k, v in asked_marks.items() if k not in hidden_marks}
+    asked_customs = {k: v for k, v in asked_customs.items() if k not in hidden_cfs}
     # A LOOKUP field answers itself. Its value comes from the customer's own reference sheet,
     # which is more authoritative than anything an operator would type - so requiring them to
     # retype it to "confirm" it is busywork that blocks the entry. It held up this very job:
@@ -6028,6 +6096,8 @@ def _unanswered_operator_fields(db: Session, job: Job) -> list[str]:
             JobFieldValue.custom_field_id.in_(list(per_row_ids)),
             JobFieldValue.row_index.isnot(None),
         ).order_by(JobFieldValue.row_index).all():
+            if (fv.custom_field_id, fv.set_index or 1, fv.row_index) in hidden_rows:
+                continue
             answered = _effective_answer(fv)
             if not answered and fv.custom_field_id not in sync_targets:
                 answered = group_answer_by_row.get(

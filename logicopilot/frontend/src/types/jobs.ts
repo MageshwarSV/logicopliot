@@ -176,6 +176,8 @@ export interface JobFieldValue {
   /** Admin-settable - a quarter of the row (three or four short fields share one line). */
   quarter_width?: boolean;
   third_width?: boolean;
+  /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+  show_if?: { field: string; in: string[] } | null;
   /** Admin-settable - renders as a multi-line, auto-growing box instead of a single-line box
    *  scrolled sideways through. Undefined/false = single line, today's existing behavior for
    *  every field that predates this. */

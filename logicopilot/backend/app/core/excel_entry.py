@@ -503,7 +503,24 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
             have = str(_field_value(cond["field"]) or "").strip().upper()
             return have in {str(x).strip().upper() for x in (cond.get("in") or [])}
 
+        def _shown(cond, label) -> bool:
+            """show_if (app/core/show_if.py): a product-line column follows this row's value of
+            the deciding field; a job-level one is shown when ANY line (or the job) matches."""
+            from app.core.show_if import met
+
+            if not isinstance(cond, dict) or not cond.get("field"):
+                return True
+            if isinstance(rows.get(label), list):
+                return met(cond, [_field_value(cond["field"])])
+            seq_ = rows.get(cond["field"])
+            return met(cond, (list(seq_) if isinstance(seq_, list) else []) + [values.get(cond["field"], "")])
+
         for col, label, lit in zip(cols, labels, lits):
+            if not _shown(col.get("show_if"), label):
+                # A field hidden by its show_if on this row / job (DBK fields, Marks & Nos when
+                # the Scheme Code is not 19 / 21 / RD) goes out blank, like on the screen.
+                line.append("")
+                continue
             if not _condition_met(col.get("only_if")):
                 # A column that only applies on some rows (4S Sea/Air Export, 2026-11-30: NFEI
                 # category is FTS only on a line whose scheme code is 99 - every other line

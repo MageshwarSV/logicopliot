@@ -19,6 +19,8 @@ export interface DesignerField {
   full_width: boolean;
   quarter_width: boolean;
   third_width: boolean;
+  /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+  show_if?: { field: string; in: string[] } | null;
   multiline: boolean;
   mandatory: boolean;
   fixed_options: string[] | null;
@@ -83,6 +85,8 @@ export type FieldPatch = Partial<{
   full_width: boolean;
   quarter_width: boolean;
   third_width: boolean;
+  /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+  show_if?: { field: string; in: string[] } | null;
   multiline: boolean;
   ask_operator_required: boolean;
   fixed_options: string[] | null;

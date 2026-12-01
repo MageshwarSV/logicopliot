@@ -78,6 +78,18 @@ Set on Template Settings (Step 6) or on Document Processing:
   Combined Description, material master, reference tables.
 - **Classifier samples** and **prompt history**.
 
+### Show a field only for some values (`show_if`)
+A field's settings (Screen section, "Show only when") can make it depend on another field:
+`{"field": "Scheme Code", "in": ["19", "21", "RD"]}` - on Air Export the DBK fields and Marks & Nos
+show only when the Scheme Code is 19, 21 or RD (RoDTEP).
+- On the job screen the field and its heading are hidden unless the deciding field holds one of
+  the values. A product-line field follows its own line; a job-level field shows when any line
+  (or the job) matches. Changing the deciding field shows / hides it straight away.
+- Hidden = empty: never mandatory, never blocks Submit, and its ERP Excel cell is blank. Its
+  stored value is kept, so switching back shows it again.
+- The Screen Designer always lists the field, tagged "shows when ...".
+- Code: `app/core/show_if.py`; the Excel picks it up through `erp_rules.effective_config`.
+
 ### Hiding a field from the job screen
 A document's Screen Designer layout can list fields under `hidden` (set through the API, e.g.
 "LUT No" on Sea/Air Export). Those fields are still extracted, saved and sent to the ERP - they

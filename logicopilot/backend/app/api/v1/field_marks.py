@@ -90,6 +90,17 @@ def _apply_profile(mark: FieldMark, document: TemplateDocument, db: Session) -> 
     db.refresh(mark)
 
 
+
+def _clean_show_if(value):
+    """A field's "show only when" setting, checked - see app/core/show_if.py."""
+    from app.core.show_if import clean
+
+    try:
+        return clean(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post(
     "/template-documents/{document_id}/marks",
     response_model=MarkOut,
@@ -140,6 +151,7 @@ def create_mark(
         full_width=payload.full_width,
         quarter_width=payload.quarter_width,
         third_width=payload.third_width,
+        show_if=_clean_show_if(payload.show_if),
         multiline=payload.multiline,
         date_picker=payload.date_picker,
         date_format=payload.date_format,
@@ -263,6 +275,8 @@ def edit_mark(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mark not found")
     old_label = mark.label_name
     updates = payload.model_dump(exclude_unset=True)
+    if "show_if" in updates:
+        updates["show_if"] = _clean_show_if(updates["show_if"])
     if "validation_pattern" in updates:
         _check_validation_pattern(updates["validation_pattern"])
     if "anchor_variations" in updates and updates["anchor_variations"] is not None:
@@ -731,6 +745,7 @@ def create_custom_field(
         full_width=payload.full_width,
         quarter_width=payload.quarter_width,
         third_width=payload.third_width,
+        show_if=_clean_show_if(payload.show_if),
         multiline=payload.multiline,
         date_picker=payload.date_picker,
         date_format=payload.date_format,
@@ -791,6 +806,8 @@ def edit_custom_field(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Custom field not found")
     old_label = cf.label_name
     updates = payload.model_dump(exclude_unset=True)
+    if "show_if" in updates:
+        updates["show_if"] = _clean_show_if(updates["show_if"])
     # A silent pop is the wrong way to reject a value: "lookup" was dropped here for a while and
     # the request still answered 200, so the wizard's tick box did nothing and there was nothing
     # anywhere to say why. Say what is wrong instead.

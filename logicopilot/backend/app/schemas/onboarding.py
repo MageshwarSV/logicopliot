@@ -77,6 +77,7 @@ class MarkOut(BaseModel):
     full_width: bool = False
     quarter_width: bool = False
     third_width: bool = False
+    show_if: dict | None = None
     multiline: bool = False
     date_picker: bool = False
     date_format: str | None = None
@@ -165,6 +166,7 @@ class CustomFieldOut(BaseModel):
     full_width: bool = False
     quarter_width: bool = False
     third_width: bool = False
+    show_if: dict | None = None
     multiline: bool = False
     date_picker: bool = False
     date_format: str | None = None
@@ -217,6 +219,7 @@ class CustomFieldCreate(BaseModel):
     full_width: bool = False
     quarter_width: bool = False
     third_width: bool = False
+    show_if: dict | None = None
     multiline: bool = False
     date_picker: bool = False
     date_format: str | None = None
@@ -273,6 +276,7 @@ class CustomFieldEdit(BaseModel):
     full_width: bool | None = None
     quarter_width: bool | None = None
     third_width: bool | None = None
+    show_if: dict | None = None
     multiline: bool | None = None
     date_picker: bool | None = None
     date_format: str | None = None
@@ -351,6 +355,7 @@ class MarkCreate(BaseModel):
     full_width: bool = False
     quarter_width: bool = False
     third_width: bool = False
+    show_if: dict | None = None
     multiline: bool = False
     date_picker: bool = False
     date_format: str | None = None
@@ -385,6 +390,7 @@ class MarkEdit(BaseModel):
     full_width: bool | None = None
     quarter_width: bool | None = None
     third_width: bool | None = None
+    show_if: dict | None = None
     multiline: bool | None = None
     date_picker: bool | None = None
     date_format: str | None = None

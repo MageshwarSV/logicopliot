@@ -96,6 +96,50 @@ function Check({ checked, onChange, label, help }: { checked: boolean; onChange:
 const asStr = (v: unknown) => (v == null ? "" : String(v));
 const nullIfBlank = (v: string) => (v.trim() ? v : null);
 
+type ShowIf = { field: string; in: string[] };
+
+/** "Show only when <field> is one of <values>" (FieldMark / CustomField show_if - see the
+ *  backend's app/core/show_if.py): hidden on the job screen, never mandatory and blank in the
+ *  ERP Excel unless the deciding field matches. The Screen Designer still lists the field. */
+function ShowIfRow({ value, labels, onChange }: {
+  value: ShowIf | null | undefined;
+  labels: string[];
+  onChange: (next: ShowIf | null) => void;
+}) {
+  const field = value?.field ?? "";
+  // The values are typed as one comma list; kept as text while typing so "19, " is not
+  // trimmed back to "19" under the cursor.
+  const [text, setText] = useState((value?.in ?? []).join(", "));
+  const list = (t: string) => t.split(",").map((x) => x.trim()).filter(Boolean);
+  return (
+    <Row
+      label="Show only when"
+      help="Hidden on the job screen (with its heading) unless the chosen field holds one of these values - e.g. Scheme Code is 19, 21, RD. Hidden = empty: not mandatory, blank in the ERP Excel. Leave blank to always show it."
+    >
+      <div className="grid gap-2 sm:grid-cols-2">
+        <select
+          className={INPUT}
+          value={field}
+          onChange={(e) => onChange(e.target.value ? { field: e.target.value, in: list(text) } : null)}
+        >
+          <option value="">— always shown —</option>
+          {labels.map((l) => <option key={l} value={l}>{l}</option>)}
+        </select>
+        <input
+          className={INPUT}
+          placeholder="Values, comma separated - e.g. 19, 21, RD"
+          disabled={!field}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (field) onChange({ field, in: list(e.target.value) });
+          }}
+        />
+      </div>
+    </Row>
+  );
+}
+
 export function TemplateFieldEditor({
   groupId,
   fieldRef,
@@ -477,6 +521,12 @@ export function TemplateFieldEditor({
                     <Check checked={Boolean(v("quarter_width"))} onChange={(b) => { set("quarter_width", b); if (b) { set("full_width", false); set("third_width", false); } }} label="Quarter width (4 fields on one line)" />
                     <Check checked={Boolean(v("multiline"))} onChange={(b) => set("multiline", b)} label="Multi-line box" />
                   </div>
+                  <ShowIfRow
+                    key={id}
+                    value={v("show_if") as ShowIf | null | undefined}
+                    labels={allLabels.filter((l) => l !== labelName)}
+                    onChange={(next) => set("show_if", next)}
+                  />
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Row label="Section heading" help="Blank = the default section for this field.">
                       <input className={INPUT} value={asStr(v("standalone_group_heading"))} onChange={(e) => set("standalone_group_heading", nullIfBlank(e.target.value))} />

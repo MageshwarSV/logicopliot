@@ -132,6 +132,11 @@ class FieldMark(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # beside its amount) fit on one line. Ignored when full_width is also set.
     quarter_width: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     third_width: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Shown on the job screen only when another field holds one of the listed values -
+    # {"field": "Scheme Code", "in": ["19", "21", "RD"]}. A product-line field follows its own
+    # line; a job-level one shows when any line (or the job) matches. Hidden = empty: not
+    # mandatory and blank in the ERP Excel. None (default) = always shown. See app/core/show_if.py.
+    show_if: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Renders as a multi-line, auto-growing box (wraps onto as many lines as the value needs,
     # taller as the value gets longer) instead of a single-line box the operator scrolls
