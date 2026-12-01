@@ -36,7 +36,8 @@ is the teaching screen and the rules list.
    recording, and a moment after typing stops. Names, codes and numbers are copied exactly. The
    English can be corrected; **rules are always built from the English**, and the original words
    stay with the note.
-3. **Understand.** The AI reads the English note with the skill catalog, the rule types and the standard
+3. **Understand.** The AI reads the English note (it copies numbers exactly and does not ask about
+   anything the card's steps ask - customer, template, page, field, importer) with the skill catalog, the rule types and the standard
    field names, and returns one card per rule plus questions where something is unclear. An
    answer to a question is added to the note and it is understood again. Nothing is saved yet.
 4. **Check each card.** Skill, rule type, title, plain sentence, *When* conditions, *Then*
@@ -50,8 +51,9 @@ is the teaching screen and the rules list.
   (`importer.location`, `invoice.terms`, `line.cth` ...) and business meaning - never one ERP's
   field names or codes - so the same rule can later drive Live IMPEX, other ERPs, prints and
   reports through an adapter per ERP.
-- **Where a rule applies - asked one question at a time** on each card (answered steps show as
-  chips; click one to change it; a card cannot be saved until this is finished):
+- **Where a rule applies - a numbered list of steps on each card, one open at a time.** What is
+  already known is ticked (where, from what was said; the customer, from *Teaching for*) and can
+  be changed; a card cannot be saved until every step is done:
   - **In Cargora:** customer → template (its set-up is shown: stream, entry, pages, fields, ERP
     script) → page of the job screen (each document, then Additional Details) → field → optional
     extras;

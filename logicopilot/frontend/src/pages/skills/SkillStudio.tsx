@@ -534,7 +534,10 @@ type WhereStep = "applies" | "customer" | "template" | "page" | "field" | "scree
  *  ERP: in the ERP -> customer -> template -> ERP screen -> optional extras.
  *  "All customers" skips the template and asks for the stream instead. */
 function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta; onChange: (c: Partial<RuleCard>) => void }) {
-  const [done, setDone] = useState<Partial<Record<WhereStep, boolean>>>({});
+  // What is already known counts as answered: where (from what was said) and the customer (from
+  // "Teaching for"). Every answer can still be changed from its row.
+  const [done, setDone] = useState<Partial<Record<WhereStep, boolean>>>(() => ({
+    applies: true, customer: Boolean(card.scope_kind === "customer" && card.tenant_id) }));
   const [editing, setEditing] = useState<WhereStep | null>(null);
   const [templates, setTemplates] = useState<TemplateOption[] | null>(null);
   const [detail, setDetail] = useState<TemplateDetail | null>(null);
@@ -548,7 +551,7 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
 
   const steps: WhereStep[] = ["applies", "customer"];
   if (done.customer && !customer) steps.push("stream");
-  if (customer) steps.push("template", ...(card.applies_in === "erp" ? ["screen"] as WhereStep[] : ["page", "field"] as WhereStep[]));
+  else steps.push("template", ...(card.applies_in === "erp" ? ["screen"] as WhereStep[] : ["page", "field"] as WhereStep[]));
   steps.push("extras");
   const current: WhereStep | null = editing ?? steps.find((st) => !done[st]) ?? null;
   const finish = (st: WhereStep, change: Partial<RuleCard>, clear: WhereStep[] = []) => {
@@ -581,32 +584,41 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
   );
   const question: Record<WhereStep, string> = {
     applies: "Where should this rule be applied?", customer: "Which customer is it for?",
-    template: "Which template?", page: "Which page of the job screen?", field: "Which field?",
+    template: "Which template?", page: "Which page of the job screen?", field: "Which field on that page?",
     screen: "Which ERP screen?", stream: "Which stream?", extras: "Anything else? (optional)",
   };
-  const stepNo = current ? steps.indexOf(current) + 1 : steps.length;
 
   return (
     <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/30">
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        <span className="mr-1 font-semibold uppercase tracking-wider text-slate-400">Where it applies</span>
-        {steps.filter((st) => done[st] && st !== current).map((st, i, arr) => (
-          <span key={st} className="flex items-center gap-1.5">
-            <button type="button" onClick={() => setEditing(st)} title="Change"
-              className="rounded-full bg-violet-600 px-2.5 py-1 font-semibold text-white hover:bg-violet-700">{answer[st]}</button>
-            {i < arr.length - 1 && <span className="text-slate-300">›</span>}
-          </span>
-        ))}
-        {!current && <span className="ml-1 text-emerald-600">✓ done · click any step to change it</span>}
-      </div>
+      <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        Where it applies {!current && <span className="ml-2 normal-case tracking-normal text-emerald-600">✓ done</span>}
+      </p>
+      <ol className="mt-3 grid gap-1">
+        {steps.map((st, i) => {
+          const isCur = st === current;
+          const isDone = Boolean(done[st]) && !isCur;
+          return (
+            <li key={st} className={`rounded-lg ${isCur ? "border border-violet-200 bg-white p-3 dark:border-violet-500/30 dark:bg-slate-900" : "px-3 py-1.5"}`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${isDone ? "bg-emerald-500 text-white" : isCur ? "bg-violet-600 text-white" : "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-300"}`}>
+                  {isDone ? "✓" : i + 1}
+                </span>
+                <span className={`text-sm ${isCur ? "font-semibold text-slate-900 dark:text-slate-50" : isDone ? "text-slate-500" : "text-slate-400"}`}>{question[st]}</span>
+                {isDone && <>
+                  <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">{answer[st]}</span>
+                  <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setEditing(st)}>Change</button>
+                </>}
+              </div>
+              {isCur && <div className="mt-3 grid gap-3 pl-9">{body(st)}</div>}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
 
-      {current && (
-        <div className="mt-3 grid gap-3">
-          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            <span className="mr-2 rounded-md bg-violet-100 px-1.5 py-0.5 text-xs text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">Step {stepNo}</span>
-            {question[current]}
-          </p>
-
+  function body(current: WhereStep) {
+    return (<>
           {current === "applies" && <div className="grid gap-2 md:grid-cols-2">
             {opt(card.applies_in === "cargora", "In Cargora", "While the job is being prepared - reading, checking, deciding values on the job screen",
               () => finish("applies", { applies_in: "cargora", erp_name: null, erp_screen: "" }, ["page", "field", "screen"]))}
@@ -682,10 +694,8 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
             </div>}
             <div><button type="button" className={btnPrimary} onClick={() => finish("extras", {})}>Done</button></div>
           </div>}
-        </div>
-      )}
-    </div>
-  );
+    </>);
+  }
 }
 
 /** Search the customer's importer list (Importer master); typing a name not in the list is allowed. */
