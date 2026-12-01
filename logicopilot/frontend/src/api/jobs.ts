@@ -795,8 +795,22 @@ export interface CompositeFieldConfig {
 
 /** Every consignee the Combined Description Configuration screen's own picker can offer -
  *  every distinct consignee name a real job of this template has ever had. */
-export async function getKnownConsignees(groupId: string): Promise<string[]> {
-  const { data } = await apiClient.get<string[]>(`/template-groups/${groupId}/known-consignees`);
+/** ERP importers / exporters for the Combined Description picker. With `q`: a search over the
+ *  template's whole ERP list (about 25,000 names); without: the configured ones, then the ones
+ *  on this template's jobs. */
+export async function getKnownConsignees(groupId: string, q = ""): Promise<string[]> {
+  const { data } = await apiClient.get<string[]>(`/template-groups/${groupId}/known-consignees`, {
+    params: q.trim() ? { q: q.trim(), limit: 50 } : undefined,
+  });
+  return data;
+}
+
+/** What the picker is called on this template ("ERP Importer" / "ERP Exporter") and who already
+ *  has a saved format. */
+export async function getCompositeParty(groupId: string): Promise<{ label: string; configured: string[] }> {
+  const { data } = await apiClient.get<{ label: string; configured: string[] }>(
+    `/template-groups/${groupId}/composite-party`,
+  );
   return data;
 }
 

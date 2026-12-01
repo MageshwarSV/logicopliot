@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from app.core.modes import MODES
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
@@ -13392,29 +13392,93 @@ def get_composite_field_config(
     )
 
 
+def _composite_saved_parties(db: Session, group_id: str) -> list[str]:
+    """ERP importers / exporters this template already has a Combined Description format for."""
+    from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
+    from app.models.custom_field import CustomField
+
+    cf_ids = [c.id for c in db.query(CustomField.id).filter(CustomField.group_id == group_id,
+                                                              CustomField.kind == "composite").all()]
+    if not cf_ids:
+        return []
+    return sorted({r.consignee_key for r in db.query(CompositeFieldConsigneeDefault.consignee_key).filter(
+        CompositeFieldConsigneeDefault.custom_field_id.in_(cf_ids)).all() if r.consignee_key})
+
+
 @router.get("/template-groups/{group_id}/known-consignees", response_model=list[str])
 def list_known_consignees(
     group_id: str,
+    q: str = Query("", max_length=200),
+    limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
     user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN, GK2, MANAGER)),
 ) -> list[str]:
-    """Every consignee the Combined Description Configuration screen's own picker can offer -
-    every distinct consignee name a real job of this template has ever had."""
+    """The ERP importers / exporters the Combined Description Configuration screen can pick.
+
+    With `q`: searches the WHOLE ERP list - the template's "ERP Consignee Name" master (about
+    25,000 names), plus names on its jobs and names a format is saved for - so any of them can be
+    set up, not only ones already used. Without `q`: the ones already configured, then the ones on
+    this template's jobs."""
     group = scoped_query(db, TemplateGroup, scope).filter(TemplateGroup.id == group_id).first()
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
-    # The ERP importer / exporter names: every one a job has, plus any a format is saved for.
-    from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
     from app.models.custom_field import CustomField
+    from app.models.custom_field_reference import CustomFieldReferenceValue as _Ref
 
     if _rekey_composite_defaults(db, group_id):
         db.commit()
-    cf_ids = [c.id for c in db.query(CustomField.id).filter(CustomField.group_id == group_id,
-                                                              CustomField.kind == "composite").all()]
-    saved = {r.consignee_key for r in db.query(CompositeFieldConsigneeDefault.consignee_key).filter(
-        CompositeFieldConsigneeDefault.custom_field_id.in_(cf_ids or [""])).all()}
-    return sorted(set(_known_consignees(db, group_id)) | {k for k in saved if k})
+    saved = _composite_saved_parties(db, group_id)
+    on_jobs = _known_consignees(db, group_id)
+    term = (q or "").strip()
+    if not term:
+        return list(dict.fromkeys(saved + [n for n in on_jobs if n not in saved]))[:max(limit, len(saved))]
+    low = term.lower()
+    found = [n for n in saved + on_jobs if low in n.lower()]
+    party_ids = [c.id for c in db.query(CustomField.id).filter(CustomField.group_id == group_id,
+                                                                 CustomField.label_name.in_(_CONSIGNEE_LABELS)).all()]
+    if party_ids:
+        like = "%" + term.replace("%", r"\%").replace("_", r"\_") + "%"
+        for (name,) in (db.query(_Ref.resolved_value).filter(_Ref.custom_field_id.in_(party_ids),
+                                                            _Ref.resolved_value.ilike(like))
+                        .distinct().order_by(_Ref.resolved_value).limit(limit * 2).all()):
+            if name and name.strip():
+                found.append(name.strip())
+    # Names starting with what was typed first, then the rest - each once.
+    uniq = list(dict.fromkeys(found))
+    uniq.sort(key=lambda n: (not n.lower().startswith(low), n.lower()))
+    return uniq[:limit]
+
+
+@router.get("/template-groups/{group_id}/composite-party")
+def composite_party(
+    group_id: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN, GK2, MANAGER)),
+) -> dict:
+    """What the Combined Description picker is called on THIS template - "ERP Importer" on the
+    imports, "ERP Exporter" on the exports - and who already has a saved format. The name comes
+    from the template's own ERP Excel column for "ERP Consignee Name" (Importer / Exporter_Name),
+    else that field's display label - never a hardcoded import/export rule."""
+    group = scoped_query(db, TemplateGroup, scope).filter(TemplateGroup.id == group_id).first()
+    if group is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+    from app.models.custom_field import CustomField
+
+    word = ""
+    for plan in ((group.excel_config or {}).get("sheets") or []):
+        for col in plan.get("columns") or []:
+            if not word and str(col.get("field") or "").split("@@")[0] in _CONSIGNEE_LABELS and col.get("header"):
+                word = re.sub(r"[_\s]+", " ", str(col["header"])).strip()
+    if not word:
+        cf = db.query(CustomField).filter(CustomField.group_id == group_id,
+                                          CustomField.label_name.in_(_CONSIGNEE_LABELS)).first()
+        word = ((cf.display_label if cf else "") or "").replace("ERP", "").strip() or "Consignee"
+    word = re.sub(r"\s*name$", "", word, flags=re.I).strip() or word
+    if _rekey_composite_defaults(db, group_id):
+        db.commit()
+    return {"label": f"ERP {word.title()}", "configured": _composite_saved_parties(db, group_id)}
 
 
 class CompositeExtraSet(BaseModel):
@@ -13537,6 +13601,7 @@ def save_composite_field_config(
     cf = next((c for c in composite_rows if c.label_name == label), None) or (
         composite_rows[0] if composite_rows else None
     )
+    created = cf is None
     if cf is None:
         cf = CustomField(
             tenant_id=group.tenant_id, group_id=group_id,
@@ -13546,8 +13611,12 @@ def save_composite_field_config(
     if any(isinstance(p, str) and p == cf.label_name for p in payload.pieces):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="A field cannot combine itself.")
-    cf.composite_source_labels = payload.pieces
-    cf.composite_separators = separators
+    # The format is saved for THIS ERP importer / exporter only (the row below). The template's
+    # own format - what every party with no saved format gets (4S: the description only) - is
+    # set only when the field is created here; saving for one party used to overwrite it for all.
+    if created:
+        cf.composite_source_labels = payload.pieces
+        cf.composite_separators = separators
     db.flush()  # cf.id must exist (a brand-new field) before it can be a foreign key below.
 
     default_row = (
