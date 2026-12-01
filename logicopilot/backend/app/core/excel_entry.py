@@ -341,6 +341,19 @@ def _code_in_brackets(value: str) -> str:
     return found[-1].strip() if found else (value or "").strip()
 
 
+def with_country(code: str, country: str) -> str:
+    """A column's `country_from` (4S Air Export, 2026-12-01): the ERP's port code is the selected
+    country's 2-letter code + the airport's 3-letter code - "KR" + "ICN" -> "KRICN" - so changing
+    the country changes the code. `code` is the 3- or 5-character code (its last 3 are the
+    airport); `country` the country field's value ("KR", "SOUTH KOREA (KR)", "Korea"). No sure
+    country, or no code: the code unchanged."""
+    code = (code or "").strip()
+    cc = _country_iso2(_code_in_brackets(country or "")).strip().upper()
+    if len(code) not in (3, 5) or not code.isalnum() or not (len(cc) == 2 and cc.isalpha()):
+        return code
+    return cc + code[-3:].upper()
+
+
 _TRANSFORMS = {
     "leading_digits": _leading_digits,
     "code_in_brackets": _code_in_brackets,
@@ -547,6 +560,10 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
                 val = transform(val if isinstance(val, str) else str(val or ""))
             if isinstance(col.get("ai_map"), dict):
                 val = ai_map_value(val, col["ai_map"])
+            if col.get("country_from") and str(val or "").strip():
+                # The code's country part follows the country field, read when the workbook is
+                # built - see with_country.
+                val = with_country(str(val), str(_field_value(col["country_from"]) or ""))
             line.append(val)
         # Apply each column's own width limit, if it has one.
         line = [(v if cap is None or v is None or len(str(v)) <= cap else str(v)[:cap])

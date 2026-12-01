@@ -11727,6 +11727,10 @@ def run_extraction(
     if snapped:
         db.flush()
         logger.info("job %s: %d value(s) matched to their dropdown option", job.reference, snapped)
+    # A port code whose country part follows a country field (Air Export) - after the dropdown
+    # match, so it rewrites the option's code. See _sync_port_country.
+    if _sync_port_country(db, job, as_correction=False):
+        db.flush()
     keyouted: dict[str, dict] = {}
     for fv in sorted(
         db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all(),
@@ -12373,6 +12377,59 @@ def _apply_value_links(db: Session, fv: JobFieldValue, value: str) -> None:
                     _apply_correction(db, target, new)
 
 
+def _sync_port_country(db: Session, job: Job, changed_label: str | None = None,
+                       as_correction: bool = True) -> int:
+    """Keep a port box's code in step with its country field, as the Excel does.
+
+    An Excel column with `country_from` (Air Export: Discharge_Port_Code, field "PORT OF
+    DISCHARGE", country_from "Discharge Country") sends the country's 2-letter code + the
+    airport's 3 letters (excel_entry.with_country). The box on screen shows the same code in
+    its brackets - "SEOUL, SOUTH KOREA (KRICN)" - so when the country or the airport changes, the
+    code in the brackets is rewritten to match. Each document's port box follows that same
+    document's country box (else the job's first one). `changed_label` limits it to rules that
+    involve that field; `as_correction` False is the after-extraction pass (writes the reading,
+    and leaves an operator's correction alone). Does not commit. Returns how many changed."""
+    from app.core.excel_entry import with_country
+
+    group = db.get(TemplateGroup, job.group_id)
+    rules = {(str(c.get("field") or "").strip(), str(c.get("country_from") or "").strip())
+             for plan in ((group.excel_config or {}).get("sheets") or []) if group is not None
+             for c in (plan.get("columns") or []) if c.get("country_from") and c.get("field")}
+    rules = {r for r in rules if changed_label is None or changed_label in r}
+    if not rules:
+        return 0
+    fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
+                                         JobFieldValue.row_index.is_(None)).all()
+
+    def current(f) -> str:
+        return (f.corrected_value if f.corrected_value is not None else f.extracted_value) or ""
+
+    changed = 0
+    for port_label, country_label in rules:
+        countries = [f for f in fvs if f.label_name == country_label and current(f).strip()]
+        for port in (f for f in fvs if f.label_name == port_label):
+            text = current(port)
+            m = re.search(r"\(([A-Za-z0-9]{3,5})\)\s*$", text)
+            if not m:
+                continue
+            country = next((c for c in countries if c.job_document_id == port.job_document_id),
+                           countries[0] if countries else None)
+            if country is None:
+                continue
+            new_code = with_country(m.group(1), current(country))
+            if new_code == m.group(1):
+                continue
+            new_text = text[:m.start(1)] + new_code + text[m.end(1):]
+            if as_correction:
+                _apply_correction(db, port, new_text)
+            elif port.corrected_value is None:
+                port.extracted_value = new_text
+            else:
+                continue
+            changed += 1
+    return changed
+
+
 @router.post("/jobs/{job_id}/carry-across-rows")
 def carry_across_rows(
     job_id: str,
@@ -12607,6 +12664,10 @@ def correct_field_value(
     # ... and into the field an only_if Excel column ties to this one on the same line (Scheme
     # Code 99 -> NFEI Category FTS, anything else -> empty) - see _apply_value_links.
     _apply_value_links(db, fv, saved)
+    # ... and a port box whose code follows a country field (Air Export: Discharge Country +
+    # the airport's 3 letters) - when either of the two is changed. See _sync_port_country.
+    if fv.row_index is None:
+        _sync_port_country(db, job_for_rules, changed_label=fv.label_name)
     # A required field cleared takes every field that depends on it with it (MAWB Number
     # emptied -> MAWB Date emptied) - see _enforce_requires_value_of.
     if fv.row_index is None and (not saved.strip() or _SAYS_NONE.match(saved)):
