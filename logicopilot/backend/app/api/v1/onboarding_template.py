@@ -46,7 +46,7 @@ router = APIRouter(prefix="/onboarding/template", tags=["onboarding: live templa
 
 # Every per-column key app.core.excel_entry reads.
 RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "transform", "max_len",
-             "ai_map", "only_if", "required_if")
+             "ai_map", "only_if", "required_if", "country_from")
 SCOPES = ("job", "line", "invoice", "fixed")
 
 
@@ -264,6 +264,10 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
             if not allowed:
                 raise HTTPException(status_code=422, detail="Only if needs at least one value.")
             out[key] = {"field": label_ok(str(val["field"]), "Only if" if key == "only_if" else "Required if"), "in": allowed}
+        elif key == "country_from":
+            # The field whose country code replaces the code's first two letters (Air Export:
+            # Discharge_Port_Code = Discharge Country + the airport's 3 letters) - excel_entry.
+            out[key] = label_ok(str(val), "Country from")
         elif key == "transform":
             from app.core.excel_entry import _TRANSFORMS
 

@@ -79,6 +79,12 @@ Each column in a sheet plan can carry:
 - **`required_if`** - the column's field is mandatory on the job screen only on rows where another
   field has one of the listed values (DBK Sr No only where the line's Scheme Code is 19), and
   optional on every other row. It follows the deciding field as the operator changes it.
+- **`country_from`** - the column's code takes its first two letters from another field's
+  country: Air Export's Discharge_Port_Code = Discharge Country's code + the airport's 3-letter
+  code (KR + ICN = KRICN; change the country to DE and it becomes DEICN). Read when the workbook
+  is built; on the job screen the port box's code in brackets is rewritten the same way after
+  extraction and whenever the country or the airport is changed. No sure country: the code is
+  left as it is.
 
 ### How cells are written
 - Everything is written as **text**: leading zeros ("007") and container numbers must not turn
