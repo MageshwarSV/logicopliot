@@ -46,7 +46,7 @@ router = APIRouter(prefix="/onboarding/template", tags=["onboarding: live templa
 
 # Every per-column key app.core.excel_entry reads.
 RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "transform", "max_len",
-             "ai_map", "only_if", "required_if", "country_from")
+             "ai_map", "only_if", "required_if", "country_from", "default_by")
 SCOPES = ("job", "line", "invoice", "fixed")
 
 
@@ -264,6 +264,17 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
             if not allowed:
                 raise HTTPException(status_code=422, detail="Only if needs at least one value.")
             out[key] = {"field": label_ok(str(val["field"]), "Only if" if key == "only_if" else "Required if"), "in": allowed}
+        elif key == "default_by":
+            # The column's field is SET on each line from another field there: {"field": "Scheme
+            # Code", "in": ["99"], "then": "N", "else": "Y"} - Reward Item N for scheme 99, Y
+            # otherwise; the operator may still change it. Applied in jobs._apply_default_by.
+            if not isinstance(val, dict) or not str(val.get("field") or "").strip():
+                raise HTTPException(status_code=422, detail="Default by needs the field that decides it.")
+            allowed = [str(v).strip() for v in (val.get("in") or []) if str(v).strip()]
+            if not allowed:
+                raise HTTPException(status_code=422, detail="Default by needs at least one value.")
+            out[key] = {"field": label_ok(str(val["field"]), "Default by"), "in": allowed,
+                        "then": str(val.get("then") or ""), "else": str(val.get("else") or "")}
         elif key == "country_from":
             # The field whose country code replaces the code's first two letters (Air Export:
             # Discharge_Port_Code = Discharge Country + the airport's 3 letters) - excel_entry.

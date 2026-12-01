@@ -82,6 +82,10 @@ Each column in a sheet plan can carry:
 - **`required_if`** - the column's field is mandatory on the job screen only on rows where another
   field has one of the listed values (DBK Sr No only where the line's Scheme Code is 19), and
   optional on every other row. It follows the deciding field as the operator changes it.
+- **`default_by`** - the column's field is SET on each line from another field on that line:
+  Is_Reward_Item's "Reward Item" = `{"field": "Scheme Code", "in": ["99"], "then": "N", "else":
+  "Y"}` (N for scheme 99, Y otherwise). Applied after extraction and again whenever the deciding
+  field is saved; the operator may still change the field, and the column sends what it holds.
 - **`country_from`** - the column's code takes its first two letters from another field's
   country: Air Export's Discharge_Port_Code = Discharge Country's code + the airport's 3-letter
   code (KR + ICN = KRICN; change the country to DE and it becomes DEICN). Read when the workbook

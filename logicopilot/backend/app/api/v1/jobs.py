@@ -11857,6 +11857,10 @@ def run_extraction(
     # match, so it rewrites the option's code. See _sync_port_country.
     if _sync_port_country(db, job, as_correction=False):
         db.flush()
+    # Fields an Excel column's default_by sets from another field on the line (Reward Item: N for
+    # Scheme Code 99, else Y) - after the dropdown match, so it sees the matched scheme code.
+    if _apply_default_by(db, job, as_correction=False):
+        db.flush()
     keyouted: dict[str, dict] = {}
     for fv in sorted(
         db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all(),
@@ -12509,6 +12513,47 @@ def _apply_value_links(db: Session, fv: JobFieldValue, value: str) -> None:
                     _apply_correction(db, target, new)
 
 
+def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
+                      as_correction: bool = True) -> int:
+    """Set a field on each line from another field on that line, as an Excel column's
+    `default_by` says - Reward Item {"field": "Scheme Code", "in": ["99"], "then": "N", "else":
+    "Y"}: N on a line whose Scheme Code is 99, Y on every other line. The Excel column just sends
+    the field, so an operator's own choice still counts. After extraction (as_correction False)
+    only the reading is set, never an operator's correction; when the deciding field is saved
+    (changed_label = its label) that line's field is set again. Does not commit."""
+    from app.core.show_if import met
+
+    group = db.get(TemplateGroup, job.group_id)
+    rules = []
+    for plan in ((group.excel_config or {}).get("sheets") or []) if group is not None else []:
+        for col in plan.get("columns") or []:
+            cond = col.get("default_by")
+            target = str(col.get("field") or "").split("@@")[0].strip()
+            if isinstance(cond, dict) and cond.get("field") and target and not target.startswith("#"):
+                if changed_label is None or changed_label == cond["field"]:
+                    rules.append((target, cond))
+    if not rules:
+        return 0
+    fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
+
+    def _v(f) -> str:
+        return (f.corrected_value if f.corrected_value is not None else f.extracted_value) or ""
+
+    changed = 0
+    for target, cond in rules:
+        deciding = {(f.set_index or 1, f.row_index): _v(f) for f in fvs if f.label_name == cond["field"]}
+        for t in (f for f in fvs if f.label_name == target):
+            new = cond.get("then", "") if met(cond, [deciding.get((t.set_index or 1, t.row_index), "")])                 else cond.get("else", "")
+            if as_correction:
+                if _v(t) != new:
+                    _apply_correction(db, t, new)
+                    changed += 1
+            elif t.corrected_value is None and (t.extracted_value or "") != new:
+                t.extracted_value = new
+                changed += 1
+    return changed
+
+
 def _sync_port_country(db: Session, job: Job, changed_label: str | None = None,
                        as_correction: bool = True) -> int:
     """Keep a port box's code in step with its country field, as the Excel does.
@@ -12805,6 +12850,8 @@ def correct_field_value(
     # the airport's 3 letters) - when either of the two is changed. See _sync_port_country.
     if fv.row_index is None:
         _sync_port_country(db, job_for_rules, changed_label=fv.label_name)
+    # ... and a field an Excel column's default_by sets from this one (Reward Item from Scheme Code).
+    _apply_default_by(db, job_for_rules, changed_label=fv.label_name)
     # A required field cleared takes every field that depends on it with it (MAWB Number
     # emptied -> MAWB Date emptied) - see _enforce_requires_value_of.
     if fv.row_index is None and (not saved.strip() or _SAYS_NONE.match(saved)):
