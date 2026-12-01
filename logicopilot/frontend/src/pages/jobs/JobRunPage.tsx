@@ -8178,10 +8178,17 @@ function ExtractionReview({
   // Apply All Product Units - bulk-set a per-row "unit" field (PCS/BOX/KG/...) across some or
   // all of this document's product lines at once. See ProductQuantityUnitsModal.
   const [unitsOpen, setUnitsOpen] = useState(false);
-  const jobConsigneeFv = job.field_values.find(
-    (fv) => fv.row_index == null && fv.label_name === "consignee_full_name",
-  );
-  const jobConsignee = (jobConsigneeFv?.corrected_value ?? jobConsigneeFv?.extracted_value ?? "").trim();
+  // Same fields, same order, as the backend's _CONSIGNEE_LABELS: the imports' consignee_full_name,
+  // else the exports' invoice CONSIGNEE NAME.
+  const jobConsignee =
+    ["consignee_full_name", "CONSIGNEE NAME"]
+      .map((label) =>
+        job.field_values
+          .filter((fv) => fv.row_index == null && fv.label_name === label)
+          .map((fv) => (fv.corrected_value ?? fv.extracted_value ?? "").trim())
+          .find(Boolean),
+      )
+      .find(Boolean) ?? "";
 
   if (!files.length) {
     return (

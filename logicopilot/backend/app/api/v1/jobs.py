@@ -9817,10 +9817,13 @@ def _join_composite_pieces(pieces: list[str], separators: list[str] | None) -> s
     return out
 
 
-# The one job-level field this job's own consignee is read off of, for
+# The job-level fields this job's own consignee is read off of, for
 # CompositeFieldConsigneeDefault's lookup key - see that model's own docstring for why this is
-# an exact-text match rather than the fuzzy_match CustomField already has elsewhere.
-_CONSIGNEE_LABEL = "consignee_full_name"
+# an exact-text match rather than the fuzzy_match CustomField already has elsewhere. In order of
+# preference: the imports carry "consignee_full_name"; the exports (Sea/Air Export) have no such
+# field and read the invoice's "CONSIGNEE NAME" instead - without it their Combined Description
+# screen had no consignee to pick at all.
+_CONSIGNEE_LABELS = ("consignee_full_name", "CONSIGNEE NAME")
 
 
 def _job_consignee_key(db: Session, job: Job) -> str:
@@ -9828,15 +9831,18 @@ def _job_consignee_key(db: Session, job: Job) -> str:
     # consignee_full_name (job-level, processed earlier in run_extraction's own custom_fields
     # loop) would otherwise still be sitting unflushed and invisible to this query.
     db.flush()
-    fv = (
+    rows = (
         db.query(JobFieldValue)
         .filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
-                JobFieldValue.label_name == _CONSIGNEE_LABEL)
-        .first()
+                JobFieldValue.label_name.in_(_CONSIGNEE_LABELS))
+        .all()
     )
-    if fv is None:
-        return ""
-    return (fv.corrected_value or fv.extracted_value or "").strip()
+    for label in _CONSIGNEE_LABELS:
+        for fv in rows:
+            value = (fv.corrected_value or fv.extracted_value or "").strip()
+            if fv.label_name == label and value:
+                return value
+    return ""
 
 
 def _effective_composite_config(db: Session, job: Job, cf: "CustomField") -> tuple[list, list | None]:
@@ -12992,7 +12998,7 @@ def _known_consignees(db: Session, group_id: str) -> list[str]:
         db.query(JobFieldValue.corrected_value, JobFieldValue.extracted_value)
         .join(Job, Job.id == JobFieldValue.job_id)
         .filter(Job.group_id == group_id, JobFieldValue.row_index.is_(None),
-                JobFieldValue.label_name == _CONSIGNEE_LABEL)
+                JobFieldValue.label_name.in_(_CONSIGNEE_LABELS))
         .all()
     )
     names = {(corrected or extracted or "").strip() for corrected, extracted in rows}
@@ -13014,7 +13020,7 @@ def _composite_sample_rows(
             db.query(Job.id)
             .join(JobFieldValue, JobFieldValue.job_id == Job.id)
             .filter(Job.group_id == group_id, JobFieldValue.row_index.is_(None),
-                    JobFieldValue.label_name == _CONSIGNEE_LABEL,
+                    JobFieldValue.label_name.in_(_CONSIGNEE_LABELS),
                     func.coalesce(JobFieldValue.corrected_value, JobFieldValue.extracted_value) == consignee_key)
             .order_by(Job.created_at.desc())
             .limit(20)
@@ -13079,7 +13085,12 @@ def get_composite_field_config(
                 CustomField.per_row.is_(True))
         .all()
     )
-    cf = next((c for c in composite_rows if c.label_name == label_name), None)
+    # Same fallback the save below uses: a template whose combined field has another name
+    # ("Combined Product Description" on Sea/Air Export) still opens on ITS field, not on an
+    # empty screen for a "Combined Description" it does not have.
+    cf = next((c for c in composite_rows if c.label_name == label_name), None) or (
+        composite_rows[0] if composite_rows else None
+    )
 
     pieces: list = []
     separators: list[str] = []
@@ -13104,7 +13115,7 @@ def get_composite_field_config(
         db, group_id, consignee_key, field_labels or available,
     )
     return CompositeFieldConfigOut(
-        label_name=label_name, pieces=pieces, separators=separators,
+        label_name=cf.label_name if cf else label_name, pieces=pieces, separators=separators,
         available_labels=available, sample_rows=sample_rows,
     )
 

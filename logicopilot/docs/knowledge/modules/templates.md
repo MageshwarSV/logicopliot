@@ -78,6 +78,13 @@ Set on Template Settings (Step 6) or on Document Processing:
   Combined Description, material master, reference tables.
 - **Classifier samples** and **prompt history**.
 
+### Combined Description per consignee
+The job screen's Combined Description Configuration remembers one format per consignee. The
+consignee is read from the job's `consignee_full_name` (imports) or, when a template has none,
+its invoice `CONSIGNEE NAME` (Sea/Air Export). The screen opens on the template's own combined
+field whatever it is called ("Combined Description" on the imports, "Combined Product
+Description" on the exports).
+
 ## Rename and the naming standard
 - **Rename** (All Templates > ⋯ > Rename, `rename_group`; Super Admin or the tenant's own Tenant
   Admin) changes only the name. Jobs, fields, scripts and assignments point to the template by
