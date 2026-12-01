@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type SVGProps } from "react";
+import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { RoleBadge } from "./ui/Badge";
@@ -827,7 +828,7 @@ function AppLauncher({ role }: { role?: string }) {
         <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h5.5a2.5 2.5 0 0 0 2.5-2.5z" />
       </svg>
     ) },
-    { roles: ["super_admin"], path: "/skills", label: "Skill Studio", glyph: (
+    { roles: SKILL_STUDIO_ENABLED ? ["super_admin"] : [], path: "/skills", label: "Skill Studio", glyph: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
         <rect x="9" y="2" width="6" height="12" rx="3" />
         <path d="M5 11a7 7 0 0 0 14 0M12 18v4" />

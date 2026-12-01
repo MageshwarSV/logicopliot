@@ -58,6 +58,7 @@ import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
+import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
 import { SupportOverviewPage } from "../pages/support/SupportOverviewPage";
 import { SupportIssuesPage } from "../pages/support/SupportIssuesPage";
 import { SupportHealthPage } from "../pages/support/SupportHealthPage";
@@ -675,9 +676,11 @@ export function AppRoutes() {
       <Route
         path="/skills/*"
         element={
-          <ProtectedRoute allowedRoles={["super_admin"]}>
-            <SkillStudioPage />
-          </ProtectedRoute>
+          SKILL_STUDIO_ENABLED ? (
+            <ProtectedRoute allowedRoles={["super_admin"]}>
+              <SkillStudioPage />
+            </ProtectedRoute>
+          ) : <Navigate to="/" replace />
         }
       />
       <Route
