@@ -13438,12 +13438,15 @@ def list_known_consignees(
     party_ids = [c.id for c in db.query(CustomField.id).filter(CustomField.group_id == group_id,
                                                                  CustomField.label_name.in_(_CONSIGNEE_LABELS)).all()]
     if party_ids:
-        like = "%" + term.replace("%", r"\%").replace("_", r"\_") + "%"
-        for (name,) in (db.query(_Ref.resolved_value).filter(_Ref.custom_field_id.in_(party_ids),
-                                                            _Ref.resolved_value.ilike(like))
-                        .distinct().order_by(_Ref.resolved_value).limit(limit * 2).all()):
-            if name and name.strip():
-                found.append(name.strip())
+        esc = term.replace("%", r"\%").replace("_", r"\_")
+        # Names STARTING with what was typed first, then names containing it - two lookups, so
+        # an alphabetical cut-off can never push "FLEXTRONICS" behind "AFLEX HOSE".
+        for pattern in (esc + "%", "%" + esc + "%"):
+            for (name,) in (db.query(_Ref.resolved_value).filter(_Ref.custom_field_id.in_(party_ids),
+                                                                _Ref.resolved_value.ilike(pattern))
+                            .distinct().order_by(_Ref.resolved_value).limit(limit).all()):
+                if name and name.strip():
+                    found.append(name.strip())
     # Names starting with what was typed first, then the rest - each once.
     uniq = list(dict.fromkeys(found))
     uniq.sort(key=lambda n: (not n.lower().startswith(low), n.lower()))
