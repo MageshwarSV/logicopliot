@@ -43,6 +43,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str]) -
         "rule_type": r.rule_type, "title": r.title, "plain": r.plain, "when": r.when or [],
         "then": r.then or {}, "scope_kind": r.scope_kind, "tenant_id": r.tenant_id,
         "tenant_name": tenants.get(r.tenant_id or "", ""), "erp_name": r.erp_name,
+        "applies_in": r.applies_in or "cargora", "stream": r.stream or "", "party_name": r.party_name or "",
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -68,7 +69,10 @@ def library(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
 
 @router.get("/meta")
 def meta(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    from app.core.modes import MODES
+
     return {"rule_types": sl.RULE_TYPES, "ops": list(sl.CONDITION_OPS), "fields": sl.STANDARD_FIELDS,
+            "streams": MODES,
             "customers": [{"id": t.id, "name": t.name}
                           for t in db.query(Tenant).order_by(Tenant.name).all()]}
 
@@ -147,8 +151,10 @@ class CardIn(BaseModel):
     then: dict = {}
     scope_kind: str = "universal"
     tenant_id: str | None = None
+    applies_in: str = "cargora"
     erp_name: str | None = None
-    applies_to: str = ""
+    stream: str = ""
+    party_name: str = ""
     priority: int = 100
 
 
@@ -157,13 +163,26 @@ class SaveIn(BaseModel):
     cards: list[CardIn] = Field(min_length=1)
 
 
-def _check_scope(db: Session, scope_kind: str, tenant_id: str | None, erp_name: str | None) -> None:
+def _scope(db: Session, scope_kind: str, tenant_id: str | None, applies_in: str, erp_name: str | None,
+           stream: str, party_name: str) -> dict:
+    """The four answers on a card, checked: in Cargora or the ERP (any ERP or a named one),
+    every customer or one, every stream or one, every importer / party or one."""
+    from app.core.modes import MODES
+
     if scope_kind not in ("universal", "customer", "erp"):
-        raise HTTPException(status_code=400, detail="Scope must be universal, customer or ERP.")
+        raise HTTPException(status_code=400, detail="Customer must be all customers or one customer.")
     if scope_kind == "customer" and (not tenant_id or db.get(Tenant, tenant_id) is None):
         raise HTTPException(status_code=400, detail="Pick the customer this rule belongs to.")
-    if scope_kind == "erp" and not (erp_name or "").strip():
-        raise HTTPException(status_code=400, detail="Name the ERP this rule is about (e.g. Live IMPEX).")
+    if applies_in not in ("cargora", "erp"):
+        raise HTTPException(status_code=400, detail="Applies in must be Cargora or the ERP.")
+    stream = (stream or "").strip()
+    if stream and stream not in MODES:
+        raise HTTPException(status_code=400, detail=f"Unknown stream: {stream}")
+    customer = scope_kind == "customer"
+    return {"scope_kind": "customer" if customer else "universal",
+            "tenant_id": tenant_id if customer else None, "applies_in": applies_in,
+            "erp_name": ((erp_name or "").strip() or None) if applies_in == "erp" else None,
+            "stream": stream, "party_name": (party_name or "").strip()[:255]}
 
 
 @router.post("/rules")
@@ -174,7 +193,7 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
     for c in payload.cards:
         if c.rule_type not in sl.RULE_TYPES:
             raise HTTPException(status_code=400, detail=f"Unknown rule type: {c.rule_type}")
-        _check_scope(db, c.scope_kind, c.tenant_id, c.erp_name)
+        where = _scope(db, c.scope_kind, c.tenant_id, c.applies_in, c.erp_name, c.stream, c.party_name)
         skill = db.get(Skill, c.skill_id) if c.skill_id else None
         if skill is None:
             p = c.proposed_skill or {}
@@ -193,10 +212,8 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
         rule = SkillRule(
             skill_id=skill.id, note_id=payload.note_id, rule_type=c.rule_type, title=c.title[:255],
             plain=c.plain, when=[w.model_dump() for w in c.when] if c.rule_type != "knowledge_note" else [],
-            then=c.then if c.rule_type != "knowledge_note" else {}, scope_kind=c.scope_kind,
-            tenant_id=c.tenant_id if c.scope_kind == "customer" else None,
-            erp_name=((c.erp_name or "").strip() or None) if c.scope_kind == "erp" else None,
-            applies_to=c.applies_to[:255], priority=c.priority, status="draft",
+            then=c.then if c.rule_type != "knowledge_note" else {}, **where,
+            priority=c.priority, status="draft",
             taught_by_id=user.id, taught_by_name=user.full_name)
         if payload.note_id:
             note = db.get(SkillNote, payload.note_id)
@@ -239,8 +256,10 @@ class RulePatch(BaseModel):
     then: dict | None = None
     scope_kind: str | None = None
     tenant_id: str | None = None
+    applies_in: str | None = None
     erp_name: str | None = None
-    applies_to: str | None = None
+    stream: str | None = None
+    party_name: str | None = None
     priority: int | None = None
     skill_id: str | None = None
     status: str | None = None
@@ -264,14 +283,11 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
         r.skill_id = data.pop("skill_id")
     if "when" in data:
         data["when"] = [w.model_dump() for w in payload.when or []]
-    scope = data.get("scope_kind", r.scope_kind)
-    tenant = data.get("tenant_id", r.tenant_id)
-    erp = data.get("erp_name", r.erp_name)
-    _check_scope(db, scope, tenant, erp)
-    for k, v in data.items():
+    where = _scope(db, data.pop("scope_kind", r.scope_kind), data.pop("tenant_id", r.tenant_id),
+                   data.pop("applies_in", r.applies_in or "cargora"), data.pop("erp_name", r.erp_name),
+                   data.pop("stream", r.stream or ""), data.pop("party_name", r.party_name or ""))
+    for k, v in {**data, **where}.items():
         setattr(r, k, v)
-    r.tenant_id = tenant if scope == "customer" else None
-    r.erp_name = erp if scope == "erp" else None
     db.commit()
     skills = {s.id: s for s in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}

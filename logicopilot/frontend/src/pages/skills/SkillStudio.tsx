@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/skills";
-import type { Condition, RuleCard, RuleStatus, ScopeKind, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
+import type { Condition, RuleCard, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
 
@@ -19,7 +19,6 @@ const TYPE_LABEL: Record<string, string> = {
   knowledge_note: "Knowledge note",
 };
 const CHECK_TYPES = new Set(["validation", "cross_document", "document_requirement", "exception_routing"]);
-const SCOPE_LABEL: Record<ScopeKind, string> = { universal: "Universal", customer: "Customer", erp: "ERP" };
 const STATUS_TONE: Record<RuleStatus, string> = {
   draft: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
   approved: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
@@ -29,6 +28,15 @@ const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm
 const input = `w-full ${field}`;
 const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
 const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
+
+function whereText(r: SkillRule) {
+  return [
+    r.applies_in === "erp" ? `In ERP${r.erp_name ? ` (${r.erp_name})` : " (any)"}` : "In Cargora",
+    r.scope_kind === "customer" ? r.tenant_name || "One customer" : "All customers",
+    r.stream || "All streams",
+    r.party_name || "All importers",
+  ].join(" · ");
+}
 
 function condText(c: Condition) {
   const v = Array.isArray(c.value) ? c.value.join(", ") : c.value ?? "";
@@ -350,23 +358,61 @@ function CardEditor({ card, sets, meta, onChange }: {
         </div>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-        <span className="text-slate-500">Scope</span>
-        {(["universal", "customer", "erp"] as ScopeKind[]).map((s) => (
-          <label key={s} className="flex items-center gap-1">
-            <input type="radio" checked={card.scope_kind === s} onChange={() => onChange({ scope_kind: s })} /> {SCOPE_LABEL[s]}
-          </label>
-        ))}
+      <WhereEditor card={card} meta={meta} onChange={onChange} />
+    </div>
+  );
+}
+
+function Choice({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick}
+      className={`rounded-full border px-3 py-1 text-sm ${on ? "border-violet-500 bg-violet-600 font-semibold text-white" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"}`}>
+      {label}
+    </button>
+  );
+}
+
+/** Where the rule applies, as four questions (asked 2026-12-02): in Cargora or in the ERP (any
+ *  ERP or a named one), every customer or one, every stream or one, every importer / party or one. */
+function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta; onChange: (c: Partial<RuleCard>) => void }) {
+  const [erpSpecific, setErpSpecific] = useState(Boolean(card.erp_name));
+  const [partySpecific, setPartySpecific] = useState(Boolean(card.party_name));
+  const row = "flex flex-wrap items-center gap-2";
+  const q = "w-40 shrink-0 text-xs font-semibold uppercase tracking-wider text-slate-400";
+  return (
+    <div className="mt-3 grid gap-2.5 rounded-lg border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/30">
+      <div className={row}>
+        <span className={q}>1 · Applies in</span>
+        <Choice on={card.applies_in === "cargora"} label="Cargora (preparing the job)" onClick={() => onChange({ applies_in: "cargora", erp_name: null })} />
+        <Choice on={card.applies_in === "erp"} label="ERP (after the job is created)" onClick={() => onChange({ applies_in: "erp" })} />
+        {card.applies_in === "erp" && <>
+          <span className="mx-1 text-slate-300">|</span>
+          <Choice on={!erpSpecific} label="Any ERP" onClick={() => { setErpSpecific(false); onChange({ erp_name: null }); }} />
+          <Choice on={erpSpecific} label="One ERP" onClick={() => setErpSpecific(true)} />
+          {erpSpecific && <input value={card.erp_name || ""} onChange={(e) => onChange({ erp_name: e.target.value })} placeholder="e.g. Live IMPEX" className={`${field} w-44`} />}
+        </>}
+      </div>
+      <div className={row}>
+        <span className={q}>2 · Customer</span>
+        <Choice on={card.scope_kind !== "customer"} label="All customers (universal)" onClick={() => onChange({ scope_kind: "universal", tenant_id: null })} />
+        <Choice on={card.scope_kind === "customer"} label="One customer" onClick={() => onChange({ scope_kind: "customer" })} />
         {card.scope_kind === "customer" && (
           <select value={card.tenant_id || ""} onChange={(e) => onChange({ tenant_id: e.target.value || null })} className={`${field} w-52`}>
             <option value="">Pick the customer</option>
             {meta.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         )}
-        {card.scope_kind === "erp" && (
-          <input value={card.erp_name || ""} onChange={(e) => onChange({ erp_name: e.target.value })} placeholder="ERP name, e.g. Live IMPEX" className={`${field} w-52`} />
-        )}
-        <input value={card.applies_to} onChange={(e) => onChange({ applies_to: e.target.value })} placeholder="Only for (e.g. Sea Import)" className={`${field} w-56`} />
+      </div>
+      <div className={row}>
+        <span className={q}>3 · Stream</span>
+        <Choice on={!card.stream} label="All streams" onClick={() => onChange({ stream: "" })} />
+        {meta.streams.map((m) => <Choice key={m} on={card.stream === m} label={m} onClick={() => onChange({ stream: m })} />)}
+      </div>
+      <div className={row}>
+        <span className={q}>4 · Importer / party</span>
+        <Choice on={!partySpecific} label="All importers" onClick={() => { setPartySpecific(false); onChange({ party_name: "" }); }} />
+        <Choice on={partySpecific} label="One importer / party" onClick={() => setPartySpecific(true)} />
+        {partySpecific && <input value={card.party_name} onChange={(e) => onChange({ party_name: e.target.value })} placeholder="e.g. Nokia Solutions and Networks India" className={`${field} w-80`} />}
       </div>
     </div>
   );
@@ -423,8 +469,7 @@ function RulesList({ skillId, title, description, onChanged }: { skillId: string
               <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
               <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
               <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                {r.scope_kind === "customer" ? r.tenant_name || "Customer" : r.scope_kind === "erp" ? r.erp_name : "Universal"}
-                {r.applies_to ? ` · ${r.applies_to}` : ""}
+                {whereText(r)}
               </span>
             </div>
             {r.plain && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}

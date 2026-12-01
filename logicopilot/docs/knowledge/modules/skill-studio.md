@@ -28,7 +28,7 @@ Knowledge Hub.
    field names, and returns one card per rule plus questions where something is unclear. An
    answer to a question is added to the note and it is understood again. Nothing is saved yet.
 3. **Check each card.** Skill, rule type, title, plain sentence, *When* conditions, *Then*
-   action, scope. Untick a card to drop it.
+   action, and the four *where it applies* answers. Untick a card to drop it.
 4. **Save as draft.** Then **Approve**, **Back to draft**, **Retire** or **Restore** from the
    rules list. Rules are never deleted. "What was said" shows the original words, the English
    reading and plays the recording.
@@ -38,9 +38,14 @@ Knowledge Hub.
   (`importer.location`, `invoice.terms`, `line.cth` ...) and business meaning - never one ERP's
   field names or codes - so the same rule can later drive Live IMPEX, other ERPs, prints and
   reports through an adapter per ERP.
-- **Three kinds of knowledge (scope):** *Universal* (every customer), *Customer* (private to one
-  customer - the customer must be picked), *ERP* (how one ERP writes a value - the ERP must be
-  named).
+- **Where a rule applies - four questions on every card** (the AI fills them from what was
+  said and asks when unclear):
+  1. *Applies in*: **Cargora** (while the job is being prepared) or the **ERP** (work after the
+     job is created) - for the ERP, **any ERP** or **one ERP** (e.g. Live IMPEX);
+  2. *Customer*: **all customers** (universal knowledge) or **one customer** (private to them -
+     the customer must be picked);
+  3. *Stream*: **all streams** or one (Sea Import, Air Import ...);
+  4. *Importer / party*: **all importers** or one (e.g. Nokia Solutions and Networks India).
 - **Rule types:** match preference, default value, field source, validation, cross-document,
   document requirement, classification hint, mapping, exception routing, and knowledge note
   (experience that fits no structured type - kept as guidance).

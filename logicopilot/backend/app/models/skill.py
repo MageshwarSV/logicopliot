@@ -64,8 +64,8 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     (skill_library.STANDARD_FIELDS); `plain` is the rule read back in plain words.
 
     rule_type: one of skill_library.RULE_TYPES ("knowledge_note" = guidance with no structure).
-    Scope - the three kinds of knowledge: scope_kind "universal" (every customer, every ERP),
-    "customer" (tenant_id set; private to that customer), "erp" (erp_name set).
+    Scope: scope_kind "universal" (every customer) or "customer" (tenant_id set; private to that
+    customer), plus applies_in / erp_name / stream / party_name below. ("erp" is an older value.)
     status: draft -> approved -> retired (rules are retired, never deleted)."""
 
     __tablename__ = "skill_rules"
@@ -80,7 +80,16 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     scope_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="universal")
     tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     erp_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    applies_to: Mapped[str] = mapped_column(String(255), nullable=False, default="")  # e.g. "Sea Import"
+    applies_to: Mapped[str] = mapped_column(String(255), nullable=False, default="")  # old free text, unused
+    # Where the rule applies - asked as four questions on the card (2026-12-02):
+    #   applies_in  "cargora" (while Cargora prepares the job) or "erp" (work inside the ERP;
+    #               erp_name empty = any ERP, else that ERP only, e.g. "Live IMPEX")
+    #   tenant_id   empty = every customer (universal), else that customer only
+    #   stream      empty = every stream, else one mode ("Air Import")
+    #   party_name  empty = every importer / party, else that one ("Nokia Solutions and Networks India")
+    applies_in: Mapped[str] = mapped_column(String(10), nullable=False, default="cargora")
+    stream: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    party_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

@@ -12,8 +12,9 @@ would explain it to a new joiner. Cargora:
 Design principle - acquire once, apply anywhere: rules are written on STANDARD field names
 (importer.location, invoice.terms, line.cth ...) and business meaning, never one ERP's field
 names or codes, so the same rule can later drive Live IMPEX, eRoyal, Focus, prints and reports
-through an adapter per ERP. Three kinds of knowledge (scope_kind): universal (every customer),
-customer (private to one tenant), erp (how one ERP writes things).
+through an adapter per ERP. Where a rule applies is four answers: in Cargora or in the ERP (any
+ERP or a named one), every customer (universal) or one customer, every stream or one, every
+importer / party or one.
 
 Nothing in the job pipeline reads these rules yet - applying them is a later phase.
 """
@@ -26,6 +27,8 @@ import re
 from pathlib import Path
 
 from sqlalchemy.orm import Session
+
+from app.core.modes import MODES
 
 logger = logging.getLogger(__name__)
 
@@ -225,12 +228,19 @@ def _system_prompt(db: Session) -> str:
         "and leave when/then empty.\n"
         "- Write the action in business terms, not ERP codes: e.g. importer.location = "
         "\"Nokia SEZ unit, Oragadam\" (if they name an ERP code too, mention it in plain).\n"
-        "- scope_kind: \"customer\" when the rule is about a particular customer's parties or "
-        "habits (e.g. a named importer or supplier); \"universal\" when it is general trade or "
-        "customs knowledge; \"erp\" when it is about how one ERP system writes or wants a value "
-        "(then set erp_name).\n"
-        "- applies_to: job modes or branches it is limited to (e.g. \"Sea Import, Bangalore\"), "
-        "or \"\" for all.\n"
+        "- WHERE THE RULE APPLIES - answer four things for every card:\n"
+        "  applies_in: \"cargora\" when it is about reading, checking or deciding values while "
+        "Cargora prepares the job; \"erp\" when it is about work done inside the ERP screens "
+        "after the job is created (then erp_name = the ERP named, e.g. \"Live IMPEX\", or null "
+        "for any ERP).\n"
+        "  scope_kind: \"customer\" when it is one customer's own practice (their importers, "
+        "suppliers, habits); \"universal\" when it is general trade / customs knowledge true for "
+        "every customer.\n"
+        "  stream: one of " + ", ".join(f'\"{m}\"' for m in MODES) + " when the rule is only for "
+        "that stream, else \"\" for every stream.\n"
+        "  party: the importer / supplier / party the rule is only for, with its full name as said "
+        "(e.g. \"Nokia Solutions and Networks India\"), else \"\" for every party.\n"
+        "  If any of these is unclear from what was said, ask about it in questions[].\n"
         "- plain: the rule read back in one clear English sentence.\n"
         "- If something is unclear (which importers, which mode, a missing value), add a short "
         "question to questions[] - do not guess silently.\n"
@@ -240,7 +250,8 @@ def _system_prompt(db: Session) -> str:
         '"proposed_skill": null, "rule_type": "...", "title": "short title", "plain": "...", '
         '"when": [{"field": "...", "op": "...", "value": "..."}], '
         '"then": {"field": "...", "value": "..."} or {"check": "..."}, '
-        '"scope_kind": "universal|customer|erp", "erp_name": null, "applies_to": "", '
+        '"applies_in": "cargora|erp", "erp_name": null, "scope_kind": "universal|customer", '
+        '"stream": "", "party": "", '
         '"confidence": 0.0}]}'
     )
 
@@ -270,8 +281,11 @@ def _clean_card(card: dict, skill_keys: set[str], set_keys: set[str]) -> dict:
     if rtype == "knowledge_note":
         when, then = [], {}
     scope = str(card.get("scope_kind") or "universal")
-    if scope not in ("universal", "customer", "erp"):
+    if scope not in ("universal", "customer"):
         scope = "universal"
+    applies_in = "erp" if str(card.get("applies_in") or "").lower() == "erp" else "cargora"
+    stream = str(card.get("stream") or "").strip()
+    stream = next((m for m in MODES if m.lower() == stream.lower()), "")
     used = [w["field"] for w in when] + ([then.get("field")] if then.get("field") else [])
     try:
         conf = max(0.0, min(1.0, float(card.get("confidence") or 0)))
@@ -281,8 +295,10 @@ def _clean_card(card: dict, skill_keys: set[str], set_keys: set[str]) -> dict:
         "skill_key": skill_key, "proposed_skill": proposed if not skill_key else None,
         "rule_type": rtype, "title": str(card.get("title") or "")[:255],
         "plain": str(card.get("plain") or ""), "when": when, "then": then,
-        "scope_kind": scope, "erp_name": (str(card.get("erp_name") or "") or None) if scope == "erp" else None,
-        "applies_to": str(card.get("applies_to") or "")[:255], "confidence": conf,
+        "scope_kind": scope, "applies_in": applies_in,
+        "erp_name": (str(card.get("erp_name") or "").strip() or None) if applies_in == "erp" else None,
+        "stream": stream, "party_name": str(card.get("party") or card.get("party_name") or "").strip()[:255],
+        "applies_to": "", "confidence": conf,
         "unknown_fields": sorted({f for f in used if f and f not in STANDARD_FIELDS}),
     }
 

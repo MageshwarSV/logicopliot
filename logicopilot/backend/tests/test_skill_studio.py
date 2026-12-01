@@ -18,10 +18,12 @@ AI_ANSWER = {
          "when": [{"field": "importer.name", "op": "contains", "value": "Nokia"},
                   {"field": "importer.address", "op": "contains", "value": "SEZ"}],
          "then": {"field": "importer.location", "value": "Nokia SEZ unit, Oragadam"},
-         "scope_kind": "customer", "applies_to": "Sea Import", "confidence": 0.9},
+         "scope_kind": "customer", "applies_in": "cargora", "stream": "sea import",
+         "party": "Nokia Solutions and Networks India", "confidence": 0.9},
         {"skill_key": "terms_of_invoice", "rule_type": "default_value", "title": "Nolato is FCA",
          "plain": "Nolato invoices are FCA.", "when": [{"field": "supplier.name", "op": "contains", "value": "Nolato"}],
-         "then": {"field": "invoice.terms", "value": "FCA"}, "scope_kind": "customer", "confidence": 0.8},
+         "then": {"field": "invoice.terms", "value": "FCA"}, "scope_kind": "customer", "applies_in": "erp",
+         "erp_name": "Live IMPEX", "stream": "Rail Cargo", "confidence": 0.8},
         {"skill_key": "no_such_skill", "rule_type": "weird", "title": "Finland shipments",
          "plain": "Nokia Finland shipments usually come with two invoices.", "when": [{"field": "x.y", "op": "equals", "value": 1}],
          "then": {"field": "z", "value": 1}, "scope_kind": "universal"},
@@ -46,6 +48,10 @@ def test_understand_cleans_the_ai_cards(db_session):
     a, b, c = out["rules"]
     assert a["skill_key"] == "importer_branch" and a["rule_type"] == "match_preference" and a["unknown_fields"] == []
     assert b["then"] == {"field": "invoice.terms", "value": "FCA"}
+    # the four answers: in Cargora / ERP (named), stream (known modes only), party
+    assert (a["applies_in"], a["erp_name"], a["stream"], a["party_name"]) == \
+        ("cargora", None, "Sea Import", "Nokia Solutions and Networks India")
+    assert (b["applies_in"], b["erp_name"], b["stream"]) == ("erp", "Live IMPEX", "")
     # unknown skill + unknown type: a knowledge note on a PROPOSED skill, with no structure
     assert c["skill_key"] == "" and c["rule_type"] == "knowledge_note" and c["when"] == [] and c["then"] == {}
     assert c["proposed_skill"]["name"] == "Finland shipments"
@@ -74,6 +80,8 @@ def test_teach_save_approve_retire_flow(client, db_session):
     saved = r.json()["rules"]
     assert [x["status"] for x in saved] == ["draft"] * 3
     assert saved[0]["tenant_name"] == "4S Logistics" and saved[0]["scope_kind"] == "customer"
+    assert saved[0]["stream"] == "Sea Import" and saved[0]["party_name"].startswith("Nokia")
+    assert saved[1]["applies_in"] == "erp" and saved[1]["erp_name"] == "Live IMPEX"
     proposed = db_session.query(Skill).filter(Skill.status == "proposed").one()
     assert proposed.name == "Finland shipments"
 
@@ -87,9 +95,11 @@ def test_teach_save_approve_retire_flow(client, db_session):
     # a customer rule needs its customer; an ERP rule needs the ERP's name
     bad = dict(cards[1], tenant_id=None)
     assert client.post("/api/v1/skills/rules", json={"cards": [bad]}).status_code == 400
-    assert client.patch(f"/api/v1/skills/rules/{rid}", json={"scope_kind": "erp"}).status_code == 400
-    ok = client.patch(f"/api/v1/skills/rules/{rid}", json={"scope_kind": "erp", "erp_name": "Live IMPEX"}).json()
-    assert ok["erp_name"] == "Live IMPEX" and ok["tenant_id"] is None
+    assert client.patch(f"/api/v1/skills/rules/{rid}", json={"stream": "Rocket Import"}).status_code == 400
+    ok = client.patch(f"/api/v1/skills/rules/{rid}", json={"scope_kind": "universal", "applies_in": "erp",
+                                                            "erp_name": "", "stream": "Air Import"}).json()
+    assert ok["tenant_id"] is None and ok["applies_in"] == "erp" and ok["erp_name"] is None   # any ERP
+    assert ok["stream"] == "Air Import" and ok["party_name"].startswith("Nokia")             # party kept
 
 
 def test_voice_note_is_kept_even_when_transcription_fails(client, db_session, tmp_path, monkeypatch):

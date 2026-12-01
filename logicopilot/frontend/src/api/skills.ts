@@ -4,6 +4,7 @@ import { apiClient } from "./client";
  *  Teach Cargora by voice or text; rules are kept as drafts, then approved or retired. */
 export type ScopeKind = "universal" | "customer" | "erp";
 export type RuleStatus = "draft" | "approved" | "retired";
+export type AppliesIn = "cargora" | "erp";
 
 export interface Condition { field: string; op: string; value: string | number | string[] | null }
 export interface RuleThen { field?: string; value?: string; check?: string }
@@ -14,21 +15,22 @@ export interface SkillItem {
 }
 export interface SkillSetItem { id: string; key: string; name: string; description: string; skills: SkillItem[] }
 export interface SkillMeta {
-  rule_types: Record<string, string>; ops: string[]; fields: Record<string, string>;
+  rule_types: Record<string, string>; ops: string[]; fields: Record<string, string>; streams: string[];
   customers: { id: string; name: string }[];
 }
 export interface RuleCard {
   skill_id: string | null; skill_key?: string; skill_name?: string | null;
   proposed_skill: { set_key: string; name: string; description: string } | null;
   rule_type: string; title: string; plain: string; when: Condition[]; then: RuleThen;
-  scope_kind: ScopeKind; tenant_id?: string | null; erp_name: string | null; applies_to: string;
-  priority?: number; confidence?: number; unknown_fields?: string[];
+  scope_kind: ScopeKind; tenant_id?: string | null; applies_in: AppliesIn; erp_name: string | null;
+  stream: string; party_name: string; applies_to?: string; priority?: number; confidence?: number; unknown_fields?: string[];
 }
 export interface Understood { note_id: string; english: string; questions: string[]; rules: RuleCard[] }
 export interface SkillRule {
   id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
   plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
-  tenant_name: string; erp_name: string | null; applies_to: string; priority: number; status: RuleStatus;
+  tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
+  applies_to: string; priority: number; status: RuleStatus;
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
   note?: { source: "voice" | "text"; transcript: string; english: string; has_audio: boolean } | null;
 }
