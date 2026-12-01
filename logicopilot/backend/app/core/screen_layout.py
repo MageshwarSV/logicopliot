@@ -4,7 +4,8 @@ A layout is placement only (see app.models.screen_layout.ScreenLayout):
 
     {"sections": [{"id": "s1", "title": "Invoice Details", "fields": ["m:<id>", "c:<id>"]}],
      "product_card": {"fields": ["m:<id>", ...],
-                      "groups": [{"id": "g1", "title": "Scheme Details", "fields": ["m:<id>"]}]}}
+                      "groups": [{"id": "g1", "title": "Scheme Details", "fields": ["m:<id>"]}]},
+     "hidden": ["m:<id>"]}   # optional: fields never shown on the job screen (data kept)
 
 "m:<id>" is a FieldMark on this document, "c:<id>" a job-level CustomField of the same
 template. The functions here take plain objects (anything with the attributes used), so they
@@ -197,4 +198,20 @@ def clean_layout(layout, section_refs: set[str], product_refs: set[str]) -> tupl
         groups.append({"id": str(g.get("id") or _new_id("g")), "title": title,
                        "fields": take(g.get("fields"), product_refs, section_refs, "card")})
 
-    return {"sections": sections, "product_card": {"fields": card_fields, "groups": groups}}, dropped
+    # Fields kept off the job screen on purpose (still extracted, saved and sent to the ERP -
+    # e.g. "LUT No" on Sea/Air Export). Either kind of field. A field that is also placed above
+    # is simply not hidden: placing it is how an admin brings it back.
+    hidden: list[str] = []
+    for ref in layout.get("hidden") or []:
+        ref = str(ref)
+        if ref in seen or ref in hidden:
+            continue
+        if ref not in section_refs and ref not in product_refs:
+            dropped.append(ref)
+            continue
+        hidden.append(ref)
+
+    out = {"sections": sections, "product_card": {"fields": card_fields, "groups": groups}}
+    if hidden:
+        out["hidden"] = hidden
+    return out, dropped

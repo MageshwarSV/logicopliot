@@ -78,6 +78,12 @@ Set on Template Settings (Step 6) or on Document Processing:
   Combined Description, material master, reference tables.
 - **Classifier samples** and **prompt history**.
 
+### Hiding a field from the job screen
+A document's Screen Designer layout can list fields under `hidden` (set through the API, e.g.
+"LUT No" on Sea/Air Export). Those fields are still extracted, saved and sent to the ERP - they
+just never show on the job screen, not even under "Other". Placing a hidden field in a section
+or on the product card shows it again. Saves from the Screen Designer page keep the list.
+
 ### Combined Description per consignee
 The job screen's Combined Description Configuration remembers one format per consignee. The
 consignee is read from the job's `consignee_full_name` (imports) or, when a template has none,
