@@ -2168,6 +2168,8 @@ export function JobRunPage() {
     // field hidden by a Super Admin (Sea Export's Note) still showed here until this.
     const shownOnATab = (fv: JobFieldValue) =>
       fv.hidden_from_capture === true ||
+      // hidden by its show_if (not counted as "on a tab" - just never shown here either)
+      !showIfMet(fv, job?.field_values ?? []) ||
       (fv.display_document_id != null && tabDocIds.has(fv.display_document_id)) ||
       placedRefs.has(screenLayoutRef(fv) ?? "");
     const pool = [
@@ -7009,6 +7011,30 @@ function DualSourcePicker({
  */
 const ERP_FIX_NOTE = "ERP did not accept this value - see the ERP Submission tab for what it needs.";
 
+/** A field's "show only when" (show_if - e.g. the DBK fields and Marks & Nos only for Scheme Code
+ *  19 / 21 / RD): hidden, heading and all, unless the deciding field holds one of the values. A
+ *  product-line field checks its OWN line, a job-level one any line. Same matching as the
+ *  backend's app/core/show_if.py ("19", "19:19-DRAWBACK", "19-DRAWBACK" -> 19). */
+function showIfMet(fv: JobFieldValue, all: JobFieldValue[]): boolean {
+  const cond = fv.show_if;
+  if (!cond || !cond.field) return true;
+  const allowed = new Set(cond.in.map((x) => x.trim().toUpperCase()));
+  const keys = (raw: string): string[] => {
+    const v = raw.trim().toUpperCase();
+    if (!v) return [];
+    const out = [v, v.split(":")[0].trim(), v.split("-")[0].trim(), v.split(" ")[0].trim()];
+    const m = v.match(/\(([^()]+)\)\s*$/);
+    if (m) out.push(m[1].trim());
+    return out;
+  };
+  return all.some(
+    (f) =>
+      f.label_name === cond.field &&
+      (fv.row_index == null || (f.row_index === fv.row_index && (f.set_index ?? 1) === (fv.set_index ?? 1))) &&
+      keys(f.corrected_value != null ? f.corrected_value : f.extracted_value ?? "").some((k) => allowed.has(k)),
+  );
+}
+
 function ExtractionReview({
   job,
   jobId,
@@ -7453,29 +7479,7 @@ function ExtractionReview({
   // one of the values: a product-line field checks its OWN line, a job-level one any line. Same
   // matching as the backend's app/core/show_if.py ("19", "19:19-DRAWBACK", "19-DRAWBACK" -> 19).
   // Re-evaluated on every reload, so changing the Scheme Code shows / hides it straight away.
-  const isShown = useCallback(
-    (fv: JobFieldValue): boolean => {
-      const cond = fv.show_if;
-      if (!cond || !cond.field) return true;
-      const allowed = new Set(cond.in.map((x) => x.trim().toUpperCase()));
-      const keys = (raw: string): string[] => {
-        const v = raw.trim().toUpperCase();
-        if (!v) return [];
-        const out = [v, v.split(":")[0].trim(), v.split("-")[0].trim(), v.split(" ")[0].trim()];
-        const m = v.match(/\(([^()]+)\)\s*$/);
-        if (m) out.push(m[1].trim());
-        return out;
-      };
-      return job.field_values.some(
-        (f) =>
-          f.label_name === cond.field &&
-          (fv.row_index == null ||
-            (f.row_index === fv.row_index && (f.set_index ?? 1) === (fv.set_index ?? 1))) &&
-          keys(f.corrected_value != null ? f.corrected_value : f.extracted_value ?? "").some((k) => allowed.has(k)),
-      );
-    },
-    [job.field_values],
-  );
+  const isShown = useCallback((fv: JobFieldValue) => showIfMet(fv, job.field_values), [job.field_values]);
 
   const fields = useMemo(() => {
     if (!active) return [];
@@ -7905,7 +7909,8 @@ function ExtractionReview({
         if (ref && !byRef.has(ref)) byRef.set(ref, fv);
       }
       for (const fv of job.field_values) {
-        if (fv.row_index != null || fv.mark_id || !fv.custom_field_id || fv.hidden_from_capture) continue;
+        // ... never one its show_if hides (Marks & Nos when no line's Scheme Code is 19 / 21 / RD).
+        if (fv.row_index != null || fv.mark_id || !fv.custom_field_id || fv.hidden_from_capture || !isShown(fv)) continue;
         const ref = screenLayoutRef(fv);
         if (ref && !byRef.has(ref)) byRef.set(ref, fv);
       }
