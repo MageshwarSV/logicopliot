@@ -663,7 +663,7 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
             {page.fields.length > 12 && <input value={fieldFilter} onChange={(e) => setFieldFilter(e.target.value)} placeholder="Filter fields" className={`${field} w-64`} />}
             <div className="flex flex-wrap gap-2">
               {page.fields.filter((f) => !fieldFilter || f.display.toLowerCase().includes(fieldFilter.toLowerCase())).map((f) =>
-                opt(card.job_field === f.label, f.display, f.asked ? "asked to the operator" : null,
+                opt(card.job_field === f.label, f.display, f.code ? `code name: ${f.code}` : null,
                   () => finish("field", { job_field: f.label, job_field_display: f.display }), f.label))}
               {page.fields.length === 0 && <p className="text-sm text-slate-500">This page has no fields.</p>}
             </div>

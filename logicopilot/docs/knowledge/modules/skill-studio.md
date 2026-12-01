@@ -55,8 +55,10 @@ is the teaching screen and the rules list.
   already known is ticked (where, from what was said; the customer, from *Teaching for*) and can
   be changed; a card cannot be saved until every step is done:
   - **In Cargora:** customer → template (its set-up is shown: stream, entry, pages, fields, ERP
-    script) → page of the job screen (each document, then Additional Details) → field → optional
-    extras;
+    script) → page of the job screen (each document, then Additional Details - the operator's own
+    fields - then *Other job values*, the ones the job carries for the Excel / ERP without showing
+    them) → field, named as the job screen names it (a field with no label gets its code name in
+    words, with the code beside it) → optional extras;
   - **In the ERP:** customer → template → ERP screen (the screens the template's ERP script opens,
     or another screen typed by name, e.g. IGM details) → optional extras;
   - **All customers** (a general rule) skips the template and asks for the stream instead;

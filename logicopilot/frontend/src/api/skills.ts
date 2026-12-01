@@ -72,7 +72,7 @@ export const getJobFields = (customer_id: string, stream: string) =>
 export const searchJobs = (customer_id: string, q: string, stream: string) =>
   apiClient.get<{ jobs: JobOption[] }>("/skills/jobs", { params: { customer_id, q, stream } }).then((r) => r.data.jobs);
 export interface TemplateOption { id: string; name: string; stream: string; status: string; documents: number; custom_fields: number; erp_scripts: string[] }
-export interface TemplatePage { key: string; name: string; kind: string; fields: { label: string; display: string; asked: boolean }[] }
+export interface TemplatePage { key: string; name: string; kind: string; fields: { label: string; display: string; code: string; asked: boolean }[] }
 export interface TemplateDetail {
   id: string; name: string; stream: string; status: string; entry_mode: string; erp_scripts: string[];
   pages: TemplatePage[]; erp_screens: { name: string; script: string }[];

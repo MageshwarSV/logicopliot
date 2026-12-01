@@ -501,6 +501,17 @@ def jobs(customer_id: str, q: str = "", stream: str = "", db: Session = Depends(
                       "created_at": j.created_at.isoformat() if j.created_at else None} for j, g in rows]}
 
 
+def _readable(label: str) -> str:
+    """A code name as words: underscores to spaces, camelCase split, acronyms kept."""
+    import re
+
+    s = (label or "").replace("_", " ")
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
+    s = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", s)
+    s = " ".join(s.split())
+    return s[:1].upper() + s[1:] if s else label
+
+
 @router.get("/templates")
 def templates(customer_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
     """The customer's templates, with how much each has set up."""
@@ -540,15 +551,26 @@ def template_detail(template_id: str, db: Session = Depends(get_db), _u: User = 
     marks = db.query(FieldMark).filter(FieldMark.document_id.in_([d.id for d in docs])).all() if docs else []
 
     def fld(label, display, asked=False):
-        return {"label": label, "display": (display or "").strip() or label, "asked": asked}
+        """As the job screen names it (the template's label); without one, the code name made
+        readable ("IGST_LevyNotn" -> "IGST Levy Notn") with the code shown beside it."""
+        shown = (display or "").strip() or _readable(label)
+        return {"label": label, "display": shown, "code": "" if shown == label or (display or "").strip() else label,
+                "asked": asked}
 
     pages = []
     for d in docs:
         fields = [fld(m.label_name, m.display_label) for m in marks if m.document_id == d.id]
         fields += [fld(c.label_name, c.display_label, bool(c.ask_operator)) for c in cfs if c.display_document_id == d.id]
         pages.append({"key": d.id, "name": d.name, "kind": d.doc_type, "fields": fields})
-    extra = [fld(c.label_name, c.display_label, bool(c.ask_operator)) for c in cfs if not c.display_document_id]
-    pages.append({"key": "additional", "name": "Additional Details", "kind": "Job details", "fields": extra})
+    # Additional Details shows the operator's own fields (asked on the job screen); the rest
+    # are values the job carries for the Excel / ERP without showing them.
+    loose = [c for c in cfs if not c.display_document_id]
+    pages.append({"key": "additional", "name": "Additional Details", "kind": "On the job screen",
+                  "fields": [fld(c.label_name, c.display_label, True) for c in loose if c.ask_operator]})
+    hidden = [fld(c.label_name, c.display_label) for c in loose if not c.ask_operator]
+    if hidden:
+        pages.append({"key": "other", "name": "Other job values", "kind": "Not on the screen (Excel / ERP)",
+                      "fields": sorted(hidden, key=lambda f: f["display"].lower())})
 
     screens: list[dict] = []
     scripts = [x for x in db.query(ErpScript).filter(ErpScript.tenant_id == g.tenant_id).all()

@@ -219,6 +219,7 @@ def test_template_pages_fields_and_erp_screens(client, db_session):
         FieldMark(tenant_id=t.id, document_id=inv.id, label_name="Invoice No", x=0, y=0, width=1, height=1),
         CustomField(tenant_id=t.id, group_id=g.id, label_name="insurance_percentage", kind="hardcoded",
                     display_label="Insurance Rate (%)", ask_operator=True),
+        CustomField(tenant_id=t.id, group_id=g.id, label_name="IGST_LevyNotn", kind="hardcoded"),
         ErpScript(tenant_id=t.id, name="Live IMPEX", url="https://erp", status="ready", template_ids=[g.id],
                   steps=[{"action": "navigate", "value": "https://erp/be/create", "description": "Bill of Entry"},
                          {"action": "click", "selector": "#x"}]),
@@ -229,10 +230,12 @@ def test_template_pages_fields_and_erp_screens(client, db_session):
 
     tl = client.get("/api/v1/skills/templates", params={"customer_id": t.id}).json()["templates"]
     assert tl == [{"id": g.id, "name": "Air import", "stream": "Air Import", "status": "approved",
-                   "documents": 1, "custom_fields": 1, "erp_scripts": ["Live IMPEX"]}]
+                   "documents": 1, "custom_fields": 2, "erp_scripts": ["Live IMPEX"]}]
     d = client.get(f"/api/v1/skills/templates/{g.id}").json()
-    assert [p["name"] for p in d["pages"]] == ["Invoice", "Additional Details"]
-    assert d["pages"][1]["fields"] == [{"label": "insurance_percentage", "display": "Insurance Rate (%)", "asked": True}]
+    assert [p["name"] for p in d["pages"]] == ["Invoice", "Additional Details", "Other job values"]
+    assert d["pages"][1]["fields"] == [{"label": "insurance_percentage", "display": "Insurance Rate (%)", "code": "", "asked": True}]
+    # not on the job screen: its own page, the code name made readable
+    assert d["pages"][2]["fields"] == [{"label": "IGST_LevyNotn", "display": "IGST Levy Notn", "code": "IGST_LevyNotn", "asked": False}]
     assert d["erp_screens"] == [{"name": "Bill of Entry", "script": "Live IMPEX"}]
 
     card = {"skill_id": None, "proposed_skill": {"set_key": "deciding", "name": "Insurance"}, "rule_type": "default_value",
