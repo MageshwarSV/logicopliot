@@ -94,6 +94,10 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
   operator types the answer, it is kept, so the same part or party is never typed twice. Fields
   marked *target value* replace the extracted value with the stored one when it matches.
   Matching is exact, or fuzzy only where the field allows it.
+  A key that holds several answers - one row per branch of a company (ERP Quotation Branch, ERP
+  Importer Branch) - is never overwritten by a save: a branch already on file needs nothing, a
+  new one is added, and the company's own name is never learned as its branch. A key with one
+  answer is still replaced by a correction (`reference_cache.remember_reference`).
 
 ## Business rules
 | Rule | Why |
