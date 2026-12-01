@@ -455,7 +455,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
 
         {step === 4 && <>
           <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 4 · Test on real jobs</h2>
-          <p className="text-sm text-slate-500">Added as draft. Test the skill on the template's recent jobs - nothing on any job is changed.</p>
+          <p className="text-sm text-slate-500">Added as draft. Test the skill on this template's jobs for its importer - nothing on any job is changed.</p>
           <div className="mt-4 grid gap-4">
             {savedSkills.map((r) => (
               <div key={r.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
@@ -1025,12 +1025,12 @@ function TestPanel({ res }: { res: TestResult }) {
   return (
     <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-700">
       <p className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
-        Checked the last <b>{res.checked}</b> jobs of this template · <b>{res.matched}</b> are for this importer ·
+        Looked through <b>{res.checked}</b> jobs of this template · compared the <b>{res.matched}</b> newest for this importer ·
         <span className="text-emerald-700 dark:text-emerald-300"> {res.agrees} agree</span> ·
         <span className="text-rose-700 dark:text-rose-300"> {res.differs} differ</span> ·
         <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>. Nothing was changed.
       </p>
-      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No recent job of this template matches the skill.</p> : (
+      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No job of this template is for this importer yet, so there is nothing to compare.</p> : (
         <div className="max-h-72 overflow-auto">
           <table className="w-full text-xs">
             <thead><tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">

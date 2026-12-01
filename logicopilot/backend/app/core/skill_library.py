@@ -379,7 +379,8 @@ def understand(db: Session, text: str, *, customer_name: str | None = None) -> d
 # ------------------------------------------------------------------------------------ test
 _PARTY_LABELS = ("ERP Consignee Name", "Consignee", "consignee_full_name", "consignee_name",
                  "Document Importer Name")
-TEST_JOBS = 30
+TEST_JOBS = 30          # jobs compared
+SCAN_JOBS = 2000        # jobs looked through for the skill's importer
 
 
 def testable(rule) -> str:
@@ -404,8 +405,9 @@ def _same(a: str, b: str) -> bool:
 
 
 def test_rule(db: Session, rule) -> dict:
-    """Run the rule on the template's recent jobs (the example job first): for each job of the
-    rule's importer, what the field holds now against what the rule says. Changes nothing."""
+    """Run the skill on its template's jobs (the example job first): it looks through ALL of the
+    template's jobs (newest first, up to SCAN_JOBS) for the skill's importer, and compares the newest
+    TEST_JOBS of those - what the field holds now against what the skill says. Changes nothing."""
     from app.core.auto_erp_match import norm_company
     from app.models.job import Job, JobFieldValue
 
@@ -414,20 +416,25 @@ def test_rule(db: Session, rule) -> dict:
         return {"testable": False, "reason": why}
     want = str(rule.then.get("value")).strip()
     party = norm_company(rule.party_name) if rule.party_name else ""
-    jobs = db.query(Job).filter(Job.group_id == rule.template_id).order_by(Job.created_at.desc()).limit(TEST_JOBS).all()
+    jobs = (db.query(Job).filter(Job.group_id == rule.template_id).order_by(Job.created_at.desc())
+            .limit(SCAN_JOBS).all())
     if rule.example_job_id and all(j.id != rule.example_job_id for j in jobs):
         ex = db.get(Job, rule.example_job_id)
         if ex is not None:
             jobs.insert(0, ex)
-    jobs.sort(key=lambda j: j.id != rule.example_job_id)
+    jobs.sort(key=lambda j: j.id != rule.example_job_id)          # stable: example first, then newest
     values: dict[str, dict[str, str]] = {}
     labels = set(_PARTY_LABELS) | {rule.job_field}
-    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id.in_([j.id for j in jobs]),
-                                             JobFieldValue.row_index.is_(None),
-                                             JobFieldValue.label_name.in_(labels)).all():
-        values.setdefault(fv.job_id, {})[fv.label_name] = fv.value or ""
+    ids = [j.id for j in jobs]
+    for i in range(0, len(ids), 500):
+        for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id.in_(ids[i:i + 500]),
+                                                 JobFieldValue.row_index.is_(None),
+                                                 JobFieldValue.label_name.in_(labels)).all():
+            values.setdefault(fv.job_id, {})[fv.label_name] = fv.value or ""
     lines, counts = [], {"agrees": 0, "differs": 0, "fills": 0}
     for j in jobs:
+        if len(lines) >= TEST_JOBS:
+            break
         v = values.get(j.id, {})
         importer = next((v[lbl] for lbl in _PARTY_LABELS if (v.get(lbl) or "").strip()), "")
         if party:
@@ -439,4 +446,4 @@ def test_rule(db: Session, rule) -> dict:
         counts[verdict] += 1
         lines.append({"job_id": j.id, "reference": j.reference, "importer": importer, "now": now,
                       "rule": want, "verdict": verdict, "example": j.id == rule.example_job_id})
-    return {"testable": True, "checked": len(jobs), "matched": len(lines), **counts, "lines": lines[:50]}
+    return {"testable": True, "checked": len(jobs), "matched": len(lines), **counts, "lines": lines}

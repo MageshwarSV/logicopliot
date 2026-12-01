@@ -307,3 +307,29 @@ def test_a_note_that_names_a_value_becomes_a_value_skill(db_session):
     assert card["rule_type"] == "default_value" and card["then"]["value"] == "0.12"
     note = sl._clean_card({"skill_key": "invoice_fields", "rule_type": "knowledge_note", "then": {}}, keys, {"deciding"})
     assert note["rule_type"] == "knowledge_note"
+
+
+def test_a_rare_importer_is_found_beyond_the_newest_jobs(db_session, monkeypatch):
+    from app.models.custom_field import CustomField
+    from app.models.job import Job, JobFieldValue
+    from app.models.skill import SkillRule
+    from app.models.template_group import TemplateGroup
+
+    monkeypatch.setattr(sl, "TEST_JOBS", 2)
+    t = make_tenant(db_session, name="4S Logistics")
+    g = TemplateGroup(tenant_id=t.id, name="Air import", status="approved", mode="Air Import")
+    db_session.add(g)
+    db_session.commit()
+    from datetime import datetime, timedelta, timezone
+    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    for i in range(6):                 # oldest two are Nokia, the newest four are not
+        j = Job(tenant_id=t.id, group_id=g.id, reference=f"J{i}", status="extracted", created_at=base + timedelta(days=i))
+        db_session.add(j)
+        db_session.commit()
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Consignee",
+                                     extracted_value="NOKIA SOLUTIONS AND NETWORKS INDIA PVT LTD" if i < 2 else "MASIMO MEDICAL"))
+    db_session.commit()
+    r = SkillRule(skill_id="x", rule_type="default_value", then={"value": "0.12"}, applies_in="cargora",
+                  template_id=g.id, job_field="insurance_percentage", party_name="Nokia")
+    res = sl.test_rule(db_session, r)
+    assert res["checked"] == 6 and res["matched"] == 2 and [x["reference"] for x in res["lines"]] == ["J1", "J0"]

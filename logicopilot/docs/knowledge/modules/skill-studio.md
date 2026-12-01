@@ -39,8 +39,8 @@ The Studio opens on **Teach a skill**. The side menu has only **Teach a skill**,
    skill* turns it into a value skill. A note that already names a value is filed as a value skill.
 3. **Where it applies.** A numbered list of questions per skill (see below). Then
    **Add This Skill as Draft**.
-4. **Add & test.** *Test on jobs* runs the skill on the last 30 jobs of its template (the example job
-   first), keeps the jobs for its importer, and shows per job what the field holds now against what
+4. **Add & test.** *Test on jobs* looks through all of its template's jobs for the skill's importer
+   and compares the newest 30 of them (the example job first), showing per job what the field holds now against what
    the skill says - **agrees**, **differs** or **would fill** an empty field. Nothing on any job is
    changed.
 5. **Finish.** **Approve** now (a testable skill only after its test), or leave it as a draft.
