@@ -103,11 +103,41 @@ def effective_rules(group) -> dict[str, dict]:
     return out
 
 
+def _add_show_if(group, cfg: dict) -> None:
+    """Each column reading a field that has a `show_if` (app/core/show_if.py) carries it, so the
+    workbook leaves that cell blank wherever the field is hidden (excel_entry _rows_for_plan)."""
+    from sqlalchemy.orm import object_session
+
+    conds: dict[str, dict] = {}
+    for doc in getattr(group, "documents", None) or []:
+        for m in getattr(doc, "marks", None) or []:
+            if getattr(m, "show_if", None):
+                conds.setdefault(m.label_name, m.show_if)
+    db = object_session(group)
+    if db is not None:
+        from app.models.custom_field import CustomField
+
+        for c in db.query(CustomField).filter(CustomField.group_id == group.id,
+                                              CustomField.show_if.isnot(None)).all():
+            if c.show_if:
+                conds.setdefault(c.label_name, c.show_if)
+    if not conds:
+        return
+    sheets = cfg.get("sheets") if isinstance(cfg.get("sheets"), list) and cfg.get("sheets") else [cfg]
+    for container in sheets:
+        for col in container.get("columns") or []:
+            if isinstance(col, dict) and not col.get("show_if"):
+                cond = conds.get(str(col.get("field") or "").split("@@")[0].strip())
+                if cond:
+                    col["show_if"] = cond
+
+
 def effective_config(group) -> dict:
     """The template's Excel config with the per-column conversions the rules call for."""
     cfg = copy.deepcopy(getattr(group, "excel_config", None) or {})
     if not cfg:
         return cfg
+    _add_show_if(group, cfg)
     rules = effective_rules(group)
     if not rules:
         return cfg

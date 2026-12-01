@@ -78,8 +78,9 @@ flowchart TD
    moment (no job yet), the later copy is released and checked again on the next poll, when it is
    held (`duplicate_bl.copy_being_read`) - two copies arriving together no longer make two jobs.
 6. **Unpack attachments.** Zips are opened at any depth (see rules below). Images that are not
-   PDF/PNG/JPG (TIFF, BMP, WebP …) are turned into PDFs. Word becomes one PDF. Excel becomes
-   one PDF per sheet, or is read sheet by sheet from its cells on an *Excel by sheet* template.
+   PDF/PNG/JPG (TIFF, BMP, WebP …) are turned into PDFs. Word (`.doc` / `.docx`) becomes one
+   PDF - attached straight to the mail or inside a zip. Excel becomes one PDF per sheet when it
+   comes inside a zip, or is read sheet by sheet from its cells on an *Excel by sheet* template.
 7. **Create the job early.** A mailbox routed to one template creates the job and its empty
    document slots straight away, so the operator sees it while OCR is still running.
 8. **OCR + classify.** Every page is read and matched to a template slot. Pages that cannot be
@@ -143,6 +144,7 @@ on the held-emails card and can rerun them.
 | A master bill (MAWB / MBL) never keys the check | One master bill carries many separate house shipments |
 | Zip limits: depth 5, 300 files, 300 MB total, 50 MB per file, suspicious compression ratio refused | Protection against zip bombs; limits apply only to what comes out of a zip |
 | Files that could not be read are listed on the job ("Files not read") | Nothing should vanish without a trace |
+| A Word file attached straight to the mail is read (since 2026-12-01) | JOB-060872: the pre-alert's `.DOC` held all three invoices and packing lists; only PDF/image/zip attachments were taken, so it was dropped and the job had no invoice |
 | Signature images, calendar invites, `.DS_Store` etc. are skipped silently | They are never documents and would only clutter the list |
 | A locked zip holds the whole job | Big consolidations take a long time to read, so they are read once, complete, not half now and half later |
 | Excel by sheet: an Excel sheet with the same invoice number as a PDF already placed goes to Unclassified | The PDF is kept as the source |

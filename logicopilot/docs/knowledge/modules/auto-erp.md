@@ -90,12 +90,18 @@ lists what it filled so the customer can check it in the ERP.
 
 ## Business rules
 - **Default OFF everywhere.** A tenant or template nobody configured keeps the manual flow.
-- **Nothing in Cargora blocks an auto job** (agreed 2026-11-25): cross-document rule failures, a
-  missing document, wrong or incomplete values - it goes anyway; the note lists missing documents
-  ("Sent without: ...") and every value picked automatically.
+- **Nothing in Cargora blocks an auto job** (agreed 2026-11-25): cross-document rule failures,
+  wrong or incomplete values - it goes anyway; the note lists every value picked automatically.
+- **Except a missing mandatory document** (changed 2026-12-01): the job is not sent. It waits
+  under **Missing Documents** with the note "waiting for <document> - mandatory, not received
+  yet". Once the document is added and read, the job goes to the ERP by itself.
+  **Why:** JOB-060872 went without its invoice and the ERP refused it anyway (Invoice No,
+  Invoice Date and Currency are mandatory there), and the job never showed as missing a document.
+  Jobs sent before this still show "Sent without: ..." in their note.
 - **Decision 2026-11-28: keep filling.** Empty mandatory values are filled, not used to stop the job.
 - **What it will not do:** send a job flagged as a possible duplicate (would be a second ERP entry),
-  send the same job twice, or send when there is no ready ERP script / no Excel entry.
+  send the same job twice, send while a mandatory document is missing, or send when there is no
+  ready ERP script / no Excel entry.
 - **ERP column rules still apply.** The pre-ERP check (`erp_rules.pre_check`) runs on auto jobs too:
   a value the ERP would certainly refuse and that cannot be converted stops the job with a Fix card,
   because the ERP would refuse it anyway.

@@ -1,0 +1,56 @@
+"""A field shown only when another field holds one of the listed values (FieldMark / CustomField
+`show_if`) - 4S Air Export, 2026-12-01: the DBK fields and Marks & Nos appear only when the
+Scheme Code is 19, 21 or RD (RoDTEP).
+
+    {"field": "Scheme Code", "in": ["19", "21", "RD"]}
+
+A product-line field follows its OWN line's value of that field; a job-level field is shown when
+any line - or the job-level value - matches. A hidden field counts as empty: it is never
+mandatory and its ERP Excel cell is blank. Its stored value is kept, so switching the deciding
+field back shows it again. The Screen Designer always lists every field.
+"""
+from __future__ import annotations
+
+import re
+
+
+def clean(value) -> dict | None:
+    """The setting as stored, or None (always shown). Raises ValueError when it is malformed."""
+    if value in (None, "", {}, []):
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("Show only when must be {'field': ..., 'in': [...]}.")
+    field = str(value.get("field") or "").strip()
+    allowed = [str(v).strip() for v in (value.get("in") or []) if str(v).strip()]
+    if not field:
+        raise ValueError("Show only when needs the field that decides it.")
+    if not allowed:
+        raise ValueError("Show only when needs at least one value.")
+    return {"field": field, "in": allowed}
+
+
+def _keys(value) -> set[str]:
+    """The ways one saved value can be matched: "19", "19:19-DRAWBACK (DBK)", "19-DRAWBACK" -> 19."""
+    v = str(value or "").strip().upper()
+    if not v:
+        return set()
+    out = {v}
+    for sep in (":", "-", " "):
+        head = v.split(sep, 1)[0].strip()
+        if head:
+            out.add(head)
+    m = re.search(r"\(([^()]+)\)\s*$", v)
+    if m:
+        out.add(m.group(1).strip())
+    return out
+
+
+def met(cond: dict | None, values) -> bool:
+    """True when the field is shown. `values`: the deciding field's value(s) that apply - one
+    line's value for a product-line field, every value on the job for a job-level one."""
+    if not cond:
+        return True
+    allowed = {str(v).strip().upper() for v in cond.get("in") or []}
+    if isinstance(values, (str, type(None))):
+        values = [values]
+    return any(_keys(v) & allowed for v in values)

@@ -213,6 +213,11 @@ class CustomField(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Mirrors FieldMark.quarter_width.
     quarter_width: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     third_width: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Shown on the job screen only when another field holds one of the listed values -
+    # {"field": "Scheme Code", "in": ["19", "21", "RD"]}. A product-line field follows its own
+    # line; a job-level one shows when any line (or the job) matches. Hidden = empty: not
+    # mandatory and blank in the ERP Excel. None (default) = always shown. See app/core/show_if.py.
+    show_if: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Mirrors FieldMark.multiline - see its own docstring. Admin-settable replacement for the
     # MULTILINE_FIELD_LABELS hardcoded list in JobRunPage.tsx (kept there too, as a fallback).

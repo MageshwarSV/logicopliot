@@ -166,7 +166,9 @@ def list_fields(
         return {"id": obj.id, "label_name": obj.label_name, "display_label": obj.display_label,
                 "full_width": bool(obj.full_width), "quarter_width": bool(obj.quarter_width), "third_width": bool(obj.third_width), "multiline": bool(obj.multiline),
                 "mandatory": bool(obj.ask_operator_required),
-                "fixed_options": obj.fixed_options, "dropdown_style": obj.dropdown_style}
+                "fixed_options": obj.fixed_options, "dropdown_style": obj.dropdown_style,
+                # Listed here always; the job screen hides it unless this holds (app/core/show_if.py).
+                "show_if": getattr(obj, "show_if", None)}
 
     fields = []
     for m in sorted(header_marks(marks), key=lambda m: m.created_at):

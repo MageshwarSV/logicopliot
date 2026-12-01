@@ -106,7 +106,7 @@ export function AutoErpSettingsPanel({ tenantId, canAllow }: { tenantId: string;
           <li>• The job goes to the ERP as soon as its documents are read. There is no review, validation or approval in Cargora; the customer checks and corrects the entry in the ERP.</li>
           <li>• Quotation customer and importer are matched from the names on the documents, and branches from the job's branch and the consignee address.</li>
           <li>• An empty list field (like the product unit) takes the other lines' value or the value most used on past jobs. A required field with no value gets <b>NA</b> (text) or <b>0</b> (numbers).</li>
-          <li>• Missing documents and cross-document rule failures do not stop it. Only a possible duplicate is not sent, so the ERP never gets the same shipment twice.</li>
+          <li>• Cross-document rule failures do not stop it. A job missing a <b>mandatory</b> document waits under Missing Documents and goes by itself once the document is added and read. A possible duplicate is not sent, so the ERP never gets the same shipment twice.</li>
           <li>• Each job shows an <b>AUTO</b> tag and a note listing what was picked and what to correct in the ERP. A failed ERP run shows as Failed, with Retry.</li>
         </ul>
       </details>

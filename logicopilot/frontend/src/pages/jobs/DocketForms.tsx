@@ -4,14 +4,15 @@ import * as edocketApi from "../../api/edocket";
 import type { EDocketSaved } from "../../api/edocket";
 import type { JobDetail, JobFieldValue } from "../../types/jobs";
 import { formatTime } from "../../utils/dateTime";
-import { FOUR_S_LOGO } from "./EDocketPage";
+import { AEO_LOGO, CRISIL_LOGO, FOUR_S_LOGO, FTWZ_LOGO } from "./EDocketPage";
 
 /** The white paper forms, one per template (TemplateGroup.docket_format, set on Document
  *  Processing), reproduced from 4S's own papers (30 Nov 2026):
  *    sea_export  "SEA EXPORT DOCKET", front + back (checklist names, additional expenses,
  *                CFS / vendor charges)
- *    air_export  "AIR EXPORT BILLING TO", one sheet
- *    air_import  "BILLING TO", one sheet (replaced the older two-page air docket)
+ *    air_export  "AIR EXPORT BILLING TO", one sheet, under an "AIR EXPORT DOCKET" header
+ *    air_import  "BILLING TO", one sheet (replaced the older two-page air docket), under an
+ *                "AIR IMPORT DOCKET" header - both headers as on the Sea Import docket, white
  *  Sea Import keeps its own yellow docket (EDocketPage). Each form is data: its rows, where a
  *  row's starting value comes from (`from`), and which rows are typed by hand. Whatever the
  *  operator types is saved on the job (Job.edocket_state) and prints the same from Print pages
@@ -33,6 +34,9 @@ interface HeadField { key: string; label: string; from?: Pick; ticks?: string[] 
 interface Form {
   title: string;
   letterhead: boolean;
+  /** The Sea Import docket's header (4S logo, title box, AEO / FTWZ / CRISIL, address) on a
+   *  white page, with this title (Air Export / Air Import dockets, 1 Dec 2026). */
+  bannerTitle?: string;
   billingTo?: boolean;
   head: HeadField[];
   rows: Row[];
@@ -131,6 +135,7 @@ export const FORMS: Record<DocketFormat, Form> = {
   air_export: {
     title: "AIR EXPORT  BILLING TO:",
     letterhead: false,
+    bannerTitle: "AIR EXPORT DOCKET",
     billingTo: true,
     head: [
       { key: "job_no", label: "JOB NO.", from: jobNo },
@@ -156,6 +161,7 @@ export const FORMS: Record<DocketFormat, Form> = {
   air_import: {
     title: "BILLING TO:",
     letterhead: false,
+    bannerTitle: "AIR IMPORT DOCKET",
     billingTo: true,
     head: [
       { key: "job_no", label: "JOB NO.", from: jobNo },
@@ -301,6 +307,29 @@ export function DocketForm({ job, format, saved, embed }: {
             <div className="mb-1 inline-block border-2 border-black px-3 py-1 text-lg font-bold tracking-wide">{form.title}</div>
             <p className="text-base font-bold">4S Logisticsolutions Pvt. Ltd.</p>
             <p className="text-[11px] leading-snug">Old No. 53, 54, &amp; 55, First &amp; Second Floor, Rowther Chambers, Rajaji Salai, Chennai - 600 001, India</p>
+          </div>
+        </div>
+      )}
+      {form.bannerTitle && (
+        <div className="mb-2 grid items-center gap-x-3 gap-y-1 border-b-2 border-black pb-2"
+          style={{ gridTemplateColumns: "175px 1fr 210px", gridTemplateRows: "repeat(2, auto)" }}>
+          <div className="text-center" style={{ gridColumn: "1", gridRow: "1 / span 2" }}>
+            <img src={FOUR_S_LOGO} alt="4S Logisticsolutions" className="mx-auto h-16 w-auto" />
+            <p className="mt-0.5 whitespace-nowrap text-xs font-bold">4S Logisticsolutions Pvt Ltd</p>
+          </div>
+          <div className="border-2 border-black py-1.5 text-center text-lg font-bold tracking-wide" style={{ gridColumn: "2", gridRow: "1" }}>
+            {form.bannerTitle}
+          </div>
+          <div className="self-start leading-snug" style={{ fontSize: 11, gridColumn: "3", gridRow: "1 / span 2" }}>
+            <p className="font-semibold">Old No. 53, 54, &amp; 55, First &amp; Second Floor,</p>
+            <p>Rowther Chambers, Rajaji Salai, Chennai - 600 001.</p>
+            <p>E-mail : imports@4slogistics.com</p>
+            <p>Website : www.4slogistics.com</p>
+          </div>
+          <div className="flex items-center justify-center gap-2.5" style={{ gridColumn: "2", gridRow: "2" }}>
+            <img src={AEO_LOGO} alt="AEO Indian Customs" className="h-9 w-auto" />
+            <img src={FTWZ_LOGO} alt="FTWZ" className="h-6 w-auto" />
+            <img src={CRISIL_LOGO} alt="CRISIL Verified" className="h-9 w-auto" />
           </div>
         </div>
       )}

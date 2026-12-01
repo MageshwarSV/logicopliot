@@ -16,6 +16,12 @@ the local printer and reports back.
 
 Two ways a job is printed:
 - **By hand** - Print pages → **🖨 Send to office printer**: the same PDF the dialog builds.
+- **Print pages contents** (since 1 Dec 2026): the E-Docket, then a **Document Cross-Verification**
+  sheet (ticked by default when the template has checks; *To check* - mismatch, review, missing -
+  at the top, then *Matched* incl. accepted), then the documents. Drawn in the browser
+  (`pages/jobs/crossVerificationPdf.ts`); ₹ prints as "Rs.". It opens with a note to the
+  Documentation Specialist (use the indicator to finalize the Check List) and every page ends
+  "Prepared by Cargora using Cross-Document Validation Skill."
 - **Automatically** - once per job, on the **assigned user's** printer, at the moment the
   Tenant Admin set for that user: **Ready for review** (extraction finished) or **After ERP
   submitted** (the ERP entry succeeded).
@@ -80,7 +86,7 @@ sequenceDiagram
 ```
 
 ### What an automatic print contains
-Exactly what Print pages prints by default:
+What Print pages prints by default, except the Cross-Verification sheet (Print pages only, for now):
 1. Cover sheet (if on) - assigned user's name, desk, job number, BL/HAWB, mode, customer, branch, pages, time, why it printed.
 2. The **E-Docket** front and back - drawn by opening the real E-Docket page in a **headless
    browser** on the server (Playwright Chromium), exactly as Print pages draws it.

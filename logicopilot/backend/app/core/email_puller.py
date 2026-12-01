@@ -61,7 +61,12 @@ CLASSIFY_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 # Any other image (TIFF scans, BMP, GIF, WebP ...) is accepted and turned into a PDF before
 # classification (app/core/image_convert.py, 2026-11-28).
 from app.core.image_convert import CONVERT_EXTS as IMAGE_CONVERT_EXTS  # noqa: E402
-ATTACH_EXTS = CLASSIFY_EXTS | {".zip"} | IMAGE_CONVERT_EXTS
+# A Word file (.doc/.docx) attached straight to the mail is taken too and turned into a PDF
+# (office_convert), like one inside a zip always was. Found live 2026-12-01, JOB-060872: the
+# pre-alert's "H-TPEA2669201-...DOC" held all three invoices and their packing lists; it was
+# dropped here, so the job had no invoice at all.
+from app.core.office_convert import WORD_EXTS  # noqa: E402
+ATTACH_EXTS = CLASSIFY_EXTS | {".zip"} | IMAGE_CONVERT_EXTS | WORD_EXTS
 
 # What the background poller's own last cycle did - not a message-processing result, a report
 # on the CYCLE itself: how many mailboxes were there to check, how many of them actually got

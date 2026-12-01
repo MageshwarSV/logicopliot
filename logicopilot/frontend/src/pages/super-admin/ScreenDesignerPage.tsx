@@ -420,6 +420,14 @@ export function ScreenDesignerPage() {
             {fieldName(f, ref)}
             {f?.mandatory && <span className="text-rose-500">*</span>}
             {f?.fixed_options?.length ? <span className="ml-1 text-[10px] text-slate-400">▾ list</span> : null}
+            {f?.show_if?.field ? (
+              <span
+                className="ml-1 rounded bg-amber-100 px-1 text-[10px] font-normal text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                title="On the job screen this field (and its heading) shows only when this holds - set in the field's settings."
+              >
+                shows when {f.show_if.field} is {f.show_if.in.join(", ")}
+              </span>
+            ) : null}
           </p>
         )}
         <div

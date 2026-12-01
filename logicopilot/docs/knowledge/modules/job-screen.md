@@ -157,7 +157,9 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 - `/jobs/{id}/e-docket` reproduces the customer's paper docket (front and back page), filled
   from the job's values, the Bill of Lading and the job's ETA. This yellow form is the **Sea
   Import** docket; the other formats are their own white forms (`DocketForms.tsx`), chosen by
-  the template's docket format.
+  the template's docket format. The Air Export and Air Import forms carry the Sea Import
+  docket's header (4S logo, title box, AEO / FTWZ / CRISIL, address) on white, titled
+  **AIR EXPORT DOCKET** / **AIR IMPORT DOCKET** (since 1 Dec 2026).
 - **Transaction Mode** (Transaction / Deferred) and **Priority Type** (Advance / Prior /
   Normal) are tick boxes, not dropdowns: the docket is printed, and a dropdown prints as a box
   showing one value with no sign of the alternatives. Clicking the ticked box clears it.

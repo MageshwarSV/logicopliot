@@ -290,13 +290,57 @@ def test_nothing_blocks_unmatched_customer_goes_with_the_first_option(db_session
     assert "check it in the ERP" in job.auto_erp_note
 
 
-def test_nothing_blocks_missing_document_still_goes(db_session):
+def test_a_missing_mandatory_document_makes_it_wait_under_missing_documents(db_session):
+    """Changed 2026-12-01 (JOB-060872): sent without its invoice the ERP refused the entry
+    anyway, and the job never showed under Missing Documents. Now it waits there instead."""
+    from app.api.v1.jobs import _outer_status
     from app.models.template_document import TemplateDocument
 
     tenant, group, job = _setup(db_session)
     db_session.add(TemplateDocument(tenant_id=tenant.id, group_id=group.id, name="Invoice", is_required=True))
     db_session.commit()
     with patch(KICK) as kick:
+        assert maybe_auto_submit(db_session, job) is False
+    kick.assert_not_called()
+    assert job.auto_erp_submitted is False and job.gk2_status is None
+    assert "waiting for Invoice" in job.auto_erp_note
+    assert _outer_status(db_session, job) == "Missing Documents"
+
+
+def test_once_the_missing_document_is_in_the_job_goes_by_itself(db_session, tmp_path):
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    tenant, group, job = _setup(db_session)
+    slot = TemplateDocument(tenant_id=tenant.id, group_id=group.id, name="Invoice", is_required=True)
+    db_session.add(slot)
+    db_session.commit()
+    with patch(KICK):
+        assert maybe_auto_submit(db_session, job) is False
+
+    # The invoice is added and read: the extraction's end asks again.
+    f = tmp_path / "invoice.pdf"
+    f.write_bytes(b"%PDF-1.4")
+    db_session.add(JobDocument(tenant_id=tenant.id, job_id=job.id, template_document_id=slot.id,
+                               file_path=str(f), page_count=1, file_index=0))
+    db_session.commit()
+    with patch(KICK) as kick:
         assert maybe_auto_submit(db_session, job) is True
     kick.assert_called_once()
-    assert "Sent without: Invoice" in job.auto_erp_note
+    assert job.auto_erp_submitted is True
+    assert "waiting" not in job.auto_erp_note and "Sent without" not in job.auto_erp_note
+
+
+def test_a_missing_document_on_another_branch_leaves_no_auto_erp_note(db_session):
+    """The wait note is only for a job Auto ERP would send - another branch keeps the plain
+    manual flow, with nothing about Auto ERP on it."""
+    from app.models.template_document import TemplateDocument
+
+    tenant, group, job = _setup(db_session, branch_field="Branch", branches=["Chennai"])
+    db_session.add(TemplateDocument(tenant_id=tenant.id, group_id=group.id, name="Invoice", is_required=True))
+    db_session.commit()
+    with patch(KICK) as kick, patch("app.api.v1.jobs.entry_values_and_rows",
+                                    return_value=({"Branch": "Mumbai"}, [])):
+        assert maybe_auto_submit(db_session, job) is False
+    kick.assert_not_called()
+    assert job.auto_erp_note is None

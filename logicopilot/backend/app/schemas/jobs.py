@@ -322,6 +322,8 @@ class JobFieldValueOut(BaseModel):
     # Admin-settable - a quarter of the row (see FieldMark.quarter_width).
     quarter_width: bool = False
     third_width: bool = False
+    # Shown only when this condition holds - see app/core/show_if.py.
+    show_if: dict | None = None
     # Admin-settable - renders as a multi-line, auto-growing box instead of a single-line box
     # scrolled sideways through. See FieldMark.multiline's own docstring. False (single line)
     # is today's existing behavior for every field that predates this column.

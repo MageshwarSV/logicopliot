@@ -58,6 +58,8 @@ export interface Mark {
   full_width?: boolean;
     quarter_width?: boolean;
     third_width?: boolean;
+    /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+    show_if?: { field: string; in: string[] } | null;
   /** Renders as a multi-line, auto-growing box instead of a single-line box. */
   multiline?: boolean;
   /** Holds a date: a calendar button sits beside the box on the job screen. */
@@ -191,6 +193,8 @@ export interface CustomField {
   full_width?: boolean;
     quarter_width?: boolean;
     third_width?: boolean;
+    /** Shown only when another field holds one of these values (backend app/core/show_if.py). */
+    show_if?: { field: string; in: string[] } | null;
   /** Mirrors Mark.multiline. */
   multiline?: boolean;
   /** Mirrors Mark.date_picker. */
