@@ -8215,10 +8215,11 @@ function ExtractionReview({
   // Apply All Product Units - bulk-set a per-row "unit" field (PCS/BOX/KG/...) across some or
   // all of this document's product lines at once. See ProductQuantityUnitsModal.
   const [unitsOpen, setUnitsOpen] = useState(false);
-  // Same fields, same order, as the backend's _CONSIGNEE_LABELS: the imports' consignee_full_name,
-  // else the exports' invoice CONSIGNEE NAME.
+  // The key a Combined Description format is remembered under - the same field as the backend's
+  // _CONSIGNEE_LABELS: the job's ERP party ("ERP Consignee Name" = the ERP importer on imports,
+  // the ERP exporter on exports), never the document's own consignee wording.
   const jobConsignee =
-    ["consignee_full_name", "CONSIGNEE NAME"]
+    ["ERP Consignee Name"]
       .map((label) =>
         job.field_values
           .filter((fv) => fv.row_index == null && fv.label_name === label)

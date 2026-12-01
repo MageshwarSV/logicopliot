@@ -98,10 +98,13 @@ cross-document check is skipped on Cross Docs Verification (the link itself is k
 hidden field in a section or on the product card shows both again. Saves from the Screen Designer
 page keep the list.
 
-### Combined Description per consignee
-The job screen's Combined Description Configuration remembers one format per consignee. The
-consignee is read from the job's `consignee_full_name` (imports) or, when a template has none,
-its invoice `CONSIGNEE NAME` (Sea/Air Export). The screen opens on the template's own combined
+### Combined Description per ERP importer / exporter
+The job screen's Combined Description Configuration remembers one format per **ERP party**: the
+job's `ERP Consignee Name` - the ERP importer on the imports, the ERP exporter on Sea/Air Export
+("ERP Exporter Name"). Not the document's consignee: one customer prints its name many ways, the
+ERP master has it once (2026-12-01). Formats saved earlier under a document consignee name are
+moved onto the ERP name(s) their jobs were matched to the first time the screen or a job reads them
+(`_rekey_composite_defaults`). The screen opens on the template's own combined
 field whatever it is called ("Combined Description" on the imports, "Combined Product
 Description" on the exports).
 
