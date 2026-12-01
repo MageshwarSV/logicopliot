@@ -49,7 +49,7 @@ export function SkillStudioPage() {
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
-  const [view, setView] = useState<"library" | "teach" | "rules">("library");
+  const [view, setView] = useState<"library" | "teach" | "rules">("teach");
   const [reload, setReload] = useState(0);
   const pick = (id: string | null) => { setSkillId(id); setView("rules"); };
   const [error, setError] = useState("");
@@ -68,41 +68,17 @@ export function SkillStudioPage() {
   return (
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
       <aside className="flex w-72 shrink-0 flex-col bg-[#1d1433] text-white">
-        <button type="button" onClick={() => { setSkillId(null); setView("library"); }} className="flex items-center gap-3 px-5 py-5 text-left">
+        <button type="button" onClick={() => { setSkillId(null); setView("teach"); }} className="flex items-center gap-3 px-5 py-5 text-left">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skill Studio</span></span>
         </button>
-        <div className="mx-5 mb-3 grid grid-cols-2 gap-2 text-center text-xs">
-          <div className="rounded-lg bg-white/5 py-2"><b className="block text-lg">{totals.approved}</b>approved</div>
-          <div className="rounded-lg bg-white/5 py-2"><b className="block text-lg">{totals.draft}</b>drafts</div>
-        </div>
-        <nav className="flex-1 overflow-y-auto px-3 pb-4">
-          <button type="button" onClick={() => { setSkillId(null); setView("library"); }}
-            className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "library" ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-            Library overview
-          </button>
-          <button type="button" onClick={() => setView("teach")}
-            className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "teach" ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-            Teach a skill
-          </button>
-          <button type="button" onClick={() => pick(null)}
-            className={`mb-2 w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${view === "rules" && skillId === null ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-            All skills
-          </button>
-          {sets.map((s, i) => (
-            <div key={s.id} className="mb-3">
-              <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-violet-300/70">{i + 1} · {s.name}</p>
-              {s.skills.map((k) => {
-                const n = (k.rules.approved || 0) + (k.rules.draft || 0);
-                return (
-                  <button key={k.id} type="button" onClick={() => pick(k.id)} title={k.description}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${view === "rules" && skillId === k.id ? "bg-violet-600 text-white" : "text-slate-200 hover:bg-white/5"}`}>
-                    <span className="truncate">{k.name}{k.status === "proposed" && <span className="ml-1 text-[10px] text-amber-300">proposed</span>}</span>
-                    {n > 0 && <span className="rounded-full bg-white/10 px-2 text-[11px]">{n}</span>}
-                  </button>
-                );
-              })}
-            </div>
+        <nav className="flex-1 space-y-1 px-3 pb-4">
+          {([["teach", "Teach a skill"], ["rules", "All skills"], ["library", "Skill library"]] as const).map(([v, label]) => (
+            <button key={v} type="button" onClick={() => { setView(v); setSkillId(null); }}
+              className={`w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium ${view === v ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+              {label}
+              {v === "rules" && <span className="float-right text-xs text-violet-200/70">{totals.approved + totals.draft}</span>}
+            </button>
           ))}
         </nav>
         <div className="border-t border-white/10 px-5 py-4 text-xs text-violet-200/70">
@@ -117,13 +93,7 @@ export function SkillStudioPage() {
             <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skill Studio</h1>
             <p className="text-xs text-slate-500">Teach Cargora by voice. Skills are stored in Cargora's own words, so they can be used with any ERP later.</p>
           </div>
-          <div className="ml-auto flex gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
-            {([["library", "Library"], ["teach", "Teach"], ["rules", "Skills"]] as const).map(([v, label]) => (
-              <button key={v} type="button" onClick={() => { setView(v); if (v !== "teach") setSkillId(null); }}
-                className={`rounded-md px-3 py-1 ${view === v ? "bg-white font-semibold shadow-sm dark:bg-slate-900" : "text-slate-500"}`}>{label}</button>
-            ))}
-          </div>
-          <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
+          <a href="/" className="ml-auto hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
         </header>
         <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
@@ -333,7 +303,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
       setResult(out);
       setCards(out.rules.map((c) => ({ ...c, keep: true, tenant_id: c.tenant_id ?? (c.scope_kind === "customer" ? customerId || null : null) })));
       setAnswer("");
-      setStep(3);
+      setStep(2);
     } catch (e) {
       setError(apiError(e, "Could not understand the note."));
     } finally { setBusy(""); }
@@ -348,7 +318,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
       const clean = keep.map(({ keep: _k, skill_key: _s, skill_name: _n, confidence: _c, unknown_fields: _u, where_done: _w, template_name: _t, ...c }) => c);
       const added = await api.saveRules(noteId, clean);
       setSavedSkills(added);
-      setStep(5);
+      setStep(4);
       onSaved();
     } catch (e) {
       setError(apiError(e, "Could not add the skill."));
@@ -377,7 +347,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
 
   const kept = cards.filter((c) => c.keep);
   const mm = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const STEPS = ["Say it", "Check the English", "Check the skill", "Where it applies", "Add & test", "Finish"];
+  const STEPS = ["Say it", "Check the skill", "Where it applies", "Add & test", "Finish"];
   const footer = (back: (() => void) | null, next: ReactNode) => (
     <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
       {back ? <button type="button" className={btn} disabled={busy !== ""} onClick={back}>← Back</button> : <span />}
@@ -425,33 +395,30 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
                   : <p className="text-slate-500">Tap the mic and speak, or type below.</p>}
             </div>
           </div>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
-            placeholder={'e.g. "Nokia-ku insurance percentage eppavume 0.018"'} className={`${input} mt-4 text-[15px]`} />
-          {footer(null, <button type="button" className={btnPrimary} disabled={!text.trim() || recording || busy !== ""}
-            onClick={() => { setStep(2); if (!english.trim() && !translating) void doTranslate(text.trim()); }}>Next →</button>)}
-        </>}
-
-        {step === 2 && <>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 2 · Check the English</h2>
-          <p className="text-sm text-slate-500">Skills are always built from the English. Correct it if anything is wrong.</p>
-          <p className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-            <span className="mr-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">You said</span>{text}
-          </p>
-          <div className="mt-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">
-            In English
-            {translating ? <span className="font-normal normal-case tracking-normal text-slate-400">translating…</span>
-              : language && <span className="rounded-full bg-violet-50 px-2 font-normal normal-case tracking-normal text-violet-700 dark:bg-violet-500/10 dark:text-violet-300">from {language}</span>}
-            {!translating && <button type="button" className="ml-auto font-semibold normal-case tracking-normal text-violet-600 hover:underline" onClick={() => void doTranslate(text.trim())}>Translate again</button>}
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <label className="grid gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">What you said · any language</span>
+              <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6}
+                placeholder={'e.g. "Nokia-ku insurance percentage eppavume 0.018"'} className={`${input} text-[15px]`} />
+            </label>
+            <label className="grid gap-1">
+              <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">
+                In English · the skill is built from this
+                {translating ? <span className="font-normal normal-case tracking-normal text-slate-400">translating…</span>
+                  : language && <span className="rounded-full bg-violet-50 px-2 font-normal normal-case tracking-normal text-violet-700 dark:bg-violet-500/10 dark:text-violet-300">from {language}</span>}
+                {text.trim() && !translating && <button type="button" className="ml-auto font-semibold normal-case tracking-normal text-violet-600 hover:underline" onClick={() => void doTranslate(text.trim())}>Translate again</button>}
+              </span>
+              <textarea value={english} onChange={(e) => setEnglish(e.target.value)} rows={6} placeholder="The English appears here. Correct it if anything is wrong."
+                className={`${input} border-violet-200 bg-violet-50/40 text-[15px] dark:border-violet-500/30 dark:bg-violet-500/5`} />
+            </label>
           </div>
-          <textarea value={english} onChange={(e) => setEnglish(e.target.value)} rows={5} placeholder="The English appears here."
-            className={`${input} mt-1 border-violet-200 bg-violet-50/40 text-[15px] dark:border-violet-500/30 dark:bg-violet-500/5`} />
-          {footer(() => setStep(1), <button type="button" className={btnPrimary} disabled={!(english || text).trim() || translating || busy !== ""}
-            onClick={() => runUnderstand()}>{busy === "understand" ? "Understanding…" : "Next: understand →"}</button>)}
+          {footer(null, <button type="button" className={btnPrimary} disabled={!(english || text).trim() || recording || translating || busy !== ""}
+            onClick={() => runUnderstand()}>{busy === "understand" ? "Understanding…" : "Next →"}</button>)}
         </>}
 
-        {step === 3 && result && <>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 3 · Check the skill</h2>
-          <p className="text-sm text-slate-500">Cargora understood {cards.length} skill{cards.length === 1 ? "" : "s"}. Check what it does; untick any you do not want.</p>
+        {step === 2 && result && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 2 · Check the skill</h2>
+          <p className="text-sm text-slate-500">{cards.length === 1 ? "This is the skill Cargora understood. Check it reads right and correct anything." : `Cargora understood ${cards.length} skills. Check each one; untick any you do not want.`}</p>
           {result.questions.length > 0 && (
             <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-500/30 dark:bg-sky-500/10">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">Cargora asks</p>
@@ -464,15 +431,15 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
           )}
           <div className="mt-4 grid gap-4">
             {cards.map((c, i) => (
-              <CardEditor key={i} card={c} sets={sets} meta={meta}
+              <CardEditor key={i} card={c} sets={sets} meta={meta} single={cards.length === 1}
                 onChange={(next) => setCards((cs) => cs.map((x, j) => (j === i ? { ...x, ...next } : x)))} />
             ))}
           </div>
-          {footer(() => setStep(2), <button type="button" className={btnPrimary} disabled={!kept.length} onClick={() => setStep(4)}>Next →</button>)}
+          {footer(() => setStep(1), <button type="button" className={btnPrimary} disabled={!kept.length} onClick={() => setStep(3)}>Next →</button>)}
         </>}
 
-        {step === 4 && <>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 4 · Where it applies</h2>
+        {step === 3 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 3 · Where it applies</h2>
           <p className="text-sm text-slate-500">Answer the questions for {kept.length === 1 ? "the skill" : "each skill"}, one at a time.</p>
           <div className="mt-4 grid gap-4">
             {cards.map((c, i) => c.keep && (
@@ -482,12 +449,12 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
               </div>
             ))}
           </div>
-          {footer(() => setStep(3), <button type="button" className={btnPrimary} disabled={busy !== "" || kept.some((c) => !c.where_done)} onClick={save}>
+          {footer(() => setStep(2), <button type="button" className={btnPrimary} disabled={busy !== "" || kept.some((c) => !c.where_done)} onClick={save}>
             {busy === "save" ? "Adding…" : kept.length === 1 ? "Add This Skill as Draft" : `Add These ${kept.length} Skills as Draft`}</button>)}
         </>}
 
-        {step === 5 && <>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 5 · Test on real jobs</h2>
+        {step === 4 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 4 · Test on real jobs</h2>
           <p className="text-sm text-slate-500">Added as draft. Test the skill on the template's recent jobs - nothing on any job is changed.</p>
           <div className="mt-4 grid gap-4">
             {savedSkills.map((r) => (
@@ -505,11 +472,11 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
               </div>
             ))}
           </div>
-          {footer(null, <button type="button" className={btnPrimary} disabled={savedSkills.some((r) => r.testable && !r.tested_at)} onClick={() => setStep(6)}>Next →</button>)}
+          {footer(null, <button type="button" className={btnPrimary} disabled={savedSkills.some((r) => r.testable && !r.tested_at)} onClick={() => setStep(5)}>Next →</button>)}
         </>}
 
-        {step === 6 && <>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 6 · Finish</h2>
+        {step === 5 && <>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 5 · Finish</h2>
           <p className="text-sm text-slate-500">Approve the skill now, or leave it as a draft and approve it later from Skills.</p>
           <div className="mt-4 grid gap-3">
             {savedSkills.map((r) => (
@@ -533,76 +500,127 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
   );
 }
 
-function CardEditor({ card, sets, meta, onChange }: {
-  card: RuleCard & { keep: boolean }; sets: SkillSetItem[]; meta: SkillMeta; onChange: (c: Partial<RuleCard & { keep: boolean }>) => void;
+const OP_LABEL: Record<string, string> = {
+  equals: "is", not_equals: "is not", contains: "contains", any_of: "is any of", starts_with: "starts with",
+  exists: "has a value", missing: "is empty", greater_than: "is more than", less_than: "is less than", within_percent: "is within %",
+};
+
+/** One skill Cargora understood, in plain words: the sentence, its name, its type (with what that
+ *  type means), where it sits in the library, and When / Then without any code names. */
+function CardEditor({ card, sets, meta, single, onChange }: {
+  card: RuleCard & { keep: boolean }; sets: SkillSetItem[]; meta: SkillMeta; single: boolean;
+  onChange: (c: Partial<RuleCard & { keep: boolean }>) => void;
 }) {
   const fields = Object.keys(meta.fields);
+  const fieldName = (k: string) => meta.fields[k] || k;
   const isNote = card.rule_type === "knowledge_note";
+  const isCheck = CHECK_TYPES.has(card.rule_type);
   const setWhen = (i: number, part: Partial<Condition>) => onChange({ when: card.when.map((w, j) => (j === i ? { ...w, ...part } : w)) });
+  const label = "text-[11px] font-semibold uppercase tracking-wider text-slate-400";
+  const makeValueSkill = () => {
+    const num = (card.plain.match(/\d+(?:\.\d+)?/) || [""])[0];
+    onChange({ rule_type: "default_value", then: { ...card.then, value: card.then.value || num } });
+  };
   return (
-    <div className={`rounded-xl border p-4 ${card.keep ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-slate-50 opacity-60 dark:border-slate-800 dark:bg-slate-900/40"}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-2 text-sm font-semibold">
-          <input type="checkbox" checked={card.keep} onChange={(e) => onChange({ keep: e.target.checked })} /> Keep
-        </label>
-        <select value={card.skill_id || ""} onChange={(e) => onChange({ skill_id: e.target.value || null })} className={`${field} w-auto`}>
-          {!card.skill_id && <option value="">{card.proposed_skill ? `New skill area: ${card.proposed_skill.name}` : "Pick a skill area"}</option>}
-          {sets.map((s) => (
-            <optgroup key={s.id} label={s.name}>
-              {s.skills.filter((k) => k.status === "active").map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-            </optgroup>
-          ))}
-        </select>
-        <select value={card.rule_type} onChange={(e) => onChange({ rule_type: e.target.value })} className={`${field} w-auto`}>
-          {Object.keys(meta.rule_types).map((t) => <option key={t} value={t}>{TYPE_LABEL[t] || t}</option>)}
-        </select>
-        {typeof card.confidence === "number" && card.confidence > 0 && (
-          <span className="ml-auto text-xs text-slate-400">AI confidence {Math.round(card.confidence * 100)}%</span>
-        )}
+    <div className={`rounded-xl border p-5 ${card.keep ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-slate-50 opacity-60 dark:border-slate-800 dark:bg-slate-900/40"}`}>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className={label}>What Cargora understood</p>
+          <textarea value={card.plain} onChange={(e) => onChange({ plain: e.target.value })} rows={2}
+            className={`${input} mt-1 text-[15px] font-medium`} />
+        </div>
+        <div className="flex flex-col items-end gap-2 pt-5">
+          {typeof card.confidence === "number" && card.confidence > 0 && (
+            <span className="text-xs text-slate-400">Cargora is {Math.round(card.confidence * 100)}% sure</span>
+          )}
+          {!single && (
+            <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+              <input type="checkbox" checked={card.keep} onChange={(e) => onChange({ keep: e.target.checked })} /> Include this skill
+            </label>
+          )}
+        </div>
       </div>
-      {!card.skill_id && card.proposed_skill && (
-        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">This fits no existing skill area. Adding it creates a proposed skill area “{card.proposed_skill.name}” for review, or pick one above.</p>
-      )}
-      <input value={card.title} onChange={(e) => onChange({ title: e.target.value })} placeholder="Short title" className={`${input} mt-3 font-semibold`} />
-      <textarea value={card.plain} onChange={(e) => onChange({ plain: e.target.value })} rows={2} placeholder="The skill in one plain sentence" className={`${input} mt-2`} />
 
-      {!isNote && (
-        <div className="mt-3 grid gap-3 md:grid-cols-2">
-          <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">When</p>
+      <div className="mt-4 grid gap-4 md:grid-cols-3">
+        <label className="grid content-start gap-1">
+          <span className={label}>Skill name</span>
+          <input value={card.title} onChange={(e) => onChange({ title: e.target.value })} className={input} />
+        </label>
+        <label className="grid content-start gap-1">
+          <span className={label}>Type of skill</span>
+          <select value={card.rule_type} onChange={(e) => onChange({ rule_type: e.target.value })} className={input}>
+            {Object.keys(meta.rule_types).map((t) => <option key={t} value={t}>{TYPE_LABEL[t] || t}</option>)}
+          </select>
+          <span className="text-xs text-slate-500">{meta.rule_types[card.rule_type]}</span>
+        </label>
+        <label className="grid content-start gap-1">
+          <span className={label}>Where it sits in the library</span>
+          <select value={card.skill_id || ""} onChange={(e) => onChange({ skill_id: e.target.value || null })} className={input}>
+            {!card.skill_id && <option value="">{card.proposed_skill ? `New area: ${card.proposed_skill.name}` : "Pick an area"}</option>}
+            {sets.map((st) => (
+              <optgroup key={st.id} label={st.name}>
+                {st.skills.filter((k) => k.status === "active").map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+              </optgroup>
+            ))}
+          </select>
+          <span className="text-xs text-slate-500">
+            {!card.skill_id && card.proposed_skill ? "Fits no area yet - a new area is proposed for review." : "Only for finding it later; it does not change what the skill does."}
+          </span>
+        </label>
+      </div>
+
+      {isNote ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+          <span className="min-w-0 flex-1">This is kept as a <b>knowledge note</b> - guidance only, it does not set any value. If the skill should put a value in a field (like an insurance rate), make it a value skill.</span>
+          <button type="button" className={btnPrimary} onClick={makeValueSkill}>Make it a value skill</button>
+        </div>
+      ) : (
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800/60">
+            <p className={label}>When</p>
+            {card.when.length === 0 && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Always (for the customer and importer chosen in the next step)</p>}
             {card.when.map((w, i) => (
-              <div key={i} className="mt-2 flex gap-1.5">
-                <select value={w.field} onChange={(e) => setWhen(i, { field: e.target.value })} className={`${input} min-w-0`}>
-                  {!fields.includes(w.field) && <option value={w.field}>{w.field || "field"} (not standard)</option>}
-                  {fields.map((f) => <option key={f} value={f}>{f}</option>)}
+              <div key={i} className="mt-2 flex flex-wrap gap-1.5">
+                <select value={w.field} onChange={(e) => setWhen(i, { field: e.target.value })} className={`${field} min-w-0 flex-1`}>
+                  {!fields.includes(w.field) && <option value={w.field}>{w.field || "pick"}</option>}
+                  {fields.map((f) => <option key={f} value={f}>{fieldName(f)}</option>)}
                 </select>
-                <select value={w.op} onChange={(e) => setWhen(i, { op: e.target.value })} className={`${field} w-32 shrink-0`}>
-                  {meta.ops.map((o) => <option key={o} value={o}>{o.replace(/_/g, " ")}</option>)}
+                <select value={w.op} onChange={(e) => setWhen(i, { op: e.target.value })} className={`${field} w-32`}>
+                  {meta.ops.map((o) => <option key={o} value={o}>{OP_LABEL[o] || o}</option>)}
                 </select>
-                <input value={Array.isArray(w.value) ? w.value.join(", ") : String(w.value ?? "")} onChange={(e) => setWhen(i, { value: e.target.value })} className={`${input} min-w-0`} />
+                {w.op !== "exists" && w.op !== "missing" && (
+                  <input value={Array.isArray(w.value) ? w.value.join(", ") : String(w.value ?? "")} onChange={(e) => setWhen(i, { value: e.target.value })} className={`${field} min-w-0 flex-1`} />
+                )}
                 <button type="button" aria-label="Remove condition" className="px-1 text-slate-400 hover:text-rose-600" onClick={() => onChange({ when: card.when.filter((_, j) => j !== i) })}>×</button>
               </div>
             ))}
-            <button type="button" className="mt-2 text-xs font-semibold text-violet-600" onClick={() => onChange({ when: [...card.when, { field: fields[0], op: "equals", value: "" }] })}>+ Add condition</button>
+            <button type="button" className="mt-2 text-xs font-semibold text-violet-600" onClick={() => onChange({ when: [...card.when, { field: "importer.name", op: "contains", value: "" }] })}>+ Add a condition</button>
           </div>
-          <div className="rounded-lg bg-violet-50 p-3 dark:bg-violet-500/10">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">Then</p>
-            {card.job_field_display && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Job-screen field: <b>{card.job_field_display}</b> (picked below)</p>}
-            {CHECK_TYPES.has(card.rule_type) ? (
-              <textarea value={card.then.check || ""} onChange={(e) => onChange({ then: { ...card.then, check: e.target.value } })} rows={2} placeholder="What must hold, or what happens" className={`${input} mt-2`} />
-            ) : null}
-            <div className="mt-2 flex gap-1.5">
-              <select value={card.then.field || ""} onChange={(e) => onChange({ then: { ...card.then, field: e.target.value } })} className={`${input} min-w-0`}>
-                <option value="">(no field)</option>
-                {card.then.field && !fields.includes(card.then.field) && <option value={card.then.field}>{card.then.field} (not standard)</option>}
-                {fields.map((f) => <option key={f} value={f}>{f}</option>)}
+          <div className="rounded-lg bg-violet-50 p-4 dark:bg-violet-500/10">
+            <p className={`${label} text-violet-600 dark:text-violet-300`}>Then</p>
+            {isCheck && (
+              <label className="mt-2 grid gap-1">
+                <span className="text-xs text-slate-600 dark:text-slate-300">What must be true (or what happens)</span>
+                <textarea value={card.then.check || ""} onChange={(e) => onChange({ then: { ...card.then, check: e.target.value } })} rows={2} className={input} />
+              </label>
+            )}
+            {!isCheck && (
+              <label className="mt-2 grid gap-1">
+                <span className="text-xs text-slate-600 dark:text-slate-300">Value to use</span>
+                <input value={card.then.value || ""} onChange={(e) => onChange({ then: { ...card.then, value: e.target.value } })} className={`${input} text-[15px] font-semibold`} />
+              </label>
+            )}
+            <label className="mt-2 grid gap-1">
+              <span className="text-xs text-slate-600 dark:text-slate-300">For which value (the exact job-screen field is picked in the next step)</span>
+              <select value={card.then.field || ""} onChange={(e) => onChange({ then: { ...card.then, field: e.target.value } })} className={input}>
+                <option value="">Pick</option>
+                {card.then.field && !fields.includes(card.then.field) && <option value={card.then.field}>{card.then.field}</option>}
+                {fields.map((f) => <option key={f} value={f}>{fieldName(f)}</option>)}
               </select>
-              <input value={card.then.value || ""} onChange={(e) => onChange({ then: { ...card.then, value: e.target.value } })} placeholder="value" className={`${input} min-w-0`} />
-            </div>
+            </label>
           </div>
         </div>
       )}
-
     </div>
   );
 }

@@ -121,7 +121,7 @@ STANDARD_FIELDS: dict[str, str] = {
     "billing.customer": "Customer billed (quotation)", "forwarder.name": "Freight forwarder on the documents",
     "invoice.number": "Invoice number", "invoice.date": "Invoice date", "invoice.currency": "Invoice currency",
     "invoice.terms": "Terms of invoice (FOB, CIF, FCA ...)", "invoice.total": "Invoice total",
-    "invoice.freight": "Freight amount", "invoice.insurance": "Insurance amount",
+    "invoice.freight": "Freight amount", "invoice.insurance": "Insurance (rate or amount)",
     "invoice.related_party": "Related party yes / no",
     "bl.number": "BL / HBL number", "mbl.number": "Master BL number", "awb.number": "AWB / HAWB number",
     "shipment.port_of_loading": "Port of loading", "shipment.port_of_discharge": "Port of discharge",
@@ -284,6 +284,9 @@ def _clean_card(card: dict, skill_keys: set[str], set_keys: set[str]) -> dict:
              "value": w.get("value") if isinstance(w.get("value"), (str, int, float, list)) else str(w.get("value") or "")}
             for w in when]
     then = card.get("then") if isinstance(card.get("then"), dict) else {}
+    # A "note" that still names a value to use is a value skill (e.g. Nokia insurance 0.12).
+    if str(card.get("rule_type") or "").strip() == "knowledge_note" and str(then.get("value") or "").strip():
+        rtype = "default_value"
     if rtype == "knowledge_note":
         when, then = [], {}
     scope = str(card.get("scope_kind") or "universal")

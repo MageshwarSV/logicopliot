@@ -4,7 +4,7 @@ category: modules
 module: skill-studio
 owner: Senthil
 status: draft
-summary: An experienced documentation specialist teaches Cargora skills by voice or text in a six-step wizard - say it, check the English, check the skill, where it applies, add and test on real jobs, approve. Skills are not applied on jobs yet.
+summary: An experienced documentation specialist teaches Cargora skills by voice or text in a five-step wizard - say it (with its English), check the skill, where it applies, add and test on real jobs, approve. Skills are not applied on jobs yet.
 ---
 # Skill Studio (teach by voice)
 
@@ -20,33 +20,33 @@ applying them on jobs is the next phase.
 Opened from the microphone icon in the header (Super Admin only); it opens in a new tab like the
 Knowledge Hub.
 
-## Library view
-The Studio opens on the **Library**: three totals - **Draft** (taught, waiting to be checked) →
-**Approved** (checked, ready to be used) → **In action** (applied on jobs; stays 0 until Cargora
-starts using the skills, a later phase) - then one card per Skill Set listing its skills with how many
-skills each has in Draft, Approved and In action. Clicking a skill opens its skills. **Teach** is the
-teaching screen only; after a skill is added, *Next: test it in Skills* opens **Skills**, the list of
-skills with their Draft → Tested → Approved → In action path.
+## Skill library
+**Skill library** shows three totals - **Draft** (taught, waiting to be checked) → **Approved**
+(checked, ready to be used) → **In action** (applied on jobs; stays 0 until Cargora starts using
+skills, a later phase) - then one card per Skill Set listing its skill areas with how many skills
+each has in Draft, Approved and In action. Clicking a skill area opens its skills in **All skills**.
 
-## How it works - Teach, a six-step wizard
-One step on screen at a time, with a step bar at the top and **Back / Next**:
+## How it works - Teach a skill, a five-step wizard
+The Studio opens on **Teach a skill**. The side menu has only **Teach a skill**, **All skills** and
+**Skill library**. One step on screen at a time, with a step bar at the top and **Back / Next**:
 1. **Say it.** Pick *Teaching for* (a customer, or all customers). Tap the mic and speak (Tamil,
-   Hindi, English or mixed), or type. The recording is kept even when speech-to-text fails.
-2. **Check the English.** What was said is shown, with its English below (names, codes and numbers
-   copied exactly). Correct the English if needed - skills are always built from the English.
-3. **Check the skill.** Cargora shows one card per skill it understood: skill area, type, title,
-   plain sentence, *When* and *Then*. Untick any you do not want. It asks a question only when the
-   skill cannot be written at all.
-4. **Where it applies.** A numbered list of questions per skill (see below). Then
+   Hindi, English or mixed), or type. Two windows side by side: what you said, and its English
+   (filled in automatically - names, codes and numbers copied exactly; correct it if needed). The
+   skill is always built from the English. The recording is kept even when speech-to-text fails.
+2. **Check the skill.** In plain words: what Cargora understood (one sentence), the skill name, the
+   type of skill (with what that type means), where it sits in the library, *When* (conditions, or
+   "always") and *Then* (the value to use). A *knowledge note* is guidance only; *Make it a value
+   skill* turns it into a value skill. A note that already names a value is filed as a value skill.
+3. **Where it applies.** A numbered list of questions per skill (see below). Then
    **Add This Skill as Draft**.
-5. **Add & test.** *Test on jobs* runs the skill on the last 30 jobs of its template (the example job
+4. **Add & test.** *Test on jobs* runs the skill on the last 30 jobs of its template (the example job
    first), keeps the jobs for its importer, and shows per job what the field holds now against what
    the skill says - **agrees**, **differs** or **would fill** an empty field. Nothing on any job is
    changed.
-6. **Finish.** **Approve** now (a testable skill only after its test), or leave it as a draft.
-   *Teach another skill* starts again; *See all skills* opens **Skills**.
+5. **Finish.** **Approve** now (a testable skill only after its test), or leave it as a draft.
+   *Teach another skill* starts again; *See all skills* opens **All skills**.
 
-**Skills** (its own menu) lists every skill with its path **Draft → Tested → Approved → In action**
+**All skills** (its own menu) lists every skill with its path **Draft → Tested → Approved → In action**
 and *Test on jobs*, *Approve*, *Back to draft*, *Retire* / *Restore* (skills are never deleted).
 **In action** - applying skills on jobs - is the next phase and is shown locked. "What was said"
 shows the original words, the English and plays the recording.

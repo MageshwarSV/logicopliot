@@ -296,3 +296,14 @@ def test_rule_test_then_approve(client, db_session):
     note = client.post("/api/v1/skills/rules", json={"cards": [dict(card, rule_type="knowledge_note")]}).json()["rules"][0]
     assert not note["testable"] and client.post(f"/api/v1/skills/rules/{note['id']}/test").json()["result"]["testable"] is False
     assert client.patch(f"/api/v1/skills/rules/{note['id']}", json={"status": "approved"}).status_code == 200
+
+
+def test_a_note_that_names_a_value_becomes_a_value_skill(db_session):
+    sl.ensure_catalog(db_session)
+    from app.models.skill import Skill as S
+    keys = {k for (k,) in db_session.query(S.key).all()}
+    card = sl._clean_card({"skill_key": "invoice_fields", "rule_type": "knowledge_note", "title": "Nokia insurance",
+                           "then": {"field": "invoice.insurance", "value": "0.12"}}, keys, {"deciding"})
+    assert card["rule_type"] == "default_value" and card["then"]["value"] == "0.12"
+    note = sl._clean_card({"skill_key": "invoice_fields", "rule_type": "knowledge_note", "then": {}}, keys, {"deciding"})
+    assert note["rule_type"] == "knowledge_note"
