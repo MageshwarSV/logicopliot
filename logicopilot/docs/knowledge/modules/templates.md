@@ -104,7 +104,12 @@ job's `ERP Consignee Name` - the ERP importer on the imports, the ERP exporter o
 ("ERP Exporter Name"). Not the document's consignee: one customer prints its name many ways, the
 ERP master has it once (2026-12-01). Formats saved earlier under a document consignee name are
 moved onto the ERP name(s) their jobs were matched to the first time the screen or a job reads them
-(`_rekey_composite_defaults`). The screen opens on the template's own combined
+(`_rekey_composite_defaults`). Each template keeps its own formats (Sea Import, Air Import, Sea
+Export and Air Export are separate). The picker is named from the template - "ERP Importer" /
+"ERP Exporter", from its ERP Excel column - and searches the whole ERP list (the ERP Consignee
+Name master), with the ones that have a saved format listed first. Save & Apply saves for that
+party only; a party with no saved format gets the template's own format, which 4S keeps at the
+description only. The screen opens on the template's own combined
 field whatever it is called ("Combined Description" on the imports, "Combined Product
 Description" on the exports).
 

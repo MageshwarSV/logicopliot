@@ -3,7 +3,7 @@ import axios from "axios";
 import * as jobsApi from "../../api/jobs";
 import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
-import { Input, Select } from "../../components/ui/Input";
+import { Input } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
 
 // Combined Description Configuration - saved directly against a consignee (independent of any
@@ -109,6 +109,11 @@ export function CombinedDescriptionConfigModal({
   const nameOf = (label: string) => cardName.get(label) ?? (fieldName ? fieldName(label) : label);
   const [consignees, setConsignees] = useState<string[]>([]);
   const [consignee, setConsignee] = useState("");
+  // "ERP Importer" on the imports, "ERP Exporter" on the exports (from the template), and the
+  // names that already have a saved format. The list itself is a search over the whole ERP list.
+  const [partyLabel, setPartyLabel] = useState("ERP Importer / Exporter");
+  const [configured, setConfigured] = useState<string[]>([]);
+  const [search, setSearch] = useState("");
   const [labelName, setLabelName] = useState("Combined Description");
   const [sets, setSets] = useState<FormatSet[]>([]);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
@@ -127,13 +132,30 @@ export function CombinedDescriptionConfigModal({
     setConsignee(defaultConsignee ?? "");
     setSavedNote(null);
     setError(null);
-    setLoadingConsignees(true);
-    jobsApi.getKnownConsignees(groupId)
-      .then(setConsignees)
-      .catch(() => setConsignees([]))
-      .finally(() => setLoadingConsignees(false));
+    setSearch(defaultConsignee ?? "");
+    jobsApi.getCompositeParty(groupId)
+      .then((p) => { setPartyLabel(p.label); setConfigured(p.configured); })
+      .catch(() => setConfigured([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, groupId]);
+
+  // Search the whole ERP list as the user types (2+ letters); empty = the configured ones.
+  useEffect(() => {
+    if (!open) return;
+    const term = search.trim();
+    if (term.length < 2) {
+      setConsignees(configured);
+      return;
+    }
+    setLoadingConsignees(true);
+    const t = window.setTimeout(() => {
+      jobsApi.getKnownConsignees(groupId, term)
+        .then(setConsignees)
+        .catch(() => setConsignees([]))
+        .finally(() => setLoadingConsignees(false));
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [open, groupId, search, configured]);
 
   useEffect(() => {
     if (!open || !consignee) {
@@ -370,9 +392,7 @@ export function CombinedDescriptionConfigModal({
           : `Configuration saved for ${consignee.trim()}`,
       );
       onSaved?.(result.field_values);
-      if (!consignees.includes(consignee.trim())) {
-        setConsignees((arr) => [...arr, consignee.trim()].sort());
-      }
+      setConfigured((arr) => (arr.includes(consignee.trim()) ? arr : [...arr, consignee.trim()].sort()));
     } catch (err) {
       setError(
         axios.isAxiosError(err)
@@ -420,14 +440,38 @@ export function CombinedDescriptionConfigModal({
       <div className="flex flex-col gap-4">
         <p className="-mt-1 text-sm text-slate-500 dark:text-slate-400">
           Build <b className="text-slate-700 dark:text-slate-200">{fieldTitle}</b> by arranging the product card's fields,
-          fixed text and separators. Set 1 is remembered for this ERP importer / exporter's future jobs; any further set is for this job only.
+          fixed text and separators. Set 1 is remembered for this {partyLabel}'s future jobs; any further set is for this job only.
         </p>
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_18rem]">
-          <Select label="ERP Importer / ERP Exporter" value={consignee} onChange={(e) => setConsignee(e.target.value)} disabled={loadingConsignees}>
-            <option value="">{loadingConsignees ? "Loading…" : "Choose an ERP importer / exporter…"}</option>
-            {consignees.map((c) => <option key={c} value={c}>{c}</option>)}
-          </Select>
+          <div>
+            <Input
+              label={partyLabel}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search every ${partyLabel} - type 2 or more letters`}
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              {consignee ? <>Selected: <b className="text-slate-700 dark:text-slate-200">{consignee}</b>{configured.includes(consignee) ? " - has a saved format" : " - no saved format yet (description only)"}</>
+                : search.trim().length < 2 ? `${configured.length} with a saved format - search to pick any other`
+                : loadingConsignees ? "Searching…" : `${consignees.length} match${consignees.length === 1 ? "" : "es"}`}
+            </p>
+            {consignees.length > 0 && consignees[0] !== consignee && (
+              <div className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                {consignees.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => { setConsignee(c); setSearch(c); }}
+                    className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-sm hover:bg-indigo-50 dark:hover:bg-indigo-500/10 ${c === consignee ? "bg-indigo-50 font-medium dark:bg-indigo-500/10" : ""}`}
+                  >
+                    <span className="truncate">{c}</span>
+                    {configured.includes(c) && <span className="ml-2 shrink-0 text-[10px] text-emerald-600">✓ saved format</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div>
             <Input label="Field (internal name)" value={labelName} onChange={(e) => setLabelName(e.target.value)} placeholder="Combined Description" />
             {fieldTitle !== labelName && <p className="mt-1 text-xs text-slate-500">Shown on the product card as “{fieldTitle}”</p>}
@@ -443,7 +487,7 @@ export function CombinedDescriptionConfigModal({
 
         {!consignee ? (
           <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400 dark:border-slate-700">
-            Pick an ERP importer / exporter above to configure their Combined Description format.
+            Pick an {partyLabel} above to set their Combined Description format. With no saved format, a job gets the description only.
           </p>
         ) : loadingConfig ? (
           <p className="text-sm text-slate-400">Loading…</p>
@@ -619,7 +663,7 @@ export function CombinedDescriptionConfigModal({
                   <Button variant="secondary" size="sm" onClick={addSet}>+ Add another set</Button>
                   <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                     A second set lets different products carry a different description — set 1 for products 1-3, set 2 for 4-6, and so on.
-                    A new set starts as a copy of set 1. Only set 1 is remembered for this ERP importer / exporter's future jobs.
+                    A new set starts as a copy of set 1. Only set 1 is remembered for this {partyLabel}'s future jobs.
                   </p>
                 </div>
               )}
