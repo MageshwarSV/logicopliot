@@ -9965,18 +9965,20 @@ def _join_composite_pieces(pieces: list[str], separators: list[str] | None) -> s
     return out
 
 
-# The job-level fields this job's own consignee is read off of, for
-# CompositeFieldConsigneeDefault's lookup key - see that model's own docstring for why this is
-# an exact-text match rather than the fuzzy_match CustomField already has elsewhere. In order of
-# preference: the imports carry "consignee_full_name"; the exports (Sea/Air Export) have no such
-# field and read the invoice's "CONSIGNEE NAME" instead - without it their Combined Description
-# screen had no consignee to pick at all.
-_CONSIGNEE_LABELS = ("consignee_full_name", "CONSIGNEE NAME")
+# The job-level field a remembered Combined Description format is keyed on: the job's ERP party
+# - "ERP Consignee Name", which is the ERP IMPORTER on the imports and the ERP EXPORTER on Sea /
+# Air Export (shown there as "ERP Exporter Name"). Keyed on the ERP's own name, not the document's
+# consignee: one customer prints its name a dozen ways, the ERP master has it once (4S,
+# 2026-12-01). Exact text, as CompositeFieldConsigneeDefault's own docstring explains.
+_CONSIGNEE_LABELS = ("ERP Consignee Name",)
+# What formats used to be keyed on (the document consignee) - only read to move them over, see
+# _rekey_composite_defaults.
+_OLD_CONSIGNEE_LABELS = ("consignee_full_name", "CONSIGNEE NAME")
 
 
 def _job_consignee_key(db: Session, job: Job) -> str:
     # This session runs with autoflush off (see SessionLocal) - a same-run write to
-    # consignee_full_name (job-level, processed earlier in run_extraction's own custom_fields
+    # the key field (job-level, processed earlier in run_extraction's own custom_fields
     # loop) would otherwise still be sitting unflushed and invisible to this query.
     db.flush()
     rows = (
@@ -9991,6 +9993,56 @@ def _job_consignee_key(db: Session, job: Job) -> str:
             if fv.label_name == label and value:
                 return value
     return ""
+
+
+def _rekey_composite_defaults(db: Session, group_id: str) -> int:
+    """Move formats saved under a DOCUMENT consignee name (the old key) onto the ERP name(s)
+    the template's jobs for that consignee were matched to. A format already saved under that
+    ERP name wins and is kept. Runs whenever the screen or a job reads the formats, so the
+    move needs no migration; once no old key is left it does nothing. Does not commit."""
+    from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
+    from app.models.custom_field import CustomField
+
+    cf_ids = [c.id for c in db.query(CustomField.id).filter(CustomField.group_id == group_id,
+                                                              CustomField.kind == "composite").all()]
+    if not cf_ids:
+        return 0
+    rows = db.query(CompositeFieldConsigneeDefault).filter(
+        CompositeFieldConsigneeDefault.custom_field_id.in_(cf_ids)).all()
+    if not rows:
+        return 0
+
+    def _v(fv) -> str:
+        return ((fv.corrected_value if fv.corrected_value is not None else fv.extracted_value) or "").strip()
+
+    by_job: dict[str, dict[str, str]] = {}
+    for fv in (db.query(JobFieldValue).join(Job, Job.id == JobFieldValue.job_id)
+               .filter(Job.group_id == group_id, JobFieldValue.row_index.is_(None),
+                       JobFieldValue.label_name.in_(_CONSIGNEE_LABELS + _OLD_CONSIGNEE_LABELS)).all()):
+        if _v(fv):
+            by_job.setdefault(fv.job_id, {}).setdefault(fv.label_name, _v(fv))
+    erp_names = {d[lbl] for d in by_job.values() for lbl in _CONSIGNEE_LABELS if d.get(lbl)}
+    moved = 0
+    for row in rows:
+        if row.consignee_key in erp_names:
+            continue
+        targets = {d[lbl] for d in by_job.values() for lbl in _CONSIGNEE_LABELS
+                   if d.get(lbl) and any(d.get(o) == row.consignee_key for o in _OLD_CONSIGNEE_LABELS)}
+        if not targets:
+            continue
+        have = {r.consignee_key for r in rows if r.custom_field_id == row.custom_field_id}
+        for name in sorted(targets - have):
+            new_row = CompositeFieldConsigneeDefault(
+                tenant_id=row.tenant_id, custom_field_id=row.custom_field_id, consignee_key=name[:255],
+                source_labels=list(row.source_labels or []), separators=row.separators)
+            db.add(new_row)
+            rows.append(new_row)
+        db.delete(row)
+        moved += 1
+    if moved:
+        db.flush()
+        logger.info("Combined Description: %d format(s) moved from a document consignee to the ERP name", moved)
+    return moved
 
 
 def _effective_composite_config(db: Session, job: Job, cf: "CustomField") -> tuple[list, list | None]:
@@ -10008,6 +10060,10 @@ def _effective_composite_config(db: Session, job: Job, cf: "CustomField") -> tup
 
     key = _job_consignee_key(db, job)
     if key:
+        try:
+            _rekey_composite_defaults(db, job.group_id)
+        except Exception:  # noqa: BLE001 - a failed move leaves the formats as they were
+            logger.warning("Combined Description: moving old formats failed", exc_info=True)
         override = (
             db.query(CompositeFieldConsigneeDefault)
             .filter(CompositeFieldConsigneeDefault.custom_field_id == cf.id,
@@ -13291,7 +13347,9 @@ def get_composite_field_config(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     consignee_key = (consignee or "").strip()
     if not consignee_key:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pick a consignee.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pick an ERP importer / exporter.")
+    if _rekey_composite_defaults(db, group_id):
+        db.commit()
 
     composite_rows = (
         db.query(CustomField)
@@ -13346,7 +13404,17 @@ def list_known_consignees(
     group = scoped_query(db, TemplateGroup, scope).filter(TemplateGroup.id == group_id).first()
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
-    return _known_consignees(db, group_id)
+    # The ERP importer / exporter names: every one a job has, plus any a format is saved for.
+    from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
+    from app.models.custom_field import CustomField
+
+    if _rekey_composite_defaults(db, group_id):
+        db.commit()
+    cf_ids = [c.id for c in db.query(CustomField.id).filter(CustomField.group_id == group_id,
+                                                              CustomField.kind == "composite").all()]
+    saved = {r.consignee_key for r in db.query(CompositeFieldConsigneeDefault.consignee_key).filter(
+        CompositeFieldConsigneeDefault.custom_field_id.in_(cf_ids or [""])).all()}
+    return sorted(set(_known_consignees(db, group_id)) | {k for k in saved if k})
 
 
 class CompositeExtraSet(BaseModel):
@@ -13417,7 +13485,7 @@ def save_composite_field_config(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     consignee_key = payload.consignee.strip()
     if not consignee_key:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pick a consignee.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pick an ERP importer / exporter.")
     label = payload.label_name.strip()
     if not label:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Give the field a label.")

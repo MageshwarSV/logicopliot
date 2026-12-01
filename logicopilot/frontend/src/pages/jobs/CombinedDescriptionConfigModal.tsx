@@ -158,8 +158,8 @@ export function CombinedDescriptionConfigModal({
       .catch((err) => {
         setError(
           axios.isAxiosError(err)
-            ? (err.response?.data?.detail as string | undefined) ?? "Could not load this consignee's format."
-            : "Could not load this consignee's format.",
+            ? (err.response?.data?.detail as string | undefined) ?? "Could not load this ERP importer / exporter's format."
+            : "Could not load this ERP importer / exporter's format.",
         );
       })
       .finally(() => setLoadingConfig(false));
@@ -283,7 +283,7 @@ export function CombinedDescriptionConfigModal({
 
   async function handleSave() {
     if (!consignee.trim()) {
-      setError("Pick a consignee first.");
+      setError("Pick an ERP importer / exporter first.");
       return;
     }
     if (sets.length === 0 || sets[0].rows.length === 0) {
@@ -420,12 +420,12 @@ export function CombinedDescriptionConfigModal({
       <div className="flex flex-col gap-4">
         <p className="-mt-1 text-sm text-slate-500 dark:text-slate-400">
           Build <b className="text-slate-700 dark:text-slate-200">{fieldTitle}</b> by arranging the product card's fields,
-          fixed text and separators. Set 1 is remembered for this consignee's future jobs; any further set is for this job only.
+          fixed text and separators. Set 1 is remembered for this ERP importer / exporter's future jobs; any further set is for this job only.
         </p>
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_18rem]">
-          <Select label="Consignee" value={consignee} onChange={(e) => setConsignee(e.target.value)} disabled={loadingConsignees}>
-            <option value="">{loadingConsignees ? "Loading…" : "Choose a consignee…"}</option>
+          <Select label="ERP Importer / ERP Exporter" value={consignee} onChange={(e) => setConsignee(e.target.value)} disabled={loadingConsignees}>
+            <option value="">{loadingConsignees ? "Loading…" : "Choose an ERP importer / exporter…"}</option>
             {consignees.map((c) => <option key={c} value={c}>{c}</option>)}
           </Select>
           <div>
@@ -443,7 +443,7 @@ export function CombinedDescriptionConfigModal({
 
         {!consignee ? (
           <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400 dark:border-slate-700">
-            Pick a consignee above to configure their Combined Description format.
+            Pick an ERP importer / exporter above to configure their Combined Description format.
           </p>
         ) : loadingConfig ? (
           <p className="text-sm text-slate-400">Loading…</p>
@@ -619,7 +619,7 @@ export function CombinedDescriptionConfigModal({
                   <Button variant="secondary" size="sm" onClick={addSet}>+ Add another set</Button>
                   <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                     A second set lets different products carry a different description — set 1 for products 1-3, set 2 for 4-6, and so on.
-                    A new set starts as a copy of set 1. Only set 1 is remembered for this consignee's future jobs.
+                    A new set starts as a copy of set 1. Only set 1 is remembered for this ERP importer / exporter's future jobs.
                   </p>
                 </div>
               )}
