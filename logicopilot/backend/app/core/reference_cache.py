@@ -309,6 +309,21 @@ def lookup_reference_ai_assisted(
     ) or None
 
 
+def _is_list_field(db: Session, custom_field_id: str | None) -> bool:
+    """A field whose key holds a LIST of answers - one row per branch of a company: the branch
+    level of the ERP masters (app/core/erp_ui_fields.MASTER_FIELDS - ERP Quotation Branch,
+    ERP Importer Branch)."""
+    if not custom_field_id:
+        return False
+    from app.core.erp_ui_fields import master_of
+    from app.models.custom_field import CustomField
+
+    cf = db.get(CustomField, custom_field_id)
+    m = master_of(cf.label_name if cf else None)
+    return bool(m and m.get("level") == "branch")
+
+
+
 def remember_reference(
     db: Session, custom_field_id: str | None = None, match_values=None, resolved_value: str = "",
     *, mark_id: str | None = None, fuzzy: bool = False,
@@ -358,10 +373,41 @@ def remember_reference(
             )
             .first()
         )
-    if row is not None:
-        if row.resolved_value != value:
+    if row is not None and row.resolved_value != value:
+        # A key that holds SEVERAL answers - one row per branch of a company (ERP Quotation /
+        # Importer Branch) - must never have one of them overwritten by the next save. That is
+        # how EXPEDITORS' Sea Import branches became the company name, one save at a time
+        # (production, Dec 2026). For such a key: an answer already on file needs nothing, the
+        # key's own name is never its answer, anything else is ADDED. A key with one answer
+        # keeps the old rule: a correction replaces it.
+        siblings = (
+            db.query(CustomFieldReferenceValue)
+            .filter(
+                *_owner_filter(custom_field_id, mark_id),
+                CustomFieldReferenceValue.match_value_1 == row.match_value_1,
+                CustomFieldReferenceValue.match_value_2 == row.match_value_2,
+                CustomFieldReferenceValue.match_value_3 == row.match_value_3,
+                CustomFieldReferenceValue.match_value_4 == row.match_value_4,
+            )
+            .all()
+        )
+        if len(siblings) > 1 or _is_list_field(db, custom_field_id):
+            norm = " ".join(value.upper().split())
+            if any(" ".join((r.resolved_value or "").upper().split()) == norm for r in siblings):
+                return
+            if any(" ".join((k or "").upper().split()) == norm for k in slots if k):
+                logger.info("reference cache: not learning %r as an answer for itself (%s)", value, slots)
+                return
+            row = None
+        else:
             logger.info("reference cache: updating %s (was %r, now %r)", slots, row.resolved_value, value)
             row.resolved_value = value
+            return
+    elif row is not None:
+        return
+    if _is_list_field(db, custom_field_id) and any(
+            " ".join((k or "").upper().split()) == " ".join(value.upper().split()) for k in slots if k):
+        logger.info("reference cache: not learning %r as an answer for itself (%s)", value, slots)
         return
     owner = f"custom field {custom_field_id}" if custom_field_id else f"mark {mark_id}"
     logger.info("reference cache: learned %s -> %r for %s", slots, value, owner)
