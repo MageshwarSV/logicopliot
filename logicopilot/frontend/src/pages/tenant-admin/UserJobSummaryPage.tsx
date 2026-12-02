@@ -9,7 +9,7 @@ import {
 } from "../../components/ui/icons";
 import { FIELD_CLASS, OUTLINE_BTN } from "../../components/tenant-admin/masterDataUi";
 import * as reportsApi from "../../api/reports";
-import type { UserJobSummary } from "../../api/reports";
+import type { UserJobSummary, UserJobSummaryParams } from "../../api/reports";
 
 type Period = "today" | "yesterday" | "this_month" | "last_month" | "custom";
 
@@ -54,11 +54,33 @@ function errorText(err: unknown, fallback: string): string {
   return axios.isAxiosError(err) ? err.response?.data?.detail ?? fallback : fallback;
 }
 
-/** Reports -> User Job Summary (Tenant Admin). Per user, for one operation and period: jobs
- *  that arrived, how many reached the ERP, and how many are still pending. */
+/** Reports -> User Job Summary (Tenant Admin). Per user, for one operation, branch and period:
+ *  jobs that arrived, how many reached the ERP, and how many are still pending. */
 export function UserJobSummaryPage() {
+  return (
+    <AppShell
+      title="Reports – User Job Summary"
+      subtitle="Track user-wise job progress for the selected operation, branch and period."
+      icon={<ChartBarIcon className="h-6 w-6" />}
+    >
+      <UserJobSummaryReport load={reportsApi.getUserJobSummary} download={reportsApi.downloadUserJobSummary} />
+    </AppShell>
+  );
+}
+
+/** The report itself - also Production Support -> User Job Summary, which adds the Customer
+ *  choice (`withCustomer`) and loads across customers. */
+export function UserJobSummaryReport({ load, download, withCustomer = false }: {
+  load: (p: UserJobSummaryParams) => Promise<UserJobSummary>;
+  download: (p: UserJobSummaryParams) => Promise<void>;
+  withCustomer?: boolean;
+}) {
   // "" = All operations (the default); otherwise one operation, e.g. "Sea Import".
   const [mode, setMode] = useState<string>("");
+  // "" = All branches (the default); otherwise one ERP branch, e.g. "Bangalore".
+  const [branch, setBranch] = useState<string>("");
+  // Production Support: "" = All customers.
+  const [customer, setCustomer] = useState<string>("");
   const [period, setPeriod] = useState<Period>("today");
   const [custom, setCustom] = useState(() => rangeFor("this_month"));
   const [data, setData] = useState<UserJobSummary | null>(null);
@@ -68,15 +90,17 @@ export function UserJobSummaryPage() {
 
   const range = useMemo(() => (period === "custom" ? custom : rangeFor(period)), [period, custom]);
   const customInvalid = period === "custom" && (!custom.from || !custom.to || custom.to < custom.from);
-  const params = useMemo(() => ({ mode: mode || undefined, date_from: range.from, date_to: range.to }), [mode, range]);
+  const params = useMemo(() => ({
+    mode: mode || undefined, branch: branch || undefined, tenant_id: (withCustomer && customer) || undefined,
+    date_from: range.from, date_to: range.to,
+  }), [mode, branch, customer, withCustomer, range]);
 
   useEffect(() => {
     if (customInvalid) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
-    reportsApi
-      .getUserJobSummary(params)
+    load(params)
       .then((d) => {
         if (cancelled) return;
         setData(d);
@@ -92,7 +116,7 @@ export function UserJobSummaryPage() {
   async function exportReport() {
     setExporting(true);
     try {
-      await reportsApi.downloadUserJobSummary(params);
+      await download(params);
     } catch (err) {
       setError(errorText(err, "Could not export the report."));
     } finally {
@@ -101,14 +125,11 @@ export function UserJobSummaryPage() {
   }
 
   const totals = data?.totals ?? { total: 0, completed: 0, failed: 0, pending: 0 };
-  const showData = Boolean(data) && (data?.mode ?? "") === mode;
+  const showData = Boolean(data) && (data?.mode ?? "") === mode && (data?.branch ?? "") === branch;
+  const showCustomer = withCustomer && !customer;
+  const branches = data?.branches ?? [];
 
   return (
-    <AppShell
-      title="Reports – User Job Summary"
-      subtitle="Track user-wise job progress for the selected operation and period."
-      icon={<ChartBarIcon className="h-6 w-6" />}
-    >
       <div className="space-y-5">
         {error && <Alert>{error}</Alert>}
 
@@ -116,11 +137,11 @@ export function UserJobSummaryPage() {
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">Operation</span>
             <div className="flex flex-wrap gap-1 rounded-xl border border-slate-200 p-1 dark:border-slate-700">
-              <Segment active={mode === ""} onClick={() => setMode("")} strong>
+              <Segment active={mode === ""} onClick={() => { setMode(""); setBranch(""); }} strong>
                 <LayersIcon className="h-4 w-4" /> All
               </Segment>
               {(data?.modes ?? []).map((m) => (
-                <Segment key={m} active={mode === m} onClick={() => setMode(m)} strong>
+                <Segment key={m} active={mode === m} onClick={() => { setMode(m); setBranch(""); }} strong>
                   {modeIcon(m)} {m}
                 </Segment>
               ))}
@@ -147,6 +168,25 @@ export function UserJobSummaryPage() {
               </div>
             )}
           </div>
+          {withCustomer && (
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">Customer</span>
+              <select value={customer} onChange={(e) => { setCustomer(e.target.value); setMode(""); setBranch(""); }} className={`${FIELD_CLASS} w-64`} aria-label="Customer">
+                <option value="">All customers</option>
+                {(data?.customers ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">Branch</span>
+            <div className="flex flex-wrap gap-1">
+              <Segment active={branch === ""} onClick={() => setBranch("")}>All branches</Segment>
+              {branches.map((b) => (
+                <Segment key={b} active={branch === b} onClick={() => setBranch(b)}>{b}</Segment>
+              ))}
+              {branch && !branches.includes(branch) && <Segment active onClick={() => setBranch("")}>{branch}</Segment>}
+            </div>
+          </div>
         </Card>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -170,7 +210,8 @@ export function UserJobSummaryPage() {
               <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">User-wise Job Summary</h2>
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 Jobs that arrived {range.from === range.to ? `on ${fmt(range.from)}` : `from ${fmt(range.from)} to ${fmt(range.to)}`}
-                {mode ? ` · ${mode}` : " · all operations"}. ERP Completed = reached the ERP; Failed = the ERP entry failed; Pending = not yet.
+                {mode ? ` · ${mode}` : " · all operations"}{branch ? ` · ${branch}` : " · all branches"}
+                {withCustomer ? (customer ? ` · ${(data?.customers ?? []).find((c) => c.id === customer)?.name ?? ""}` : " · all customers") : ""}. ERP Completed = reached the ERP; Failed = the ERP entry failed; Pending = not yet.
               </p>
             </div>
             <button type="button" className={OUTLINE_BTN} disabled={!showData || exporting || customInvalid} onClick={exportReport}>
@@ -183,7 +224,7 @@ export function UserJobSummaryPage() {
           ) : loading && !showData ? (
             <p className="py-12 text-center text-sm text-slate-500">Loading…</p>
           ) : !data?.users.length ? (
-            <p className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">No jobs arrived for this operation in this period.</p>
+            <p className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">No jobs arrived for this operation{branch ? " and branch" : ""} in this period.</p>
           ) : (
             <div className={`overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 ${loading ? "opacity-60" : ""}`}>
               <table className="w-full text-sm">
@@ -191,6 +232,7 @@ export function UserJobSummaryPage() {
                   <tr className="bg-indigo-50/70 text-slate-800 dark:bg-slate-800/60 dark:text-slate-100">
                     <th className="w-20 border-r border-slate-200 px-4 py-3 text-center font-semibold dark:border-slate-700">S.No</th>
                     <th className="border-r border-slate-200 px-4 py-3 text-left font-semibold dark:border-slate-700">User</th>
+                    {showCustomer && <th className="border-r border-slate-200 px-4 py-3 text-left font-semibold dark:border-slate-700">Customer</th>}
                     <th className="border-r border-slate-200 px-4 py-3 text-center font-semibold dark:border-slate-700">Total Jobs</th>
                     <th className="border-r border-slate-200 px-4 py-3 text-center font-semibold dark:border-slate-700">ERP Completed Jobs</th>
                     <th className="border-r border-slate-200 px-4 py-3 text-center font-semibold dark:border-slate-700">Failed Jobs</th>
@@ -207,6 +249,7 @@ export function UserJobSummaryPage() {
                           <span className={`font-medium ${r.user_id ? "text-slate-900 dark:text-slate-100" : "italic text-slate-500"}`}>{r.name}</span>
                         </div>
                       </td>
+                      {showCustomer && <td className="border-r border-slate-100 px-4 py-2.5 text-slate-600 dark:border-slate-800 dark:text-slate-300">{r.customer || "—"}</td>}
                       <td className="border-r border-slate-100 px-4 py-2.5 text-center tabular-nums text-slate-800 dark:border-slate-800 dark:text-slate-100">{r.total}</td>
                       <td className="border-r border-slate-100 px-4 py-2.5 text-center tabular-nums text-slate-800 dark:border-slate-800 dark:text-slate-100">{r.completed}</td>
                       <td className="border-r border-slate-100 px-4 py-2.5 text-center dark:border-slate-800"><FailedPill value={r.failed} /></td>
@@ -216,7 +259,7 @@ export function UserJobSummaryPage() {
                 </tbody>
                 <tfoot>
                   <tr className="bg-indigo-50/70 text-base font-bold text-slate-900 dark:bg-slate-800/60 dark:text-slate-50">
-                    <td colSpan={2} className="border-r border-slate-200 px-4 py-3 text-center dark:border-slate-700">Total</td>
+                    <td colSpan={showCustomer ? 3 : 2} className="border-r border-slate-200 px-4 py-3 text-center dark:border-slate-700">Total</td>
                     <td className="border-r border-slate-200 px-4 py-3 text-center tabular-nums dark:border-slate-700">{totals.total}</td>
                     <td className="border-r border-slate-200 px-4 py-3 text-center tabular-nums dark:border-slate-700">{totals.completed}</td>
                     <td className="border-r border-slate-200 px-4 py-3 text-center dark:border-slate-700"><FailedPill value={totals.failed} large /></td>
@@ -228,7 +271,6 @@ export function UserJobSummaryPage() {
           )}
         </Card>
       </div>
-    </AppShell>
   );
 }
 

@@ -67,6 +67,7 @@ import { SupportPerformancePage } from "../pages/support/SupportPerformancePage"
 import { SupportJobsPage } from "../pages/support/SupportJobsPage";
 import { SupportCustomersPage } from "../pages/support/SupportCustomersPage";
 import { SupportActivityPage } from "../pages/support/SupportActivityPage";
+import { SupportUserJobSummaryPage } from "../pages/support/SupportUserJobSummaryPage";
 import { SaasFinanceCustomersPage } from "../pages/saas-finance/CustomersPage";
 import { SaasFinanceCustomerDetailPage } from "../pages/saas-finance/CustomerDetailPage";
 import { SaasFinanceUsageBillingPage } from "../pages/saas-finance/UsageBillingPage";
@@ -583,6 +584,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["support"]}>
             <SupportJobsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/support/user-summary"
+        element={
+          <ProtectedRoute allowedRoles={["support"]}>
+            <SupportUserJobSummaryPage />
           </ProtectedRoute>
         }
       />

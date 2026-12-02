@@ -33,6 +33,7 @@ The same data is on the phone through the **Cargora Support app** (see the Suppo
 | Failed / Delayed Jobs | `/support/issues` | Open problems with reason, age and Retry; tabs All / Extraction / ERP / Other; "show handled" |
 | Processing Performance | `/support/performance` | Average and slowest (90th percentile) time per stage against the SLA, and the jobs that went over |
 | Customer View | `/support/customers` | Per customer: jobs this period, submitted, failed, in progress, open problems, last job |
+| User Job Summary | `/support/user-summary` | The Tenant Admin User Job Summary across customers: Customer (default All customers - each user then shows their customer), Operation, Branch (default All branches), Period; Export to Excel. Read-only |
 | Issues & Resolution | `/support/activity` | The support log: notes, customer calls, handled, retries, alerts - and a form to log a call or note |
 
 Period pickers default to **Today** (also 7 days / this month). Times are shown in IST.

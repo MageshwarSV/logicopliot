@@ -104,42 +104,56 @@ export async function login(serverUrl: string, email: string, password: string, 
   return user;
 }
 
-/** The server's session ended (it lasts while the app is used): sign in again with the
- *  remembered email + password, if Remember me was on. */
-async function reLogin(): Promise<boolean> {
+// "offline" is NOT "signed out". No signal (or the server restarting during a deploy) at the
+// moment the access token expired used to wipe the session and show the login screen.
+type Renew = "ok" | "offline" | "failed";
+
+/** The server's session ended: sign in again with the remembered email + password, if
+ *  Remember me was on. */
+async function reLogin(): Promise<Renew> {
   const email = await SecureStore.getItemAsync(K_EMAIL);
   const pass = await SecureStore.getItemAsync(K_PASS);
-  if (!email || !pass) return false;
+  if (!email || !pass) return "failed";
   try {
     await login(server, email, pass, true);
-    return true;
+    return "ok";
   } catch (e) {
-    // Wrong password now (changed on the website) - forget it and ask.
-    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) await SecureStore.deleteItemAsync(K_PASS);
-    return false;
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+      // Wrong password now (changed on the website) - forget it and ask.
+      await SecureStore.deleteItemAsync(K_PASS);
+      return "failed";
+    }
+    if (e instanceof ApiError && e.status < 500) return "failed";
+    return "offline";      // network error or 5xx: keep the session, try again later
   }
 }
 
-let refreshing: Promise<boolean> | null = null;
+let refreshing: Promise<Renew> | null = null;
 
-async function doRefresh(): Promise<boolean> {
+async function doRefresh(): Promise<Renew> {
   if (!refresh) return reLogin();
+  let res: Response;
   try {
-    const res = await fetch(`${server}/api/v1/auth/refresh`, {
+    res = await fetch(`${server}/api/v1/auth/refresh`, {
       method: "POST",
       headers: BASE_HEADERS,
       body: JSON.stringify({ refresh_token: refresh, token_response: true }),
     });
-    if (!res.ok) return reLogin();
+  } catch {
+    return "offline";
+  }
+  if (res.status >= 500) return "offline";
+  if (!res.ok) return reLogin();
+  try {
     const body = await res.json();
     await saveTokens(body.tokens.access_token, body.tokens.refresh_token);
-    return true;
+    return "ok";
   } catch {
-    return false;          // no network - keep the session, try again later
+    return "offline";
   }
 }
 
-function refreshOnce(): Promise<boolean> {
+function refreshOnce(): Promise<Renew> {
   if (!refreshing) refreshing = doRefresh().finally(() => (refreshing = null));
   return refreshing;
 }
@@ -155,7 +169,11 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   let res = await call();
-  if (res.status === 401 && (await refreshOnce())) res = await call();
+  if (res.status === 401) {
+    const renewed = await refreshOnce();
+    if (renewed === "offline") throw new ApiError(0, "Can't reach Cargora - check the connection and pull to refresh.");
+    if (renewed === "ok") res = await call();
+  }
   if (res.status === 401) {
     await saveTokens(null, null);
     onSignedOut?.();
@@ -165,10 +183,11 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   return (await res.json()) as T;
 }
 
-/** Called once at start: no session but Remember me is on - sign in by itself. */
+/** Called once at start: no session but Remember me is on - sign in by itself. With no
+ *  signal the remembered password still counts: open the app, and sign in once it's back. */
 export async function ensureSession(): Promise<boolean> {
   if (refresh) return true;
-  return reLogin();
+  return (await reLogin()) !== "failed";
 }
 
 export async function logout(pushToken: string | null) {

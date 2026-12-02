@@ -629,3 +629,38 @@ def test_alert(db: Session = Depends(get_db), _user: User = Depends(_desk)) -> d
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"Could not send: {exc}")
     return {"ok": True, "sent_to": to}
+
+
+# ------------------------------------------------------------------ user job summary (2026-12-03)
+
+def _user_summary(db: Session, user: User, date_from: str, date_to: str, tenant_id: str | None,
+                  mode: str | None, branch: str | None) -> dict:
+    """Reports -> User Job Summary for Production Support: the Tenant Admin report
+    (jobs._user_job_summary), for one customer or for all of them (then each user shows their
+    customer). Read-only."""
+    from app.api.v1.jobs import _user_job_summary
+    from app.core.deps import TenantScope
+
+    if tenant_id and db.get(Tenant, tenant_id) is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    scope = TenantScope(tenant_id=tenant_id or None, is_super_admin=not tenant_id)
+    data = _user_job_summary(db, scope, user, mode or None, date_from, date_to, branch or None)
+    data["customers"] = [{"id": t.id, "name": t.name}
+                         for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all()]
+    data["customer_id"] = tenant_id or None
+    data["customer_name"] = next((c["name"] for c in data["customers"] if c["id"] == tenant_id), None)
+    return data
+
+
+@router.get("/user-summary")
+def user_summary(date_from: str, date_to: str, tenant_id: str | None = None, mode: str | None = None,
+                 branch: str | None = None, db: Session = Depends(get_db), user: User = Depends(_desk)) -> dict:
+    return _user_summary(db, user, date_from, date_to, tenant_id, mode, branch)
+
+
+@router.get("/user-summary/export")
+def user_summary_export(date_from: str, date_to: str, tenant_id: str | None = None, mode: str | None = None,
+                        branch: str | None = None, db: Session = Depends(get_db), user: User = Depends(_desk)):
+    from app.api.v1.jobs import user_job_summary_xlsx
+
+    return user_job_summary_xlsx(_user_summary(db, user, date_from, date_to, tenant_id, mode, branch))

@@ -99,7 +99,8 @@ Emails**) and a tab per shipment mode. Jobs open read-only for you.
 - **Operations → Reports → Activity & Billing**: Job Activity, Monthly Usage, Billing Summary,
   Revenue Trend and Outstanding Payments, with **Export CSV** / **Export Excel**.
 - **Reports → User Job Summary**: per user, Total / ERP Completed / Pending / Failed jobs for an
-  operation and a date range.
+  operation, a **branch** (the job's ERP branch, as in the Jobs list; default **All branches**) and a
+  date range. With one branch picked, only users with jobs on it are listed.
 
 ## 8. How to see usage and pay invoices
 - **Billing & Finance → Usage & Consumption**: pages processed this month by shipment type
