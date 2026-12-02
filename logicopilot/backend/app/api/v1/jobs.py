@@ -35,6 +35,7 @@ from app.core.classifier_common import AIServiceUnavailable, classifier_module
 from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
 from app.core.line_fallback import apply_line_fallbacks
 from app.core import document_samples
+from app.core import returnable_defaults
 from app.core.page_filter import (
     claim_fingerprint,
     kept_page_to_original,
@@ -10702,6 +10703,12 @@ def run_extraction(
                              tenant_id=job.tenant_id, doc_text=_text)
         _pf.run(on_done=lambda d, t: _xprog.publish(job.id, "ai", d, t))
 
+    # What this customer's returnable-packaging lines should say - read once for the whole
+    # run, because it is the same handful of rows for every document of the job. An empty list
+    # (no rules set, which is every customer until someone sets one) means the crate rows are
+    # left exactly as the reader returned them.
+    _returnable_rules = returnable_defaults.load_rules(db, group.id)
+
     # The documents the loop below will actually read - for its "document N of M".
     _loop_total = sum(1 for t in group.documents for d in docs_by_tdoc.get(t.id, [])
                       if d.file_path is not None and t.marks
@@ -11153,6 +11160,14 @@ def run_extraction(
             # converted in the next (JOB-5B0B6D) - see extraction.reconcile_row_numbers.
             for _note in reconcile_row_numbers(rows):
                 logger.warning("job %s, %s: numbers settled - %s", job.reference, tdoc.name, _note)
+            # The returnable-packaging table prints a material number, a container marking, a
+            # count and a price - never what the crate is called, its unit or its origin. Those
+            # come from the customer's own defaults (Tenant Admin > Master Data > Returnable
+            # Packaging), and only into a field the invoice itself left empty.
+            _rp_filled = returnable_defaults.apply(rows, _returnable_rules)
+            if _rp_filled:
+                logger.warning("job %s, %s: returnable packaging - %d value(s) from this "
+                               "customer's defaults", job.reference, tdoc.name, _rp_filled)
             for i, row in enumerate(rows, start=1):
                 for mark in multi_marks:
                     value = row.get(mark.label_name)

@@ -412,6 +412,7 @@ export function AppShell({
                         { label: "ERP Master Data – Importer", to: "/tenant-admin/master-data/importer" },
                         { label: "ERP Master Data – Quotation", to: "/tenant-admin/master-data/quotation" },
                         { label: "CTH Master", to: "/tenant-admin/master-data/cth" },
+                        { label: "Returnable Packaging", to: "/tenant-admin/master-data/returnable" },
                         { label: "Indian Customs Tariff (ICEGATE)", to: "/tenant-admin/master-data/customs-tariff" },
                         { label: "Zip Passwords", to: "/tenant-admin/master-data/zip-passwords" },
                         { label: "Shipments", to: "/tenant-admin/customers" },

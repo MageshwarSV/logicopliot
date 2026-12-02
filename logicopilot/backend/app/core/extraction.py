@@ -836,6 +836,11 @@ ROW_IS_A_PRODUCT = (
 # item_material_code and Customer Part code on 4 of 9 runs of that same document. Wording alone
 # could not be trusted to stay inside its own table, so the paragraph is added only to the
 # prompt for a document whose own text actually prints such a table - see _returnable_rows_rule.
+# What a returnable-packaging row is described as. The row reader is told to use exactly this
+# wording, and app/core/returnable_defaults.py recognises a crate row by it - one spelling, in
+# one place, or the two would drift and a customer's crate defaults would silently stop firing.
+RETURNABLE_ROW_DESCRIPTION = "RETURNABLE PACKAGING"
+
 RETURNABLE_PACKAGING_ROWS = (
     "RETURNABLE PACKAGING IS ALSO PRODUCT ROWS. This document prints a SECOND, SEPARATE table "
     "headed \"DETAILS OF RETURNABLE PACKAGING\" (or similar) listing the crates, containers, "
@@ -852,7 +857,8 @@ RETURNABLE_PACKAGING_ROWS = (
     "table's own PRICE into its EXTENDED PRICE; a \"QUANTITY\" column in that table merely "
     "restates the invoice item's GOODS quantity, is printed on only some rows, and is never the "
     "crate row's quantity; (d) its PRICE is the unit price and its EXTENDED PRICE is the "
-    "amount. Describe such a row by what it generically IS - \"RETURNABLE PACKAGING\". Wording "
+    "amount. Describe such a row by what it generically IS - \"" + RETURNABLE_ROW_DESCRIPTION
+    + "\". Wording "
     "such as \"free of cost\", \"on returnable basis\" or \"value given for customs purposes "
     "only\" does NOT exclude these rows. Never return that table's TOTAL line as a row. The "
     "document's own MAIN item table is never read using this paragraph: its rows must come back "
