@@ -4510,8 +4510,8 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     if mark_show_if or cf_show_if:
         for f in fvs:
             _vals_by_label.setdefault(f.label_name, []).append(
-                (f.row_index, f.set_index, (f.corrected_value if f.corrected_value is not None
-                                            else f.extracted_value) or ""))
+                (f.row_index, f.set_index, f.job_document_id,
+                 (f.corrected_value if f.corrected_value is not None else f.extracted_value) or ""))
 
     def _shown(fv) -> bool:
         cond = mark_show_if.get(fv.mark_id) or cf_show_if.get(fv.custom_field_id)
@@ -4519,9 +4519,14 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
             return True
         seen = _vals_by_label.get(cond["field"], [])
         if fv.row_index is not None:
-            seen = [v for r, st, v in seen if r == fv.row_index and (st or 1) == (fv.set_index or 1)]
+            line = [(d, v) for r, st, d, v in seen
+                    if r == fv.row_index and (st or 1) == (fv.set_index or 1)]
+            # Its OWN invoice's deciding value first: two invoices can both be set 1 / line 1
+            # (JOB-00A886), and the other invoice's 03 must not keep this one's DEEC showing.
+            own = [v for d, v in line if fv.job_document_id and d == fv.job_document_id]
+            seen = own or [v for _d, v in line]
         else:
-            seen = [v for _r, _st, v in seen]
+            seen = [v for _r, _st, _d, v in seen]
         return _show_met(cond, seen)
 
     field_values = []
