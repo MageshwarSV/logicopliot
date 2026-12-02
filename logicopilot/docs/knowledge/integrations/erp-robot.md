@@ -85,7 +85,11 @@ submit.
   text) or "is this element on screen", polling for a few seconds because popups are often still
   drawing. If the step has an iframe chain, the test looks **only inside that frame** - for example
   "is Chennai in the branch popup", not "is Chennai anywhere on the page", because the header also
-  shows the current branch.
+  shows the current branch. With `match: "contains"` the text test reads every frame's visible
+  text instead of looking for one element whose text is exactly it - needed for the ERP's Excel
+  import panels ("Invalid Data Found", "Warnings Found."), whose heading sits in a plain panel
+  mixed with other markup. 4S Logistics' scripts use it right after the Excel upload to stop the
+  run on either message.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did

@@ -110,10 +110,13 @@ class ErpStep(BaseModel):
     # action "if_else": test the screen, run ONE of two recorded step sequences, then carry on.
     #   cond        "text" (default) - the value (field_label / value) is on screen as the
     #               exact text of something, in any frame; "element" - `selector` is on screen.
+    #   match       "contains" - the text anywhere in any frame's visible text (an ERP panel
+    #               whose heading is mixed with other markup); empty = exact text (default).
     #   timeout     seconds to keep looking before deciding "not there" (default 5).
     #   then_steps  run when the test passes;  then_goto  step number (1-based) to continue at
     #   else_steps  run when it fails;         else_goto  afterwards - empty = the next step.
     cond: str | None = None
+    match: str | None = None
     then_steps: list["ErpStep"] | None = None
     else_steps: list["ErpStep"] | None = None
     then_goto: int | None = None
