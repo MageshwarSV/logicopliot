@@ -117,8 +117,9 @@ lists what it filled so the customer can check it in the ERP.
 In Production Support (`api/v1/support.py`, `SupportJobsPage.tsx`) an auto job still shows its
 **owner** - the operator it is assigned to, else who created it - with a **"Auto ERP"** tag. Only a
 job with no owner shows "Auto ERP" as the user. The Support overview counts auto-submitted and
-manually submitted jobs separately. On the job screen (`JobRunPage.tsx`) the Auto ERP note shows
-what was sent, picked or held.
+manually submitted jobs separately. The job screen (`JobRunPage.tsx`) does **not** show the Auto
+ERP checklist (removed 2026-12-02 on the user's request); the note is still kept on the job
+(`jobs.auto_erp_note`) and in its history.
 
 ## Failures
 An auto job that fails in the ERP behaves like any failed job: "Failed" with the ERP's reason (and

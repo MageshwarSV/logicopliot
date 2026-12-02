@@ -24,7 +24,6 @@ import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import { FloatingPanel } from "../../components/ui/FloatingPanel";
 import * as jobsApi from "../../api/jobs";
-import { AutoErpChecklist } from "./AutoErpChecklist";
 import { searchTariff, type TariffCode } from "../../api/customsTariff";
 import { CombinedDescriptionConfigModal } from "./CombinedDescriptionConfigModal";
 import { ProductQuantityUnitsModal } from "./ProductQuantityUnitsModal";
@@ -2863,18 +2862,9 @@ export function JobRunPage() {
           </div>
         </div>
       )}
-      {/* Auto ERP Submission: a checklist of every value it filled, each changed or confirmed in
-          place (AutoErpChecklist.tsx; agreed with Mageshwar 2026-11-30). A job sent before the
-          checklist existed, or held, shows the one-line note as before. */}
-      {job.auto_erp_note && (
-        <AutoErpChecklist
-          jobId={job.id}
-          note={job.auto_erp_note}
-          held={!job.auto_erp_submitted}
-          canEdit={canEditValues}
-          onChanged={() => { void jobsApi.getJob(job.id).then(setJob).catch(() => {}); }}
-        />
-      )}
+      {/* The Auto ERP Submission checklist (AutoErpChecklist.tsx) is not shown on the job screen
+          - removed on the user's request 2026-12-02. The note is still kept on the job
+          (jobs.auto_erp_note) and the job's history; put the component back here to show it. */}
       {/* What came with the mail/upload but could not be read - a password-protected zip, a
           damaged one, a file type that is not read - so nothing is missed without a trace. */}
       {job.attachment_notes?.large_zip && job.status === "draft" && (
