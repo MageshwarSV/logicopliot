@@ -2416,8 +2416,27 @@ def job_activity_chart(
     return JobActivityChartOut(days=days, pending_jobs=pending_jobs)
 
 
+def _erp_branches(db: Session, jobs: list) -> dict[str, str]:
+    """{job id: ERP branch} for many jobs at once - the same value _erp_branch reads one job at a
+    time (its template's ERP script branch field), in one query per batch."""
+    fields = {j.group_id: _branch_field_for(db, j.group_id) for j in jobs}
+    labels = {f for f in fields.values() if f}
+    out: dict[str, str] = {}
+    if not labels:
+        return out
+    ids = [j.id for j in jobs if fields.get(j.group_id)]
+    want = {j.id: fields[j.group_id] for j in jobs if fields.get(j.group_id)}
+    for i in range(0, len(ids), 500):
+        for fv in (db.query(JobFieldValue)
+                   .filter(JobFieldValue.job_id.in_(ids[i:i + 500]), JobFieldValue.row_index.is_(None),
+                           JobFieldValue.label_name.in_(labels)).all()):
+            if fv.label_name == want.get(fv.job_id) and (fv.value or "").strip():
+                out[fv.job_id] = fv.value.strip()
+    return out
+
+
 def _user_job_summary(db: Session, scope: TenantScope, user: User, mode: str | None,
-                      date_from: str, date_to: str) -> dict:
+                      date_from: str, date_to: str, branch: str | None = None) -> dict:
     """Reports -> User Job Summary. For the chosen operation and period (IST dates, both ends
     inclusive): per user, the jobs that ARRIVED in the period (Total), how many of those have
     reached the ERP (ERP Completed - the same _category_condition("submitted") rule as the
@@ -2455,6 +2474,14 @@ def _user_job_summary(db: Session, scope: TenantScope, user: User, mode: str | N
     }
     if mode:
         jobs = [j for j in jobs if (group_modes.get(j.group_id) or _shipment_mode(db, j)) == mode]
+    # ERP branch (the Jobs list's ERP Branch): the branches seen in this operation and period
+    # are offered as the filter; none picked = every branch (2026-12-03).
+    job_branch = _erp_branches(db, jobs)
+    branches = sorted(set(job_branch.values()), key=str.lower)
+    if branch:
+        jobs = [j for j in jobs if job_branch.get(j.id, "") == branch]
+    cross_tenant = scope.tenant_id is None
+    tenant_names = {t.id: t.name for t in db.query(Tenant).all()} if cross_tenant else {}
 
     users_by_id: dict[str, User] = {}
     rows: dict[str, dict] = {}
@@ -2464,13 +2491,17 @@ def _user_job_summary(db: Session, scope: TenantScope, user: User, mode: str | N
             "user_id": u.id if u else None,
             "name": (u.full_name.strip() if u and u.full_name else None) or "Unassigned",
             "avatar_url": getattr(u, "avatar_url", None) if u else None,
+            # Across customers (Production Support): whose user this is.
+            "customer": tenant_names.get(u.tenant_id or "", "") if (u and cross_tenant) else "",
             "total": 0, "completed": 0, "failed": 0, "pending": 0,
         })
 
     # Every active operator (Gate Keeper) of this tenant who works this operation is listed,
     # with 0s when they had no jobs - by request, so an idle user is visible rather than missing.
     # Operators own jobs (creator / mail-routed); other roles appear only if they have jobs.
-    if scope.tenant_id is not None:
+    # Not when one branch is picked: an operator is not tied to a branch, so only those with jobs
+    # on it are listed then.
+    if scope.tenant_id is not None and not branch:
         operators = scoped_query(db, User, scope).filter(User.role == OPERATOR, User.is_active.is_(True)).all()
         for op in operators:
             if mode and op.assigned_modes and mode not in op.assigned_modes:
@@ -2496,8 +2527,8 @@ def _user_job_summary(db: Session, scope: TenantScope, user: User, mode: str | N
             r["pending"] += 1
     ordered = sorted(rows.values(), key=lambda r: (r["user_id"] is None, -r["total"], r["name"].lower()))
     totals = {k: sum(r[k] for r in ordered) for k in ("total", "completed", "failed", "pending")}
-    return {"modes": modes, "mode": mode, "date_from": d_from.isoformat(), "date_to": d_to.isoformat(),
-            "users": ordered, "totals": totals}
+    return {"modes": modes, "mode": mode, "branches": branches, "branch": branch or None,
+            "date_from": d_from.isoformat(), "date_to": d_to.isoformat(), "users": ordered, "totals": totals}
 
 
 @router.get("/jobs/user-summary")
@@ -2505,11 +2536,12 @@ def user_job_summary(
     date_from: str,
     date_to: str,
     mode: str | None = None,
+    branch: str | None = None,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
     user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN)),
 ) -> dict:
-    return _user_job_summary(db, scope, user, mode or None, date_from, date_to)
+    return _user_job_summary(db, scope, user, mode or None, date_from, date_to, branch or None)
 
 
 @router.get("/jobs/user-summary/export")
@@ -2517,31 +2549,39 @@ def user_job_summary_export(
     date_from: str,
     date_to: str,
     mode: str | None = None,
+    branch: str | None = None,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
     user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN)),
 ):
     """The same table as an Excel file, with its Total row."""
+    return user_job_summary_xlsx(_user_job_summary(db, scope, user, mode or None, date_from, date_to, branch or None))
+
+
+def user_job_summary_xlsx(data: dict):
+    """The User Job Summary table as an Excel download (Tenant Admin and Production Support)."""
     import io
 
     import openpyxl
     from fastapi.responses import Response
     from openpyxl.styles import Font
 
-    data = _user_job_summary(db, scope, user, mode or None, date_from, date_to)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "User Job Summary"
-    ws.append([f"User Job Summary - {data['mode'] or 'All operations'} - {data['date_from']} to {data['date_to']}"])
+    cust = data.get("customer_name")
+    ws.append([f"User Job Summary - {cust + ' - ' if cust else ''}{data['mode'] or 'All operations'} - "
+               f"{data.get('branch') or 'All branches'} - {data['date_from']} to {data['date_to']}"])
     ws["A1"].font = Font(bold=True)
     ws.append([])
-    ws.append(["S.No", "User", "Total Jobs", "ERP Completed Jobs", "Failed Jobs", "Pending Jobs"])
+    with_cust = any(r.get("customer") for r in data["users"])
+    ws.append(["S.No", "User", *(["Customer"] if with_cust else []), "Total Jobs", "ERP Completed Jobs", "Failed Jobs", "Pending Jobs"])
     for c in ws[3]:
         c.font = Font(bold=True)
     for i, r in enumerate(data["users"], start=1):
-        ws.append([i, r["name"], r["total"], r["completed"], r["failed"], r["pending"]])
+        ws.append([i, r["name"], *([r.get("customer", "")] if with_cust else []), r["total"], r["completed"], r["failed"], r["pending"]])
     t = data["totals"]
-    ws.append(["", "Total", t["total"], t["completed"], t["failed"], t["pending"]])
+    ws.append(["", "Total", *([""] if with_cust else []), t["total"], t["completed"], t["failed"], t["pending"]])
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
     ws.column_dimensions["B"].width = 32
@@ -2549,7 +2589,8 @@ def user_job_summary_export(
         ws.column_dimensions[col].width = 20
     buf = io.BytesIO()
     wb.save(buf)
-    stem = f"User_Job_Summary_{(data['mode'] or 'All').replace(' ', '_')}_{data['date_from']}_to_{data['date_to']}"
+    stem = (f"User_Job_Summary_{(data['mode'] or 'All').replace(' ', '_')}"
+            f"{'_' + data['branch'].replace(' ', '_') if data.get('branch') else ''}_{data['date_from']}_to_{data['date_to']}")
     return Response(
         content=buf.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
