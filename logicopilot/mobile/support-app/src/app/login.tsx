@@ -54,11 +54,11 @@ export default function Login() {
         </Text>
 
         <TextInput style={input} placeholder="Email" placeholderTextColor={c.sub} autoCapitalize="none"
-          keyboardType="email-address" autoComplete="email" value={email} onChangeText={setEmail} />
+          keyboardType="email-address" autoComplete="username" textContentType="username" importantForAutofill="yes" value={email} onChangeText={setEmail} />
         <View style={{ justifyContent: "center" }}>
           <TextInput style={[input, { paddingRight: 52 }]} placeholder="Password" placeholderTextColor={c.sub}
             secureTextEntry={!showPass} autoCapitalize="none" autoCorrect={false}
-            autoComplete="password" value={password} onChangeText={setPassword} onSubmitEditing={go} />
+            autoComplete="password" textContentType="password" importantForAutofill="yes" value={password} onChangeText={setPassword} onSubmitEditing={go} />
           <Pressable onPress={() => setShowPass((v) => !v)} hitSlop={12} accessibilityRole="button"
             accessibilityLabel={showPass ? "Hide password" : "Show password"}
             style={{ position: "absolute", right: 14, top: 0, bottom: 12, justifyContent: "center" }}>
