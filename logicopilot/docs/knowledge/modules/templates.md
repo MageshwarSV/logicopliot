@@ -94,7 +94,8 @@ show only when the Scheme Code is 19, 21 or RD (RoDTEP).
 ### "Add row" on a product-card group (`add_row_fields`)
 A Screen Designer product-card group may list `add_row_fields` (set through the API): those of its
 fields an "Add row" button under the group repeats as Set 2, 3, ... on each product line. The
-group's other fields are filled once per line. On Sea/Air Export the DEEC Details group repeats
+group's other fields are filled once per line and sit on top; the repeating ones show in a "Set 1"
+box shaped like the added sets. On Sea/Air Export the DEEC Details group repeats
 Item SNo Part C, Item Type, Description, Quantity and Unit; Regn No, Date, Export Item SNo
 and Export Qty are filled once per line. Set 1 is the group's own boxes; the extra sets are
 saved on the job (`Job.line_extra_sets`, keyed by the group's title - renaming the group loses a

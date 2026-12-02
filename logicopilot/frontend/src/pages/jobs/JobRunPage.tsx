@@ -9146,9 +9146,39 @@ function ExtractionReview({
                               <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
                                 {group.heading}
                               </p>
-                              <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                                {group.items.map(renderCell)}
-                              </div>
+                              {/* With "Add row", the fields filled once per line (DEEC Regn No,
+                                  Date, Export Item SNo, Export Qty) sit on top, and the repeating
+                                  ones in a "Set 1" box shaped like Set 2, 3, ... under it. */}
+                              {(() => {
+                                const repeat = new Set(group.addRow ?? []);
+                                const isRepeat = (fv: JobFieldValue) => repeat.has(screenLayoutRef(fv) ?? "");
+                                const once = group.items.filter((fv) => !isRepeat(fv));
+                                const set1 = group.items.filter(isRepeat);
+                                if (!set1.length) {
+                                  return (
+                                    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                                      {group.items.map(renderCell)}
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <>
+                                    {once.length > 0 && (
+                                      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                                        {once.map(renderCell)}
+                                      </div>
+                                    )}
+                                    <div className="mt-3 rounded-md border border-indigo-100 bg-white/60 p-3 dark:border-indigo-500/20 dark:bg-slate-900/40">
+                                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                                        Set 1
+                                      </p>
+                                      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                                        {set1.map(renderCell)}
+                                      </div>
+                                    </div>
+                                  </>
+                                );
+                              })()}
                               {/* "Add row" (Screen Designer add_row_fields - DEEC Details): the
                                   group's repeating fields again as Set 2, 3, ...; each set is its
                                   own row on the Excel sheet. */}
