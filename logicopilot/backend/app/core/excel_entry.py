@@ -187,6 +187,9 @@ def sheet_plans(config: dict) -> list[dict]:
                 "header_row": int(entry.get("header_row") or 1),
                 "scope": scope if scope in _SCOPES else "job",
                 "columns": entry.get("columns") or [],
+                # Only the lines meeting this get a row on the sheet ({"field", "in"}) - the
+                # DEEC sheet: just the lines whose Scheme Code is 03 (Advance License).
+                "rows_only_if": entry.get("rows_only_if") if isinstance(entry.get("rows_only_if"), dict) else None,
             })
         return plans
     # the original single-sheet shape
@@ -585,6 +588,11 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
         # Apply each column's own width limit, if it has one.
         line = [(v if cap is None or v is None or len(str(v)) <= cap else str(v)[:cap])
                 for v, cap in zip(line, caps)]
+        # A sheet that only takes SOME lines (rows_only_if - the DEEC sheet: scheme 03 lines) skips
+        # the others entirely: no row, no gap. Serials were worked out above from the line's own
+        # position, so ItemSrNo still names the right product.
+        if not _condition_met(plan.get("rows_only_if")):
+            continue
         out.append(line)
     return out
 
