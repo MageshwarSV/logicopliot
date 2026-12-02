@@ -258,13 +258,22 @@ export interface ReturnableRule {
   always_apply: boolean;
 }
 
+export interface ReturnableConsignee {
+  /** The spelling rules are stored under for this customer. */
+  name: string;
+  /** The other spellings this customer's jobs have carried - all covered by the same rules. */
+  also: string[];
+  /** How many rules really apply to this customer, however the next job spells its name. */
+  rules: number;
+}
+
 export interface ReturnableSettings {
   group_id: string;
   name: string;
   marker: string;
   fields: ReturnableField[];
-  /** The customer names this template's own jobs have carried - the match is exact text. */
-  consignees: string[];
+  /** One entry per CUSTOMER whose jobs this template has seen - not one per spelling. */
+  consignees: ReturnableConsignee[];
   rules: ReturnableRule[];
 }
 

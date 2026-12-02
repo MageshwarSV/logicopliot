@@ -87,11 +87,21 @@ def _all_rules(db: Session, group_id: str) -> list[ReturnableRowDefault]:
                       ReturnableRowDefault.label_name).all())
 
 
-def _consignees_seen(db: Session, group_id: str) -> list[str]:
-    """The customer names this template's own jobs have carried.
+def _consignee_groups(db: Session, group_id: str,
+                      rules: list[ReturnableRowDefault]) -> list[dict]:
+    """One entry per CUSTOMER this template's own jobs have carried - not one per spelling.
 
-    Offered as a list because the match is exact text: a name typed from memory, or a second
-    spelling of the same company, is a rule that silently never fires.
+    The names come from the jobs, deliberately, and not from the ERP consignee dump: that dump
+    is the ERP's whole party list (25,141 names on production, 22 of them Allison entities in
+    India, the US, Japan, Shanghai and elsewhere), nearly all of which are the shipper side and
+    will never be a consignee here. The customers that have actually shipped are the useful
+    list.
+
+    One real company arrives under several spellings - "ALLISON TRANSMISSION INDIA PVT LTD" and
+    "ALLISON TRANSMISSION INDIA PVT. LTD" on the same job, Flextronics in four forms - so the
+    spellings are folded with the SAME key the engine matches on. The screen then shows the
+    company once, and its rule count is the count that will really apply, however the next job
+    happens to spell it.
     """
     rows = (db.query(func.coalesce(func.nullif(JobFieldValue.corrected_value, ""),
                                    JobFieldValue.extracted_value))
@@ -100,7 +110,31 @@ def _consignees_seen(db: Session, group_id: str) -> list[str]:
                     JobFieldValue.row_index.is_(None),
                     JobFieldValue.label_name.in_(rd._CONSIGNEE_LABELS))
             .distinct().all())
-    return sorted({(r[0] or "").strip() for r in rows if (r[0] or "").strip()})
+    by_key: dict[str, list[str]] = {}
+    for name in sorted({(r[0] or "").strip() for r in rows if (r[0] or "").strip()}):
+        by_key.setdefault(rd.consignee_match_key(name), []).append(name)
+
+    # A rule may name a spelling no job has carried - it was typed, or that job has aged out.
+    # Keep it listed, or the rule would be impossible to see or edit on the screen.
+    for rule in rules:
+        who = (rule.consignee_key or "").strip()
+        if who and who not in by_key.setdefault(rd.consignee_match_key(who), []):
+            by_key[rd.consignee_match_key(who)].append(who)
+
+    out = []
+    for key, spellings in by_key.items():
+        # Show the spelling the rules are already stored under, so editing them keeps working;
+        # otherwise the first, so the choice is stable from one visit to the next.
+        stored = next((r.consignee_key for r in rules
+                       if rd.consignee_match_key(r.consignee_key) == key), None)
+        name = stored or sorted(spellings)[0]
+        out.append({
+            "name": name,
+            "also": sorted(s for s in spellings if s != name),
+            "rules": sum(1 for r in rules if rd.consignee_match_key(r.consignee_key) == key),
+        })
+    return sorted(out, key=lambda c: c["name"].lower())
+
 
 
 def _as_json(rule: ReturnableRowDefault) -> dict:
@@ -129,13 +163,14 @@ def list_templates(db: Session = Depends(get_db),
 def get_rules(group_id: str, db: Session = Depends(get_db),
               user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
     group = _group(db, user, group_id)
+    rules = _all_rules(db, group.id)
     return {
         "group_id": group.id,
         "name": group.name,
         "marker": rd.RETURNABLE_ROW_DESCRIPTION,
         "fields": _row_fields(db, group.id),
-        "consignees": _consignees_seen(db, group.id),
-        "rules": [_as_json(r) for r in _all_rules(db, group.id)],
+        "consignees": _consignee_groups(db, group.id, rules),
+        "rules": [_as_json(r) for r in rules],
     }
 
 

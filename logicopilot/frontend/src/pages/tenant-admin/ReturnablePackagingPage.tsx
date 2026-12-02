@@ -130,7 +130,11 @@ export function ReturnablePackagingPage() {
   const label = (name: string) =>
     settings?.fields.find((f) => f.label_name === name)?.display_label ?? name;
 
-  const ruleCount = (who: string) => rules.filter((r) => r.consignee_key === who).length;
+  /** The spellings the chosen customer's jobs also arrive under - all covered by one rule. */
+  const alsoSpelt = useMemo(
+    () => settings?.consignees.find((c) => c.name === consignee)?.also ?? [],
+    [settings, consignee],
+  );
 
   return (
     <AppShell
@@ -178,7 +182,10 @@ export function ReturnablePackagingPage() {
                 >
                   <option value="">Every customer of this template</option>
                   {(settings?.consignees ?? []).map((c) => (
-                    <option key={c} value={c}>{c}{ruleCount(c) ? ` (${ruleCount(c)})` : ""}</option>
+                    <option key={c.name} value={c.name}>
+                      {c.name}{c.rules ? ` (${c.rules})` : ""}
+                      {c.also.length ? ` - also spelt ${c.also.length} other way${c.also.length === 1 ? "" : "s"}` : ""}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -202,6 +209,13 @@ export function ReturnablePackagingPage() {
                   MATERIAL #{"{item_material_code}"}/CNTR#{"{Customer Part code}"}
                 </code>.
               </p>
+
+              {consignee && alsoSpelt.length > 0 && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  These rules also cover this customer's other spellings:{" "}
+                  <span className="font-medium text-slate-700 dark:text-slate-200">{alsoSpelt.join(", ")}</span>.
+                </p>
+              )}
 
               {loading ? (
                 <p className="py-6 text-sm text-slate-500 dark:text-slate-400">Loading...</p>
