@@ -86,6 +86,11 @@ Each column in a sheet plan can carry:
   the lines meeting it, with no blank rows for the others: the DEEC sheet takes just the lines whose
   Scheme Code is 03 (Advance License). ItemSrNo keeps the line's own number, so each row still
   names the right product.
+- **"Add row" sets** (a product-card group with `add_row_fields`, see Templates) - each extra set a
+  line carries (Set 2, 3, ...) is one more row straight under the line's own row, on a line sheet
+  that maps at least one of the set's fields. Every other column repeats the line's row (DEEC:
+  InvSrNo, ItemSrNo, Regn No, Date); the set's fields take the set's values, through the column's
+  own transform. Other line sheets (ITEMS) are unchanged.
 - **`default_by`** - the column's field is SET on each line from another field on that line:
   Is_Reward_Item's "Reward Item" = `{"field": "Scheme Code", "in": ["99"], "then": "N", "else":
   "Y"}` (N for scheme 99, Y otherwise). Applied after extraction and again whenever the deciding

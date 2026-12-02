@@ -7014,6 +7014,125 @@ const ERP_FIX_NOTE = "ERP did not accept this value - see the ERP Submission tab
  *  19 / 21 / RD): hidden, heading and all, unless the deciding field holds one of the values. A
  *  product-line field checks its OWN line, a job-level one any line. Same matching as the
  *  backend's app/core/show_if.py ("19", "19:19-DRAWBACK", "19-DRAWBACK" -> 19). */
+/** A product-card group's "Add row" sets 2, 3, ... for one line (Job.line_extra_sets). Set 1 is
+ *  the group's own boxes above; these hold only the repeating fields. Saved as a whole list on
+ *  every change - a typed value when the box is left, a pick at once, add / remove at once. */
+function LineExtraSets({
+  jobId,
+  group,
+  setIndex,
+  rowIndex,
+  fields,
+  sets,
+  readOnly,
+  reload,
+}: {
+  jobId: string;
+  group: string;
+  setIndex: number;
+  rowIndex: number;
+  fields: { label: string; title: string; options: string[] | null }[];
+  sets: Record<string, string>[];
+  readOnly: boolean;
+  reload: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<Record<string, string>[]>(sets);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const savedKey = JSON.stringify(sets);
+  useEffect(() => {
+    setDraft(JSON.parse(savedKey) as Record<string, string>[]);
+  }, [savedKey]);
+
+  const save = async (next: Record<string, string>[]) => {
+    setDraft(next);
+    setSaving(true);
+    setError(null);
+    try {
+      await jobsApi.saveLineExtraSets(jobId, { group, set_index: setIndex, row_index: rowIndex, sets: next });
+      await reload();
+    } catch {
+      setError("Could not save - try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const blank = () => Object.fromEntries(fields.map((f) => [f.label, ""]));
+  const edit = (k: number, label: string, value: string) =>
+    draft.map((st, i) => (i === k ? { ...st, [label]: value } : st));
+  const inputCls =
+    "w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-800 focus:border-indigo-400 focus:outline-none disabled:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
+
+  return (
+    <div className="mt-3 flex flex-col gap-3">
+      {draft.map((st, k) => (
+        <div key={k} className="rounded-md border border-indigo-100 bg-white/60 p-3 dark:border-indigo-500/20 dark:bg-slate-900/40">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+              Set {k + 2}
+            </p>
+            {!readOnly && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void save(draft.filter((_, i) => i !== k))}
+                className="rounded-md px-2 py-0.5 text-xs font-medium text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+            {fields.map((f) => (
+              <label key={f.label} className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{f.title}</span>
+                {f.options && f.options.length ? (
+                  <select
+                    className={inputCls}
+                    value={st[f.label] ?? ""}
+                    disabled={readOnly || saving}
+                    onChange={(e) => void save(edit(k, f.label, e.target.value))}
+                  >
+                    <option value="">Select…</option>
+                    {f.options.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className={inputCls}
+                    value={st[f.label] ?? ""}
+                    disabled={readOnly}
+                    onChange={(e) => setDraft(edit(k, f.label, e.target.value))}
+                    onBlur={() => {
+                      if (JSON.stringify(draft) !== savedKey) void save(draft);
+                    }}
+                  />
+                )}
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {!readOnly && (
+        <div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void save([...draft, blank()])}
+            className="rounded-md border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-500/30 dark:bg-slate-900 dark:text-indigo-300"
+          >
+            {saving ? "Saving…" : "+ Add row"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function showIfMet(fv: JobFieldValue, all: JobFieldValue[]): boolean {
   const cond = fv.show_if;
   if (!cond || !cond.field) return true;
@@ -8838,7 +8957,7 @@ function ExtractionReview({
                       let plainCells = docIsStandalone
                         ? orderedCells
                         : orderedCells.filter((fv) => !(fv.standalone_group_heading ?? "").trim());
-                      const cellGroups: { heading: string; items: JobFieldValue[] }[] = [];
+                      const cellGroups: { heading: string; items: JobFieldValue[]; addRow?: string[] }[] = [];
                       // A Screen Designer layout (only documents that have one) decides the card:
                       // its fields in order, then its groups. A line field it does not place still
                       // shows, at the end of the main grid - never hidden.
@@ -8860,7 +8979,7 @@ function ExtractionReview({
                         plainCells = pick(cardLayout.fields);
                         for (const group of cardLayout.groups) {
                           const items = pick(group.fields);
-                          if (items.length) cellGroups.push({ heading: group.title, items });
+                          if (items.length) cellGroups.push({ heading: group.title, items, addRow: group.add_row_fields });
                         }
                         const hiddenRefs = new Set<string>(activeLayout?.hidden ?? []);
                         plainCells = plainCells.concat(
@@ -9030,6 +9149,34 @@ function ExtractionReview({
                               <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
                                 {group.items.map(renderCell)}
                               </div>
+                              {/* "Add row" (Screen Designer add_row_fields - DEEC Details): the
+                                  group's repeating fields again as Set 2, 3, ...; each set is its
+                                  own row on the Excel sheet. */}
+                              {(() => {
+                                const repeat = new Set(group.addRow ?? []);
+                                const fields = group.items.filter((fv) => repeat.has(screenLayoutRef(fv) ?? ""));
+                                if (!fields.length) return null;
+                                const first = fields[0];
+                                const setIndex = first.set_index ?? 1;
+                                const rowIndex = first.row_index ?? n;
+                                return (
+                                  <LineExtraSets
+                                    jobId={jobId}
+                                    group={group.heading}
+                                    setIndex={setIndex}
+                                    rowIndex={rowIndex}
+                                    fields={fields.map((fv) => ({
+                                      label: fv.label_name,
+                                      title: (active ? fieldLabelOverride(fv.display_label, job?.group_id, active.doc_type, fv.label_name) : undefined)
+                                        || fv.display_label || fv.label_name,
+                                      options: fv.fixed_options ?? null,
+                                    }))}
+                                    sets={job.line_extra_sets?.[group.heading]?.[`${setIndex}|${rowIndex}`] ?? []}
+                                    readOnly={readOnly}
+                                    reload={reload}
+                                  />
+                                );
+                              })()}
                             </div>
                           ))}
                         </div>

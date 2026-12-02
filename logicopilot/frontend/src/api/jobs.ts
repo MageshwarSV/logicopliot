@@ -651,6 +651,15 @@ export async function carryAcrossRows(
   return data;
 }
 
+/** Replace one product line's "Add row" sets 2, 3, ... for one card group (DEEC Details).
+ *  An empty list removes them. See save_line_extra_sets in jobs.py. */
+export async function saveLineExtraSets(
+  jobId: string,
+  body: { group: string; set_index: number; row_index: number; sets: Record<string, string>[] },
+): Promise<void> {
+  await apiClient.put(`/jobs/${jobId}/line-extra-sets`, body);
+}
+
 /** Make sure a document that may be entered by hand (no file uploaded) has its empty boxes on
  *  this job. Adds only what is missing - see ensure_manual_entry_fields in jobs.py. */
 export async function ensureManualEntryFields(jobId: string): Promise<void> {

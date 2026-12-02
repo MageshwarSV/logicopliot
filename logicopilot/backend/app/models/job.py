@@ -172,6 +172,12 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     erp_help: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Auto ERP Submission's checklist: one item per value it filled (app/core/auto_erp_items.py).
     auto_erp_items: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # A product-line group's "Add row" sets beyond the first (Screen Designer group with
+    # add_row_fields - the DEEC Details on Sea/Air Export, 2026-12-02). Set 1 is the line's own
+    # field values; sets 2, 3, ... live here as
+    #   {group title: {"<set_index>|<row_index>": [{field label: value, ...}, ...]}}
+    # Each one becomes its own row on the line's Excel sheet (excel_entry.LINE_EXTRA_KEY).
+    line_extra_sets: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # When run_extraction actually began reading, and when it finished (Production Support's
     # Processing Performance: queue wait = start - the "extracting" event; extraction = end -
     # start). Overwritten by every run.

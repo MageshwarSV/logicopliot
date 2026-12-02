@@ -375,6 +375,9 @@ export interface JobDetail {
   /** Super Admin -> Screen Designer layouts, {template_document_id: layout}, for the documents
    *  of this job's template that have one. A document not listed keeps the default screen. */
   screen_layouts?: Record<string, ScreenLayout> | null;
+  /** "Add row" sets 2, 3, ... of a product-card group:
+   *  {group title: {"<set_index>|<row_index>": [{field label: value}, ...]}}. */
+  line_extra_sets?: Record<string, Record<string, Record<string, string>[]>> | null;
 }
 
 /** "m:<FieldMark id>" (a field on the document) or "c:<CustomField id>" (a job-level field). */
@@ -385,7 +388,9 @@ export interface ScreenLayout {
   sections: { id: string; title: string; fields: ScreenLayoutRef[] }[];
   product_card: {
     fields: ScreenLayoutRef[];
-    groups: { id: string; title: string; fields: ScreenLayoutRef[] }[];
+    /** add_row_fields: the group's fields an "Add row" repeats as Set 2, 3, ... on a product
+     *  line (DEEC Details); its other fields are filled once per line. */
+    groups: { id: string; title: string; fields: ScreenLayoutRef[]; add_row_fields?: ScreenLayoutRef[] }[];
   };
   /** Fields kept off the job screen on purpose - still extracted, saved and sent to the ERP. */
   hidden?: ScreenLayoutRef[];
