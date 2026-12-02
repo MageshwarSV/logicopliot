@@ -1,0 +1,177 @@
+"""Master Data - Returnable Packaging: what a customer's crate lines should say.
+
+Tenant Admin -> Administration -> Master Data -> Returnable Packaging. An invoice's
+"DETAILS OF RETURNABLE PACKAGING" table prints a material number, a container marking, a count
+and a price; what the crate is CALLED, its unit of measure and its country of origin are not on
+the page at all, and for a given customer they are the same on every shipment. This screen is
+where those answers live, per template, as a list of "this field gets this value" rules.
+
+A value may quote the line's own other fields by label in braces, which is how a description
+carries that line's material and container code - for example:
+
+    DURABLE CONTAINERS- FOR RE- EXPORT PLASTIC CRATES
+    MATERIAL #{item_material_code}/CNTR#{Customer Part code}
+
+Applied by app/core/returnable_defaults.py once extraction has read the rows, and only into a
+field the invoice itself left empty, so a printed value is never overwritten.
+"""
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core import returnable_defaults as rd
+from app.core.deps import get_db, require_role
+from app.models.field_mark import FieldMark
+from app.models.returnable_default import ReturnableRowDefault
+from app.models.template_document import TemplateDocument
+from app.models.template_group import TemplateGroup
+from app.models.user import TENANT_ADMIN, User
+
+router = APIRouter(prefix="/master-data/returnable", tags=["master data"])
+
+MAX_RULES = 40
+
+
+class RuleIn(BaseModel):
+    label_name: str = Field(min_length=1, max_length=100)
+    value_pattern: str = Field(default="", max_length=2000)
+    is_active: bool = True
+
+
+class RulesIn(BaseModel):
+    rules: list[RuleIn] = Field(default_factory=list)
+
+
+class PreviewIn(BaseModel):
+    rules: list[RuleIn] = Field(default_factory=list)
+    row: dict[str, str] = Field(default_factory=dict)
+
+
+def _group(db: Session, user: User, group_id: str) -> TemplateGroup:
+    group = db.get(TemplateGroup, group_id)
+    if group is None or group.tenant_id != user.tenant_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+    return group
+
+
+def _row_fields(db: Session, group_id: str) -> list[dict]:
+    """The template's own per-row fields - the only ones a crate line has to fill."""
+    rows = (
+        db.query(FieldMark.label_name, FieldMark.display_label, TemplateDocument.name)
+        .join(TemplateDocument, TemplateDocument.id == FieldMark.document_id)
+        .filter(TemplateDocument.group_id == group_id, FieldMark.is_multi_value.is_(True))
+        .all()
+    )
+    seen: dict[str, dict] = {}
+    for label, display, doc in rows:
+        field = seen.setdefault(label, {"label_name": label,
+                                        "display_label": display or label,
+                                        "documents": []})
+        if doc not in field["documents"]:
+            field["documents"].append(doc)
+    return sorted(seen.values(), key=lambda f: f["display_label"].lower())
+
+
+def _all_rules(db: Session, group_id: str) -> list[ReturnableRowDefault]:
+    """Every rule of the template, switched on or off - the screen edits both."""
+    return (db.query(ReturnableRowDefault)
+            .filter(ReturnableRowDefault.group_id == group_id)
+            .order_by(ReturnableRowDefault.label_name).all())
+
+
+def _as_json(rule: ReturnableRowDefault) -> dict:
+    return {"label_name": rule.label_name, "value_pattern": rule.value_pattern,
+            "is_active": rule.is_active}
+
+
+@router.get("")
+def list_templates(db: Session = Depends(get_db),
+                   user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
+    """Every template of the tenant, with how many crate rules it has."""
+    groups = (db.query(TemplateGroup)
+              .filter(TemplateGroup.tenant_id == user.tenant_id)
+              .order_by(TemplateGroup.name).all())
+    counts: dict[str, int] = {}
+    for rule in (db.query(ReturnableRowDefault)
+                 .filter(ReturnableRowDefault.tenant_id == user.tenant_id).all()):
+        counts[rule.group_id] = counts.get(rule.group_id, 0) + 1
+    return {"templates": [{"group_id": g.id, "name": g.name,
+                           "mode": getattr(g, "mode", None),
+                           "rules": counts.get(g.id, 0)} for g in groups]}
+
+
+@router.get("/{group_id}")
+def get_rules(group_id: str, db: Session = Depends(get_db),
+              user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
+    group = _group(db, user, group_id)
+    return {
+        "group_id": group.id,
+        "name": group.name,
+        "marker": rd.RETURNABLE_ROW_DESCRIPTION,
+        "fields": _row_fields(db, group.id),
+        "rules": [_as_json(r) for r in _all_rules(db, group.id)],
+    }
+
+
+@router.put("/{group_id}")
+def save_rules(group_id: str, payload: RulesIn, db: Session = Depends(get_db),
+               user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
+    """Replace this template's whole rule set.
+
+    The screen edits a short list as one thing, so it is saved as one thing: there is no
+    half-saved state where the description has been changed but the unit that goes with it
+    has not.
+    """
+    group = _group(db, user, group_id)
+    if len(payload.rules) > MAX_RULES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"At most {MAX_RULES} rules")
+    known = {f["label_name"] for f in _row_fields(db, group.id)}
+    seen: set[str] = set()
+    for rule in payload.rules:
+        label = rule.label_name.strip()
+        if label not in known:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"'{label}' is not a per-row field of this template")
+        if label in seen:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"'{label}' is listed twice")
+        seen.add(label)
+
+    existing = {r.label_name: r for r in _all_rules(db, group.id)}
+    for rule in payload.rules:
+        label = rule.label_name.strip()
+        row = existing.pop(label, None)
+        if row is None:
+            row = ReturnableRowDefault(tenant_id=user.tenant_id, group_id=group.id,
+                                       label_name=label)
+            db.add(row)
+        row.value_pattern = rule.value_pattern.strip()
+        row.is_active = rule.is_active
+    for leftover in existing.values():          # taken off the screen
+        db.delete(leftover)
+    db.commit()
+    return {"saved": len(payload.rules),
+            "rules": [_as_json(r) for r in _all_rules(db, group.id)]}
+
+
+@router.post("/{group_id}/preview")
+def preview(group_id: str, payload: PreviewIn, db: Session = Depends(get_db),
+            user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
+    """What one crate line would end up saying.
+
+    Runs the rules through the SAME code a job runs them through, so the screen cannot show
+    one thing and the job produce another.
+    """
+    _group(db, user, group_id)
+    row: dict = dict(payload.row)
+    # apply() only touches rows the reader marked as returnable packaging; the preview is
+    # asking about exactly such a row, so it carries the marker.
+    row["__preview_marker__"] = rd.RETURNABLE_ROW_DESCRIPTION
+    rules = [ReturnableRowDefault(group_id=group_id, label_name=r.label_name,
+                                  value_pattern=r.value_pattern, is_active=r.is_active)
+             for r in payload.rules if r.is_active]
+    rd.apply([row], rules)
+    row.pop("__preview_marker__", None)
+    return {"row": row}

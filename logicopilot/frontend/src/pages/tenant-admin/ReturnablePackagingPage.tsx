@@ -1,0 +1,254 @@
+import { useEffect, useMemo, useState } from "react";
+import axios from "axios";
+import { AppShell } from "../../components/AppShell";
+import { Card } from "../../components/ui/Card";
+import { Button } from "../../components/ui/Button";
+import { Alert } from "../../components/ui/Alert";
+import { DatabaseIcon, LayersIcon, PlusIcon } from "../../components/ui/icons";
+import { FIELD_CLASS, OUTLINE_BTN } from "../../components/tenant-admin/masterDataUi";
+import * as api from "../../api/masterData";
+import type { ReturnableField, ReturnableRule, ReturnableSettings, ReturnableTemplate } from "../../api/masterData";
+
+function errorText(err: unknown, fallback: string): string {
+  return axios.isAxiosError(err) ? err.response?.data?.detail ?? fallback : fallback;
+}
+
+/** A crate line as the reader returns it, used only to show what the rules would produce. */
+const SAMPLE: Record<string, string> = {
+  item_material_code: "29535697",
+  "Customer Part code": "GM5350H",
+  item_quantity: "12",
+  item_unit_price: "115.00",
+  product_amount: "1380.00",
+};
+
+/** Tenant Admin -> Master Data -> Returnable Packaging.
+ *
+ *  An invoice's "DETAILS OF RETURNABLE PACKAGING" table prints a material number, a container
+ *  marking, a count and a price. What the crate is CALLED, its unit of measure and its country
+ *  of origin are not on the page at all - and for a given customer they are the same on every
+ *  shipment. This is where those answers are set, per template, one row per field. */
+export function ReturnablePackagingPage() {
+  const [templates, setTemplates] = useState<ReturnableTemplate[] | null>(null);
+  const [groupId, setGroupId] = useState("");
+  const [settings, setSettings] = useState<ReturnableSettings | null>(null);
+  const [rules, setRules] = useState<ReturnableRule[]>([]);
+  const [preview, setPreview] = useState<Record<string, string> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listReturnableTemplates()
+      .then((list) => {
+        setTemplates(list);
+        setGroupId((g) => (list.some((t) => t.group_id === g) ? g : list[0]?.group_id ?? ""));
+      })
+      .catch((err) => {
+        setError(errorText(err, "Could not load the templates."));
+        setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!groupId) return;
+    setLoading(true);
+    setPreview(null);
+    api.getReturnableSettings(groupId)
+      .then((s) => {
+        setSettings(s);
+        setRules(s.rules);
+        setError(null);
+      })
+      .catch((err) => setError(errorText(err, "Could not load this template's settings.")))
+      .finally(() => setLoading(false));
+  }, [groupId]);
+
+  const unused: ReturnableField[] = useMemo(
+    () => (settings?.fields ?? []).filter((f) => !rules.some((r) => r.label_name === f.label_name)),
+    [settings, rules],
+  );
+
+  function update(index: number, patch: Partial<ReturnableRule>) {
+    setRules((list) => list.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+    setNotice(null);
+    setPreview(null);
+  }
+
+  async function save() {
+    if (!groupId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await api.saveReturnableRules(groupId, rules.filter((r) => r.value_pattern.trim()));
+      setRules(saved);
+      setTemplates((list) => list?.map((t) => (t.group_id === groupId ? { ...t, rules: saved.length } : t)) ?? null);
+      setNotice(
+        saved.length === 0
+          ? "Saved. This template has no returnable-packaging rules, so crate lines are left exactly as read."
+          : `Saved. ${saved.length} field${saved.length === 1 ? "" : "s"} will be filled on every returnable-packaging line, from the next extraction onwards.`,
+      );
+    } catch (err) {
+      setError(errorText(err, "Could not save."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function showPreview() {
+    if (!groupId) return;
+    setError(null);
+    try {
+      setPreview(await api.previewReturnableRow(groupId, rules, SAMPLE));
+    } catch (err) {
+      setError(errorText(err, "Could not work out the preview."));
+    }
+  }
+
+  const label = (name: string) =>
+    settings?.fields.find((f) => f.label_name === name)?.display_label ?? name;
+
+  return (
+    <AppShell
+      title="Returnable Packaging"
+      subtitle="What a customer's crate lines should say. The invoice prints only a material number, a container marking, a count and a price - the rest is set here."
+      icon={<DatabaseIcon className="h-6 w-6" />}
+    >
+      <div className="space-y-5">
+        {error && <Alert>{error}</Alert>}
+        {notice && (
+          <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+            {notice}
+          </div>
+        )}
+
+        {templates && templates.length === 0 ? (
+          <Card className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">No template in your account yet.</Card>
+        ) : (
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-6 py-4 dark:border-slate-700">
+              <label className="flex items-center gap-2">
+                <LayersIcon className="h-4 w-4 text-slate-400" />
+                <select
+                  value={groupId}
+                  onChange={(e) => setGroupId(e.target.value)}
+                  className={`${FIELD_CLASS} w-60`}
+                  aria-label="Template"
+                  title="Template"
+                >
+                  {(templates ?? []).map((t) => (
+                    <option key={t.group_id} value={t.group_id}>
+                      {t.name}{t.rules ? ` (${t.rules})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="ml-auto flex items-center gap-2">
+                <button type="button" className={OUTLINE_BTN} onClick={showPreview} disabled={loading || !rules.length}>
+                  Preview a crate line
+                </button>
+                <Button onClick={save} disabled={saving || loading}>
+                  {saving ? "Saving..." : "Save"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-4 px-6 py-5">
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                These are used only on lines read from a <span className="font-medium text-slate-700 dark:text-slate-200">returnable packaging</span> table,
+                and only where the invoice itself printed nothing - a value actually on the page is never overwritten.
+                A value can quote that same line's other fields in braces, for example{" "}
+                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs dark:bg-slate-800">
+                  MATERIAL #{"{item_material_code}"}/CNTR#{"{Customer Part code}"}
+                </code>.
+              </p>
+
+              {loading ? (
+                <p className="py-6 text-sm text-slate-500 dark:text-slate-400">Loading...</p>
+              ) : (
+                <>
+                  {rules.length === 0 && (
+                    <p className="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500 dark:border-slate-600 dark:text-slate-400">
+                      No rules yet. Crate lines are saved exactly as they are read.
+                    </p>
+                  )}
+
+                  {rules.map((rule, i) => (
+                    <div key={rule.label_name} className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{label(rule.label_name)}</span>
+                        <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                          {rule.label_name}
+                        </code>
+                        <label className="ml-auto flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          <input
+                            type="checkbox"
+                            checked={rule.is_active}
+                            onChange={(e) => update(i, { is_active: e.target.checked })}
+                          />
+                          Active
+                        </label>
+                        <button
+                          type="button"
+                          className="text-xs font-medium text-rose-600 hover:underline dark:text-rose-400"
+                          onClick={() => { setRules((l) => l.filter((_, j) => j !== i)); setPreview(null); }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <textarea
+                        value={rule.value_pattern}
+                        onChange={(e) => update(i, { value_pattern: e.target.value })}
+                        rows={2}
+                        className={`${FIELD_CLASS} mt-3 w-full font-mono`}
+                        placeholder="The value for this field on every crate line"
+                        aria-label={`Value for ${label(rule.label_name)}`}
+                      />
+                    </div>
+                  ))}
+
+                  {unused.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Add a field:</span>
+                      {unused.map((f) => (
+                        <button
+                          key={f.label_name}
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-300"
+                          onClick={() => {
+                            setRules((l) => [...l, { label_name: f.label_name, value_pattern: "", is_active: true }]);
+                            setPreview(null);
+                          }}
+                        >
+                          <PlusIcon className="h-3 w-3" />
+                          {f.display_label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {preview && (
+                    <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                        A crate line reading material {SAMPLE.item_material_code}, container {SAMPLE["Customer Part code"]}
+                      </p>
+                      <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                        {Object.entries(preview).map(([key, value]) => (
+                          <div key={key} className="flex gap-2 text-sm">
+                            <dt className="shrink-0 text-slate-500 dark:text-slate-400">{label(key)}:</dt>
+                            <dd className="font-medium text-slate-800 dark:text-slate-100">{value || "-"}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </Card>
+        )}
+      </div>
+    </AppShell>
+  );
+}

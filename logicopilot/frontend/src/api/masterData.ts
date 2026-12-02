@@ -229,3 +229,65 @@ export async function downloadCthFile(groupId: string, kind: "download" | "templ
   a.click();
   URL.revokeObjectURL(url);
 }
+
+// --- Returnable Packaging: what a customer's crate lines should say (master_data_returnable.py).
+// The crate table on an invoice prints a material number, a container marking, a count and a
+// price - never the description, the unit or the origin. Those are set here, per template.
+const RETURNABLE = "/master-data/returnable";
+
+export interface ReturnableTemplate {
+  group_id: string;
+  name: string;
+  mode: string | null;
+  rules: number;
+}
+
+export interface ReturnableField {
+  label_name: string;
+  display_label: string;
+  documents: string[];
+}
+
+export interface ReturnableRule {
+  label_name: string;
+  value_pattern: string;
+  is_active: boolean;
+}
+
+export interface ReturnableSettings {
+  group_id: string;
+  name: string;
+  marker: string;
+  fields: ReturnableField[];
+  rules: ReturnableRule[];
+}
+
+export async function listReturnableTemplates(): Promise<ReturnableTemplate[]> {
+  const { data } = await apiClient.get<{ templates: ReturnableTemplate[] }>(RETURNABLE);
+  return data.templates;
+}
+
+export async function getReturnableSettings(groupId: string): Promise<ReturnableSettings> {
+  const { data } = await apiClient.get<ReturnableSettings>(`${RETURNABLE}/${groupId}`);
+  return data;
+}
+
+export async function saveReturnableRules(
+  groupId: string,
+  rules: ReturnableRule[],
+): Promise<ReturnableRule[]> {
+  const { data } = await apiClient.put<{ rules: ReturnableRule[] }>(`${RETURNABLE}/${groupId}`, { rules });
+  return data.rules;
+}
+
+/** What one crate line would end up saying - worked out by the same code a job uses. */
+export async function previewReturnableRow(
+  groupId: string,
+  rules: ReturnableRule[],
+  row: Record<string, string>,
+): Promise<Record<string, string>> {
+  const { data } = await apiClient.post<{ row: Record<string, string> }>(
+    `${RETURNABLE}/${groupId}/preview`, { rules, row },
+  );
+  return data.row;
+}

@@ -55,6 +55,9 @@ live.
    table**. Carried in the shared row prompt instead, it reached every invoice of every
    template, and on an ordinary invoice with two code columns it swapped the material code and
    the customer part code on about half of all reads.
+   What the crate is **called**, its **unit of measure** and its **country of origin** are not
+   printed on that table at all, so they are not extracted - they come from the customer's own
+   defaults, see *Returnable Packaging* below.
 6. **Retry once if blank.** If every field of a document comes back empty, it is retried once,
    in case the AI call failed for a moment.
 7. **Pairing.** Each invoice is paired with its own packing list by the invoice number printed
@@ -82,6 +85,31 @@ live.
   field may depend on any document.
 - A deliberate re-run is billed as a re-run. The first extraction is not billed separately,
   because the pages were already billed at OCR.
+
+### Returnable Packaging (per customer)
+Tenant Admin > Administration > Master Data > **Returnable Packaging** sets what a customer's
+crate lines should say, per template, as a short list of *this field gets this value* rules.
+A value may quote that same line's other fields by label in braces, which is how a description
+carries the line's own material and container code:
+
+```
+DURABLE CONTAINERS- FOR RE- EXPORT PLASTIC CRATES MATERIAL #{item_material_code}/CNTR#{Customer Part code}
+```
+
+Two limits make it safe to apply to a customs line:
+- only lines the row reader described as returnable packaging are touched - every other line
+  of the invoice is left alone;
+- a field is filled only where the invoice printed **nothing** (or holds the reader's own
+  "RETURNABLE PACKAGING" marker). A value actually on the page is never overwritten.
+
+The rules run after the rows are read and before they are saved, so the values are ordinary
+extracted values: an operator can still correct one, and the correction survives a re-extract.
+A template with no rules behaves exactly as it did before the screen existed. Composed fields
+follow on their own - a Combined Description built from the product description picks up the
+new description without a rule of its own.
+
+**Preview a crate line** on that screen runs the rules through the same code a job runs them
+through, so the screen cannot show one thing and the job produce another.
 
 ### Parallel extraction
 `parallel_extract.py` speeds up a job without changing its results:
@@ -118,6 +146,7 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
 |---|---|
 | One AI call per document, fields batched | Cheap, and the values agree with each other |
 | Table rows read in one call, arrays kept the same length | A row's values must come from the same printed row |
+| Returnable-packaging defaults fill only a blank field, only on a crate line | A default is for what the page does not say; if the table ever does print an origin, that origin is the declaration |
 | The returnable-packaging rule is added only to a document that prints such a table | In the shared row prompt it swapped the material and customer part codes on an ordinary invoice that had two code columns |
 | Invoice and packing list paired by invoice number | Pairing by position would "verify" the wrong two documents |
 | Line fallback matches on part number, never position | Position matching once nearly wrote the wrong origin country on a customs line |
@@ -142,6 +171,7 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
 | Customs tariff step | `core/customs_tariff_jobs.py` (`apply_to_job`) |
 | Corrections | `core/field_edits.py`, `core/prompt_fix.py`, `api/v1/extraction_corrections.py`; screens `pages/super-admin/ExtractionCorrectionsPage.tsx`, `FixPromptModal.tsx` |
 | Remembered values | `core/reference_cache.py`, `models/custom_field_reference.py` |
+| Returnable packaging defaults | `core/returnable_defaults.py`, `models/returnable_default.py`, `api/v1/master_data_returnable.py`; screen `pages/tenant-admin/ReturnablePackagingPage.tsx` |
 | Large-job lane | `core/large_job_lane.py` (`request_extraction`) |
 | Document Processing page | `frontend/src/pages/super-admin/DocumentProcessingPage.tsx`; API `template_groups.set_group_processing_settings` |
 
@@ -165,6 +195,7 @@ and what it costs. The same settings also appear in Template Settings (Step 6) u
 - Platform: `extraction_engine`, `extraction_paused`, `large_job_parallel_calls`.
 - Per template: the Document Processing settings above, plus each field's prompt, format hint and
   multi-value flag.
+- Per template: Returnable Packaging rules (Tenant Admin > Master Data).
 
 ## Design decisions
 - **Prefetch, don't rewrite the loop** - the loop shares one database session and is not safe to
