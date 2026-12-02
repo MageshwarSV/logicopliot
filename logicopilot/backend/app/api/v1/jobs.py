@@ -4146,6 +4146,17 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
 
     fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
     fvs = _one_per_field(fvs)
+    # The job screen lays a product line out in the order these arrive, and that query has no
+    # ORDER BY - so the order was the database's physical one, which in Postgres MOVES A ROW TO
+    # THE END when it is updated. Any write to one value therefore re-shuffled that one line's
+    # boxes while every other line kept its layout: on JOB-579625 the crate lines' three
+    # filled-in fields (origin, unit, description) sat at the bottom of Product 5 and in their
+    # normal places on Product 4, and an operator's own correction moves a box the same way.
+    # Creation order is the order extraction wrote them - the template's own field order, with
+    # the computed fields after - and only a re-extraction changes it.
+    # Sorted AFTER _one_per_field, never before: that function's "first one seen wins" decides
+    # which of two copies of a value is kept, and re-ordering its input could change the answer.
+    fvs.sort(key=lambda fv: (fv.created_at, fv.id))
     from app.models.custom_field import CustomField as _CF
 
     ask_ids = {
