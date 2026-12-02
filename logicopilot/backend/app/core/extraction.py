@@ -818,7 +818,30 @@ ROW_IS_A_PRODUCT = (
     "360.00', followed by one more line reading 'GRAND TOTAL / / / / 4,820.00' with no SI.No of "
     "its own, is EIGHTEEN product rows - not nineteen. The GRAND TOTAL line is never a 19th "
     "row, however many digits it has, and COUNT THE PRODUCT ROWS FIRST above must never include "
-    "it in that count."
+    "it in that count. "
+    # Allison's "COMMERCIAL INVOICE AND PACKING LIST" prints a second table on its own page,
+    # "DETAILS OF RETURNABLE PACKAGING", listing the crates the goods travel in: a container
+    # code (GM5350H), a count, a price each and an extended price. They are declarable goods -
+    # the page itself says the value "is given for custom purposes only" - but the reader took
+    # only the four real product rows and left the four crate rows out entirely, so the job
+    # was short 25 containers and USD 3,057. The free-of-cost / returnable wording is exactly
+    # what makes them look like packaging notes rather than goods, so it is named here.
+    #
+    # Checked on SIT against 5 ordinary invoices with no such table (JOB-5201DD x3, JOB-B68A29,
+    # JOB-93CE32): row counts and values identical with and without this paragraph.
+    "RETURNABLE PACKAGING IS ALSO PRODUCT ROWS. Some invoices print a SECOND, SEPARATE table "
+    "headed \"DETAILS OF RETURNABLE PACKAGING\" (or similar) listing the crates, containers, "
+    "pallets or racks the goods travel in, with their own container/material code, a count and "
+    "a price each. Those are declarable goods: every one of its rows is a product row too. "
+    "Return them as EXTRA row-objects AFTER the main table's rows, never merged into them and "
+    "never replacing them. For each such row take the CONTAINER/crate code as the part code, "
+    "the number of containers as the quantity, and that table's own price and extended price "
+    "as the unit price and amount. If the row has no description of its own, describe it as "
+    "the container code followed by RETURNABLE PACKAGING. Wording such as \"free of cost\", "
+    "\"on returnable basis\" or \"value given for customs purposes only\" does NOT exclude "
+    "them. Do not return that table's TOTAL line as a row. The main table's own rows must come "
+    "back exactly as they would have without this paragraph - same count, same values, same "
+    "number formatting."
 )
 
 
