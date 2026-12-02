@@ -10695,10 +10695,11 @@ def run_extraction(
                 elif not _vision:
                     _pf.plan("rows", _text, _specs, _rows_hint or None, tenant_id=job.tenant_id)
                     if _imgs and not _standalone:
-                        _pf.plan("rows_img", _imgs, _specs, _rows_hint or None, tenant_id=job.tenant_id)
+                        _pf.plan("rows_img", _imgs, _specs, _rows_hint or None,
+                                 tenant_id=job.tenant_id, doc_text=_text)
                 else:
                     _pf.plan("rows_img", _imgs, _specs, _rows_hint or None, model=_model,
-                             tenant_id=job.tenant_id)
+                             tenant_id=job.tenant_id, doc_text=_text)
         _pf.run(on_done=lambda d, t: _xprog.publish(job.id, "ai", d, t))
 
     # The documents the loop below will actually read - for its "document N of M".
@@ -10984,7 +10985,7 @@ def run_extraction(
                 if image_paths and not is_standalone_group:
                     vision_rows = _pf_rows_img(
                         image_paths, row_specs, detected_row_count or None,
-                        tenant_id=job.tenant_id)
+                        tenant_id=job.tenant_id, doc_text=ocr_text)
                     vision_broken = _row_read_looks_broken(vision_rows, row_labels)
                     text_broken = _row_read_looks_broken(rows, row_labels)
                     # Row counts can agree while the VALUES don't - see _row_sums_disagree for
@@ -11119,7 +11120,7 @@ def run_extraction(
                 # come back with a supplier and a total but no products at all.
                 rows = _pf_rows_img(
                     image_paths, row_specs, detected_row_count or None, model=model_override,
-                    tenant_id=job.tenant_id)
+                    tenant_id=job.tenant_id, doc_text=ocr_text)
             if is_standalone_group and multi_marks[0].label_name == "container_number":
                 for r in rows:
                     if r.get("container_number"):

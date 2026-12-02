@@ -300,7 +300,8 @@ def _read_mark(db: Session, mark, prompt: str, format_hint: str | None, jd, tena
         got = (ex.extract_document_fields_from_images(images, [spec], model=vision_model, tenant_id=tenant_id)
                if use_images else ex.extract_document_fields(text, [spec], tenant_id=tenant_id))
         return {None: got.get(mark.label_name)}
-    rows = (ex.extract_document_rows_from_images(images, [spec], model=vision_model, tenant_id=tenant_id)
+    rows = (ex.extract_document_rows_from_images(images, [spec], model=vision_model,
+                                                tenant_id=tenant_id, doc_text=text)
             if use_images else ex.extract_document_rows(text, [spec], tenant_id=tenant_id))
     return {i + 1: r.get(mark.label_name) for i, r in enumerate(rows)}
 

@@ -1,0 +1,82 @@
+"""The returnable-packaging rule must reach the crates - and nothing else.
+
+Allison's invoice prints a second table, "DETAILS OF RETURNABLE PACKAGING", whose rows are
+declarable goods; the row reader used to drop them (JOB-579625 was short 25 containers and USD
+3,057). The first fix put the instruction in ROW_IS_A_PRODUCT, which every template shares, and
+that was measurably worse than the bug: on SIT the live prompt read a Flex invoice identically
+on 9 runs out of 9, while the same prompt carrying the paragraph swapped item_material_code and
+Customer Part code on 4 of 9 runs of that same document - a rule naming a MATERIAL column and a
+CONTAINER column does not stay inside its own table.
+
+So the paragraph is not in the shared constant. It is added to the prompt only for a document
+whose own text prints such a table, and these tests hold that line.
+"""
+from app.core.extraction import (
+    RETURNABLE_PACKAGING_ROWS,
+    ROW_IS_A_PRODUCT,
+    _returnable_rows_rule,
+)
+
+# The real page, as it prints (JOB-579625's invoice, page 5).
+ALLISON_PAGE = """
+    DETAILS OF RETURNABLE PACKAGING:
+Returnable packaging crates are used "On Returnable Basis" in this shipment.  Same is provided
+free of cost and will be returned back to cosignor in the US.  Value of returnable crates is
+given for custom purposes only.
+INV ITEM   MATERIAL   QUANTITY   CONTAINER   # CONTAINERS**   PRICE   EXTENDED PRICE
+000011     29535697              GM5350H     12               115.00        1,380.00
+000012     29547630   5          GM5332       5               129.00          645.00
+000013     29570725              GM5332H      3               129.00          387.00
+TOTAL                                        25                            3,057.00
+"""
+
+# An ordinary invoice with two code columns - the shape the paragraph used to damage.
+FLEX_INVOICE = """
+COMMERCIAL INVOICE
+Material No          Customer Part        Description                 Qty    Unit Price
+CIS1-28-15031-07 A0  436GC111A            14-LAYER PRINTED CIRCUIT     500        12.40
+TOTAL                                                                            6,200.00
+"""
+
+
+def test_an_ordinary_invoice_never_sees_the_rule():
+    """The whole point: a document that prints no such table is read exactly as before."""
+    assert _returnable_rows_rule(FLEX_INVOICE) == ""
+
+
+def test_no_text_at_all_never_sees_the_rule():
+    """A caller with no text passes None. Failing safe means the OLD behaviour (the crates are
+    missed, as they always were), never an unasked-for rule on an ordinary line-item read."""
+    assert _returnable_rows_rule(None) == ""
+    assert _returnable_rows_rule("") == ""
+
+
+def test_the_allison_page_does_see_the_rule():
+    assert _returnable_rows_rule(ALLISON_PAGE) == RETURNABLE_PACKAGING_ROWS
+
+
+def test_the_wording_is_matched_however_the_table_is_headed():
+    for text in ("DETAILS OF RETURNABLE PACKAGING:",
+                 "Returnable Crates supplied on returnable basis",
+                 "RETURNABLE CONTAINERS",
+                 "details of returnable packing"):
+        assert _returnable_rows_rule(text) == RETURNABLE_PACKAGING_ROWS, text
+
+
+def test_the_rule_is_not_in_the_shared_constant():
+    """If this fails, the paragraph is back on every invoice of every template."""
+    assert "RETURNABLE" not in ROW_IS_A_PRODUCT.upper()
+
+
+def test_each_column_is_claimed_by_its_own_heading():
+    """The crate rows were read off the wrong columns: the container marking went in as the
+    material code, which is what the operator reported on JOB-579625."""
+    rule = RETURNABLE_PACKAGING_ROWS
+    assert "MATERIAL / PART NO column" in rule
+    assert "CONTAINER" in rule and "never the crate marking" in rule
+    # The crate count is the quantity because it is what multiplies PRICE into EXTENDED PRICE
+    # (12 x 115.00 = 1,380.00, and the table's own TOTAL is 25 crates / 3,057.00).
+    assert '"# CONTAINERS"' in rule and "is that row's quantity" in rule
+    assert "never the crate row's quantity" in rule
+    # ...and the main table must be left untouched by all of it.
+    assert "MAIN item table is never read using this paragraph" in rule
