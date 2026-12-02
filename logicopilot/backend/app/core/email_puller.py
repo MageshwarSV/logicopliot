@@ -745,6 +745,24 @@ def clear_ai_wait() -> None:
         _ai_down["reason"] = ""
 
 
+def _is_bad_request(exc: BaseException) -> bool:
+    """True when an AIServiceUnavailable is really the provider refusing THIS request (HTTP 400
+    - an image too large, an invalid input) rather than the service being down. Retrying it
+    cannot help, and treating it as an outage held every other mail behind it."""
+    cause = exc.__cause__ or exc.__context__
+    try:
+        from openai import BadRequestError
+
+        if isinstance(cause, BadRequestError):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    if getattr(cause, "status_code", None) == 400:
+        return True
+    text = str(exc)
+    return "Error code: 400" in text and "invalid_request_error" in text
+
+
 def _record_failed(db: Session, message_id: str, sender: str, subject: str, note: str,
                    group_id: str | None = None) -> None:
     """Write down that this mail is held up by the AI service - WITHOUT disturbing a mail that
@@ -2859,6 +2877,20 @@ def _process_one_message(
             _note_ai_down(str(exc))
             return {"from": sender, "subject": subject, "matched": None, "deferred": True,
                     "reason": "the AI service is temporarily unavailable - enter the password again later"}
+        if _is_bad_request(exc):
+            # The AI service is UP - it refused THIS mail's request (a 400: an image too
+            # large, "31017 patches, limit 30000"). Production 2026-12-02: one such pre-alert
+            # was treated as an outage, every mailbox stopped for 15 minutes, the same mail
+            # failed again when the wait ended, and no mail at all became a job from 16:40
+            # on. Only this mail is set aside ("error" - never retried by itself); the other
+            # mails carry on. Reexamine can still try it again after a fix.
+            logger.warning("email %s: the AI refused its request (%s) - set aside, other mail "
+                           "carries on", mid[:60], exc)
+            _record(db, mid, sender, subject, "error",
+                    note="The AI refused this mail's documents: " + str(exc)[:1500],
+                    group_id=single_group.id if single_group is not None else None)
+            return {"from": sender, "subject": subject, "matched": None,
+                    "reason": "the AI refused this mail's documents - set aside"}
         logger.warning(
             "email pull for %s deferred - AI service unavailable (%s); no mail is opened for "
             "the next %s minutes, then this one is retried", mid[:60], exc, AI_DOWN_WAIT_MINUTES)
