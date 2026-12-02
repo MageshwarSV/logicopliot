@@ -134,6 +134,23 @@ def job_consignee(db: Session, job_id: str) -> str:
     return ""
 
 
+def consignee_match_key(name: str) -> str:
+    """A consignee name reduced to what two spellings of the SAME company share.
+
+    Case, punctuation and runs of whitespace are dropped, and nothing else. That is enough for
+    the way one company's name wanders between its own documents - this template's jobs carry
+    both "ALLISON TRANSMISSION INDIA PVT LTD" and "ALLISON TRANSMISSION INDIA PVT.LTD.", and a
+    rule written against one would silently never fire on the other.
+
+    It deliberately does NOT try to be clever: "PRIVATE LIMITED" and "PVT. LTD." stay
+    different, and so do "FLOWSERVE" and "FLOWERVE" (one of which is a misreading). Guessing
+    that two names mean one company would put one customer's wording on another's declaration,
+    which is far worse than a rule that visibly does nothing - and the screen lists every
+    spelling its jobs have carried, so the second one can be given its own rule.
+    """
+    return re.sub(r"[^a-z0-9]+", " ", (name or "").casefold()).strip()
+
+
 def rules_for(rules: list, consignee: str) -> list:
     """The rules that apply to ONE job: this consignee's own, falling back to the rules left
     open to every customer of the template.
@@ -141,14 +158,15 @@ def rules_for(rules: list, consignee: str) -> list:
     A rule naming the consignee beats a template-wide rule for the same field, so a customer
     with special wording can be given it without disturbing anyone else's.
     """
-    key = (consignee or "").strip().casefold()
+    key = consignee_match_key(consignee)
     chosen: dict[str, object] = {}
     for rule in rules:
-        rule_key = (getattr(rule, "consignee_key", "") or "").strip().casefold()
+        rule_key = consignee_match_key(getattr(rule, "consignee_key", "") or "")
         if rule_key and rule_key != key:
             continue
         current = chosen.get(rule.label_name)
-        if current is None or (rule_key and not (getattr(current, "consignee_key", "") or "").strip()):
+        if current is None or (rule_key and not consignee_match_key(
+                getattr(current, "consignee_key", "") or "")):
             chosen[rule.label_name] = rule
     return list(chosen.values())
 
