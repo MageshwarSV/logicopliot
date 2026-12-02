@@ -51,11 +51,17 @@ def create_access_token(*, user_id: str, role: str, tenant_id: str | None) -> st
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
-def create_refresh_token(*, user_id: str) -> tuple[str, str, datetime]:
-    """Returns (raw_token, jti, expires_at). Caller persists jti/hash to the refresh_tokens table."""
+def create_refresh_token(*, user_id: str, app: bool = False) -> tuple[str, str, datetime]:
+    """Returns (raw_token, jti, expires_at). Caller persists jti/hash to the refresh_tokens table.
+
+    app=True is the phone apps' long-lived session (settings.app_refresh_token_expire_days).
+    The "app" claim rides inside the token so a rotation keeps the same lifetime."""
     now = datetime.now(timezone.utc)
     jti = str(uuid.uuid4())
-    expires_at = now + timedelta(minutes=settings.refresh_token_expire_minutes)
+    if app:
+        expires_at = now + timedelta(days=settings.app_refresh_token_expire_days)
+    else:
+        expires_at = now + timedelta(minutes=settings.refresh_token_expire_minutes)
     payload = {
         "sub": user_id,
         "jti": jti,
@@ -63,6 +69,8 @@ def create_refresh_token(*, user_id: str) -> tuple[str, str, datetime]:
         "iat": now,
         "exp": expires_at,
     }
+    if app:
+        payload["app"] = True
     raw_token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
     return raw_token, jti, expires_at
 

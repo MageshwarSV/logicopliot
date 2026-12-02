@@ -33,6 +33,15 @@ class Settings(BaseSettings):
     # hour, every hour, mid-job, with "Your session has expired".
     access_token_expire_minutes: int = 15
     refresh_token_expire_minutes: int = 60
+    # The PHONE apps (Cargora Manager, Cargora Support) are not the website: nobody shares a
+    # phone the way they share an office PC, and a manager who opens the app twice a week was
+    # being thrown back to the login screen every single time, because 60 idle minutes had
+    # always passed. Their refresh token (only ever issued to a caller that asked for
+    # token_response, and carrying an "app" claim) lasts this many days instead, and still
+    # slides: every renewal starts a fresh window. So in practice an app session ends only when
+    # the user taps Log out, an admin disables the account, or the phone sits unused this long.
+    # Theft detection (rotation + family revocation) is unchanged.
+    app_refresh_token_expire_days: int = 365
 
     cors_origins: str = "http://localhost:30300"
     cookie_secure: bool = False

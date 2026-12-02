@@ -88,7 +88,18 @@ live.
 
 ### Returnable Packaging (per customer)
 Tenant Admin > Administration > Master Data > **Returnable Packaging** sets what a customer's
-crate lines should say, per template, as a short list of *this field gets this value* rules.
+crate lines should say, as a short list of *this field gets this value* rules. Pick the
+template, then the **customer** - one template is not one customer (Sea import carries 11
+consignees, Air import 28), so a rule set template-wide would put one customer's crate wording
+on another's declaration. *Every customer of this template* is a real choice and stays the
+fallback; a rule naming a customer beats the template-wide rule for that same field, and the
+screen lists what the customer inherits.
+
+The customer is the job's own consignee, matched as **exact text** - the names offered are the
+ones that template's jobs have actually carried, because a name typed from memory, or a second
+spelling of the same company, is a rule that silently never fires. It is read from *ERP
+Consignee Name* first (the ERP's own party, which the Combined Description formats are keyed
+on) and from the document's consignee name when that is not set.
 A value may quote that same line's other fields by label in braces, which is how a description
 carries the line's own material and container code:
 
@@ -107,8 +118,11 @@ anyway. The country of origin is the case it was built for: that table has no or
 but once the crate lines carry a material number the reader copies the **goods'** origin onto
 them, so "the field is filled" and "the page says so" stop meaning the same thing.
 
-The rules run after the rows are read and before they are saved, so the values are ordinary
-extracted values: an operator can still correct one, and the correction survives a re-extract.
+The rules run in the middle of the computed-field pass: after the fields that say who the
+customer is, and before any composite field joins the line up - a Combined Description built
+from the product description would otherwise carry the reader's marker instead of the
+customer's wording. The values are ordinary extracted values, so an operator can still correct
+one, the correction survives a re-extract, and an existing correction is never overwritten.
 A template with no rules behaves exactly as it did before the screen existed. Composed fields
 follow on their own - a Combined Description built from the product description picks up the
 new description without a rule of its own.

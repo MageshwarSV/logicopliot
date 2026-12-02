@@ -11160,14 +11160,6 @@ def run_extraction(
             # converted in the next (JOB-5B0B6D) - see extraction.reconcile_row_numbers.
             for _note in reconcile_row_numbers(rows):
                 logger.warning("job %s, %s: numbers settled - %s", job.reference, tdoc.name, _note)
-            # The returnable-packaging table prints a material number, a container marking, a
-            # count and a price - never what the crate is called, its unit or its origin. Those
-            # come from the customer's own defaults (Tenant Admin > Master Data > Returnable
-            # Packaging), and only into a field the invoice itself left empty.
-            _rp_filled = returnable_defaults.apply(rows, _returnable_rules)
-            if _rp_filled:
-                logger.warning("job %s, %s: returnable packaging - %d value(s) from this "
-                               "customer's defaults", job.reference, tdoc.name, _rp_filled)
             for i, row in enumerate(rows, start=1):
                 for mark in multi_marks:
                     value = row.get(mark.label_name)
@@ -11446,7 +11438,29 @@ def run_extraction(
                 logger.warning("could not plan computed field %s", _pcf.label_name, exc_info=True)
         _cpf.run(on_done=lambda d, t: _xprog.publish(job.id, "finishing", d, t))
 
+    # The crate lines' own wording comes from this customer's rules (Tenant Admin > Master
+    # Data > Returnable Packaging). It has to land HERE, in the middle of this loop, for two
+    # reasons: the rules are per consignee, and the field that says who the consignee is has
+    # only just been computed above; and a composite field - a Combined Description built from
+    # the product description - would otherwise join up the reader's "RETURNABLE PACKAGING"
+    # marker instead of what the customer asked for. The sort above puts every composite last,
+    # so the first one is the boundary. Composites read their pieces back out of the database
+    # (_per_line_values), so writing the values is enough to be picked up.
+    _rp_applied = False
+
+    def _apply_returnable_defaults() -> None:
+        if not _returnable_rules:
+            return
+        who = returnable_defaults.job_consignee(db, job.id)
+        filled = returnable_defaults.apply_to_job(db, job.id, _returnable_rules, who)
+        if filled:
+            logger.warning("job %s: returnable packaging - %d value(s) from the rules for %r",
+                           job.reference, filled, who or "(every customer)")
+
     for cf in custom_fields:
+        if not _rp_applied and getattr(cf, "kind", None) == "composite":
+            _rp_applied = True
+            _apply_returnable_defaults()
         if getattr(cf, "per_row", False):
             if line_count == 0:
                 logger.warning(
@@ -11800,6 +11814,8 @@ def run_extraction(
     if _cpf.on:
         logger.info("job %s: parallel computed fields - %d of %d AI call(s) answered from the prefetch",
                     job.reference, _cpf.hits, _cpf.hits + _cpf.misses)
+    if not _rp_applied:                 # no composite field on this template
+        _apply_returnable_defaults()
     _backfill_missing_per_row_slots(db, job, custom_fields)
     # The same guarantee for standalone tables (Container Detail): every container row gets a
     # box for every container column, so a container number filtered away by the ISO 6346

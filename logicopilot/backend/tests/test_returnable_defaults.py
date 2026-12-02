@@ -7,17 +7,19 @@ applied here. These tests hold the two limits that make that safe: only returnab
 touched, and only where the invoice printed nothing.
 """
 from app.core.extraction import RETURNABLE_ROW_DESCRIPTION
-from app.core.returnable_defaults import apply, fill_pattern, is_returnable_row
+from app.core.returnable_defaults import apply, fill_pattern, is_returnable_row, rules_for
 
 
 class Rule:
     """Stands in for ReturnableRowDefault - apply() only ever reads these three."""
 
-    def __init__(self, label_name, value_pattern, is_active=True, always_apply=False):
+    def __init__(self, label_name, value_pattern, is_active=True, always_apply=False,
+                 consignee_key=""):
         self.label_name = label_name
         self.value_pattern = value_pattern
         self.is_active = is_active
         self.always_apply = always_apply
+        self.consignee_key = consignee_key
 
 
 ALLISON = [
@@ -135,3 +137,47 @@ def test_a_returnable_line_is_recognised_by_the_description_the_reader_was_told_
     assert is_returnable_row(crate_row())
     assert not is_returnable_row(goods_row())
     assert is_returnable_row({"anything": "returnable packaging"})
+
+
+# One template is NOT one customer: on SIT the Sea import template's jobs carry 11 different
+# consignees and Air import 28, so rules have to be pickable per customer or one customer's
+# crate wording lands on another customer's declaration.
+ALLISON_NAME = "ALLISON TRANSMISSION INDIA PVT LTD"
+MIXED = [
+    Rule("product_description", "GENERIC CRATE"),                       # every customer
+    Rule("product_description", "ALLISON WORDING", consignee_key=ALLISON_NAME),
+    Rule("CountryOfOriginCode", "US", always_apply=True),               # every customer
+    Rule("product quantity type", "NOS", consignee_key=ALLISON_NAME),
+]
+
+
+def picked(consignee):
+    return {r.label_name: r.value_pattern for r in rules_for(MIXED, consignee)}
+
+
+def test_a_customers_own_rule_beats_the_template_wide_one():
+    assert picked(ALLISON_NAME)["product_description"] == "ALLISON WORDING"
+
+
+def test_another_customer_gets_the_template_wide_one():
+    assert picked("NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED")["product_description"] == "GENERIC CRATE"
+
+
+def test_a_customers_own_rules_do_not_leak_to_anyone_else():
+    assert "product quantity type" not in picked("NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED")
+    assert picked(ALLISON_NAME)["product quantity type"] == "NOS"
+
+
+def test_a_template_wide_rule_still_reaches_every_customer():
+    for who in (ALLISON_NAME, "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", ""):
+        assert picked(who)["CountryOfOriginCode"] == "US"
+
+
+def test_a_job_with_no_consignee_gets_only_the_template_wide_rules():
+    """The consignee field can come back empty; that must not hand it some other customer's
+    wording."""
+    assert picked("") == {"product_description": "GENERIC CRATE", "CountryOfOriginCode": "US"}
+
+
+def test_the_consignee_is_matched_whatever_case_it_was_typed_in():
+    assert picked(ALLISON_NAME.title())["product_description"] == "ALLISON WORDING"
