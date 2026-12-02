@@ -819,30 +819,62 @@ ROW_IS_A_PRODUCT = (
     "its own, is EIGHTEEN product rows - not nineteen. The GRAND TOTAL line is never a 19th "
     "row, however many digits it has, and COUNT THE PRODUCT ROWS FIRST above must never include "
     "it in that count. "
-    # Allison's "COMMERCIAL INVOICE AND PACKING LIST" prints a second table on its own page,
-    # "DETAILS OF RETURNABLE PACKAGING", listing the crates the goods travel in: a container
-    # code (GM5350H), a count, a price each and an extended price. They are declarable goods -
-    # the page itself says the value "is given for custom purposes only" - but the reader took
-    # only the four real product rows and left the four crate rows out entirely, so the job
-    # was short 25 containers and USD 3,057. The free-of-cost / returnable wording is exactly
-    # what makes them look like packaging notes rather than goods, so it is named here.
-    #
-    # Checked on SIT against 5 ordinary invoices with no such table (JOB-5201DD x3, JOB-B68A29,
-    # JOB-93CE32): row counts and values identical with and without this paragraph.
-    "RETURNABLE PACKAGING IS ALSO PRODUCT ROWS. Some invoices print a SECOND, SEPARATE table "
-    "headed \"DETAILS OF RETURNABLE PACKAGING\" (or similar) listing the crates, containers, "
-    "pallets or racks the goods travel in, with their own container/material code, a count and "
-    "a price each. Those are declarable goods: every one of its rows is a product row too. "
-    "Return them as EXTRA row-objects AFTER the main table's rows, never merged into them and "
-    "never replacing them. For each such row take the CONTAINER/crate code as the part code, "
-    "the number of containers as the quantity, and that table's own price and extended price "
-    "as the unit price and amount. If the row has no description of its own, describe it as "
-    "the container code followed by RETURNABLE PACKAGING. Wording such as \"free of cost\", "
-    "\"on returnable basis\" or \"value given for customs purposes only\" does NOT exclude "
-    "them. Do not return that table's TOTAL line as a row. The main table's own rows must come "
-    "back exactly as they would have without this paragraph - same count, same values, same "
-    "number formatting."
 )
+
+
+# Allison's "COMMERCIAL INVOICE AND PACKING LIST" prints a SECOND table on its own page,
+# "DETAILS OF RETURNABLE PACKAGING", listing the crates the goods travel in: the invoice item's
+# own MATERIAL number, a CONTAINER marking (GM5350H), how many containers, a price each and an
+# extended price. They are declarable goods - the page itself says the value "is given for
+# custom purposes only" - but the row reader took only the four real product rows, so the job
+# was short 25 containers and USD 3,057 (JOB-579625, SIT, 2 Dec 2026).
+#
+# This paragraph is deliberately NOT part of ROW_IS_A_PRODUCT. Carried in that shared constant
+# it reached every invoice of every template, and a rule that names a MATERIAL column and a
+# CONTAINER column generalises: measured on SIT (2 Dec 2026) the live prompt read a Flex
+# invoice identically on 9 runs out of 9, while the same prompt plus this paragraph swapped
+# item_material_code and Customer Part code on 4 of 9 runs of that same document. Wording alone
+# could not be trusted to stay inside its own table, so the paragraph is added only to the
+# prompt for a document whose own text actually prints such a table - see _returnable_rows_rule.
+RETURNABLE_PACKAGING_ROWS = (
+    "RETURNABLE PACKAGING IS ALSO PRODUCT ROWS. This document prints a SECOND, SEPARATE table "
+    "headed \"DETAILS OF RETURNABLE PACKAGING\" (or similar) listing the crates, containers, "
+    "pallets or racks the goods travel in. Those crates are declarable goods, so each row of "
+    "THAT table is a product row too: return them as EXTRA row-objects AFTER the main table's "
+    "rows, never merged into them and never replacing them. EVERYTHING IN THE REST OF THIS "
+    "PARAGRAPH APPLIES ONLY TO ROWS OF THAT ONE RETURNABLE-PACKAGING TABLE AND TO NOTHING ELSE "
+    "IN THIS DOCUMENT. Inside that table only, fill each row from the column whose own heading "
+    "names it: (a) its MATERIAL / PART NO column - the invoice item's own material number, e.g. "
+    "29535697 - is that row's material/part code, never the crate marking; (b) its CONTAINER "
+    "column - the crate's marking, e.g. GM5350H - is that row's own specific part/variant "
+    "identifier, not its material code and not its description; (c) its \"# CONTAINERS\" column "
+    "- how many crates - is that row's quantity, because that count is what multiplies that "
+    "table's own PRICE into its EXTENDED PRICE; a \"QUANTITY\" column in that table merely "
+    "restates the invoice item's GOODS quantity, is printed on only some rows, and is never the "
+    "crate row's quantity; (d) its PRICE is the unit price and its EXTENDED PRICE is the "
+    "amount. Describe such a row by what it generically IS - \"RETURNABLE PACKAGING\". Wording "
+    "such as \"free of cost\", \"on returnable basis\" or \"value given for customs purposes "
+    "only\" does NOT exclude these rows. Never return that table's TOTAL line as a row. The "
+    "document's own MAIN item table is never read using this paragraph: its rows must come back "
+    "exactly as they would have if this paragraph were not here - the same count, the same "
+    "values, the same codes in the same fields, the same number formatting. "
+)
+
+# The heading that introduces such a table, matched against the document's own text. A document
+# that never mentions returnable packaging is read with exactly the prompt it has always been
+# read with.
+_RETURNABLE_TABLE = re.compile(r"returnable\s+(?:packaging|packing|crates?|containers?)", re.I)
+
+
+def _returnable_rows_rule(doc_text: str | None) -> str:
+    """RETURNABLE_PACKAGING_ROWS, but only for a document that actually prints such a table.
+
+    doc_text is the document's own OCR / PDF text. Empty or None - what a caller with no text
+    at all passes - gives "", leaving the prompt exactly as it was before this rule existed.
+    That way the worst case is the old behaviour (the crates are missed, as they always were)
+    rather than a rule about a table that may not be there reaching an ordinary line-item read.
+    """
+    return RETURNABLE_PACKAGING_ROWS if doc_text and _RETURNABLE_TABLE.search(doc_text) else ""
 
 
 def _row_count_hint(expected_row_count: int | None) -> str:
@@ -942,6 +974,7 @@ def extract_document_rows(
                         "Each row object uses exactly the requested field names. "
                         "CRITICAL: one object per PHYSICAL ROW of the table — values in the same "
                         "object must come from the same row. " + ROW_IS_A_PRODUCT
+                        + _returnable_rows_rule(ocr_text)
                         + "Use null for a field a row does not "
                         "have. Do NOT include the TOTAL/summary row. Do NOT merge rows. Do NOT "
                         "invent rows. If the document has no repeating table, return an empty list."
@@ -1119,7 +1152,7 @@ def extract_document_fields_from_images(
 
 def extract_document_rows_from_images(
     image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
-    model: str | None = None, tenant_id: str | None = None,
+    model: str | None = None, tenant_id: str | None = None, doc_text: str | None = None,
 ) -> list[dict[str, str | None]]:
     """Vision fallback for a LINE-ITEM TABLE. Same contract as extract_document_rows, including
     expected_row_count (see its docstring there) - None reproduces the exact prompt this
@@ -1152,7 +1185,8 @@ def extract_document_rows_from_images(
             # expected_row_count names the WHOLE document's count - no single batch knows how
             # many of those rows are its own, so (like the text path) it is not passed down.
             collected.extend(
-                extract_document_rows_from_images(batch, fields, model=model, tenant_id=tenant_id)
+                extract_document_rows_from_images(batch, fields, model=model,
+                                                 tenant_id=tenant_id, doc_text=doc_text)
             )
         return collected
 
@@ -1168,6 +1202,7 @@ def extract_document_rows_from_images(
                     'appear, as a JSON object: {"rows": [ {field: value}, ... ]}. CRITICAL: one object per '
                     "PHYSICAL ROW — values in the same object must come from the same row. "
                     + ROW_IS_A_PRODUCT
+                    + _returnable_rows_rule(doc_text)
                     + "Use null for a field a row does not have. Do NOT include the TOTAL/summary "
                     "row. Do NOT merge rows. Do NOT invent rows."
                     + LETTERS_ARE_NOT_DIGITS

@@ -1454,7 +1454,8 @@ def test_extract(
                 if ocr_text.strip():
                     multi_rows = extract_document_rows(ocr_text, specs)
                 else:
-                    multi_rows = extract_document_rows_from_images(image_paths, specs)
+                    multi_rows = extract_document_rows_from_images(image_paths, specs,
+                                                                  doc_text=ocr_text)
             except Exception:  # noqa: BLE001 — a table failure must not lose the single fields
                 logger.exception("Test row extraction failed for document %s", document_id)
     except Exception:  # noqa: BLE001

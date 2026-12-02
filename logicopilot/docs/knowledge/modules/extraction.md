@@ -43,10 +43,18 @@ live.
    invoices in one PDF keep all seven tables.
    **Returnable packaging counts as product lines.** An invoice that prints a second table of
    the crates, containers or pallets the goods travel in ("DETAILS OF RETURNABLE PACKAGING")
-   returns those rows too, after the main table's: the container code as the part code, the
-   number of containers as the quantity, and that table's own price and extended price. They
-   are declarable goods, so "free of cost", "on returnable basis" or "value given for customs
-   purposes only" does not exclude them. The table's own TOTAL line is still never a row.
+   returns those rows too, after the main table's, each value read from the column its own
+   heading names: the MATERIAL column as the row's material code, the CONTAINER marking as the
+   row's own specific part/variant code, the "# CONTAINERS" count as the quantity - that count
+   is what multiplies the table's price into its extended price - and that table's own price
+   and extended price. The description is what the row generically is, "RETURNABLE PACKAGING",
+   never the crate marking. They are declarable goods, so "free of cost", "on returnable basis"
+   or "value given for customs purposes only" does not exclude them, and the table's own TOTAL
+   line is still never a row.
+   This instruction is added to the prompt **only for a document whose own text prints such a
+   table**. Carried in the shared row prompt instead, it reached every invoice of every
+   template, and on an ordinary invoice with two code columns it swapped the material code and
+   the customer part code on about half of all reads.
 6. **Retry once if blank.** If every field of a document comes back empty, it is retried once,
    in case the AI call failed for a moment.
 7. **Pairing.** Each invoice is paired with its own packing list by the invoice number printed
@@ -110,6 +118,7 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
 |---|---|
 | One AI call per document, fields batched | Cheap, and the values agree with each other |
 | Table rows read in one call, arrays kept the same length | A row's values must come from the same printed row |
+| The returnable-packaging rule is added only to a document that prints such a table | In the shared row prompt it swapped the material and customer part codes on an ordinary invoice that had two code columns |
 | Invoice and packing list paired by invoice number | Pairing by position would "verify" the wrong two documents |
 | Line fallback matches on part number, never position | Position matching once nearly wrote the wrong origin country on a customs line |
 | Operator corrections survive a re-extract | Re-running must not undo a person's work |
