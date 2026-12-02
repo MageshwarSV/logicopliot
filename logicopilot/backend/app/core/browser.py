@@ -1307,6 +1307,23 @@ def _if_condition_met(page, step: dict, val: str, timeout_s: float | None = None
     want = (val or "").strip()
     if not want:
         return False, "the value to look for is empty"
+    if (step.get("match") or "").lower() == "contains":
+        # The text anywhere in any frame's visible text - how the ERP's own import panels are
+        # found (_rejection_in): "Warnings Found." / "Invalid Data Found" sit in a plain ASP.NET
+        # panel mixed with other markup, so no single element's text is exactly the heading and
+        # the exact test never saw them (production, Sea Export, 2026-12-02).
+        low = " ".join(want.lower().split())
+        while True:
+            for sc in _scopes(page):
+                try:
+                    body = sc.locator("body").first.inner_text(timeout=1500) or ""
+                except Exception:  # noqa: BLE001 - a frame can go away mid-read
+                    continue
+                if low in " ".join(body.lower().split()):
+                    return True, f"{want!r} is on screen"
+            if _t.monotonic() >= deadline:
+                return False, f"{want!r} is not on screen"
+            page.wait_for_timeout(400)
     # With an iframe chain recorded, look ONLY inside it. The Change Branch test must ask "is
     # Chennai in the popup's list?", not "is Chennai anywhere" - the page header names the
     # branch in use, and a whole-page search would find it there and call the test passed.
