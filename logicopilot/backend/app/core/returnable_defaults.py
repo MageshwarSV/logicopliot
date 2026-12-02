@@ -106,3 +106,97 @@ def apply(rows: list[dict], rules: list[ReturnableRowDefault]) -> int:
         logger.info("returnable packaging: filled %d value(s) across %d crate row(s)",
                     filled, len(targets))
     return filled
+
+
+# Whose job this is, in the order the system prefers. "ERP Consignee Name" is the ERP's own
+# party - one customer prints its name a dozen ways, the ERP master holds it once - and is what
+# the Combined Description formats are keyed on. It is a hardcoded field on every template here
+# and is still empty, so the document's own consignee name is the one that actually answers
+# today; both are read, best first, and whichever answers is matched as exact text.
+_CONSIGNEE_LABELS = ("ERP Consignee Name", "consignee_full_name", "CONSIGNEE NAME")
+
+
+def job_consignee(db: Session, job_id: str) -> str:
+    """This job's customer, as a returnable rule's consignee_key is matched against."""
+    from app.models.job import JobFieldValue
+
+    db.flush()      # the session runs with autoflush off; the consignee may be a same-run write
+    rows = (db.query(JobFieldValue)
+            .filter(JobFieldValue.job_id == job_id,
+                    JobFieldValue.row_index.is_(None),
+                    JobFieldValue.label_name.in_(_CONSIGNEE_LABELS))
+            .all())
+    for label in _CONSIGNEE_LABELS:
+        for fv in rows:
+            value = (fv.corrected_value or fv.extracted_value or "").strip()
+            if fv.label_name == label and value:
+                return value
+    return ""
+
+
+def rules_for(rules: list, consignee: str) -> list:
+    """The rules that apply to ONE job: this consignee's own, falling back to the rules left
+    open to every customer of the template.
+
+    A rule naming the consignee beats a template-wide rule for the same field, so a customer
+    with special wording can be given it without disturbing anyone else's.
+    """
+    key = (consignee or "").strip().casefold()
+    chosen: dict[str, object] = {}
+    for rule in rules:
+        rule_key = (getattr(rule, "consignee_key", "") or "").strip().casefold()
+        if rule_key and rule_key != key:
+            continue
+        current = chosen.get(rule.label_name)
+        if current is None or (rule_key and not (getattr(current, "consignee_key", "") or "").strip()):
+            chosen[rule.label_name] = rule
+    return list(chosen.values())
+
+
+def apply_to_job(db: Session, job_id: str, rules: list, consignee: str) -> int:
+    """Fill this job's crate lines from the customer's rules, writing the values back.
+
+    Runs AFTER the fields that say who the customer is and BEFORE any composite field joins
+    the line up, so a Combined Description built from the product description carries this
+    customer's wording rather than the reader's "RETURNABLE PACKAGING" marker. Composites read
+    the values back out of the database (`_per_line_values`), so writing them here is enough.
+
+    An operator's own correction is never overwritten.
+    """
+    from app.models.job import JobFieldValue
+
+    picked = rules_for(rules, consignee)
+    if not picked:
+        return 0
+    stored = (db.query(JobFieldValue)
+              .filter(JobFieldValue.job_id == job_id, JobFieldValue.row_index.isnot(None))
+              .all())
+    lines: dict[tuple, dict] = {}
+    for fv in stored:
+        lines.setdefault((fv.job_document_id, fv.set_index, fv.row_index), {})[fv.label_name] = fv
+
+    changed = 0
+    crates = 0
+    for by_label in lines.values():
+        row = {label: (fv.corrected_value or fv.extracted_value or "").strip()
+               for label, fv in by_label.items()}
+        if not is_returnable_row(row):
+            continue
+        crates += 1
+        before = dict(row)
+        apply([row], picked)
+        for label, value in row.items():
+            if value == before.get(label):
+                continue
+            fv = by_label.get(label)
+            # A label the rules produced that this document has no field for - nothing to
+            # write it into, and inventing a row here would put a value on the job screen
+            # under a field the template does not have.
+            if fv is None or (fv.corrected_value or "").strip():
+                continue
+            fv.extracted_value = value
+            changed += 1
+    if changed:
+        logger.info("returnable packaging: %d value(s) on %d crate line(s) for consignee %r",
+                    changed, crates, consignee or "(any)")
+    return changed

@@ -249,6 +249,8 @@ export interface ReturnableField {
 }
 
 export interface ReturnableRule {
+  /** Whose crate lines this is for. "" = every customer of the template. */
+  consignee_key: string;
   label_name: string;
   value_pattern: string;
   is_active: boolean;
@@ -261,6 +263,8 @@ export interface ReturnableSettings {
   name: string;
   marker: string;
   fields: ReturnableField[];
+  /** The customer names this template's own jobs have carried - the match is exact text. */
+  consignees: string[];
   rules: ReturnableRule[];
 }
 
@@ -287,9 +291,10 @@ export async function previewReturnableRow(
   groupId: string,
   rules: ReturnableRule[],
   row: Record<string, string>,
+  consigneeKey: string,
 ): Promise<Record<string, string>> {
   const { data } = await apiClient.post<{ row: Record<string, string> }>(
-    `${RETURNABLE}/${groupId}/preview`, { rules, row },
+    `${RETURNABLE}/${groupId}/preview`, { rules, row, consignee_key: consigneeKey },
   );
   return data.row;
 }

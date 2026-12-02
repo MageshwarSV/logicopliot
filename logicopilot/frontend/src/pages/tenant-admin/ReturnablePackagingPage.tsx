@@ -31,6 +31,8 @@ const SAMPLE: Record<string, string> = {
 export function ReturnablePackagingPage() {
   const [templates, setTemplates] = useState<ReturnableTemplate[] | null>(null);
   const [groupId, setGroupId] = useState("");
+  // "" is a real choice, not "none picked": it means every customer of this template.
+  const [consignee, setConsignee] = useState("");
   const [settings, setSettings] = useState<ReturnableSettings | null>(null);
   const [rules, setRules] = useState<ReturnableRule[]>([]);
   const [preview, setPreview] = useState<Record<string, string> | null>(null);
@@ -59,15 +61,31 @@ export function ReturnablePackagingPage() {
       .then((s) => {
         setSettings(s);
         setRules(s.rules);
+        setConsignee("");
         setError(null);
       })
       .catch((err) => setError(errorText(err, "Could not load this template's settings.")))
       .finally(() => setLoading(false));
   }, [groupId]);
 
+  /** The rules of the customer being edited, with their position in the full list. */
+  const mine: { rule: ReturnableRule; index: number }[] = useMemo(
+    () => rules.map((rule, index) => ({ rule, index })).filter((r) => r.rule.consignee_key === consignee),
+    [rules, consignee],
+  );
+
   const unused: ReturnableField[] = useMemo(
-    () => (settings?.fields ?? []).filter((f) => !rules.some((r) => r.label_name === f.label_name)),
-    [settings, rules],
+    () => (settings?.fields ?? []).filter((f) => !mine.some((r) => r.rule.label_name === f.label_name)),
+    [settings, mine],
+  );
+
+  /** Fields this customer does not set, but the template-wide rules do - shown so nobody
+   *  wonders why a field fills itself on a customer that has no rule for it. */
+  const inherited: ReturnableRule[] = useMemo(
+    () => (consignee
+      ? rules.filter((r) => !r.consignee_key && !mine.some((m) => m.rule.label_name === r.label_name))
+      : []),
+    [rules, consignee, mine],
   );
 
   function update(index: number, patch: Partial<ReturnableRule>) {
@@ -81,13 +99,16 @@ export function ReturnablePackagingPage() {
     setSaving(true);
     setError(null);
     try {
+      // Every customer's rules are saved together: the screen edits one customer at a time
+      // but the whole set is what the API replaces, so dropping the others would delete them.
       const saved = await api.saveReturnableRules(groupId, rules.filter((r) => r.value_pattern.trim()));
       setRules(saved);
       setTemplates((list) => list?.map((t) => (t.group_id === groupId ? { ...t, rules: saved.length } : t)) ?? null);
+      const forThis = saved.filter((r) => r.consignee_key === consignee).length;
       setNotice(
         saved.length === 0
           ? "Saved. This template has no returnable-packaging rules, so crate lines are left exactly as read."
-          : `Saved. ${saved.length} field${saved.length === 1 ? "" : "s"} will be filled on every returnable-packaging line, from the next extraction onwards.`,
+          : `Saved. ${forThis} field${forThis === 1 ? "" : "s"} for ${consignee || "every customer of this template"}, ${saved.length} in all, from the next extraction onwards.`,
       );
     } catch (err) {
       setError(errorText(err, "Could not save."));
@@ -100,7 +121,7 @@ export function ReturnablePackagingPage() {
     if (!groupId) return;
     setError(null);
     try {
-      setPreview(await api.previewReturnableRow(groupId, rules, SAMPLE));
+      setPreview(await api.previewReturnableRow(groupId, rules, SAMPLE, consignee));
     } catch (err) {
       setError(errorText(err, "Could not work out the preview."));
     }
@@ -108,6 +129,8 @@ export function ReturnablePackagingPage() {
 
   const label = (name: string) =>
     settings?.fields.find((f) => f.label_name === name)?.display_label ?? name;
+
+  const ruleCount = (who: string) => rules.filter((r) => r.consignee_key === who).length;
 
   return (
     <AppShell
@@ -144,6 +167,21 @@ export function ReturnablePackagingPage() {
                   ))}
                 </select>
               </label>
+              <label className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+                Customer
+                <select
+                  value={consignee}
+                  onChange={(e) => { setConsignee(e.target.value); setPreview(null); setNotice(null); }}
+                  className={`${FIELD_CLASS} w-72`}
+                  aria-label="Customer (consignee)"
+                  title="Whose crate lines these rules are for"
+                >
+                  <option value="">Every customer of this template</option>
+                  {(settings?.consignees ?? []).map((c) => (
+                    <option key={c} value={c}>{c}{ruleCount(c) ? ` (${ruleCount(c)})` : ""}</option>
+                  ))}
+                </select>
+              </label>
               <div className="ml-auto flex items-center gap-2">
                 <button type="button" className={OUTLINE_BTN} onClick={showPreview} disabled={loading || !rules.length}>
                   Preview a crate line
@@ -169,13 +207,15 @@ export function ReturnablePackagingPage() {
                 <p className="py-6 text-sm text-slate-500 dark:text-slate-400">Loading...</p>
               ) : (
                 <>
-                  {rules.length === 0 && (
+                  {mine.length === 0 && (
                     <p className="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500 dark:border-slate-600 dark:text-slate-400">
-                      No rules yet. Crate lines are saved exactly as they are read.
+                      {consignee
+                        ? "No rules for this customer. Its crate lines use whatever is set for every customer of this template."
+                        : "No rules yet. Crate lines are saved exactly as they are read."}
                     </p>
                   )}
 
-                  {rules.map((rule, i) => (
+                  {mine.map(({ rule, index: i }) => (
                     <div key={rule.label_name} className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
                       <div className="flex flex-wrap items-center gap-3">
                         <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{label(rule.label_name)}</span>
@@ -229,7 +269,7 @@ export function ReturnablePackagingPage() {
                           type="button"
                           className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-300"
                           onClick={() => {
-                            setRules((l) => [...l, { label_name: f.label_name, value_pattern: "", is_active: true, always_apply: false }]);
+                            setRules((l) => [...l, { consignee_key: consignee, label_name: f.label_name, value_pattern: "", is_active: true, always_apply: false }]);
                             setPreview(null);
                           }}
                         >
@@ -238,6 +278,15 @@ export function ReturnablePackagingPage() {
                         </button>
                       ))}
                     </div>
+                  )}
+
+                  {inherited.length > 0 && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Also used on this customer, from the rules for every customer of this template:{" "}
+                      <span className="font-medium text-slate-700 dark:text-slate-200">
+                        {inherited.map((r) => label(r.label_name)).join(", ")}
+                      </span>. Add the same field here to give this customer its own wording instead.
+                    </p>
                   )}
 
                   {preview && (

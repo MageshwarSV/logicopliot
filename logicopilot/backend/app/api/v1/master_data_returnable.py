@@ -17,11 +17,13 @@ field the invoice itself left empty, so a printed value is never overwritten.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import returnable_defaults as rd
 from app.core.deps import get_db, require_role
 from app.models.field_mark import FieldMark
+from app.models.job import Job, JobFieldValue
 from app.models.returnable_default import ReturnableRowDefault
 from app.models.template_document import TemplateDocument
 from app.models.template_group import TemplateGroup
@@ -33,6 +35,8 @@ MAX_RULES = 40
 
 
 class RuleIn(BaseModel):
+    #: Whose crate lines this is for. "" = every customer of the template.
+    consignee_key: str = Field(default="", max_length=255)
     label_name: str = Field(min_length=1, max_length=100)
     value_pattern: str = Field(default="", max_length=2000)
     is_active: bool = True
@@ -46,6 +50,8 @@ class RulesIn(BaseModel):
 class PreviewIn(BaseModel):
     rules: list[RuleIn] = Field(default_factory=list)
     row: dict[str, str] = Field(default_factory=dict)
+    #: Which customer's job to preview - the rules are chosen the same way a job chooses them.
+    consignee_key: str = Field(default="", max_length=255)
 
 
 def _group(db: Session, user: User, group_id: str) -> TemplateGroup:
@@ -77,12 +83,30 @@ def _all_rules(db: Session, group_id: str) -> list[ReturnableRowDefault]:
     """Every rule of the template, switched on or off - the screen edits both."""
     return (db.query(ReturnableRowDefault)
             .filter(ReturnableRowDefault.group_id == group_id)
-            .order_by(ReturnableRowDefault.label_name).all())
+            .order_by(ReturnableRowDefault.consignee_key,
+                      ReturnableRowDefault.label_name).all())
+
+
+def _consignees_seen(db: Session, group_id: str) -> list[str]:
+    """The customer names this template's own jobs have carried.
+
+    Offered as a list because the match is exact text: a name typed from memory, or a second
+    spelling of the same company, is a rule that silently never fires.
+    """
+    rows = (db.query(func.coalesce(func.nullif(JobFieldValue.corrected_value, ""),
+                                   JobFieldValue.extracted_value))
+            .join(Job, Job.id == JobFieldValue.job_id)
+            .filter(Job.group_id == group_id,
+                    JobFieldValue.row_index.is_(None),
+                    JobFieldValue.label_name.in_(rd._CONSIGNEE_LABELS))
+            .distinct().all())
+    return sorted({(r[0] or "").strip() for r in rows if (r[0] or "").strip()})
 
 
 def _as_json(rule: ReturnableRowDefault) -> dict:
-    return {"label_name": rule.label_name, "value_pattern": rule.value_pattern,
-            "is_active": rule.is_active, "always_apply": rule.always_apply}
+    return {"consignee_key": rule.consignee_key, "label_name": rule.label_name,
+            "value_pattern": rule.value_pattern, "is_active": rule.is_active,
+            "always_apply": rule.always_apply}
 
 
 @router.get("")
@@ -110,6 +134,7 @@ def get_rules(group_id: str, db: Session = Depends(get_db),
         "name": group.name,
         "marker": rd.RETURNABLE_ROW_DESCRIPTION,
         "fields": _row_fields(db, group.id),
+        "consignees": _consignees_seen(db, group.id),
         "rules": [_as_json(r) for r in _all_rules(db, group.id)],
     }
 
@@ -128,25 +153,28 @@ def save_rules(group_id: str, payload: RulesIn, db: Session = Depends(get_db),
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"At most {MAX_RULES} rules")
     known = {f["label_name"] for f in _row_fields(db, group.id)}
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for rule in payload.rules:
         label = rule.label_name.strip()
         if label not in known:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"'{label}' is not a per-row field of this template")
-        if label in seen:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"'{label}' is listed twice")
-        seen.add(label)
+        key = (rule.consignee_key.strip(), label)
+        if key in seen:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"'{label}' is listed twice for the same customer")
+        seen.add(key)
 
-    existing = {r.label_name: r for r in _all_rules(db, group.id)}
+    existing = {(r.consignee_key, r.label_name): r for r in _all_rules(db, group.id)}
     for rule in payload.rules:
         label = rule.label_name.strip()
-        row = existing.pop(label, None)
+        who = rule.consignee_key.strip()
+        row = existing.pop((who, label), None)
         if row is None:
             row = ReturnableRowDefault(tenant_id=user.tenant_id, group_id=group.id,
-                                       label_name=label)
+                                       consignee_key=who, label_name=label)
             db.add(row)
         row.value_pattern = rule.value_pattern.strip()
         row.is_active = rule.is_active
@@ -171,10 +199,10 @@ def preview(group_id: str, payload: PreviewIn, db: Session = Depends(get_db),
     # apply() only touches rows the reader marked as returnable packaging; the preview is
     # asking about exactly such a row, so it carries the marker.
     row["__preview_marker__"] = rd.RETURNABLE_ROW_DESCRIPTION
-    rules = [ReturnableRowDefault(group_id=group_id, label_name=r.label_name,
-                                  value_pattern=r.value_pattern, is_active=r.is_active,
-                                  always_apply=r.always_apply)
+    rules = [ReturnableRowDefault(group_id=group_id, consignee_key=r.consignee_key.strip(),
+                                  label_name=r.label_name, value_pattern=r.value_pattern,
+                                  is_active=r.is_active, always_apply=r.always_apply)
              for r in payload.rules if r.is_active]
-    rd.apply([row], rules)
+    rd.apply([row], rd.rules_for(rules, payload.consignee_key))
     row.pop("__preview_marker__", None)
     return {"row": row}

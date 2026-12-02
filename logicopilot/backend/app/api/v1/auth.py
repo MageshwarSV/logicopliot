@@ -75,7 +75,7 @@ def _clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(REFRESH_TOKEN_COOKIE, path=AUTH_COOKIE_PATH)
 
 
-def _token_pair(access_token: str, raw_refresh: str) -> TokenPair:
+def _token_pair(access_token: str, raw_refresh: str, app: bool = False) -> TokenPair:
     """The same two tokens the cookies carry, handed to a client that cannot store cookies.
 
     Nothing new is minted here and nothing extra is granted: a Bearer access token is the
@@ -86,16 +86,20 @@ def _token_pair(access_token: str, raw_refresh: str) -> TokenPair:
         access_token=access_token,
         refresh_token=raw_refresh,
         expires_in=settings.access_token_expire_minutes * 60,
-        refresh_expires_in=settings.refresh_token_expire_minutes * 60,
+        refresh_expires_in=(
+            settings.app_refresh_token_expire_days * 86400
+            if app
+            else settings.refresh_token_expire_minutes * 60
+        ),
     )
 
 
-def _issue_tokens(db: Session, user: User, response: Response) -> tuple[str, str]:
+def _issue_tokens(db: Session, user: User, response: Response, app: bool = False) -> tuple[str, str]:
     """Mints a token pair, persists the refresh token, sets the cookies, and returns the raw
     pair so a caller can ALSO hand it back in the body. Cookies are still set either way -
     they cost a native client nothing (it ignores them) and leave the web untouched."""
     access_token = create_access_token(user_id=user.id, role=user.role, tenant_id=user.tenant_id)
-    raw_refresh, jti, expires_at = create_refresh_token(user_id=user.id)
+    raw_refresh, jti, expires_at = create_refresh_token(user_id=user.id, app=app)
     db.add(
         RefreshToken(
             user_id=user.id,
@@ -139,11 +143,15 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
 
     user.last_login_at = datetime.now(timezone.utc)
     db.add(user)
-    access_token, raw_refresh = _issue_tokens(db, user, response)
+    # token_response is only ever sent by the phone apps, so it is also what earns the
+    # long-lived app session (config.app_refresh_token_expire_days).
+    access_token, raw_refresh = _issue_tokens(db, user, response, app=payload.token_response)
 
     return LoginResponse(
         user=_user_out(user),
-        tokens=_token_pair(access_token, raw_refresh) if payload.token_response else None,
+        tokens=(
+            _token_pair(access_token, raw_refresh, app=True) if payload.token_response else None
+        ),
     )
 
 
@@ -240,7 +248,11 @@ def refresh(
 
     # Rotate: revoke the presented token, issue a fresh pair.
     new_access_token = create_access_token(user_id=user.id, role=user.role, tenant_id=user.tenant_id)
-    new_raw_refresh, new_jti, new_expires_at = create_refresh_token(user_id=user.id)
+    # An app session stays an app session across rotations. A token issued before the "app"
+    # claim existed (installed apps on the 60-minute session) is upgraded on its next renewal,
+    # because the apps - and only the apps - post token_response=true here.
+    app_session = bool(payload.get("app")) or (body is not None and body.token_response)
+    new_raw_refresh, new_jti, new_expires_at = create_refresh_token(user_id=user.id, app=app_session)
 
     if not rotation_race:
         stored.revoked_at = now
@@ -260,7 +272,7 @@ def refresh(
     return LoginResponse(
         user=_user_out(user),
         tokens=(
-            _token_pair(new_access_token, new_raw_refresh)
+            _token_pair(new_access_token, new_raw_refresh, app=app_session)
             if body is not None and body.token_response
             else None
         ),

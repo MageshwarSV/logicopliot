@@ -29,7 +29,8 @@ class ReturnableRowDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "returnable_row_defaults"
     __table_args__ = (
-        UniqueConstraint("group_id", "label_name", name="uq_returnable_row_defaults_field"),
+        UniqueConstraint("group_id", "consignee_key", "label_name",
+                         name="uq_returnable_row_defaults_field"),
     )
 
     tenant_id: Mapped[str] = mapped_column(
@@ -38,6 +39,13 @@ class ReturnableRowDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     group_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("template_groups.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    #: WHOSE crate lines this rule is for - the job's consignee, exact text, as
+    #: returnable_defaults.job_consignee reads it. Empty means every customer of the template.
+    #: One template is not one customer (Sea import carries 11 consignees on SIT, Air import
+    #: 28), so without this a rule would put one customer's wording on another's declaration.
+    #: A rule naming a consignee beats the template-wide rule for that same field.
+    consignee_key: Mapped[str] = mapped_column(String(255), nullable=False, default="",
+                                               server_default="", index=True)
     #: The row field this rule fills - a field_marks.label_name of that template's documents.
     label_name: Mapped[str] = mapped_column(String(100), nullable=False)
     #: What to put in it. {another_label} is replaced with this same line's value for that field.
