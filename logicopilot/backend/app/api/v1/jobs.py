@@ -4803,6 +4803,7 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
         erp_verified_at=job.erp_verified_at,
         erp_verified_by_name=_verified_by_name(db, job),
         screen_layouts=_screen_layouts(db, job),
+        line_extra_sets=job.line_extra_sets or None,
     )
 
 
@@ -5586,7 +5587,7 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     looked like it had worked. The job runner learnt that lesson already; there is no second
     version of it now.
     """
-    from app.core.excel_entry import LINE_SET_KEY, SET_VALUES_KEY
+    from app.core.excel_entry import LINE_EXTRA_KEY, LINE_SET_KEY, SET_VALUES_KEY
     from app.models.custom_field import CustomField
 
     group = db.get(TemplateGroup, job.group_id)
@@ -5826,6 +5827,20 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         for label in list(d):
             if "address" in label.lower():
                 d[label] = _wrap_address_lines(d[label])
+
+    # A product-card group's "Add row" sets 2, 3, ... (Job.line_extra_sets - DEEC Details), one
+    # list per line in the same order as every other column. Each set becomes its own row on
+    # a line sheet that maps its fields (excel_entry._rows_for_plan). Added last, so nothing
+    # above that walks the per-line labels ever meets it.
+    extra = job.line_extra_sets or {}
+    if line_keys and extra:
+        per_line = [
+            [s for lines in extra.values() if isinstance(lines, dict)
+             for s in (lines.get(f"{k[0]}|{k[1]}") or []) if isinstance(s, dict)]
+            for k in line_keys
+        ]
+        if any(per_line):
+            rows[LINE_EXTRA_KEY] = per_line
     return values, rows
 
 
@@ -12769,6 +12784,45 @@ def _sync_port_country(db: Session, job: Job, changed_label: str | None = None,
                 continue
             changed += 1
     return changed
+
+
+class LineExtraSetsIn(BaseModel):
+    """One product line's "Add row" sets 2, 3, ... for one card group (see Job.line_extra_sets)."""
+    group: str
+    set_index: int | None = None
+    row_index: int
+    sets: list[dict[str, str]]
+
+
+@router.put("/jobs/{job_id}/line-extra-sets")
+def save_line_extra_sets(
+    job_id: str,
+    payload: LineExtraSetsIn,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, SUPER_ADMIN, ADMIN, GK2)),
+) -> dict:
+    """Replace one line's extra sets for one product-card group - the "Add row" under a group
+    whose Screen Designer entry lists add_row_fields (DEEC Details). Set 1 is the line's own
+    fields and is saved like any other box; this holds sets 2, 3, ... Each set becomes its own
+    row on the line's Excel sheet. An empty list removes the line's extra sets."""
+    job = _load_job(db, job_id, scope, user)
+    group = (payload.group or "").strip()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="group is required")
+    key = f"{payload.set_index or 1}|{payload.row_index}"
+    sets = [{str(k): str(v or "") for k, v in s.items()} for s in payload.sets][:200]
+    data = {g: dict(lines) for g, lines in (job.line_extra_sets or {}).items()}
+    lines = data.setdefault(group, {})
+    if sets:
+        lines[key] = sets
+    else:
+        lines.pop(key, None)
+    if not lines:
+        data.pop(group, None)
+    job.line_extra_sets = data or None   # a new object, so the JSON change is saved
+    db.commit()
+    return {"line_extra_sets": job.line_extra_sets}
 
 
 @router.post("/jobs/{job_id}/carry-across-rows")

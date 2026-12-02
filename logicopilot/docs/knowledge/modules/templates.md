@@ -91,6 +91,15 @@ show only when the Scheme Code is 19, 21 or RD (RoDTEP).
 - The Screen Designer always lists the field, tagged "shows when ...".
 - Code: `app/core/show_if.py`; the Excel picks it up through `erp_rules.effective_config`.
 
+### "Add row" on a product-card group (`add_row_fields`)
+A Screen Designer product-card group may list `add_row_fields` (set through the API): those of its
+fields an "Add row" button under the group repeats as Set 2, 3, ... on each product line. The
+group's other fields are filled once per line. On Sea/Air Export the DEEC Details group repeats
+everything except DEEC Regn No and DEEC Date. Set 1 is the group's own boxes; the extra sets are
+saved on the job (`Job.line_extra_sets`, keyed by the group's title - renaming the group loses a
+job's extra sets) and each becomes its own Excel row (see ERP Excel). Endpoint:
+`PUT /jobs/{id}/line-extra-sets`.
+
 ### A product-line field added after a job was read
 A job only shows the fields it holds a box for, and the boxes are made when its documents are
 read. When a job is opened, any product-line field the template gained since (the DEEC fields

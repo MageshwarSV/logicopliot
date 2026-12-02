@@ -462,6 +462,8 @@ class JobDetailOut(BaseModel):
     # Screen Designer layouts for this job's template documents that have one:
     # {template_document_id: layout}. A document missing here uses the default screen.
     screen_layouts: dict | None = None
+    # "Add row" sets 2, 3, ... of a product-line group - see Job.line_extra_sets.
+    line_extra_sets: dict | None = None
 
 
 class FieldValueCorrect(BaseModel):

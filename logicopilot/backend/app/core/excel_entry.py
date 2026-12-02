@@ -122,6 +122,11 @@ LINE_SET_KEY = "__invoice_set__"
 # why such a job's workbook comes out byte-for-byte as it did before.
 SET_VALUES_KEY = "__invoice_values__"
 
+# Reserved key: each line's "Add row" sets 2, 3, ... ({field label: value} dicts), one list per
+# line in line order (jobs.entry_values_and_rows, from Job.line_extra_sets). A line sheet
+# writes each set as one more row under the line. Absent on a job without any.
+LINE_EXTRA_KEY = "__line_extra_sets__"
+
 
 def _set_values(rows: dict | None) -> list[dict]:
     seq = (rows or {}).get(SET_VALUES_KEY)
@@ -594,6 +599,34 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
         if not _condition_met(plan.get("rows_only_if")):
             continue
         out.append(line)
+        # The line's "Add row" sets 2, 3, ... (LINE_EXTRA_KEY - DEEC Details): each is one more
+        # row straight under it, on a line sheet that maps at least one of the set's fields.
+        # Every other column repeats the line's own row (InvSrNo, ItemSrNo, DEEC Regn No and
+        # Date); a column the set carries takes the set's value, through the column's own
+        # transform and width limit. A column hidden on this line (show_if / only_if) stays
+        # blank, exactly as on the line's own row.
+        extra = rows.get(LINE_EXTRA_KEY) if plan["scope"] == "line" else None
+        sets = extra[i] if isinstance(extra, list) and i < len(extra) and isinstance(extra[i], list) else []
+        for st in sets:
+            if not any(lbl and lbl in st for lbl in labels):
+                continue
+            more = list(line)
+            for k, (col, lbl) in enumerate(zip(cols, labels)):
+                if not lbl or lbl not in st:
+                    continue
+                if not (_shown(col.get("show_if"), lbl) and _condition_met(col.get("only_if"))):
+                    continue
+                val = str(st.get(lbl) or "")
+                transform = (_TRANSFORMS.get(col.get("transform") or "")
+                             or _RULE_TRANSFORMS.get(col.get("transform") or ""))
+                if transform is not None:
+                    val = transform(val)
+                if isinstance(col.get("ai_map"), dict):
+                    val = ai_map_value(val, col["ai_map"])
+                if caps[k] is not None and len(str(val)) > caps[k]:
+                    val = str(val)[:caps[k]]
+                more[k] = val
+            out.append(more)
     return out
 
 
