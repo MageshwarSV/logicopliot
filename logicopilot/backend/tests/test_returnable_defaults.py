@@ -7,7 +7,8 @@ applied here. These tests hold the two limits that make that safe: only returnab
 touched, and only where the invoice printed nothing.
 """
 from app.core.extraction import RETURNABLE_ROW_DESCRIPTION
-from app.core.returnable_defaults import apply, fill_pattern, is_returnable_row, rules_for
+from app.core.returnable_defaults import (
+    apply, consignee_match_key, fill_pattern, is_returnable_row, rules_for)
 
 
 class Rule:
@@ -181,3 +182,19 @@ def test_a_job_with_no_consignee_gets_only_the_template_wide_rules():
 
 def test_the_consignee_is_matched_whatever_case_it_was_typed_in():
     assert picked(ALLISON_NAME.title())["product_description"] == "ALLISON WORDING"
+
+
+def test_the_same_company_spelled_two_ways_shares_one_rule():
+    """This template's own jobs carry both spellings; a rule written against one that quietly
+    did nothing on the other is the failure this guards."""
+    assert picked("ALLISON TRANSMISSION INDIA PVT.LTD.")["product_description"] == "ALLISON WORDING"
+    assert picked("  Allison  Transmission  India  Pvt Ltd ")["product_description"] == "ALLISON WORDING"
+
+
+def test_two_genuinely_different_names_are_never_merged():
+    """FLOWSERVE and FLOWERVE both appear on SIT - one is a misreading, and guessing they are
+    one company would put a customer's wording on somebody else's declaration."""
+    assert consignee_match_key("FLOWSERVE INDIA") != consignee_match_key("FLOWERVE INDIA")
+    assert consignee_match_key("FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED") !=         consignee_match_key("FOXCONN TECHNOLOGY INDIA PVT LTD (SEZ)")
+    # "Private Limited" is not guessed to mean "Pvt. Ltd." either - that needs its own rule.
+    assert consignee_match_key("FLEXTRONICS TECHNOLOGIES (INDIA) PVT. LTD.") !=         consignee_match_key("Flextronics Technologies (India) Private Limited")

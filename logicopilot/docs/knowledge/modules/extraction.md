@@ -95,11 +95,14 @@ on another's declaration. *Every customer of this template* is a real choice and
 fallback; a rule naming a customer beats the template-wide rule for that same field, and the
 screen lists what the customer inherits.
 
-The customer is the job's own consignee, matched as **exact text** - the names offered are the
-ones that template's jobs have actually carried, because a name typed from memory, or a second
-spelling of the same company, is a rule that silently never fires. It is read from *ERP
-Consignee Name* first (the ERP's own party, which the Combined Description formats are keyed
-on) and from the document's consignee name when that is not set.
+The customer is the job's own consignee, read from *ERP Consignee Name* first (the ERP's own
+party, which the Combined Description formats are keyed on) and from the document's consignee
+name when that is not set. Matching ignores case, punctuation and spacing, and nothing else -
+enough for "ALLISON TRANSMISSION INDIA PVT LTD" and "ALLISON TRANSMISSION INDIA PVT.LTD.",
+which are both on this template's jobs. It does **not** guess that "PRIVATE LIMITED" means
+"PVT. LTD.", or that "FLOWERVE" means "FLOWSERVE": putting one customer's wording on another's
+declaration is far worse than a rule that visibly does nothing. The screen lists every
+spelling the template's jobs have carried, so a second one can be given its own rule.
 A value may quote that same line's other fields by label in braces, which is how a description
 carries the line's own material and container code:
 
