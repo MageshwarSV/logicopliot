@@ -36,6 +36,7 @@ class RuleIn(BaseModel):
     label_name: str = Field(min_length=1, max_length=100)
     value_pattern: str = Field(default="", max_length=2000)
     is_active: bool = True
+    always_apply: bool = False
 
 
 class RulesIn(BaseModel):
@@ -81,7 +82,7 @@ def _all_rules(db: Session, group_id: str) -> list[ReturnableRowDefault]:
 
 def _as_json(rule: ReturnableRowDefault) -> dict:
     return {"label_name": rule.label_name, "value_pattern": rule.value_pattern,
-            "is_active": rule.is_active}
+            "is_active": rule.is_active, "always_apply": rule.always_apply}
 
 
 @router.get("")
@@ -149,6 +150,7 @@ def save_rules(group_id: str, payload: RulesIn, db: Session = Depends(get_db),
             db.add(row)
         row.value_pattern = rule.value_pattern.strip()
         row.is_active = rule.is_active
+        row.always_apply = rule.always_apply
     for leftover in existing.values():          # taken off the screen
         db.delete(leftover)
     db.commit()
@@ -170,7 +172,8 @@ def preview(group_id: str, payload: PreviewIn, db: Session = Depends(get_db),
     # asking about exactly such a row, so it carries the marker.
     row["__preview_marker__"] = rd.RETURNABLE_ROW_DESCRIPTION
     rules = [ReturnableRowDefault(group_id=group_id, label_name=r.label_name,
-                                  value_pattern=r.value_pattern, is_active=r.is_active)
+                                  value_pattern=r.value_pattern, is_active=r.is_active,
+                                  always_apply=r.always_apply)
              for r in payload.rules if r.is_active]
     rd.apply([row], rules)
     row.pop("__preview_marker__", None)

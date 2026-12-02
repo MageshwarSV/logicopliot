@@ -157,7 +157,8 @@ export function ReturnablePackagingPage() {
             <div className="space-y-4 px-6 py-5">
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 These are used only on lines read from a <span className="font-medium text-slate-700 dark:text-slate-200">returnable packaging</span> table,
-                and only where the invoice itself printed nothing - a value actually on the page is never overwritten.
+                and by default only where the line came back empty. Tick <span className="font-medium text-slate-700 dark:text-slate-200">Always use this value</span>{" "}
+                for a field the crate table never prints but the reader fills anyway - the country of origin, which it copies from the goods on the same invoice.
                 A value can quote that same line's other fields in braces, for example{" "}
                 <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs dark:bg-slate-800">
                   MATERIAL #{"{item_material_code}"}/CNTR#{"{Customer Part code}"}
@@ -181,7 +182,18 @@ export function ReturnablePackagingPage() {
                         <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                           {rule.label_name}
                         </code>
-                        <label className="ml-auto flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <label
+                          className="ml-auto flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400"
+                          title="On: this value is used even when the line already has one. Off: only when the invoice says nothing."
+                        >
+                          <input
+                            type="checkbox"
+                            checked={rule.always_apply}
+                            onChange={(e) => update(i, { always_apply: e.target.checked })}
+                          />
+                          Always use this value
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                           <input
                             type="checkbox"
                             checked={rule.is_active}
@@ -217,7 +229,7 @@ export function ReturnablePackagingPage() {
                           type="button"
                           className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-300"
                           onClick={() => {
-                            setRules((l) => [...l, { label_name: f.label_name, value_pattern: "", is_active: true }]);
+                            setRules((l) => [...l, { label_name: f.label_name, value_pattern: "", is_active: true, always_apply: false }]);
                             setPreview(null);
                           }}
                         >

@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint, true
+from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -43,3 +43,8 @@ class ReturnableRowDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     #: What to put in it. {another_label} is replaced with this same line's value for that field.
     value_pattern: Mapped[str] = mapped_column(Text, nullable=False, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    #: Use this value even when the line already has one. Off by default: a value the invoice
+    #: itself printed is the declaration. On for a field the table never prints but the row
+    #: reader fills anyway - the country of origin of a crate, which it copies from the goods.
+    always_apply: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                               server_default=false())

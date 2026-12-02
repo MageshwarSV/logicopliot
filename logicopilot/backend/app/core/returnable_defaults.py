@@ -13,8 +13,11 @@ been read and before they are saved.
 
 Two deliberate limits:
 
-- a rule only fills a field that came back EMPTY, or that holds the returnable marker itself.
-  A value the invoice actually printed is never overwritten by a default.
+- a rule only fills a field that came back EMPTY, or that holds the returnable marker itself,
+  unless it is marked `always_apply`. A value the invoice printed is not overwritten by
+  accident. The switch exists because "the field is filled" and "the page says so" are not the
+  same thing: the crate table prints no country of origin, but the row reader copies the
+  GOODS' origin onto the crate line, and only the customer knows that is wrong.
 - the rules apply only to rows the row reader marked as returnable packaging. Every other line
   on the invoice is untouched.
 """
@@ -91,8 +94,9 @@ def apply(rows: list[dict], rules: list[ReturnableRowDefault]) -> int:
             if not rule.is_active:              # load_rules already filters; so does the
                 continue                        # preview - this is the one that must not slip
             current = str(row.get(rule.label_name) or "").strip()
-            if current and current.casefold() != marker:
-                continue                        # the invoice printed one - never overwrite it
+            if current and current.casefold() != marker and not rule.always_apply:
+                continue                        # something is already there, and this rule is
+                                                # not the kind that overrules it
             value = fill_pattern(rule.value_pattern or "", source)
             if not value:
                 continue
