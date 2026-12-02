@@ -1939,7 +1939,8 @@ def alert_text_matches(expected: str | None, message: str | None) -> bool:
 
 def is_alert_rule(step: dict) -> bool:
     """A dialog step marked optional is an "if this alert comes" rule, not a positional arm."""
-    return (step or {}).get("action") == "dialog" and bool((step or {}).get("is_optional"))
+    return ((step or {}).get("action") == "dialog" and bool((step or {}).get("is_optional"))
+            and not (step or {}).get("disabled"))
 
 
 def _rule_from_step(step: dict, step_no: int) -> dict:
@@ -5030,7 +5031,9 @@ class RecorderSession:
     def _skip_done(self) -> None:
         """Advance the pointer past any recorded steps already satisfied by hand."""
         steps = getattr(self, "_steps", [])
-        while self._idx < len(steps) and self._idx in self._done_set:
+        # ... and past any switched off in the script editor (eye closed - `disabled`).
+        while self._idx < len(steps) and (self._idx in self._done_set
+                                          or (steps[self._idx] or {}).get("disabled")):
             self._idx += 1
 
     def note_manual(self, selector: str | None = None) -> dict:
@@ -6376,6 +6379,12 @@ def _play_steps(
 
             while i < len(steps) and safety < len(steps) * 4 + 12:
                 _current_step["i"] = i
+                # A step switched off in the script editor (eye closed - `disabled`) stays in the
+                # script for later but is never performed.
+                if (steps[i] or {}).get("disabled"):
+                    log.append(f"step {i + 1} skipped - switched off in the script (eye closed)")
+                    i += 1
+                    continue
                 # The ERP has told us, in its own words, that this entry holds no products.
                 # Carrying on would reach the success check (a job number appeared) and file
                 # the run as `ok` - which is exactly how three empty entries were filed on

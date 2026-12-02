@@ -2715,7 +2715,7 @@ export function ErpScriptRecorderPage() {
               s.ai_zone
                 ? "border-violet-300 bg-violet-50/50 dark:border-violet-500/40 dark:bg-violet-500/5"
                 : "border-slate-200 dark:border-slate-800"
-            }`}>
+            } ${s.disabled ? "opacity-50" : ""}`}>
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{i + 1}</span>
               <span className="flex shrink-0 items-center gap-1">
                 <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">{s.action}</span>
@@ -2728,6 +2728,7 @@ export function ErpScriptRecorderPage() {
                 {s.value && s.action !== "dialog" ? <span className="font-semibold text-indigo-600 dark:text-indigo-400">= {displayValue(s)} </span> : null}
                 {s.description && s.action !== "dialog" ? <span className="text-slate-500">{s.description} · </span> : null}
                 <span className="font-mono text-xs text-slate-400">{s.selector || "—"}</span>
+                {s.disabled ? <span className="ml-1 rounded bg-rose-50 px-1 text-[10px] font-medium text-rose-600 dark:bg-rose-500/10 dark:text-rose-300">off - skipped</span> : null}
               </span>
               {/* Where in the element this step will press. A recorded click is otherwise
                   invisible until it goes wrong, and "wrong" here meant double-clicking a link
@@ -2969,6 +2970,40 @@ export function ErpScriptRecorderPage() {
                   className={`rounded px-1 text-xs ${s.is_checkpoint ? "text-amber-600" : "text-slate-300 hover:bg-slate-100 hover:text-amber-600 dark:hover:bg-slate-800"}`}
                 >
                   ⚑
+                </button>
+                {/* Eye: open = the step runs (default); closed = kept in the script for later but
+                    never performed - every run, re-run and step-by-step skips it. */}
+                <button
+                  type="button"
+                  title={s.disabled
+                    ? "Switched off - this step is kept but every run skips it. Press to switch it back on."
+                    : "On - this step runs. Press to switch it off (kept in the script, skipped on every run)."}
+                  aria-label={s.disabled ? "Switch step on" : "Switch step off"}
+                  onClick={() =>
+                    setSteps((arr) => arr.map((st, j) => {
+                      if (j !== i) return st;
+                      const next = { ...st };
+                      if (next.disabled) delete next.disabled; else next.disabled = true;
+                      return next;
+                    }))
+                  }
+                  className={`rounded px-1 transition hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                    s.disabled ? "text-rose-500" : "text-slate-400 hover:text-indigo-600"
+                  }`}
+                >
+                  {s.disabled ? (
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
                 </button>
                 <button
                   type="button"

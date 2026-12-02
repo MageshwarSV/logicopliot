@@ -117,6 +117,8 @@ class ErpStep(BaseModel):
     #   else_steps  run when it fails;         else_goto  afterwards - empty = the next step.
     cond: str | None = None
     match: str | None = None
+    # Switched off in the script editor (eye closed): kept in the script, never performed.
+    disabled: bool | None = None
     then_steps: list["ErpStep"] | None = None
     else_steps: list["ErpStep"] | None = None
     then_goto: int | None = None

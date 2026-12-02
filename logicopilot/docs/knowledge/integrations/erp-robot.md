@@ -90,6 +90,10 @@ submit.
   import panels ("Invalid Data Found", "Warnings Found."), whose heading sits in a plain panel
   mixed with other markup. 4S Logistics' scripts use it right after the Excel upload to stop the
   run on either message.
+- **Eye (on / off).** Every step in the script editor has an eye button. Open (default) = the step
+  runs; closed (`disabled`) = the step stays in the script for later but every run, re-run and
+  step-by-step skips it ("skipped - switched off in the script"); a closed "if this alert comes"
+  step is not armed either.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did
