@@ -6,6 +6,7 @@ import { ActivityIndicator, View } from "react-native";
 
 import { AuthProvider, useAuth } from "../lib/auth";
 import { useColors } from "../lib/ui";
+import { useOtaUpdates } from "../lib/useOtaUpdates";
 
 function openFromNotification(data: unknown) {
   const jobId = (data as { job_id?: string } | undefined)?.job_id;
@@ -13,6 +14,7 @@ function openFromNotification(data: unknown) {
 }
 
 function Gate() {
+  useOtaUpdates();
   const { ready, signedIn } = useAuth();
   const segments = useSegments();
   const c = useColors();
