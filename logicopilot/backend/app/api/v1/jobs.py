@@ -4832,6 +4832,11 @@ def get_job(
         db.commit()
         db.refresh(job)
         logger.info("job %s: %s emptied - the importer has no GSTIN in the dump", job.reference, emptied)
+    # A product-line field added to the template after this job was read (the DEEC fields)
+    # gets its empty boxes now, so its show_if works here without a re-read.
+    if _backfill_new_line_fields(db, job):
+        db.commit()
+        db.refresh(job)
     return _build_detail(db, job)
 
 
@@ -10189,6 +10194,62 @@ def _backfill_missing_standalone_cells(db: Session, job: Job, group: TemplateGro
                         row_index=row_index, extracted_value=None,
                     ))
                     created += 1
+    return created
+
+
+def _backfill_new_line_fields(db: Session, job: Job) -> int:
+    """Give an already-read job the product-line fields added to its template AFTER it was read.
+    Returns how many empty boxes were created.
+
+    A job only shows the fields it holds a value row for, and those rows are made when the
+    document is read. A product-line field added to the template later (the DEEC fields for
+    scheme 03, production 2026-12-02: JOB-00A886 read at 15:08, the fields made at 16:02) was
+    simply absent - switching the line to 03 showed nothing, and only a re-read brought it.
+    Run as the job is opened, so a template change reaches every job still being worked on.
+
+    Narrow on purpose: only a per-line mark (multi-value, not a standalone table) with NO row
+    at all on that job document - i.e. a field the read never knew about. A field the read did
+    know about keeps exactly the rows it produced. Each missing field gets one EMPTY box per
+    product line the document already has (set and line taken from the existing line fields).
+    Never changes or removes a value.
+    """
+    if job.status in ("draft", "extracting", "completed", "duplicate"):
+        return 0
+    group = db.get(TemplateGroup, job.group_id)
+    if group is None:
+        return 0
+    tdocs = {tdoc.id: tdoc for tdoc in group.documents}
+    have = (
+        db.query(JobFieldValue.job_document_id, JobFieldValue.mark_id,
+                 JobFieldValue.set_index, JobFieldValue.row_index)
+        .filter(JobFieldValue.job_id == job.id, JobFieldValue.mark_id.isnot(None),
+                JobFieldValue.row_index.isnot(None))
+        .all()
+    )
+    created = 0
+    for jd in db.query(JobDocument).filter(JobDocument.job_id == job.id).all():
+        tdoc = tdocs.get(jd.template_document_id)
+        if tdoc is None:
+            continue
+        line_marks = [m for m in tdoc.marks if m.is_multi_value and not m.standalone_multi_value]
+        line_ids = {m.id for m in line_marks}
+        lines = sorted({(s, r) for d, mid, s, r in have if d == jd.id and mid in line_ids})
+        if not lines:
+            continue
+        present = {mid for d, mid, _s, _r in have if d == jd.id}
+        for m in line_marks:
+            if m.id in present:
+                continue
+            for set_index, row_index in lines:
+                db.add(JobFieldValue(
+                    tenant_id=job.tenant_id, job_id=job.id, mark_id=m.id,
+                    template_document_id=tdoc.id, job_document_id=jd.id,
+                    set_index=set_index, label_name=m.label_name,
+                    row_index=row_index, extracted_value=None,
+                ))
+                created += 1
+            logger.info("job %s: %s added to %s's %d line(s) - a field made after the read",
+                        job.reference, m.label_name, tdoc.name, len(lines))
     return created
 
 

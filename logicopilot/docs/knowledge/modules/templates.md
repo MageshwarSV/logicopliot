@@ -90,6 +90,14 @@ show only when the Scheme Code is 19, 21 or RD (RoDTEP).
 - The Screen Designer always lists the field, tagged "shows when ...".
 - Code: `app/core/show_if.py`; the Excel picks it up through `erp_rules.effective_config`.
 
+### A product-line field added after a job was read
+A job only shows the fields it holds a box for, and the boxes are made when its documents are
+read. When a job is opened, any product-line field the template gained since (the DEEC fields
+for scheme 03) gets an empty box on every line the document already has, so it shows - and its
+"Show only when" works - without re-reading the document. Only fields with no box at all on that
+document are added; nothing is changed or removed. Not done for jobs still being read, completed
+jobs or duplicates. Code: `jobs._backfill_new_line_fields`, run by `GET /jobs/{id}`.
+
 ### Hiding a field from the job screen
 A document's Screen Designer layout can list fields under `hidden` (set through the API, e.g.
 "LUT No" on Sea/Air Export). Those fields are still extracted, saved and sent to the ERP - they
