@@ -185,6 +185,14 @@ export function UnclassifiedExcelFiles({
                 Excel
               </span>
               <span className="min-w-0 flex-1 truncate" title={f.original_filename}>{f.original_filename}</span>
+              {f.used_for && (
+                <span
+                  className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+                  title="Read for this field's values - see the field on the job screen"
+                >
+                  {f.used_for}
+                </span>
+              )}
             </summary>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button

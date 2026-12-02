@@ -78,6 +78,7 @@ class MarkOut(BaseModel):
     quarter_width: bool = False
     third_width: bool = False
     show_if: dict | None = None
+    reference_document: dict | None = None
     multiline: bool = False
     date_picker: bool = False
     date_format: str | None = None
@@ -391,6 +392,7 @@ class MarkEdit(BaseModel):
     quarter_width: bool | None = None
     third_width: bool | None = None
     show_if: dict | None = None
+    reference_document: dict | None = None
     multiline: bool | None = None
     date_picker: bool | None = None
     date_format: str | None = None

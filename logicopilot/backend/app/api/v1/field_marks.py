@@ -277,6 +277,13 @@ def edit_mark(
     updates = payload.model_dump(exclude_unset=True)
     if "show_if" in updates:
         updates["show_if"] = _clean_show_if(updates["show_if"])
+    if "reference_document" in updates:
+        from app.core.reference_document import clean as _clean_ref
+
+        try:
+            updates["reference_document"] = _clean_ref(updates["reference_document"])
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if "validation_pattern" in updates:
         _check_validation_pattern(updates["validation_pattern"])
     if "anchor_variations" in updates and updates["anchor_variations"] is not None:

@@ -140,6 +140,109 @@ function ShowIfRow({ value, labels, onChange }: {
   );
 }
 
+type ReferenceDocument = {
+  name: string;
+  when_in: string[];
+  file_keywords: string[];
+  content_keywords: string[];
+  min_content_hits: number;
+  group: string;
+  fields: Record<string, string>;
+  instructions: string;
+};
+
+/** "This value calls for a supporting document" (FieldMark.reference_document - the backend's
+ *  app/core/reference_document.py): when a product line's value is one of `when_in`, the file
+ *  in the job's Unclassified pile whose name / content matches the keywords is read by the AI
+ *  and fills `fields` (Scheme Code 03 -> the DEEC declaration -> the DEEC fields). No document
+ *  slot or label is created for it. */
+function ReferenceDocumentRow({ value, onChange }: {
+  value: ReferenceDocument | null | undefined;
+  onChange: (next: ReferenceDocument | null) => void;
+}) {
+  const list = (t: string) => t.split(",").map((x) => x.trim()).filter(Boolean);
+  const [form, setForm] = useState(() => ({
+    on: Boolean(value),
+    name: value?.name ?? "",
+    when_in: (value?.when_in ?? []).join(", "),
+    file_keywords: (value?.file_keywords ?? []).join(", "),
+    content_keywords: (value?.content_keywords ?? []).join(", "),
+    min_content_hits: String(value?.min_content_hits ?? 2),
+    group: value?.group ?? "",
+    fields: Object.entries(value?.fields ?? {}).map(([k, d]) => `${k} = ${d}`).join("\n"),
+    instructions: value?.instructions ?? "",
+  }));
+  const push = (next: typeof form) => {
+    setForm(next);
+    if (!next.on) {
+      onChange(null);
+      return;
+    }
+    const fields: Record<string, string> = {};
+    for (const line of next.fields.split("\n")) {
+      const at = line.indexOf("=");
+      const key = (at >= 0 ? line.slice(0, at) : line).trim();
+      if (key) fields[key] = at >= 0 ? line.slice(at + 1).trim() : "";
+    }
+    onChange({
+      name: next.name.trim() || "Reference document",
+      when_in: list(next.when_in),
+      file_keywords: list(next.file_keywords),
+      content_keywords: list(next.content_keywords),
+      min_content_hits: Math.max(1, Number(next.min_content_hits) || 2),
+      group: next.group.trim(),
+      fields,
+      instructions: next.instructions.trim(),
+    });
+  };
+  const upd = (key: keyof typeof form, val: string | boolean) => push({ ...form, [key]: val });
+  return (
+    <div className="mt-4 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+      <Check
+        checked={form.on}
+        onChange={(b) => upd("on", b)}
+        label="Read a supporting document from Unclassified when this field has certain values"
+      />
+      <p className={HELP}>
+        E.g. Scheme Code 03 → the DEEC declaration. The file is found in the job's Unclassified pile by
+        its name or content (Excel, PDF or image), read by the AI, and fills the fields below on that
+        product line. It is then marked as used in Document Capture and counted on the Billing page.
+        No document slot or label is created. A value the operator typed is never overwritten.
+      </p>
+      {form.on && (
+        <div className="mt-3 grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Row label="Document name" help="Shown on the used file, e.g. DEEC declaration.">
+              <input className={INPUT} value={form.name} onChange={(e) => upd("name", e.target.value)} />
+            </Row>
+            <Row label="When this field is" help="Comma separated - e.g. 03, 41, 50, 71, 80.">
+              <input className={INPUT} value={form.when_in} onChange={(e) => upd("when_in", e.target.value)} />
+            </Row>
+            <Row label="File name keywords" help="Any one in the file name finds it - e.g. DEEC.">
+              <input className={INPUT} value={form.file_keywords} onChange={(e) => upd("file_keywords", e.target.value)} />
+            </Row>
+            <Row label="Content keywords" help="Comma separated words looked for inside the file.">
+              <input className={INPUT} value={form.content_keywords} onChange={(e) => upd("content_keywords", e.target.value)} />
+            </Row>
+            <Row label="Content keywords needed" help="How many of the content keywords must appear (default 2).">
+              <input className={INPUT} inputMode="numeric" value={form.min_content_hits} onChange={(e) => upd("min_content_hits", e.target.value.replace(/\D/g, ""))} />
+            </Row>
+            <Row label="Product-card group it fills" help="Its Add row fields become Set 1, 2, 3 ... - e.g. DEEC Details.">
+              <input className={INPUT} value={form.group} onChange={(e) => upd("group", e.target.value)} />
+            </Row>
+          </div>
+          <Row label="Fields to fill" help="One per line: FIELD_LABEL = what to take from the document.">
+            <textarea className={`${INPUT} font-mono`} rows={8} value={form.fields} onChange={(e) => upd("fields", e.target.value)} />
+          </Row>
+          <Row label="Extra instructions for the AI" help="Optional.">
+            <textarea className={INPUT} rows={3} value={form.instructions} onChange={(e) => upd("instructions", e.target.value)} />
+          </Row>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TemplateFieldEditor({
   groupId,
   fieldRef,
@@ -333,6 +436,13 @@ export function TemplateFieldEditor({
 
               {section === "reading" && mark && (
                 <ReadingSection mark={mark} v={v} set={set} onFix={() => setFixOpen(true)} />
+              )}
+              {section === "reading" && mark && (
+                <ReferenceDocumentRow
+                  key={`ref-${id}`}
+                  value={v("reference_document") as ReferenceDocument | null | undefined}
+                  onChange={(next) => set("reference_document", next)}
+                />
               )}
 
               {section === "kind" && cf && <KindSection group={group} cf={cf} v={v} set={set} labels={allLabels} />}

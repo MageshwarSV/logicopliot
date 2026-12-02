@@ -137,6 +137,9 @@ class FieldMark(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # line; a job-level one shows when any line (or the job) matches. Hidden = empty: not
     # mandatory and blank in the ERP Excel. None (default) = always shown. See app/core/show_if.py.
     show_if: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # This field's value calls for a SUPPORTING document read from the job's Unclassified pile
+    # (Scheme Code 03 -> the DEEC declaration). See app/core/reference_document.py.
+    reference_document: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Renders as a multi-line, auto-growing box (wraps onto as many lines as the value needs,
     # taller as the value gets longer) instead of a single-line box the operator scrolls

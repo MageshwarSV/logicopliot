@@ -413,6 +413,10 @@ class UnmatchedUploadPage(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # waybills of a consolidation, kept out of the slot because only the main folder's waybill
     # is used (email_puller's consolidation rule). None = ordinary Unclassified page.
     group_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Read as a reference document for a field (app/core/reference_document.py) - e.g. "Used for
+    # Scheme Code (DEEC declaration)". Shown on the page in Document Capture; counted as a used
+    # page, not an unclassified one, on the Billing page. None = an ordinary Unclassified page.
+    used_for: Mapped[str | None] = mapped_column(String(100), nullable=True)
     page_number: Mapped[int] = mapped_column(Integer, nullable=False)
     # The rendered page image, in this job's own permanent upload directory - never the
     # classify-time temp dir, which is still cleared exactly as before.
@@ -510,4 +514,6 @@ class UnclassifiedFile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     file_path: Mapped[str] = mapped_column(String(500), nullable=False)
     sheets: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Read as a reference document for a field (see UnmatchedUploadPage.used_for).
+    used_for: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
