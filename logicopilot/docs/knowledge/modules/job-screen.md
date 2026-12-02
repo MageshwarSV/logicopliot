@@ -171,6 +171,10 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   Print pages.
 
 ## Business rules
+- **A product line's boxes follow the order extraction wrote the fields in** - the template's
+  own field order, computed fields after. It used to be whatever order the database returned,
+  which in Postgres moves a row to the end once it is updated, so writing a single value
+  re-shuffled that one line's layout while every other line kept its own.
 - **One access rule for list and open** - hiding a job from the list alone did not stop opening
   it by id, so the same gate runs in both places.
 - **GK2 is required by default** for any mode with no setting, so existing customers keep the
