@@ -41,6 +41,12 @@ live.
    quantity and price all come from the same printed row. When Document AI detects the table's
    row count, it is passed in as a hint. Rows from several chunks are added together, so seven
    invoices in one PDF keep all seven tables.
+   **Returnable packaging counts as product lines.** An invoice that prints a second table of
+   the crates, containers or pallets the goods travel in ("DETAILS OF RETURNABLE PACKAGING")
+   returns those rows too, after the main table's: the container code as the part code, the
+   number of containers as the quantity, and that table's own price and extended price. They
+   are declarable goods, so "free of cost", "on returnable basis" or "value given for customs
+   purposes only" does not exclude them. The table's own TOTAL line is still never a row.
 6. **Retry once if blank.** If every field of a document comes back empty, it is retried once,
    in case the AI call failed for a moment.
 7. **Pairing.** Each invoice is paired with its own packing list by the invoice number printed
