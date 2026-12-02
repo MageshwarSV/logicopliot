@@ -195,8 +195,14 @@ def clean_layout(layout, section_refs: set[str], product_refs: set[str]) -> tupl
         if title.lower() in group_titles:
             raise LayoutError(f"Two product-card groups are both called '{title}'.")
         group_titles.add(title.lower())
-        groups.append({"id": str(g.get("id") or _new_id("g")), "title": title,
-                       "fields": take(g.get("fields"), product_refs, section_refs, "card")})
+        entry = {"id": str(g.get("id") or _new_id("g")), "title": title,
+                 "fields": take(g.get("fields"), product_refs, section_refs, "card")}
+        # add_row_fields (set through the API): the group's fields its "Add row" repeats as
+        # Set 2, 3, ... on a product line (DEEC Details). Only fields placed in this group.
+        repeat = [str(r) for r in (g.get("add_row_fields") or []) if str(r) in entry["fields"]]
+        if repeat:
+            entry["add_row_fields"] = repeat
+        groups.append(entry)
 
     # Fields kept off the job screen on purpose (still extracted, saved and sent to the ERP -
     # e.g. "LUT No" on Sea/Air Export). Either kind of field. A field that is also placed above
