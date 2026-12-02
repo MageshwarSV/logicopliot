@@ -83,7 +83,8 @@ A field's settings (Screen section, "Show only when") can make it depend on anot
 `{"field": "Scheme Code", "in": ["19", "21", "RD"]}` - on Air Export the DBK fields and Marks & Nos
 show only when the Scheme Code is 19, 21 or RD (RoDTEP).
 - On the job screen the field and its heading are hidden unless the deciding field holds one of
-  the values. A product-line field follows its own line; a job-level field shows when any line
+  the values. A product-line field follows its own line - on its own invoice first, since two
+  invoices on one job can share the same line number; a job-level field shows when any line
   (or the job) matches. Changing the deciding field shows / hides it straight away.
 - Hidden = empty: never mandatory, never blocks Submit, and its ERP Excel cell is blank. Its
   stored value is kept, so switching back shows it again.

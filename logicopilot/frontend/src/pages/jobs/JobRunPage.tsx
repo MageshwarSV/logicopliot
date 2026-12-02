@@ -7026,11 +7026,21 @@ function showIfMet(fv: JobFieldValue, all: JobFieldValue[]): boolean {
     if (m) out.push(m[1].trim());
     return out;
   };
-  return all.some(
+  let deciding = all.filter(
     (f) =>
       f.label_name === cond.field &&
-      (fv.row_index == null || (f.row_index === fv.row_index && (f.set_index ?? 1) === (fv.set_index ?? 1))) &&
-      keys(f.corrected_value != null ? f.corrected_value : f.extracted_value ?? "").some((k) => allowed.has(k)),
+      (fv.row_index == null || (f.row_index === fv.row_index && (f.set_index ?? 1) === (fv.set_index ?? 1))),
+  );
+  // A product-line field follows the deciding field on its OWN invoice when that invoice has
+  // one. Two invoices on a job can both be set 1 / line 1 (JOB-00A886): without this, changing
+  // invoice 1's Scheme Code away from 03 left its DEEC fields showing, because invoice 2's
+  // line 1 was still 03.
+  if (fv.row_index != null && fv.job_document_id) {
+    const own = deciding.filter((f) => f.job_document_id === fv.job_document_id);
+    if (own.length) deciding = own;
+  }
+  return deciding.some((f) =>
+    keys(f.corrected_value != null ? f.corrected_value : f.extracted_value ?? "").some((k) => allowed.has(k)),
   );
 }
 
