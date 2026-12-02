@@ -89,7 +89,7 @@ Each column in a sheet plan can carry:
 - **"Add row" sets** (a product-card group with `add_row_fields`, see Templates) - each extra set a
   line carries (Set 2, 3, ...) is one more row straight under the line's own row, on a line sheet
   that maps at least one of the set's fields. Every other column repeats the line's row (DEEC:
-  InvSrNo, ItemSrNo, Regn No, Date); the set's fields take the set's values, through the column's
+  InvSrNo, ItemSrNo, Regn No, Date, Export Item SNo, Export Qty); the set's fields take the set's values, through the column's
   own transform. Other line sheets (ITEMS) are unchanged.
 - **`default_by`** - the column's field is SET on each line from another field on that line:
   Is_Reward_Item's "Reward Item" = `{"field": "Scheme Code", "in": ["99"], "then": "N", "else":
