@@ -358,6 +358,8 @@ class SheetIn(BaseModel):
     scope: str | None = None
     header_row: int | None = Field(default=None, ge=1)
     remove: bool = False
+    # Only lines meeting this get a row: {"field": "Scheme Code", "in": ["03"]}; {} removes it.
+    rows_only_if: dict | None = None
 
 
 @router.patch("/groups/{group_id}/excel-sheet")
@@ -385,9 +387,19 @@ def set_sheet(group_id: str, body: SheetIn, db: Session = Depends(get_db),
         plan["scope"] = body.scope
     if body.header_row is not None:
         plan["header_row"] = body.header_row
+    if body.rows_only_if is not None:
+        cond = body.rows_only_if
+        if not cond:
+            plan.pop("rows_only_if", None)
+        else:
+            allowed = [str(v).strip() for v in (cond.get("in") or []) if str(v).strip()]
+            field = str(cond.get("field") or "").strip()
+            if not field or not allowed:
+                raise HTTPException(status_code=422, detail="Rows only if needs a field and at least one value.")
+            plan["rows_only_if"] = {"field": field, "in": allowed}
     _save_config(db, group, cfg)
     db.commit()
-    return {"sheet": {k: plan[k] for k in ("sheet", "header_row", "scope")}}
+    return {"sheet": {k: plan.get(k) for k in ("sheet", "header_row", "scope", "rows_only_if")}}
 
 
 # ---- links: onboarding field -> live field ---------------------------------------------------------

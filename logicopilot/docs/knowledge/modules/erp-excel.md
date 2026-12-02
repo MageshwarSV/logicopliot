@@ -82,6 +82,10 @@ Each column in a sheet plan can carry:
 - **`required_if`** - the column's field is mandatory on the job screen only on rows where another
   field has one of the listed values (DBK Sr No only where the line's Scheme Code is 19), and
   optional on every other row. It follows the deciding field as the operator changes it.
+- **`rows_only_if`** (a SHEET setting, not a column one) - a per-line sheet writes a row only for
+  the lines meeting it, with no blank rows for the others: the DEEC sheet takes just the lines whose
+  Scheme Code is 03 (Advance License). ItemSrNo keeps the line's own number, so each row still
+  names the right product.
 - **`default_by`** - the column's field is SET on each line from another field on that line:
   Is_Reward_Item's "Reward Item" = `{"field": "Scheme Code", "in": ["99"], "then": "N", "else":
   "Y"}` (N for scheme 99, Y otherwise). Applied after extraction and again whenever the deciding
