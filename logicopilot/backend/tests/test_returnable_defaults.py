@@ -13,10 +13,11 @@ from app.core.returnable_defaults import apply, fill_pattern, is_returnable_row
 class Rule:
     """Stands in for ReturnableRowDefault - apply() only ever reads these three."""
 
-    def __init__(self, label_name, value_pattern, is_active=True):
+    def __init__(self, label_name, value_pattern, is_active=True, always_apply=False):
         self.label_name = label_name
         self.value_pattern = value_pattern
         self.is_active = is_active
+        self.always_apply = always_apply
 
 
 ALLISON = [
@@ -24,7 +25,9 @@ ALLISON = [
          "DURABLE CONTAINERS- FOR RE- EXPORT PLASTIC CRATES "
          "MATERIAL #{item_material_code}/CNTR#{Customer Part code}"),
     Rule("product quantity type", "NOS"),
-    Rule("CountryOfOriginCode", "US"),
+    # Forced: the crate table prints no origin at all, but the row reader copies the GOODS'
+    # origin onto the crate line, so the field is never empty for the cautious rule to fill.
+    Rule("CountryOfOriginCode", "US", always_apply=True),
 ]
 
 
@@ -64,12 +67,27 @@ def test_an_ordinary_product_line_is_never_touched():
     assert rows[0] == before
 
 
-def test_a_value_the_invoice_printed_is_not_overwritten():
-    """A default is for what the page does not say. If the crate table ever does print an
-    origin, that origin is the declaration - not the customer's standing answer."""
-    rows = [crate_row(CountryOfOriginCode="CN")]
+def test_a_value_already_there_is_not_overwritten_by_an_ordinary_rule():
+    """A plain rule is for what the page does not say, so it never argues with a value that is
+    already on the line."""
+    rows = [crate_row(**{"product quantity type": "PCS"})]
     apply(rows, ALLISON)
-    assert rows[0]["CountryOfOriginCode"] == "CN"
+    assert rows[0]["product quantity type"] == "PCS"
+
+
+def test_a_forced_rule_does_overwrite():
+    """JOB-579625: once the crate lines carried a material number, the reader gave three of
+    them the GOODS' origin (IN) although that table prints no origin at all. Nothing on the
+    page says it, so the customer's own answer has to win - but only where they asked for it."""
+    rows = [crate_row(CountryOfOriginCode="IN")]
+    apply(rows, ALLISON)
+    assert rows[0]["CountryOfOriginCode"] == "US"
+
+
+def test_a_forced_rule_still_only_touches_crate_lines():
+    rows = [goods_row(CountryOfOriginCode="IN")]
+    apply(rows, ALLISON)
+    assert rows[0]["CountryOfOriginCode"] == "IN"
 
 
 def test_the_marker_description_is_replaced():

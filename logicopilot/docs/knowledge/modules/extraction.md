@@ -99,8 +99,13 @@ DURABLE CONTAINERS- FOR RE- EXPORT PLASTIC CRATES MATERIAL #{item_material_code}
 Two limits make it safe to apply to a customs line:
 - only lines the row reader described as returnable packaging are touched - every other line
   of the invoice is left alone;
-- a field is filled only where the invoice printed **nothing** (or holds the reader's own
-  "RETURNABLE PACKAGING" marker). A value actually on the page is never overwritten.
+- a field is filled only where the line came back **empty** (or holds the reader's own
+  "RETURNABLE PACKAGING" marker), unless the rule is ticked **Always use this value**.
+
+Tick *Always use this value* for a field the crate table never prints but the reader fills
+anyway. The country of origin is the case it was built for: that table has no origin column,
+but once the crate lines carry a material number the reader copies the **goods'** origin onto
+them, so "the field is filled" and "the page says so" stop meaning the same thing.
 
 The rules run after the rows are read and before they are saved, so the values are ordinary
 extracted values: an operator can still correct one, and the correction survives a re-extract.
@@ -146,7 +151,7 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
 |---|---|
 | One AI call per document, fields batched | Cheap, and the values agree with each other |
 | Table rows read in one call, arrays kept the same length | A row's values must come from the same printed row |
-| Returnable-packaging defaults fill only a blank field, only on a crate line | A default is for what the page does not say; if the table ever does print an origin, that origin is the declaration |
+| Returnable-packaging defaults apply only to a crate line, and only to a blank field unless the rule says always | A default is for what the page does not say - but a field the reader filled from elsewhere is not a field the page printed, so the customer can overrule it field by field |
 | The returnable-packaging rule is added only to a document that prints such a table | In the shared row prompt it swapped the material and customer part codes on an ordinary invoice that had two code columns |
 | Invoice and packing list paired by invoice number | Pairing by position would "verify" the wrong two documents |
 | Line fallback matches on part number, never position | Position matching once nearly wrote the wrong origin country on a customs line |

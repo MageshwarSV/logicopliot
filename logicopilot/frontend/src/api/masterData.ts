@@ -252,6 +252,8 @@ export interface ReturnableRule {
   label_name: string;
   value_pattern: string;
   is_active: boolean;
+  /** Use this value even when the line already has one - see the screen's own explanation. */
+  always_apply: boolean;
 }
 
 export interface ReturnableSettings {
