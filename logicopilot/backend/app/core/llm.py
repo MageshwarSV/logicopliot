@@ -48,6 +48,64 @@ def _rate_limit_wait_seconds(exc: Exception) -> float | None:
     return float(value) / 1000.0 if unit == "ms" else float(value)
 
 
+# The model splits an image into 32x32-pixel patches and refuses one needing more than 30,000
+# ("The image you provided requires 31017 patches ... exceeding the limit of 30000" - a 4S Air
+# Import pre-alert, production 2026-12-02). 24,000 patches leaves a margin; a page rendered at
+# the usual resolution is far below it, so only an oversized scan is ever touched.
+_MAX_IMAGE_PIXELS = 24_000 * 32 * 32
+
+
+def _shrink_oversized_images(kwargs: dict) -> dict:
+    """Scale down any data-URL image in the messages that is larger than the model accepts,
+    keeping its proportions and format. Returns kwargs unchanged when nothing is too large
+    (the usual case), so the request is byte-for-byte what it always was."""
+    import base64
+    import io
+
+    messages = kwargs.get("messages")
+    if not isinstance(messages, list):
+        return kwargs
+    changed = False
+    new_messages = []
+    for msg in messages:
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            new_messages.append(msg)
+            continue
+        parts = []
+        for part in content:
+            url = ((part or {}).get("image_url") or {}).get("url") if isinstance(part, dict) else None
+            if not (isinstance(url, str) and url.startswith("data:image/") and ";base64," in url):
+                parts.append(part)
+                continue
+            try:
+                from PIL import Image
+
+                head, b64 = url.split(";base64,", 1)
+                img = Image.open(io.BytesIO(base64.b64decode(b64)))
+                w, h = img.size
+                if w * h <= _MAX_IMAGE_PIXELS:
+                    parts.append(part)
+                    continue
+                scale = (_MAX_IMAGE_PIXELS / (w * h)) ** 0.5
+                size = (max(1, int(w * scale)), max(1, int(h * scale)))
+                small = img.convert("RGB" if head.endswith(("jpeg", "jpg")) else img.mode).resize(size, Image.LANCZOS)
+                buf = io.BytesIO()
+                fmt = "JPEG" if head.endswith(("jpeg", "jpg")) else "PNG"
+                small.save(buf, format=fmt, **({"quality": 90} if fmt == "JPEG" else {"optimize": True}))
+                new_part = dict(part)
+                new_part["image_url"] = {**part["image_url"],
+                                         "url": f"{head};base64,{base64.b64encode(buf.getvalue()).decode()}"}
+                parts.append(new_part)
+                changed = True
+                logger.info("image %dx%d too large for the model - sent at %dx%d", w, h, *size)
+            except Exception:  # noqa: BLE001 - never block a call over the shrink itself
+                logger.exception("could not shrink an oversized image - sent as it was")
+                parts.append(part)
+        new_messages.append({**msg, "content": parts})
+    return {**kwargs, "messages": new_messages} if changed else kwargs
+
+
 def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenant_id: str | None = None, **kwargs):
     """The one place every OpenAI chat-completion call in this codebase goes through, instead
     of calling `client.chat.completions.create(**kwargs)` directly. Every caller here used to
@@ -83,6 +141,10 @@ def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenan
 
     from app.core import ai_practice
     from app.core.openai_pool import get_openai_client, get_pool_size, mark_key_cooldown
+
+    # An oversized scan is scaled down to what the model accepts - refused, it failed the whole
+    # mail (and, before the email puller learnt to tell a refusal from an outage, every mail).
+    kwargs = _shrink_oversized_images(kwargs)
 
     # Practice AI (SIT only - see app/core/ai_practice.py): replay answers without calling
     # OpenAI, or record real answers for later replays. Always "off" in production.

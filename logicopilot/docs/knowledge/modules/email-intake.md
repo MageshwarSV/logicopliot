@@ -134,6 +134,12 @@ taken only from the main folder. Waybills found in sub-folders go to Unclassifie
 "no match". It is held for a 15-minute wait and tried again later. Super Admins see these mails
 on the held-emails card and can rerun them.
 
+**One bad mail never stops the others.** The wait is only for a real outage. When the AI is up
+but refuses ONE mail's request (an HTTP 400 - an invalid input), only that mail is set aside
+(verdict `error`, with the AI's reason in its note) and every other mail carries on. A page image
+larger than the model accepts (over 30,000 32-pixel patches) is first scaled down to fit, so an
+oversized scan is read instead of refused (`llm._shrink_oversized_images`).
+
 ## Business rules
 | Rule | Why |
 |---|---|
