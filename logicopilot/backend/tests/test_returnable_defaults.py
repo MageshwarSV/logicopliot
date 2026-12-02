@@ -191,10 +191,24 @@ def test_the_same_company_spelled_two_ways_shares_one_rule():
     assert picked("  Allison  Transmission  India  Pvt Ltd ")["product_description"] == "ALLISON WORDING"
 
 
+def test_the_company_form_words_are_levelled():
+    """Production carries the same company both ways - "BUCCI INDUSTRIES INDIA PRIVATE LIMITED"
+    and "BUCCI INDUSTRIES INDIA PVT LTD", Flextronics in four forms, and the ERP's run-together
+    "PRIVATELIMITED". Two names differing ONLY in how the company form is spelt are one
+    company; nothing else could be."""
+    same = [
+        ("BUCCI INDUSTRIES INDIA PRIVATE LIMITED", "BUCCI INDUSTRIES INDIA PVT LTD"),
+        ("CET POWER SOLUTIONS INDIA PRIVATE LIMITED", "CET POWER SOLUTIONS INDIA PVT LTD"),
+        ("FLEXTRONICS TECHNOLOGIES (INDIA) PRIVATELIMITED",
+         "FLEXTRONICS TECHNOLOGIES (INDIA) PVT LTD"),
+    ]
+    for a, b in same:
+        assert consignee_match_key(a) == consignee_match_key(b), (a, b)
+
+
 def test_two_genuinely_different_names_are_never_merged():
-    """FLOWSERVE and FLOWERVE both appear on SIT - one is a misreading, and guessing they are
-    one company would put a customer's wording on somebody else's declaration."""
+    """FLOWSERVE and FLOWERVE both appear on production - one is a misreading - and the SEZ
+    unit is its own consignee. Guessing either way would put a customer's wording on somebody
+    else's declaration."""
     assert consignee_match_key("FLOWSERVE INDIA") != consignee_match_key("FLOWERVE INDIA")
     assert consignee_match_key("FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED") !=         consignee_match_key("FOXCONN TECHNOLOGY INDIA PVT LTD (SEZ)")
-    # "Private Limited" is not guessed to mean "Pvt. Ltd." either - that needs its own rule.
-    assert consignee_match_key("FLEXTRONICS TECHNOLOGIES (INDIA) PVT. LTD.") !=         consignee_match_key("Flextronics Technologies (India) Private Limited")

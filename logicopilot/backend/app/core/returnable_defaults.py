@@ -142,13 +142,30 @@ def consignee_match_key(name: str) -> str:
     both "ALLISON TRANSMISSION INDIA PVT LTD" and "ALLISON TRANSMISSION INDIA PVT.LTD.", and a
     rule written against one would silently never fire on the other.
 
-    It deliberately does NOT try to be clever: "PRIVATE LIMITED" and "PVT. LTD." stay
-    different, and so do "FLOWSERVE" and "FLOWERVE" (one of which is a misreading). Guessing
-    that two names mean one company would put one customer's wording on another's declaration,
-    which is far worse than a rule that visibly does nothing - and the screen lists every
-    spelling its jobs have carried, so the second one can be given its own rule.
+    The company-form words are levelled too - PRIVATE/PVT, LIMITED/LTD, and the run-together
+    "PRIVATELIMITED" the ERP prints - because an Indian company name wanders between those on
+    its own paperwork: production carries "BUCCI INDUSTRIES INDIA PRIVATE LIMITED" AND "BUCCI
+    INDUSTRIES INDIA PVT LTD", and Flextronics in four forms. Two names that differ ONLY in how
+    the form of the company is spelt are the same company; nothing else could be.
+
+    It deliberately goes no further. "FLOWSERVE" and "FLOWERVE" stay different (one is a
+    misreading), and so do "FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED" and "FOXCONN TECHNOLOGY
+    INDIA PVT LTD (SEZ)" - the SEZ unit is its own consignee. Guessing that two names mean one
+    company would put one customer's wording on another's declaration, which is far worse than
+    a rule that visibly does nothing.
     """
-    return re.sub(r"[^a-z0-9]+", " ", (name or "").casefold()).strip()
+    flat = re.sub(r"[^a-z0-9]+", " ", (name or "").casefold()).strip()
+    flat = flat.replace("privatelimited", "pvt ltd").replace("pvtltd", "pvt ltd")
+    words = [_COMPANY_FORM.get(w, w) for w in flat.split()]
+    return " ".join(words)
+
+
+#: Spellings of the same company-form word. Levelled so one rule covers a customer whose name
+#: is printed both ways; see consignee_match_key.
+_COMPANY_FORM = {
+    "private": "pvt", "limited": "ltd", "pte": "pvt",
+    "company": "co", "corporation": "corp", "incorporated": "inc",
+}
 
 
 def rules_for(rules: list, consignee: str) -> list:

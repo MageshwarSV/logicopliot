@@ -97,12 +97,22 @@ screen lists what the customer inherits.
 
 The customer is the job's own consignee, read from *ERP Consignee Name* first (the ERP's own
 party, which the Combined Description formats are keyed on) and from the document's consignee
-name when that is not set. Matching ignores case, punctuation and spacing, and nothing else -
-enough for "ALLISON TRANSMISSION INDIA PVT LTD" and "ALLISON TRANSMISSION INDIA PVT.LTD.",
-which are both on this template's jobs. It does **not** guess that "PRIVATE LIMITED" means
-"PVT. LTD.", or that "FLOWERVE" means "FLOWSERVE": putting one customer's wording on another's
-declaration is far worse than a rule that visibly does nothing. The screen lists every
-spelling the template's jobs have carried, so a second one can be given its own rule.
+name when that is not set. Matching ignores case, punctuation and spacing, and levels the
+company-form words - PRIVATE/PVT, LIMITED/LTD, and the run-together "PRIVATELIMITED" - because
+one company's name wanders between those on its own paperwork: production carries both
+"ALLISON TRANSMISSION INDIA PVT LTD" and "ALLISON TRANSMISSION INDIA PVT. LTD", and
+Flextronics in four forms. Two names differing only in the company form are one company.
+
+It goes no further: "FLOWERVE" is not guessed to mean "FLOWSERVE" (one is a misreading), and
+"FOXCONN TECHNOLOGY INDIA PVT LTD (SEZ)" stays its own consignee. Putting one customer's
+wording on another's declaration is far worse than a rule that visibly does nothing.
+
+The **Customer** list is one entry per customer, not per spelling, and its rule count is the
+count that will really apply however the next job spells the name; the screen names the other
+spellings it covers. The list comes from the template's own jobs on purpose, not from the ERP
+consignee dump - that dump is the ERP's whole party list (25,141 names on production, 22 of
+them Allison entities in India, the US, Japan and elsewhere), nearly all of which are the
+shipper side and will never be a consignee.
 A value may quote that same line's other fields by label in braces, which is how a description
 carries the line's own material and container code:
 
