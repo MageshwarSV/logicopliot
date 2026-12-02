@@ -130,6 +130,10 @@ Each page is its own menu item under **Platform Settings** (the same pages also 
   counts; **Queues Overview** (waiting and running per queue); **Server Monitoring** (each server's
   role, workers and last heartbeat). **Last refreshed** and an **Auto refresh (5s)** switch at the
   top. Stop really pauses that work for every tenant.
+  **IRN Documents Upload** on / off switch (2026-12-02): off (the default) hides that step from
+  the job screen's Job Progress menu, so Cross Docs Verification goes straight to Final Submit;
+  on shows it as before. Screen only, remembered in the browser where it is pressed
+  (`frontend/src/features/irnStep.ts`).
 - **Workers** - **Worker Capacity Management**: Email Poller and ERP Script workers (current, most
   allowed, a − / + box, **Save**; **Auto** on ERP lets the server choose). **Extraction Workers**
   shows the live count only - it is set per server in .env (`EXTRACTION_WORKERS`). Below: the

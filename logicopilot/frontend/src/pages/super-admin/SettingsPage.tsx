@@ -14,6 +14,7 @@ import { ReferenceValuesSection } from "./ReferenceValuesSection";
 import { LargeJobLaneSection } from "./LargeJobLaneSection";
 import { QueuesOverview, ServerMonitoring, useQueues } from "./QueuesSection";
 import { WorkersPanel } from "./WorkersPanel";
+import { IrnStepSwitchCard } from "./IrnStepSwitchCard";
 import { ArrowPathIcon, DatabaseIcon, DocumentIcon, GearIcon, MailIcon, MonitorIcon, SparklesIcon, UsersIcon } from "../../components/ui/icons";
 
 function PlayCircleIcon({ className = "h-4 w-4" }: { className?: string }) {
@@ -563,6 +564,7 @@ export function SettingsPage() {
             </div>
           );
         })()}
+        <IrnStepSwitchCard />
 
         </>)}
         {tab === "workers" && settings && (

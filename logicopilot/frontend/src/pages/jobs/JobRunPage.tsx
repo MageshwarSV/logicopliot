@@ -30,6 +30,7 @@ import { ProductQuantityUnitsModal } from "./ProductQuantityUnitsModal";
 import { useAuth } from "../../auth/useAuth";
 import type { ErpHelpItem, JobDetail, JobDocument, JobEvent, JobFieldValue } from "../../types/jobs";
 import { screenLayoutRef } from "../../types/jobs";
+import { useIrnStepEnabled } from "../../features/irnStep";
 
 // The operator's stages, as the customs desk actually works through a job. The backend still
 // tracks four (Documents / Verification / ERP Entry / Completed) — these seven are how the
@@ -798,6 +799,14 @@ export function JobRunPage() {
   const [job, setJob] = useState<JobDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("capture");
+  // The stages on screen: without the IRN step while it is switched off in Platform Settings ->
+  // Controls (features/irnStep.ts) - Cross Docs Verification then goes straight to Final Submit.
+  // A job whose last stage was IRN opens on Final Submit instead.
+  const irnStepOn = useIrnStepEnabled();
+  const steps = useMemo(() => (irnStepOn ? STEPS : STEPS.filter((s) => s.key !== "irn")), [irnStepOn]);
+  useEffect(() => {
+    if (!irnStepOn && activeTab === "irn") setActiveTab("submission");
+  }, [irnStepOn, activeTab]);
   // Why Next was refused. Shown as a popup rather than an inline banner, because the
   // operator has just pressed a button and expects an answer to THAT press.
   // The job's own history, for the header: when it last moved and to what. Read from the
@@ -2436,7 +2445,7 @@ export function JobRunPage() {
   // not the same as no problems; it means nothing has happened yet. The chain is what tells
   // them apart.
   const finishedThrough = (key: TabKey): boolean => {
-    for (const step of STEPS) {
+    for (const step of steps) {
       if (blockedBecause(step.key)) return false;
       if (step.key === key) return true;
     }
@@ -2455,8 +2464,8 @@ export function JobRunPage() {
       : formatDateTime(d);
   })();
 
-  const stageIndex = STEPS.findIndex((s) => s.key === activeTab);
-  const nextStage = stageIndex >= 0 ? STEPS[stageIndex + 1] : undefined;
+  const stageIndex = steps.findIndex((s) => s.key === activeTab);
+  const nextStage = stageIndex >= 0 ? steps[stageIndex + 1] : undefined;
 
   // The "irn" step reads differently per role everywhere it is named on screen (the rail,
   // "Next: X", the blocker banner) - GK1's IRN Documents Upload vs GK2's unchanged IRN
@@ -2534,7 +2543,7 @@ export function JobRunPage() {
   // wrong reason: it complained about the stage you were on while the real blocker was one
   // you had skipped past, and never said which.
   const firstUnfinished = (): { key: TabKey; label: string; displayLabel: string; why: string } | null => {
-    for (const step of STEPS) {
+    for (const step of steps) {
       const why = blockedBecause(step.key);
       if (why) return { key: step.key, label: step.label, displayLabel: step.displayLabel, why };
       if (step.key === activeTab) break;
@@ -2596,7 +2605,7 @@ export function JobRunPage() {
         Job Progress
       </h3>
       <ul className="mt-2 space-y-1">
-        {STEPS.map((step, i) => {
+        {steps.map((step, i) => {
           const n = i + 1;
           // Green ONLY when the stage is genuinely finished — itself AND everything before
           // it — and never for one with nothing behind it. Checked exactly the way Next
