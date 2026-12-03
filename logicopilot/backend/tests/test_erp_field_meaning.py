@@ -86,3 +86,17 @@ def test_field_group():
     assert fm.field_group("field:dgInv$ctl02$txtAmt") == fm.field_group("field:dgInv$ctl13$txtAmt")
     assert fm.field_group("field:dgInv_ctl02_dteDate") == "field:dgInv_ctlN_dteDate"
     assert fm.field_group("field:txtPort") == "field:txtPort"
+
+
+def test_cli_loads_the_keys_saved_in_settings(monkeypatch):
+    """A CLI command must use the OpenAI keys saved in Super Admin > Settings, as the backend does
+    at startup - not the .env key (found live on SIT: .env key revoked, settings keys working)."""
+    import app.cli as cli
+    from app.core import openai_pool, system_settings
+
+    called = []
+    monkeypatch.setattr(system_settings, "apply_openai_api_key_override", lambda db: called.append("override"))
+    monkeypatch.setattr(openai_pool, "refresh_pool", lambda db: called.append("pool"))
+    monkeypatch.setattr(openai_pool, "refresh_tenant_modes", lambda db: called.append("modes"))
+    cli._load_ai_keys(object())
+    assert called == ["override", "pool", "modes"]

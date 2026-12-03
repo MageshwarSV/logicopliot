@@ -11,6 +11,18 @@ from app.models.user import SUPER_ADMIN, User
 cli = typer.Typer()
 
 
+def _load_ai_keys(db) -> None:
+    """Put the OpenAI keys saved in Super Admin > Settings (the stored key and the key pool, per
+    tenant) into effect for this process, as the backend does at startup - otherwise a CLI
+    command falls back to the .env key."""
+    from app.core.openai_pool import refresh_pool, refresh_tenant_modes
+    from app.core.system_settings import apply_openai_api_key_override
+
+    apply_openai_api_key_override(db)
+    refresh_pool(db)
+    refresh_tenant_modes(db)
+
+
 def _read_password(prompt: str) -> str:
     """getpass reads raw console input on Windows, which hangs on piped/non-tty stdin.
     Fall back to a plain stdin read in that case (still never a bare CLI arg / shell history)."""
@@ -75,6 +87,7 @@ def erp_explore_first_look(
 
     db = SessionLocal()
     try:
+        _load_ai_keys(db)
         if map_id:
             smap = db.get(ErpScreenMap, map_id)
         else:
@@ -116,6 +129,7 @@ def erp_explore_pick_jobs(
 
     db = SessionLocal()
     try:
+        _load_ai_keys(db)
         smap = db.get(ErpScreenMap, map_id) if map_id else (db.query(ErpScreenMap).all() or [None])[0]
         if not smap or (not map_id and db.query(ErpScreenMap).count() != 1):
             typer.echo("Pass --map-id (from the ERP Screen Map page).", err=True)
@@ -153,6 +167,7 @@ def erp_explore_open_job(
 
     db = SessionLocal()
     try:
+        _load_ai_keys(db)
         smap = db.get(ErpScreenMap, map_id) if map_id else (db.query(ErpScreenMap).all() or [None])[0]
         if not smap or (not map_id and db.query(ErpScreenMap).count() != 1):
             typer.echo("Pass --map-id (from the ERP Screen Map page).", err=True)
@@ -185,6 +200,7 @@ def erp_map_suggest_meanings(
 
     db = SessionLocal()
     try:
+        _load_ai_keys(db)
         smap = db.get(ErpScreenMap, map_id) if map_id else (db.query(ErpScreenMap).all() or [None])[0]
         if not smap or (not map_id and db.query(ErpScreenMap).count() != 1):
             typer.echo("Pass --map-id (from the ERP Screen Map page).", err=True)
