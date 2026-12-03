@@ -305,8 +305,18 @@ def compare_job(db: Session, job_id: str, *, run_id: str = "") -> dict:
                              kind=d["kind"], nature=nature))
         counts[d["kind"]] += 1
         counts[nature] += 1
+    # Phase 7.1 / 7.3: was each approved skill right on this job? (preview; may pause a skill)
+    skills: dict = {}
+    try:
+        from app.core.skill_apply import check_job
+
+        with db.begin_nested():
+            skills = check_job(db, job, (sent.fields or {}).get("job") or {}, (final.fields or {}).get("job") or {})
+    except Exception as exc:  # noqa: BLE001 - the comparison itself is kept
+        skills = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
     db.commit()
-    return {"job_reference": ref, "corrections": counts["changed"] + counts["added"] + counts["removed"], **counts}
+    return {"job_reference": ref, "corrections": counts["changed"] + counts["added"] + counts["removed"], **counts,
+            "skills": skills}
 
 
 def compare_jobs(db: Session, job_ids: list[str]) -> dict:

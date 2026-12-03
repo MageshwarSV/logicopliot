@@ -3,7 +3,7 @@ import { apiClient } from "./client";
 /** Skill Studio (backend: api/v1/skills.py, app/core/skill_library.py) - Super Admin only.
  *  Teach Cargora by voice or text; rules are kept as drafts, then approved or retired. */
 export type ScopeKind = "universal" | "customer" | "erp";
-export type RuleStatus = "draft" | "approved" | "retired";
+export type RuleStatus = "draft" | "approved" | "paused" | "retired";
 export type AppliesIn = "cargora" | "erp";
 /** The level a skill is shown under: its narrowest part (backend: skill_scope.level). */
 export type SkillLevel = "trade" | "import_export" | "stream" | "tenant" | "importer";
@@ -41,6 +41,9 @@ export interface SkillRule {
   tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
   example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
+  /** Phase 7: checks against the ERP's final values (right / wrong / waiting) and times applied. */
+  use?: { right: number; wrong: number; waiting: number; applied: number };
+  customer_applying?: boolean;
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
   note?: { source: "voice" | "text" | "erp"; transcript: string; english: string; has_audio: boolean } | null;
 }
@@ -88,3 +91,10 @@ export interface TestLine { job_id: string; reference: string; importer: string;
 export interface TestResult { testable: boolean; reason?: string; checked?: number; matched?: number; agrees?: number; differs?: number; fills?: number; lines?: TestLine[] }
 export const testRule = (id: string) =>
   apiClient.post<{ result: TestResult; rule: SkillRule }>(`/skills/rules/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
+
+/** Phase 7 - apply approved skills to a customer's ERP Excel (off = preview only). */
+export interface ApplyCustomer { id: string; name: string; enabled: boolean; approved: number; paused: number; right: number; wrong: number; applied: number }
+export interface ApplyOverview { customers: ApplyCustomer[]; trade_wide_approved: number; watch: { last: number; min_checks: number; min_accuracy: number } }
+export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then((r) => r.data);
+export const setApply = (tenantId: string, enabled: boolean) =>
+  apiClient.put<{ id: string; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled }).then((r) => r.data);

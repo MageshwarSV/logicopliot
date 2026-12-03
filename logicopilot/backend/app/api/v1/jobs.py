@@ -5903,6 +5903,16 @@ def _build_job_excel(db: Session, job: Job, out_dir=None, *, ignore_edited: bool
 
     cfg = effective_config(grp)
     values, rows = entry_values_and_rows(db, job)
+    # Skill Studio phase 7: approved skills set their values in THIS WORKBOOK (the job keeps what was
+    # read; a value the operator corrected by hand wins) - only for a customer the Cargora team
+    # switched on (Tenant.skills_apply_enabled, off for everyone by default). app/core/skill_apply.py
+    try:
+        from app.core.skill_apply import apply_to_values
+
+        with db.begin_nested():
+            apply_to_values(db, job, values)
+    except Exception:  # noqa: BLE001 - a skill problem never stops the ERP Excel
+        logger.warning("skills not applied to %s", job.id, exc_info=True)
     # Auto ERP Submission: no mandatory ERP column may go out empty (app/core/auto_erp_complete.py).
     # Only the workbook gets the filled values; the job keeps what was read, and the note lists
     # every one for the customer to correct in the ERP.

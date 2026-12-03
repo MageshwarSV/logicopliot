@@ -1,0 +1,123 @@
+"""Phase 7: approved skills on jobs - preview (checked against the ERP's final values), apply in the
+ERP Excel only for a customer switched on, and the watch that pauses a skill that is often wrong."""
+import uuid
+
+from app.core import skill_apply as sa
+from app.models.skill import SkillJobCheck, SkillRule
+from tests.conftest import login, make_tenant, make_user
+
+NOKIA = "NOKIA SOLUTIONS AND NETWORKS INDIA PVT LTD"
+
+
+def _setup(db, *, on=False):
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    t = make_tenant(db, name=f"4S {uuid.uuid4().hex[:6]}")
+    t.skills_apply_enabled = on
+    g = TemplateGroup(tenant_id=t.id, name="Air import", mode="Air Import", entry_mode="excel", status="approved")
+    db.add(g)
+    db.commit()
+    j = Job(tenant_id=t.id, group_id=g.id, reference="BLR/AI/1", status="extracted")
+    db.add(j)
+    db.commit()
+    db.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Consignee", extracted_value=NOKIA))
+    db.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="insurance_percentage", extracted_value="1.125"))
+    db.commit()
+    return t, g, j
+
+
+def _skill(db, t, g, *, value="0.018", party=NOKIA, status="approved", field="insurance_percentage", **kw):
+    r = SkillRule(skill_id="s", rule_type="default_value", title="x", plain="x", when=[], then={"field": field, "value": value},
+                  scope_kind="customer" if t else "universal", tenant_id=t.id if t else None, applies_in="cargora",
+                  stream="Air Import", party_name=party, job_field=field, template_id=g.id if g else None,
+                  status=status, **kw)
+    db.add(r)
+    db.commit()
+    return r
+
+
+def test_off_by_default_nothing_changes(db_session):
+    t, g, j = _setup(db_session)
+    _skill(db_session, t, g)
+    values = {"insurance_percentage": "1.125"}
+    assert sa.apply_to_values(db_session, j, values) == [] and values["insurance_percentage"] == "1.125"
+    assert db_session.query(SkillJobCheck).count() == 0
+
+
+def test_switched_on_sets_the_workbook_value_only(db_session):
+    from app.models.job import JobFieldValue
+
+    t, g, j = _setup(db_session, on=True)
+    r = _skill(db_session, t, g, job_field_display="Insurance Rate (%)")
+    _skill(db_session, t, g, value="9.99", party="", status="draft")          # a draft is never applied
+    values = {"insurance_percentage": "1.125"}
+    done = sa.apply_to_values(db_session, j, values)
+    assert values["insurance_percentage"] == "0.018" and done == ["Insurance Rate (%): 1.125 -> 0.018"]
+    fv = db_session.query(JobFieldValue).filter_by(job_id=j.id, label_name="insurance_percentage").one()
+    assert fv.value == "1.125"                                                 # the job keeps what was read
+    use = db_session.query(SkillJobCheck).filter_by(rule_id=r.id).one()
+    assert use.applied and use.before_value == "1.125" and use.skill_value == "0.018"
+
+
+def test_a_value_corrected_by_hand_wins(db_session):
+    from app.models.job import JobFieldValue
+
+    t, g, j = _setup(db_session, on=True)
+    _skill(db_session, t, g)
+    fv = db_session.query(JobFieldValue).filter_by(job_id=j.id, label_name="insurance_percentage").one()
+    fv.corrected_value = "0.5"
+    db_session.commit()
+    values = {"insurance_percentage": "0.5"}
+    assert sa.apply_to_values(db_session, j, values) == [] and values["insurance_percentage"] == "0.5"
+
+
+def test_the_most_specific_skill_wins_and_other_importers_are_left_alone(db_session):
+    t, g, j = _setup(db_session, on=True)
+    _skill(db_session, t, g, value="1.0", party="")                            # every importer of the tenant
+    imp = _skill(db_session, t, g, value="0.018")                               # Nokia only
+    assert sa.skills_for_job(db_session, j)["insurance_percentage"].id == imp.id
+    _skill(db_session, t, g, value="7", party="JUNIPER NETWORKS INDIA", field="other_field")
+    assert "other_field" not in sa.skills_for_job(db_session, j)
+
+
+def test_preview_verdicts_and_the_watch_pauses_a_skill_that_is_often_wrong(db_session):
+    from app.models.job import Job, JobFieldValue
+
+    t, g, j = _setup(db_session)
+    r = _skill(db_session, t, g)
+    out = sa.check_job(db_session, j, {"insurance_percentage": "1.125"}, {"insurance_percentage": "0.0180"})
+    assert out["right"] == 1
+    row = db_session.query(SkillJobCheck).filter_by(rule_id=r.id).one()
+    assert (row.verdict, row.applied, row.before_value) == ("right", False, "1.125")
+    for i in range(5):                                                          # five more, the ERP disagrees
+        jj = Job(tenant_id=t.id, group_id=g.id, reference=f"BLR/AI/{i + 2}", status="extracted")
+        db_session.add(jj)
+        db_session.commit()
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=jj.id, label_name="Consignee", extracted_value=NOKIA))
+        db_session.commit()
+        sa.check_job(db_session, jj, {}, {"insurance_percentage": "1.125"})
+    db_session.commit()
+    db_session.refresh(r)
+    assert r.status == "paused"                                                 # 1 of 6 right
+    values = {"insurance_percentage": "1.125"}
+    t.skills_apply_enabled = True
+    db_session.commit()
+    assert sa.apply_to_values(db_session, j, values) == []                      # a paused skill is not applied
+    assert sa.stats(db_session, [r.id])[r.id] == {"right": 1, "wrong": 5, "waiting": 0, "applied": 0}
+
+
+def test_apply_api_lists_customers_and_switches_one(client, db_session):
+    from app.models.user import SUPER_ADMIN
+
+    t, g, j = _setup(db_session)
+    _skill(db_session, t, g)
+    make_user(db_session, role=SUPER_ADMIN, email="sa-apply@x.com")
+    login(client, "sa-apply@x.com")
+    rows = client.get("/api/v1/skills/apply").json()["customers"]
+    me = next(c for c in rows if c["id"] == t.id)
+    assert me["enabled"] is False and me["approved"] == 1
+    assert client.put(f"/api/v1/skills/apply/{t.id}", json={"enabled": True}).json()["enabled"] is True
+    listed = client.get("/api/v1/skills/rules").json()["rules"]
+    mine = next(x for x in listed if x["tenant_id"] == t.id)
+    assert mine["customer_applying"] is True and mine["use"]["right"] == 0

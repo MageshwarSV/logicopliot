@@ -22,6 +22,7 @@ const CHECK_TYPES = new Set(["validation", "cross_document", "document_requireme
 const STATUS_TONE: Record<RuleStatus, string> = {
   draft: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
   approved: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+  paused: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
   retired: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300",
 };
 const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-violet-500/20";
@@ -49,7 +50,7 @@ export function SkillStudioPage() {
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
-  const [view, setView] = useState<"library" | "teach" | "rules">("teach");
+  const [view, setView] = useState<"library" | "teach" | "rules" | "apply">("teach");
   const [reload, setReload] = useState(0);
   const pick = (id: string | null) => { setSkillId(id); setView("rules"); };
   const [error, setError] = useState("");
@@ -73,7 +74,7 @@ export function SkillStudioPage() {
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skill Studio</span></span>
         </button>
         <nav className="flex-1 space-y-1 px-3 pb-4">
-          {([["teach", "Teach a skill"], ["rules", "All skills"], ["library", "Skill library"]] as const).map(([v, label]) => (
+          {([["teach", "Teach a skill"], ["rules", "All skills"], ["library", "Skill library"], ["apply", "Apply to jobs"]] as const).map(([v, label]) => (
             <button key={v} type="button" onClick={() => { setView(v); setSkillId(null); }}
               className={`w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium ${view === v ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
               {label}
@@ -98,9 +99,10 @@ export function SkillStudioPage() {
         <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            First version: skills are captured, tested and approved here. Jobs do not use them yet.
+            Approved skills are checked against the ERP's final values on every job (preview). They set values in a customer's ERP Excel only after that customer is switched on in Apply to jobs.
           </p>
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
+          {view === "apply" && <ApplyPanel />}
           {view === "teach" && meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} onOpenRules={() => pick(null)} />}
           {view === "rules" && <AllSkills key={skillId || "all"} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All skills"}
             description={selected?.description} onChanged={() => setReload((n) => n + 1)} onTeach={() => { setSkillId(null); setView("teach"); }} />}
@@ -902,11 +904,12 @@ const LEVELS: { key: SkillLevel; label: string; sub: string; tile: string; chip:
 ];
 const LEVEL = Object.fromEntries(LEVELS.map((l) => [l.key, l])) as Record<SkillLevel, (typeof LEVELS)[number]>;
 
-type ShownStatus = "draft" | "tested" | "approved" | "retired";
+type ShownStatus = "draft" | "tested" | "approved" | "paused" | "retired";
 const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
   draft: ["Draft", "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"],
   tested: ["Tested", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"],
   approved: ["Approved", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
+  paused: ["Paused", "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300"],
   retired: ["Retired", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
 };
 const NOTE_SOURCE = { voice: "taught by voice", text: "typed", erp: "suggested from ERP corrections" } as const;
@@ -1033,7 +1036,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
     const st = shownStatus(r);
     if (st === "draft" && r.testable)
       return <button type="button" className={btnPrimary} disabled={testing === r.id} onClick={() => runTest(r)}>{testing === r.id ? "Testing…" : "Test"}</button>;
-    if (st === "draft" || st === "tested")
+    if (st === "draft" || st === "tested" || st === "paused")
       return <button type="button" className={btnPrimary} onClick={() => change(r, "approved")}>Approve</button>;
     return <button type="button" className={btn} onClick={() => setOpened(opened === r.id ? null : r.id)}>{opened === r.id ? "Hide" : "View"}</button>;
   };
@@ -1135,7 +1138,10 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
                           </span>
                         </td>
                         <td className="py-3 pr-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">{operationText(r)}</span></td>
-                        <td className="py-3 pr-3"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st[1]}`}>{st[0]}</span></td>
+                        <td className="py-3 pr-3">
+                          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st[1]}`}>{st[0]}</span>
+                          <UseLine r={r} />
+                        </td>
                         <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{formatDate(r.updated_at || r.created_at)}</td>
                         <td className="py-3 pr-4">
                           <div className="relative flex items-center justify-end gap-1">
@@ -1263,6 +1269,98 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
   );
 }
 
+/** Right / wrong against the ERP's final values, and times applied (phase 7). */
+function UseLine({ r }: { r: SkillRule }) {
+  const u = r.use;
+  if (!u || u.right + u.wrong + u.applied === 0) return null;
+  return (
+    <span className="mt-1 block text-[11px] text-slate-500" title="Checked against what the ERP finally held">
+      <span className="text-emerald-700 dark:text-emerald-300">✓ {u.right}</span> · <span className="text-rose-700 dark:text-rose-300">✗ {u.wrong}</span>
+      {u.applied > 0 && <> · applied {u.applied}</>}
+    </span>
+  );
+}
+
+function inActionNote(r: SkillRule) {
+  const u = r.use || { right: 0, wrong: 0, waiting: 0, applied: 0 };
+  const score = u.right + u.wrong ? `right on ${u.right} of ${u.right + u.wrong} jobs` : "no job checked yet";
+  if (r.status === "paused") return `paused - ${score}; approve again to use it`;
+  if (r.status !== "approved") return "after approval";
+  return r.customer_applying ? `applied on ${u.applied} jobs · ${score}` : `preview · ${score} · customer not switched on`;
+}
+
+// ---------------------------------------------------------------- apply to jobs (phase 7)
+
+/** One switch per customer: off = approved skills are only checked against the ERP's final values;
+ *  on = they set values in that customer's ERP Excel (the job keeps what was read; a value the
+ *  operator corrected by hand wins). Skills that are often wrong pause themselves. */
+function ApplyPanel() {
+  const [data, setData] = useState<api.ApplyOverview | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => { api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the customers."))); }, []);
+  const flip = async (c: api.ApplyCustomer) => {
+    if (!c.enabled && !window.confirm(`Switch on skills for ${c.name}?\n\nTheir approved skills will set values in the ERP Excel of every new job sent to the ERP. The job screen keeps what was read, and values the operator corrected by hand are never changed.`)) return;
+    setBusy(c.id); setError("");
+    try {
+      const out = await api.setApply(c.id, !c.enabled);
+      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, enabled: out.enabled } : x)) });
+    } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
+  };
+  return (
+    <section className="grid gap-4">
+      <div>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Apply to jobs</h2>
+        <p className="mt-1 max-w-3xl text-sm text-slate-500">
+          Every approved skill is checked on each job against what the ERP finally held (preview) - nothing changes.
+          Switch a customer on when its numbers are good: its approved skills then set their values in the ERP Excel.
+          The job screen keeps what was read, and a value the operator corrected by hand always wins.
+        </p>
+      </div>
+      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {data === null ? <p className="text-sm text-slate-400">Loading…</p> : (
+        <>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
+                <th className="px-4 py-3">Customer</th><th className="py-3">Approved skills</th><th className="py-3">Paused</th>
+                <th className="py-3">Right when checked</th><th className="py-3">Applied</th><th className="py-3 pr-4 text-right">Apply skills</th>
+              </tr></thead>
+              <tbody>
+                {data.customers.map((c) => {
+                  const checked = c.right + c.wrong;
+                  const pct = checked ? Math.round((c.right / checked) * 100) : null;
+                  return (
+                    <tr key={c.id} className="border-b border-slate-50 last:border-0 dark:border-slate-800">
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-50">{c.name}</td>
+                      <td className="py-3">{c.approved}</td>
+                      <td className="py-3">{c.paused ? <span className="text-orange-700 dark:text-orange-300">{c.paused}</span> : 0}</td>
+                      <td className="py-3">{pct === null ? <span className="text-slate-400">not checked yet</span>
+                        : <span className={pct >= data.watch.min_accuracy * 100 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>{pct}% ({c.right} of {checked})</span>}</td>
+                      <td className="py-3">{c.applied}</td>
+                      <td className="py-3 pr-4 text-right">
+                        <button type="button" role="switch" aria-checked={c.enabled} disabled={busy === c.id} onClick={() => flip(c)}
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${c.enabled ? "bg-violet-600" : "bg-slate-300 dark:bg-slate-700"}`}>
+                          <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition ${c.enabled ? "translate-x-5" : "translate-x-0.5"}`} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">
+            Watch: a skill right on fewer than {Math.round(data.watch.min_accuracy * 100)}% of its last {data.watch.last} checked jobs
+            (at least {data.watch.min_checks}) is paused by itself and stops applying until it is approved again.
+            {data.trade_wide_approved > 0 && <> {data.trade_wide_approved} approved trade-wide skill{data.trade_wide_approved === 1 ? "" : "s"} apply to every customer that is switched on.</>}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Draft -> Tested -> Approved -> In action, for one rule. */
 function Lifecycle({ r }: { r: SkillRule }) {
   const steps: { label: string; state: "done" | "now" | "todo" | "skip" | "locked"; note: string }[] = [
@@ -1271,7 +1369,8 @@ function Lifecycle({ r }: { r: SkillRule }) {
       note: !r.testable ? r.untestable_reason : r.tested_at ? `on ${r.test_result?.matched ?? 0} jobs` : "run Test on jobs" },
     { label: "Approved", state: r.status === "approved" ? "done" : (r.tested_at || !r.testable) ? "now" : "todo",
       note: r.status === "approved" ? `by ${r.approved_by_name || "admin"}` : "after the test" },
-    { label: "In action", state: "locked", note: "applied on jobs · next phase" },
+    { label: "In action", state: r.status === "approved" && r.customer_applying ? "done" : r.status === "approved" ? "now" : "locked",
+      note: inActionNote(r) },
   ];
   const tone = { done: "bg-emerald-500 text-white", now: "bg-violet-600 text-white", todo: "bg-slate-200 text-slate-500 dark:bg-slate-700",
     skip: "bg-slate-200 text-slate-500 dark:bg-slate-700", locked: "bg-slate-100 text-slate-400 dark:bg-slate-800" } as const;
