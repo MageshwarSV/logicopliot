@@ -165,7 +165,13 @@ function loadImp() {
 # Live IMPEX Pro style job list (in a frame): Mode / Show / Date filters, Search, a grid.
 IMPLIST = b"""<html><body>
 <div>Mode <select id=ddlMode name=ddlMode><option>Both</option><option>Air</option><option>Sea</option></select>
- <input type=text id=dtJobs_dtrange name="dtJobs$dtrange" value="03.11.26 - 03.12.26">
+ <form id=f1><input type=text id=dtJobs_dtrange name="dtJobs$dtrange" value="03.11.26 - 03.12.26" readonly>
+ <input type=hidden id=dtJobs_hdnRangeType name="dtJobs$hdnRangeType" value="Custom">
+ <input type=hidden id=dtJobs_hdnDateRangeString name="dtJobs$hdnDateRangeString" value="03.11.26 - 03.12.26">
+ <input type=hidden id=dtJobs_hdnStartDate name="dtJobs$hdnStartDate" value="2026,11,3,0,0,0">
+ <input type=hidden id=dtJobs_hdnEndDate name="dtJobs$hdnEndDate" value="2026,12,3,0,0,0">
+ <input type=hidden id=dtJobs_hdnLastNDays name="dtJobs$hdnLastNDays" value="30">
+ <input type=hidden name="ApprovalTemplate1$hdnApprovalActionType" value="DELETE"></form>
  <select id=ddlStatus><option>(All)</option><option>(Pending)</option><option>(Completed)</option><option>BE Filed</option></select>
  <select id=ddlIsActive><option>Both</option><option selected>Yes</option><option>No</option></select>
  <select id=ddlTrfJobStatus><option>Live Jobs</option><option>Transferred Jobs</option><option>All Jobs</option></select>
@@ -178,10 +184,17 @@ fetch('/Modules/CustomClearing/Import/ImpDocList.aspx', {method:'POST', headers:
 const d = n => { const t = new Date(Date.now() - n * 864e5);
   return String(t.getDate()).padStart(2,'0') + '.' + String(t.getMonth()+1).padStart(2,'0') + '.' + String(t.getFullYear()).slice(2); };
 async function search() {
-  await fetch('/Modules/CustomClearing/Import/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
-              body:'__EVENTTARGET=ctl00%24btnSearch&ddlMode=' + document.getElementById('ddlMode').value});
+  // like Live IMPEX Pro: the whole form goes, with the hidden page state hdnApprovalActionType=DELETE
+  const r = await fetch('/Modules/CustomClearing/Import/ImpDocList.aspx', {method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:'__EVENTTARGET=&btnSearch=Search&ddlMode=' + document.getElementById('ddlMode').value + '&'
+           + new URLSearchParams(new FormData(document.getElementById('f1'))).toString()}).catch(() => null);
+  if (!r || !r.ok) return;
   const v = id => document.getElementById(id).value;
-  if (v('ddlMode') !== 'Air' || v('ddlStatus') !== '(Completed)' || v('ddlIsActive') !== 'Both') return;
+  if (v('ddlMode') !== 'Air' || v('ddlIsActive') !== 'Both') return;
+  // the server reads the hidden start date, not the box; a "last 30 days" preset wins over both
+  if (v('dtJobs_hdnLastNDays') || v('dtJobs_hdnStartDate').startsWith('2026,11,3,')) {
+    document.getElementById('dtJobs_dtrange').value = '03.11.26 - 03.12.26'; return; }
   let h = '<table><tr><th>OL</th><th>Job No</th><th>Date</th><th>Importer</th></tr></table><table>';
   for (const [j, n] of [['AI-001', 200], ['AI-002', 90], ['AI-003', 70], ['AI-004', 10]])
     h += '<tr><td>x</td><td>' + j + '</td><td>' + d(n) + '</td><td>ACME SECRET LTD</td></tr>';
@@ -443,6 +456,16 @@ def test_a_module_the_safety_check_blocks_is_not_clicked(db_session, fake_erp, t
     ("__EVENTTARGET=ctl00%24tabMain&__EVENTARGUMENT=2&txtRemarks=delete+this", True),   # typed text is ignored
     ("__EVENTTARGET=ctl00%24lnkModify", False),
     ('{"jobNo": "A1"}', True),
+    # Live IMPEX Pro: every post carries the hidden page state hdnApprovalActionType=DELETE
+    ("__EVENTTARGET=ddlMode&__EVENTARGUMENT=&ApprovalTemplate1%24hdnApprovalActionType=DELETE"
+     "&ToolBarsCtrl1%24hdnEventID=&btnSearch=Search", True),
+    ("__EVENTTARGET=&ApprovalTemplate1%24hdnApprovalActionType=DELETE&btnSearch=Search", True),
+    # ...but a toolbar button that fills the hidden event field is still caught
+    ("__EVENTTARGET=&ToolBarsCtrl1%24hdnEventID=Save&btnSearch=Search", False),
+    # ...and with an unknown trigger hidden fields are read strictly
+    ("__EVENTTARGET=ctl00%24tabMain&ApprovalTemplate1%24hdnApprovalActionType=DELETE", False),
+    ("__EVENTTARGET=ddlDeleteMode&btnSearch=Search", False),
+    ("__EVENTTARGET=&btnSearch=Search&btnSave=Save", False),
 ])
 def test_postback_verdict(body, allowed):
     assert ex.postback_verdict(body)[0] is allowed
@@ -456,7 +479,9 @@ def test_pick_jobs_filters_searches_and_opens_nothing(db_session, fake_erp, tmp_
     jobs = report["jobs"]
     assert report["error"] == "" and "error" not in jobs, jobs
     assert jobs["mode"] == "Air" and jobs["show"] == "All Jobs" and jobs["filters"]["ddlMode"] == ["Both", "Air", "Sea"]
-    assert jobs["status"] == "(Completed)" and jobs["active"] == "Both"
+    assert jobs["status"] == "" and jobs["active"] == "Both"                  # no status filter by default
+    assert set(jobs["date_hidden_set"]) >= {"dtJobs$hdnStartDate", "dtJobs$hdnEndDate", "dtJobs$hdnLastNDays"}
+    assert jobs["date_range_after_search"] == jobs["date_range"]               # the range held through Search
     assert jobs["rows_found"] == 4 and [j["job_no"] for j in jobs["picked"]] == ["AI-001", "AI-002", "AI-003"]
     assert "ACME" not in json.dumps(jobs)                                     # only job number and date kept
     assert any("btnSearch" in b for b in _Erp.bodies)                          # the search went through

@@ -103,6 +103,7 @@ def erp_explore_pick_jobs(
     mode: str = typer.Option("Air", help="Mode filter choice"),
     older_than_days: int = typer.Option(60, help="Only jobs older than this many days"),
     pick: int = typer.Option(5, help="How many job numbers to note"),
+    status: str = typer.Option("", help='Status filter, e.g. "Completed"; empty = any status (4S rarely sets Completed)'),
     branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
     end_other_session: bool = typer.Option(False, "--end-other-session"),
 ) -> None:
@@ -121,7 +122,7 @@ def erp_explore_pick_jobs(
             raise typer.Exit(code=1)
         typer.echo(f"Pick {pick} {mode} jobs older than {older_than_days} days - read-only, no job is opened")
         report = run_first_look(db, smap, branch=branch or None, end_other_session=end_other_session, module=module,
-                                jobs={"mode": mode, "older_than_days": older_than_days, "pick": pick})
+                                jobs={"mode": mode, "older_than_days": older_than_days, "pick": pick, "status": status})
         typer.echo(json.dumps(report, indent=2))
         if report.get("error") or (report.get("jobs") or {}).get("error"):
             raise typer.Exit(code=2)

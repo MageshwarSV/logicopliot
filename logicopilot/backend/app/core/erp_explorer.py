@@ -123,9 +123,21 @@ BLOCKED_POSTBACK_WORDS = {
 _BUTTONISH = re.compile(r"(btn|button|cmd|lnk|link|imgbtn|ibtn|action|event)", re.I)
 
 
+_HIDDEN_FIELD = re.compile(r"^(hdn|hid|hf|hidden)", re.I)
+_FILTER_CONTROL = re.compile(r"^(ddl|txt|dt|chk|cb|cbo|cmb|rb|rdo|lst)", re.I)
+SAFE_TRIGGER_WORDS = {"search", "refresh", "find", "view", "show", "go", "filter", "clear", "reset",
+                      "next", "previous", "prev", "page", "first", "last", "sort"}
+
+
 def postback_verdict(body: str) -> tuple[bool, str]:
     """(allowed, reason) for a form post's body. Looks only at the event target / argument and at
-    fields named like buttons (btnSave=Save), never at the typed values of ordinary fields."""
+    fields named like buttons (btnSave=Save), never at the typed values of ordinary fields.
+
+    The TRIGGER is what was pressed: __EVENTTARGET, else a submitted button field. When the trigger is
+    clearly safe - a filter box (ddlMode, dtJobs$dtrange ...) or a Search / Refresh button - hidden
+    page-state fields are not read as the action (Live IMPEX Pro posts hdnApprovalActionType=DELETE
+    on every search), except a hidden *event* field (the toolbar's hdnEventID), which a toolbar
+    button fills before it posts. Any other trigger gets the strict check of every button-like field."""
     from urllib.parse import parse_qsl
 
     if not body or "=" not in body[:2000]:
@@ -134,21 +146,59 @@ def postback_verdict(body: str) -> tuple[bool, str]:
         pairs = parse_qsl(body, keep_blank_values=True)
     except Exception:  # noqa: BLE001
         return True, ""
-    names: list[str] = []
+
+    def words_of(text: str) -> set[str]:
+        return url_words("/" + re.sub(r"[$:.]", "/", text))
+
+    target = arg = ""
+    buttons: list[tuple[str, str]] = []   # visible button-like fields (name, value)
+    hidden: list[tuple[str, str]] = []    # hidden button-like fields (name, value)
     for k, v in pairs:
-        if k in ("__EVENTTARGET", "__EVENTARGUMENT"):
-            names.append(v)
+        if k == "__EVENTTARGET":
+            target = v
+        elif k == "__EVENTARGUMENT":
+            arg = v
         elif k.startswith("__"):
             continue
-        elif _BUTTONISH.search(k.rsplit("$", 1)[-1]):
-            names.append(k.rsplit("$", 1)[-1])
+        else:
+            last = k.rsplit("$", 1)[-1]
+            if _BUTTONISH.search(last):
+                (hidden if _HIDDEN_FIELD.match(last) else buttons).append((last, v))
+
+    def strict(items: list[str]) -> tuple[bool, str]:
+        words: set[str] = set()
+        for n in items:
+            words |= words_of(n)
+        hit = sorted(words & BLOCKED_POSTBACK_WORDS)
+        return (False, "form post names " + ", ".join(hit)) if hit else (True, "")
+
+    def button_items(fields: list[tuple[str, str]]) -> list[str]:
+        out: list[str] = []
+        for name, v in fields:
+            out.append(name)
             if len(v) < 40:
-                names.append(v)
-    words: set[str] = set()
-    for n in names:
-        words |= url_words("/" + re.sub(r"[$:.]", "/", n))
-    hit = sorted(words & BLOCKED_POSTBACK_WORDS)
-    return (False, "form post names " + ", ".join(hit)) if hit else (True, "")
+                out.append(v)
+        return out
+
+    def trigger_safe() -> bool:
+        if target:
+            last = target.rsplit("$", 1)[-1]
+            if words_of(target) & BLOCKED_POSTBACK_WORDS or words_of(arg) & BLOCKED_POSTBACK_WORDS:
+                return False
+            if not (_FILTER_CONTROL.match(last) or words_of(last) & SAFE_TRIGGER_WORDS):
+                return False
+        elif not buttons:
+            return False
+        for name, v in buttons:   # every visible button sent must itself be a safe one
+            w = words_of(name) | (words_of(v) if len(v) < 40 else set())
+            if w & BLOCKED_POSTBACK_WORDS or not (w & SAFE_TRIGGER_WORDS):
+                return False
+        return True
+
+    if trigger_safe():
+        events = [(n, v) for n, v in hidden if "event" in n.lower() and v.strip()]
+        return strict(button_items(events))
+    return strict(([target, arg] if target or arg else []) + button_items(buttons) + button_items(hidden))
 
 
 @dataclass
@@ -813,6 +863,31 @@ GRID_JS = r"""
   return { found: true, rows: out };
 }
 """
+DATE_HIDDEN_JS = r"""
+(e, a) => {
+  // a = {text: "06.06.26 - 04.10.26", start: [2026,6,6], end: [2026,10,4]}
+  const name = e.name || e.id || '';
+  const cut = Math.max(name.lastIndexOf('$'), name.lastIndexOf('_'));
+  if (cut <= 0) return [];
+  const pre = name.slice(0, cut + 1);
+  const changed = [];
+  const root = e.form || document;
+  for (const h of root.querySelectorAll('input[type=hidden]')) {
+    const n = h.name || h.id || '';
+    if (!n.startsWith(pre)) continue;
+    const parts = h.value.split(',');
+    if (/^\s*\d{2}\.\d{2}\.\d{2,4}\s*-\s*\d{2}\.\d{2}\.\d{2,4}\s*$/.test(h.value)) { h.value = a.text; changed.push(n); }
+    else if (/^\d{4}(,\d{1,2}){2}(,\d+)*$/.test(h.value) && /(start|from|end|to)/i.test(n)) {
+      // "2026,11,3,0,0,0": year, month (1-12), day, then time - keep the time part
+      const d = /(start|from)/i.test(n) ? a.start : a.end;
+      h.value = [d[0], d[1], d[2]].concat(parts.slice(3)).join(','); changed.push(n);
+    }
+    else if (/rangetype$/i.test(n) && h.value && h.value !== 'Custom') { h.value = 'Custom'; changed.push(n); }
+    else if (/last\s*n|ndays|lastdays/i.test(n) && h.value) { h.value = ''; changed.push(n); }
+  }
+  return changed;
+}
+"""
 DATE_FORMATS = ("%d.%m.%y", "%d.%m.%Y", "%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%d-%b-%Y", "%d-%b-%y", "%d %b %Y", "%Y-%m-%d")
 
 
@@ -853,16 +928,30 @@ def _find_select(page, *, options_any: tuple = (), options_all: tuple = (), name
     return None, None
 
 
-def _pick_option(sel, pattern: str) -> str:
+def _settle(page, ms: int = 1500) -> None:
+    """Let a filter's own page reload finish (ASP.NET AutoPostBack: changing Mode reloads the list),
+    so the next filter is not set on a page that is about to be replaced."""
+    try:
+        page.wait_for_load_state("networkidle", timeout=10000)
+    except Exception:  # noqa: BLE001 - a page that keeps polling never goes idle
+        pass
+    page.wait_for_timeout(ms)
+
+
+def _pick_option(sel, pattern: str, page=None) -> str:
     opts = [o.strip() for o in sel.locator("option").all_inner_texts()]
     match = next((o for o in opts if re.search(pattern, o, re.I)), None)
     if match:
-        sel.select_option(label=match)
+        current = (sel.evaluate("e => e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : ''") or "").strip()
+        if current != match:
+            sel.select_option(label=match)
+            if page is not None:
+                _settle(page)
     return match or ""
 
 
 def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: int = 120, pick: int = 5,
-              status: str = "Completed") -> dict:
+              status: str = "") -> dict:
     """On a job list (Live IMPEX Pro Import Job): choose the mode (Air), a date range that ends
     `older_than_days` ago, the widest "Show" choice, press Search, and return the first `pick` jobs'
     number and date. Filters and a search only - no job is opened. Field values other than job number
@@ -884,20 +973,20 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
                 out["filters"][key] = [o.strip() for o in sel.locator("option").all_inner_texts()][:40]
         except Exception:  # noqa: BLE001
             continue
-    out["mode"] = _pick_option(mode_sel, rf"^\s*{re.escape(mode)}\s*$")
+    out["mode"] = _pick_option(mode_sel, rf"^\s*{re.escape(mode)}\s*$", page)
     if not out["mode"]:
         out["error"] = f"no '{mode}' choice in Mode"
         return out
     _f, show_sel = _find_select(page, options_any=("All Jobs",))
     if show_sel is not None:
-        out["show"] = _pick_option(show_sel, r"^\s*all jobs\s*$")
+        out["show"] = _pick_option(show_sel, r"^\s*all jobs\s*$", page)
     if status:
         _f, st_sel = _find_select(page, options_any=(f"({status})", status))
         if st_sel is not None:
-            out["status"] = _pick_option(st_sel, rf"^\s*\(?{re.escape(status)}\)?\s*$")
+            out["status"] = _pick_option(st_sel, rf"^\s*\(?{re.escape(status)}\)?\s*$", page)
     _f, act_sel = _find_select(page, name_has="active")
     if act_sel is not None:
-        out["active"] = _pick_option(act_sel, r"^\s*both\s*$")
+        out["active"] = _pick_option(act_sel, r"^\s*both\s*$", page)
     # the date range box: the text box after the "Date" label, written like its current value
     end = date.today() - timedelta(days=older_than_days)
     start = end - timedelta(days=span_days)
@@ -915,20 +1004,43 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
             box.fill(value)
         except Exception:  # noqa: BLE001 - a read-only box: set it the way its date picker would
             box.evaluate("(e, v) => { e.value = v; e.dispatchEvent(new Event('change', {bubbles: true})); }", value)
+        _settle(page, 800)
+        # The date control keeps its real choice in hidden fields next to the box (Live IMPEX Pro:
+        # dtJobs$hdnDateRangeString holds the range, dtJobs$hdnLastNDays=30 a "last N days" preset that
+        # wins over the box). Write the range there too and clear the preset - a filter in our own
+        # browser, nothing is saved in the ERP.
+        try:
+            out["date_hidden_set"] = box.evaluate(DATE_HIDDEN_JS, {
+                "text": value, "start": [start.year, start.month, start.day], "end": [end.year, end.month, end.day]})
+        except Exception:  # noqa: BLE001
+            out["date_hidden_set"] = []
         out["date_range"] = box.input_value()
+        if out["date_range"].replace(" ", "") != value.replace(" ", ""):
+            out["error"] = f"the date box did not keep the range (shows '{out['date_range']}')"
+            return out
     search = fr.locator("input[type=button][value='Search'], input[type=submit][value='Search'], button:text-is('Search')")
     if not search.count() or esm.classify_action("Search", "button") != "safe":
         out["error"] = "no Search button"
         return out
     search.first.click()
-    page.wait_for_timeout(5000)
+    _settle(page, 3000)
     grid = fr.evaluate(GRID_JS)
     rows = grid.get("rows", [])
     out["rows_found"] = len(rows)
+    if box is not None:
+        try:
+            out["date_range_after_search"] = box.input_value()
+        except Exception:  # noqa: BLE001
+            pass
+    seen = sorted(d for d in (parse_erp_date(r["date"]) for r in rows) if d)
+    if seen:
+        out["dates_in_list"] = f"{seen[0]:%d.%m.%Y} - {seen[-1]:%d.%m.%Y}"
+    if rows and not seen:
+        out["date_samples"] = [r["date"] for r in rows[:3]]   # dates only: to learn the format
     old = []
     for r in rows:
         d = parse_erp_date(r["date"])
-        if d is None or d <= end:
+        if d is not None and d <= end:
             old.append({"job_no": r["job_no"], "date": r["date"]})
     out["picked"] = old[:pick]
     if not grid.get("found"):
