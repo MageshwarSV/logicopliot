@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -55,7 +55,8 @@ def schedule(db: Session | None = None) -> dict:
     except ValueError:
         a, b = 20, 8
     out = {"from_hour": a, "to_hour": b, "every_minutes": int(st.erp_learning_every_minutes or 60),
-           "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "branches": [], "saved": False}
+           "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "branches": [],
+           "sent_from": "", "sent_to": "", "saved": False}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -70,12 +71,28 @@ def schedule(db: Session | None = None) -> dict:
                 out[k] = min(max(int(saved[k]), lo), hi)
         if isinstance(saved.get("streams"), dict):
             out["streams"] = {str(k): min(max(int(v), 0), 30) for k, v in saved["streams"].items()}
+        for k in ("sent_from", "sent_to"):
+            if saved.get(k):
+                out[k] = date.fromisoformat(str(saved[k])[:10]).isoformat()
         if isinstance(saved.get("branches"), list):
             out["branches"] = sorted({str(b).strip().upper() for b in saved["branches"] if str(b).strip()})
         out["saved"] = True
     except (TypeError, ValueError):
         logger.warning("erp_learning_schedule is not valid - using the .env defaults")
     return out
+
+
+def sent_window(sch: dict, now: datetime, lookback_days: int = 14) -> tuple[datetime, datetime | None]:
+    """(earliest, latest) sending time of the jobs to learn: the schedule's "jobs sent from / to"
+    dates (India time, whole days), else the last lookback_days."""
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    lo = (datetime.combine(date.fromisoformat(sch["sent_from"]), datetime.min.time(), ist) if sch.get("sent_from")
+          else now - timedelta(days=lookback_days))
+    hi = (datetime.combine(date.fromisoformat(sch["sent_to"]) + timedelta(days=1), datetime.min.time(), ist)
+          if sch.get("sent_to") else None)
+    return lo, hi
 
 
 def hours_text(sch: dict) -> str:
@@ -412,7 +429,8 @@ def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None
 
 def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14) -> list[dict]:
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
-    sent to the ERP at least that many days ago (and within lookback_days), with an ERP job number,
+    sent to the ERP at least that many days ago (and within the schedule's "jobs sent from / to"
+    dates, else within lookback_days), with an ERP job number,
     and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list).
     Only the branches ticked in the schedule (the code before the first "/" of the ERP job number,
     e.g. BLR) - none ticked = every branch."""
@@ -421,7 +439,9 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
 
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
-    branches = set(schedule(db)["branches"])
+    sch = schedule(db)
+    branches = set(sch["branches"])
+    sent_lo, sent_hi = sent_window(sch, now, lookback_days)
     out: list[dict] = []
     for stream, days in wait_days(db).items():
         if not stream.lower().endswith("import"):
@@ -432,7 +452,8 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
             continue
         rows = (db.query(Job).filter(Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
                                      Job.erp_submitted_at <= now - timedelta(days=days),
-                                     Job.erp_submitted_at >= now - timedelta(days=lookback_days),
+                                     Job.erp_submitted_at >= sent_lo,
+                                     Job.erp_submitted_at < (sent_hi or now + timedelta(days=1)),
                                      ~Job.id.in_(have_final))
                 .order_by(Job.erp_submitted_at).limit(limit * (30 if branches else 3)).all())
         for j in rows:

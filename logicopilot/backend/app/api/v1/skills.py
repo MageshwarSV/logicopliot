@@ -759,7 +759,7 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     cur, last_shadow = sched.current_and_last(db)
     learning.update({"every_minutes": sch["every_minutes"], "current": cur, "last_learning_run": last_shadow,
                      "schedule": {**sch, "available_streams": _learning_streams(db, sch),
-                                  "available_branches": _learning_branches(db, sch)}})
+                                  "available_branches": _learning_branches(db, sch), "waiting": _learning_waiting(db)}})
     return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
                       "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
@@ -845,6 +845,17 @@ def _learning_branches(db: Session, sch: dict) -> list[dict]:
     return [{"branch": b, "jobs": counts[b], "on": b in sch["branches"]} for b in codes]
 
 
+def _learning_waiting(db: Session) -> dict:
+    """How many jobs the schedule as saved would learn from (due, no final data yet), oldest first."""
+    from app.core.erp_learning import shadow_candidates
+
+    try:
+        due = shadow_candidates(db, limit=500)
+    except Exception:  # noqa: BLE001 - a count for the screen only
+        return {"jobs": None, "first": [], "oldest_days": None}
+    return {"jobs": len(due), "first": [d["job_no"] for d in due[:5]], "oldest_days": due[0]["age_days"] if due else None}
+
+
 class ScheduleIn(BaseModel):
     from_hour: int
     to_hour: int
@@ -852,6 +863,8 @@ class ScheduleIn(BaseModel):
     batch: int
     streams: dict[str, int]          # stream -> days after sending; a stream left out is not learned
     branches: list[str] = []         # ERP job-number branch codes (BLR, MAA, ...); empty = every branch
+    sent_from: str = ""              # jobs sent to the ERP from this date (India time, YYYY-MM-DD); "" = last 14 days
+    sent_to: str = ""                # ... up to and including this date; "" = up to now
 
 
 @router.put("/learning/schedule")
@@ -873,12 +886,21 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
     bad = [k for k, v in payload.streams.items() if not k.lower().endswith("import") or not 0 <= v <= 30]
     if bad:
         raise HTTPException(status_code=400, detail=f"Not possible yet / days must be 0-30: {', '.join(bad)}")
+    from datetime import date
+
+    try:
+        days = [date.fromisoformat(d) for d in (payload.sent_from, payload.sent_to) if d]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD") from None
+    if len(days) == 2 and days[0] > days[1]:
+        raise HTTPException(status_code=400, detail="'Jobs sent from' must be before 'to'")
     ss = get_system_settings(db)
     ss.erp_learning_schedule = payload.model_dump()
     db.commit()
     logging.getLogger(__name__).info("ERP learning schedule %s by %s", payload.model_dump(), user.email)
     sch = schedule(db)
-    return {**sch, "available_streams": _learning_streams(db, sch), "available_branches": _learning_branches(db, sch)}
+    return {**sch, "available_streams": _learning_streams(db, sch), "available_branches": _learning_branches(db, sch),
+            "waiting": _learning_waiting(db)}
 
 
 class RunNowIn(BaseModel):

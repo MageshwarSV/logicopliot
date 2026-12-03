@@ -1668,7 +1668,7 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
  *  are learned - with how many days after sending a job counts as final in the ERP. */
 function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
   const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
-    streams: { ...sch.streams }, branches: [...sch.branches] });
+    streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "" });
   const [v, setV] = useState(init);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -1757,6 +1757,24 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
           })}
         </div>
       </div>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
+        <span className="font-semibold">Jobs sent to the ERP</span>
+        <label className="flex items-center gap-1.5">from
+          <input type="date" className={field} value={v.sent_from} max={v.sent_to || undefined} onChange={(e) => setV({ ...v, sent_from: e.target.value })} />
+        </label>
+        <label className="flex items-center gap-1.5">to
+          <input type="date" className={field} value={v.sent_to} min={v.sent_from || undefined} onChange={(e) => setV({ ...v, sent_to: e.target.value })} />
+        </label>
+        {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear - last 14 days</button>}
+        <span className="text-xs text-slate-500">{v.sent_from || v.sent_to ? "India time, both days included" : "Empty: jobs sent in the last 14 days"}</span>
+      </div>
+      {sch.waiting && sch.waiting.jobs !== null && (
+        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+          <b>{sch.waiting.jobs}</b> job{sch.waiting.jobs === 1 ? "" : "s"} waiting to be learned with the saved settings
+          {sch.waiting.first.length > 0 && <> · next: {sch.waiting.first.join(", ")}</>}
+          {dirty && <span className="text-amber-700"> · save to recount</span>}
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" className={btnPrimary} disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save schedule"}</button>
         {dirty && <button type="button" className={btn} onClick={() => { setV(init()); setMsg(""); }}>Undo</button>}

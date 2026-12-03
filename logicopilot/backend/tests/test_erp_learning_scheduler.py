@@ -144,3 +144,14 @@ def test_only_the_ticked_branches_are_learned(db_session):
     assert el.schedule(db_session)["branches"] == ["BLR"]
     _schedule(db_session, None)
     assert el.schedule(db_session)["branches"] == []
+
+
+def test_jobs_sent_window_from_the_schedule():
+    from app.core import erp_learning as el
+
+    now = datetime(2026, 12, 4, 0, 0, tzinfo=timezone.utc)
+    lo, hi = el.sent_window({"sent_from": "", "sent_to": ""}, now)
+    assert lo == now - timedelta(days=14) and hi is None
+    lo, hi = el.sent_window({"sent_from": "2026-11-01", "sent_to": "2026-11-30"}, now)
+    assert lo == datetime(2026, 10, 31, 18, 30, tzinfo=timezone.utc)          # 1 Nov 00:00 India time
+    assert hi == datetime(2026, 11, 30, 18, 30, tzinfo=timezone.utc)          # end of 30 Nov, India time
