@@ -45,14 +45,48 @@ PORTAL_PROMPT = ex.ALREADY_LOGGED_IN
 POPUP_PAGE_LOADS = {"/plugins/xlsxupload/impupload.aspx"}
 
 
+def describe_request(req) -> dict:
+    """A request as method, path, query keys and body field NAMES - never their values."""
+    from urllib.parse import parse_qsl
+
+    u = urlparse(req.url)
+    out = {"method": req.method, "path": u.path, "query_keys": [k for k, _ in parse_qsl(u.query, keep_blank_values=True)],
+           "content_type": (req.headers or {}).get("content-type", ""), "body_keys": [], "body_size": 0}
+    try:
+        body = req.post_data or ""
+    except Exception:  # noqa: BLE001
+        body = ""
+    out["body_size"] = len(body)
+    if body.lstrip().startswith("{"):
+        try:
+            out["body_keys"] = sorted(json.loads(body).keys())
+        except ValueError:
+            pass
+    elif body:
+        names = [k for k, _ in parse_qsl(body, keep_blank_values=True)]
+        out["body_keys"] = [k for k in names if not k.startswith("__VIEWSTATE")][:80]
+        out["event_target"] = next((v[:80] for k, v in parse_qsl(body, keep_blank_values=True) if k == "__EVENTTARGET"), "")
+    return out
+
+
 @dataclass
 class PullGuard:
     """JobScreenGuard plus the one exception above."""
 
     job: ex.JobScreenGuard
+    # dry click: while set, EVERY request is blocked and recorded (method, address, field names) -
+    # nothing leaves the browser, so pressing a button shows what it would send and does nothing.
+    record_only: list | None = None
 
     def handle(self, route) -> None:
         req = route.request
+        if self.record_only is not None:
+            if not ex.STATIC_FILE.search(urlparse(req.url).path):
+                self.record_only.append(describe_request(req))
+                route.abort()
+            else:
+                route.continue_()
+            return
         if req.method.upper() == "GET" and urlparse(req.url).path.lower() in POPUP_PAGE_LOADS:
             self.job.parent.posts.append({"method": "GET", "url": ex._short_url(req.url), "allowed": True,
                                           "screen": "job", "why": "Excel pop-up page (view only)"})
@@ -135,7 +169,59 @@ def _open_job_window(list_page, ctx, job_no: str):
     return info.value
 
 
-def discover_popup(job, ctx, folder: Path, stamp: str, report: dict) -> dict:
+DOWNLOAD_CAPTION = "Download Job Data"
+HANDLERS_JS = r"""
+cap => { const b = [...document.querySelectorAll('input[type=button], input[type=submit], button')]
+                  .find(e => (e.value || e.innerText || '').trim() === cap);
+  if (!b) return null;
+  const out = {onclick_prop: b.onclick ? String(b.onclick).slice(0, 1500) : '', jquery: []};
+  try { const ev = window.jQuery && jQuery._data(b, 'events');
+        for (const t in (ev || {})) for (const h of ev[t]) out.jquery.push(t + ': ' + String(h.handler).slice(0, 2000)); } catch (x) {}
+  return out; }
+"""
+
+
+PRESS_JS = r"""
+cap => { const b = [...document.querySelectorAll('input[type=button], input[type=submit], button')]
+                  .find(e => (e.value || e.innerText || '').trim() === cap);
+  if (!b) return false; b.click(); return true; }
+"""
+
+
+def dry_click_download(job, ctx, report: dict) -> dict:
+    """Press "Download Job Data" with every request blocked and recorded: shows what it would send,
+    sends nothing. Only this one button, only in the Excel pop-up page."""
+    out: dict = {"pressed": False, "requests": [], "downloads": [], "windows": [], "dialogs_before": len(report["dialogs"])}
+    fr = next((f for f in job.frames if urlparse(f.url or "").path.lower() in POPUP_PAGE_LOADS), None)
+    if fr is None:
+        out["error"] = "the Excel pop-up page is not loaded"
+        return out
+    try:
+        out["handlers"] = fr.evaluate(HANDLERS_JS, DOWNLOAD_CAPTION)
+    except Exception as exc:  # noqa: BLE001
+        out["handlers"] = {"error": str(exc)[:120]}
+    guard: PullGuard = report["_job_guard"]
+    before = set(ctx.pages)
+    job.on("download", lambda d: out["downloads"].append(d.suggested_filename))
+    guard.record_only = out["requests"]
+    try:
+        out["pressed"] = bool(fr.evaluate(PRESS_JS, DOWNLOAD_CAPTION))
+        job.wait_for_timeout(5000)
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+    finally:
+        guard.record_only = None
+    for p in [x for x in ctx.pages if x not in before]:
+        out["windows"].append(urlparse(p.url or "").path)
+        try:
+            p.close(run_before_unload=False)
+        except Exception:  # noqa: BLE001
+            pass
+    out["dialogs"] = report["dialogs"][out.pop("dialogs_before"):]
+    return out
+
+
+def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_click: bool = False) -> dict:
     """Open the Excel pop-up in an open job window with the two opener clicks only, then record it."""
     out: dict = {"steps": [], "windows": [], "screens": [], "screenshots": []}
     before = set(ctx.pages)
@@ -170,6 +256,8 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict) -> dict:
         if step.get("error"):
             break
     ex._settle(job, 3000)
+    if dry_click and not any(st.get("error") for st in out["steps"]):
+        out["dry_click"] = dry_click_download(job, ctx, report)
     shot = folder / f"{stamp}-job-popup.png"
     job.screenshot(path=str(shot), full_page=True)
     out["screenshots"].append(str(shot))
@@ -193,7 +281,8 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict) -> dict:
 
 def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: str = "Customs - IMP",
                    older_than_days: int = 2, span_days: int = 30, be_type: str = "", discover: bool = True,
-                   accept_portal_prompt: bool = False, end_other_session: bool = False, headless: bool = True,
+                   accept_portal_prompt: bool = False, dry_click: bool = False, end_other_session: bool = False,
+                   headless: bool = True,
                    url: str | None = None, user: str | None = None, password: str | None = None,
                    branch: str | None = None) -> dict:
     """Phase 2a: log in with the spare explorer user, find job_no (empty = the list's first job) in the job list, open it read-only,
@@ -201,7 +290,9 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
     written to uploads/erp_learning/pull/<stamp>/report.json and logged as an ErpLearningRun).
 
     accept_portal_prompt: answer OK when opening the pop-up asks "You have logged in from another web
-    portal, kill the other session?" - that is the spare user's own other session. Off = Cancel."""
+    portal, kill the other session?" - that is the spare user's own other session. Off = Cancel.
+    dry_click: also press "Download Job Data" with EVERY request blocked and recorded (what it would
+    send - addresses and field names, no values); nothing reaches the ERP."""
     if not discover:
         raise NotImplementedError("downloading is phase 2b - run with discover=True")
     st = get_settings()
@@ -291,7 +382,7 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                 job.screenshot(path=str(shot), full_page=True)
                 report["job"]["screenshot"] = str(shot)
                 report["_in_popup"] = True
-                report["popup"] = discover_popup(job, ctx, folder, stamp, report)
+                report["popup"] = discover_popup(job, ctx, folder, stamp, report, dry_click=dry_click)
                 report["_in_popup"] = False
             except Exception as exc:  # noqa: BLE001 - reported; the job is still closed and the user logged out
                 logger.warning("final pull failed", exc_info=True)

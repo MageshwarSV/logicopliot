@@ -102,6 +102,16 @@ def test_a_menu_that_closes_by_itself_still_opens_the_popup(db_session, erp_x, t
     assert r["job"]["closed"] and r["logged_out"]
 
 
+def test_dry_click_records_what_download_would_send_and_sends_nothing(db_session, erp_x, tmp_path, monkeypatch):
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, accept_portal_prompt=True, dry_click=True)
+    dc = r["popup"]["dry_click"]
+    assert dc["pressed"] and "DownloadJobData" in dc["handlers"]["onclick_prop"], dc
+    assert any(q["path"] == "/Plugins/XLSXUpload/ImpUpload.aspx" and q["query_keys"] == ["op"] for q in dc["requests"]), dc
+    assert not any("op=JobData" in p for m, p in fake._Erp.hits)                    # blocked: never reached the ERP
+    assert not any("UploadExcel" in p for m, p in fake._Erp.hits)
+    assert r["job"]["closed"] and r["logged_out"] and r["error"] == ""
+
+
 def test_empty_job_no_opens_the_lists_first_job(db_session, erp_x, tmp_path, monkeypatch):
     monkeypatch.setattr(fp.get_settings(), "uploads_dir", str(tmp_path))
     r = fp.run_final_pull(db_session, url=f"{erp_x}/Login", user="liveimpex", password="pw",

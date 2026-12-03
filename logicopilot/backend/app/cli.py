@@ -252,6 +252,7 @@ def erp_learn_pull(
     be_type: str = typer.Option("", help="B/E Type filter (In-Bond, Ex-Bond ...); empty = any"),
     accept_portal_prompt: bool = typer.Option(False, "--accept-portal-prompt",
                                               help='OK on "logged in from another web portal" when the pop-up opens (the spare user\'s own session)'),
+    dry_click: bool = typer.Option(False, "--dry-click", help="Also press Download Job Data with every request blocked and recorded"),
     end_other_session: bool = typer.Option(False, "--end-other-session"),
     branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
 ) -> None:
@@ -267,7 +268,7 @@ def erp_learn_pull(
     db = SessionLocal()
     try:
         report = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
-                                be_type=be_type, discover=True, accept_portal_prompt=accept_portal_prompt,
+                                be_type=be_type, discover=True, accept_portal_prompt=accept_portal_prompt, dry_click=dry_click,
                                 end_other_session=end_other_session, branch=branch or None)
         typer.echo(json.dumps(report, indent=2))
         if report.get("error"):
