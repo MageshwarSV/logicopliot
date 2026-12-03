@@ -96,5 +96,38 @@ def erp_explore_first_look(
         db.close()
 
 
+@cli.command("erp-explore-pick-jobs")
+def erp_explore_pick_jobs(
+    map_id: str = typer.Option("", help="ERP Screen Map id; empty = the only map there is"),
+    module: str = typer.Option("Customs - IMP", help="Top-bar module that holds the job list"),
+    mode: str = typer.Option("Air", help="Mode filter choice"),
+    older_than_days: int = typer.Option(60, help="Only jobs older than this many days"),
+    pick: int = typer.Option(5, help="How many job numbers to note"),
+    branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
+    end_other_session: bool = typer.Option(False, "--end-other-session"),
+) -> None:
+    """ERP Screen Map step 2b part 1, READ-ONLY: open the module's job list, filter (Mode, older than
+    N days), press Search and note the first jobs' number and date. No job is opened."""
+    import json
+
+    from app.core.erp_explorer import run_first_look
+    from app.models.erp_screen_map import ErpScreenMap
+
+    db = SessionLocal()
+    try:
+        smap = db.get(ErpScreenMap, map_id) if map_id else (db.query(ErpScreenMap).all() or [None])[0]
+        if not smap or (not map_id and db.query(ErpScreenMap).count() != 1):
+            typer.echo("Pass --map-id (from the ERP Screen Map page).", err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"Pick {pick} {mode} jobs older than {older_than_days} days - read-only, no job is opened")
+        report = run_first_look(db, smap, branch=branch or None, end_other_session=end_other_session, module=module,
+                                jobs={"mode": mode, "older_than_days": older_than_days, "pick": pick})
+        typer.echo(json.dumps(report, indent=2))
+        if report.get("error") or (report.get("jobs") or {}).get("error"):
+            raise typer.Exit(code=2)
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
     cli()

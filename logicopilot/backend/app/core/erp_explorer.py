@@ -105,18 +105,70 @@ def request_verdict(method: str, url: str, logged_in: bool) -> tuple[bool, str]:
     return True, ""
 
 
+# Words that, as the button / event named inside a form post, mean "this would change data".
+BLOCKED_POSTBACK_WORDS = {
+    "save", "update", "delete", "del", "remove", "insert", "submit", "modify", "edit", "approve",
+    "reject", "sign", "send", "mail", "generate", "upload", "file", "filing", "post", "cancel", "new",
+    "add", "create", "lock", "close", "finalise", "finalize", "transmit", "amend", "copy", "fetch",
+}
+_BUTTONISH = re.compile(r"(btn|button|cmd|lnk|link|imgbtn|ibtn|action|event)", re.I)
+
+
+def postback_verdict(body: str) -> tuple[bool, str]:
+    """(allowed, reason) for a form post's body. Looks only at the event target / argument and at
+    fields named like buttons (btnSave=Save), never at the typed values of ordinary fields."""
+    from urllib.parse import parse_qsl
+
+    if not body or "=" not in body[:2000]:
+        return True, ""
+    try:
+        pairs = parse_qsl(body, keep_blank_values=True)
+    except Exception:  # noqa: BLE001
+        return True, ""
+    names: list[str] = []
+    for k, v in pairs:
+        if k in ("__EVENTTARGET", "__EVENTARGUMENT"):
+            names.append(v)
+        elif k.startswith("__"):
+            continue
+        elif _BUTTONISH.search(k.rsplit("$", 1)[-1]):
+            names.append(k.rsplit("$", 1)[-1])
+            if len(v) < 40:
+                names.append(v)
+    words: set[str] = set()
+    for n in names:
+        words |= url_words("/" + re.sub(r"[$:.]", "/", n))
+    hit = sorted(words & BLOCKED_POSTBACK_WORDS)
+    return (False, "form post names " + ", ".join(hit)) if hit else (True, "")
+
+
 @dataclass
 class RequestGuard:
     """Playwright route handler: aborts unsafe requests and keeps a log of every non-GET request
-    (method and address only - never bodies) for the run report."""
+    (method and address only - never bodies) for the run report.
+
+    It also reads INSIDE a form post: in an ASP.NET page (Live IMPEX Pro) Save and a tab click go to
+    the same address and only the posted button differs, so postback_verdict() checks it.
+    block_posts_on: address words of a screen where EVERY post is blocked (the first look inside a
+    job), so nothing can be sent there before a person has seen what the screen asks for."""
 
     logged_in: bool = False
     blocked: list[dict] = field(default_factory=list)
     posts: list[dict] = field(default_factory=list)
+    block_posts_on: set = field(default_factory=set)
 
     def handle(self, route) -> None:
         req = route.request
         allowed, reason = request_verdict(req.method, req.url, self.logged_in)
+        if allowed and req.method.upper() not in ("GET", "HEAD"):
+            if self.block_posts_on and url_words(req.url) & self.block_posts_on:
+                allowed, reason = False, "every post is blocked on this screen (first look)"
+            else:
+                try:
+                    body = req.post_data or ""
+                except Exception:  # noqa: BLE001 - a binary body is not a form post
+                    body = ""
+                allowed, reason = postback_verdict(body)
         short = _short_url(req.url)
         if req.method.upper() != "GET" and len(self.posts) < 300:
             self.posts.append({"method": req.method, "url": short, "allowed": allowed})
@@ -726,6 +778,134 @@ def first_look_snapshot(captured: dict, streams: list[str], module: dict | None 
     return snap
 
 
+# Reads a job list's table: the header row that has "Job No" and "Date", then the rows below it
+# with the same number of cells (an ERP grid often keeps its header in a separate table).
+GRID_JS = r"""
+() => {
+  const txt = s => (s || '').replace(/\s+/g, ' ').trim();
+  const rows = [...document.querySelectorAll('tr')];
+  let head = null, ji = -1, di = -1, n = 0;
+  for (const r of rows) {
+    const cells = [...r.children].map(c => txt(c.innerText).toLowerCase());
+    const j = cells.findIndex(c => c === 'job no' || c === 'job no.' || c === 'job number');
+    const d = cells.findIndex(c => c === 'date' || c === 'job date');
+    if (j >= 0 && d >= 0) { head = r; ji = j; di = d; n = cells.length; break; }
+  }
+  if (!head) return { found: false, rows: [] };
+  const out = [];
+  for (const r of rows) {
+    if (r === head || r.children.length !== n) continue;
+    if (!(head.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;   // below the header only
+    const cells = [...r.children].map(c => txt(c.innerText));
+    if (!cells[ji] || !/\d/.test(cells[ji]) || cells[ji].length > 40) continue;
+    out.push({ job_no: cells[ji], date: cells[di] });
+    if (out.length >= 300) break;
+  }
+  return { found: true, rows: out };
+}
+"""
+DATE_FORMATS = ("%d.%m.%y", "%d.%m.%Y", "%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%d-%b-%Y", "%d-%b-%y", "%d %b %Y", "%Y-%m-%d")
+
+
+def parse_erp_date(text: str):
+    """The first date in an ERP cell ("15.08.26", "15-Aug-2026 10:30" ...), or None."""
+    for token in re.findall(r"\d{1,4}[./ -](?:\d{1,2}|[A-Za-z]{3})[./ -]\d{2,4}", text or ""):
+        for fmt in DATE_FORMATS:
+            try:
+                return datetime.strptime(token, fmt).date()
+            except ValueError:
+                continue
+    return None
+
+
+def _frame_with(page, label: str):
+    """The frame (main page included) that has a visible <select> labelled `label`."""
+    for fr in page.frames:
+        try:
+            for sel in fr.locator("select").all()[:40]:
+                if not sel.is_visible():
+                    continue
+                lab = sel.evaluate("""e => { const td = e.closest('td');
+                    const p = td && td.previousElementSibling; return p ? p.innerText.trim() : ''; }""")
+                if lab.strip().lower() == label.lower():
+                    return fr, sel
+        except Exception:  # noqa: BLE001
+            continue
+    return None, None
+
+
+def _pick_option(sel, pattern: str) -> str:
+    opts = [o.strip() for o in sel.locator("option").all_inner_texts()]
+    match = next((o for o in opts if re.search(pattern, o, re.I)), None)
+    if match:
+        sel.select_option(label=match)
+    return match or ""
+
+
+def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: int = 120, pick: int = 5) -> dict:
+    """On a job list (Live IMPEX Pro Import Job): choose the mode (Air), a date range that ends
+    `older_than_days` ago, the widest "Show" choice, press Search, and return the first `pick` jobs'
+    number and date. Filters and a search only - no job is opened. Field values other than job number
+    and date are not kept."""
+    from datetime import date, timedelta
+
+    out: dict = {"mode": "", "show": "", "date_range": "", "filters": {}, "rows_found": 0, "picked": []}
+    fr, mode_sel = _frame_with(page, "Mode")
+    if not fr:
+        out["error"] = "no Mode filter found on the list"
+        return out
+    for sel in fr.locator("select").all()[:40]:
+        try:
+            lab = sel.evaluate("""e => { const td = e.closest('td'); const p = td && td.previousElementSibling;
+                                         return p ? p.innerText.trim() : (e.id || ''); }""")
+            out["filters"][lab or "?"] = [o.strip() for o in sel.locator("option").all_inner_texts()][:60]
+        except Exception:  # noqa: BLE001
+            continue
+    out["mode"] = _pick_option(mode_sel, rf"^\s*{re.escape(mode)}")
+    if not out["mode"]:
+        out["error"] = f"no '{mode}' choice in Mode: {out['filters'].get('Mode')}"
+        return out
+    _f, show_sel = _frame_with(page, "Show")
+    if show_sel is not None:
+        out["show"] = _pick_option(show_sel, r"\ball\b")
+    # the date range box: the text box after the "Date" label, written like its current value
+    end = date.today() - timedelta(days=older_than_days)
+    start = end - timedelta(days=span_days)
+    box = None
+    for inp in fr.locator("input[type=text], input:not([type])").all()[:60]:
+        try:
+            if inp.is_visible() and re.search(r"\d{2}\.\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}\.\d{2}", inp.input_value()):
+                box = inp
+                break
+        except Exception:  # noqa: BLE001
+            continue
+    if box is not None:
+        value = f"{start:%d.%m.%y} - {end:%d.%m.%y}"
+        try:
+            box.fill(value)
+        except Exception:  # noqa: BLE001 - a read-only box: set it the way its date picker would
+            box.evaluate("(e, v) => { e.value = v; e.dispatchEvent(new Event('change', {bubbles: true})); }", value)
+        out["date_range"] = box.input_value()
+    search = fr.locator("input[type=button][value='Search'], input[type=submit][value='Search'], button:text-is('Search')")
+    if not search.count() or esm.classify_action("Search", "button") != "safe":
+        out["error"] = "no Search button"
+        return out
+    search.first.click()
+    page.wait_for_timeout(5000)
+    grid = fr.evaluate(GRID_JS)
+    rows = grid.get("rows", [])
+    out["rows_found"] = len(rows)
+    old = []
+    for r in rows:
+        d = parse_erp_date(r["date"])
+        if d is None or d <= end:
+            old.append({"job_no": r["job_no"], "date": r["date"]})
+    out["picked"] = old[:pick]
+    if not grid.get("found"):
+        out["error"] = "no job table (Job No / Date) after Search"
+    return out
+
+
 def _area_labels(captured: dict, area: str) -> list[str]:
     return [e["label"] for e in captured["elements"] if e["kind"] == "menu" and e.get("section") == area][:150]
 
@@ -791,7 +971,7 @@ def _drop_unreviewed_home(db: Session, smap: ErpScreenMap) -> None:
 
 def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, end_other_session: bool = False,
-                   module: str = "", headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
+                   module: str = "", jobs: dict | None = None, headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
     """Step 2a. Returns the run report (also written next to the screenshot). Never raises for an
     ERP problem: a failed visit is saved as a failed run with its reason."""
     st = get_settings()
@@ -897,6 +1077,8 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                                 "top_bar": _area_labels(got, "Top bar"), "side_menu": _area_labels(got, "Side menu"),
                                 "other_menus": [e["label"] for e in got["elements"] if e["kind"] == "menu"
                                                 and e.get("section") not in ("Top bar", "Side menu")][:100]})
+                    if jobs and mod and mod.get("captured"):
+                        report["jobs"] = pick_jobs(mod["page"], **jobs)
                     _drop_unreviewed_home(db, smap)
                     run = esm.save_snapshot(db, smap, first_look_snapshot(captured, smap.streams or [], mod),
                                             source="explorer", started_by_name=started_by)

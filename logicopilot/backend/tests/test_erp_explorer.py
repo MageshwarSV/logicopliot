@@ -148,6 +148,33 @@ HOME2 = b"""<html><head><title>LiveImpex Pro</title></head><body style="margin:0
 function loadImp() {
   fetch('/Customs/GetMenu', {method:'POST'});
   document.getElementById('side').innerHTML = '<div style="cursor:pointer">Transactions</div><div style="cursor:pointer">Air Import Job</div>';
+  const f = document.createElement('iframe');
+  f.src = '/ImpDocList';
+  f.style.cssText = 'position:absolute;left:300px;top:90px;width:900px;height:500px';
+  document.body.appendChild(f);
+}
+</script></body></html>"""
+# Live IMPEX Pro style job list (in a frame): Mode / Show / Date filters, Search, a grid.
+IMPLIST = b"""<html><body>
+<table><tr><td>Mode</td><td><select id=mode><option>Both</option><option>Air</option><option>Sea</option></select></td>
+<td>Date</td><td><input type=text id=dt value="03.11.26 - 03.12.26"></td></tr>
+<tr><td>Show</td><td><select id=show><option>Live Jobs</option><option>All Jobs</option></select></td>
+<td><input type=button value=Search onclick="search()"></td></tr></table>
+<div id=grid></div>
+<script>
+// a background ASP.NET-style save post: the guard must block it by what it names inside
+fetch('/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:'__EVENTTARGET=ctl00%24btnSave&__VIEWSTATE=x'});
+const d = n => { const t = new Date(Date.now() - n * 864e5);
+  return String(t.getDate()).padStart(2,'0') + '.' + String(t.getMonth()+1).padStart(2,'0') + '.' + String(t.getFullYear()).slice(2); };
+async function search() {
+  await fetch('/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+              body:'__EVENTTARGET=ctl00%24btnSearch&ddlMode=' + document.getElementById('mode').value});
+  if (document.getElementById('mode').value !== 'Air') return;
+  let h = '<table><tr><th>OL</th><th>Job No</th><th>Date</th><th>Importer</th></tr></table><table>';
+  for (const [j, n] of [['AI-001', 200], ['AI-002', 90], ['AI-003', 70], ['AI-004', 10]])
+    h += '<tr><td>x</td><td>' + j + '</td><td>' + d(n) + '</td><td>ACME SECRET LTD</td></tr>';
+  document.getElementById('grid').innerHTML = h + '</table>';
 }
 </script></body></html>"""
 DUP = b"""<html><body><p>This user is already logged in. Continue?</p>
@@ -156,6 +183,7 @@ DUP = b"""<html><body><p>This user is already logged in. Continue?</p>
 
 class _Erp(BaseHTTPRequestHandler):
     hits: list = []
+    bodies: list = []
 
     def _send(self, body: bytes):
         self.send_response(200)
@@ -170,10 +198,13 @@ class _Erp(BaseHTTPRequestHandler):
             self.send_header("Location", "/Login")
             self.end_headers()
             return
-        self._send({"/Home": HOME, "/Home2": HOME2, "/Dup": DUP, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
+        self._send({"/Home": HOME, "/Home2": HOME2, "/ImpDocList": IMPLIST, "/Dup": DUP, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
 
     def do_POST(self):  # noqa: N802
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n).decode(errors="ignore") if n else ""
         _Erp.hits.append(("POST", self.path))
+        _Erp.bodies.append(body)
         self._send(b"{}")
 
     def log_message(self, *a):
@@ -189,6 +220,7 @@ def fake_erp():
     except Exception:  # noqa: BLE001
         pytest.skip("Chromium is not installed")
     _Erp.hits = []
+    _Erp.bodies = []
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Erp)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -391,3 +423,29 @@ def test_a_module_the_safety_check_blocks_is_not_clicked(db_session, fake_erp, t
                                password="pw", module="New Job")
     assert report["module"]["clicked"] is False and "did not mark it safe" in report["module"]["error"]
     assert "/Job/NewJob" not in [p for meth, p in _Erp.hits if meth == "POST"]
+
+
+@pytest.mark.parametrize("body,allowed", [
+    ("__EVENTTARGET=ctl00%24btnSearch&__VIEWSTATE=abc&ddlMode=A", True),
+    ("__EVENTTARGET=&ctl00%24cph%24btnSave=Save&txtRemarks=please+update", False),
+    ("__EVENTTARGET=ctl00%24tabMain&__EVENTARGUMENT=2&txtRemarks=delete+this", True),   # typed text is ignored
+    ("__EVENTTARGET=ctl00%24lnkModify", False),
+    ('{"jobNo": "A1"}', True),
+])
+def test_postback_verdict(body, allowed):
+    assert ex.postback_verdict(body)[0] is allowed
+
+
+def test_pick_jobs_filters_searches_and_opens_nothing(db_session, fake_erp, tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="liveimpex", password="pw",
+                               module="Customs - IMP", jobs={"mode": "Air", "older_than_days": 60, "pick": 5})
+    jobs = report["jobs"]
+    assert report["error"] == "" and "error" not in jobs, jobs
+    assert jobs["mode"] == "Air" and jobs["show"] == "All Jobs" and jobs["filters"]["Mode"] == ["Both", "Air", "Sea"]
+    assert jobs["rows_found"] == 4 and [j["job_no"] for j in jobs["picked"]] == ["AI-001", "AI-002", "AI-003"]
+    assert "ACME" not in json.dumps(jobs)                                     # only job number and date kept
+    assert any("btnSearch" in b for b in _Erp.bodies)                          # the search went through
+    assert not any("btnSave" in b for b in _Erp.bodies)                        # the hidden save never arrived
+    assert any("form post names save" in b["why"] for b in report["blocked_requests"])
