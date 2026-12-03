@@ -28,6 +28,8 @@ from app.models.erp_screen_map import ErpMapElement, ErpMapLink, ErpMapRun, ErpM
     ("PUT", "https://erp/Job/Get", True, False),
     ("DELETE", "https://erp/Job/1", True, False),
     ("POST", "https://erp/api/Login/SaveLoginLog", True, False),    # after login, login words don't help
+    ("POST", "https://erp/Core/HomePage/WebService/HomePageHelper.asmx/SignOut", True, True),   # own sign out
+    ("POST", "https://erp/Doc/SignDocument", True, False),
 ])
 def test_request_verdict(method, url, logged_in, allowed):
     assert ex.request_verdict(method, url, logged_in)[0] is allowed
@@ -139,12 +141,16 @@ HOME2 = b"""<html><head><title>LiveImpex Pro</title></head><body style="margin:0
  <div style="cursor:pointer;display:inline-block;margin:10px" onclick="fetch('/Job/NewJob',{method:'POST'})">New Job</div>
  <div style="cursor:pointer;position:absolute;right:10px;top:10px;width:30px;height:30px;background:#36f"
       onclick="document.getElementById('um').style.display='block'"></div>
- <div id=um style="display:none;position:absolute;right:10px;top:45px"><a href='/Logout'
-   onclick="return confirm('All unsaved data shall be lost, do you want to Sign Out?')">Sign Out</a></div>
+ <div id=um style="display:none;position:absolute;right:10px;top:45px"><a href='#' onclick="signOut(); return false;">Sign Out</a></div>
 </div>
 <div id=side style="position:absolute;top:90px;left:0;width:250px">
  <div style="cursor:pointer">Dashboard</div><div style="cursor:pointer">Approvals</div></div>
 <script>
+async function signOut() {
+  if (!confirm('All unsaved data shall be lost, do you want to Sign Out?')) return;
+  await fetch('/Core/HomePage/WebService/HomePageHelper.asmx/SignOut', {method:'POST'});
+  location = '/Logout';
+}
 function loadImp() {
   fetch('/Customs/GetMenu', {method:'POST'});
   document.getElementById('side').innerHTML = '<div style="cursor:pointer">Transactions</div><div style="cursor:pointer">Air Import Job</div>';
@@ -156,10 +162,12 @@ function loadImp() {
 </script></body></html>"""
 # Live IMPEX Pro style job list (in a frame): Mode / Show / Date filters, Search, a grid.
 IMPLIST = b"""<html><body>
-<table><tr><td>Mode</td><td><select id=mode><option>Both</option><option>Air</option><option>Sea</option></select></td>
-<td>Date</td><td><input type=text id=dt value="03.11.26 - 03.12.26"></td></tr>
-<tr><td>Show</td><td><select id=show><option>Live Jobs</option><option>All Jobs</option></select></td>
-<td><input type=button value=Search onclick="search()"></td></tr></table>
+<div>Mode <select id=ddlMode name=ddlMode><option>Both</option><option>Air</option><option>Sea</option></select>
+ <input type=text id=dtJobs_dtrange name="dtJobs$dtrange" value="03.11.26 - 03.12.26">
+ <select id=ddlStatus><option>(All)</option><option>(Pending)</option><option>(Completed)</option><option>BE Filed</option></select>
+ <select id=ddlIsActive><option>Both</option><option selected>Yes</option><option>No</option></select>
+ <select id=ddlTrfJobStatus><option>Live Jobs</option><option>Transferred Jobs</option><option>All Jobs</option></select>
+ <input type=button id=btnSearch value=Search onclick="search()"></div>
 <div id=grid></div>
 <script>
 // a background ASP.NET-style save post: the guard must block it by what it names inside
@@ -169,8 +177,9 @@ const d = n => { const t = new Date(Date.now() - n * 864e5);
   return String(t.getDate()).padStart(2,'0') + '.' + String(t.getMonth()+1).padStart(2,'0') + '.' + String(t.getFullYear()).slice(2); };
 async function search() {
   await fetch('/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
-              body:'__EVENTTARGET=ctl00%24btnSearch&ddlMode=' + document.getElementById('mode').value});
-  if (document.getElementById('mode').value !== 'Air') return;
+              body:'__EVENTTARGET=ctl00%24btnSearch&ddlMode=' + document.getElementById('ddlMode').value});
+  const v = id => document.getElementById(id).value;
+  if (v('ddlMode') !== 'Air' || v('ddlStatus') !== '(Completed)' || v('ddlIsActive') !== 'Both') return;
   let h = '<table><tr><th>OL</th><th>Job No</th><th>Date</th><th>Importer</th></tr></table><table>';
   for (const [j, n] of [['AI-001', 200], ['AI-002', 90], ['AI-003', 70], ['AI-004', 10]])
     h += '<tr><td>x</td><td>' + j + '</td><td>' + d(n) + '</td><td>ACME SECRET LTD</td></tr>';
@@ -410,6 +419,7 @@ def test_plain_box_menus_user_menu_logout_and_one_module(db_session, fake_erp, t
     assert "/Customs/GetMenu" in posts and "/Job/NewJob" not in posts
     assert report["logged_out"] and ("GET", "/Logout") in _Erp.hits               # through the user menu
     assert "Sign Out" in report["logout_confirmed"] and "_signing_out" not in report
+    assert ("POST", "/Core/HomePage/WebService/HomePageHelper.asmx/SignOut") in _Erp.hits      # not blocked
     mod = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="module:Customs - IMP").one()
     home = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="home").one()
     assert db_session.query(ErpMapLink).filter_by(from_screen_id=home.id, to_screen_id=mod.id).count() == 1
@@ -443,7 +453,8 @@ def test_pick_jobs_filters_searches_and_opens_nothing(db_session, fake_erp, tmp_
                                module="Customs - IMP", jobs={"mode": "Air", "older_than_days": 60, "pick": 5})
     jobs = report["jobs"]
     assert report["error"] == "" and "error" not in jobs, jobs
-    assert jobs["mode"] == "Air" and jobs["show"] == "All Jobs" and jobs["filters"]["Mode"] == ["Both", "Air", "Sea"]
+    assert jobs["mode"] == "Air" and jobs["show"] == "All Jobs" and jobs["filters"]["ddlMode"] == ["Both", "Air", "Sea"]
+    assert jobs["status"] == "(Completed)" and jobs["active"] == "Both"
     assert jobs["rows_found"] == 4 and [j["job_no"] for j in jobs["picked"]] == ["AI-001", "AI-002", "AI-003"]
     assert "ACME" not in json.dumps(jobs)                                     # only job number and date kept
     assert any("btnSearch" in b for b in _Erp.bodies)                          # the search went through

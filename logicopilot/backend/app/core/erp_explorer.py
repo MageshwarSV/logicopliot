@@ -97,6 +97,8 @@ def request_verdict(method: str, url: str, logged_in: bool) -> tuple[bool, str]:
     if method in ("GET", "HEAD") and STATIC_FILE.search(urlparse(url).path):
         return True, "static file"
     words = url_words(url)
+    if {"sign", "out"} <= words or {"log", "out"} <= words or words & {"logout", "logoff", "signout"}:
+        return True, "sign out"                       # ending the explorer's own session changes no data
     if not logged_in and words & LOGIN_WORDS:
         return True, "login"
     hit = sorted(words & (BLOCKED_GET_WORDS if method in ("GET", "HEAD") else BLOCKED_REQUEST_WORDS))
@@ -818,19 +820,29 @@ def parse_erp_date(text: str):
     return None
 
 
-def _frame_with(page, label: str):
-    """The frame (main page included) that has a visible <select> labelled `label`."""
+def _find_select(page, *, options_any: tuple = (), options_all: tuple = (), name_has: str = ""):
+    """(frame, select) for the first visible <select>, in any frame, whose choices include ALL of
+    options_all and ANY of options_any (case ignored) - or whose id / name contains name_has.
+    ERP lists often have no text label in the page code (Live IMPEX Pro: ddlMode, ddlTrfJobStatus)."""
     for fr in page.frames:
         try:
-            for sel in fr.locator("select").all()[:40]:
-                if not sel.is_visible():
-                    continue
-                lab = sel.evaluate("""e => { const td = e.closest('td');
-                    const p = td && td.previousElementSibling; return p ? p.innerText.trim() : ''; }""")
-                if lab.strip().lower() == label.lower():
-                    return fr, sel
+            sels = fr.locator("select").all()[:60]
         except Exception:  # noqa: BLE001
             continue
+        for sel in sels:
+            try:
+                if not sel.is_visible():
+                    continue
+                opts = {o.strip().lower() for o in sel.locator("option").all_inner_texts()}
+                ident = ((sel.get_attribute("id") or "") + " " + (sel.get_attribute("name") or "")).lower()
+                ok_all = all(o.lower() in opts for o in options_all)
+                ok_any = not options_any or any(o.lower() in opts for o in options_any)
+                if (options_all or options_any) and ok_all and ok_any:
+                    return fr, sel
+                if name_has and name_has.lower() in ident:
+                    return fr, sel
+            except Exception:  # noqa: BLE001
+                continue
     return None, None
 
 
@@ -842,32 +854,43 @@ def _pick_option(sel, pattern: str) -> str:
     return match or ""
 
 
-def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: int = 120, pick: int = 5) -> dict:
+def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: int = 120, pick: int = 5,
+              status: str = "Completed") -> dict:
     """On a job list (Live IMPEX Pro Import Job): choose the mode (Air), a date range that ends
     `older_than_days` ago, the widest "Show" choice, press Search, and return the first `pick` jobs'
     number and date. Filters and a search only - no job is opened. Field values other than job number
     and date are not kept."""
     from datetime import date, timedelta
 
-    out: dict = {"mode": "", "show": "", "date_range": "", "filters": {}, "rows_found": 0, "picked": []}
-    fr, mode_sel = _frame_with(page, "Mode")
+    out: dict = {"mode": "", "show": "", "status": "", "active": "", "date_range": "", "filters": {},
+                 "rows_found": 0, "picked": []}
+    fr, mode_sel = _find_select(page, options_all=(mode, "Sea" if mode.lower() == "air" else "Air"))
+    if not fr:
+        fr, mode_sel = _find_select(page, name_has="mode")
     if not fr:
         out["error"] = "no Mode filter found on the list"
         return out
     for sel in fr.locator("select").all()[:40]:
         try:
-            lab = sel.evaluate("""e => { const td = e.closest('td'); const p = td && td.previousElementSibling;
-                                         return p ? p.innerText.trim() : (e.id || ''); }""")
-            out["filters"][lab or "?"] = [o.strip() for o in sel.locator("option").all_inner_texts()][:60]
+            if sel.is_visible():
+                key = sel.get_attribute("id") or sel.get_attribute("name") or "?"
+                out["filters"][key] = [o.strip() for o in sel.locator("option").all_inner_texts()][:40]
         except Exception:  # noqa: BLE001
             continue
-    out["mode"] = _pick_option(mode_sel, rf"^\s*{re.escape(mode)}")
+    out["mode"] = _pick_option(mode_sel, rf"^\s*{re.escape(mode)}\s*$")
     if not out["mode"]:
-        out["error"] = f"no '{mode}' choice in Mode: {out['filters'].get('Mode')}"
+        out["error"] = f"no '{mode}' choice in Mode"
         return out
-    _f, show_sel = _frame_with(page, "Show")
+    _f, show_sel = _find_select(page, options_any=("All Jobs",))
     if show_sel is not None:
-        out["show"] = _pick_option(show_sel, r"\ball\b")
+        out["show"] = _pick_option(show_sel, r"^\s*all jobs\s*$")
+    if status:
+        _f, st_sel = _find_select(page, options_any=(f"({status})", status))
+        if st_sel is not None:
+            out["status"] = _pick_option(st_sel, rf"^\s*\(?{re.escape(status)}\)?\s*$")
+    _f, act_sel = _find_select(page, name_has="active")
+    if act_sel is not None:
+        out["active"] = _pick_option(act_sel, r"^\s*both\s*$")
     # the date range box: the text box after the "Date" label, written like its current value
     end = date.today() - timedelta(days=older_than_days)
     start = end - timedelta(days=span_days)
