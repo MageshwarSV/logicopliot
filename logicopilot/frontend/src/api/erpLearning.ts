@@ -23,6 +23,7 @@ export interface LearningRun {
 }
 
 export interface LearningSummary {
+  suggested_skills: Partial<Record<"draft" | "approved" | "retired", number>>;
   jobs_compared: number;
   corrections: number;
   business: number;

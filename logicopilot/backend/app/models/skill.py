@@ -51,7 +51,7 @@ class SkillNote(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "skill_notes"
 
-    source: Mapped[str] = mapped_column(String(10), nullable=False, default="voice")  # voice | text
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default="voice")  # voice | text | erp (suggested from ERP corrections)
     transcript: Mapped[str] = mapped_column(Text, nullable=False, default="")
     english: Mapped[str] = mapped_column(Text, nullable=False, default="")
     audio_path: Mapped[str | None] = mapped_column(String(500), nullable=True)

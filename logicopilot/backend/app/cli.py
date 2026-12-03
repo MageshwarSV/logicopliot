@@ -354,6 +354,29 @@ def erp_learn_shadow(
     finally:
         db.close()
 
+@cli.command("erp-learn-suggest")
+def erp_learn_suggest(
+    tenant_id: str = typer.Option("", help="One customer only (default: all)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only list the suggestions; nothing saved"),
+    min_jobs: int = typer.Option(0, help="Corrected jobs needed (0 = ERP_LEARNING_MIN_JOBS)"),
+    min_share: float = typer.Option(0.0, help="Share of jobs that must agree (0 = ERP_LEARNING_MIN_SHARE)"),
+) -> None:
+    """Self-learning ERP phase 6: repeated ERP corrections -> DRAFT skills in Skill Studio (Learned
+    from ERP corrections), for the Cargora team to test and approve. Applies nothing to jobs.
+    The nightly erp-learn-shadow runs this by itself after comparing."""
+    import json
+
+    from app.core.erp_learning_suggest import suggest_skills
+
+    db = SessionLocal()
+    try:
+        out = suggest_skills(db, tenant_id=tenant_id or None, dry_run=dry_run, min_jobs=min_jobs or None,
+                             min_share=min_share or None)
+        typer.echo(json.dumps(out, indent=2, default=str))
+    finally:
+        db.close()
+
+
 @cli.command("erp-learn-cleanup")
 def erp_learn_cleanup(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),

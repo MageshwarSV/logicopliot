@@ -419,4 +419,13 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
         ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
     compared = compare_jobs(db, sorted(have_final)) if have_final else {"jobs": 0}
-    return {"due": cands, "pulls": pulls, "compared": compared}
+    suggested: dict = {}
+    if compared.get("jobs"):                     # phase 6: repeated corrections -> draft skills
+        from app.core.erp_learning_suggest import suggest_skills
+        try:
+            s = suggest_skills(db)
+            suggested = {k: (len(v) if isinstance(v, list) else v) for k, v in s.items()}
+        except Exception as exc:  # noqa: BLE001 - learning goes on; suggesting is tried again next run
+            db.rollback()
+            suggested = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+    return {"due": cands, "pulls": pulls, "compared": compared, "suggested": suggested}

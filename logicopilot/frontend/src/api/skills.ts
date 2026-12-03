@@ -42,7 +42,7 @@ export interface SkillRule {
   example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
-  note?: { source: "voice" | "text"; transcript: string; english: string; has_audio: boolean } | null;
+  note?: { source: "voice" | "text" | "erp"; transcript: string; english: string; has_audio: boolean } | null;
 }
 
 export const getLibrary = () => apiClient.get<{ sets: SkillSetItem[] }>("/skills/library").then((r) => r.data.sets);

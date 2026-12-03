@@ -88,6 +88,9 @@ export function ErpLearningPage() {
     { k: "Differences", v: summary.corrections, sub: "between SENT and FINAL" },
     { k: "Business", v: summary.business, sub: "value changed - may become a skill" },
     { k: "Format", v: summary.format, sub: "ERP's way of writing - ERP map" },
+    { k: "Suggested skills", v: (summary.suggested_skills.draft ?? 0) + (summary.suggested_skills.approved ?? 0),
+      sub: `${summary.suggested_skills.draft ?? 0} to review · ${summary.suggested_skills.approved ?? 0} approved · ${summary.suggested_skills.retired ?? 0} rejected`,
+      href: "/skills" },
   ] : [];
 
   return (
@@ -95,16 +98,17 @@ export function ErpLearningPage() {
       <div className="space-y-5 pb-24">
         <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-200">
           <LockIcon className="mt-0.5 h-5 w-5 shrink-0" />
-          <div>Read only. The final data is downloaded from the ERP with a separate read-only login; nothing here changes a job, a template, a skill or the ERP.</div>
+          <div>Read only. The final data is downloaded from the ERP with a separate read-only login; nothing here changes a job, a template or the ERP. Corrections that repeat become draft skills in Skill Studio, for the Cargora team to test and approve.</div>
         </div>
         {error && <Alert>{error}</Alert>}
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           {tiles.map((t) => (
             <div key={t.k} className={card}>
               <div className={label}>{t.k}</div>
               <div className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">{t.v}</div>
               <div className="text-xs text-slate-500">{t.sub}</div>
+              {"href" in t && t.href && <a href={t.href} target="_blank" rel="noopener" className="mt-1 inline-block text-xs font-semibold text-violet-600 hover:underline">Review in Skill Studio ↗</a>}
             </div>
           ))}
         </div>

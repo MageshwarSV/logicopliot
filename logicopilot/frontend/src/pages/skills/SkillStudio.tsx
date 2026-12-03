@@ -909,6 +909,7 @@ const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
   approved: ["Approved", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
   retired: ["Retired", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
 };
+const NOTE_SOURCE = { voice: "taught by voice", text: "typed", erp: "suggested from ERP corrections" } as const;
 const shownStatus = (r: SkillRule): ShownStatus => (r.status === "draft" && r.tested_at ? "tested" : r.status);
 
 /** Where the skill works: its stream, else its direction / mode, else every operation. */
@@ -1125,7 +1126,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
                             {r.plain && <span className="line-clamp-2 text-xs text-slate-500">{r.plain}</span>}
                           </button>
                           <span className="mt-1 block text-[11px] text-slate-400">
-                            {r.skill_name}{r.note ? ` · ${r.note.source === "voice" ? "taught by voice" : "typed"}` : ""}
+                            {r.skill_name}{r.note ? ` · ${NOTE_SOURCE[r.note.source]}` : ""}
                           </span>
                         </td>
                         <td className="py-3 pr-3">
@@ -1225,7 +1226,8 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
         <span>Taught by {r.taught_by_name || "—"}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
         {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
         {r.note && <button type="button" className="font-semibold text-violet-600" onClick={() => a.setSaid(a.said === r.id ? null : r.id)}>
-          {a.said === r.id ? "Hide what was said" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
+          {a.said === r.id ? (r.note.source === "erp" ? "Hide the evidence" : "Hide what was said")
+            : r.note.source === "erp" ? "Evidence: ERP corrections" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
         </button>}
         <span className="ml-auto flex gap-2">
           {a.supported && <button type="button" className={btn} onClick={() => a.listen(r)}>{a.speaking === r.id ? "■ Stop" : "▶ Listen"}</button>}
@@ -1253,8 +1255,8 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
       {a.said === r.id && r.note && (
         <div className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
           {r.note.has_audio && r.note_id && <audio controls preload="none" src={api.audioUrl(r.note_id)} className="w-full max-w-md" />}
-          <p className="text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
-          {r.note.english && r.note.english !== r.note.transcript && <p className="text-xs text-slate-500">{r.note.english}</p>}
+          <p className="whitespace-pre-line text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
+          {r.note.english && r.note.english !== r.note.transcript && r.note.source !== "erp" && <p className="text-xs text-slate-500">{r.note.english}</p>}
         </div>
       )}
     </article>

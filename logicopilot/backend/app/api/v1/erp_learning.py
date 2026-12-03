@@ -58,7 +58,13 @@ def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depe
     templates = (db.query(TemplateGroup.id, TemplateGroup.name, Tenant.name)
                  .join(Tenant, Tenant.id == TemplateGroup.tenant_id)
                  .filter(TemplateGroup.id.in_(db.query(ErpCorrection.template_id).distinct())).all())
+    from app.core.erp_learning_suggest import LEARNED_BY
+    from app.models.skill import SkillRule
+
+    suggested = dict(db.query(SkillRule.status, func.count()).filter(SkillRule.taught_by_name == LEARNED_BY)
+                     .group_by(SkillRule.status).all())
     return {
+        "suggested_skills": suggested,
         "jobs_compared": cq.with_entities(func.count(func.distinct(ErpCorrection.job_id))).scalar() or 0,
         "corrections": sum(by_nature.values()),
         "business": by_nature.get("business", 0), "format": by_nature.get("format", 0),
