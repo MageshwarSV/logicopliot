@@ -84,6 +84,23 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
     }
 
 
+@router.get("/builtin")
+def list_builtin(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """The business rules Cargora already follows (template settings and code), shown as
+    read-only "Built-in" skills. Built on the fly - never stored, never applied by skill_apply
+    (app/core/builtin_skills.py). A failure here only empties this list."""
+    from app.core import builtin_skills
+
+    sl.ensure_catalog(db)
+    try:
+        return {"rules": builtin_skills.all_builtin(db)}
+    except Exception as exc:  # noqa: BLE001 - never break Skill Studio for a read-only list
+        import logging
+
+        logging.getLogger(__name__).exception("built-in skills")
+        return {"rules": [], "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+
 @router.get("/library")
 def library(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
     sl.ensure_catalog(db)
@@ -91,6 +108,15 @@ def library(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
     for skill_id, status, n in db.query(SkillRule.skill_id, SkillRule.status, func.count()).group_by(
             SkillRule.skill_id, SkillRule.status).all():
         counts.setdefault(skill_id, {})[status] = n
+    try:                                    # read-only built-in skills, counted apart ("builtin")
+        from app.core import builtin_skills
+
+        for b in builtin_skills.all_builtin(db):
+            if b["skill_id"]:
+                c = counts.setdefault(b["skill_id"], {})
+                c["builtin"] = c.get("builtin", 0) + 1
+    except Exception:  # noqa: BLE001 - the library still shows its own skills
+        db.rollback()
     skills_by_set: dict[str, list] = {}
     for sk in db.query(Skill).order_by(Skill.position, Skill.name).all():
         skills_by_set.setdefault(sk.set_id, []).append({
