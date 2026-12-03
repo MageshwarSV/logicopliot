@@ -211,3 +211,73 @@ def test_cleanup_removes_only_old_rows_and_files(db_session, tmp_path, monkeypat
     assert db_session.query(ErpLearningRun).count() == 0
     assert not old_file.exists() and outside.exists()
     outside.unlink()
+
+
+# ---- phase 3: the SENT side ----
+
+def _sent_setup(db):
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+    from tests.conftest import make_tenant
+    t = make_tenant(db)
+    g = TemplateGroup(tenant_id=t.id, name="Air import", mode="Air Import", entry_mode="excel",
+                      excel_config={"source": "blank", "sheets": [
+                          {"sheet": "GENERAL", "header_row": 1, "scope": "job", "columns": [
+                              {"header": "Invoice No", "field": "Invoice Number"},
+                              {"header": "BE Type", "value": "H"}]}]})
+    db.add(g)
+    db.commit()
+    job = Job(tenant_id=t.id, group_id=g.id, reference="BLR/AI/4136/26-27",
+              erp_captured={"ERP_Job_No": {"label": "ERP_Job_No", "value": "BLR/AI/4136/26-27"}})
+    db.add(job)
+    db.commit()
+    db.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="Invoice Number", extracted_value="INV-77"))
+    db.commit()
+    return job
+
+
+def test_record_sent_rebuilds_and_never_changes_the_job(db_session, session_factory, tmp_path, monkeypatch):
+    from app.api.v1 import jobs as jobs_api
+    from app.models.job import Job
+    monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
+    job = _sent_setup(db_session)
+    real_build = jobs_api._build_job_excel
+
+    def build_that_touches_the_job(db, j, out_dir=None, **kw):
+        j.auto_erp_note = "CHANGED BY THE BUILD"          # what an Auto ERP build may do
+        db.flush()
+        return real_build(db, j, out_dir, **kw)
+    monkeypatch.setattr(jobs_api, "_build_job_excel", build_that_touches_the_job)
+    out = el.record_sent(db_session, job.id, session_factory=session_factory)
+    assert out["source"] == "rebuilt" and out["erp_job_ref"] == "BLR/AI/4136/26-27", out
+    snap = db_session.get(ErpJobSnapshot, out["snapshot_id"])
+    assert snap.kind == "sent" and snap.fields["job"] == {"Invoice Number": "INV-77"}
+    assert snap.fields["erp_only"]["GENERAL"] == [{"BE Type": "H"}]
+    assert snap.file_path.startswith(str(tmp_path / "erp_learning" / "sent"))
+    fresh = session_factory()
+    assert fresh.get(Job, job.id).auto_erp_note is None                # the build's change was thrown away
+    fresh.close()
+    again = el.record_sent(db_session, job.id, session_factory=session_factory)
+    assert again["existing"] and again["snapshot_id"] == snap.id
+
+
+def test_record_sent_uses_the_operators_edited_excel(db_session, session_factory, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
+    job = _sent_setup(db_session)
+    from app.core.erp_excel_edit import edited_dir
+    d = edited_dir(job.id)
+    d.mkdir(parents=True, exist_ok=True)
+    wb = Workbook()
+    wb.active.title = "GENERAL"
+    wb.active.append(["Invoice No", "BE Type"])
+    wb.active.append(["INV-EDITED", "H"])
+    wb.save(d / "BLR_AI_4136_26-27.xlsx")
+    out = el.record_sent(db_session, job.id, session_factory=session_factory)
+    assert out["source"] == "edited"
+    assert db_session.get(ErpJobSnapshot, out["snapshot_id"]).fields["job"] == {"Invoice Number": "INV-EDITED"}
+
+
+def test_erp_job_ref_prefers_what_the_robot_read():
+    j = SimpleNamespace(erp_captured={"ERP_Job_No": {"value": "BLR/AI/1/26-27"}}, reference="JOB-X")
+    assert el.erp_job_ref(j) == "BLR/AI/1/26-27"
+    assert el.erp_job_ref(SimpleNamespace(erp_captured=None, reference="BLR/AI/2/26-27")) == "BLR/AI/2/26-27"

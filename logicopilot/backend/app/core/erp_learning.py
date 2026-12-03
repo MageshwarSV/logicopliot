@@ -166,3 +166,81 @@ def sort_difference(db: Session, diff: dict, *, erp_name: str, tenant_id: str,
         if _same_text(m.cargora_value, sv) and _same_text(m.erp_value, fv):
             return "format"
     return "business"
+
+
+def erp_job_ref(job) -> str:
+    """The job's number in the ERP: what the robot read back (erp_captured["ERP_Job_No"]), else the
+    job's reference (for 4S the reference is renamed to the ERP job number)."""
+    v = (job.erp_captured or {}).get("ERP_Job_No")
+    if isinstance(v, dict):
+        v = v.get("value")
+    return str(v or job.reference or "").strip()
+
+
+def _safe_name(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "").strip("_")[:80] or "job"
+
+
+def record_sent(db: Session, job_id: str, *, session_factory=None, force: bool = False) -> dict:
+    """Phase 3: the SENT side of one job - the workbook Cargora handed to the ERP, read through the
+    learning map and saved as a snapshot (kind "sent").
+
+    The operator's edited copy (Excel view, saved) wins: that is what went. Otherwise the workbook is
+    rebuilt with the same build the robot's upload uses (jobs._build_job_excel) - in a SEPARATE
+    database session that is always rolled back, because that build may note filled values on an
+    Auto ERP job, and learning must never change a job. The robot is not called. A copy of the
+    workbook is kept under uploads/erp_learning/sent (deleted with the snapshot after the retention).
+
+    One sent snapshot per job: an existing one is returned unless force."""
+    import shutil
+    import tempfile
+
+    from app.core.erp_learning_map import read_as_fields
+    from app.core.erp_rules import effective_config
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    job = db.get(Job, job_id)
+    if job is None:
+        return {"error": "no such job"}
+    grp = db.get(TemplateGroup, job.group_id)
+    if grp is None or (grp.entry_mode or "fields") != "excel" or not grp.excel_config:
+        return {"error": "the job's template is not an Excel-entry template"}
+    old = (db.query(ErpJobSnapshot).filter(ErpJobSnapshot.job_id == job.id, ErpJobSnapshot.kind == "sent")
+           .order_by(ErpJobSnapshot.created_at.desc()).first())
+    if old and not force:
+        return {"snapshot_id": old.id, "source": old.source, "existing": True}
+
+    from app.core.erp_excel_edit import edited_file
+
+    ref = erp_job_ref(job)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    target = (Path(get_settings().uploads_dir) / "erp_learning" / "sent" / stamp[:6]
+              / f"{_safe_name(ref)}_{stamp}.xlsx")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    edited = edited_file(job.id)
+    if edited is not None:
+        shutil.copyfile(edited, target)
+        source, note = "edited", "the operator's saved Excel"
+    else:
+        from app.api.v1.jobs import _build_job_excel
+        from app.db.session import SessionLocal
+
+        side = (session_factory or SessionLocal)()
+        try:
+            with tempfile.TemporaryDirectory(prefix="learn_sent_") as tmp:
+                book = _build_job_excel(side, side.get(Job, job.id), tmp, ignore_edited=True)
+                shutil.copyfile(book, target)
+        finally:
+            side.rollback()                      # never saved: nothing of the build reaches the job
+            side.close()
+        source = "rebuilt"
+        note = f"rebuilt {stamp[:8]} from the job's values at that time"
+    fields = read_as_fields(target, effective_config(grp))
+    snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="sent", erp_name="Live IMPEX Pro",
+                          erp_job_ref=ref, source=source, file_path=str(target), fields=fields, note=note)
+    db.add(snap)
+    db.commit()
+    return {"snapshot_id": snap.id, "source": source, "erp_job_ref": ref,
+            "job_fields": sum(1 for v in fields["job"].values() if v),
+            "lines": {k: len(v) for k, v in fields["lines"].items()}, "erp_only_sheets": sorted(fields["erp_only"])}

@@ -280,6 +280,35 @@ def erp_learn_pull(
     finally:
         db.close()
 
+
+@cli.command("erp-learn-sent")
+def erp_learn_sent(
+    job_id: str = typer.Option("", help="Cargora job id"),
+    reference: str = typer.Option("", help="Or the job's reference / ERP job number, e.g. BLR/AI/4136/26-27"),
+    force: bool = typer.Option(False, "--force", help="Make a new SENT snapshot even when one exists"),
+) -> None:
+    """Self-learning ERP phase 3: save the SENT side of one job - its edited Excel, or the workbook
+    rebuilt the way the robot's upload builds it (in a session that is always rolled back: the job is
+    never changed). No ERP login."""
+    import json
+
+    from app.core.erp_learning import record_sent
+    from app.models.job import Job
+
+    db = SessionLocal()
+    try:
+        job = db.get(Job, job_id) if job_id else (
+            db.query(Job).filter(Job.reference == reference).order_by(Job.created_at.desc()).first() if reference else None)
+        if job is None:
+            typer.echo("Pass --job-id or --reference of an existing job.", err=True)
+            raise typer.Exit(code=1)
+        out = record_sent(db, job.id, force=force)
+        typer.echo(json.dumps(out, indent=2))
+        if out.get("error"):
+            raise typer.Exit(code=2)
+    finally:
+        db.close()
+
 @cli.command("erp-learn-cleanup")
 def erp_learn_cleanup(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),
