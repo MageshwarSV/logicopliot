@@ -66,12 +66,38 @@ def test_read_back_by_header_not_position(tmp_path):
         {"#row": "2", "Product CTH": "2026-01-05", "Quantity": "2"}]
 
 
+def test_erp_only_columns_and_sheets_are_kept(tmp_path):
+    p = tmp_path / "JobData_2.xlsx"
+    _book(p, ["Invoice No", "Terms", "BE Type", "AD_Code"], ["INV-22", "CIF", "H", "6390005"], [[1, 1, "8471"]])
+    from openpyxl import load_workbook
+    wb = load_workbook(p)
+    lic = wb.create_sheet("LICENSE")
+    lic.append(["LicNo", "LicDate"])
+    lic.append(["0310001234", "2026-11-01"])
+    wb.create_sheet("SW_CONTROL").append(["Code"])     # header only: left out
+    wb.save(p)
+    got = read_as_fields(p, CONFIG)
+    assert got["erp_only"]["GENERAL"] == [{"BE Type": "H", "AD_Code": "6390005"}]
+    assert got["erp_only"]["LICENSE"] == [{"LicNo": "0310001234", "LicDate": "2026-11-01"}]
+    assert "SW_CONTROL" not in got["erp_only"] and "ITEMS" not in got["erp_only"]
+    assert "AD_Code" not in got["job"]
+
+
+def test_diff_includes_erp_only_work():
+    sent = {"job": {}, "lines": {}, "erp_only": {"GENERAL": [{"BE Type": "H", "AD_Code": ""}]}}
+    final = {"job": {}, "lines": {}, "erp_only": {"GENERAL": [{"BE Type": "H", "AD_Code": "6390005"}],
+                                                  "LICENSE": [{"LicNo": "1"}, {"LicNo": "2"}]}}
+    d = {(x["job_field"], x["line_key"]): x["kind"] for x in el.diff_fields(sent, final)}
+    assert d == {("GENERAL|AD_Code", ""): "added", ("LICENSE|LicNo", "LICENSE#1"): "added",
+                 ("LICENSE|LicNo", "LICENSE#2"): "added"}
+
+
 def test_missing_sheet_reads_empty(tmp_path):
     p = tmp_path / "x.xlsx"
     wb = Workbook()
     wb.active.title = "OTHER"
     wb.save(p)
-    assert read_as_fields(p, CONFIG) == {"job": {}, "lines": {"ITEMS": []}}
+    assert read_as_fields(p, CONFIG) == {"job": {}, "lines": {"ITEMS": []}, "erp_only": {}}
 
 
 def test_connectors():

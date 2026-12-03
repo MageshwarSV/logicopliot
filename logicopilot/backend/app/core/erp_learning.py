@@ -86,6 +86,7 @@ def cleanup(db: Session, *, now: datetime | None = None, dry_run: bool = False) 
 def diff_fields(sent: dict, final: dict) -> list[dict]:
     """Every field that differs between two snapshots' fields ({"job": {}, "lines": {sheet: [..]}}).
     Lines are paired by their "#row" serial, else by position. Serial columns are not compared.
+    ERP-only columns (no template field) come out with job_field "SHEET|Header".
     -> [{"job_field", "sheet", "line_key", "sent", "final", "kind": changed|added|removed}]"""
     out: list[dict] = []
 
@@ -101,6 +102,14 @@ def diff_fields(sent: dict, final: dict) -> list[dict]:
                         "final": fv, "kind": kind})
 
     _cmp((sent or {}).get("job") or {}, (final or {}).get("job") or {}, "", "")
+    # Columns no template field feeds: compared by "SHEET|Header", rows by position.
+    s_extra, f_extra = (sent or {}).get("erp_only") or {}, (final or {}).get("erp_only") or {}
+    for sheet in sorted(set(s_extra) | set(f_extra)):
+        a_rows, b_rows = s_extra.get(sheet) or [], f_extra.get(sheet) or []
+        for i in range(max(len(a_rows), len(b_rows))):
+            a = {f"{sheet}|{h}": v for h, v in (a_rows[i] if i < len(a_rows) else {}).items()}
+            b = {f"{sheet}|{h}": v for h, v in (b_rows[i] if i < len(b_rows) else {}).items()}
+            _cmp(a, b, sheet, f"{sheet}#{i + 1}" if max(len(a_rows), len(b_rows)) > 1 else "")
     s_lines, f_lines = (sent or {}).get("lines") or {}, (final or {}).get("lines") or {}
     for sheet in sorted(set(s_lines) | set(f_lines)):
         def _keyed(rows: list) -> dict:

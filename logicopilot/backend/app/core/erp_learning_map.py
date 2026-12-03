@@ -11,8 +11,9 @@ backward it turns ANY workbook in that layout back into template-field values:
 
 Both come out in one shape, so SENT and FINAL compare field by field whatever the ERP:
 
-    {"job":   {"Invoice Number": "INV-1", ...},                 # job-scope sheets, first row
-     "lines": {"ITEMS": [{"#row": "1", "Product CTH": "8471"}, ...], ...}}
+    {"job":      {"Invoice Number": "INV-1", ...},              # job-scope sheets, first row
+     "lines":    {"ITEMS": [{"#row": "1", "Product CTH": "8471"}, ...], ...},
+     "erp_only": {"LICENSE": [{"LicNo": "123"}], "GENERAL": [{"AD_Code": "6390005"}]}}
 
 Columns are matched by HEADER TEXT under the sheet's header row (case and spaces ignored), not by
 position, so a download whose columns come in another order still reads right. Literal columns
@@ -90,16 +91,25 @@ def cell_text(value) -> str:
 
 
 def read_workbook(path: str | Path, fmap: list[dict]) -> dict[str, list[dict]]:
-    """Every row under the header of each sheet the map names: {sheet: [{header: text}, ...]}.
-    Reading stops at the first fully empty row. A sheet the workbook lacks comes back empty."""
+    """Every row under the header of every sheet: {sheet: [{header: text}, ...]}. Sheets the
+    map names use its header row; any other sheet of the workbook (the ERP's LICENSE, SW_* ...
+    that Cargora does not fill) uses the map's most common header row. Reading stops at the
+    first fully empty row. A sheet the map names but the workbook lacks comes back empty."""
+    from collections import Counter
+
     from openpyxl import load_workbook
 
     wanted: dict[str, int] = {}
     for e in fmap:
         wanted.setdefault(e["sheet"], e["header_row"])
+    usual = Counter(wanted.values()).most_common(1)[0][0] if wanted else 1
     wb = load_workbook(filename=str(path), data_only=True, read_only=True)
     try:
         by_lower = {n.lower(): n for n in wb.sheetnames}
+        known = {k.lower() for k in wanted}
+        for n in wb.sheetnames:
+            if n.lower() not in known:
+                wanted[n] = usual
         out: dict[str, list[dict]] = {}
         for sheet, header_row in wanted.items():
             name = by_lower.get((sheet or "").lower())
@@ -124,12 +134,22 @@ def read_workbook(path: str | Path, fmap: list[dict]) -> dict[str, list[dict]]:
 
 
 def to_fields(sheet_rows: dict[str, list[dict]], fmap: list[dict]) -> dict:
-    """Workbook rows (read_workbook) -> template-field values {"job": {...}, "lines": {...}}.
-    A field fed into several columns keeps its first non-empty value."""
-    out: dict = {"job": {}, "lines": {}}
+    """Workbook rows (read_workbook) -> {"job": {field: value}, "lines": {sheet: [...]},
+    "erp_only": {sheet: [{header: value}, ...]}}. A field fed into several columns keeps its
+    first non-empty value. erp_only holds every column no template field feeds (sheets with
+    nothing in such columns are left out)."""
+    out: dict = {"job": {}, "lines": {}, "erp_only": {}}
     by_sheet: dict[str, list[dict]] = {}
     for e in fmap:
         by_sheet.setdefault(e["sheet"], []).append(e)
+    for sheet, rows in sheet_rows.items():
+        # Columns no template field feeds: the ERP's own (empty in what Cargora sends, maybe
+        # filled by a person in the ERP), fixed values and pick_by columns. Kept by header so the
+        # comparison sees work done in the ERP that Cargora does not do yet.
+        fed = {_hkey(e["header"]) for e in by_sheet.get(sheet, []) if e["kind"] in ("field", "serial")}
+        extra = [{h: v for h, v in r.items() if _hkey(h) not in fed} for r in rows]
+        if any(any(x.values()) for x in extra):
+            out["erp_only"][sheet] = extra
     for sheet, entries in by_sheet.items():
         rows = sheet_rows.get(sheet) or []
         scope = entries[0]["scope"]
