@@ -18,6 +18,7 @@ export interface BondProfile {
   bond_no: string;
   bond_date: string;
   bond_section: string;
+  request_section: string;
   transfer_section: string;
   bond_year: string;
   cfs_name: string;

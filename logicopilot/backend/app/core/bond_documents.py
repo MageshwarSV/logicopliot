@@ -134,7 +134,7 @@ def _profile_json(p: BondProfile | None) -> dict[str, Any]:
         "warehouse_address": p.warehouse_address, "licence_no": p.licence_no,
         "licence_date": p.licence_date, "iec_no": p.iec_no, "bond_no": p.bond_no,
         "bond_date": p.bond_date, "bond_section": p.bond_section,
-        "transfer_section": p.transfer_section, "bond_year": p.bond_year,
+        "request_section": p.request_section, "transfer_section": p.transfer_section, "bond_year": p.bond_year,
         "cfs_name": p.cfs_name, "insurance_policy": p.insurance_policy,
         "insurance_valid_to": p.insurance_valid_to, "space_cert_style": p.space_cert_style,
         "space_cert_to": p.space_cert_to, "letterhead_footer": p.letterhead_footer,

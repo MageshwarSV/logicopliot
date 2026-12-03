@@ -194,7 +194,7 @@ function NoteForOrder({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
       </div>
 
       <p style={{ fontSize: 10.5, margin: "8px 0 2px", lineHeight: 1.5 }}>
-        कृपया नीचे दिये गये ब्यौरे के अनुसार सीमा शुल्क अधिनियम 1962 की धारा {or(p.transfer_section) || "65"} के
+        कृपया नीचे दिये गये ब्यौरे के अनुसार सीमा शुल्क अधिनियम 1962 की धारा {or(p.request_section) || "65"} के
         अधीन भांडागारित माल के हस्तांतरण की माँग करते हुए मेसर्स से प्राप्त दिनांक का पत्र देखें।
       </p>
       <p style={{ fontSize: 10.5, margin: "0 0 10px", lineHeight: 1.5, textAlign: "justify" }}>
