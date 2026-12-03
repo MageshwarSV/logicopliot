@@ -69,11 +69,20 @@ document.getElementById('app').innerHTML = '<input type=text id=u><input type=pa
 document.getElementById('go').onclick = async () => {
   await fetch('/Home/ValidateUser', {method:'POST'});
   const u = document.getElementById('u').value;
-  if (u === 'branch') {      // Live IMPEX Pro style second step on the same /Login address
+  if (u === 'branch' || u === 'notice' || u === 'paywall') {      // Live IMPEX Pro style second step on the same /Login address
     document.getElementById('app').innerHTML = '<p>Hi Cargora Mumbai,</p><select id=br><option>Bangalore</option><option>Chennai</option></select><button id=sub>Submit</button>';
     document.getElementById('sub').onclick = async () => {
       await fetch('/Login/SubmitBranch', {method:'POST'});
-      location = '/Home?b=' + document.getElementById('br').value;
+      const go = () => { location = '/Home?b=' + document.getElementById('br').value; };
+      if (u === 'branch') return go();
+      // Live IMPEX Pro: a page-drawn "Subscription Reminder" pop-up before the home screen
+      const w = document.createElement('div');
+      w.className = 'ant-modal-wrap';
+      w.innerHTML = '<div class=ant-modal role=dialog><b>Subscription Reminder</b><p>Invoice has already been sent.</p>'
+        + '<button id=pay>Pay Now</button>' + (u === 'notice' ? '<button id=ok>OK</button>' : '') + '</div>';
+      document.body.appendChild(w);
+      document.getElementById('pay').onclick = () => fetch('/Billing/PayNow', {method:'POST'});
+      if (u === 'notice') document.getElementById('ok').onclick = go;
     };
     return;
   }
@@ -206,3 +215,24 @@ def test_a_second_first_look_replaces_an_unreviewed_home(db_session, fake_erp, t
     home = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="home").one()
     assert home.status == "discovered"
     assert db_session.query(ErpMapElement).filter_by(screen_id=home.id, status="missing").count() == 0
+
+
+def test_first_look_closes_an_information_notice(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="notice", password="pw")
+    assert report["error"] == "" and report["login"] == "ok"
+    assert report["notices_closed"][0]["pressed"] == "button 'OK'"
+    assert "Subscription Reminder" in report["notices_closed"][0]["text"]
+    assert ("POST", "/Billing/PayNow") not in _Erp.hits
+
+
+def test_first_look_never_presses_pay_and_keeps_evidence(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(ex, "LOGIN_WAIT_MS", 6000)
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="paywall", password="pw")
+    assert "Login failed" in report["error"]
+    assert report["notices_closed"][0]["pressed"] == "nothing safe to press"
+    assert ("POST", "/Billing/PayNow") not in _Erp.hits
+    assert report["screenshot"].endswith("-login-failed.png") and "Pay Now" in report["login_screen"]["buttons"]

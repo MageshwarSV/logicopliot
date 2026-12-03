@@ -313,6 +313,42 @@ def _choose_branch(page, wanted: str) -> dict:
     return info
 
 
+NOTICE_CLOSE_SELECTORS = (".ant-modal-close", "[aria-label=Close]", "[aria-label=close]", "button.close",
+                          ".modal-header .close", ".ant-notification-notice-close")
+NOTICE_BUTTON_TEXT = re.compile(r"^\s*(ok|okay|close|later|remind me later|not now|skip|got it|dismiss|x|×|✕)\s*$", re.I)
+NOTICE_NEVER = re.compile(r"\b(pay|payment|renew|buy|purchase|upgrade|subscribe|continue|proceed|yes|accept|agree)\b", re.I)
+
+
+def _visible_notice(page):
+    """A page-drawn pop-up (not a browser dialog) on screen during login, or None."""
+    loc = page.locator(".ant-modal-wrap .ant-modal, [role=dialog], [role=alertdialog], .modal.show, .modal.in, .swal2-popup, .ant-notification-notice")
+    for i in range(min(loc.count(), 5)):
+        if loc.nth(i).is_visible():
+            return loc.nth(i)
+    return None
+
+
+def _close_notice(page, notice) -> str:
+    """Close an information pop-up: its X / Close first, else an OK / Later / Skip button. Never a
+    button about paying, renewing, accepting or continuing. Returns what was pressed, "" if nothing."""
+    for sel in NOTICE_CLOSE_SELECTORS:
+        x = notice.locator(sel)
+        if x.count() and x.first.is_visible():
+            x.first.click()
+            return f"close ({sel})"
+    btns = notice.locator("button, [role=button], a.btn, .ant-btn")
+    for i in range(min(btns.count(), 10)):
+        b = btns.nth(i)
+        try:
+            t = (b.inner_text(timeout=500) or b.get_attribute("aria-label") or "").strip()
+        except Exception:  # noqa: BLE001
+            continue
+        if b.is_visible() and NOTICE_BUTTON_TEXT.match(t) and not NOTICE_NEVER.search(t):
+            b.click()
+            return f"button '{t}'"
+    return ""
+
+
 def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
              branch: str = "", report: dict | None = None) -> tuple[bool, str]:
     """Open the login page, fill the user and password, press the login button (or Enter), and
@@ -345,12 +381,24 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
     if not pressed:
         pwd.press("Enter")
     branch_done = False
+    notices: list[dict] = []
     deadline = time.time() + LOGIN_WAIT_MS / 1000
     while time.time() < deadline:
         page.wait_for_timeout(1000)
         if ALREADY_LOGGED_IN.search(page_text(page)):
             return False, "ALREADY_LOGGED_IN"
         if _visible_password(page) is not None:
+            continue
+        notice = _visible_notice(page)
+        if notice is not None and len(notices) < 3:
+            text = re.sub(r"\s+", " ", notice.inner_text(timeout=2000) or "")[:300]
+            pressed = _close_notice(page, notice)
+            notices.append({"text": text, "pressed": pressed or "nothing safe to press"})
+            if report is not None:
+                report["notices_closed"] = notices
+            if pressed:
+                page.wait_for_timeout(1500)
+                deadline = time.time() + LOGIN_WAIT_MS / 1000
             continue
         submit = None if branch_done else _branch_step(page)
         if submit is not None:
@@ -417,6 +465,24 @@ def first_look_snapshot(captured: dict, streams: list[str]) -> dict:
     }
 
 
+def _failure_evidence(page, folder: Path, stamp: str, report: dict) -> None:
+    """When login does not finish: a screenshot and the buttons / links on screen, so the next fix
+    is made from what the ERP really showed."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        shot = folder / f"{stamp}-login-failed.png"
+        page.screenshot(path=str(shot), full_page=True)
+        report["screenshot"] = str(shot)
+        got = capture_page(page)
+        report["login_screen"] = {
+            "url": got.get("url"),
+            "buttons": [e["label"] for e in got["elements"] if e["kind"] in ("button", "link", "menu")][:60],
+            "fields": [e["label"] for e in got["elements"] if e["kind"] in ("field", "dropdown", "checkbox", "date")][:40],
+        }
+    except Exception as exc:  # noqa: BLE001
+        report["login_screen"] = {"error": str(exc)[:200]}
+
+
 def _drop_unreviewed_home(db: Session, smap: ErpScreenMap) -> None:
     """A first look replaces the previous one's home screen unless a person has reviewed it."""
     home = db.query(ErpMapScreen).filter_by(map_id=smap.id, key="home").first()
@@ -441,7 +507,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_screen_map" / smap.id
-    report: dict = {"map_id": smap.id, "started_at": stamp, "login": "", "branch_step": None, "logged_out": False,
+    report: dict = {"map_id": smap.id, "started_at": stamp, "login": "", "branch_step": None, "notices_closed": [], "logged_out": False,
                     "dialogs_dismissed": [], "tabs_opened": [], "blocked_requests": [], "non_get_requests": [],
                     "frames": [], "screen": {}, "screenshot": "", "error": ""}
     guard = RequestGuard()
@@ -469,6 +535,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                 ok, why = do_login(page, url, user, password, guard, branch=branch, report=report)
                 report["login"] = "ok" if ok else why
                 if not ok:
+                    _failure_evidence(page, folder, stamp, report)
                     report["error"] = ("The ERP says this user is already logged in somewhere. The explorer stopped "
                                        "without pressing continue. Log that session out, or wait for it to time out."
                                        if why == "ALREADY_LOGGED_IN" else f"Login failed: {why}")
