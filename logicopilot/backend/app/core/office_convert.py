@@ -153,6 +153,12 @@ def convert_excel_sheets_to_pdfs(src: Path, out_dir: Path, work_dir: Path) -> li
     results: list[tuple[str, Path]] = []
     for sheet_name in sheet_names:
         single = load_workbook(src)
+        if single[sheet_name].sheet_state != "visible":
+            # A HIDDEN sheet (a lookup list, a template's working sheet) is not part of the
+            # document anyone sees or prints - and kept alone it cannot even be saved: openpyxl
+            # raises "The only worksheet of a workbook cannot be hidden", which failed the whole
+            # Smart Upload with a 500 (a 4S DEEC declaration workbook, 2026-12-03).
+            continue
         for other in list(single.sheetnames):
             if other != sheet_name:
                 del single[other]
