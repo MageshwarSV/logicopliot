@@ -10,10 +10,14 @@ The final data is the job's "Download Job Data" Excel, reached the way a person 
 The same pop-up holds the Excel UPLOAD; that is never touched (no file is ever chosen, and its
 button is never clicked).
 
-Phase 2a (this file today): DISCOVER only - open the job and the pop-up, record what is on it
-(button names, ids, what each would call - never a field value), take screenshots, close the job
-without saving, log out. Nothing is downloaded or clicked inside the pop-up. What 2a finds decides
-the one download request phase 2b lets through.
+Phase 2a, DISCOVER: open the job and the pop-up, record what is on it (button names, ids, what
+each would call - never a field value), take screenshots, close the job without saving, log out.
+With a dry click it also presses Download Job Data with EVERY request blocked, to see what it sends.
+
+Phase 2b, DOWNLOAD: the dry click on SIT showed one multipart POST to
+/Plugins/XLSXDownload/DownloadJobData carrying only FormKey, JobId, JobNo, TransType. Exactly one
+such request is let through; the reply is kept when it is an Excel file (uploads/erp_learning/final),
+read through the learning map, and saved as the job's FINAL snapshot when the Cargora job exists.
 """
 from __future__ import annotations
 
@@ -43,6 +47,49 @@ PORTAL_PROMPT = ex.ALREADY_LOGGED_IN
 # this page (GET, nothing sent) is the one exception; everything the page then sends - its Upload
 # above all - still goes through JobScreenGuard.
 POPUP_PAGE_LOADS = {"/plugins/xlsxupload/impupload.aspx"}
+# What "Download Job Data" sends (seen with a dry click on SIT, 3 Dec 2026): one multipart POST
+# naming the job and nothing else. Phase 2b lets exactly ONE such request through, and only with
+# these fields; Cargora keeps the reply itself when it is an Excel file.
+DOWNLOAD_PATH = "/plugins/xlsxdownload/downloadjobdata"
+DOWNLOAD_FIELDS = {"FormKey", "JobId", "JobNo", "TransType"}
+DOWNLOAD_WAIT_S = 60
+
+
+def final_folder() -> Path:
+    """Where pulled FINAL workbooks are kept (deleted after the retention by erp_learning.cleanup)."""
+    return Path(get_settings().uploads_dir) / "erp_learning" / "final" / datetime.now(timezone.utc).strftime("%Y%m")
+
+
+def _safe(job_no: str) -> str:
+    import re as _re
+    return _re.sub(r"[^A-Za-z0-9._-]+", "_", job_no).strip("_")[:80] or "job"
+
+
+def record_final(db: Session, path: str, job_no: str, *, template_id: str | None = None) -> dict:
+    """Read a pulled workbook through the learning map. When the Cargora job whose reference is this
+    ERP job number exists, save it as that job's FINAL snapshot (kind "final", source "pulled").
+    template_id: read with this template's layout when no Cargora job is found (a trial)."""
+    from app.core.erp_learning_map import read_as_fields
+    from app.core.erp_rules import effective_config
+    from app.models.erp_learning import ErpJobSnapshot
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    job = db.query(Job).filter(Job.reference == job_no).order_by(Job.created_at.desc()).first()
+    grp = db.get(TemplateGroup, job.group_id if job else (template_id or ""))
+    if grp is None or not grp.excel_config:
+        return {"read": False, "why": "no Cargora job with this reference and no template given"}
+    fields = read_as_fields(path, effective_config(grp))
+    out = {"read": True, "template": grp.name, "job_fields": sum(1 for v in fields["job"].values() if v),
+           "lines": {k: len(v) for k, v in fields["lines"].items()},
+           "erp_only_sheets": sorted(fields["erp_only"]), "snapshot_id": ""}
+    if job:
+        snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
+                              erp_job_ref=job_no, source="pulled", file_path=str(path), fields=fields)
+        db.add(snap)
+        db.commit()
+        out["snapshot_id"] = snap.id
+    return out
 
 
 def describe_request(req) -> dict:
@@ -81,8 +128,15 @@ class PullGuard:
     # nothing leaves the browser, so pressing a button shows what it would send and does nothing.
     record_only: list | None = None
 
+    # download: armed for one press of Download Job Data - {"left": 1, "path": Path, "saved": "", ...}
+    download: dict | None = None
+
     def handle(self, route) -> None:
         req = route.request
+        if (self.download is not None and req.method.upper() == "POST"
+                and urlparse(req.url).path.lower() == DOWNLOAD_PATH):
+            self._download(route, req)
+            return
         if self.record_only is not None:
             if not ex.STATIC_FILE.search(urlparse(req.url).path):
                 self.record_only.append(describe_request(req))
@@ -96,6 +150,36 @@ class PullGuard:
             route.continue_()
             return
         self.job.handle(route)
+
+    def _download(self, route, req) -> None:
+        d = describe_request(req)
+        dl = self.download
+        if dl["left"] < 1 or not d["body_keys"] or not set(d["body_keys"]) <= DOWNLOAD_FIELDS:
+            dl.setdefault("refused", []).append(d)
+            self.job.parent.blocked.append({"method": req.method, "url": d["path"], "screen": "job",
+                                            "why": "download request not as expected" if dl["left"] else "only one download"})
+            route.abort()
+            return
+        dl["left"] -= 1
+        self.job.parent.posts.append({"method": "POST", "url": d["path"], "allowed": True, "screen": "job",
+                                      "why": "Download Job Data (the one allowed request)"})
+        try:
+            resp = route.fetch(timeout=DOWNLOAD_WAIT_S * 1000)
+            body = resp.body()
+            dl["status"], dl["bytes"] = resp.status, len(body)
+            if resp.status == 200 and body[:2] == b"PK":          # an .xlsx is a zip
+                dl["path"].parent.mkdir(parents=True, exist_ok=True)
+                dl["path"].write_bytes(body)
+                dl["saved"] = str(dl["path"])
+            else:
+                dl["not_excel"] = (resp.headers or {}).get("content-type", "")[:80]
+            route.fulfill(response=resp)
+        except Exception as exc:  # noqa: BLE001
+            dl["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+            try:
+                route.abort()
+            except Exception:  # noqa: BLE001
+                pass
 
 # Every visible control in one frame: what it is and what it would call - for a button its own
 # caption; for a text box only its name/id (never what is typed in it). For an onclick that names a
@@ -224,8 +308,33 @@ def dry_click_download(job, ctx, report: dict) -> dict:
     return out
 
 
-def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_click: bool = False) -> dict:
-    """Open the Excel pop-up in an open job window with the two opener clicks only, then record it."""
+def download_job_data(job, report: dict, target: Path) -> dict:
+    """Press "Download Job Data" once with the guard armed for its one request; wait for the file."""
+    guard: PullGuard = report["_job_guard"]
+    fr = next((f for f in job.frames if urlparse(f.url or "").path.lower() in POPUP_PAGE_LOADS), None)
+    if fr is None:
+        return {"error": "the Excel pop-up page is not loaded"}
+    guard.download = {"left": 1, "path": target, "saved": ""}
+    dl = guard.download
+    try:
+        dl["pressed"] = bool(fr.evaluate(PRESS_JS, DOWNLOAD_CAPTION))
+        deadline = time.time() + DOWNLOAD_WAIT_S
+        while dl["pressed"] and time.time() < deadline and not (dl["saved"] or dl.get("error") or dl.get("not_excel")
+                                                                  or dl.get("refused")):
+            job.wait_for_timeout(500)
+        job.wait_for_timeout(1500)
+    finally:
+        guard.download = None
+    out = {k: (str(v) if isinstance(v, Path) else v) for k, v in dl.items() if k != "path"}
+    if not dl["saved"] and not out.get("error"):
+        out["error"] = "no Excel came back"
+    return out
+
+
+def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_click: bool = False,
+                   inspect: bool = True) -> dict:
+    """Open the Excel pop-up in an open job window with the two opener clicks only, then (inspect)
+    record it."""
     out: dict = {"steps": [], "windows": [], "screens": [], "screenshots": []}
     before = set(ctx.pages)
     for n, (selector, label) in enumerate(POPUP_OPENERS):
@@ -259,6 +368,8 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_clic
         if step.get("error"):
             break
     ex._settle(job, 3000)
+    if not inspect:
+        return out
     if dry_click and not any(st.get("error") for st in out["steps"]):
         out["dry_click"] = dry_click_download(job, ctx, report)
     shot = folder / f"{stamp}-job-popup.png"
@@ -285,7 +396,7 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_clic
 def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: str = "Customs - IMP",
                    older_than_days: int = 2, span_days: int = 30, be_type: str = "", discover: bool = True,
                    accept_portal_prompt: bool = False, dry_click: bool = False, end_other_session: bool = False,
-                   headless: bool = True,
+                   headless: bool = True, template_id: str | None = None,
                    url: str | None = None, user: str | None = None, password: str | None = None,
                    branch: str | None = None) -> dict:
     """Phase 2a: log in with the spare explorer user, find job_no (empty = the list's first job) in the job list, open it read-only,
@@ -296,8 +407,8 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
     portal, kill the other session?" - that is the spare user's own other session. Off = Cancel.
     dry_click: also press "Download Job Data" with EVERY request blocked and recorded (what it would
     send - addresses and field names, no values); nothing reaches the ERP."""
-    if not discover:
-        raise NotImplementedError("downloading is phase 2b - run with discover=True")
+    if not discover and not job_no:
+        raise ValueError("downloading needs the job number")
     st = get_settings()
     url = url or st.liveimpex_explorer_url
     user = user or st.liveimpex_explorer_user
@@ -313,7 +424,7 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
     db.add(run)
     db.commit()
     guard = ex.RequestGuard()
-    report: dict = {"run_id": run.id, "mode": "discover", "job_no": job_no, "login": "", "logged_out": False,
+    report: dict = {"run_id": run.id, "mode": "discover" if discover else "download", "job_no": job_no, "login": "", "logged_out": False,
                     "dialogs": [], "portal_prompt": "", "job": {}, "popup": {}, "blocked_requests": [],
                     "non_get_requests": [], "error": "", "_guard": guard}
     started = time.time()
@@ -385,7 +496,16 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                 job.screenshot(path=str(shot), full_page=True)
                 report["job"]["screenshot"] = str(shot)
                 report["_in_popup"] = True
-                report["popup"] = discover_popup(job, ctx, folder, stamp, report, dry_click=dry_click)
+                if discover:
+                    report["popup"] = discover_popup(job, ctx, folder, stamp, report, dry_click=dry_click)
+                else:
+                    report["popup"] = discover_popup(job, ctx, folder, stamp, report, inspect=False)
+                    if any(st_.get("error") for st_ in report["popup"]["steps"]):
+                        raise RuntimeError("the Excel pop-up did not open")
+                    target = final_folder() / f"{_safe(job_no)}_{stamp}.xlsx"
+                    report["download"] = download_job_data(job, report, target)
+                    if report["download"].get("error"):
+                        raise RuntimeError(f"download: {report['download']['error']}")
                 report["_in_popup"] = False
             except Exception as exc:  # noqa: BLE001 - reported; the job is still closed and the user logged out
                 logger.warning("final pull failed", exc_info=True)
@@ -424,12 +544,19 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                     pass
     for k in ("_guard", "_job_guard", "_signing_out", "_in_popup"):
         report.pop(k, None)
+    if (report.get("download") or {}).get("saved") and not report["error"]:
+        try:
+            report["final"] = record_final(db, report["download"]["saved"], job_no, template_id=template_id)
+        except Exception as exc:  # noqa: BLE001 - the file is kept; reading can be run again
+            report["final"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     (folder / "report.json").write_text(json.dumps(report, indent=2))
     run.status = "failed" if report["error"] else "done"
     run.finished_at = datetime.now(timezone.utc)
     run.error = report["error"][:2000]
     run.counts = {"blocked": len(report["blocked_requests"]), "windows": len(report["popup"].get("windows", []))}
-    run.report = {"folder": str(folder), "job_no": job_no, "mode": "discover"}
+    run.report = {"folder": str(folder), "job_no": job_no, "mode": report["mode"],
+                  "file": (report.get("download") or {}).get("saved", ""),
+                  "snapshot_id": (report.get("final") or {}).get("snapshot_id", "")}
     db.commit()
     report["folder"] = str(folder)
     return report

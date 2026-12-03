@@ -29,12 +29,47 @@ PLUGIN = b"""<html><body><form action="/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1"
 <input type=button id=btnDownload value="Download Job Data" onclick="DownloadJobData()"></form>
 <script>
 function up() { fetch('/Plugins/XLSXUpload/ImpUpload.aspx/UploadExcel', {method:'POST', body:'{}'}); }
-function DownloadJobData() { location = '/Plugins/XLSXUpload/ImpUpload.aspx?op=JobData'; }
+async function DownloadJobData() {
+  const fd = new FormData(); fd.append('FormKey', 'F3008'); fd.append('JobId', '7'); fd.append('JobNo', 'AI-001');
+  fd.append('TransType', 'I'); if (window.EXTRA) fd.append('UploadFile', 'x');
+  const r = await fetch('/Plugins/XLSXDownload/DownloadJobData', {method: 'POST', body: fd}).catch(() => null);
+  if (!r || !r.ok) { alert('Failed to download the file. Please try again.'); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'JobData.xlsx'; a.click();
+}
 </script></body></html>"""
+
+
+def _xlsx() -> bytes:
+    import io
+
+    from openpyxl import Workbook
+    wb = Workbook()
+    g = wb.active
+    g.title = "GENERAL"
+    g.append(["TransportModeCode", "Importer", "AD_Code"])
+    g.append(["A", "ACME SECRET LTD", "6390005"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 class _ErpX(fake._Erp):
     hide_menu = False
+    extra_field = False
+
+    def do_POST(self):  # noqa: N802
+        if self.path.split("?")[0] == "/Plugins/XLSXDownload/DownloadJobData":
+            n = int(self.headers.get("Content-Length") or 0)
+            fake._Erp.bodies.append(self.rfile.read(n).decode(errors="ignore") if n else "")
+            fake._Erp.hits.append(("POST", self.path))
+            body = _xlsx()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        return super().do_POST()
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0]
@@ -43,7 +78,7 @@ class _ErpX(fake._Erp):
             return self._send(JOBDOC_X.replace(b"<script>", b"<script>window.HIDE=true;", 1) if _ErpX.hide_menu else JOBDOC_X)
         if path == "/Plugins/XLSXUpload/ImpUpload.aspx":
             fake._Erp.hits.append(("GET", self.path))
-            return self._send(PLUGIN)
+            return self._send(PLUGIN.replace(b"<script>", b"<script>window.EXTRA=true;", 1) if _ErpX.extra_field else PLUGIN)
         return super().do_GET()
 
 
@@ -57,6 +92,7 @@ def erp_x():
         pytest.skip("Chromium is not installed")
     fake._Erp.hits, fake._Erp.bodies = [], []
     _ErpX.hide_menu = False
+    _ErpX.extra_field = False
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _ErpX)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -77,12 +113,12 @@ def test_discover_records_the_popup_and_presses_nothing_in_it(db_session, erp_x,
     assert r["portal_prompt"].startswith("accepted")
     controls = [c for scr in r["popup"]["screens"] for f in scr["frames"] for c in f.get("controls", [])]
     dl = next(c for c in controls if c["caption"] == "Download Job Data")
-    assert dl["id"] == "btnDownload" and "op=JobData" in dl.get("source", "")
+    assert dl["id"] == "btnDownload" and "DownloadJobData" in dl.get("source", "")
     assert any(c["caption"] == "Upload" for c in controls)
     gets = [p for m, p in fake._Erp.hits if m == "GET"]
     posts = [p for m, p in fake._Erp.hits if m == "POST"]
     assert any(p.startswith("/Plugins/XLSXUpload/ImpUpload.aspx") for p in gets)      # the pop-up loaded
-    assert not any("op=JobData" in p for p in gets)                                 # nothing downloaded
+    assert not any("DownloadJobData" in p for p in posts)                           # nothing downloaded
     assert not any("UploadExcel" in p for p in posts) and not any("btnSave" in b for b in fake._Erp.bodies)
     assert not any("ImpUpload" in b["url"] and b["method"] == "GET" for b in r["blocked_requests"])   # the page view passes
     text = json.dumps(r)
@@ -98,7 +134,7 @@ def test_a_menu_that_closes_by_itself_still_opens_the_popup(db_session, erp_x, t
     step = r["popup"]["steps"][1]
     assert step["clicked"] == "script" and step["element"]["onclick"] == "openX()", step
     assert any(p.startswith("/Plugins/XLSXUpload/ImpUpload.aspx") for m, p in fake._Erp.hits if m == "GET")
-    assert not any("op=JobData" in p or "UploadExcel" in p for m, p in fake._Erp.hits)
+    assert not any("DownloadJobData" in p or "UploadExcel" in p for m, p in fake._Erp.hits)
     assert r["job"]["closed"] and r["logged_out"]
 
 
@@ -106,8 +142,9 @@ def test_dry_click_records_what_download_would_send_and_sends_nothing(db_session
     r = _pull(db_session, erp_x, tmp_path, monkeypatch, accept_portal_prompt=True, dry_click=True)
     dc = r["popup"]["dry_click"]
     assert dc["pressed"] and "DownloadJobData" in dc["handlers"]["onclick_prop"], dc
-    assert any(q["path"] == "/Plugins/XLSXUpload/ImpUpload.aspx" and q["query_keys"] == ["op"] for q in dc["requests"]), dc
-    assert not any("op=JobData" in p for m, p in fake._Erp.hits)                    # blocked: never reached the ERP
+    assert any(q["path"] == "/Plugins/XLSXDownload/DownloadJobData"
+               and q["body_keys"] == ["FormKey", "JobId", "JobNo", "TransType"] for q in dc["requests"]), dc
+    assert not any("DownloadJobData" in p for m, p in fake._Erp.hits)               # blocked: never reached the ERP
     assert not any("UploadExcel" in p for m, p in fake._Erp.hits)
     assert r["job"]["closed"] and r["logged_out"] and r["error"] == ""
 
@@ -159,6 +196,49 @@ def test_describe_request_keeps_names_not_values():
     assert d["body_keys"] == ["JobId", "Sheets"] and "3001796" not in json.dumps(d)
 
 
-def test_download_mode_is_not_built_yet(db_session):
-    with pytest.raises(NotImplementedError):
-        fp.run_final_pull(db_session, job_no="x", discover=False)
+def test_download_needs_a_job_number(db_session):
+    with pytest.raises(ValueError):
+        fp.run_final_pull(db_session, discover=False)
+
+
+def _template(db):
+    from app.models.template_group import TemplateGroup
+    from tests.conftest import make_tenant
+    t = make_tenant(db)
+    g = TemplateGroup(tenant_id=t.id, name="Air import", mode="Air Import", entry_mode="excel",
+                      excel_config={"sheets": [{"sheet": "GENERAL", "header_row": 1, "scope": "job", "columns": [
+                          {"header": "TransportModeCode", "field": "TransportModeCode"},
+                          {"header": "Importer", "field": "ERP Consignee Name"}]}]})
+    db.add(g)
+    db.commit()
+    return t, g
+
+
+def test_download_keeps_the_excel_and_saves_the_final_snapshot(db_session, erp_x, tmp_path, monkeypatch):
+    from app.models.erp_learning import ErpJobSnapshot
+    from app.models.job import Job
+    t, g = _template(db_session)
+    job = Job(tenant_id=t.id, group_id=g.id, reference="AI-001")
+    db_session.add(job)
+    db_session.commit()
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, discover=False, accept_portal_prompt=True)
+    assert r["error"] == "", r
+    assert r["download"]["saved"].endswith(".xlsx") and r["download"]["bytes"] > 1000
+    posts = [p for m, p in fake._Erp.hits if m == "POST"]
+    assert posts.count("/Plugins/XLSXDownload/DownloadJobData") == 1
+    assert not any("UploadExcel" in p for p in posts) and not any("btnSave" in b for b in fake._Erp.bodies)
+    assert r["final"]["read"] and r["final"]["job_fields"] == 2 and r["final"]["erp_only_sheets"] == ["GENERAL"]
+    snap = db_session.get(ErpJobSnapshot, r["final"]["snapshot_id"])
+    assert snap.kind == "final" and snap.source == "pulled" and snap.job_id == job.id
+    assert snap.fields["job"]["TransportModeCode"] == "A" and snap.fields["erp_only"]["GENERAL"][0]["AD_Code"] == "6390005"
+    assert r["job"]["closed"] and r["logged_out"]
+    assert "ACME" not in json.dumps({k: v for k, v in r.items() if k != "final"})
+
+
+def test_download_request_with_an_unexpected_field_is_refused(db_session, erp_x, tmp_path, monkeypatch):
+    _ErpX.extra_field = True
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, discover=False, accept_portal_prompt=True)
+    assert "download" in r["error"] and not r["download"].get("saved")
+    assert r["download"]["refused"][0]["body_keys"][-1] == "UploadFile"
+    assert not any("DownloadJobData" in p for m, p in fake._Erp.hits)
+    assert r["job"]["closed"] and r["logged_out"]

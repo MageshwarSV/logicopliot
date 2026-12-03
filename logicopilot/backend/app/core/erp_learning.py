@@ -51,7 +51,8 @@ def final_after(stream: str, submitted_at: datetime | None) -> datetime | None:
 
 
 def cleanup(db: Session, *, now: datetime | None = None, dry_run: bool = False) -> dict:
-    """Delete snapshots, corrections and runs older than the retention, and the snapshot files.
+    """Delete snapshots, corrections and runs older than the retention, the snapshot files, and any
+    other file under uploads/erp_learning older than the retention (trial pulls, screenshots).
     Only files under the uploads folder are deleted. Returns counts."""
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=get_settings().erp_learning_retention_days)
@@ -68,8 +69,15 @@ def cleanup(db: Session, *, now: datetime | None = None, dry_run: bool = False) 
             if p.is_file() and uploads in p.parents:
                 files.append(p)
     out["files"] = len(files)
+    # files of the loop with no row (trial pulls, screenshots, a workbook whose reading failed)
+    root = uploads / "erp_learning"
+    keep = {str(p) for p in files}
+    loose = [p for p in root.rglob("*") if p.is_file() and str(p.resolve()) not in keep
+             and datetime.fromtimestamp(p.stat().st_mtime, timezone.utc) < cutoff] if root.is_dir() else []
+    out["loose_files"] = len(loose)
     if dry_run:
         return out
+    files += loose
     for s in snaps:
         db.delete(s)
     corr_q.delete(synchronize_session=False)

@@ -245,7 +245,8 @@ def erp_learn_map(
 @cli.command("erp-learn-pull")
 def erp_learn_pull(
     job_no: str = typer.Option("", help="Live IMPEX job number, e.g. BLR/AI/3161/26-27; empty = the list's first job"),
-    discover: bool = typer.Option(False, "--discover", help="Phase 2a: open the job's Excel pop-up and record it; download nothing"),
+    discover: bool = typer.Option(False, "--discover", help="Only open the job's Excel pop-up and record it; download nothing"),
+    template_id: str = typer.Option("", help="Read the downloaded Excel with this template's layout when no Cargora job has this reference (a trial)"),
     mode: str = typer.Option("Air", help="Mode filter on the job list"),
     older_than_days: int = typer.Option(2, help="The list's date range ends this many days ago"),
     span_days: int = typer.Option(30, help="How many days the list's date range covers"),
@@ -257,18 +258,21 @@ def erp_learn_pull(
     branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
 ) -> None:
     """Self-learning ERP phase 2, READ-ONLY, spare explorer login: open one job and its Excel
-    Import/Export pop-up, record it, close without saving, log out. Upload is never touched."""
+    Import/Export pop-up, press Download Job Data (the one request allowed) and keep the Excel as the
+    job's FINAL data - or with --discover only record the pop-up. Closes without saving, logs out.
+    Upload is never touched."""
     import json
 
     from app.core.erp_final_pull import run_final_pull
 
-    if not discover:
-        typer.echo("Only --discover is built (phase 2a).", err=True)
+    if not discover and not job_no:
+        typer.echo("Downloading needs --job-no.", err=True)
         raise typer.Exit(code=1)
     db = SessionLocal()
     try:
         report = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
-                                be_type=be_type, discover=True, accept_portal_prompt=accept_portal_prompt, dry_click=dry_click,
+                                be_type=be_type, discover=discover, accept_portal_prompt=accept_portal_prompt, dry_click=dry_click,
+                                template_id=template_id or None,
                                 end_other_session=end_other_session, branch=branch or None)
         typer.echo(json.dumps(report, indent=2))
         if report.get("error"):
