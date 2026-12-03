@@ -44,6 +44,7 @@ from app.core.page_filter import (
     strip_repeated_page_header,
     claim_covers_file,
 )
+from app.core.page_turn import turn_document, turns_for, turns_for_whole
 from app.core.custom_page_filter import filter_pages_with_custom, get_active_custom_filter_texts
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
@@ -8971,6 +8972,9 @@ def _classify_and_place_files(
                 # claim, the only one in its file, kept exactly as uploaded.
                 dorig = ddir / f"original{solo_item['ext']}"
                 dorig.write_bytes(solo_item["blob"])
+                # A page classification found lying sideways / upside down is turned upright
+                # in the job's own copy before its pictures are drawn (app/core/page_turn.py).
+                turn_document(dorig, turns_for_whole(solo_item))
                 jd.original_name = solo_item["name"][:255] or None
                 jd.page_count = _render_pages(dorig, ddir / "pages",
                                               skip=solo_item.get("drop_pages"))
@@ -8980,6 +8984,7 @@ def _classify_and_place_files(
                 # sharing an invoice number, genuinely merged into one document.
                 sources: list[tuple[bytes, list[int]]] = []
                 names: list[str] = []
+                page_turns: list[int] = []
                 for p in cluster:
                     item, claim = p["item"], p["claim"]
                     kept_original = item["kept_original"]
@@ -8989,8 +8994,10 @@ def _classify_and_place_files(
                     }) or kept_original
                     sources.append((item["blob"], orig_pages))
                     names.append(item["name"])
+                    page_turns.extend(turns_for(item, orig_pages))
                 dorig = ddir / "original.pdf"
                 dorig.write_bytes(merge_pdf_pages(sources))
+                turn_document(dorig, page_turns)
                 jd.original_name = (
                     names[0] if len(names) == 1 else f"{names[0]} +{len(names) - 1} more"
                 )[:255] or None

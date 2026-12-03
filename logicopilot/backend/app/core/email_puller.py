@@ -1915,6 +1915,7 @@ def _process_one_message(
         claim_covers_file, claim_fingerprint, extract_pdf_pages,
         kept_page_to_original,
     )
+    from app.core.page_turn import turn_document, turns_for, turns_for_whole
 
     single_group = ctx["single_group"]
     candidates = ctx["candidates"]
@@ -2808,9 +2809,13 @@ def _process_one_message(
                         if 1 <= p <= len(kept_original)
                     }) or kept_original
                     dorig.write_bytes(extract_pdf_pages(item["blob"], orig_pages))
+                    # A page classification found lying sideways / upside down is turned
+                    # upright in the job's own copy before its pictures are drawn.
+                    turn_document(dorig, turns_for(item, orig_pages))
                     jd.page_count = _render_pages(dorig, ddir / "pages")
                 else:
                     dorig.write_bytes(item["blob"])
+                    turn_document(dorig, turns_for_whole(item))
                     # The carrier's terms page is not part of the document anyone
                     # works with, so it is not rendered into the job either. The
                     # original file still holds it.

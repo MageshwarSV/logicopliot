@@ -1,0 +1,207 @@
+"""Pages scanned sideways or upside down are turned upright before their fields are read
+(2026-12-03).
+
+Why: a pre-alert's invoice is often scanned lying on its side. Everything after classification
+reads the page PICTURE, and on a sideways picture the AI misreads small print. Live: the 8
+Vishay invoices of MAA/AI/36014 (production, 3 Dec 2026) gave the right invoice number 7 times
+in 24 as scanned and 24 in 24 turned upright - same AI, same prompt. No prompt wording fixes a
+sideways read (tested 0/16 on MAA/AI/35896's invoices); turning the page does.
+
+How - no new AI call, no OCR:
+  1. Classification already shows every page of a mail or Smart Upload to the AI on its own
+     (classify_page_image). That same call is also asked how many degrees the page must turn
+     clockwise to read normally (TURN_QUESTION) - a few words more in an answer it gives anyway.
+  2. A free check on our own server guards that answer (lines_run): printed lines make the ink
+     measured ACROSS them jump line by line and stay smooth ALONG them, so plain pixel counting
+     tells "lines run across the page" (upright or upside down) from "lines run up and down"
+     (sideways). A turn is kept only when the two agree; anything else - no answer, 0, the two
+     disagree, a page with too little print to tell - leaves the page exactly as before.
+  3. The agreed turn is written beside that page's picture (record). When the page is saved into
+     the job's own document PDF, the matching PDF page is turned (turn_document) - a page
+     setting, not a re-drawn picture - so every picture made from it afterwards is upright: the
+     field reading, the Document Preview, Print pages, re-extraction. The mail's original
+     attachment is never touched.
+
+Tested before building: the AI named the turn right 48/48 and the pixel check 48/48 (12 real
+invoices, each shown upright, upside down and sideways both ways), with no case near the line
+(sideways at most 0.72, upright at least 1.39).
+"""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# Asked inside the per-page classification call - see classify_page_image in each classifier.
+TURN_QUESTION = (
+    ' "turn" is how many degrees CLOCKWISE this page image must be rotated so that its main '
+    "text reads normally, left to right: 0 if it already reads normally, 90 if the text runs "
+    "from bottom to top (the page is lying on its left side), 180 if it is upside down, 270 if "
+    "the text runs from top to bottom (lying on its right side)."
+)
+
+TURNS = (90, 180, 270)
+SIDECAR_SUFFIX = ".turn"
+# lines_run: the across/along ratio of the ink profile. Measured on 48 real pages: sideways
+# <= 0.72, upright >= 1.39. Between these two lines the page is left alone.
+ACROSS_ABOVE = 1.15
+UPDOWN_BELOW = 0.87
+
+
+def lines_run(image_path: Path) -> str | None:
+    """"across" (lines run across the page - upright or upside down), "updown" (sideways), or
+    None when it cannot tell (too little print, a photo, an unreadable file)."""
+    try:
+        from PIL import Image
+
+        with Image.open(image_path) as im:
+            g = im.convert("L")
+            g.thumbnail((1000, 1000))
+        ink = g.point(lambda v: 255 if v < 160 else 0)
+        w, h = ink.size
+        if w < 50 or h < 50:
+            return None
+        rows = list(ink.resize((1, h), Image.BOX).tobytes())    # mean ink of each pixel row
+        cols = list(ink.resize((w, 1), Image.BOX).tobytes())    # mean ink of each pixel column
+
+        def jump(profile: list[int]) -> float:
+            mean = sum(profile) / len(profile)
+            if mean <= 0:
+                return 0.0
+            return sum(abs(b - a) for a, b in zip(profile, profile[1:])) / (len(profile) - 1) / mean
+
+        across, along = jump(rows), jump(cols)
+        if across <= 0 or along <= 0:
+            return None
+        ratio = across / along
+    except Exception:  # noqa: BLE001 - a guard that fails must only ever mean "do not turn"
+        logger.exception("page turn: could not measure %s", image_path)
+        return None
+    if ratio >= ACROSS_ABOVE:
+        return "across"
+    if ratio <= UPDOWN_BELOW:
+        return "updown"
+    return None
+
+
+def agreed_turn(answer, image_path: Path) -> int:
+    """The AI's turn for this page if the pixel check agrees with it, else 0."""
+    try:
+        turn = int(float(answer)) % 360
+    except (TypeError, ValueError):
+        return 0
+    if turn not in TURNS:
+        return 0
+    lines = lines_run(image_path)
+    if turn in (90, 270) and lines == "updown":
+        return turn
+    if turn == 180 and lines == "across":
+        return turn
+    logger.info("page turn: AI said %s for %s but the page's lines run %s - left as it is",
+                turn, image_path.name, lines or "unclear")
+    return 0
+
+
+def _sidecar(image_path: Path) -> Path:
+    return image_path.with_name(image_path.name + SIDECAR_SUFFIX)
+
+
+def record(image_path: Path, answer) -> int:
+    """Called by classification with the AI's "turn" answer for this page picture. Writes the
+    agreed turn beside the picture (or clears an old one) and returns it. Never raises."""
+    try:
+        turn = agreed_turn(answer, image_path)
+        side = _sidecar(image_path)
+        if turn:
+            side.write_text(str(turn), encoding="utf-8")
+        elif side.exists():
+            side.unlink()
+        return turn
+    except Exception:  # noqa: BLE001
+        logger.exception("page turn: could not record the turn for %s", image_path)
+        return 0
+
+
+def turn_of(image_path: Path | None) -> int:
+    """The agreed turn written beside this page picture, 0 when none."""
+    if image_path is None:
+        return 0
+    try:
+        side = _sidecar(Path(image_path))
+        if side.exists():
+            turn = int(side.read_text(encoding="utf-8").strip() or 0) % 360
+            return turn if turn in TURNS else 0
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def pages_dir_of(item: dict) -> Path | None:
+    """Where an attachment's page pictures were drawn (page_<original page number>.png)."""
+    for _, path in item.get("page_images") or []:
+        return Path(path).parent
+    return None
+
+
+def turns_for(item: dict, original_pages: list[int]) -> list[int]:
+    """The agreed turn of each of these ORIGINAL page numbers of an attachment, in order."""
+    pages_dir = pages_dir_of(item)
+    if pages_dir is None:
+        return [0] * len(original_pages)
+    return [turn_of(pages_dir / f"page_{p}.png") for p in original_pages]
+
+
+def turns_for_whole(item: dict) -> list[int]:
+    """turns_for every page of the attachment, page 1 first - for a document saved whole. Every
+    page of an attachment is drawn as page_<n>.png beside the others, so they are counted there."""
+    pages_dir = pages_dir_of(item)
+    if pages_dir is None:
+        return []
+    count = len(list(pages_dir.glob("page_*.png")))
+    return turns_for(item, list(range(1, count + 1)))
+
+
+def turn_document(doc_path: Path, turns: list[int]) -> int:
+    """Turn the pages of a saved job document: turns[i] degrees clockwise for its page i+1.
+    A PDF gets the page's own rotation setting (nothing is re-drawn); a single picture file is
+    turned itself. Returns how many pages were turned. Never raises - a failure leaves the
+    document exactly as it was."""
+    if not any(t in TURNS for t in turns):
+        return 0
+    doc_path = Path(doc_path)
+    suffix = doc_path.suffix.lower()
+    try:
+        if suffix == ".pdf":
+            import fitz
+
+            done = 0
+            with fitz.open(doc_path) as pdf:
+                for index, turn in enumerate(turns):
+                    if turn in TURNS and index < pdf.page_count:
+                        page = pdf[index]
+                        page.set_rotation((page.rotation + turn) % 360)
+                        done += 1
+                if done:
+                    tmp = doc_path.with_name(doc_path.name + ".turning")
+                    pdf.save(tmp, garbage=0, deflate=False)
+            if done:
+                tmp.replace(doc_path)
+                logger.info("page turn: %s - %d page(s) turned upright %s", doc_path.parent.name, done,
+                            [t for t in turns if t])
+            return done
+        if suffix in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp") and turns[0] in TURNS:
+            from PIL import Image
+
+            with Image.open(doc_path) as im:
+                if getattr(im, "n_frames", 1) > 1:
+                    return 0
+                fmt = im.format
+                turned = im.rotate(-turns[0], expand=True)
+            kwargs = {"quality": 95} if fmt == "JPEG" else {}
+            turned.save(doc_path, format=fmt, **kwargs)
+            logger.info("page turn: %s - picture turned upright by %d", doc_path.parent.name, turns[0])
+            return 1
+    except Exception:  # noqa: BLE001
+        logger.exception("page turn: could not turn %s - left as it was", doc_path)
+    return 0
