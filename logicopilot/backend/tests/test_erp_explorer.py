@@ -20,7 +20,9 @@ from app.models.erp_screen_map import ErpMapElement, ErpMapLink, ErpMapRun, ErpM
     ("POST", "https://erp/Doc/UploadFile", True, False),
     ("POST", "https://erp/Checklist/SendMail", True, False),
     ("POST", "https://erp/Job/NewJob", True, False),
-    ("POST", "https://erp/Import/GetJobs", True, False),            # strict on purpose for the first look
+    ("POST", "https://erp/Modules/CustomClearing/Import/ImpDocList.aspx?_cb_=1", True, True),  # a folder, not an action
+    ("POST", "https://erp/Import/ImportJobs", True, False),           # but "import" as the action name is blocked
+    ("POST", "https://erp/Job/Save/123", True, False),
     ("GET", "https://erp/Import/JobList", True, True),              # a plain page load is fine
     ("GET", "https://erp/Job/DeleteJob?id=4", True, False),
     ("GET", "https://erp/Images/Save_24.gif", True, True),          # a toolbar picture, not an action
@@ -171,12 +173,12 @@ IMPLIST = b"""<html><body>
 <div id=grid></div>
 <script>
 // a background ASP.NET-style save post: the guard must block it by what it names inside
-fetch('/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+fetch('/Modules/CustomClearing/Import/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
       body:'__EVENTTARGET=ctl00%24btnSave&__VIEWSTATE=x'});
 const d = n => { const t = new Date(Date.now() - n * 864e5);
   return String(t.getDate()).padStart(2,'0') + '.' + String(t.getMonth()+1).padStart(2,'0') + '.' + String(t.getFullYear()).slice(2); };
 async function search() {
-  await fetch('/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  await fetch('/Modules/CustomClearing/Import/ImpDocList.aspx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
               body:'__EVENTTARGET=ctl00%24btnSearch&ddlMode=' + document.getElementById('ddlMode').value});
   const v = id => document.getElementById(id).value;
   if (v('ddlMode') !== 'Air' || v('ddlStatus') !== '(Completed)' || v('ddlIsActive') !== 'Both') return;

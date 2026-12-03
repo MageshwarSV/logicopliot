@@ -77,10 +77,17 @@ SIGN_OUT_PROMPT = re.compile(r"\b(sign|log)\s*-?\s*(out|off)\b|\blogout\b", re.I
 LOGOUT_TEXT = re.compile(r"^\s*(log\s*-?\s*out|sign\s*-?\s*out|logoff|log\s*off)\s*$", re.I)
 
 
+# A path folder named only like a module ("/Modules/CustomClearing/Import/ImpDocList.aspx") is where a
+# screen lives, not an action: such a folder is left out of the words a request is judged by.
+MODULE_FOLDERS = {"import", "export", "imports", "exports"}
+
+
 def url_words(url: str) -> set[str]:
-    """The words of a request's path and query: 'Job/SaveJobDetails?mode=1' -> job, save, details, mode."""
+    """The words of a request's path and query: 'Job/SaveJobDetails?mode=1' -> job, save, details, mode.
+    A folder named only Import / Export is left out (see MODULE_FOLDERS)."""
     p = urlparse(url)
-    text = f"{p.path} {p.query}"
+    path = "/".join(seg for seg in p.path.split("/") if seg.lower() not in MODULE_FOLDERS)
+    text = f"{path} {p.query}"
     text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
     text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
     return {w for w in re.split(r"[^a-z]+", text.lower()) if w}
