@@ -192,13 +192,15 @@ export function ErpLearningPage() {
           )}
         </div>
 
+        <ScreenWork templateId={templateId} />
+
         {summary && summary.runs.length > 0 && (
           <div className={card}>
             <h2 className="mb-3 text-base font-semibold text-slate-900 dark:text-slate-100">Last runs</h2>
             <ul className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
               {summary.runs.map((r) => (
                 <li key={r.id}>
-                  <span className="font-medium">{r.kind === "pull" ? "Final data pulled" : r.kind === "compare" ? "Compared" : r.kind}</span>
+                  <span className="font-medium">{r.kind === "pull" ? "Final data pulled" : r.kind === "compare" ? "Compared" : r.kind === "suggest" ? "Skills suggested" : r.kind === "show_me" ? "Show me" : r.kind}</span>
                   {" · "}{r.started_at ? formatDateTime(r.started_at) : ""}{" · "}{r.status}
                   {Object.keys(r.counts).length > 0 && <span className="text-slate-500"> · {Object.entries(r.counts).map(([k, v]) => `${k} ${v}`).join(", ")}</span>}
                   {r.error && <span className="text-rose-600"> · {r.error}</span>}
@@ -209,5 +211,105 @@ export function ErpLearningPage() {
         )}
       </div>
     </AppShell>
+  );
+}
+
+/** Phase 8 - work the ERP Excel cannot carry. Screen-only: the sheet is not in the upload Excel, so
+ *  only the ERP's screens can do it (its work path on the screen map, confirmed by a person, and
+ *  "show me" runs that highlight the fields without typing). Excel gap: the upload Excel has the
+ *  sheet but Cargora leaves the column empty - adding it to the template fixes it. */
+function ScreenWork({ templateId }: { templateId: string }) {
+  const [tasks, setTasks] = useState<api.ScreenTask[] | null>(null);
+  const [runs, setRuns] = useState<api.ShowMeRun[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const [t, r] = await Promise.all([api.getScreenTasks(templateId), api.getShowMeRuns()]);
+      setTasks(t); setRuns(r);
+    } catch (e) { setError(errText(e, "Could not load the screen-only work.")); }
+  }, [templateId]);
+  useEffect(() => { void load(); }, [load]);
+  const suggest = async () => {
+    setBusy("suggest"); setError("");
+    try { await api.suggestWorkPaths(); await load(); } catch (e) { setError(errText(e, "Could not match the work paths.")); } finally { setBusy(""); }
+  };
+  const mark = async (p: api.WorkPath, status: api.WorkPath["status"]) => {
+    setBusy(p.id); setError("");
+    try { await api.setWorkPath(p.id, status); await load(); } catch (e) { setError(errText(e, "Could not change the work path.")); } finally { setBusy(""); }
+  };
+  const pathTone = { suggested: "bg-amber-50 text-amber-700", confirmed: "bg-emerald-50 text-emerald-700", rejected: "bg-rose-50 text-rose-700" } as const;
+  return (
+    <div className={card}>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Screen-only work</h2>
+          <p className="text-xs text-slate-500">What the team does in the ERP that the ERP Excel cannot carry, from the ERP-only data in the final downloads. Nothing here types into the ERP.</p>
+        </div>
+        <button type="button" onClick={suggest} disabled={busy === "suggest"}
+          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+          {busy === "suggest" ? "Matching…" : "Find work paths on the screen map"}
+        </button>
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {tasks === null ? <p className="text-sm text-slate-400">Loading…</p> : tasks.length === 0 ? (
+        <p className="text-sm text-slate-500">No ERP-only data yet - it comes with the final downloads of the nightly learning run.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="min-w-full">
+            <thead><tr><th className={th}>Task (ERP sheet)</th><th className={th}>Kind</th><th className={th}>Jobs</th><th className={th}>Columns</th><th className={th}>Where in the ERP</th></tr></thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {tasks.map((t) => (
+                <tr key={`${t.template_id}-${t.sheet}`}>
+                  <td className={td}><div className="font-medium">{t.title}</div><div className="text-xs text-slate-500">{t.template} · {t.sheet}</div></td>
+                  <td className={td}>{t.kind === "screen_only"
+                    ? <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">Screen only</span>
+                    : <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700" title="The upload Excel has this sheet - add the column to the template">Excel gap</span>}</td>
+                  <td className={td}>{t.jobs}</td>
+                  <td className={td}><div className="flex max-w-md flex-wrap gap-1">{t.headers.slice(0, 12).map((h) => (
+                    <span key={h.header} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs dark:bg-slate-800" title={`${h.jobs} jobs · e.g. ${h.example}`}>{h.header}</span>
+                  ))}{t.headers.length > 12 && <span className="text-xs text-slate-400">+{t.headers.length - 12}</span>}</div></td>
+                  <td className={td}>
+                    {t.kind === "excel_gap" ? <span className="text-xs text-slate-500">Add the column to the template's ERP Excel</span>
+                      : !t.work_path ? <span className="text-xs text-slate-400">not matched yet</span> : (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium">Job › {t.work_path.steps.join(" › ") || t.work_path.screen}</span>
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${pathTone[t.work_path.status]}`}>{t.work_path.status}</span>
+                          </div>
+                          <div className="text-xs text-slate-500">{t.work_path.fields.length} of {t.headers.length} columns found a field
+                            {t.work_path.fields.length > 0 && <>: {t.work_path.fields.slice(0, 6).map((f) => `${f.header} → ${f.label}`).join(", ")}</>}</div>
+                          <div className="flex gap-2">
+                            {t.work_path.status !== "confirmed" && <button type="button" disabled={busy === t.work_path.id} onClick={() => mark(t.work_path!, "confirmed")} className="text-xs font-semibold text-emerald-700 hover:underline">Confirm</button>}
+                            {t.work_path.status !== "rejected" && <button type="button" disabled={busy === t.work_path.id} onClick={() => mark(t.work_path!, "rejected")} className="text-xs font-semibold text-rose-700 hover:underline">Reject</button>}
+                            {t.work_path.set_by_name && <span className="text-xs text-slate-400">by {t.work_path.set_by_name}</span>}
+                          </div>
+                        </div>
+                      )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {runs.length > 0 && (
+        <div className="mt-4">
+          <h3 className="mb-2 text-sm font-semibold text-slate-900 dark:text-slate-100">Show me - the job opened, fields outlined, nothing typed</h3>
+          <ul className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
+            {runs.map((r) => (
+              <li key={r.id}>
+                <span className="font-medium">{r.job_no}</span> · {r.task} · {r.started_at ? formatDateTime(r.started_at) : ""}
+                {" · "}{r.steps.map((s) => `${s.tab}${s.clicked ? "" : " (not opened)"}`).join(" › ") || "no tabs"}
+                {" · "}{r.fields.filter((f) => f.found).length} of {r.fields.length} fields found
+                {r.closed_by_erp === false && <span className="text-amber-600"> · not closed by the ERP</span>}
+                {r.error && <span className="text-rose-600"> · {r.error}</span>}
+                {r.has_screenshot && <> · <a href={api.showMeShotUrl(r.id)} target="_blank" rel="noopener" className="font-semibold text-indigo-600 hover:underline">screenshot ↗</a></>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

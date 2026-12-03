@@ -342,7 +342,7 @@ def erp_learn_shadow(
 ) -> None:
     """Self-learning ERP phase 5, LEARN ONLY: for jobs sent 2+ days ago (per stream), save SENT,
     pull FINAL from the ERP with the spare read-only login (one login per batch, each job closed with
-    its own Close) and compare. Off unless ERP_LEARNING_ENABLED=true; only in ERP_LEARNING_HOURS.
+    its own Close) and compare. Off unless switched on in Skill Studio > Learn & apply; only in ERP_LEARNING_HOURS.
     Changes no job, template, skill, and nothing in the ERP."""
     import json
 
@@ -373,6 +373,61 @@ def erp_learn_suggest(
         out = suggest_skills(db, tenant_id=tenant_id or None, dry_run=dry_run, min_jobs=min_jobs or None,
                              min_share=min_share or None)
         typer.echo(json.dumps(out, indent=2, default=str))
+    finally:
+        db.close()
+
+
+@cli.command("erp-learn-screen-tasks")
+def erp_learn_screen_tasks(
+    suggest: bool = typer.Option(False, "--suggest", help="Also match screen-only tasks on the screen map (work paths)"),
+) -> None:
+    """Self-learning ERP phase 8.1/8.2: the ERP-only work found in FINAL downloads (screen-only, or an
+    Excel gap), and with --suggest each screen-only task matched to its job tab on the screen map.
+    Reads Cargora's tables only; never visits the ERP."""
+    import json
+
+    from app.core.erp_screen_tasks import screen_tasks, suggest_work_paths
+
+    db = SessionLocal()
+    try:
+        out: dict = {"tasks": [{k: t[k] for k in ("sheet", "kind", "jobs", "template_id")} | {"columns": len(t["headers"])}
+                               for t in screen_tasks(db)]}
+        if suggest:
+            out["work_paths"] = suggest_work_paths(db)
+        typer.echo(json.dumps(out, indent=2, default=str))
+    finally:
+        db.close()
+
+
+@cli.command("erp-learn-show-me")
+def erp_learn_show_me(
+    job_no: str = typer.Option(..., help="The ERP job number, e.g. BLR/AI/4136/26-27"),
+    work_path_id: str = typer.Option("", help="A work path (phase 8.2); or use --tab"),
+    tab: str = typer.Option("", help="Try the navigation on one job tab of the screen map, e.g. 'Bond/Cert.'"),
+    importer: str = typer.Option("", help="With a work path: show the values learned for this importer"),
+    tenant_id: str = typer.Option("", help="The customer, with --importer"),
+    mode: str = typer.Option("Air", help="Air / Sea (the job list's Mode)"),
+    older_than_days: int = typer.Option(2, help="The job list's date range: jobs older than this"),
+    span_days: int = typer.Option(30, help="... over this many days"),
+    accept_portal_prompt: bool = typer.Option(False, "--accept-portal-prompt", help="OK on the spare user's own other-session prompt"),
+) -> None:
+    """Self-learning ERP phase 8.3, SHOW ME: with the spare read-only login, open the job, click the
+    work path's tabs, outline each field with what Cargora would fill, screenshot, close the job with
+    its own Close and log out. Types nothing, saves nothing."""
+    import json
+
+    from app.core.erp_final_pull import run_final_pull
+    from app.core.erp_screen_tasks import plan_for, show_me_step
+
+    if bool(work_path_id) == bool(tab):
+        raise typer.BadParameter("give --work-path-id or --tab (one of them)")
+    db = SessionLocal()
+    try:
+        plan = plan_for(db, work_path_id=work_path_id or None, tab=tab, tenant_id=tenant_id, importer=importer)
+        rep = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
+                             discover=False, accept_portal_prompt=accept_portal_prompt, show_me=show_me_step(plan))
+        rep.pop("non_get_requests", None)
+        typer.echo(json.dumps(rep, indent=2, default=str))
     finally:
         db.close()
 

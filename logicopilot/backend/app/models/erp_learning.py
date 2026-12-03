@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -129,4 +129,29 @@ class ErpValueMap(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="suggested")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     example_job_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    set_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class ErpWorkPath(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Phase 8: where in the ERP a SCREEN-ONLY task is done (work the ERP Excel cannot carry -
+    e.g. Live IMPEX's BONDS_CERTIFICATES / SUPPORTING_DOCS data, seen only in the FINAL download).
+    task_key: the ERP's sheet name; screen_id: the screen map's screen (a job tab) where it is
+    entered; steps: how to get there from the job screen (tab labels in order); fields: each column
+    of the task -> the screen's element [{"header", "element_id", "label", "locator", "score"}].
+    status: suggested (matched by Cargora) | confirmed (a person checked it) | rejected.
+    Reading only: nothing types into the ERP from this (phase 8.4 needs approval per task)."""
+
+    __tablename__ = "erp_work_paths"
+    __table_args__ = (UniqueConstraint("map_id", "task_key", name="uq_erp_work_path"),)
+
+    map_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    erp_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    task_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    task_title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    screen_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    steps: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    fields: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="suggested")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     set_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")

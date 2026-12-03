@@ -2,6 +2,7 @@
 and never presses Upload, never downloads, never saves (fake Live IMPEX in a local server)."""
 import json
 import threading
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -31,6 +32,9 @@ function openX() {
   document.body.appendChild(f);
 }
 </script></body></html>"""
+BOND_TAB = b"""<ul class="nav-tabs"><li><a role="tab" href="#" onclick="document.getElementById('bond').style.display='';return false;">Bond/Cert.</a></li></ul>
+<div id=bond style="display:none"><label for=txtBondNo>Bond No</label> <input id=txtBondNo value=""></div>
+"""
 PLUGIN = b"""<html><body><form action="/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1">
 <input type=checkbox id=chkAll> All Sheets <input type=checkbox id=chkGen> GENERAL
 <input type=file id=fuXls> <input type=button id=btnUpload value=Upload onclick="up()">
@@ -65,6 +69,7 @@ class _ErpX(fake._Erp):
     hide_menu = False
     extra_field = False
     save_question = False
+    bond_tab = False
 
     def do_POST(self):  # noqa: N802
         if self.path.split("?")[0] == "/Plugins/XLSXDownload/DownloadJobData":
@@ -89,6 +94,8 @@ class _ErpX(fake._Erp):
                 page = page.replace(b"<script>", b"<script>window.HIDE=true;", 1)
             if _ErpX.save_question:
                 page = page.replace(b"<script>", b"<script>window.SAVEQ=true;", 1)
+            if _ErpX.bond_tab:
+                page = page.replace(b"<div id=win", BOND_TAB + b"<div id=win", 1)
             return self._send(page)
         if path == "/Plugins/XLSXUpload/ImpUpload.aspx":
             fake._Erp.hits.append(("GET", self.path))
@@ -108,6 +115,7 @@ def erp_x():
     _ErpX.hide_menu = False
     _ErpX.extra_field = False
     _ErpX.save_question = False
+    _ErpX.bond_tab = False
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _ErpX)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -302,3 +310,25 @@ def test_a_batch_uses_one_login_and_closes_every_job(db_session, erp_x, tmp_path
     assert r["logged_out"]
     run = db_session.get(ErpLearningRun, r["run_id"])
     assert run.counts["jobs"] == 2 and run.counts["downloaded"] == 2
+
+
+def test_show_me_clicks_the_path_outlines_fields_and_types_nothing(db_session, erp_x, tmp_path, monkeypatch):
+    from app.core.erp_screen_tasks import show_me_step
+    from app.models.erp_learning import ErpLearningRun
+
+    monkeypatch.setattr(fp, "CLOSE_CALLS", {"/impdoc/impdoc.aspx/releaselock"})
+    _ErpX.bond_tab = True
+    plan = {"task": "BONDS_CERTIFICATES", "steps": ["Bond/Cert."],
+            "fields": [{"header": "BondNo", "label": "Bond No", "locator": {"id": "txtBondNo"}, "value": "B-123"},
+                       {"header": "Gone", "label": "Gone", "locator": {"id": "nope"}, "value": ""}]}
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, discover=False, show_me=show_me_step(plan))
+    assert r["error"] == "", r
+    sm = r["show_me"]
+    assert sm["steps"] == [{"tab": "Bond/Cert.", "clicked": True}]
+    assert [f["found"] for f in sm["fields"]] == [True, False]
+    assert sm["screenshots"] and Path(sm["screenshots"][0]).is_file()
+    assert r["close"]["closed_by_erp"] and r["logged_out"]
+    posts = [p for m, p in fake._Erp.hits if m == "POST"]
+    assert not any("DownloadJobData" in p or "SaveJob" in p or p == "/ImpDoc/ImpDoc.aspx" for p in posts)
+    run = db_session.get(ErpLearningRun, r["run_id"])
+    assert run.kind == "show_me" and run.report["task"] == "BONDS_CERTIFICATES" and run.report["show_me"]["fields"]

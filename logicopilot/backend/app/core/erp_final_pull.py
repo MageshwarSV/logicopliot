@@ -467,7 +467,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    discover: bool = True, accept_portal_prompt: bool = False, dry_click: bool = False,
                    dry_close: bool = False, end_other_session: bool = False, headless: bool = True,
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
-                   password: str | None = None, branch: str | None = None) -> dict:
+                   password: str | None = None, branch: str | None = None, show_me=None) -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -485,10 +485,15 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     send - addresses and field names, no values); nothing reaches the ERP.
     dry_close: press the job's own Close with every request blocked and recorded (to learn what
     releases the lock); the window is then shut. Otherwise Close is pressed for real once
-    CLOSE_CALLS is learned."""
+    CLOSE_CALLS is learned.
+    show_me: phase 8.3 - a step (app/core/erp_screen_tasks.show_me_step) run in the open job instead
+    of the Excel pop-up: tab clicks along a work path, outlines and labels drawn on top, a screenshot.
+    Nothing is typed or downloaded; the job is closed with its own Close as always."""
     batch = jobs is not None
     if batch and (discover or not jobs):
         raise ValueError("a batch downloads, and needs at least one job")
+    if show_me is not None and (batch or discover or not job_no):
+        raise ValueError("show me is for one job, by its number")
     if not batch and not discover and not job_no:
         raise ValueError("downloading needs the job number")
     st = get_settings()
@@ -502,11 +507,11 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_learning" / "pull" / stamp
     folder.mkdir(parents=True, exist_ok=True)
-    run = ErpLearningRun(kind="pull", status="running", started_at=datetime.now(timezone.utc), counts={}, report={})
+    run = ErpLearningRun(kind="show_me" if show_me is not None else "pull", status="running", started_at=datetime.now(timezone.utc), counts={}, report={})
     db.add(run)
     db.commit()
     guard = ex.RequestGuard()
-    report: dict = {"run_id": run.id, "mode": "discover" if discover else "download", "job_no": job_no, "login": "",
+    report: dict = {"run_id": run.id, "mode": "show_me" if show_me is not None else "discover" if discover else "download", "job_no": job_no, "login": "",
                     "logged_out": False, "dialogs": [], "portal_prompt": "", "job": {}, "popup": {},
                     "blocked_requests": [], "non_get_requests": [], "error": "", "_guard": guard}
     todo = list(jobs) if batch else [{"job_no": job_no, "age_days": None}]
@@ -577,7 +582,10 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     job.screenshot(path=str(shot), full_page=True)
                     jr["job"]["screenshot"] = str(shot)
                     report["_in_popup"] = True
-                    if discover:
+                    if show_me is not None:
+                        report["_in_popup"] = False
+                        jr["show_me"] = show_me(job, ctx, folder, jstamp, report)
+                    elif discover:
                         jr["popup"] = discover_popup(job, ctx, folder, jstamp, report, dry_click=dry_click)
                     else:
                         jr["popup"] = discover_popup(job, ctx, folder, jstamp, report, inspect=False)
@@ -690,7 +698,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     elif results:
         one = results[0]
         report["error"] = report["error"] or one["error"]
-        for k in ("job", "popup", "download", "close", "final", "error_screenshot"):
+        for k in ("job", "popup", "download", "close", "final", "error_screenshot", "show_me"):
             if k in one:
                 report[k] = one[k]
     (folder / "report.json").write_text(json.dumps(report, indent=2))
@@ -704,6 +712,9 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                   "jobs": [{"job_no": r["job_no"], "error": r["error"][:200],
                             "file": (r.get("download") or {}).get("saved", ""),
                             "snapshot_id": (r.get("final") or {}).get("snapshot_id", "")} for r in results]}
+    if show_me is not None:
+        run.report.update({"job_no": report["job_no"], "task": getattr(show_me, "task", ""),
+                           "show_me": report.get("show_me") or {}, "close": report.get("close") or {}})
     db.commit()
     report["folder"] = str(folder)
     return report
