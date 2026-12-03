@@ -63,6 +63,8 @@ def erp_explore_first_look(
     end_other_session: bool = typer.Option(False, "--end-other-session",
                                            help="Press OK if the ERP asks to end this user's other session. "
                                                 "Only when nobody else uses the explorer's login."),
+    open_module: str = typer.Option("", "--open-module",
+                                    help='Also click ONE top-bar module (e.g. "Customs - IMP") and record what it shows'),
 ) -> None:
     """ERP Screen Map step 2a, READ-ONLY: log in with the explorer's own ERP user (.env
     LIVEIMPEX_EXPLORER_*), record the home screen, screenshot, log out. Clicks nothing else."""
@@ -85,7 +87,8 @@ def erp_explore_first_look(
             typer.echo("Map not found.", err=True)
             raise typer.Exit(code=1)
         typer.echo(f"First look for map: {smap.erp_name} {smap.site_label} ({smap.id}) - read-only")
-        report = run_first_look(db, smap, branch=branch or None, end_other_session=end_other_session)
+        report = run_first_look(db, smap, branch=branch or None, end_other_session=end_other_session,
+                                module=open_module)
         typer.echo(json.dumps(report, indent=2))
         if report.get("error"):
             raise typer.Exit(code=2)

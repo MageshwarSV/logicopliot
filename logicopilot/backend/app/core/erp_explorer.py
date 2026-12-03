@@ -171,10 +171,17 @@ CAPTURE_JS = r"""
     || el.closest('.ant-form-item')?.querySelector('.ant-form-item-required')
     || /\*\s*$/.test(label) || /\b(mandatory|required)\b/i.test(el.className || ''));
   const out = []; const seen = new Set();
+  const areaOf = el => {
+    const r = el.getBoundingClientRect();
+    if (r.top < 85 && r.height < 90) return 'Top bar';
+    if (r.left < 300 && r.width < 320) return 'Side menu';
+    return '';
+  };
   const add = (el, kind, extra = {}) => {
     if (seen.has(el)) return; seen.add(el);
     const label = extra.label !== undefined ? extra.label : labelOf(el);
-    out.push({ kind, tag: el.tagName.toLowerCase(), label, section: sectionOf(el),
+    el.setAttribute('data-cx', String(out.length));        // this run only: lets the explorer click it
+    out.push({ kind, tag: el.tagName.toLowerCase(), label, section: sectionOf(el) || areaOf(el), cx: String(out.length),
       input_type: (el.getAttribute('type') || el.getAttribute('role') || '').toLowerCase(),
       mandatory: !!extra.mandatory, read_only: !!(el.readOnly || el.disabled || el.getAttribute('aria-disabled') === 'true'),
       options: extra.options || [],
@@ -203,6 +210,17 @@ CAPTURE_JS = r"""
     add(el, 'button', { label: t, text: t });
   });
   document.querySelectorAll('a[href]').forEach(el => { if (vis(el)) { const t = first(el.innerText) || txt(el.title); if (t) add(el, 'link', { label: t, text: t }); } });
+  // ERPs that draw menus as plain boxes (Live IMPEX Pro): anything with a click handler or a hand
+  // cursor and a short text. Children first, so the innermost element with the text is kept.
+  const all = [...document.querySelectorAll('body *')].reverse();
+  for (const el of all) {
+    if (seen.has(el) || ['SCRIPT', 'STYLE', 'HTML', 'BODY', 'svg', 'path', 'IFRAME'].includes(el.tagName)) continue;
+    if (!(el.hasAttribute('onclick') || getComputedStyle(el).cursor === 'pointer') || !vis(el)) continue;
+    const t = first(el.innerText) || txt(el.getAttribute('title') || el.getAttribute('aria-label'));
+    if (!t || t.length > 60) continue;
+    if ([...el.querySelectorAll('[data-cx]')].length) continue;   // a child already holds this text
+    add(el, 'menu', { label: t, text: t });
+  }
   document.querySelectorAll('table, .ant-table').forEach(el => {
     if (!vis(el)) return;
     const heads = [...el.querySelectorAll('th')].map(th => first(th.innerText)).filter(Boolean).slice(0, 60);
@@ -216,12 +234,16 @@ CAPTURE_JS = r"""
 
 
 def element_keys(elements: list[dict]) -> list[dict]:
-    """Give each captured element a stable key: kind + id / name / label, with #2, #3 for repeats."""
+    """Give each captured element a stable key: kind + id / name / label (+ area for menus), with
+    #2, #3 for repeats."""
     used: dict[str, int] = {}
     out = []
     for el in elements:
         loc = el.get("locator") or {}
-        base = f"{el.get('kind', 'other')}:{loc.get('id') or loc.get('name') or el.get('label') or loc.get('css') or '?'}"[:280]
+        name = loc.get('id') or loc.get('name') or el.get('label') or loc.get('css') or '?'
+        if el.get("kind") == "menu" and el.get("section") in ("Top bar", "Side menu"):
+            name = f"{el['section']}/{name}"
+        base = f"{el.get('kind', 'other')}:{name}"[:280]
         used[base] = used.get(base, 0) + 1
         out.append({**el, "key": base if used[base] == 1 else f"{base}#{used[base]}"})
     return out
@@ -615,19 +637,53 @@ def pick_home_page(ctx, page):
     return best
 
 
+USER_MENU_JS = r"""
+() => {
+  // The top-right user / profile control that holds Log out (Live IMPEX Pro: a round user icon).
+  const W = window.innerWidth;
+  let best = null, area = 1e9;
+  for (const el of document.querySelectorAll('body *')) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || r.top > 90 || r.right < W - 160) continue;
+    const st = getComputedStyle(el);
+    if (!(el.hasAttribute('onclick') || st.cursor === 'pointer' || el.tagName === 'BUTTON' || el.tagName === 'A')) continue;
+    if (r.width * r.height < area) { best = el; area = r.width * r.height; }
+  }
+  if (!best) return false;
+  best.setAttribute('data-cargora-user', '1');
+  return true;
+}
+"""
+
+
+def _logout_click(page) -> bool:
+    for fr in page.frames:
+        for sel in ("a", "button", "[role=menuitem]", "[role=button]", "span", "li", "div"):
+            loc = fr.locator(sel)
+            for i in range(min(loc.count(), 300)):
+                el = loc.nth(i)
+                try:
+                    if el.is_visible() and LOGOUT_TEXT.match(el.inner_text(timeout=300) or ""):
+                        el.click(timeout=3000)
+                        page.wait_for_timeout(2000)
+                        return True
+                except Exception:  # noqa: BLE001
+                    continue
+    return False
+
+
 def do_logout(page) -> bool:
-    """Press a VISIBLE Log out / Sign out (the one click besides login). False if none is visible."""
-    for sel in ("a", "button", "[role=menuitem]", "[role=button]", "span", "li"):
-        loc = page.locator(sel)
-        for i in range(min(loc.count(), 400)):
-            el = loc.nth(i)
-            try:
-                if el.is_visible() and LOGOUT_TEXT.match(el.inner_text(timeout=500) or ""):
-                    el.click(timeout=3000)
-                    page.wait_for_timeout(2000)
-                    return True
-            except Exception:  # noqa: BLE001
-                continue
+    """Press a visible Log out / Sign out; if none shows, open the top-right user menu (it only
+    shows a small menu) and look again. False if no log out was found."""
+    if _logout_click(page):
+        return True
+    try:
+        if page.evaluate(USER_MENU_JS):
+            page.locator("[data-cargora-user]").first.click(timeout=3000)
+            page.wait_for_timeout(1200)
+            return _logout_click(page)
+    except Exception:  # noqa: BLE001
+        pass
     return False
 
 
@@ -647,16 +703,61 @@ def _run_lock(folder: Path):
         fh.close()
 
 
-def first_look_snapshot(captured: dict, streams: list[str]) -> dict:
-    """The captured home screen as a map snapshot (one screen, key "home")."""
+def first_look_snapshot(captured: dict, streams: list[str], module: dict | None = None) -> dict:
+    """The captured home screen as a map snapshot (key "home"), plus the module screen opened from
+    its top bar when there is one (key "module:<label>", linked from home)."""
     title = (captured.get("headings") or [None])[0] or captured.get("title") or "Home"
-    return {
+    snap = {
         "scope": "First look (home screen after login)",
         "screens": [{"key": "home", "module": "Home", "menu_path": ["Home"], "title": title,
                      "screen_type": "other", "url_pattern": captured.get("url", ""), "streams": streams,
-                     "elements": [{k: v for k, v in el.items() if k != "tag"} for el in captured["elements"]]}],
+                     "elements": _saved(captured["elements"])}],
         "links": [],
     }
+    if module and module.get("captured"):
+        label, got = module["label"], module["captured"]
+        snap["scope"] = f"First look + module {label}"
+        snap["screens"].append({"key": f"module:{label}", "module": label, "menu_path": [label], "title": label,
+                                "screen_type": "other", "url_pattern": got.get("url", ""), "streams": streams,
+                                "elements": _saved(got["elements"])})
+        snap["links"].append({"from": "home", "to": f"module:{label}", "action": "menu", "label": label,
+                              "via": module.get("via_key", "")})
+    return snap
+
+
+def _area_labels(captured: dict, area: str) -> list[str]:
+    return [e["label"] for e in captured["elements"] if e["kind"] == "menu" and e.get("section") == area][:150]
+
+
+def open_module(page, ctx, captured: dict, label: str) -> dict:
+    """Click ONE top-bar module entry (e.g. "Customs - IMP") and record what it shows. A module
+    switch only changes which menus are shown; the entry must pass classify_action as "safe"."""
+    out: dict = {"label": label, "clicked": False}
+    cands = [e for e in captured["elements"] if e["kind"] == "menu" and e["label"].strip().lower() == label.strip().lower()
+             and "frame" not in (e.get("locator") or {})]
+    cands.sort(key=lambda e: e.get("section") != "Top bar")
+    if not cands:
+        out["error"] = "not found in the top bar"
+        out["top_bar"] = _area_labels(captured, "Top bar")
+        return out
+    el = cands[0]
+    if esm.classify_action(el["label"], "menu") != "safe":
+        out["error"] = "the safety check did not mark it safe - not clicked"
+        return out
+    page.locator(f'[data-cx="{el["cx"]}"]').first.click(timeout=5000)
+    out["clicked"] = True
+    out["via_key"] = el["key"]
+    page.wait_for_timeout(2500)
+    shown = pick_home_page(ctx, page)
+    got = capture_page(shown)
+    out["captured"] = got
+    out["url"] = _short_url(shown.url)
+    out["page"] = shown
+    return out
+
+
+def _saved(elements: list[dict]) -> list[dict]:
+    return [{k: v for k, v in el.items() if k not in ("tag", "cx")} for el in elements]
 
 
 def _failure_evidence(page, folder: Path, stamp: str, report: dict) -> None:
@@ -689,7 +790,7 @@ def _drop_unreviewed_home(db: Session, smap: ErpScreenMap) -> None:
 
 def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, end_other_session: bool = False,
-                   headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
+                   module: str = "", headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
     """Step 2a. Returns the run report (also written next to the screenshot). Never raises for an
     ERP problem: a failed visit is saved as a failed run with its reason."""
     st = get_settings()
@@ -768,14 +869,33 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                                         "menus": [el["label"] for el in captured["elements"] if el["kind"] == "menu"][:200],
                                         "tabs": [el["label"] for el in captured["elements"] if el["kind"] == "tab"][:100],
                                         "buttons": [el["label"] for el in captured["elements"] if el["kind"] == "button"][:100]}
+                    report["screen"]["top_bar"] = _area_labels(captured, "Top bar")
+                    report["screen"]["side_menu"] = _area_labels(captured, "Side menu")
+                    mod = None
+                    if module:
+                        mod = open_module(page, ctx, captured, module)
+                        mod_shot = None
+                        if mod.get("captured"):
+                            mod_shot = folder / f"{stamp}-module.png"
+                            mod["page"].screenshot(path=str(mod_shot), full_page=True)
+                            page = mod["page"]
+                        got = mod.get("captured") or {"elements": []}
+                        report["module"] = {k: v for k, v in mod.items() if k not in ("captured", "page")}
+                        if mod.get("captured"):
+                            report["module"].update({
+                                "screenshot": str(mod_shot), "frames": got.get("frames", []),
+                                "top_bar": _area_labels(got, "Top bar"), "side_menu": _area_labels(got, "Side menu"),
+                                "other_menus": [e["label"] for e in got["elements"] if e["kind"] == "menu"
+                                                and e.get("section") not in ("Top bar", "Side menu")][:100]})
                     _drop_unreviewed_home(db, smap)
-                    run = esm.save_snapshot(db, smap, first_look_snapshot(captured, smap.streams or []),
+                    run = esm.save_snapshot(db, smap, first_look_snapshot(captured, smap.streams or [], mod),
                                             source="explorer", started_by_name=started_by)
                     report["run_id"] = run.id
-                    home = db.query(ErpMapScreen).filter_by(map_id=smap.id, key="home").first()
-                    if home:
-                        home.screenshot_path = str(shot)
-                        db.commit()
+                    for key, path in (("home", shot), (f"module:{module}", (mod or {}).get("captured") and mod_shot)):
+                        scr = db.query(ErpMapScreen).filter_by(map_id=smap.id, key=key).first()
+                        if scr and path:
+                            scr.screenshot_path = str(path)
+                    db.commit()
             except Exception as exc:  # noqa: BLE001 - reported, never left half-done silently
                 logger.exception("explorer first look failed")
                 report["error"] = report["error"] or f"{type(exc).__name__}: {str(exc)[:300]}"

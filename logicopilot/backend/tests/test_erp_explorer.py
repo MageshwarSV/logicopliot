@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from app.core import erp_explorer as ex
-from app.models.erp_screen_map import ErpMapElement, ErpMapRun, ErpMapScreen, ErpScreenMap
+from app.models.erp_screen_map import ErpMapElement, ErpMapLink, ErpMapRun, ErpMapScreen, ErpScreenMap
 
 
 @pytest.mark.parametrize("method,url,logged_in,allowed", [
@@ -110,6 +110,7 @@ document.getElementById('go').onclick = async () => {
     }
     return;
   }
+  if (u === 'liveimpex') { location = '/Home2'; return; }
   if (u === 'newtab') {      // Live IMPEX Pro: the home opens in a NEW tab, the first one goes blank
     window.open('/Home', '_blank');
     location = '/Blank';
@@ -131,6 +132,23 @@ fetch('/Job/SaveDraft', {method:'POST'});
 fetch('/Job/GetJobList', {method:'POST'});
 confirm('Delete old drafts?');
 </script></body></html>"""
+# Live IMPEX Pro style: menus are plain boxes with a hand cursor, Log out sits in a user menu.
+HOME2 = b"""<html><head><title>LiveImpex Pro</title></head><body style="margin:0">
+<div style="position:absolute;top:0;left:0;right:0;height:70px">
+ <div style="cursor:pointer;display:inline-block;margin:10px" onclick="loadImp()">Customs - IMP</div>
+ <div style="cursor:pointer;display:inline-block;margin:10px" onclick="fetch('/Job/NewJob',{method:'POST'})">New Job</div>
+ <div style="cursor:pointer;position:absolute;right:10px;top:10px;width:30px;height:30px;background:#36f"
+      onclick="document.getElementById('um').style.display='block'"></div>
+ <div id=um style="display:none;position:absolute;right:10px;top:45px"><a href='/Logout'>Logout</a></div>
+</div>
+<div id=side style="position:absolute;top:90px;left:0;width:250px">
+ <div style="cursor:pointer">Dashboard</div><div style="cursor:pointer">Approvals</div></div>
+<script>
+function loadImp() {
+  fetch('/Customs/GetMenu', {method:'POST'});
+  document.getElementById('side').innerHTML = '<div style="cursor:pointer">Transactions</div><div style="cursor:pointer">Air Import Job</div>';
+}
+</script></body></html>"""
 DUP = b"""<html><body><p>This user is already logged in. Continue?</p>
 <button onclick="fetch('/Session/Continue',{method:'POST'})">Continue</button></body></html>"""
 
@@ -151,7 +169,7 @@ class _Erp(BaseHTTPRequestHandler):
             self.send_header("Location", "/Login")
             self.end_headers()
             return
-        self._send({"/Home": HOME, "/Dup": DUP, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
+        self._send({"/Home": HOME, "/Home2": HOME2, "/Dup": DUP, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
 
     def do_POST(self):  # noqa: N802
         _Erp.hits.append(("POST", self.path))
@@ -202,7 +220,8 @@ def test_first_look_reads_home_and_changes_nothing(db_session, fake_erp, tmp_pat
     els = {e.key: e for e in db_session.query(ErpMapElement).filter_by(screen_id=home.id)}
     assert els["dropdown:br"].mandatory and els["dropdown:br"].options == ["Chennai", "Bangalore"]
     assert els["field:job"].label == "Job No"
-    assert els["menu:Import"].action_safety == "safe" and els["menu:New Job"].action_safety == "blocked"
+    by_label = {(e.kind, e.label): e for e in els.values()}
+    assert by_label[("menu", "Import")].action_safety == "safe" and by_label[("menu", "New Job")].action_safety == "blocked"
     assert els["button:save"].action_safety == "blocked"
     assert not any("SECRET-123" in str(e.__dict__) for e in els.values())                 # no field values kept
     assert report["screen"]["counts"]["grid"] == 1
@@ -343,3 +362,30 @@ def test_end_other_session_only_when_asked(db_session, fake_erp, tmp_path, monke
     assert report["error"] == "" and report["login"] == "ok"
     assert len(report["session_ended"]) == 1 and report["dialogs_dismissed"] == ["confirm: Delete old drafts?"]
     assert ("POST", "/Session/Kill") in _Erp.hits and "/Job/SaveDraft" not in [p for m, p in _Erp.hits if m == "POST"]
+
+
+def test_plain_box_menus_user_menu_logout_and_one_module(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="liveimpex", password="pw",
+                               module="Customs - IMP")
+    assert report["error"] == ""
+    assert {"Customs - IMP", "New Job"} <= set(report["screen"]["top_bar"])
+    assert {"Dashboard", "Approvals"} <= set(report["screen"]["side_menu"])
+    assert report["module"]["clicked"] and "Air Import Job" in report["module"]["side_menu"]
+    posts = [p for meth, p in _Erp.hits if meth == "POST"]
+    assert "/Customs/GetMenu" in posts and "/Job/NewJob" not in posts
+    assert report["logged_out"] and ("GET", "/Logout") in _Erp.hits               # through the user menu
+    mod = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="module:Customs - IMP").one()
+    home = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="home").one()
+    assert db_session.query(ErpMapLink).filter_by(from_screen_id=home.id, to_screen_id=mod.id).count() == 1
+    new_job = db_session.query(ErpMapElement).filter_by(screen_id=home.id, key="menu:Top bar/New Job").one()
+    assert new_job.action_safety == "blocked"
+
+
+def test_a_module_the_safety_check_blocks_is_not_clicked(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="liveimpex",
+                               password="pw", module="New Job")
+    assert report["module"]["clicked"] is False and "did not mark it safe" in report["module"]["error"]
+    assert "/Job/NewJob" not in [p for meth, p in _Erp.hits if meth == "POST"]
