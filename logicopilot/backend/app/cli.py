@@ -309,6 +309,29 @@ def erp_learn_sent(
     finally:
         db.close()
 
+
+@cli.command("erp-learn-compare")
+def erp_learn_compare(
+    job_id: str = typer.Option("", help="One Cargora job id; empty = every job with both a SENT and a FINAL snapshot"),
+) -> None:
+    """Self-learning ERP phase 4: compare SENT with FINAL and store the corrections (business /
+    format). Reads snapshots only - no job, template, skill or ERP is changed."""
+    import json
+
+    from app.core.erp_learning import compare_jobs
+    from app.models.erp_learning import ErpJobSnapshot
+
+    db = SessionLocal()
+    try:
+        if job_id:
+            ids = [job_id]
+        else:
+            sent = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "sent").distinct()}
+            ids = sorted(sent & {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final").distinct()})
+        typer.echo(json.dumps(compare_jobs(db, ids), indent=2))
+    finally:
+        db.close()
+
 @cli.command("erp-learn-cleanup")
 def erp_learn_cleanup(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),

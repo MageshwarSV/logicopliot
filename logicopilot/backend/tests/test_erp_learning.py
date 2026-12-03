@@ -281,3 +281,68 @@ def test_erp_job_ref_prefers_what_the_robot_read():
     j = SimpleNamespace(erp_captured={"ERP_Job_No": {"value": "BLR/AI/1/26-27"}}, reference="JOB-X")
     assert el.erp_job_ref(j) == "BLR/AI/1/26-27"
     assert el.erp_job_ref(SimpleNamespace(erp_captured=None, reference="BLR/AI/2/26-27")) == "BLR/AI/2/26-27"
+
+
+# ---- phase 4: compare SENT with FINAL ----
+
+def _pair(db):
+    from app.models.erp_learning import ErpFieldLink
+    from app.models.job import JobFieldValue
+    job = _sent_setup(db)
+    db.add(JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name="ERP Consignee Name",
+                         extracted_value="ABC PVT LTD"))
+    db.add(ErpFieldLink(tenant_id=job.tenant_id, template_id=job.group_id, job_field="Invoice Number",
+                        standard_field="invoice.number", status="confirmed"))
+    sent = {"job": {"Invoice Number": "INV-77"}, "lines": {},
+            "erp_only": {"GENERAL": [{"BE Type": "H", "AD_Code": ""}]}}
+    final = {"job": {"Invoice Number": "inv 77"}, "lines": {},
+             "erp_only": {"GENERAL": [{"BE Type": "H", "AD_Code": "6390005"}],
+                          "SUPPORTING_DOCS": [{"DocType": "INVOICE"}]}}
+    db.add_all([ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="sent", erp_name="Live IMPEX Pro", fields=sent),
+                ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro", fields=final)])
+    db.commit()
+    return job
+
+
+def test_compare_job_stores_sorted_corrections(db_session):
+    job = _pair(db_session)
+    out = el.compare_job(db_session, job.id)
+    assert out["corrections"] == 3 and out["format"] == 1 and out["business"] == 2, out
+    rows = {c.job_field: c for c in db_session.query(ErpCorrection).filter_by(job_id=job.id).all()}
+    inv = rows["Invoice Number"]
+    assert inv.nature == "format" and inv.standard_field == "invoice.number"           # INV-77 vs inv 77
+    assert (inv.sheet, inv.column, inv.importer, inv.stream, inv.office) == ("GENERAL", "Invoice No", "ABC PVT LTD",
+                                                                             "Air Import", "BLR")
+    ad = rows["GENERAL|AD_Code"]
+    assert ad.kind == "added" and ad.nature == "business" and (ad.sheet, ad.column) == ("GENERAL", "AD_Code")
+    assert rows["SUPPORTING_DOCS|DocType"].final_value == "INVOICE"
+    el.compare_job(db_session, job.id)                                                   # again: replaced, not doubled
+    assert db_session.query(ErpCorrection).filter_by(job_id=job.id).count() == 3
+
+
+def test_compare_needs_both_sides(db_session):
+    job = _sent_setup(db_session)
+    assert "needs both" in el.compare_job(db_session, job.id)["error"]
+    out = el.compare_jobs(db_session, [job.id])
+    assert out["jobs"] == 0 and out["skipped"] == 1
+    assert db_session.get(ErpLearningRun, out["run_id"]).kind == "compare"
+
+
+def test_learning_api_is_super_admin_only_and_summarises(client, db_session):
+    from app.models.user import SUPER_ADMIN, TENANT_ADMIN
+    from tests.conftest import login, make_user
+    job = _pair(db_session)
+    el.compare_jobs(db_session, [job.id])
+    from tests.conftest import make_tenant
+    ta = make_user(db_session, role=TENANT_ADMIN, tenant=make_tenant(db_session, name="Other"), email="ta-learn@example.com")
+    login(client, ta.email)
+    assert client.get("/api/v1/erp-learning/summary").status_code == 403
+    sa = make_user(db_session, role=SUPER_ADMIN, email="sa-learn@example.com")
+    assert login(client, sa.email).status_code == 200
+    s = client.get("/api/v1/erp-learning/summary").json()
+    assert (s["jobs_compared"], s["corrections"], s["business"], s["format"]) == (1, 3, 2, 1)
+    top = {f["job_field"]: f for f in s["fields"]}
+    assert top["GENERAL|AD_Code"]["example"]["final"] == "6390005" and s["templates"][0]["name"] == "Air import"
+    assert s["runs"][0]["kind"] == "compare"
+    rows = client.get("/api/v1/erp-learning/corrections", params={"nature": "format"}).json()
+    assert [r["job_field"] for r in rows] == ["Invoice Number"]

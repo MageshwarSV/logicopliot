@@ -60,6 +60,7 @@ import { AccountSettingsPage } from "../pages/AccountSettingsPage";
 import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { ErpScreenMapPage } from "../pages/super-admin/ErpScreenMapPage";
+import { ErpLearningPage } from "../pages/super-admin/ErpLearningPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
@@ -222,6 +223,15 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>
             <ErpScreenMapPage />
+          </ProtectedRoute>
+        }
+      />
+      {/* ERP Learning (self-learning ERP phase 4, 2026-12-04): sent vs final corrections; read only, not in the menu yet. */}
+      <Route
+        path="/super-admin/erp-learning"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <ErpLearningPage />
           </ProtectedRoute>
         }
       />

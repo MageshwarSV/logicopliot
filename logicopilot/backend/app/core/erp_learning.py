@@ -244,3 +244,90 @@ def record_sent(db: Session, job_id: str, *, session_factory=None, force: bool =
     return {"snapshot_id": snap.id, "source": source, "erp_job_ref": ref,
             "job_fields": sum(1 for v in fields["job"].values() if v),
             "lines": {k: len(v) for k, v in fields["lines"].items()}, "erp_only_sheets": sorted(fields["erp_only"])}
+
+
+PARTY_LABELS = ("ERP Consignee Name", "Consignee", "consignee_full_name", "consignee_name", "Document Importer Name")
+
+
+def _importer(db: Session, job) -> str:
+    from app.models.job import JobFieldValue
+
+    fvs = (db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name.in_(PARTY_LABELS),
+                                          JobFieldValue.row_index.is_(None)).all())
+    by = {f.label_name: (f.value or "").strip() for f in fvs}
+    return next((by[k] for k in PARTY_LABELS if by.get(k)), "")[:255]
+
+
+def compare_job(db: Session, job_id: str, *, run_id: str = "") -> dict:
+    """Phase 4: the job's latest SENT and FINAL snapshots, field by field. Every difference becomes an
+    ErpCorrection (changed / added / removed), sorted business or format, tagged with what patterns
+    are found by later: template, importer, stream, office, ERP, sheet and column, standard field.
+    The job's earlier corrections are replaced (the newest comparison is the truth)."""
+    from app.core.erp_learning_map import column_for_field, field_map
+    from app.core.erp_rules import effective_config
+    from app.models.erp_learning import ErpFieldLink
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    job = db.get(Job, job_id)
+    if job is None:
+        return {"error": "no such job"}
+
+    def latest(kind):
+        return (db.query(ErpJobSnapshot).filter(ErpJobSnapshot.job_id == job.id, ErpJobSnapshot.kind == kind)
+                .order_by(ErpJobSnapshot.created_at.desc()).first())
+    sent, final = latest("sent"), latest("final")
+    if sent is None or final is None:
+        return {"error": "needs both a SENT and a FINAL snapshot", "sent": bool(sent), "final": bool(final)}
+    grp = db.get(TemplateGroup, job.group_id)
+    fmap = field_map(effective_config(grp)) if grp and grp.excel_config else []
+    links = {l.job_field: l.standard_field for l in db.query(ErpFieldLink).filter(
+        ErpFieldLink.template_id == job.group_id, ErpFieldLink.status.in_(["confirmed", "suggested"])).all()}
+    ref = erp_job_ref(job)
+    common = {"tenant_id": job.tenant_id, "job_id": job.id, "job_reference": ref, "template_id": job.group_id or "",
+              "importer": _importer(db, job), "stream": (grp.mode if grp else "") or "",
+              "office": ref.split("/")[0] if "/" in ref else "", "erp_name": final.erp_name or sent.erp_name,
+              "run_id": run_id}
+    db.query(ErpCorrection).filter(ErpCorrection.job_id == job.id).delete(synchronize_session=False)
+    counts = {"changed": 0, "added": 0, "removed": 0, "business": 0, "format": 0}
+    for d in diff_fields(sent.fields or {}, final.fields or {}):
+        field = d["job_field"]
+        if "|" in field and not column_for_field(fmap, field):      # an ERP-only column: SHEET|Header
+            sheet, column, std = field.split("|", 1)[0], field.split("|", 1)[1], ""
+        else:
+            where = column_for_field(fmap, field)
+            sheet = d["sheet"] or (where[0]["sheet"] if where else "")
+            column = next((w["header"] for w in where if not d["sheet"] or w["sheet"] == d["sheet"]), "")
+            std = links.get(field, "")
+        nature = sort_difference(db, d, erp_name=common["erp_name"], tenant_id=job.tenant_id, standard_field=std)
+        db.add(ErpCorrection(**common, job_field=field[:255], standard_field=std, sheet=sheet[:100], column=column[:150],
+                             line_key=d["line_key"][:100], sent_value=d["sent"], final_value=d["final"],
+                             kind=d["kind"], nature=nature))
+        counts[d["kind"]] += 1
+        counts[nature] += 1
+    db.commit()
+    return {"job_reference": ref, "corrections": counts["changed"] + counts["added"] + counts["removed"], **counts}
+
+
+def compare_jobs(db: Session, job_ids: list[str]) -> dict:
+    """compare_job for each, logged as one ErpLearningRun (kind "compare")."""
+    run = ErpLearningRun(kind="compare", status="running", started_at=datetime.now(timezone.utc), counts={}, report={})
+    db.add(run)
+    db.commit()
+    jobs, total, skipped = [], 0, []
+    for jid in job_ids:
+        try:
+            out = compare_job(db, jid, run_id=run.id)
+        except Exception as exc:  # noqa: BLE001 - one job never stops the rest
+            db.rollback()
+            out = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+        if out.get("error"):
+            skipped.append({"job_id": jid, "why": out["error"]})
+        else:
+            jobs.append(out)
+            total += out["corrections"]
+    run.status, run.finished_at = "done", datetime.now(timezone.utc)
+    run.counts = {"jobs": len(jobs), "skipped": len(skipped), "corrections": total}
+    run.report = {"jobs": jobs[:200], "skipped": skipped[:200]}
+    db.commit()
+    return {"run_id": run.id, **run.counts, "skipped_jobs": skipped[:20]}
