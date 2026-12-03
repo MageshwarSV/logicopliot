@@ -72,12 +72,20 @@ of transport* - the widest box on the paper - ends up as narrow as (8) *Value*, 
 holds a number.
 
 ## Printing
-Each sheet is one page. The screen stacks them with a gap and a top padding, and those few
-millimetres have to be reset for print or every sheet is pushed past the bottom of its own
-page: the first download came back as **six** pages - a blank one after the Note for Order, and
-the foot of the FORM and of the certificate each stranded on a page of their own. Measured
-rather than guessed, by printing the same markup through headless Chrome: 6 pages without the
-reset, 3 with it, and nothing clipped.
+Each sheet is one page, and two separate things had to be got right for that.
+
+The screen stacks the sheets with a gap and a top padding, and those few millimetres have to be
+reset for print or every sheet starts below the top of its page and sheds the bottom.
+
+A sheet must also **not** be forced to the full page height when printing. 297mm is 793.7 CSS
+px, which rounds up to 794 - one pixel TALLER than the page it sits on - and that sliver starts
+a page of its own. With `min-height` dropped for print each sheet is its own content height:
+measured at **260.3mm, 183.4mm and 236.8mm** against pages of 297, 210 and 297, so every one
+has room to spare and `break-after: page` does the rest.
+
+Measured rather than guessed, by printing the same markup through headless Chrome and checking
+each page's text: 6 pages at worst, 3 now, with every footer present down to
+`F. No: 484/03/2015-LC`.
 
 The browser prints it, exactly as the E-Docket does: `@page` gives A4, the FORM names its own
 landscape page, and **Download PDF** is the same dialog with *Save as PDF* chosen. There is no
