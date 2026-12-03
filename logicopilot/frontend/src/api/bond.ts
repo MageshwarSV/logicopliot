@@ -81,6 +81,8 @@ export interface BondTyped {
   form_transport: string;
   form_container_no: string;
   form_lock_no: string;
+  /** The FORM's own DATE- line, beside TB NO-. */
+  form_tb_date: string;
   space_available: string;
   inbond_from: string;
 }

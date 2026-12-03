@@ -49,6 +49,14 @@ value, so it is never substituted for one.
 | A warehouse is switched off, never deleted | A bond number that printed on a filed declaration has to stay readable |
 | The typed values are saved on the job | A reprint weeks later produces the same paper |
 
+## The FORM is landscape
+It is landscape **on screen as well as on paper**. Squeezed into a portrait sheet its fourteen
+columns wrap into slivers, and then what you check before printing is not what prints. Each
+column carries the share of the width it has on the paper form, measured off the printed sheet:
+left to the browser they come out even, and column (12) *Registration No. and details of means
+of transport* - the widest box on the paper - ends up as narrow as (8) *Value*, which only ever
+holds a number.
+
 ## Printing
 The browser prints it, exactly as the E-Docket does: `@page` gives A4, the FORM names its own
 landscape page, and **Download PDF** is the same dialog with *Save as PDF* chosen. There is no
