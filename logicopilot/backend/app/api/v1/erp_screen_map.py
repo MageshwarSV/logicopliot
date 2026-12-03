@@ -270,6 +270,9 @@ def patch_element(element_id: str, payload: ElementPatch, db: Session = Depends(
         e.meaning = payload.meaning.strip()
     if payload.review_note is not None:
         e.review_note = payload.review_note.strip()
+    elif (payload.meaning is not None or payload.standard_field is not None) and e.review_note.startswith("AI suggestion"):
+        # a person changed the AI's suggestion: it is theirs now, and a later AI run leaves it alone
+        e.review_note = f"Changed by {who}"
     if payload.action_safety is not None:
         if e.kind not in esm.ACTION_KINDS:
             raise HTTPException(status_code=400, detail="Only a button, tab, link or menu entry has a safety")

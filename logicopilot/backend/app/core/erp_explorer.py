@@ -246,6 +246,9 @@ def _short_url(url: str) -> str:
 # Records what is on the page (and each same-origin frame): labels and options, never values.
 CAPTURE_JS = r"""
 () => {
+  // marks from an earlier read are cleared first: an element hidden since then must not keep a
+  // number the explorer could click by mistake
+  document.querySelectorAll('[data-cx]').forEach(e => e.removeAttribute('data-cx'));
   const vis = el => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false;
     const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
   const txt = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -989,7 +992,7 @@ def _pick_option(sel, pattern: str, page=None) -> str:
 
 
 def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: int = 120, pick: int = 5,
-              status: str = "") -> dict:
+              status: str = "", be_type: str = "") -> dict:
     """On a job list (Live IMPEX Pro Import Job): choose the mode (Air), a date range that ends
     `older_than_days` ago, the widest "Show" choice, press Search, and return the first `pick` jobs'
     number and date. Filters and a search only - no job is opened. Field values other than job number
@@ -1022,6 +1025,15 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
         _f, st_sel = _find_select(page, options_any=(f"({status})", status))
         if st_sel is not None:
             out["status"] = _pick_option(st_sel, rf"^\s*\(?{re.escape(status)}\)?\s*$", page)
+    if be_type:
+        _f, be_sel = _find_select(page, options_all=("In-Bond", "Ex-Bond"))
+        if be_sel is None:
+            out["error"] = "no B/E Type filter found"
+            return out
+        out["be_type"] = _pick_option(be_sel, rf"^\s*{re.escape(be_type)}\s*$", page)
+        if not out["be_type"]:
+            out["error"] = f"no '{be_type}' choice in B/E Type"
+            return out
     _f, act_sel = _find_select(page, name_has="active")
     if act_sel is not None:
         out["active"] = _pick_option(act_sel, r"^\s*both\s*$", page)
@@ -1087,8 +1099,9 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
 
 
 # ---- Step 2b part 2: one job opened read-only -------------------------------------------------
-JOB_TIME_LIMIT_S = 480
+JOB_TIME_LIMIT_S = 720
 JOB_MAX_TABS = 25
+JOB_MAX_SUBTABS = 12
 AI_TAB_CALLS = 1
 _READ_METHOD = re.compile(r"^(get|load|bind|show|read|list|search|populate|is|has|can|keepAlive|keepalive|ping)(?=[A-Z_]|$)")
 HEARTBEAT_CALLS = {"verify", "heartbeat", "ping", "keepalive", "sessionalive"}
@@ -1213,9 +1226,15 @@ def tab_allowed(label: str) -> bool:
     it reads like a tab name - not like the job's own data (a number, a sentence)."""
     label = label.strip()
     return (bool(label) and len(label) <= 30 and len(label.split()) <= 4 and re.search(r"[A-Za-z]{2}", label) is not None
-            and not re.search(r"\d{4,}", label) and not label.endswith((".", "!", "?"))
+            and not re.search(r"\d{4,}", label) and not (len(label.split()) >= 3 and label.endswith((".", "!", "?")))
             and esm.classify_action(label, "tab") == "safe"
             and not NOTICE_NEVER.search(label) and not TAB_NEVER.search(label))
+
+
+def _report_label(label: str) -> str:
+    """A refused label for the report: a word label as it is, one that looks like job data hidden."""
+    return label if re.search(r"[A-Za-z]{2}", label) and not re.search(r"\d{4,}", label) and len(label) <= 40 \
+        else "(label that looks like job data)"
 
 
 def _tab_candidates(captured: dict) -> list[dict]:
@@ -1335,12 +1354,16 @@ def explore_job(list_page, ctx, job_no: str, guard: RequestGuard, folder: Path, 
             out["chosen_by"] = "ai"
         allowed = []
         for label in dict.fromkeys(chosen):
-            (allowed if tab_allowed(label) else out["tabs_vetoed"]).append(label)
+            if tab_allowed(label):
+                allowed.append(label)
+            else:
+                out["tabs_vetoed"].append(_report_label(label))
         allowed = allowed[:max_tabs]
         out["tabs_chosen"] = allowed
         out["main"] = main
         seen_fields = {e["key"] for e in main["elements"] if e["kind"] in ("field", "dropdown", "checkbox", "date")}
         current = main
+        known_labels = {c["label"] for c in cands}
         for n, label in enumerate(allowed, 1):
             if time.time() > deadline:
                 out["stopped"] = "time limit"
@@ -1364,6 +1387,41 @@ def explore_job(list_page, ctx, job_no: str, guard: RequestGuard, folder: Path, 
                 seen_fields |= keys
                 tab["captured"] = got
                 current = got
+                # a tab with its own tab strip (Live IMPEX Pro: Invoice, Product): open each sub-tab once
+                subs, vetoed = [], 0
+                for c in _tab_candidates(got):
+                    if not c["tabby"] or c["label"] in known_labels:
+                        continue
+                    if tab_allowed(c["label"]):
+                        subs.append(c["label"])
+                    else:
+                        vetoed += 1
+                known_labels.update(subs)
+                tab["subtabs"], tab["subtabs_vetoed"] = [], vetoed
+                for m, sub in enumerate(subs[:JOB_MAX_SUBTABS], 1):
+                    if time.time() > deadline:
+                        out["stopped"] = "time limit"
+                        break
+                    st: dict = {"label": sub}
+                    s0 = len(guard.blocked)
+                    try:
+                        if not _click_label(job, current, sub):
+                            st["error"] = "not found on the screen any more"
+                        else:
+                            _settle(job, 2000)
+                            sgot = capture_page(job)
+                            sshot = folder / f"{stamp}-job-tab{n:02d}-{m:02d}.png"
+                            job.screenshot(path=str(sshot), full_page=True)
+                            skeys = {e["key"] for e in sgot["elements"] if e["kind"] in ("field", "dropdown", "checkbox", "date")}
+                            st.update({"screenshot": str(sshot), "fields": len(skeys), "new_fields": len(skeys - seen_fields),
+                                       "captured": sgot})
+                            seen_fields |= skeys
+                            current = sgot
+                    except Exception as exc:  # noqa: BLE001
+                        st["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+                    if len(guard.blocked) > s0:
+                        st["blocked"] = guard.blocked[s0:]
+                    tab["subtabs"].append(st)
             except Exception as exc:  # noqa: BLE001
                 tab["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             if len(guard.blocked) > b0:
@@ -1389,7 +1447,8 @@ def job_snapshot_part(module: str, job: dict, streams: list[str]) -> tuple[list[
     double-click on a list row) and "job:<module>/<tab>" for each tab. No job number is stored."""
     if not job.get("main"):
         return [], []
-    tab_labels = {t["label"] for t in job.get("tabs", [])} | set(job.get("tabs_chosen") or [])
+    tab_labels = {t["label"] for t in job.get("tabs", [])} | set(job.get("tabs_chosen") or []) \
+        | {st["label"] for t in job.get("tabs", []) for st in t.get("subtabs", [])}
     jkey = f"job:{module}"
     screens = [{"key": jkey, "module": module, "menu_path": [module, "Job"], "title": f"{module} - job screen",
                 "screen_type": "form", "url_pattern": job.get("url", ""), "streams": streams, "needs_job_data": True,
@@ -1404,6 +1463,15 @@ def job_snapshot_part(module: str, job: dict, streams: list[str]) -> tuple[list[
                         "needs_job_data": True, "parent_key": jkey,
                         "elements": _saved(job_screen_elements(t["captured"]["elements"], tab_labels))})
         links.append({"from": jkey, "to": tkey, "action": "tab", "label": t["label"]})
+        for st in t.get("subtabs", []):
+            if not st.get("captured"):
+                continue
+            skey = f"{tkey}/{st['label']}"
+            screens.append({"key": skey, "module": module, "menu_path": [module, "Job", t["label"], st["label"]],
+                            "title": f"{t['label']} - {st['label']}", "screen_type": "tab", "url_pattern": job.get("url", ""),
+                            "streams": streams, "needs_job_data": True, "parent_key": tkey,
+                            "elements": _saved(job_screen_elements(st["captured"]["elements"], tab_labels))})
+            links.append({"from": tkey, "to": skey, "action": "tab", "label": st["label"]})
     return screens, links
 
 
@@ -1600,7 +1668,10 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                             finally:
                                 report.pop("_job_guard", None)
                             report["job"] = {k: v for k, v in job.items() if k not in ("_page", "main")}
-                            report["job"]["tabs"] = [{k: v for k, v in t.items() if k != "captured"} for t in job["tabs"]]
+                            report["job"]["tabs"] = [
+                                {**{k: v for k, v in t.items() if k not in ("captured", "subtabs")},
+                                 "subtabs": [{k: v for k, v in st.items() if k != "captured"} for st in t.get("subtabs", [])]}
+                                for t in job["tabs"]]
                             if job.get("main"):
                                 kinds_j: dict[str, int] = {}
                                 for el in job["main"]["elements"]:
@@ -1616,6 +1687,8 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                         snap["scope"] += " + one job (read-only)"
                         shots.append((f"job:{module}", job["screenshots"][0] if job["screenshots"] else None))
                         shots += [(f"job:{module}/{t['label']}", t.get("screenshot")) for t in job["tabs"]]
+                        shots += [(f"job:{module}/{t['label']}/{st['label']}", st.get("screenshot"))
+                                  for t in job["tabs"] for st in t.get("subtabs", [])]
                     run = esm.save_snapshot(db, smap, snap, source="explorer", started_by_name=started_by)
                     report["run_id"] = run.id
                     for key, path in shots:

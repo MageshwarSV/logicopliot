@@ -134,6 +134,16 @@ function ElementRow({ el, meta, onSaved }: { el: MapElement; meta: MapMeta | nul
             {el.options.length} option(s): {el.options.slice(0, 4).join(", ")}{el.options.length > 4 ? " …" : ""}
           </div>
         )}
+        {el.meaning && (
+          <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+            {el.meaning}
+            {el.status !== "reviewed" && el.review_note.startsWith("AI suggestion") && (
+              <span className="ml-1.5" title={el.review_note}>
+                <Chip text="AI suggestion" cls="bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300" />
+              </span>
+            )}
+          </div>
+        )}
         {error && <div className="mt-1 text-xs text-rose-600">{error}</div>}
       </td>
       <td className="px-3 py-2">

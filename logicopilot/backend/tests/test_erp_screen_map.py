@@ -172,6 +172,13 @@ def test_api_map_snapshot_and_review(client, db_session):
     assert client.patch(f"/api/v1/erp-screen-map/elements/{field['id']}", json={"action_safety": "safe"}).status_code == 400
     assert client.patch(f"/api/v1/erp-screen-map/elements/{button['id']}", json={"action_safety": "maybe"}).status_code == 400
 
+    # a person's edit of an AI suggestion makes it theirs (a later AI run leaves it alone)
+    other = button
+    db_session.query(ErpMapElement).filter_by(id=other["id"]).update({"review_note": "AI suggestion (80% sure) - not reviewed yet"})
+    db_session.commit()
+    r = client.patch(f"/api/v1/erp-screen-map/elements/{other['id']}", json={"meaning": "IGM number from the airline"})
+    assert r.json()["review_note"].startswith("Changed by") and r.json()["status"] != "reviewed"
+
     r = client.patch(f"/api/v1/erp-screen-map/screens/{igm['id']}", json={"meaning": "IGM tab", "reviewed": True})
     assert r.status_code == 200 and r.json()["status"] == "reviewed" and r.json()["meaning"] == "IGM tab"
 

@@ -173,6 +173,7 @@ IMPLIST = b"""<html><body>
  <input type=hidden id=dtJobs_hdnLastNDays name="dtJobs$hdnLastNDays" value="30">
  <input type=hidden name="ApprovalTemplate1$hdnApprovalActionType" value="DELETE"></form>
  <select id=ddlStatus><option>(All)</option><option>(Pending)</option><option>(Completed)</option><option>BE Filed</option></select>
+ <select id=ddlBEType><option>All</option><option>Home</option><option>In-Bond</option><option>Ex-Bond</option></select>
  <select id=ddlIsActive><option>Both</option><option selected>Yes</option><option>No</option></select>
  <select id=ddlTrfJobStatus><option>Live Jobs</option><option>Transferred Jobs</option><option>All Jobs</option></select>
  <input type=button id=btnSearch value=Search onclick="search()"></div>
@@ -210,6 +211,7 @@ JOBDOC = b"""<html><body>
  <td style="cursor:pointer" onclick="tab('g')">General</td>
  <td style="cursor:pointer" onclick="tab('i')">Invoice</td>
  <td style="cursor:pointer" onclick="tab('s')">Save</td>
+ <td style="cursor:pointer" onclick="tab('b')">Bond/Cert.</td>
  <td style="cursor:pointer" onclick="tab('g')">4204467</td>
  <td><a id=impDocHeader_MainTabsLink20 title=History href="javascript:tab('h')">History</a></td>
 </tr></table>
@@ -217,17 +219,23 @@ JOBDOC = b"""<html><body>
  <tr><td>Port of Shipment</td><td><input name=txtPort value="EZHOU"></td></tr></table>
  <span style="cursor:pointer" onclick="0">ACME SECRET LTD</span></div>
 <div id=i style="display:none"><table id=dgInv><tr><td>Currency</td><td>Amount</td></tr>
- <tr><td>USD</td><td><input name="dgInv$ctl02$txtAmt" value="123.00"></td></tr></table></div>
+ <tr><td>USD</td><td><input name="dgInv$ctl02$txtAmt" value="123.00"></td></tr></table>
+ <div id=InvoiceTabs><span style="cursor:pointer" onclick="sub('im')">Main</span>
+  <span style="cursor:pointer" onclick="sub('if')">Freight</span>
+  <span style="cursor:pointer" onclick="sub('im')">INV 88231</span></div>
+ <div id=if style="display:none"><table><tr><td>Freight Amount</td><td><input name=txtFreight value="9"></td></tr></table></div></div>
+<div id=b style="display:none"><table><tr><td>Licence No</td><td><input name=txtLic value="L1"></td></tr></table></div>
 <div id=h style="display:none"><table><tr><td>No of Entries :</td><td><input name=txtEntries value="3"></td></tr></table></div>
 <input type=button value=Save onclick="save()"> <input type=button value=Close onclick="window.close()">
 <script>
 const post = (u, b, t) => fetch(u, {method:'POST', headers:{'Content-Type': t || 'application/json'}, body: b}).catch(() => 0);
 function tab(x) {
-  for (const id of ['g','i','h']) document.getElementById(id).style.display = id === x ? '' : 'none';
+  for (const id of ['g','i','h','b']) document.getElementById(id).style.display = id === x ? '' : 'none';
   if (x === 's') save();
   else post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx', '__EVENTTARGET=MainTabs%24lnk' + x + '&__EVENTARGUMENT=',
             'application/x-www-form-urlencoded');
 }
+function sub(x) { document.getElementById('if').style.display = x === 'if' ? '' : 'none'; }
 function save() { post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx',
                        '__EVENTTARGET=&btnSave=Save&puOrgName=x', 'application/x-www-form-urlencoded'); }
 post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx/KeepAlive', '{}');
@@ -543,8 +551,12 @@ def test_open_job_reads_tabs_blocks_saves_and_keeps_no_values(db_session, fake_e
     assert report["error"] == "" and job.get("error") is None, job
     assert job["job_no"] == "AI-001" and job["opened"] and job["closed"] and report["logged_out"]
     assert job["chosen_by"].startswith("rule") and "error" in job["ai"]
-    assert {"General", "Invoice", "History"} <= set(job["tabs_chosen"])        # same-row text tabs found
-    assert {"Save", "4204467"} <= set(job["tabs_vetoed"])                      # an action and job data: never clicked
+    assert {"General", "Invoice", "History", "Bond/Cert."} <= set(job["tabs_chosen"])   # same-row text tabs found
+    inv = next(t for t in job["tabs"] if t["label"] == "Invoice")
+    assert {st["label"] for st in inv["subtabs"]} == {"Main", "Freight"}         # its own tab strip
+    assert inv["subtabs_vetoed"] == 1                                         # "INV 88231" looks like data
+    assert next(st for st in inv["subtabs"] if st["label"] == "Freight")["new_fields"] >= 1, [(x["label"], x.get("fields"), x.get("new_fields"), x.get("error")) for x in inv["subtabs"]]
+    assert {"Save", "(label that looks like job data)"} <= set(job["tabs_vetoed"])  # an action and job data: never clicked
     paths = [p for meth, p in _Erp.hits if meth == "POST"]
     assert "/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx/KeepAlive" in paths   # reads and heartbeat pass
     assert "/attest/verify" in paths
@@ -558,9 +570,22 @@ def test_open_job_reads_tabs_blocks_saves_and_keeps_no_values(db_session, fake_e
     labels = [e.label for e in db_session.query(ErpMapElement).join(ErpMapScreen, ErpMapElement.screen_id == ErpMapScreen.id)
               .filter(ErpMapScreen.map_id == m.id, ErpMapScreen.key.like("job:%")).all()]
     assert "Importer" in labels and "Amount" in labels                         # grid field named by its column
+    assert "Freight Amount" in labels and "Licence No" in labels               # sub-tab and Bond/Cert. recorded
+    assert "job:Customs - IMP/Invoice/Freight" in set(screens)
+    assert not any("88231" in k for k in screens)
     assert not [x for x in labels if "ACME" in x or x in ("USD", "AI-001", "4204467", "123.00")], labels
     assert not any("AI-001" in k or "JobId" in (s.url_pattern or "") for k, s in screens.items())
-    assert "ACME" not in json.dumps(report)
+    assert "ACME" not in json.dumps(report) and "88231" not in json.dumps(report)
+
+
+def test_pick_jobs_can_filter_by_be_type(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="liveimpex", password="pw",
+                               module="Customs - IMP", jobs={"mode": "Air", "be_type": "In-Bond", "span_days": 365})
+    assert report["jobs"]["be_type"] == "In-Bond" and report["jobs"]["rows_found"] == 4
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="liveimpex", password="pw",
+                               module="Customs - IMP", jobs={"mode": "Air", "be_type": "SEZ-Q"})
+    assert "no 'SEZ-Q' choice" in report["jobs"]["error"] and report["logged_out"]
 
 
 def test_open_job_follows_the_ai_but_the_rules_veto(db_session, fake_erp, tmp_path, monkeypatch):
@@ -598,6 +623,7 @@ def test_job_post_verdict(url, body, allowed):
 @pytest.mark.parametrize("label,ok", [
     ("Invoice", True), ("Exch. Rate", True), ("E-Docket", True), ("4204467", False), ("Save & Close", False),
     ("LogiLENS", False), ("Credit Limit has exhausted/exceeded.", False), ("More Options", False), ("Close", False),
+    ("Bond/Cert.", True), ("INV 88231", False),
 ])
 def test_tab_allowed(label, ok):
     assert ex.tab_allowed(label) is ok

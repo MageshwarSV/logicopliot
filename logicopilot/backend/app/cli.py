@@ -138,6 +138,8 @@ def erp_explore_open_job(
     mode: str = typer.Option("Air", help="Mode filter choice"),
     older_than_days: int = typer.Option(60, help="Pick from jobs older than this many days"),
     max_tabs: int = typer.Option(25, help="Most tabs to open inside the job"),
+    be_type: str = typer.Option("", help='B/E Type filter for picking (e.g. In-Bond, Ex-Bond, SEZ-Z); empty = any'),
+    span_days: int = typer.Option(120, help="How many days back the picking date range covers"),
     no_ai: bool = typer.Option(False, "--no-ai", help="Choose tabs by rule only (no AI)"),
     branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
     end_other_session: bool = typer.Option(False, "--end-other-session"),
@@ -155,12 +157,41 @@ def erp_explore_open_job(
         if not smap or (not map_id and db.query(ErpScreenMap).count() != 1):
             typer.echo("Pass --map-id (from the ERP Screen Map page).", err=True)
             raise typer.Exit(code=1)
-        typer.echo(f"Open one {mode} job read-only ({job_no or 'first picked'}) - nothing is saved")
+        typer.echo(f"Open one {mode} {be_type} job read-only ({job_no or 'first picked'}) - nothing is saved")
         report = run_first_look(db, smap, branch=branch or None, end_other_session=end_other_session, module=module,
-                                jobs={"mode": mode, "older_than_days": older_than_days, "pick": 5},
+                                jobs={"mode": mode, "older_than_days": older_than_days, "pick": 5,
+                                      "be_type": be_type, "span_days": span_days},
                                 open_job={"job_no": job_no, "max_tabs": max_tabs, "use_ai": not no_ai})
         typer.echo(json.dumps(report, indent=2))
         if report.get("error") or (report.get("job") or {}).get("error"):
+            raise typer.Exit(code=2)
+    finally:
+        db.close()
+
+
+@cli.command("erp-map-suggest-meanings")
+def erp_map_suggest_meanings(
+    map_id: str = typer.Option("", help="ERP Screen Map id; empty = the only map there is"),
+    screens: str = typer.Option("job:%", help='Screens to cover, as a key pattern ("job:%" = the job screen and its tabs)'),
+    max_screens: int = typer.Option(0, help="Stop after this many screens (0 = all)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the suggestions, save nothing"),
+) -> None:
+    """ERP Screen Map step 4: the AI suggests each unreviewed field's meaning and standard field, from
+    the map and the saved screenshots (no ERP login). A person reviews them on the ERP Screen Map page."""
+    import json
+
+    from app.core.erp_field_meaning import suggest_meanings
+    from app.models.erp_screen_map import ErpScreenMap
+
+    db = SessionLocal()
+    try:
+        smap = db.get(ErpScreenMap, map_id) if map_id else (db.query(ErpScreenMap).all() or [None])[0]
+        if not smap or (not map_id and db.query(ErpScreenMap).count() != 1):
+            typer.echo("Pass --map-id (from the ERP Screen Map page).", err=True)
+            raise typer.Exit(code=1)
+        out = suggest_meanings(db, smap, key_like=screens, max_screens=max_screens, dry_run=dry_run)
+        typer.echo(json.dumps(out, indent=2))
+        if out["errors"] and not out["suggested"]:
             raise typer.Exit(code=2)
     finally:
         db.close()
