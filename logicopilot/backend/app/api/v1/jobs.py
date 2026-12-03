@@ -12742,7 +12742,15 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
 
     changed = 0
     for target, cond in rules:
-        deciding = {(f.set_index or 1, f.row_index): _v(f) for f in fvs if f.label_name == cond["field"]}
+        # One deciding value per (set, line). A job-level field can sit on several documents
+        # (LUT / IGST on the invoice AND the packing list): an operator's own choice wins, then
+        # any reading, and a blank copy never overrides either - a dict built in database order
+        # let the packing list's blank decide, so choosing IGST on the invoice still wrote the
+        # LUT text into Marks & Nos (SIT, 2026-12-03).
+        deciding: dict[tuple, str] = {}
+        for f in sorted((f for f in fvs if f.label_name == cond["field"]),
+                        key=lambda f: (not (f.corrected_value or "").strip(), not _v(f).strip())):
+            deciding.setdefault((f.set_index or 1, f.row_index), _v(f))
         for t in (f for f in fvs if f.label_name == target):
             new = cond.get("then", "") if met(cond, [deciding.get((t.set_index or 1, t.row_index), "")])                 else cond.get("else", "")
             if as_correction:

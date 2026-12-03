@@ -95,6 +95,10 @@ Each column in a sheet plan can carry:
   Is_Reward_Item's "Reward Item" = `{"field": "Scheme Code", "in": ["99"], "then": "N", "else":
   "Y"}` (N for scheme 99, Y otherwise). Applied after extraction and again whenever the deciding
   field is saved; the operator may still change the field, and the column sends what it holds.
+  When the deciding field sits on several documents (LUT / IGST on the invoice and the packing
+  list), an operator's choice wins, then any reading; a blank copy never decides. Sea / Air Export
+  Marks & Nos: `{"field": "LUT / IGST", "in": ["IGST"], "then": "<RODTEP text>SUPPLY MEANT FOR
+  EXPORT WITH PAYMENT OF IGST", "else": "<RODTEP text>"}` - LUT or blank gets the RODTEP text.
 - **`country_from`** - the column's code takes its first two letters from another field's
   country: Air Export's Discharge_Port_Code = Discharge Country's code + the airport's 3-letter
   code (KR + ICN = KRICN; change the country to DE and it becomes DEICN). Read when the workbook
