@@ -236,9 +236,15 @@ def run_for_job(db: Session, job, *, only_line: tuple[int, int] | None = None) -
         for f in fvs:
             if f.row_index is not None and f.label_name in labels:
                 by_line.setdefault(((f.set_index or 1), f.row_index), []).append(f)
-        # Already filled (read before, or typed by the operator): left alone.
-        todo = [ln for ln in lines
-                if not any((f.value or "").strip() for f in by_line.get(ln, []))]
+        # Already done - read from the reference document before, or typed by the operator - is
+        # left alone. A value the template's own document reading put there does NOT count:
+        # the invoice read can leave a stray "1" in DEEC Item SNo Part C (SIT, 2026-12-03),
+        # which would otherwise keep the real DEEC declaration from ever being read.
+        def _done(f) -> bool:
+            return bool((f.corrected_value or "").strip()) or (
+                f.value_source == "reference_doc" and bool((f.extracted_value or "").strip()))
+
+        todo = [ln for ln in lines if not any(_done(f) for f in by_line.get(ln, []))]
         if not todo:
             summary["skipped"] = "no line on these schemes still needs it"
             continue
