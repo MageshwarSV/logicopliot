@@ -219,7 +219,8 @@ def _sent_setup(db):
     from app.models.job import Job, JobFieldValue
     from app.models.template_group import TemplateGroup
     from tests.conftest import make_tenant
-    t = make_tenant(db)
+    import uuid
+    t = make_tenant(db, name=f"Tenant {uuid.uuid4().hex[:6]}")
     g = TemplateGroup(tenant_id=t.id, name="Air import", mode="Air Import", entry_mode="excel",
                       excel_config={"source": "blank", "sheets": [
                           {"sheet": "GENERAL", "header_row": 1, "scope": "job", "columns": [
@@ -346,3 +347,71 @@ def test_learning_api_is_super_admin_only_and_summarises(client, db_session):
     assert s["runs"][0]["kind"] == "compare"
     rows = client.get("/api/v1/erp-learning/corrections", params={"nature": "format"}).json()
     assert [r["job_field"] for r in rows] == ["Invoice Number"]
+
+
+# ---- phase 5: the shadow run ----
+
+def _due_job(db, *, days_ago: float, ref="BLR/AI/4136/26-27"):
+    job = _sent_setup(db)
+    job.reference = ref
+    job.erp_captured = {"ERP_Job_No": {"value": ref}}
+    job.erp_submitted_at = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    job.erp_first_submitted_at = job.erp_submitted_at
+    db.commit()
+    return job
+
+
+def test_shadow_does_nothing_while_off_or_in_office_hours(db_session, monkeypatch):
+    st = get_settings()
+    assert el.run_shadow(db_session)["skipped"].startswith("ERP_LEARNING_ENABLED")
+    monkeypatch.setattr(st, "erp_learning_enabled", True)
+    noon_ist = datetime(2026, 12, 4, 6, 30, tzinfo=timezone.utc)          # 12:00 in India
+    night_ist = datetime(2026, 12, 4, 17, 0, tzinfo=timezone.utc)         # 22:30 in India
+    assert "outside" in el.run_shadow(db_session, now=noon_ist)["skipped"]
+    assert el.in_erp_visiting_hours(night_ist) and not el.in_erp_visiting_hours(noon_ist)
+
+
+def test_shadow_candidates_wait_two_days_and_skip_done_jobs(db_session):
+    fresh = _due_job(db_session, days_ago=1)
+    due = _due_job(db_session, days_ago=3, ref="BLR/AI/4100/26-27")
+    old = _due_job(db_session, days_ago=30, ref="BLR/AI/3000/26-27")
+    copy = _due_job(db_session, days_ago=3, ref="COPY-JOB-1")
+    got = el.shadow_candidates(db_session, limit=5)
+    assert [c["job_no"] for c in got] == ["BLR/AI/4100/26-27"], got
+    assert got[0]["mode"] == "Air" and got[0]["age_days"] == 3
+    db_session.add(ErpJobSnapshot(tenant_id=due.tenant_id, job_id=due.id, kind="final", fields={}))
+    db_session.commit()
+    assert el.shadow_candidates(db_session, limit=5) == []
+    assert fresh and old and copy
+
+
+def test_shadow_saves_sent_pulls_once_and_compares(db_session, session_factory, tmp_path, monkeypatch):
+    st = get_settings()
+    monkeypatch.setattr(st, "erp_learning_enabled", True)
+    monkeypatch.setattr(st, "uploads_dir", str(tmp_path))
+    job = _due_job(db_session, days_ago=3)
+    real = el.record_sent
+    monkeypatch.setattr(el, "record_sent", lambda db, jid, **kw: real(db, jid, session_factory=session_factory, **kw))
+    calls = []
+
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt):
+        calls.append((mode, [j["job_no"] for j in jobs], discover))
+        snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
+                              fields={"job": {"Invoice Number": "INV-78"}, "lines": {}, "erp_only": {}})
+        db.add(snap)
+        db.commit()
+        return {"run_id": "r1", "error": "", "jobs": [{"job_no": jobs[0]["job_no"], "error": "",
+                                                       "final": {"snapshot_id": snap.id}}]}
+    out = el.run_shadow(db_session, any_time=True, pull=fake_pull)
+    assert calls == [("Air", ["BLR/AI/4136/26-27"], False)]                 # one login for the batch, download mode
+    assert out["due"][0]["sent"] == "rebuilt" and out["compared"]["jobs"] == 1
+    c = db_session.query(ErpCorrection).filter_by(job_id=job.id, job_field="Invoice Number").one()
+    assert (c.job_field, c.sent_value, c.final_value, c.nature) == ("Invoice Number", "INV-77", "INV-78", "business")
+
+
+def test_shadow_dry_run_lists_only(db_session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "erp_learning_enabled", True)
+    _due_job(db_session, days_ago=3)
+    out = el.run_shadow(db_session, any_time=True, dry_run=True, pull=lambda *a, **k: 1 / 0)
+    assert out["dry_run"] and out["due"][0]["job_no"] == "BLR/AI/4136/26-27"
+    assert db_session.query(ErpJobSnapshot).count() == 0

@@ -15,8 +15,16 @@ JOBDOC_X = b"""<html><body>
 <input type=button id=btnShowWinImportJob value="Import/Export Data"
        onclick="const w=document.getElementById('win'); w.style.display=''; if (window.HIDE) setTimeout(()=>w.style.display='none', 200)">
 <input type=button id=TaskButtons1_dvSave value=Save onclick="fetch('/ImpDoc/ImpDoc.aspx',{method:'POST',body:'__EVENTTARGET=&btnSave=Save'})">
+<input type=button id=TaskButtons1_dvClose value=Close onclick="closeJob()">
 <div id=win style="display:none"><div id=dvPlgdefimpXLSXUpload style="cursor:pointer" onclick="openX()">Excel Import/Export</div></div>
 <script>
+async function closeJob() {
+  if (window.SAVEQ && confirm('Data has been changed. Do you want to save the changes?')) {
+    await fetch('/ImpDoc/ImpDoc.aspx/SaveJob', {method:'POST', body:'{}'}); }
+  if (!confirm('Are you sure you want to close the form ?')) return;
+  await fetch('/ImpDoc/ImpDoc.aspx/ReleaseLock', {method:'POST', body:'{"JobId":7}'}).catch(() => 0);
+  window.close();
+}
 function openX() {
   if (!confirm('You have logged in from another web portal,\\nDo you want to kill the other session ?')) return;
   const f = document.createElement('iframe'); f.src = '/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1'; f.style.cssText = 'width:700px;height:300px';
@@ -56,6 +64,7 @@ def _xlsx() -> bytes:
 class _ErpX(fake._Erp):
     hide_menu = False
     extra_field = False
+    save_question = False
 
     def do_POST(self):  # noqa: N802
         if self.path.split("?")[0] == "/Plugins/XLSXDownload/DownloadJobData":
@@ -75,7 +84,12 @@ class _ErpX(fake._Erp):
         path = self.path.split("?")[0]
         if path == "/ImpDoc/ImpDoc.aspx":
             fake._Erp.hits.append(("GET", self.path))
-            return self._send(JOBDOC_X.replace(b"<script>", b"<script>window.HIDE=true;", 1) if _ErpX.hide_menu else JOBDOC_X)
+            page = JOBDOC_X
+            if _ErpX.hide_menu:
+                page = page.replace(b"<script>", b"<script>window.HIDE=true;", 1)
+            if _ErpX.save_question:
+                page = page.replace(b"<script>", b"<script>window.SAVEQ=true;", 1)
+            return self._send(page)
         if path == "/Plugins/XLSXUpload/ImpUpload.aspx":
             fake._Erp.hits.append(("GET", self.path))
             return self._send(PLUGIN.replace(b"<script>", b"<script>window.EXTRA=true;", 1) if _ErpX.extra_field else PLUGIN)
@@ -93,6 +107,7 @@ def erp_x():
     fake._Erp.hits, fake._Erp.bodies = [], []
     _ErpX.hide_menu = False
     _ErpX.extra_field = False
+    _ErpX.save_question = False
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _ErpX)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -242,3 +257,48 @@ def test_download_request_with_an_unexpected_field_is_refused(db_session, erp_x,
     assert r["download"]["refused"][0]["body_keys"][-1] == "UploadFile"
     assert not any("DownloadJobData" in p for m, p in fake._Erp.hits)
     assert r["job"]["closed"] and r["logged_out"]
+
+
+
+def test_dry_close_records_the_lock_release_and_sends_nothing(db_session, erp_x, tmp_path, monkeypatch):
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, dry_close=True)
+    c = r["close"]
+    assert c["pressed"] and c["mode"] == "record", c
+    assert any(q["path"] == "/ImpDoc/ImpDoc.aspx/ReleaseLock" for q in c["requests"]), c
+    assert any("close the form" in d["message"] and d["answer"] == "ok" for d in c["dialogs"])
+    assert not any("ReleaseLock" in p for m, p in fake._Erp.hits)                 # blocked
+    assert r["job"]["closed"] and r["logged_out"]
+
+
+def test_close_releases_the_lock_when_learned(db_session, erp_x, tmp_path, monkeypatch):
+    monkeypatch.setattr(fp, "CLOSE_CALLS", {"/impdoc/impdoc.aspx/releaselock"})
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch)
+    assert r["close"]["pressed"] and r["close"]["closed_by_erp"], r["close"]
+    assert ("POST", "/ImpDoc/ImpDoc.aspx/ReleaseLock") in fake._Erp.hits
+    assert r["job"]["closed"] and r["logged_out"]
+
+
+def test_a_save_question_on_close_is_always_cancelled(db_session, erp_x, tmp_path, monkeypatch):
+    _ErpX.save_question = True
+    monkeypatch.setattr(fp, "CLOSE_CALLS", {"/impdoc/impdoc.aspx/releaselock"})
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch)
+    answers = {d["message"][:20]: d["answer"] for d in r["close"]["dialogs"]}
+    assert answers["Data has been change"] == "cancel" and answers["Are you sure you wan"] == "ok"
+    assert not any("SaveJob" in p for m, p in fake._Erp.hits)
+    assert ("POST", "/ImpDoc/ImpDoc.aspx/ReleaseLock") in fake._Erp.hits
+
+
+def test_a_batch_uses_one_login_and_closes_every_job(db_session, erp_x, tmp_path, monkeypatch):
+    monkeypatch.setattr(fp, "CLOSE_CALLS", {"/impdoc/impdoc.aspx/releaselock"})
+    monkeypatch.setattr(fp.get_settings(), "uploads_dir", str(tmp_path))
+    r = fp.run_final_pull(db_session, jobs=[{"job_no": "AI-001", "age_days": 200}, {"job_no": "AI-002", "age_days": 90}],
+                          url=f"{erp_x}/Login", user="liveimpex", password="pw", discover=False, accept_portal_prompt=True)
+    assert r["error"] == "", r
+    assert [j["job_no"] for j in r["jobs"]] == ["AI-001", "AI-002"]
+    assert all(j["download"]["saved"] and j["close"]["closed_by_erp"] for j in r["jobs"]), r["jobs"]
+    posts = [p for m, p in fake._Erp.hits if m == "POST"]
+    assert posts.count("/Plugins/XLSXDownload/DownloadJobData") == 2 and posts.count("/ImpDoc/ImpDoc.aspx/ReleaseLock") == 2
+    assert sum(1 for m, p in fake._Erp.hits if m == "GET" and p.startswith("/Home")) <= 2          # logged in once
+    assert r["logged_out"]
+    run = db_session.get(ErpLearningRun, r["run_id"])
+    assert run.counts["jobs"] == 2 and run.counts["downloaded"] == 2

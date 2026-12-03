@@ -90,6 +90,10 @@ class Settings(BaseSettings):
     erp_learning_enabled: bool = False
     erp_learning_wait_days: str = '{"Air Import": 2}'
     erp_learning_retention_days: int = 183
+    # Hours (India time) the scheduled shadow run may visit the ERP: "20-8" = 8 pm to 8 am, outside
+    # 4S office hours, so a job is never opened while someone works on it. Per run: ERP_LEARNING_BATCH jobs.
+    erp_learning_hours: str = "20-8"
+    erp_learning_batch: int = 5
     # ERP Screen Map explorer (app/core/erp_explorer.py): its OWN read-only ERP login, separate
     # from the robot's. Set only in the server's .env, never in code. Empty = the explorer won't run.
     liveimpex_explorer_url: str = ""

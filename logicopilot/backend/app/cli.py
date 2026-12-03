@@ -254,6 +254,7 @@ def erp_learn_pull(
     accept_portal_prompt: bool = typer.Option(False, "--accept-portal-prompt",
                                               help='OK on "logged in from another web portal" when the pop-up opens (the spare user\'s own session)'),
     dry_click: bool = typer.Option(False, "--dry-click", help="Also press Download Job Data with every request blocked and recorded"),
+    dry_close: bool = typer.Option(False, "--dry-close", help="Press the job's Close with every request blocked and recorded"),
     end_other_session: bool = typer.Option(False, "--end-other-session"),
     branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
 ) -> None:
@@ -271,7 +272,7 @@ def erp_learn_pull(
     db = SessionLocal()
     try:
         report = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
-                                be_type=be_type, discover=discover, accept_portal_prompt=accept_portal_prompt, dry_click=dry_click,
+                                be_type=be_type, discover=discover, accept_portal_prompt=accept_portal_prompt, dry_click=dry_click, dry_close=dry_close,
                                 template_id=template_id or None,
                                 end_other_session=end_other_session, branch=branch or None)
         typer.echo(json.dumps(report, indent=2))
@@ -329,6 +330,27 @@ def erp_learn_compare(
             sent = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "sent").distinct()}
             ids = sorted(sent & {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final").distinct()})
         typer.echo(json.dumps(compare_jobs(db, ids), indent=2))
+    finally:
+        db.close()
+
+
+@cli.command("erp-learn-shadow")
+def erp_learn_shadow(
+    limit: int = typer.Option(0, help="Jobs this run (0 = ERP_LEARNING_BATCH)"),
+    any_time: bool = typer.Option(False, "--any-time", help="Run outside ERP_LEARNING_HOURS too (a person is watching)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only list the jobs that are due; no ERP visit, nothing saved"),
+) -> None:
+    """Self-learning ERP phase 5, LEARN ONLY: for jobs sent 2+ days ago (per stream), save SENT,
+    pull FINAL from the ERP with the spare read-only login (one login per batch, each job closed with
+    its own Close) and compare. Off unless ERP_LEARNING_ENABLED=true; only in ERP_LEARNING_HOURS.
+    Changes no job, template, skill, and nothing in the ERP."""
+    import json
+
+    from app.core.erp_learning import run_shadow
+
+    db = SessionLocal()
+    try:
+        typer.echo(json.dumps(run_shadow(db, limit=limit or None, any_time=any_time, dry_run=dry_run), indent=2, default=str))
     finally:
         db.close()
 

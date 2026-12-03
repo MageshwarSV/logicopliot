@@ -331,3 +331,92 @@ def compare_jobs(db: Session, job_ids: list[str]) -> dict:
     run.report = {"jobs": jobs[:200], "skipped": skipped[:200]}
     db.commit()
     return {"run_id": run.id, **run.counts, "skipped_jobs": skipped[:20]}
+
+
+
+# ---- phase 5: the shadow run (learn only) ----
+
+def in_erp_visiting_hours(now: datetime | None = None) -> bool:
+    """True inside ERP_LEARNING_HOURS (India time), e.g. "20-8" = 20:00 to 07:59."""
+    from zoneinfo import ZoneInfo
+
+    now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
+    try:
+        a, b = (int(x) for x in (get_settings().erp_learning_hours or "20-8").split("-"))
+    except ValueError:
+        return False
+    return (a <= now.hour or now.hour < b) if a > b else (a <= now.hour < b)
+
+
+def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14) -> list[dict]:
+    """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
+    sent to the ERP at least that many days ago (and within lookback_days), with an ERP job number,
+    and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list)."""
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    now = now or datetime.now(timezone.utc)
+    have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
+    out: list[dict] = []
+    for stream, days in wait_days().items():
+        if not stream.lower().endswith("import"):
+            continue
+        groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == stream,
+                                                               TemplateGroup.entry_mode == "excel").all()]
+        if not groups:
+            continue
+        rows = (db.query(Job).filter(Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
+                                     Job.erp_submitted_at <= now - timedelta(days=days),
+                                     Job.erp_submitted_at >= now - timedelta(days=lookback_days),
+                                     ~Job.id.in_(have_final))
+                .order_by(Job.erp_submitted_at).limit(limit * 3).all())
+        for j in rows:
+            ref = erp_job_ref(j)
+            if "/" not in ref:                   # not an ERP job number (a test copy, a failed run)
+                continue
+            first = j.erp_first_submitted_at or j.erp_submitted_at
+            if first.tzinfo is None:
+                first = first.replace(tzinfo=timezone.utc)
+            out.append({"job_id": j.id, "job_no": ref, "stream": stream, "mode": stream.split()[0],
+                        "age_days": max((now - first).days, 0)})
+    out.sort(key=lambda c: -c["age_days"])
+    return out[:limit]
+
+
+def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
+               pull=None, now: datetime | None = None) -> dict:
+    """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
+    per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
+    own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
+    ERP. Does nothing while ERP_LEARNING_ENABLED is off or outside ERP_LEARNING_HOURS (unless any_time).
+    `pull` replaces the ERP visit (tests)."""
+    if not learning_enabled():
+        return {"skipped": "ERP_LEARNING_ENABLED is off"}
+    if not any_time and not in_erp_visiting_hours(now):
+        return {"skipped": f"outside the ERP visiting hours ({get_settings().erp_learning_hours}, India time)"}
+    cands = shadow_candidates(db, limit=limit or get_settings().erp_learning_batch, now=now)
+    if dry_run or not cands:
+        return {"due": cands, "dry_run": dry_run}
+    sent = []
+    for c in cands:
+        try:
+            out = record_sent(db, c["job_id"])
+        except Exception as exc:  # noqa: BLE001 - that job is left out, the rest go on
+            db.rollback()
+            out = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+        c["sent"] = out.get("error") or out.get("source")
+        if not out.get("error"):
+            sent.append(c)
+    if pull is None:
+        from app.core.erp_final_pull import run_final_pull as pull
+    pulls = []
+    for mode in sorted({c["mode"] for c in sent}):
+        batch = [{"job_no": c["job_no"], "age_days": c["age_days"]} for c in sent if c["mode"] == mode]
+        rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True)
+        pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
+                      "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
+                                "snapshot": (r.get("final") or {}).get("snapshot_id", "")} for r in rep.get("jobs", [])]})
+    have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
+        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
+    compared = compare_jobs(db, sorted(have_final)) if have_final else {"jobs": 0}
+    return {"due": cands, "pulls": pulls, "compared": compared}

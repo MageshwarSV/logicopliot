@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -53,6 +54,19 @@ POPUP_PAGE_LOADS = {"/plugins/xlsxupload/impupload.aspx"}
 DOWNLOAD_PATH = "/plugins/xlsxdownload/downloadjobdata"
 DOWNLOAD_FIELDS = {"FormKey", "JobId", "JobNo", "TransType"}
 DOWNLOAD_WAIT_S = 60
+# Closing the job PROPERLY releases its lock (4S, 4 Dec 2026): the job screen's own Close button,
+# found by id AND caption (Save, Save & Close, Save & New sit next to it and are never pressed).
+CLOSE_BUTTON = ("#TaskButtons1_dvClose", "Close")
+# Its question is answered OK only when it is about closing and says nothing of saving / changes.
+CLOSE_PROMPT = re.compile(r"\bclose\b", re.I)
+NOT_CLOSE = re.compile(r"\b(save|saving|update|change|changes|modif|discard|submit)", re.I)
+# The requests Close sends to release the lock (learned with a dry close on SIT); empty = not
+# learned yet, so Close is only pressed in record mode and the window is then shut.
+CLOSE_CALLS: set[str] = {   # learned on SIT 2026-12-04 by a dry close of a real job (lock release only)
+    "/modules/customclearing/import/impdoc/impdoc.aspx/docleanup",
+    "/modules/customclearing/import/impdoc/impdoc.aspx/releaseform",
+    "/modules/customclearing/import/impdoc/impdoc.aspx/releaseformsession",
+}
 
 
 def final_folder() -> Path:
@@ -130,6 +144,8 @@ class PullGuard:
 
     # download: armed for one press of Download Job Data - {"left": 1, "path": Path, "saved": "", ...}
     download: dict | None = None
+    # closing: the job's Close was pressed - its lock-release requests (CLOSE_CALLS) may pass
+    closing: bool = False
 
     def handle(self, route) -> None:
         req = route.request
@@ -143,6 +159,11 @@ class PullGuard:
                 route.abort()
             else:
                 route.continue_()
+            return
+        if self.closing and urlparse(req.url).path.lower() in CLOSE_CALLS:
+            self.job.parent.posts.append({"method": req.method, "url": ex._short_url(req.url), "allowed": True,
+                                          "screen": "job", "why": "the job's Close (releases its lock)"})
+            route.continue_()
             return
         if req.method.upper() == "GET" and urlparse(req.url).path.lower() in POPUP_PAGE_LOADS:
             self.job.parent.posts.append({"method": "GET", "url": ex._short_url(req.url), "allowed": True,
@@ -308,6 +329,54 @@ def dry_click_download(job, ctx, report: dict) -> dict:
     return out
 
 
+def close_job(job, report: dict, *, record: bool = False) -> dict:
+    """Press the job screen's own Close so the ERP releases the job's lock. record=True: every
+    request is blocked and recorded instead (a dry close, to learn CLOSE_CALLS). Never presses any
+    other button; a question about saving is answered Cancel (see the dialog handler)."""
+    out: dict = {"pressed": False, "mode": "record" if record else "allow", "requests": []}
+    if not record and not CLOSE_CALLS:
+        out["skipped"] = "Close's requests not learned yet"
+        return out
+    selector, caption = CLOSE_BUTTON
+    fr = _frame_with(job, selector)
+    if fr is None:
+        out["error"] = "no Close button"
+        return out
+    text = (fr.evaluate("sel => { const e = document.querySelector(sel); return e ? (e.value || e.innerText || '') : ''; }",
+                        selector) or "").strip()
+    if text != caption:
+        out["error"] = f"the button reads {text[:30]!r}, not {caption!r}"
+        return out
+    guard: PullGuard = report["_job_guard"]
+    report["_closing"] = True
+    if record:
+        guard.record_only = out["requests"]
+    else:
+        guard.closing = True
+    d0 = len(report["dialogs"])
+    try:
+        try:
+            fr.locator(selector).first.click(timeout=3_000)
+            out["pressed"] = "mouse"
+        except Exception:  # noqa: BLE001 - covered (the Excel pop-up sits over it): fire its own click handler
+            out["pressed"] = "script" if fr.evaluate("sel => { const e = document.querySelector(sel); if (!e) return false; "
+                                                     "e.click(); return true; }", selector) else False
+        for _ in range(20):
+            if job.is_closed():
+                break
+            job.wait_for_timeout(500)
+    except Exception as exc:  # noqa: BLE001 - the window may close while waiting
+        if not job.is_closed():
+            out["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+    finally:
+        guard.record_only = None
+        guard.closing = False
+        report["_closing"] = False
+    out["closed_by_erp"] = job.is_closed()
+    out["dialogs"] = report["dialogs"][d0:]
+    return out
+
+
 def download_job_data(job, report: dict, target: Path) -> dict:
     """Press "Download Job Data" once with the guard armed for its one request; wait for the file."""
     guard: PullGuard = report["_job_guard"]
@@ -393,21 +462,34 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_clic
     return out
 
 
-def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: str = "Customs - IMP",
-                   older_than_days: int = 2, span_days: int = 30, be_type: str = "", discover: bool = True,
-                   accept_portal_prompt: bool = False, dry_click: bool = False, end_other_session: bool = False,
-                   headless: bool = True, template_id: str | None = None,
-                   url: str | None = None, user: str | None = None, password: str | None = None,
-                   branch: str | None = None) -> dict:
-    """Phase 2a: log in with the spare explorer user, find job_no (empty = the list's first job) in the job list, open it read-only,
-    open its Excel pop-up and record it, close without saving, log out. Returns the report (also
-    written to uploads/erp_learning/pull/<stamp>/report.json and logged as an ErpLearningRun).
+def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = None, mode: str = "Air",
+                   module: str = "Customs - IMP", older_than_days: int = 2, span_days: int = 30, be_type: str = "",
+                   discover: bool = True, accept_portal_prompt: bool = False, dry_click: bool = False,
+                   dry_close: bool = False, end_other_session: bool = False, headless: bool = True,
+                   template_id: str | None = None, url: str | None = None, user: str | None = None,
+                   password: str | None = None, branch: str | None = None) -> dict:
+    """Log in with the spare explorer user and, for each job: find it in the job list, open it
+    read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
+    Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
+    own Close (releases the lock); finally log out. Returns the report (also written to
+    uploads/erp_learning/pull/<stamp>/report.json and logged as an ErpLearningRun).
+
+    job_no: one job (empty with discover = the list's first job); its results are at the report's top
+    level. jobs: a batch [{"job_no": ..., "age_days": n}] in ONE login (download only); age_days narrows
+    the list's date range to that job's day. Results in report["jobs"]. A job that does not close
+    properly stops the batch.
 
     accept_portal_prompt: answer OK when opening the pop-up asks "You have logged in from another web
     portal, kill the other session?" - that is the spare user's own other session. Off = Cancel.
     dry_click: also press "Download Job Data" with EVERY request blocked and recorded (what it would
-    send - addresses and field names, no values); nothing reaches the ERP."""
-    if not discover and not job_no:
+    send - addresses and field names, no values); nothing reaches the ERP.
+    dry_close: press the job's own Close with every request blocked and recorded (to learn what
+    releases the lock); the window is then shut. Otherwise Close is pressed for real once
+    CLOSE_CALLS is learned."""
+    batch = jobs is not None
+    if batch and (discover or not jobs):
+        raise ValueError("a batch downloads, and needs at least one job")
+    if not batch and not discover and not job_no:
         raise ValueError("downloading needs the job number")
     st = get_settings()
     url = url or st.liveimpex_explorer_url
@@ -424,9 +506,11 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
     db.add(run)
     db.commit()
     guard = ex.RequestGuard()
-    report: dict = {"run_id": run.id, "mode": "discover" if discover else "download", "job_no": job_no, "login": "", "logged_out": False,
-                    "dialogs": [], "portal_prompt": "", "job": {}, "popup": {}, "blocked_requests": [],
-                    "non_get_requests": [], "error": "", "_guard": guard}
+    report: dict = {"run_id": run.id, "mode": "discover" if discover else "download", "job_no": job_no, "login": "",
+                    "logged_out": False, "dialogs": [], "portal_prompt": "", "job": {}, "popup": {},
+                    "blocked_requests": [], "non_get_requests": [], "error": "", "_guard": guard}
+    todo = list(jobs) if batch else [{"job_no": job_no, "age_days": None}]
+    results: list[dict] = []
     started = time.time()
 
     from playwright.sync_api import sync_playwright
@@ -445,9 +529,13 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                 accept = False
                 if report.get("_signing_out") and d.type == "confirm" and ex.SIGN_OUT_PROMPT.search(msg):
                     accept = True
+                elif (report.get("_closing") and d.type == "confirm" and CLOSE_PROMPT.search(msg)
+                      and not NOT_CLOSE.search(msg)):
+                    accept = True                          # "Are you sure you want to close the form?"
                 elif (d.type == "confirm" and PORTAL_PROMPT.search(msg) and report.get("_in_popup")
-                      and accept_portal_prompt and not report["portal_prompt"]):
-                    report["portal_prompt"] = f"accepted: {msg}"
+                      and accept_portal_prompt and not report.get("_portal_ok")):
+                    report["portal_prompt"] = report["portal_prompt"] or f"accepted: {msg}"
+                    report["_portal_ok"] = True                # once per job (reset when the next job opens)
                     accept = True
                 elif (d.type == "confirm" and PORTAL_PROMPT.search(msg) and end_other_session
                       and not report.get("session_ended") and not report.get("_in_popup")):
@@ -465,7 +553,70 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                 if report.get("_job_guard"):
                     p.route("**/*", report["_job_guard"].handle)
             ctx.on("page", _new_tab)
-            job = None
+
+            def _one(item: dict, list_page) -> dict:
+                """One job's cycle. Always tries to close the job, even after an error."""
+                jno = item["job_no"]
+                jr: dict = {"job_no": jno, "job": {}, "popup": {}, "error": ""}
+                report["_portal_ok"] = False
+                jstamp = f"{stamp}-{len(results) + 1:02d}"
+                job = None
+                try:
+                    if item.get("age_days") is not None:
+                        listing = ex.pick_jobs(list_page, mode=mode, older_than_days=max(int(item["age_days"]) - 1, 0),
+                                               span_days=3, pick=5, be_type=be_type)
+                        jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "error")}
+                    if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(todo)):
+                        raise TimeoutError("time limit reached")
+                    job = _open_job_window(list_page, ctx, jno)
+                    job.route("**/*", report["_job_guard"].handle)
+                    jr["job"]["opened"] = True
+                    job.wait_for_load_state("domcontentloaded", timeout=30_000)
+                    ex._settle(job, 3000)
+                    shot = folder / f"{jstamp}-job.png"
+                    job.screenshot(path=str(shot), full_page=True)
+                    jr["job"]["screenshot"] = str(shot)
+                    report["_in_popup"] = True
+                    if discover:
+                        jr["popup"] = discover_popup(job, ctx, folder, jstamp, report, dry_click=dry_click)
+                    else:
+                        jr["popup"] = discover_popup(job, ctx, folder, jstamp, report, inspect=False)
+                        if any(st_.get("error") for st_ in jr["popup"]["steps"]):
+                            raise RuntimeError("the Excel pop-up did not open")
+                        target = final_folder() / f"{_safe(jno)}_{stamp}.xlsx"
+                        jr["download"] = download_job_data(job, report, target)
+                        if jr["download"].get("error"):
+                            raise RuntimeError(f"download: {jr['download']['error']}")
+                except Exception as exc:  # noqa: BLE001 - reported; the job is still closed
+                    logger.warning("final pull failed for %s", jno, exc_info=True)
+                    jr["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                    try:
+                        eshot = folder / f"{jstamp}-error.png"
+                        (job if job is not None and not job.is_closed() else list_page).screenshot(path=str(eshot), full_page=True)
+                        jr["error_screenshot"] = str(eshot)
+                    except Exception:  # noqa: BLE001
+                        pass
+                finally:
+                    report["_in_popup"] = False
+                    if job is not None and not job.is_closed():
+                        for extra in [x for x in ctx.pages if x not in (page, list_page, job) and not x.is_closed()]:
+                            try:                           # a pop-up window first, so the job screen is on top
+                                extra.close(run_before_unload=False)
+                            except Exception:  # noqa: BLE001
+                                pass
+                        try:
+                            jr["close"] = close_job(job, report, record=dry_close)
+                        except Exception as exc:  # noqa: BLE001
+                            jr["close"] = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+                        if not job.is_closed():
+                            try:                           # Close not learned / did not work: shut, never saved
+                                job.close(run_before_unload=False)
+                            except Exception:  # noqa: BLE001
+                                pass
+                    jr["job"]["closed"] = job is None or job.is_closed()
+                return jr
+
+            mod_page = None
             try:
                 ok, why = ex.do_login(page, url, user, password, guard, branch=branch, report=report)
                 report["login"] = "ok" if ok else why
@@ -476,58 +627,42 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                 mod = ex.open_module(page, ctx, ex.capture_page(page), module)
                 if not mod.get("captured"):
                     raise RuntimeError(f"module {module!r} did not open: {mod.get('error', '')}")
-                listing = ex.pick_jobs(mod["page"], mode=mode, older_than_days=older_than_days,
-                                       span_days=span_days, pick=5, be_type=be_type)
-                report["list"] = {k: listing.get(k) for k in ("mode", "date_range", "rows_found", "error")}
-                report["list"]["jobs_seen"] = [j.get("job_no") for j in listing.get("picked", [])]
-                if not job_no:                     # discover: any job of the list shows the pop-up
-                    job_no = report["job_no"] = (report["list"]["jobs_seen"] or [""])[0]
-                    if not job_no:
-                        raise LookupError("no job in the list to open")
-                if time.time() - started > PULL_TIME_LIMIT_S:
-                    raise TimeoutError("time limit reached")
+                mod_page = mod["page"]
                 report["_job_guard"] = PullGuard(ex.JobScreenGuard(guard))
-                job = _open_job_window(mod["page"], ctx, job_no)
-                job.route("**/*", report["_job_guard"].handle)
-                report["job"]["opened"] = True
-                job.wait_for_load_state("domcontentloaded", timeout=30_000)
-                ex._settle(job, 3000)
-                shot = folder / f"{stamp}-job.png"
-                job.screenshot(path=str(shot), full_page=True)
-                report["job"]["screenshot"] = str(shot)
-                report["_in_popup"] = True
-                if discover:
-                    report["popup"] = discover_popup(job, ctx, folder, stamp, report, dry_click=dry_click)
-                else:
-                    report["popup"] = discover_popup(job, ctx, folder, stamp, report, inspect=False)
-                    if any(st_.get("error") for st_ in report["popup"]["steps"]):
-                        raise RuntimeError("the Excel pop-up did not open")
-                    target = final_folder() / f"{_safe(job_no)}_{stamp}.xlsx"
-                    report["download"] = download_job_data(job, report, target)
-                    if report["download"].get("error"):
-                        raise RuntimeError(f"download: {report['download']['error']}")
-                report["_in_popup"] = False
-            except Exception as exc:  # noqa: BLE001 - reported; the job is still closed and the user logged out
+                if not batch:
+                    listing = ex.pick_jobs(mod_page, mode=mode, older_than_days=older_than_days,
+                                           span_days=span_days, pick=5, be_type=be_type)
+                    report["list"] = {k: listing.get(k) for k in ("mode", "date_range", "rows_found", "error")}
+                    report["list"]["jobs_seen"] = [j.get("job_no") for j in listing.get("picked", [])]
+                    if not job_no:                     # discover: any job of the list shows the pop-up
+                        job_no = report["job_no"] = todo[0]["job_no"] = (report["list"]["jobs_seen"] or [""])[0]
+                        if not job_no:
+                            raise LookupError("no job in the list to open")
+                for item in todo:
+                    jr = _one(item, mod_page)
+                    results.append(jr)
+                    if not jr["job"]["closed"] or (not dry_close and (jr.get("close") or {}).get("error")):
+                        report["error"] = f"{item['job_no']}: the job did not close properly - batch stopped"
+                        break
+            except Exception as exc:  # noqa: BLE001 - reported; the user is still logged out
                 logger.warning("final pull failed", exc_info=True)
-                report["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                report["error"] = report["error"] or f"{type(exc).__name__}: {str(exc)[:300]}"
                 try:
-                    p = job or page
                     eshot = folder / f"{stamp}-error.png"
-                    p.screenshot(path=str(eshot), full_page=True)
+                    page.screenshot(path=str(eshot), full_page=True)
                     report["error_screenshot"] = str(eshot)
                 except Exception:  # noqa: BLE001
                     pass
             finally:
                 report["_in_popup"] = False
-                for p in list(ctx.pages):                 # the job window and any pop-up: closed, never saved
-                    if p is page or p.is_closed():
+                for p in list(ctx.pages):                 # anything still open: shut, never saved
+                    if p is page or p is mod_page or p.is_closed():
                         continue
-                    if p is job or report["job"].get("opened"):
+                    if results or report["job"].get("opened"):
                         try:
                             p.close(run_before_unload=False)
                         except Exception:  # noqa: BLE001
                             pass
-                report["job"]["closed"] = job is None or job.is_closed()
                 report["_signing_out"] = True
                 if guard.logged_in:
                     try:
@@ -542,21 +677,33 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                     browser.close()
                 except Exception:  # noqa: BLE001
                     pass
-    for k in ("_guard", "_job_guard", "_signing_out", "_in_popup"):
+    for k in ("_guard", "_job_guard", "_signing_out", "_in_popup", "_closing", "_portal_ok"):
         report.pop(k, None)
-    if (report.get("download") or {}).get("saved") and not report["error"]:
-        try:
-            report["final"] = record_final(db, report["download"]["saved"], job_no, template_id=template_id)
-        except Exception as exc:  # noqa: BLE001 - the file is kept; reading can be run again
-            report["final"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+    for jr in results:
+        if (jr.get("download") or {}).get("saved") and not jr["error"]:
+            try:
+                jr["final"] = record_final(db, jr["download"]["saved"], jr["job_no"], template_id=template_id)
+            except Exception as exc:  # noqa: BLE001 - the file is kept; reading can be run again
+                jr["final"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+    if batch:
+        report["jobs"] = results
+    elif results:
+        one = results[0]
+        report["error"] = report["error"] or one["error"]
+        for k in ("job", "popup", "download", "close", "final", "error_screenshot"):
+            if k in one:
+                report[k] = one[k]
     (folder / "report.json").write_text(json.dumps(report, indent=2))
     run.status = "failed" if report["error"] else "done"
     run.finished_at = datetime.now(timezone.utc)
     run.error = report["error"][:2000]
-    run.counts = {"blocked": len(report["blocked_requests"]), "windows": len(report["popup"].get("windows", []))}
-    run.report = {"folder": str(folder), "job_no": job_no, "mode": report["mode"],
-                  "file": (report.get("download") or {}).get("saved", ""),
-                  "snapshot_id": (report.get("final") or {}).get("snapshot_id", "")}
+    run.counts = {"jobs": len(results), "downloaded": sum(1 for r in results if (r.get("download") or {}).get("saved")),
+                  "snapshots": sum(1 for r in results if (r.get("final") or {}).get("snapshot_id")),
+                  "blocked": len(report["blocked_requests"])}
+    run.report = {"folder": str(folder), "mode": report["mode"],
+                  "jobs": [{"job_no": r["job_no"], "error": r["error"][:200],
+                            "file": (r.get("download") or {}).get("saved", ""),
+                            "snapshot_id": (r.get("final") or {}).get("snapshot_id", "")} for r in results]}
     db.commit()
     report["folder"] = str(folder)
     return report
