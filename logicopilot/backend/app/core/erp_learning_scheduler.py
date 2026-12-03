@@ -42,7 +42,7 @@ def _aware(d: datetime | None) -> datetime | None:
     return d.replace(tzinfo=timezone.utc) if d is not None and d.tzinfo is None else d
 
 
-def request_run(db, *, limit: int, by: str) -> dict:
+def request_run(db, *, limit: int, by: str, stream: str = "") -> dict:
     """Website side of "Run now": write a request for the scheduler. One at a time."""
     from app.models.erp_learning import ErpLearningRun
 
@@ -51,7 +51,8 @@ def request_run(db, *, limit: int, by: str) -> dict:
     if busy is not None:
         return {"error": f"a learning run is already {busy.status}", "run": run_out(busy)}
     run = ErpLearningRun(kind=KIND, status="requested", counts={},
-                         report={"trigger": "manual", "limit": limit, "by": by, "requested_at": _now().isoformat()})
+                         report={"trigger": "manual", "limit": limit, "stream": stream, "by": by,
+                                 "requested_at": _now().isoformat()})
     db.add(run)
     db.commit()
     return {"run": run_out(run)}
@@ -60,7 +61,7 @@ def request_run(db, *, limit: int, by: str) -> dict:
 def run_out(r) -> dict:
     rep = r.report or {}
     return {"id": r.id, "status": r.status, "trigger": rep.get("trigger", ""), "by": rep.get("by", ""),
-            "limit": rep.get("limit"), "counts": r.counts or {}, "error": r.error or "",
+            "limit": rep.get("limit"), "stream": rep.get("stream", ""), "counts": r.counts or {}, "error": r.error or "",
             "result": rep.get("result"), "progress": rep.get("progress"),
             "requested_at": rep.get("requested_at"),
             "started_at": r.started_at.isoformat() if r.started_at else None,
@@ -129,7 +130,7 @@ def _last_json(out: str) -> dict | None:
     return None
 
 
-def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
+def _execute(run_id: str, *, manual: bool, limit: int | None, stream: str = "") -> None:
     """Run one learning run in its own process and record the outcome on the run row."""
     from app.db.session import SessionLocal
     from app.models.erp_learning import ErpLearningRun
@@ -139,12 +140,15 @@ def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
         cmd += ["--limit", str(limit)]
     if manual:
         cmd += ["--any-time", "--even-if-off"]
+    if stream:
+        cmd += ["--stream", stream]
+    timeout = max(RUN_TIMEOUT_SECONDS, int(limit or 0) * 180)    # about a minute a job; three to be safe
     status, error, result = "failed", "", None
     try:
         import os
 
         env = {**os.environ, "CARGORA_LEARNING_RUN_ID": run_id}       # the run reports its progress there
-        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS, env=env)
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=timeout, env=env)
         out = (p.stdout or "").strip()
         result = _last_json(out)
         if p.returncode != 0 or result is None:
@@ -157,7 +161,7 @@ def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
             if errs:
                 error = "; ".join(errs)[:600]
     except subprocess.TimeoutExpired:
-        error = f"stopped after {RUN_TIMEOUT_SECONDS // 60} minutes"
+        error = f"stopped after {timeout // 60} minutes"
     except Exception as exc:  # noqa: BLE001 - recorded on the run, never raised into the loop
         error = f"{type(exc).__name__}: {str(exc)[:300]}"
     db = SessionLocal()
@@ -186,7 +190,8 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
     if req is not None:
         req.status, req.started_at = "running", now
         db.commit()
-        execute(req.id, manual=True, limit=int((req.report or {}).get("limit") or 1))
+        rep = req.report or {}
+        execute(req.id, manual=True, limit=int(rep.get("limit") or 1), stream=str(rep.get("stream") or ""))
         return "manual"
     if not learning_enabled(db) or not in_erp_visiting_hours(now, db):
         return "idle"

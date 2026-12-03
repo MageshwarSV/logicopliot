@@ -466,3 +466,21 @@ def test_shadow_tells_its_progress_and_keeps_to_the_branch(db_session, session_f
     assert [s["step"] for s in steps] == ["sent", "login", "download", "compare"]
     get_system_settings(db_session).erp_learning_schedule = None
     db_session.commit()
+
+
+def test_a_big_manual_run_logs_in_ten_jobs_at_a_time(db_session, session_factory, tmp_path, monkeypatch):
+    st = get_settings()
+    _learning_on(db_session)
+    monkeypatch.setattr(st, "uploads_dir", str(tmp_path))
+    for i in range(12):
+        _due_job(db_session, days_ago=3, ref=f"BLR/AI/{5000 + i}/26-27")
+    real = el.record_sent
+    monkeypatch.setattr(el, "record_sent", lambda db, jid, **kw: real(db, jid, session_factory=session_factory, **kw))
+    logins = []
+
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt):
+        logins.append(len(jobs))
+        return {"run_id": "r", "error": "", "jobs": [{"job_no": j["job_no"], "error": "x", "final": {}} for j in jobs]}
+    out = el.run_shadow(db_session, any_time=True, limit=12, pull=fake_pull)
+    assert logins == [10, 2] and len(out["due"]) == 12
+    assert el.run_shadow(db_session, any_time=True, limit=5, pull=fake_pull, stream="Sea Import")["due"] == []

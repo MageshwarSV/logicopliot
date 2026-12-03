@@ -1518,26 +1518,29 @@ function inActionNote(r: SkillRule) {
 /** One switch per customer: off = approved skills are only checked against the ERP's final values;
  *  on = they set values in that customer's ERP Excel (the job keeps what was read; a value the
  *  operator corrected by hand wins). Skills that are often wrong pause themselves. */
+type SwitchTab = "learn" | "apply" | "run" | "history";
+const SWITCH_TABS: { key: SwitchTab; label: string; icon: string }[] = [
+  { key: "learn", label: "1. Learn from ERP", icon: "🗄" },
+  { key: "apply", label: "2. Apply skills to jobs", icon: "🧩" },
+  { key: "run", label: "3. Eligibility & Run now", icon: "▶" },
+  { key: "history", label: "4. History & Logs", icon: "🕘" },
+];
+
+/** Settings > Switches: every switch of self-learning, in four tabs - learning from the ERP (switch +
+ *  schedule), applying skills per customer, the jobs eligible now with Run now, and the run history. */
 function ApplyPanel() {
+  const [tab, setTab] = useState<SwitchTab>("learn");
   const [data, setData] = useState<api.ApplyOverview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => { api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the customers."))); }, []);
+  const reload = () => api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the switches.")));
+  useEffect(() => { void reload(); }, []);
   const going = data?.learning.current;
-  useEffect(() => {                                   // follow a Run now until it finishes
+  useEffect(() => {                                   // follow a run until it finishes
     if (!going) return;
     const t = window.setInterval(() => { api.getApply().then(setData).catch(() => undefined); }, 5000);
     return () => window.clearInterval(t);
   }, [going?.id, going?.status]);
-  const [runLimit, setRunLimit] = useState(1);
-  const runNow = async () => {
-    if (!window.confirm(`Manual run: learn now for ${runLimit} job${runLimit === 1 ? "" : "s"}?\n\nWithin a minute the ERP server logs in to the ERP with the spare read-only login, downloads the final data of the ${runLimit} oldest due job${runLimit === 1 ? "" : "s"}, compares and suggests skills - even with learning switched off. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in" and nothing happens.`)) return;
-    setBusy("run"); setError("");
-    try {
-      await api.runLearningNow(runLimit);
-      setData(await api.getApply());
-    } catch (e) { setError(apiError(e, "Could not start the run.")); } finally { setBusy(null); }
-  };
   const flipLearning = async () => {
     if (!data) return;
     const on = !data.learning.on;
@@ -1565,107 +1568,207 @@ function ApplyPanel() {
       setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, [kind]: { ...x[kind], enabled: out.enabled } } : x)) });
     } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
   };
+  const box = "rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900";
   return (
     <section className="grid gap-4">
       <div>
         <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Switches</h2>
-        <p className="mt-1 max-w-3xl text-sm text-slate-500">Every switch of self-learning in one place: learning from the ERP, and applying created and Cargora-learned skills to a customer's jobs.</p>
+        <p className="mt-1 text-sm text-slate-500">Control how Cargora learns from the ERP and applies skills to customer jobs.</p>
+      </div>
+      <div className="flex flex-wrap gap-1 border-b border-slate-200 dark:border-slate-800">
+        {SWITCH_TABS.map((t) => (
+          <button key={t.key} type="button" onClick={() => setTab(t.key)}
+            className={`-mb-px flex items-center gap-2 rounded-t-lg border px-4 py-2.5 text-sm font-semibold ${tab === t.key
+              ? "border-violet-600 bg-violet-600 text-white" : "border-transparent text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+            <span aria-hidden>{t.icon}</span>{t.label}
+          </button>
+        ))}
       </div>
       {error && <p className="text-sm text-rose-600">{error}</p>}
+      {going && tab !== "run" && (
+        <button type="button" onClick={() => setTab("run")} className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-left dark:border-amber-500/30 dark:bg-amber-500/10">
+          <RunLine r={going} live />
+        </button>
+      )}
       {data === null ? <p className="text-sm text-slate-400">Loading…</p> : (
         <>
-          <div className="flex flex-wrap items-start gap-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="min-w-0 flex-1">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">1 · Learn from the ERP <span className="text-sm font-normal text-slate-500">- the switch turns the night schedule on / off</span></h3>
-              <p className="mt-1 text-sm text-slate-500">
-                At night ({data.learning.hours}, India time) the ERP server logs in to the ERP with the spare read-only login every
-                {" "}{data.learning.every_minutes} minutes, downloads the final data of up to {data.learning.batch} jobs sent 2+ days ago,
-                compares it with what Cargora sent, and suggests skills from corrections that repeat. Nothing in the jobs or the ERP is changed.
-              </p>
-              <p className="mt-2 text-xs text-slate-500">
-                {data.learning.changed_by ? <>Switched {data.learning.on ? "on" : "off"} by {data.learning.changed_by}{data.learning.changed_at ? ` · ${formatDateTime(data.learning.changed_at)}` : ""}</> : "Never switched on."}
-              </p>
+          {tab === "learn" && (
+            <div className={box}>
+              <div className="flex flex-wrap items-start gap-4">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-xl dark:bg-violet-500/15">🗄</span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Learn from the ERP</h3>
+                  <p className="text-sm text-slate-500">Cargora logs in to the ERP on the schedule below with the spare read-only login, downloads the final data of jobs it sent, and suggests skills from corrections that repeat. Nothing in the jobs or the ERP is changed.</p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {data.learning.changed_by ? <>Switched {data.learning.on ? "on" : "off"} by {data.learning.changed_by}{data.learning.changed_at ? ` · ${formatDateTime(data.learning.changed_at)}` : ""}</> : "Never switched on."}
+                    {" "}The switch turns the night schedule on / off; a manual run (tab 3) works either way.
+                  </p>
+                </div>
+                <Switch on={data.learning.on} busy={busy === "learning"} onClick={flipLearning} label={data.learning.on ? "On" : "Off"} />
+              </div>
               <ScheduleEditor sch={data.learning.schedule}
                 onSaved={(sch) => setData((d) => d && { ...d, learning: { ...d.learning, schedule: sch, every_minutes: sch.every_minutes, batch: sch.batch, hours: `${sch.from_hour}-${sch.to_hour}` } })} />
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-                <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">Test it now:</span>
-                <select value={runLimit} onChange={(e) => setRunLimit(Number(e.target.value))} className={field} aria-label="Jobs" disabled={!!going}>
-                  {[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n} job{n === 1 ? "" : "s"}</option>)}
-                </select>
-                <button type="button" className={btnPrimary} disabled={!!going || busy === "run"} onClick={runNow}>
-                  {busy === "run" ? "Asking…" : "Run now"}
-                </button>
-                {going ? <RunLine r={going} live /> : data.learning.last_learning_run && <RunLine r={data.learning.last_learning_run} />}
-              </div>
-              <p className="mt-1 text-xs text-slate-400">Run now works even when learning is off, and in the daytime. Every run is listed in Learning › Night runs.</p>
             </div>
-            <Switch on={data.learning.on} busy={busy === "learning"} onClick={flipLearning} label={data.learning.on ? "On" : "Off"} />
-          </div>
+          )}
 
-          <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
-            <div className="max-w-3xl">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">2 · Apply skills to jobs (per customer, per kind of skill)</h3>
-              <p className="mt-1 text-sm text-slate-500">
-                Two kinds of skill, switched separately: <b>created skills</b> (taught by a person) and <b>Cargora-learned skills</b>
-                (suggested from ERP corrections, then approved). Off: approved skills are only checked against what the ERP finally held
-                (preview). On: they set their values in that customer's ERP Excel. The job screen keeps what was read, and a value the
-                operator corrected by hand always wins.
+          {tab === "apply" && (
+            <div className="grid gap-3">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <p className="max-w-3xl text-sm text-slate-500">
+                  Two kinds of skill, switched separately per customer: <b>created skills</b> (taught by a person) and <b>Cargora-learned skills</b>
+                  (suggested from ERP corrections, then approved). Off: approved skills are only checked against what the ERP finally held
+                  (preview). On: they set their values in that customer's ERP Excel. The job screen keeps what was read, and a value the
+                  operator corrected by hand always wins. Each skill also has its own Active / Off switch in All skills.
+                </p>
+                <button type="button" className={btn} disabled={busy === "all" || !data.customers.some((c) => c.created.enabled || c.learned.enabled)} onClick={allOff}>Switch all off</button>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                <table className="w-full text-sm">
+                  <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
+                    <th className="px-4 py-3">Customer</th>
+                    {(["created", "learned"] as const).map((k) => (
+                      <th key={k} className={`border-t-4 px-3 py-3 ${k === "created" ? "border-t-sky-500" : "border-t-fuchsia-500"} ${ORIGIN_TONE[k].tint}`}>
+                        <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />{ORIGIN_LABEL[k]}</span>
+                        <span className="font-normal"> ({k === "created" ? "taught by a person" : "from ERP corrections"})</span>
+                      </th>
+                    ))}
+                  </tr></thead>
+                  <tbody>
+                    {data.customers.map((c) => (
+                      <tr key={c.id} className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
+                        <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-50">{c.name}</td>
+                        {(["created", "learned"] as const).map((kind) => {
+                          const k = c[kind];
+                          const checked = k.right + k.wrong;
+                          const pct = checked ? Math.round((k.right / checked) * 100) : null;
+                          return (
+                            <td key={kind} className={`px-3 py-3 ${ORIGIN_TONE[kind].tint}`}>
+                              <div className="flex items-start gap-3">
+                                <Switch on={k.enabled} busy={busy === `${c.id}-${kind}`} onClick={() => flip(c, kind)} />
+                                <div className="text-xs text-slate-500">
+                                  <div>{k.approved} approved{k.paused > 0 && <span className="text-orange-700 dark:text-orange-300"> · {k.paused} paused</span>}</div>
+                                  <div>{pct === null ? "not checked yet" : <span className={pct >= data.watch.min_accuracy * 100 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>right {pct}% ({k.right} of {checked})</span>}
+                                    {k.applied > 0 && <> · applied {k.applied}</>}</div>
+                                </div>
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-xs text-slate-500">
+                Watch: a skill right on fewer than {Math.round(data.watch.min_accuracy * 100)}% of its last {data.watch.last} checked jobs
+                (at least {data.watch.min_checks}) is paused by itself and stops applying until it is approved again.
+                {data.trade_wide_approved.created + data.trade_wide_approved.learned > 0 && <> Trade-wide skills ({data.trade_wide_approved.created} created, {data.trade_wide_approved.learned} Cargora-learned) apply to every customer switched on for that kind.</>}
               </p>
             </div>
-            <button type="button" className={btn} disabled={busy === "all" || !data.customers.some((c) => c.created.enabled || c.learned.enabled)} onClick={allOff}>Switch all off</button>
-          </div>
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-            <table className="w-full text-sm">
-              <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
-                <th className="px-4 py-3">Customer</th>
-                {(["created", "learned"] as const).map((k) => (
-                  <th key={k} className={`border-t-4 px-3 py-3 ${k === "created" ? "border-t-sky-500" : "border-t-fuchsia-500"} ${ORIGIN_TONE[k].tint}`}>
-                    <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />{ORIGIN_LABEL[k]}</span>
-                    <span className="font-normal"> ({k === "created" ? "taught by a person" : "from ERP corrections"})</span>
-                  </th>
-                ))}
-              </tr></thead>
-              <tbody>
-                {data.customers.map((c) => (
-                  <tr key={c.id} className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
-                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-50">{c.name}</td>
-                    {(["created", "learned"] as const).map((kind) => {
-                      const k = c[kind];
-                      const checked = k.right + k.wrong;
-                      const pct = checked ? Math.round((k.right / checked) * 100) : null;
-                      return (
-                        <td key={kind} className={`px-3 py-3 ${ORIGIN_TONE[kind].tint}`}>
-                          <div className="flex items-start gap-3">
-                            <Switch on={k.enabled} busy={busy === `${c.id}-${kind}`} onClick={() => flip(c, kind)} />
-                            <div className="text-xs text-slate-500">
-                              <div>{k.approved} approved{k.paused > 0 && <span className="text-orange-700 dark:text-orange-300"> · {k.paused} paused</span>}</div>
-                              <div>{pct === null ? "not checked yet" : <span className={pct >= data.watch.min_accuracy * 100 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>right {pct}% ({k.right} of {checked})</span>}
-                                {k.applied > 0 && <> · applied {k.applied}</>}</div>
-                            </div>
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="text-xs text-slate-500">
-            Watch: a skill right on fewer than {Math.round(data.watch.min_accuracy * 100)}% of its last {data.watch.last} checked jobs
-            (at least {data.watch.min_checks}) is paused by itself and stops applying until it is approved again.
-            {data.trade_wide_approved.created + data.trade_wide_approved.learned > 0 && <> Trade-wide skills ({data.trade_wide_approved.created} created, {data.trade_wide_approved.learned} Cargora-learned) apply to every customer switched on for that kind.</>}
-          </p>
+          )}
+
+          {tab === "run" && <EligibleRunNow data={data} onStarted={() => void reload()} onEditSchedule={() => setTab("learn")} />}
+          {tab === "history" && <NightRuns />}
         </>
       )}
     </section>
   );
 }
 
+/** Tab 3: the jobs ready to learn from now (with the saved schedule's streams, branches and dates),
+ *  and a manual run of all of them, a number of them, or one stream. */
+function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOverview; onStarted: () => void; onEditSchedule: () => void }) {
+  const [el, setEl] = useState<api.LearningEligible | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"all" | "some" | "stream">("some");
+  const [some, setSome] = useState(10);
+  const [stream, setStream] = useState("Air Import");
+  const [streamN, setStreamN] = useState(20);
+  const load = () => api.getLearningEligible().then((x) => {
+    setEl(x);
+    const first = x.streams.find((s) => s.supported && s.on) || x.streams.find((s) => s.supported);
+    if (first && !x.streams.some((s) => s.stream === stream && s.supported)) setStream(first.stream);
+  }).catch((e) => setError(apiError(e, "Could not count the eligible jobs.")));
+  useEffect(() => { void load(); }, []);                    // eslint-disable-line react-hooks/exhaustive-deps
+  const going = data.learning.current;
+  const sch = data.learning.schedule;
+  const total = el?.total ?? 0;
+  const pick = mode === "all" ? { limit: total, stream: "" } : mode === "some" ? { limit: some, stream: "" } : { limit: streamN, stream };
+  const run = async () => {
+    if (!pick.limit) { setError("No job to run."); return; }
+    const what = pick.stream ? `${pick.limit} ${pick.stream} job${pick.limit === 1 ? "" : "s"}` : `${pick.limit} job${pick.limit === 1 ? "" : "s"}`;
+    const mins = Math.max(2, Math.round(pick.limit * 1.1));
+    if (!window.confirm(`Manual run: learn now from ${what}?\n\nThe ERP server logs in to the ERP with the spare read-only login (10 jobs per login), downloads each job's final data, closes each job with its own Close, compares and suggests skills. About ${mins} minutes. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in".`)) return;
+    setBusy(true); setError("");
+    try { await api.runLearningNow(pick.limit, pick.stream); onStarted(); }
+    catch (e) { setError(apiError(e, "Could not start the run.")); } finally { setBusy(false); }
+  };
+  const tiles = (el?.streams || []);
+  const icon = (s: string) => (s.toLowerCase().startsWith("sea") ? "🚢" : "✈️");
+  const radio = "flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200";
+  const num = `${field} w-20`;
+  return (
+    <div className="grid gap-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Eligible jobs to run now</h3>
+            <p className="text-sm text-slate-500">
+              Jobs ready for learning with the saved settings: {Object.keys(sch.streams).join(", ") || "no stream"}
+              {" · "}{sch.branches.length ? `branch ${sch.branches.join(", ")}` : "every branch"}
+              {" · "}{sch.sent_from || sch.sent_to ? `sent ${sch.sent_from || "…"} to ${sch.sent_to || "today"}` : "sent in the last 14 days"}
+              {" · "}<button type="button" className="font-semibold text-violet-600 hover:underline" onClick={onEditSchedule}>change</button>
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <button type="button" className={btn} onClick={() => { setEl(null); void load(); }}>↻ Refresh</button>
+            {el && <span className="text-xs text-slate-400">Last checked: {formatDateTime(el.checked_at)}</span>}
+          </div>
+        </div>
+        {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
+        <div className="mt-4 grid gap-0 overflow-hidden rounded-xl border border-slate-200 sm:grid-cols-[minmax(12rem,1.3fr)_repeat(auto-fit,minmax(9rem,1fr))] dark:border-slate-800">
+          <div className="flex items-center gap-3 bg-violet-50 p-4 dark:bg-violet-500/10">
+            <span className="text-2xl" aria-hidden>🗂</span>
+            <div><p className="text-3xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{el ? total : "…"}</p><p className="text-sm text-slate-600 dark:text-slate-300">Eligible jobs</p></div>
+          </div>
+          {tiles.map((s) => (
+            <div key={s.stream} title={!s.supported ? "Not possible yet - the learning run reads the ERP's import job list" : !s.on ? "Not ticked in the schedule" : ""}
+              className={`flex items-center gap-3 border-l border-slate-100 p-4 dark:border-slate-800 ${!s.supported || !s.on ? "opacity-50" : ""}`}>
+              <span className="text-xl" aria-hidden>{icon(s.stream)}</span>
+              <div><p className="text-xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{s.jobs}</p>
+                <p className="text-xs text-slate-500">{s.stream}{!s.supported ? " · not yet" : !s.on ? " · not ticked" : ""}</p></div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl bg-slate-50 p-4 dark:bg-slate-800/40">
+          <span className="text-sm font-bold text-slate-900 dark:text-slate-50">Run now</span>
+          <label className={radio}><input type="radio" checked={mode === "all"} onChange={() => setMode("all")} />All eligible jobs ({total})</label>
+          <label className={radio}><input type="radio" checked={mode === "some"} onChange={() => setMode("some")} />Run only
+            <input type="number" min={1} max={500} className={num} value={some} onFocus={() => setMode("some")} onChange={(e) => setSome(Math.min(500, Math.max(1, Number(e.target.value) || 1)))} />jobs</label>
+          <label className={radio}><input type="radio" checked={mode === "stream"} onChange={() => setMode("stream")} />Run only
+            <select className={`${field} pr-7`} value={stream} onFocus={() => setMode("stream")} onChange={(e) => setStream(e.target.value)}>
+              {tiles.filter((s) => s.supported).map((s) => <option key={s.stream} value={s.stream}>{s.stream}</option>)}
+            </select>
+            for <input type="number" min={1} max={500} className={num} value={streamN} onFocus={() => setMode("stream")} onChange={(e) => setStreamN(Math.min(500, Math.max(1, Number(e.target.value) || 1)))} />jobs</label>
+          <button type="button" className={`${btnPrimary} ml-auto !px-5 !py-2`} disabled={!!going || busy || !el} onClick={run}>
+            {busy ? "Asking…" : going ? "A run is going…" : "▶ Run now"}
+          </button>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">ⓘ A manual run works even with learning off and in the daytime; it logs in 10 jobs at a time. The night schedule (tab 1) carries on as saved.</p>
+      </div>
+      <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        {going ? <RunLine r={going} live /> : data.learning.last_learning_run ? <RunLine r={data.learning.last_learning_run} /> : <p className="text-sm text-slate-500">No learning run yet.</p>}
+      </div>
+    </div>
+  );
+}
+
 const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
-/** When the night schedule runs (India time), how often, how many jobs each time, and which streams
- *  are learned - with how many days after sending a job counts as final in the ERP. */
+/** The night schedule (India time), how often, jobs per run, the streams learned with their days after
+ *  sending, the branches (ERP job-number code) and the jobs' sending dates. */
 function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
   const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
     streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "" });
@@ -1684,11 +1787,14 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
     catch (e) { setMsg(apiError(e, "Could not save the schedule.")); } finally { setBusy(false); }
   };
   const sel = `${field} pr-7`;
+  const row = "flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:bg-slate-800/40 dark:text-slate-200";
+  const head = "flex w-40 shrink-0 items-center gap-2 font-semibold";
+  const notChosen = sch.available_branches.filter((b) => !v.branches.includes(b.branch));
   return (
-    <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/30">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
-        <span className="font-semibold">Night schedule:</span>
-        <label className="flex items-center gap-1.5">from
+    <div className="mt-4 grid gap-2">
+      <div className={row}>
+        <span className={head}>📅 Schedule</span>
+        <label className="flex items-center gap-1.5">From
           <select className={sel} value={v.from_hour} onChange={(e) => setV({ ...v, from_hour: Number(e.target.value) })}>
             {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hh(h)}</option>)}
           </select>
@@ -1703,82 +1809,77 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
             {[...new Set([15, 30, 45, 60, 90, 120, 180, 240, v.every_minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? "" : "s"}`}</option>)}
           </select>
         </label>
-        <label className="flex items-center gap-1.5">jobs per run
+        <label className="flex items-center gap-1.5">Jobs per run
           <select className={sel} value={v.batch} onChange={(e) => setV({ ...v, batch: Number(e.target.value) })}>
             {[...new Set([1, 2, 3, 5, 8, 10, 15, 20, v.batch])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
-        <span className="text-xs text-slate-500">India time · about {runs} run{runs === 1 ? "" : "s"}, up to {runs * v.batch} jobs a night</span>
+        <span className="ml-auto text-xs text-slate-500">ⓘ India time (IST) · up to {runs * v.batch} jobs a night</span>
       </div>
-      <div className="mt-3">
-        <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Streams learned <span className="font-normal text-slate-500">- and how many days after sending a job counts as final in the ERP</span></p>
-        <div className="mt-1.5 flex flex-wrap gap-2">
-          {sch.available_streams.map((st) => {
-            const on = st.stream in v.streams;
-            return (
-              <div key={st.stream} title={st.note}
-                className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm ${!st.supported ? "border-dashed border-slate-200 text-slate-400 dark:border-slate-700" : on ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"}`}>
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" disabled={!st.supported} checked={on}
-                    onChange={(e) => {
-                      const streams = { ...v.streams };
-                      if (e.target.checked) streams[st.stream] = st.wait_days; else delete streams[st.stream];
-                      setV({ ...v, streams });
-                    }} />
-                  <span className="font-medium">{st.stream}</span>
-                </label>
-                {on && (
-                  <label className="flex items-center gap-1 text-xs text-slate-500">after
-                    <input type="number" min={0} max={30} value={v.streams[st.stream]} className={`${field} w-14 py-0.5`}
-                      onChange={(e) => setV({ ...v, streams: { ...v.streams, [st.stream]: Math.min(30, Math.max(0, Number(e.target.value) || 0)) } })} />
-                    days
-                  </label>
-                )}
-                {st.note && <span className="text-[11px] text-slate-400">{st.note}</span>}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-      <div className="mt-3">
-        <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Branches <span className="font-normal text-slate-500">- by the ERP job number (BLR/AI/...). None ticked = every branch. The learning login sees only its own branch's jobs.</span></p>
-        <div className="mt-1.5 flex flex-wrap gap-2">
-          {sch.available_branches.length === 0 && <span className="text-xs text-slate-400">No job sent to the ERP yet in the streams ticked.</span>}
-          {sch.available_branches.map((b) => {
-            const on = v.branches.includes(b.branch);
-            return (
-              <label key={b.branch} className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm ${on ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"}`}>
-                <input type="checkbox" checked={on}
-                  onChange={(e) => setV({ ...v, branches: e.target.checked ? [...v.branches, b.branch].sort() : v.branches.filter((x) => x !== b.branch) })} />
-                <span className="font-medium">{b.branch}</span>
-                <span className="text-xs text-slate-400">{b.jobs} sent</span>
+      <div className={row}>
+        <span className={head}>✈️ Streams to learn</span>
+        {sch.available_streams.map((st) => {
+          const on = st.stream in v.streams;
+          return (
+            <span key={st.stream} title={st.note} className={`flex items-center gap-2 ${!st.supported ? "text-slate-400" : ""}`}>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" disabled={!st.supported} checked={on}
+                  onChange={(e) => {
+                    const streams = { ...v.streams };
+                    if (e.target.checked) streams[st.stream] = st.wait_days; else delete streams[st.stream];
+                    setV({ ...v, streams });
+                  }} />
+                <span className="font-medium">{st.stream}</span>
               </label>
+              {on && (
+                <label className="flex items-center gap-1 text-xs text-slate-500">after
+                  <input type="number" min={0} max={30} value={v.streams[st.stream]} className={`${field} w-14 py-0.5`}
+                    onChange={(e) => setV({ ...v, streams: { ...v.streams, [st.stream]: Math.min(30, Math.max(0, Number(e.target.value) || 0)) } })} />
+                  days
+                </label>
+              )}
+            </span>
+          );
+        })}
+      </div>
+      <div className={row}>
+        <span className={head}>🏢 Branches</span>
+        <div className="flex min-w-[16rem] flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 dark:border-slate-700 dark:bg-slate-900">
+          {v.branches.length === 0 && <span className="px-1 text-xs text-slate-400">Every branch</span>}
+          {v.branches.map((b) => {
+            const info = sch.available_branches.find((x) => x.branch === b);
+            return (
+              <span key={b} className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2 py-0.5 text-sm font-medium text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">
+                {b}{info && <span className="text-[11px] font-normal text-violet-500">({info.jobs} sent)</span>}
+                <button type="button" aria-label={`Remove ${b}`} className="ml-0.5 text-violet-400 hover:text-violet-700" onClick={() => setV({ ...v, branches: v.branches.filter((x) => x !== b) })}>×</button>
+              </span>
             );
           })}
+          {notChosen.length > 0 && (
+            <select className="border-0 bg-transparent py-0 pr-6 text-sm text-slate-500 focus:ring-0" value=""
+              onChange={(e) => e.target.value && setV({ ...v, branches: [...v.branches, e.target.value].sort() })}>
+              <option value="">+ add</option>
+              {notChosen.map((b) => <option key={b.branch} value={b.branch}>{b.branch} ({b.jobs} sent)</option>)}
+            </select>
+          )}
         </div>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
-        <span className="font-semibold">Jobs sent to the ERP</span>
-        <label className="flex items-center gap-1.5">from
+        <span className="flex items-center gap-2 font-semibold">📆 Jobs date range</span>
+        <label className="flex items-center gap-1.5">From
           <input type="date" className={field} value={v.sent_from} max={v.sent_to || undefined} onChange={(e) => setV({ ...v, sent_from: e.target.value })} />
         </label>
         <label className="flex items-center gap-1.5">to
           <input type="date" className={field} value={v.sent_to} min={v.sent_from || undefined} onChange={(e) => setV({ ...v, sent_to: e.target.value })} />
         </label>
-        {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear - last 14 days</button>}
-        <span className="text-xs text-slate-500">{v.sent_from || v.sent_to ? "India time, both days included" : "Empty: jobs sent in the last 14 days"}</span>
+        {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear (last 14 days)</button>}
       </div>
-      {sch.waiting && sch.waiting.jobs !== null && (
-        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-          <b>{sch.waiting.jobs}</b> job{sch.waiting.jobs === 1 ? "" : "s"} waiting to be learned with the saved settings
-          {sch.waiting.first.length > 0 && <> · next: {sch.waiting.first.join(", ")}</>}
-          {dirty && <span className="text-amber-700"> · save to recount</span>}
-        </p>
-      )}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className={btnPrimary} disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save schedule"}</button>
-        {dirty && <button type="button" className={btn} onClick={() => { setV(init()); setMsg(""); }}>Undo</button>}
-        <span className="text-xs text-slate-500">{msg || (sch.saved ? "" : "Using the server's default schedule until one is saved here.")}</span>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <button type="button" className={`${btnPrimary} !px-5 !py-2`} disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save schedule"}</button>
+        {dirty && <button type="button" className={`${btn} !py-2`} onClick={() => { setV(init()); setMsg(""); }}>Undo</button>}
+        <span className="text-xs text-slate-500">
+          {msg || (sch.saved ? "" : "Using the server's default schedule until one is saved here.")}
+          {sch.waiting && sch.waiting.jobs !== null && !dirty && <> · <b>{sch.waiting.jobs}</b> jobs waiting with the saved settings</>}
+          {dirty && <span className="text-amber-700"> · not saved yet</span>}
+        </span>
       </div>
     </div>
   );

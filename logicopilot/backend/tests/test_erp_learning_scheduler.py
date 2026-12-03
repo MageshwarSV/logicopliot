@@ -27,7 +27,7 @@ class Fake:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, run_id, *, manual, limit):
+    def __call__(self, run_id, *, manual, limit, stream=""):
         self.calls.append((manual, limit))
 
 
@@ -76,13 +76,16 @@ def test_run_now_api(client, db_session):
     _clear(db_session)
     make_user(db_session, role=SUPER_ADMIN, email="sa-runnow@x.com")
     login(client, "sa-runnow@x.com")
-    assert client.post("/api/v1/skills/learning/run-now", json={"limit": 9}).status_code == 400
+    assert client.post("/api/v1/skills/learning/run-now", json={"limit": 501}).status_code == 400
+    assert client.post("/api/v1/skills/learning/run-now", json={"limit": 5, "stream": "Air Export"}).status_code == 400
     r = client.post("/api/v1/skills/learning/run-now", json={"limit": 1})
     assert r.status_code == 200 and r.json()["status"] == "requested" and r.json()["trigger"] == "manual"
     assert client.post("/api/v1/skills/learning/run-now", json={"limit": 1}).status_code == 409
     learning = client.get("/api/v1/skills/apply").json()["learning"]
     assert learning["current"]["status"] == "requested" and learning["every_minutes"] == 60
     assert client.get("/api/v1/skills/learning/runs").json()["runs"][0]["id"] == r.json()["id"]
+    el = client.get("/api/v1/skills/learning/eligible").json()
+    assert "total" in el and isinstance(el["streams"], list)
     _clear(db_session)
 
 

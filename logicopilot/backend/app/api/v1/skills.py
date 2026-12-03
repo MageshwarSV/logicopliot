@@ -905,25 +905,59 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
 
 class RunNowIn(BaseModel):
     limit: int = 1
+    stream: str = ""                 # "" = the streams of the saved schedule
 
 
 @router.post("/learning/run-now")
 def learning_run_now(payload: RunNowIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
-    """One learning run now, for testing: the ERP server picks the request up within a minute and
-    pulls the final data of up to `limit` due jobs (1-5) with the spare read-only login, compares
+    """One learning run now (a manual run): the ERP server picks the request up within a minute and
+    pulls the final data of up to `limit` due jobs (1-500; 10 per ERP login) with the spare
+    read-only login - the saved schedule's streams, branches and dates, or one `stream` - compares
     and suggests skills. Runs even with learning switched off and in the daytime - a person asked.
     Nothing in the jobs or the ERP is changed."""
     import logging
 
     from app.core.erp_learning_scheduler import request_run
 
-    if not 1 <= payload.limit <= 5:
-        raise HTTPException(status_code=400, detail="limit must be 1 to 5 jobs")
-    out = request_run(db, limit=payload.limit, by=(user.full_name or user.email or "")[:120])
+    if not 1 <= payload.limit <= 500:
+        raise HTTPException(status_code=400, detail="limit must be 1 to 500 jobs")
+    if payload.stream and not payload.stream.lower().endswith("import"):
+        raise HTTPException(status_code=400, detail="Only import streams can be learned for now")
+    out = request_run(db, limit=payload.limit, by=(user.full_name or user.email or "")[:120], stream=payload.stream)
     if out.get("error"):
         raise HTTPException(status_code=409, detail=out["error"])
     logging.getLogger(__name__).info("ERP learning Run now (%d jobs) by %s", payload.limit, user.email)
     return out["run"]
+
+
+@router.get("/learning/eligible")
+def learning_eligible(db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Jobs ready to learn from now, with the saved schedule's branches and dates: the total for the
+    streams ticked, and a count per stream (a stream not ticked is counted with its days, or 2;
+    export streams are counted but cannot be learned yet)."""
+    from app.core.erp_learning import branch_of, erp_job_ref, schedule, sent_window, shadow_candidates
+    from datetime import datetime, timezone
+
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    sch = schedule(db)
+    rows = []
+    for st in _learning_streams(db, sch):
+        if st["supported"]:
+            n = len(shadow_candidates(db, limit=1000, streams={st["stream"]: sch["streams"].get(st["stream"], 2)}))
+        else:                                    # export: jobs sent in the window and branches, not learnable yet
+            lo, hi = sent_window(sch, datetime.now(timezone.utc))
+            groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == st["stream"],
+                                                                  TemplateGroup.entry_mode == "excel").all()]
+            q = db.query(Job).filter(Job.group_id.in_(groups or [""]), Job.erp_submitted_at >= lo)
+            if hi is not None:
+                q = q.filter(Job.erp_submitted_at < hi)
+            n = sum(1 for j in q.all() if not sch["branches"] or branch_of(erp_job_ref(j)) in sch["branches"])
+        rows.append({"stream": st["stream"], "jobs": n, "on": st["on"], "supported": st["supported"]})
+    total = sum(r["jobs"] for r in rows if r["on"] and r["supported"])
+    return {"total": total, "streams": rows, "branches": sch["branches"], "sent_from": sch["sent_from"],
+            "sent_to": sch["sent_to"], "checked_at": datetime.now(timezone.utc).isoformat()}
 
 
 @router.get("/learning/runs")
