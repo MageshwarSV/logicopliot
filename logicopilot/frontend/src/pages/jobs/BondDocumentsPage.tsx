@@ -116,7 +116,8 @@ export function BondDocumentsPage() {
         )}
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20,
+      <div className="bond-sheets"
+           style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20,
                     paddingTop: 20, overflowX: "auto" }}>
         <NoteForOrder pack={pack} typed={typed} set={set} />
         <TransferForm pack={pack} typed={typed} set={set} />
@@ -578,6 +579,14 @@ const PRINT_CSS = `
   html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
   .no-print { display: none !important; }
   .bond-print { background: #fff !important; padding: 0 !important; }
+  /* On screen the sheets are stacked with a gap and a top padding. Left in place when
+     printing, those few millimetres push every sheet past the bottom of its own page: the
+     download came back as six pages - a blank one after the Note for Order, and the foot of
+     the FORM and of the certificate each stranded on a page of their own. Measured, not
+     guessed: printing the same markup through headless Chrome gives 6 pages with this rule
+     missing and 3 with it, nothing clipped. */
+  .bond-sheets { display: block !important; gap: 0 !important; padding: 0 !important;
+                 overflow: visible !important; align-items: initial !important; }
   .bond-sheet {
     box-shadow: none !important; margin: 0 !important; width: 210mm; min-height: 297mm;
     break-after: page; page-break-after: always;

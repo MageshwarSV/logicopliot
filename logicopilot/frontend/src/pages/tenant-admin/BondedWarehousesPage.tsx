@@ -35,6 +35,8 @@ export function BondedWarehousesPage() {
   const [customers, setCustomers] = useState<string[]>([]);
   const [enabled, setEnabled] = useState(false);
   const [switching, setSwitching] = useState(false);
+  /** Which row is mid-flight: a profile id, or "all". */
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string | null; form: BondProfileInput } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -89,6 +91,33 @@ export function BondedWarehousesPage() {
     }
   }
 
+  async function flipOne(p: BondProfile, next: boolean) {
+    setBusyId(p.id);
+    setError(null);
+    try {
+      await bondApi.setBondProfileActive(p.id, next);
+      setProfiles((list) => list?.map((x) => (x.id === p.id ? { ...x, is_active: next } : x)) ?? null);
+    } catch (err) {
+      setError(errorText(err, "Could not change that warehouse."));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function flipAll(next: boolean) {
+    setBusyId("all");
+    setError(null);
+    try {
+      const changed = await bondApi.setAllBondProfilesActive(next);
+      setProfiles((list) => list?.map((x) => ({ ...x, is_active: next })) ?? null);
+      setNotice(`${changed} warehouse${changed === 1 ? "" : "s"} switched ${next ? "on" : "off"}.`);
+    } catch (err) {
+      setError(errorText(err, "Could not change them."));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   const f = editing?.form;
   const set = (k: keyof BondProfileInput, v: string | boolean) =>
     setEditing((e) => (e ? { ...e, form: { ...e.form, [k]: v } } : e));
@@ -130,9 +159,19 @@ export function BondedWarehousesPage() {
             <p className="text-sm text-slate-500 dark:text-slate-400">
               Printed onto the Bond Documents pack on a job — Note for Order, transfer FORM and Space Certificate.
             </p>
-            <Button className="ml-auto" onClick={() => setEditing({ id: null, form: { ...BLANK } })}>
-              <PlusIcon className="h-4 w-4" /> Add a warehouse
-            </Button>
+            <div className="ml-auto flex items-center gap-2">
+              {(profiles?.length ?? 0) > 1 && (
+                <>
+                  <button type="button" className={OUTLINE_BTN} disabled={busyId !== null}
+                          onClick={() => void flipAll(true)}>All on</button>
+                  <button type="button" className={OUTLINE_BTN} disabled={busyId !== null}
+                          onClick={() => void flipAll(false)}>All off</button>
+                </>
+              )}
+              <Button onClick={() => setEditing({ id: null, form: { ...BLANK } })}>
+                <PlusIcon className="h-4 w-4" /> Add a warehouse
+              </Button>
+            </div>
           </div>
 
           <div className="px-6 py-5">
@@ -152,13 +191,18 @@ export function BondedWarehousesPage() {
                       {list.map((p) => (
                         <div key={p.id} className={`rounded-lg border p-3 text-sm ${p.is_active ? "border-slate-200 dark:border-slate-700" : "border-slate-200 opacity-50 dark:border-slate-700"}`}>
                           <div className="flex items-center gap-2">
+                            <StatusToggle
+                              active={p.is_active}
+                              busy={busyId === p.id || busyId === "all"}
+                              label={p.branch_label || p.warehouse_code}
+                              onChange={(next) => void flipOne(p, next)}
+                            />
                             <span className="font-medium text-slate-800 dark:text-slate-100">
                               {p.branch_label || "(no name)"}
                             </span>
                             <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs dark:bg-slate-800">
                               {p.warehouse_code || "no code"}
                             </code>
-                            {!p.is_active && <span className="text-xs text-slate-400">inactive</span>}
                             <button
                               type="button"
                               className="ml-auto text-slate-400 hover:text-indigo-600"
