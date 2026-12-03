@@ -1,0 +1,101 @@
+"""Self-learning ERP phase 2a: the final-data pull opens the job's Excel pop-up and records it,
+and never presses Upload, never downloads, never saves (fake Live IMPEX in a local server)."""
+import json
+import threading
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from app.core import erp_final_pull as fp
+from app.models.erp_learning import ErpLearningRun
+from tests import test_erp_explorer as fake
+
+JOBDOC_X = b"""<html><body>
+<div>Job Number <input id=txtJobNo value="AI-001" readonly> Importer <input name=puOrgName value="ACME SECRET LTD"></div>
+<input type=button id=btnShowWinImportJob value="Import/Export Data"
+       onclick="document.getElementById('win').style.display=''">
+<input type=button id=TaskButtons1_dvSave value=Save onclick="fetch('/ImpDoc/ImpDoc.aspx',{method:'POST',body:'__EVENTTARGET=&btnSave=Save'})">
+<div id=win style="display:none"><div id=dvPlgdefimpXLSXUpload style="cursor:pointer" onclick="openX()">Excel Import/Export</div></div>
+<script>
+function openX() {
+  if (!confirm('You have logged in from another web portal,\\nDo you want to kill the other session ?')) return;
+  const f = document.createElement('iframe'); f.src = '/Modules/Plugins/DefImpXLSX.aspx'; f.style.cssText = 'width:700px;height:300px';
+  document.body.appendChild(f);
+}
+</script></body></html>"""
+PLUGIN = b"""<html><body><form action="/Modules/Plugins/DefImpXLSX.aspx?JobId=7">
+<input type=checkbox id=chkAll> All Sheets <input type=checkbox id=chkGen> GENERAL
+<input type=file id=fuXls> <input type=button id=btnUpload value=Upload onclick="up()">
+<input type=button id=btnDownload value="Download Job Data" onclick="DownloadJobData()"></form>
+<script>
+function up() { fetch('/Modules/Plugins/DefImpXLSX.aspx/UploadExcel', {method:'POST', body:'{}'}); }
+function DownloadJobData() { location = '/Modules/Plugins/DefImpXLSX.aspx?op=JobData'; }
+</script></body></html>"""
+
+
+class _ErpX(fake._Erp):
+    def do_GET(self):  # noqa: N802
+        path = self.path.split("?")[0]
+        if path == "/ImpDoc/ImpDoc.aspx":
+            fake._Erp.hits.append(("GET", self.path))
+            return self._send(JOBDOC_X)
+        if path == "/Modules/Plugins/DefImpXLSX.aspx":
+            fake._Erp.hits.append(("GET", self.path))
+            return self._send(PLUGIN)
+        return super().do_GET()
+
+
+@pytest.fixture()
+def erp_x():
+    pw = pytest.importorskip("playwright.sync_api")
+    try:
+        with pw.sync_playwright() as p:
+            p.chromium.launch().close()
+    except Exception:  # noqa: BLE001
+        pytest.skip("Chromium is not installed")
+    fake._Erp.hits, fake._Erp.bodies = [], []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _ErpX)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def _pull(db, url, tmp_path, monkeypatch, **kw):
+    monkeypatch.setattr(fp.get_settings(), "uploads_dir", str(tmp_path))
+    return fp.run_final_pull(db, job_no="AI-001", url=f"{url}/Login", user="liveimpex", password="pw",
+                             older_than_days=60, span_days=120, **kw)
+
+
+def test_discover_records_the_popup_and_presses_nothing_in_it(db_session, erp_x, tmp_path, monkeypatch):
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, accept_portal_prompt=True)
+    assert r["error"] == "", r
+    assert r["job"]["opened"] and r["job"]["closed"] and r["logged_out"]
+    assert [s["click"] for s in r["popup"]["steps"]] == ["Import/Export Data", "Excel Import/Export"]
+    assert r["portal_prompt"].startswith("accepted")
+    controls = [c for scr in r["popup"]["screens"] for f in scr["frames"] for c in f.get("controls", [])]
+    dl = next(c for c in controls if c["caption"] == "Download Job Data")
+    assert dl["id"] == "btnDownload" and "op=JobData" in dl.get("source", "")
+    assert any(c["caption"] == "Upload" for c in controls)
+    gets = [p for m, p in fake._Erp.hits if m == "GET"]
+    posts = [p for m, p in fake._Erp.hits if m == "POST"]
+    assert any(p.startswith("/Modules/Plugins/DefImpXLSX.aspx") for p in gets)      # the pop-up loaded
+    assert not any("op=JobData" in p for p in gets)                                 # nothing downloaded
+    assert not any("UploadExcel" in p for p in posts) and not any("btnSave" in b for b in fake._Erp.bodies)
+    text = json.dumps(r)
+    assert "ACME" not in text                                                       # no field values kept
+    run = db_session.get(ErpLearningRun, r["run_id"])
+    assert run.kind == "pull" and run.status == "done"
+    assert (tmp_path / "erp_learning" / "pull").exists()
+
+
+def test_portal_prompt_is_cancelled_unless_asked(db_session, erp_x, tmp_path, monkeypatch):
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch)
+    assert r["portal_prompt"] == ""
+    assert any(d["answer"] == "cancel" and "web portal" in d["message"] for d in r["dialogs"])
+    assert not any(p.startswith("/Modules/Plugins/") for m, p in fake._Erp.hits)
+    assert r["job"]["closed"] and r["logged_out"]
+
+
+def test_download_mode_is_not_built_yet(db_session):
+    with pytest.raises(NotImplementedError):
+        fp.run_final_pull(db_session, job_no="x", discover=False)

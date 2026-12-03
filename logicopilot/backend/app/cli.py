@@ -241,6 +241,40 @@ def erp_learn_map(
         db.close()
 
 
+
+@cli.command("erp-learn-pull")
+def erp_learn_pull(
+    job_no: str = typer.Option(..., help="Live IMPEX job number, e.g. BLR/AI/3161/26-27"),
+    discover: bool = typer.Option(False, "--discover", help="Phase 2a: open the job's Excel pop-up and record it; download nothing"),
+    mode: str = typer.Option("Air", help="Mode filter on the job list"),
+    older_than_days: int = typer.Option(2, help="The list's date range ends this many days ago"),
+    span_days: int = typer.Option(30, help="How many days the list's date range covers"),
+    be_type: str = typer.Option("", help="B/E Type filter (In-Bond, Ex-Bond ...); empty = any"),
+    accept_portal_prompt: bool = typer.Option(False, "--accept-portal-prompt",
+                                              help='OK on "logged in from another web portal" when the pop-up opens (the spare user\'s own session)'),
+    end_other_session: bool = typer.Option(False, "--end-other-session"),
+    branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
+) -> None:
+    """Self-learning ERP phase 2, READ-ONLY, spare explorer login: open one job and its Excel
+    Import/Export pop-up, record it, close without saving, log out. Upload is never touched."""
+    import json
+
+    from app.core.erp_final_pull import run_final_pull
+
+    if not discover:
+        typer.echo("Only --discover is built (phase 2a).", err=True)
+        raise typer.Exit(code=1)
+    db = SessionLocal()
+    try:
+        report = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
+                                be_type=be_type, discover=True, accept_portal_prompt=accept_portal_prompt,
+                                end_other_session=end_other_session, branch=branch or None)
+        typer.echo(json.dumps(report, indent=2))
+        if report.get("error"):
+            raise typer.Exit(code=2)
+    finally:
+        db.close()
+
 @cli.command("erp-learn-cleanup")
 def erp_learn_cleanup(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),

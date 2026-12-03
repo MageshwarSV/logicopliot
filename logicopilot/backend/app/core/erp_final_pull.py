@@ -1,0 +1,293 @@
+"""Self-learning ERP, phase 2: read a job's FINAL data out of Live IMPEX Pro.
+
+Its own script - not the ERP robot (browser.py), not the robot's login. It uses the read-only
+explorer's spare login (LIVEIMPEX_EXPLORER_*), its login / logout and its request guards
+(app/core/erp_explorer.py): every request from the job window goes through JobScreenGuard, which
+lets only page loads, read calls, the session heartbeat and tab posts through.
+
+The final data is the job's "Download Job Data" Excel, reached the way a person does it:
+    job list -> double-click the job -> "Import/Export Data" -> "Excel Import/Export" -> Download Job Data
+The same pop-up holds the Excel UPLOAD; that is never touched (no file is ever chosen, and its
+button is never clicked).
+
+Phase 2a (this file today): DISCOVER only - open the job and the pop-up, record what is on it
+(button names, ids, what each would call - never a field value), take screenshots, close the job
+without saving, log out. Nothing is downloaded or clicked inside the pop-up. What 2a finds decides
+the one download request phase 2b lets through.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+
+from sqlalchemy.orm import Session
+
+from app.core import erp_explorer as ex
+from app.core.config import get_settings
+from app.models.erp_learning import ErpLearningRun
+
+logger = logging.getLogger(__name__)
+
+PULL_TIME_LIMIT_S = 420
+# The two clicks that open the Excel pop-up in a Live IMPEX Pro job window (the same two the
+# robot's recorded script uses). Both only show a window; anything else is never clicked.
+POPUP_OPENERS = (("#btnShowWinImportJob", "Import/Export Data"), ("#dvPlgdefimpXLSXUpload", "Excel Import/Export"))
+PORTAL_PROMPT = ex.ALREADY_LOGGED_IN
+
+# Every visible control in one frame: what it is and what it would call - for a button its own
+# caption; for a text box only its name/id (never what is typed in it). For an onclick that names a
+# function about downloading / exporting, that function's source (page code, not job data).
+INSPECT_JS = r"""
+() => {
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const btn = e => e.tagName === 'BUTTON' || ['button', 'submit', 'image', 'reset'].includes((e.type || '').toLowerCase());
+  const out = [];
+  for (const e of document.querySelectorAll('input, button, a, select, [onclick]')) {
+    if (!vis(e) || out.length >= 200) continue;
+    const onclick = (e.getAttribute('onclick') || '').slice(0, 400);
+    const href = (e.getAttribute('href') || '');
+    const item = {tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), id: e.id || '',
+                  name: e.getAttribute('name') || '', onclick,
+                  href: href.startsWith('javascript') ? href.slice(0, 300) : (href ? '(link)' : ''),
+                  form_action: (e.form && e.form.getAttribute('action') || '').split('?')[0].slice(0, 200)};
+    item.caption = (btn(e) ? (e.value || e.innerText || e.title || '') : (e.tagName === 'A' ? (e.innerText || e.title || '') :
+                   (e.title && e.title !== e.value ? e.title : ''))).trim().slice(0, 80);
+    const fn = (onclick + ' ' + href).match(/([A-Za-z_$][\w$.]*)\s*\(/);
+    if (fn && /download|export|jobdata|xls/i.test(onclick + href + item.caption)) {
+      try { const f = fn[1].split('.').reduce((o, k) => o && o[k], window);
+            if (typeof f === 'function') item.source = String(f).slice(0, 2000); } catch (x) {}
+    }
+    out.push(item);
+  }
+  const frames = [...document.querySelectorAll('iframe, frame')].map(f => (f.getAttribute('src') || '').split('?')[0].slice(0, 200));
+  return {title: document.title || '', path: location.pathname, controls: out, frames};
+}
+"""
+
+
+def _frame_with(page, selector: str):
+    for fr in page.frames:
+        try:
+            if fr.locator(selector).count():
+                return fr
+        except Exception:  # noqa: BLE001 - a frame that went away
+            continue
+    return None
+
+
+def _inspect(page) -> list[dict]:
+    out = []
+    for fr in page.frames:
+        try:
+            got = fr.evaluate(INSPECT_JS)
+        except Exception as exc:  # noqa: BLE001
+            got = {"error": f"{type(exc).__name__}: {str(exc)[:120]}"}
+        got["frame"] = urlparse(fr.url or "").path
+        out.append(got)
+    return out
+
+
+def _open_job_window(list_page, ctx, job_no: str):
+    """Double-click the job's row in the list, as a person does. Returns the job window, or raises."""
+    fr = next((f for f in list_page.frames if f.evaluate(
+        "j => !![...document.querySelectorAll('td')].find(td => td.innerText.trim() === j)", job_no)), None)
+    if fr is None:
+        raise LookupError("the job is not in the list")
+    fr.evaluate("""j => { const td = [...document.querySelectorAll('td')].find(t => t.innerText.trim() === j);
+                          td.setAttribute('data-cargora-job', '1'); }""", job_no)
+    with ctx.expect_page(timeout=25_000) as info:
+        fr.locator("[data-cargora-job]").first.dblclick()
+    return info.value
+
+
+def discover_popup(job, ctx, folder: Path, stamp: str, report: dict) -> dict:
+    """Open the Excel pop-up in an open job window with the two opener clicks only, then record it."""
+    out: dict = {"steps": [], "windows": [], "screens": [], "screenshots": []}
+    before = set(ctx.pages)
+    for selector, label in POPUP_OPENERS:
+        step = {"click": label, "selector": selector}
+        fr = _frame_with(job, selector)
+        if fr is None:
+            step["error"] = "not on the screen"
+            out["steps"].append(step)
+            break
+        b0 = len(report["_guard"].blocked)
+        try:
+            fr.locator(selector).first.click(timeout=10_000)
+            step["clicked"] = True
+        except Exception as exc:  # noqa: BLE001
+            step["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+        ex._settle(job, 3000)
+        step["blocked"] = report["_guard"].blocked[b0:]
+        out["steps"].append(step)
+        if step.get("error"):
+            break
+    ex._settle(job, 3000)
+    shot = folder / f"{stamp}-job-popup.png"
+    job.screenshot(path=str(shot), full_page=True)
+    out["screenshots"].append(str(shot))
+    out["screens"].append({"window": "job", "frames": _inspect(job)})
+    for n, extra in enumerate([p for p in ctx.pages if p not in before and not p.is_closed()], 1):
+        try:
+            extra.wait_for_load_state("domcontentloaded", timeout=15_000)
+        except Exception:  # noqa: BLE001
+            pass
+        ex._settle(extra, 2000)
+        xshot = folder / f"{stamp}-popup-window{n}.png"
+        try:
+            extra.screenshot(path=str(xshot), full_page=True)
+            out["screenshots"].append(str(xshot))
+        except Exception:  # noqa: BLE001
+            pass
+        out["windows"].append(urlparse(extra.url or "").path)
+        out["screens"].append({"window": f"new window {n}", "frames": _inspect(extra)})
+    return out
+
+
+def run_final_pull(db: Session, *, job_no: str, mode: str = "Air", module: str = "Customs - IMP",
+                   older_than_days: int = 2, span_days: int = 30, be_type: str = "", discover: bool = True,
+                   accept_portal_prompt: bool = False, end_other_session: bool = False, headless: bool = True,
+                   url: str | None = None, user: str | None = None, password: str | None = None,
+                   branch: str | None = None) -> dict:
+    """Phase 2a: log in with the spare explorer user, find job_no in the job list, open it read-only,
+    open its Excel pop-up and record it, close without saving, log out. Returns the report (also
+    written to uploads/erp_learning/pull/<stamp>/report.json and logged as an ErpLearningRun).
+
+    accept_portal_prompt: answer OK when opening the pop-up asks "You have logged in from another web
+    portal, kill the other session?" - that is the spare user's own other session. Off = Cancel."""
+    if not discover:
+        raise NotImplementedError("downloading is phase 2b - run with discover=True")
+    st = get_settings()
+    url = url or st.liveimpex_explorer_url
+    user = user or st.liveimpex_explorer_user
+    password = password or st.liveimpex_explorer_password
+    branch = (branch if branch is not None else st.liveimpex_explorer_branch).strip()
+    if not (url and user and password):
+        raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    folder = Path(st.uploads_dir) / "erp_learning" / "pull" / stamp
+    folder.mkdir(parents=True, exist_ok=True)
+    run = ErpLearningRun(kind="pull", status="running", started_at=datetime.now(timezone.utc), counts={}, report={})
+    db.add(run)
+    db.commit()
+    guard = ex.RequestGuard()
+    report: dict = {"run_id": run.id, "mode": "discover", "job_no": job_no, "login": "", "logged_out": False,
+                    "dialogs": [], "portal_prompt": "", "job": {}, "popup": {}, "blocked_requests": [],
+                    "non_get_requests": [], "error": "", "_guard": guard}
+    started = time.time()
+
+    from playwright.sync_api import sync_playwright
+
+    with ex._run_lock(Path(st.uploads_dir) / "erp_screen_map"):     # one run at a time on the spare login
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
+            ctx = browser.new_context(viewport=ex.VIEWPORT, user_agent=ex.USER_AGENT, ignore_https_errors=True,
+                                      accept_downloads=False)
+            ctx.set_default_timeout(15_000)
+            ctx.route("**/*", guard.handle)
+            page = ctx.new_page()
+
+            def _dialog(d):
+                msg = (d.message or "")[:200]
+                accept = False
+                if report.get("_signing_out") and d.type == "confirm" and ex.SIGN_OUT_PROMPT.search(msg):
+                    accept = True
+                elif (d.type == "confirm" and PORTAL_PROMPT.search(msg) and report.get("_in_popup")
+                      and accept_portal_prompt and not report["portal_prompt"]):
+                    report["portal_prompt"] = f"accepted: {msg}"
+                    accept = True
+                elif (d.type == "confirm" and PORTAL_PROMPT.search(msg) and end_other_session
+                      and not report.get("session_ended") and not report.get("_in_popup")):
+                    report["session_ended"] = msg
+                    accept = True
+                report["dialogs"].append({"type": d.type, "message": msg, "answer": "ok" if accept else "cancel"})
+                try:
+                    d.accept() if accept else d.dismiss()
+                except Exception:  # noqa: BLE001
+                    pass
+            page.on("dialog", _dialog)
+
+            def _new_tab(p):
+                p.on("dialog", _dialog)
+                if report.get("_job_guard"):
+                    p.route("**/*", report["_job_guard"].handle)
+            ctx.on("page", _new_tab)
+            job = None
+            try:
+                ok, why = ex.do_login(page, url, user, password, guard, branch=branch, report=report)
+                report["login"] = "ok" if ok else why
+                if not ok:
+                    raise RuntimeError("The spare user is logged in somewhere else - stopped, nothing ended"
+                                       if why == "ALREADY_LOGGED_IN" else f"Login failed: {why}")
+                page = ex.pick_home_page(ctx, page)
+                mod = ex.open_module(page, ctx, ex.capture_page(page), module)
+                if not mod.get("captured"):
+                    raise RuntimeError(f"module {module!r} did not open: {mod.get('error', '')}")
+                listing = ex.pick_jobs(mod["page"], mode=mode, older_than_days=older_than_days,
+                                       span_days=span_days, pick=5, be_type=be_type)
+                report["list"] = {k: listing.get(k) for k in ("mode", "date_range", "rows_found", "error")}
+                if time.time() - started > PULL_TIME_LIMIT_S:
+                    raise TimeoutError("time limit reached")
+                report["_job_guard"] = ex.JobScreenGuard(guard)
+                job = _open_job_window(mod["page"], ctx, job_no)
+                job.route("**/*", report["_job_guard"].handle)
+                report["job"]["opened"] = True
+                job.wait_for_load_state("domcontentloaded", timeout=30_000)
+                ex._settle(job, 3000)
+                shot = folder / f"{stamp}-job.png"
+                job.screenshot(path=str(shot), full_page=True)
+                report["job"]["screenshot"] = str(shot)
+                report["_in_popup"] = True
+                report["popup"] = discover_popup(job, ctx, folder, stamp, report)
+                report["_in_popup"] = False
+            except Exception as exc:  # noqa: BLE001 - reported; the job is still closed and the user logged out
+                logger.warning("final pull failed", exc_info=True)
+                report["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                try:
+                    p = job or page
+                    eshot = folder / f"{stamp}-error.png"
+                    p.screenshot(path=str(eshot), full_page=True)
+                    report["error_screenshot"] = str(eshot)
+                except Exception:  # noqa: BLE001
+                    pass
+            finally:
+                report["_in_popup"] = False
+                for p in list(ctx.pages):                 # the job window and any pop-up: closed, never saved
+                    if p is page or p.is_closed():
+                        continue
+                    if p is job or report["job"].get("opened"):
+                        try:
+                            p.close(run_before_unload=False)
+                        except Exception:  # noqa: BLE001
+                            pass
+                report["job"]["closed"] = job is None or job.is_closed()
+                report["_signing_out"] = True
+                if guard.logged_in:
+                    try:
+                        report["logged_out"] = any(ex.do_logout(t) for t in [page] + [x for x in ctx.pages if x is not page]
+                                                   if not t.is_closed())
+                    except Exception:  # noqa: BLE001
+                        report["logged_out"] = False
+                report["blocked_requests"] = guard.blocked
+                report["non_get_requests"] = guard.posts
+                try:
+                    ctx.close()
+                    browser.close()
+                except Exception:  # noqa: BLE001
+                    pass
+    for k in ("_guard", "_job_guard", "_signing_out", "_in_popup"):
+        report.pop(k, None)
+    (folder / "report.json").write_text(json.dumps(report, indent=2))
+    run.status = "failed" if report["error"] else "done"
+    run.finished_at = datetime.now(timezone.utc)
+    run.error = report["error"][:2000]
+    run.counts = {"blocked": len(report["blocked_requests"]), "windows": len(report["popup"].get("windows", []))}
+    run.report = {"folder": str(folder), "job_no": job_no, "mode": "discover"}
+    db.commit()
+    report["folder"] = str(folder)
+    return report
