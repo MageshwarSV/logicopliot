@@ -57,7 +57,10 @@ def describe_request(req) -> dict:
     except Exception:  # noqa: BLE001
         body = ""
     out["body_size"] = len(body)
-    if body.lstrip().startswith("{"):
+    if "multipart/form-data" in out["content_type"]:
+        import re as _re
+        out["body_keys"] = _re.findall(r'name="([^"]+)"', body)[:80]
+    elif body.lstrip().startswith("{"):
         try:
             out["body_keys"] = sorted(json.loads(body).keys())
         except ValueError:

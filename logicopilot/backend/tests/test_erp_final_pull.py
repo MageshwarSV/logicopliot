@@ -150,6 +150,15 @@ def test_pull_guard_allows_only_the_popup_page_view():
         assert r.done == want, (method, url)
 
 
+def test_describe_request_keeps_names_not_values():
+    body = ('------B\r\nContent-Disposition: form-data; name="JobId"\r\n\r\n3001796\r\n'
+            '------B\r\nContent-Disposition: form-data; name="Sheets"\r\n\r\nGENERAL,ITEMS\r\n------B--')
+    req = type("R", (), {"method": "POST", "url": "https://x/Plugins/XLSXDownload/DownloadJobData",
+                         "headers": {"content-type": "multipart/form-data; boundary=----B"}, "post_data": body})()
+    d = fp.describe_request(req)
+    assert d["body_keys"] == ["JobId", "Sheets"] and "3001796" not in json.dumps(d)
+
+
 def test_download_mode_is_not_built_yet(db_session):
     with pytest.raises(NotImplementedError):
         fp.run_final_pull(db_session, job_no="x", discover=False)
