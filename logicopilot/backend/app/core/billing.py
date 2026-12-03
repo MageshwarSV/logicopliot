@@ -172,10 +172,12 @@ def compute_usage(db: Session, tenant_id: str, period_start: date, *,
         )
         unclassified_by_job = dict(
             db.query(UnmatchedUploadPage.job_id, func.count(UnmatchedUploadPage.id))
-            .filter(UnmatchedUploadPage.job_id.in_(still_exist))
+            .filter(UnmatchedUploadPage.job_id.in_(still_exist), UnmatchedUploadPage.used_for.is_(None))
             .group_by(UnmatchedUploadPage.job_id)
             .all()
         )
+        for jid, used in _reference_doc_pages(db, still_exist).items():
+            classified_by_job[jid] = classified_by_job.get(jid, 0) + used
         final_classified_pages = sum(classified_by_job.values())
         final_unclassified_pages = sum(unclassified_by_job.values())
 
@@ -340,11 +342,13 @@ def _resolve_job_billing_rows(db: Session, agg_rows: list) -> list[JobBillingRow
             classified_by_job[jid] = total_pages_row
         for jid, cnt in (
             db.query(UnmatchedUploadPage.job_id, func.count(UnmatchedUploadPage.id))
-            .filter(UnmatchedUploadPage.job_id.in_(live_ids))
+            .filter(UnmatchedUploadPage.job_id.in_(live_ids), UnmatchedUploadPage.used_for.is_(None))
             .group_by(UnmatchedUploadPage.job_id)
             .all()
         ):
             unclassified_by_job[jid] = cnt
+        for jid, used in _reference_doc_pages(db, live_ids).items():
+            classified_by_job[jid] = classified_by_job.get(jid, 0) + used
 
     # Who deleted each job that no longer exists - one query for the whole page of rows.
     from app.models.job_deletion import JobDeletion
@@ -451,6 +455,27 @@ def list_job_billing_export(
     all_rows = _apply_highlight(_resolve_job_billing_rows(db, agg_rows), highlight)
     all_rows.sort(key=lambda r: r.started_at, reverse=True)
     return all_rows
+
+
+def _reference_doc_pages(db: Session, job_ids) -> dict[str, int]:
+    """Pages of each job read as a reference document (app/core/reference_document.py - the
+    DEEC declaration for Scheme Code 03): still in Unclassified, but USED, so counted with the
+    job's classified pages. A PDF / image page counts as one page each; an Excel workbook as one
+    page per sheet, exactly as it was billed when it arrived (excel_intake)."""
+    from app.models.job import UnclassifiedFile, UnmatchedUploadPage
+
+    ids = list(job_ids)
+    out: dict[str, int] = {}
+    if not ids:
+        return out
+    for jid, cnt in (db.query(UnmatchedUploadPage.job_id, func.count(UnmatchedUploadPage.id))
+                     .filter(UnmatchedUploadPage.job_id.in_(ids), UnmatchedUploadPage.used_for.isnot(None))
+                     .group_by(UnmatchedUploadPage.job_id).all()):
+        out[jid] = out.get(jid, 0) + cnt
+    for f in (db.query(UnclassifiedFile)
+              .filter(UnclassifiedFile.job_id.in_(ids), UnclassifiedFile.used_for.isnot(None)).all()):
+        out[f.job_id] = out.get(f.job_id, 0) + max(1, len(f.sheets or []))
+    return out
 
 
 def record_billable_pages(

@@ -429,6 +429,8 @@ export interface UnclassifiedPage {
   preview_url: string;
   /** Heading it is shown under, e.g. "Air Waybill" for a consolidation's house waybills. */
   group_label?: string | null;
+  /** Read as a reference document for a field, e.g. "Used for Scheme Code (DEEC declaration)". */
+  used_for?: string | null;
 }
 
 export async function getUnclassifiedPages(jobId: string): Promise<UnclassifiedPage[]> {
@@ -1000,6 +1002,8 @@ export interface UnclassifiedFile {
   id: string;
   original_filename: string;
   sheets: { name: string; rows: number; reason?: string | null }[];
+  /** Read as a reference document for a field, e.g. "Used for Scheme Code (DEEC declaration)". */
+  used_for?: string | null;
 }
 
 /** A sheet as rows of cells, for showing it as a table. */

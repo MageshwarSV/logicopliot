@@ -3,8 +3,10 @@ import { apiClient } from "./client";
 /** Skill Studio (backend: api/v1/skills.py, app/core/skill_library.py) - Super Admin only.
  *  Teach Cargora by voice or text; rules are kept as drafts, then approved or retired. */
 export type ScopeKind = "universal" | "customer" | "erp";
-export type RuleStatus = "draft" | "approved" | "retired";
+export type RuleStatus = "draft" | "approved" | "paused" | "retired";
 export type AppliesIn = "cargora" | "erp";
+/** The level a skill is shown under: its narrowest part (backend: skill_scope.level). */
+export type SkillLevel = "trade" | "import_export" | "stream" | "tenant" | "importer";
 
 export interface Condition { field: string; op: string; value: string | number | string[] | null }
 export interface RuleThen { field?: string; value?: string; check?: string }
@@ -33,13 +35,17 @@ export interface SkillRule {
   id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
   plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
   tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
+  direction: string; mode: string; level: SkillLevel; specificity: number; updated_at: string | null; origin: SkillOrigin;
   job_field: string; job_field_display: string; example_job_id: string | null;
   template_id: string | null; template_name: string; page_key: string; page_name: string; erp_screen: string;
   tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
   example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
+  /** Phase 7: checks against the ERP's final values (right / wrong / waiting) and times applied. */
+  use?: { right: number; wrong: number; waiting: number; applied: number };
+  customer_applying?: boolean;
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
-  note?: { source: "voice" | "text"; transcript: string; english: string; has_audio: boolean } | null;
+  note?: { source: "voice" | "text" | "erp"; transcript: string; english: string; has_audio: boolean } | null;
 }
 
 export const getLibrary = () => apiClient.get<{ sets: SkillSetItem[] }>("/skills/library").then((r) => r.data.sets);
@@ -85,3 +91,20 @@ export interface TestLine { job_id: string; reference: string; importer: string;
 export interface TestResult { testable: boolean; reason?: string; checked?: number; matched?: number; agrees?: number; differs?: number; fills?: number; lines?: TestLine[] }
 export const testRule = (id: string) =>
   apiClient.post<{ result: TestResult; rule: SkillRule }>(`/skills/rules/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
+
+/** Phase 7 - apply approved skills to a customer's ERP Excel (off = preview only). */
+/** created = taught by a person; learned = suggested by Cargora from ERP corrections, then approved. */
+export type SkillOrigin = "created" | "learned";
+export interface ApplyKind { enabled: boolean; approved: number; paused: number; right: number; wrong: number; applied: number }
+export interface ApplyCustomer { id: string; name: string; created: ApplyKind; learned: ApplyKind }
+export interface LearningState {
+  on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
+  last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
+}
+export interface ApplyOverview { learning: LearningState; customers: ApplyCustomer[]; trade_wide_approved: Record<SkillOrigin, number>; watch: { last: number; min_checks: number; min_accuracy: number } }
+export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then((r) => r.data);
+export const setLearning = (on: boolean) =>
+  apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
+export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);
+export const setApply = (tenantId: string, kind: SkillOrigin, enabled: boolean) =>
+  apiClient.put<{ id: string; kind: SkillOrigin; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled, kind }).then((r) => r.data);

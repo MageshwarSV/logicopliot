@@ -215,6 +215,9 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      {/* ERP Screen Map and ERP Learning moved into Skill Studio (2026-12-04); old links still work. */}
+      <Route path="/super-admin/erp-screen-map" element={<Navigate to="/skills/screen-map" replace />} />
+      <Route path="/super-admin/erp-learning" element={<Navigate to="/skills/changes" replace />} />
       <Route
         path="/super-admin/customs-tariff"
         element={

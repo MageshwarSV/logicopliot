@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -51,7 +51,7 @@ class SkillNote(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "skill_notes"
 
-    source: Mapped[str] = mapped_column(String(10), nullable=False, default="voice")  # voice | text
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default="voice")  # voice | text | erp (suggested from ERP corrections)
     transcript: Mapped[str] = mapped_column(Text, nullable=False, default="")
     english: Mapped[str] = mapped_column(Text, nullable=False, default="")
     audio_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -68,7 +68,8 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     rule_type: one of skill_library.RULE_TYPES ("knowledge_note" = guidance with no structure).
     Scope: scope_kind "universal" (every customer) or "customer" (tenant_id set; private to that
     customer), plus applies_in / erp_name / stream / party_name below. ("erp" is an older value.)
-    status: draft -> approved -> retired (rules are retired, never deleted)."""
+    status: draft -> approved -> retired (rules are retired, never deleted). "paused": an approved
+    skill the ERP's final values disagreed with too often (phase 7) - not applied until approved again."""
 
     __tablename__ = "skill_rules"
 
@@ -91,6 +92,11 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     #   party_name  empty = every importer / party, else that one ("Nokia Solutions and Networks India")
     applies_in: Mapped[str] = mapped_column(String(10), nullable=False, default="cargora")
     stream: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    # Wider than one stream (2026-12-03): direction "Import" / "Export" and mode "Sea" / "Air",
+    # empty = any. A rule for every import of any mode sets direction only. When stream is set it
+    # wins (it already names both). See app/core/skill_scope.py for matching and precedence.
+    direction: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     party_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     # A rule that applies in Cargora can name the exact field on that customer's job screen
     # (label_name, as the template has it, e.g. "insurance_percentage", shown as job_field_display
@@ -114,3 +120,26 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     taught_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     approved_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class SkillJobCheck(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One approved skill on one job (phase 7, app/core/skill_apply.py). before_value: what Cargora
+    had (or sent) for the field; skill_value: what the skill says; applied: the skill set it in the
+    ERP Excel (the customer is switched on) - else only a preview. final_value / verdict / checked_at
+    come when the ERP's final data is compared: "right" (the ERP ended with the skill's value),
+    "wrong" (it ended with another), "" (not compared yet). One row per (rule, job)."""
+
+    __tablename__ = "skill_job_checks"
+    __table_args__ = (UniqueConstraint("rule_id", "job_id", name="uq_skill_job_check"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    rule_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    job_reference: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    job_field: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    before_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    skill_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    final_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    applied: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verdict: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

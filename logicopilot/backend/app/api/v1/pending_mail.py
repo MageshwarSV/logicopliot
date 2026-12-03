@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.deps import get_db, require_role
 from app.core.email_puller import _document_name
 from app.core.page_filter import extract_pdf_pages, kept_page_to_original
+from app.core.page_turn import turn_document, turns_for, turns_for_whole
 from app.core.system_settings import get_extraction_engine
 from app.models.job import Job, JobDocument
 from app.models.pending_email import PendingEmail
@@ -199,9 +200,12 @@ def resolve_pending_email(
                     if 1 <= p <= len(kept_original)
                 }) or kept_original
                 dorig.write_bytes(extract_pdf_pages(item["blob"], orig_pages))
+                # Sideways / upside-down pages turned upright (app/core/page_turn.py).
+                turn_document(dorig, turns_for(item, orig_pages))
                 jd.page_count = _render_pages(dorig, ddir / "pages")
             else:
                 dorig.write_bytes(item["blob"])
+                turn_document(dorig, turns_for_whole(item))
                 jd.page_count = _render_pages(dorig, ddir / "pages", skip=item.get("drop_pages"))
             jd.file_path = str(dorig)
 

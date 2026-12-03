@@ -17,6 +17,10 @@ See app/core/skill_library.py.
   GET   /skills/templates?customer_id=  the customer's templates
   GET   /skills/templates/{id}          one template's set-up: pages and fields, ERP screens
   POST  /skills/rules/{id}/test         run the rule on the template's recent jobs (changes nothing)
+  GET   /skills/apply                   customers: apply switch, approved skills, preview numbers
+  PUT   /skills/apply/{tenant_id}       apply created / Cargora-learned skills on / off for one customer
+  POST  /skills/apply/all-off           switch applying off for every customer
+  PUT   /skills/learning                the nightly learning run on / off
 """
 from __future__ import annotations
 
@@ -29,6 +33,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import skill_library as sl
+from app.core.config import get_settings
+from app.core import skill_scope
 from app.core.deps import get_db, require_role
 from app.models.skill import Skill, SkillNote, SkillRule, SkillSet
 from app.models.tenant import Tenant
@@ -40,7 +46,13 @@ _admin = require_role(SUPER_ADMIN)
 MAX_AUDIO_BYTES = 25 * 1024 * 1024        # the transcription API's own limit
 _EXT = {"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mp4": ".m4a", "audio/mpeg": ".mp3",
         "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/x-m4a": ".m4a"}
-STATUSES = ("draft", "approved", "retired")
+STATUSES = ("draft", "approved", "paused", "retired")
+
+
+def _origin(r: SkillRule) -> str:
+    from app.core.skill_apply import origin
+
+    return origin(r)
 
 
 def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
@@ -52,6 +64,9 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "then": r.then or {}, "scope_kind": r.scope_kind, "tenant_id": r.tenant_id,
         "tenant_name": tenants.get(r.tenant_id or "", ""), "erp_name": r.erp_name,
         "applies_in": r.applies_in or "cargora", "stream": r.stream or "", "party_name": r.party_name or "",
+        "direction": r.direction or "", "mode": r.mode or "", "level": skill_scope.level(r),
+        "origin": _origin(r),
+        "specificity": skill_scope.specificity(r),
         "job_field": r.job_field or "", "job_field_display": r.job_field_display or "",
         "example_job_id": r.example_job_id, "template_id": r.template_id,
         "template_name": (templates or {}).get(r.template_id or "", ""), "page_key": r.page_key or "",
@@ -61,6 +76,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
+        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
     }
 
 
@@ -336,9 +352,16 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     templates = _template_names(db)
     notes = {n.id: n for n in db.query(SkillNote).filter(SkillNote.id.in_({r.note_id for r in rows if r.note_id})).all()}
+    from app.core import skill_apply
+
+    use = skill_apply.stats(db, [r.id for r in rows])
+    applying = {t.id: skill_apply.allowed_kinds(t) for t in db.query(Tenant).filter(
+        (Tenant.skills_apply_enabled.is_(True)) | (Tenant.skills_apply_learned_enabled.is_(True)))}
     out = []
     for r in rows:
         item = _rule_out(r, skills, tenants, templates)
+        item["use"] = use.get(r.id, {"right": 0, "wrong": 0, "waiting": 0, "applied": 0})
+        item["customer_applying"] = bool(r.tenant_id and item["origin"] in applying.get(r.tenant_id, set()))
         n = notes.get(r.note_id or "")
         item["note"] = ({"source": n.source, "transcript": n.transcript, "english": n.english,
                          "has_audio": bool(n.audio_path)} if n else None)
@@ -402,7 +425,7 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
         r.test_result = None
     if "status" in data:
         if data["status"] not in STATUSES:
-            raise HTTPException(status_code=400, detail="Status must be draft, approved or retired.")
+            raise HTTPException(status_code=400, detail="Status must be draft, approved, paused or retired.")
         if data["status"] == "approved" and r.status != "approved" and sl.testable(r) == "" and r.tested_at is None:
             raise HTTPException(status_code=400, detail="Test the skill first, then approve it.")
         r.status = data.pop("status")
@@ -639,3 +662,108 @@ def test_rule(rule_id: str, db: Session = Depends(get_db), _u: User = Depends(_a
     skills = {x.id: x for x in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     return {"result": result, "rule": _rule_out(r, skills, tenants, _template_names(db))}
+
+
+# ------------------------------------------------------------------------------ phase 7: apply
+
+@router.get("/apply")
+def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Every customer with its switch and the numbers to decide by: approved / paused skills that
+    are its own, and how often they were right when the ERP's final data was compared (preview)."""
+    from app.core import skill_apply
+
+    from app.core.erp_learning_suggest import LEARNED_BY
+
+    rules = db.query(SkillRule.id, SkillRule.tenant_id, SkillRule.status, SkillRule.taught_by_name).filter(
+        SkillRule.status.in_(["approved", "paused"])).all()
+    use = skill_apply.stats(db, [r.id for r in rules])
+
+    def blank() -> dict:
+        return {"approved": 0, "paused": 0, "right": 0, "wrong": 0, "applied": 0}
+    per: dict[tuple[str, str], dict] = {}
+    trade = {"created": 0, "learned": 0}
+    for rid, tid, status, by in rules:
+        kind = "learned" if by == LEARNED_BY else "created"
+        if not tid:
+            trade[kind] += status == "approved"
+            continue
+        p = per.setdefault((tid, kind), blank())
+        p[status] += 1
+        for k in ("right", "wrong", "applied"):
+            p[k] += use.get(rid, {}).get(k, 0)
+    customers = [{"id": t.id, "name": t.name,
+                  "created": {"enabled": bool(t.skills_apply_enabled), **per.get((t.id, "created"), blank())},
+                  "learned": {"enabled": bool(t.skills_apply_learned_enabled), **per.get((t.id, "learned"), blank())}}
+                 for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all()]
+    from app.core.system_settings import get_system_settings
+    from app.models.erp_learning import ErpLearningRun
+
+    ss = get_system_settings(db)
+    last = db.query(ErpLearningRun).order_by(ErpLearningRun.created_at.desc()).first()
+    learning = {"on": bool(ss.erp_learning_on), "changed_by": ss.erp_learning_changed_by or "",
+                "changed_at": ss.erp_learning_changed_at.isoformat() if ss.erp_learning_changed_at else None,
+                "hours": get_settings().erp_learning_hours, "batch": get_settings().erp_learning_batch,
+                "last_run": {"kind": last.kind, "status": last.status, "counts": last.counts or {},
+                             "at": last.created_at.isoformat() if last.created_at else None} if last else None}
+    return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
+            "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
+                      "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
+
+
+class ApplyIn(BaseModel):
+    enabled: bool
+    kind: str = "created"          # created (taught by a person) | learned (Cargora, from ERP corrections)
+
+
+@router.put("/apply/{tenant_id}")
+def apply_switch(tenant_id: str, payload: ApplyIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """On: approved skills set values in this customer's ERP Excel (the job keeps what was read;
+    a value corrected by hand wins). Off: preview only."""
+    import logging
+
+    t = db.get(Tenant, tenant_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    if payload.kind not in ("created", "learned"):
+        raise HTTPException(status_code=400, detail="kind must be created or learned")
+    col = "skills_apply_enabled" if payload.kind == "created" else "skills_apply_learned_enabled"
+    setattr(t, col, payload.enabled)
+    db.commit()
+    logging.getLogger(__name__).info("%s skills apply %s for %s by %s", payload.kind, "ON" if payload.enabled else "OFF",
+                                     t.name, user.email)
+    return {"id": t.id, "kind": payload.kind, "enabled": bool(getattr(t, col))}
+
+
+class LearningIn(BaseModel):
+    on: bool
+
+
+@router.put("/learning")
+def learning_switch(payload: LearningIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The nightly learning run on / off (pulls the ERP's final data with the spare read-only login,
+    compares, suggests skills). Changes nothing in jobs or in the ERP."""
+    import logging
+    from datetime import datetime, timezone
+
+    from app.core.system_settings import get_system_settings
+
+    ss = get_system_settings(db)
+    ss.erp_learning_on = payload.on
+    ss.erp_learning_changed_by = (user.full_name or user.email or "")[:255]
+    ss.erp_learning_changed_at = datetime.now(timezone.utc)
+    db.commit()
+    logging.getLogger(__name__).info("ERP learning %s by %s", "ON" if payload.on else "OFF", user.email)
+    return {"on": ss.erp_learning_on, "changed_by": ss.erp_learning_changed_by,
+            "changed_at": ss.erp_learning_changed_at.isoformat()}
+
+
+@router.post("/apply/all-off")
+def apply_all_off(db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Stop applying skills - both kinds - for every customer at once (they stay approved; preview goes on)."""
+    import logging
+
+    n = (db.query(Tenant).filter((Tenant.skills_apply_enabled.is_(True)) | (Tenant.skills_apply_learned_enabled.is_(True)))
+         .update({"skills_apply_enabled": False, "skills_apply_learned_enabled": False}, synchronize_session=False))
+    db.commit()
+    logging.getLogger(__name__).info("skills apply OFF for all (%d customers) by %s", n, user.email)
+    return {"switched_off": n}

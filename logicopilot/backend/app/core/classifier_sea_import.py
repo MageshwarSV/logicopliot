@@ -22,6 +22,7 @@ from pathlib import Path
 
 from app.core.classifier_common import AIServiceUnavailable
 from app.core.config import get_settings
+from app.core.page_turn import TURN_QUESTION, record as record_turn
 
 logger = logging.getLogger(__name__)
 
@@ -778,8 +779,10 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         )
     instruction += (
         'Return JSON: {"key": "..." or null, "confidence": 0.00, '
-        '"evidence": "what on the page tells you this"}. Use null for key if none of the '
-        "types fit this page."
+        '"evidence": "what on the page tells you this", "turn": 0}. Use null for key if none '
+        "of the types fit this page."
+        # The same answer also says which way up the page is - see app/core/page_turn.py.
+        + TURN_QUESTION
     )
     try:
         from openai import APIError
@@ -799,6 +802,9 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
             **reasoning_safe_chat_params(model, temperature=0, max_tokens=500),
         )
         data = json.loads(resp.choices[0].message.content or "{}")
+        # Kept beside the page picture whatever the page turns out to be; the page is
+        # turned only when a free pixel check agrees (page_turn.record).
+        record_turn(image_path, data.get("turn"))
         valid = {c["key"] for c in candidates}
         key = data.get("key")
         ev = str(data.get("evidence") or "").strip()

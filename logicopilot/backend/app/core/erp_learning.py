@@ -1,0 +1,446 @@
+"""Self-learning ERP loop - shared pieces (phase 1, 2026-12-03).
+
+The loop (later phases) compares what Cargora SENT to the ERP with what the ERP FINALLY held
+for the same job, stores the differences as corrections, and suggests skills from them.
+Phase 1 is only the foundation: tables (app/models/erp_learning.py), the connector interface
+(app/core/erp_connectors), the learning map (app/core/erp_learning_map.py), the settings below
+the retention cleanup, the SENT vs FINAL difference and its sorting into business or format.
+Nothing here is called by the job flow or the ERP robot.
+
+On / off: Skill Studio > Learn & apply (system_settings.erp_learning_on, off by default).
+Settings (.env): ERP_LEARNING_WAIT_DAYS ('{"Air Import": 2}'), ERP_LEARNING_RETENTION_DAYS (183),
+ERP_LEARNING_HOURS ("20-8"), ERP_LEARNING_BATCH (5).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models.erp_learning import ErpCorrection, ErpJobSnapshot, ErpLearningRun, ErpValueMap
+
+logger = logging.getLogger(__name__)
+
+
+def learning_enabled(db: Session) -> bool:
+    """The switch in Skill Studio > Learn & apply (system_settings.erp_learning_on). Off by default."""
+    from app.models.system_setting import SystemSetting
+
+    row = db.query(SystemSetting.erp_learning_on).first()
+    return bool(row and row[0])
+
+
+def wait_days() -> dict[str, int]:
+    """{stream: days} - a broken setting means no stream (nothing learned), never a crash."""
+    try:
+        raw = json.loads(get_settings().erp_learning_wait_days or "{}")
+        return {str(k): int(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+    except (ValueError, TypeError):
+        logger.warning("ERP_LEARNING_WAIT_DAYS is not valid JSON - no stream will be learned")
+        return {}
+
+
+def final_after(stream: str, submitted_at: datetime | None) -> datetime | None:
+    """When a job sent at submitted_at counts as final for its stream (None = not learned)."""
+    days = wait_days().get(stream)
+    if days is None or submitted_at is None:
+        return None
+    if submitted_at.tzinfo is None:
+        submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+    return submitted_at + timedelta(days=days)
+
+
+def cleanup(db: Session, *, now: datetime | None = None, dry_run: bool = False) -> dict:
+    """Delete snapshots, corrections and runs older than the retention, the snapshot files, and any
+    other file under uploads/erp_learning older than the retention (trial pulls, screenshots).
+    Only files under the uploads folder are deleted. Returns counts."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=get_settings().erp_learning_retention_days)
+    uploads = Path(get_settings().uploads_dir).resolve()
+    snaps = db.query(ErpJobSnapshot).filter(ErpJobSnapshot.created_at < cutoff).all()
+    corr_q = db.query(ErpCorrection).filter(ErpCorrection.created_at < cutoff)
+    runs_q = db.query(ErpLearningRun).filter(ErpLearningRun.created_at < cutoff)
+    out = {"cutoff": cutoff.isoformat(), "snapshots": len(snaps), "corrections": corr_q.count(),
+           "runs": runs_q.count(), "files": 0, "dry_run": dry_run}
+    files = []
+    for s in snaps:
+        if s.file_path:
+            p = Path(s.file_path).resolve()
+            if p.is_file() and uploads in p.parents:
+                files.append(p)
+    out["files"] = len(files)
+    # files of the loop with no row (trial pulls, screenshots, a workbook whose reading failed)
+    root = uploads / "erp_learning"
+    keep = {str(p) for p in files}
+    loose = [p for p in root.rglob("*") if p.is_file() and str(p.resolve()) not in keep
+             and datetime.fromtimestamp(p.stat().st_mtime, timezone.utc) < cutoff] if root.is_dir() else []
+    out["loose_files"] = len(loose)
+    if dry_run:
+        return out
+    files += loose
+    for s in snaps:
+        db.delete(s)
+    corr_q.delete(synchronize_session=False)
+    runs_q.delete(synchronize_session=False)
+    db.commit()
+    for p in files:
+        try:
+            p.unlink()
+        except OSError:
+            logger.warning("could not delete %s", p)
+    return out
+
+
+def diff_fields(sent: dict, final: dict) -> list[dict]:
+    """Every field that differs between two snapshots' fields ({"job": {}, "lines": {sheet: [..]}}).
+    Lines are paired by their "#row" serial, else by position. Serial columns are not compared.
+    ERP-only columns (no template field) come out with job_field "SHEET|Header".
+    -> [{"job_field", "sheet", "line_key", "sent", "final", "kind": changed|added|removed}]"""
+    out: list[dict] = []
+
+    def _cmp(a: dict, b: dict, sheet: str, line_key: str) -> None:
+        for field in sorted(set(a) | set(b)):
+            if field.startswith("#"):
+                continue
+            sv, fv = str(a.get(field) or "").strip(), str(b.get(field) or "").strip()
+            if sv == fv:
+                continue
+            kind = "added" if not sv else "removed" if not fv else "changed"
+            out.append({"job_field": field, "sheet": sheet, "line_key": line_key, "sent": sv,
+                        "final": fv, "kind": kind})
+
+    _cmp((sent or {}).get("job") or {}, (final or {}).get("job") or {}, "", "")
+    # Columns no template field feeds: compared by "SHEET|Header", rows by position.
+    s_extra, f_extra = (sent or {}).get("erp_only") or {}, (final or {}).get("erp_only") or {}
+    for sheet in sorted(set(s_extra) | set(f_extra)):
+        a_rows, b_rows = s_extra.get(sheet) or [], f_extra.get(sheet) or []
+        for i in range(max(len(a_rows), len(b_rows))):
+            a = {f"{sheet}|{h}": v for h, v in (a_rows[i] if i < len(a_rows) else {}).items()}
+            b = {f"{sheet}|{h}": v for h, v in (b_rows[i] if i < len(b_rows) else {}).items()}
+            _cmp(a, b, sheet, f"{sheet}#{i + 1}" if max(len(a_rows), len(b_rows)) > 1 else "")
+    s_lines, f_lines = (sent or {}).get("lines") or {}, (final or {}).get("lines") or {}
+    for sheet in sorted(set(s_lines) | set(f_lines)):
+        def _keyed(rows: list) -> dict:
+            return {str(r.get("#row") or i + 1): r for i, r in enumerate(rows or [])}
+        a, b = _keyed(s_lines.get(sheet)), _keyed(f_lines.get(sheet))
+        for key in sorted(set(a) | set(b), key=lambda k: (len(k), k)):
+            _cmp(a.get(key) or {}, b.get(key) or {}, sheet, f"{sheet}#{key}")
+    return out
+
+
+def _num(v: str) -> float | None:
+    try:
+        return float(v.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _same_text(a: str, b: str) -> bool:
+    """Same meaning written differently. Numbers compare as numbers (12 = 12.00 = 12.0, 1,200 =
+    1200, but 12.5 is not 125); other text ignores case, spaces and punctuation."""
+    na, nb = _num(a), _num(b)
+    if na is not None or nb is not None:
+        return na is not None and nb is not None and na == nb
+    norm = lambda v: re.sub(r"[\s.,\-/_]+", "", v).casefold()  # noqa: E731
+    return norm(a) == norm(b)
+
+
+def sort_difference(db: Session, diff: dict, *, erp_name: str, tenant_id: str,
+                    standard_field: str = "") -> str:
+    """"format" when the final is the sent value written the ERP's way - the same text apart
+    from case / spaces / punctuation / number style, or a CONFIRMED ERP value map (the broker's
+    own part or the ERP product part) turns one into the other. "business" otherwise: the value
+    itself changed, so a skill may be learned. A value added or removed is always business."""
+    if diff.get("kind") != "changed":
+        return "business"
+    sv, fv = diff["sent"], diff["final"]
+    if _same_text(sv, fv):
+        return "format"
+    maps = (db.query(ErpValueMap)
+            .filter(ErpValueMap.erp_name == erp_name, ErpValueMap.status == "confirmed",
+                    ErpValueMap.tenant_id.in_(["", tenant_id or ""]))
+            .all())
+    for m in maps:
+        if m.standard_field and m.standard_field != standard_field:
+            continue
+        if _same_text(m.cargora_value, sv) and _same_text(m.erp_value, fv):
+            return "format"
+    return "business"
+
+
+def erp_job_ref(job) -> str:
+    """The job's number in the ERP: what the robot read back (erp_captured["ERP_Job_No"]), else the
+    job's reference (for 4S the reference is renamed to the ERP job number)."""
+    v = (job.erp_captured or {}).get("ERP_Job_No")
+    if isinstance(v, dict):
+        v = v.get("value")
+    return str(v or job.reference or "").strip()
+
+
+def _safe_name(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "").strip("_")[:80] or "job"
+
+
+def record_sent(db: Session, job_id: str, *, session_factory=None, force: bool = False) -> dict:
+    """Phase 3: the SENT side of one job - the workbook Cargora handed to the ERP, read through the
+    learning map and saved as a snapshot (kind "sent").
+
+    The operator's edited copy (Excel view, saved) wins: that is what went. Otherwise the workbook is
+    rebuilt with the same build the robot's upload uses (jobs._build_job_excel) - in a SEPARATE
+    database session that is always rolled back, because that build may note filled values on an
+    Auto ERP job, and learning must never change a job. The robot is not called. A copy of the
+    workbook is kept under uploads/erp_learning/sent (deleted with the snapshot after the retention).
+
+    One sent snapshot per job: an existing one is returned unless force."""
+    import shutil
+    import tempfile
+
+    from app.core.erp_learning_map import read_as_fields
+    from app.core.erp_rules import effective_config
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    job = db.get(Job, job_id)
+    if job is None:
+        return {"error": "no such job"}
+    grp = db.get(TemplateGroup, job.group_id)
+    if grp is None or (grp.entry_mode or "fields") != "excel" or not grp.excel_config:
+        return {"error": "the job's template is not an Excel-entry template"}
+    old = (db.query(ErpJobSnapshot).filter(ErpJobSnapshot.job_id == job.id, ErpJobSnapshot.kind == "sent")
+           .order_by(ErpJobSnapshot.created_at.desc()).first())
+    if old and not force:
+        return {"snapshot_id": old.id, "source": old.source, "existing": True}
+
+    from app.core.erp_excel_edit import edited_file
+
+    ref = erp_job_ref(job)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    target = (Path(get_settings().uploads_dir) / "erp_learning" / "sent" / stamp[:6]
+              / f"{_safe_name(ref)}_{stamp}.xlsx")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    edited = edited_file(job.id)
+    if edited is not None:
+        shutil.copyfile(edited, target)
+        source, note = "edited", "the operator's saved Excel"
+    else:
+        from app.api.v1.jobs import _build_job_excel
+        from app.db.session import SessionLocal
+
+        side = (session_factory or SessionLocal)()
+        try:
+            with tempfile.TemporaryDirectory(prefix="learn_sent_") as tmp:
+                book = _build_job_excel(side, side.get(Job, job.id), tmp, ignore_edited=True)
+                shutil.copyfile(book, target)
+        finally:
+            side.rollback()                      # never saved: nothing of the build reaches the job
+            side.close()
+        source = "rebuilt"
+        note = f"rebuilt {stamp[:8]} from the job's values at that time"
+    fields = read_as_fields(target, effective_config(grp))
+    snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="sent", erp_name="Live IMPEX Pro",
+                          erp_job_ref=ref, source=source, file_path=str(target), fields=fields, note=note)
+    db.add(snap)
+    db.commit()
+    return {"snapshot_id": snap.id, "source": source, "erp_job_ref": ref,
+            "job_fields": sum(1 for v in fields["job"].values() if v),
+            "lines": {k: len(v) for k, v in fields["lines"].items()}, "erp_only_sheets": sorted(fields["erp_only"])}
+
+
+PARTY_LABELS = ("ERP Consignee Name", "Consignee", "consignee_full_name", "consignee_name", "Document Importer Name")
+
+
+def _importer(db: Session, job) -> str:
+    from app.models.job import JobFieldValue
+
+    fvs = (db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name.in_(PARTY_LABELS),
+                                          JobFieldValue.row_index.is_(None)).all())
+    by = {f.label_name: (f.value or "").strip() for f in fvs}
+    return next((by[k] for k in PARTY_LABELS if by.get(k)), "")[:255]
+
+
+def compare_job(db: Session, job_id: str, *, run_id: str = "") -> dict:
+    """Phase 4: the job's latest SENT and FINAL snapshots, field by field. Every difference becomes an
+    ErpCorrection (changed / added / removed), sorted business or format, tagged with what patterns
+    are found by later: template, importer, stream, office, ERP, sheet and column, standard field.
+    The job's earlier corrections are replaced (the newest comparison is the truth)."""
+    from app.core.erp_learning_map import column_for_field, field_map
+    from app.core.erp_rules import effective_config
+    from app.models.erp_learning import ErpFieldLink
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    job = db.get(Job, job_id)
+    if job is None:
+        return {"error": "no such job"}
+
+    def latest(kind):
+        return (db.query(ErpJobSnapshot).filter(ErpJobSnapshot.job_id == job.id, ErpJobSnapshot.kind == kind)
+                .order_by(ErpJobSnapshot.created_at.desc()).first())
+    sent, final = latest("sent"), latest("final")
+    if sent is None or final is None:
+        return {"error": "needs both a SENT and a FINAL snapshot", "sent": bool(sent), "final": bool(final)}
+    grp = db.get(TemplateGroup, job.group_id)
+    fmap = field_map(effective_config(grp)) if grp and grp.excel_config else []
+    links = {l.job_field: l.standard_field for l in db.query(ErpFieldLink).filter(
+        ErpFieldLink.template_id == job.group_id, ErpFieldLink.status.in_(["confirmed", "suggested"])).all()}
+    ref = erp_job_ref(job)
+    common = {"tenant_id": job.tenant_id, "job_id": job.id, "job_reference": ref, "template_id": job.group_id or "",
+              "importer": _importer(db, job), "stream": (grp.mode if grp else "") or "",
+              "office": ref.split("/")[0] if "/" in ref else "", "erp_name": final.erp_name or sent.erp_name,
+              "run_id": run_id}
+    db.query(ErpCorrection).filter(ErpCorrection.job_id == job.id).delete(synchronize_session=False)
+    counts = {"changed": 0, "added": 0, "removed": 0, "business": 0, "format": 0}
+    for d in diff_fields(sent.fields or {}, final.fields or {}):
+        field = d["job_field"]
+        if "|" in field and not column_for_field(fmap, field):      # an ERP-only column: SHEET|Header
+            sheet, column, std = field.split("|", 1)[0], field.split("|", 1)[1], ""
+        else:
+            where = column_for_field(fmap, field)
+            sheet = d["sheet"] or (where[0]["sheet"] if where else "")
+            column = next((w["header"] for w in where if not d["sheet"] or w["sheet"] == d["sheet"]), "")
+            std = links.get(field, "")
+        nature = sort_difference(db, d, erp_name=common["erp_name"], tenant_id=job.tenant_id, standard_field=std)
+        db.add(ErpCorrection(**common, job_field=field[:255], standard_field=std, sheet=sheet[:100], column=column[:150],
+                             line_key=d["line_key"][:100], sent_value=d["sent"], final_value=d["final"],
+                             kind=d["kind"], nature=nature))
+        counts[d["kind"]] += 1
+        counts[nature] += 1
+    # Phase 7.1 / 7.3: was each approved skill right on this job? (preview; may pause a skill)
+    skills: dict = {}
+    try:
+        from app.core.skill_apply import check_job
+
+        with db.begin_nested():
+            skills = check_job(db, job, (sent.fields or {}).get("job") or {}, (final.fields or {}).get("job") or {})
+    except Exception as exc:  # noqa: BLE001 - the comparison itself is kept
+        skills = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+    db.commit()
+    return {"job_reference": ref, "corrections": counts["changed"] + counts["added"] + counts["removed"], **counts,
+            "skills": skills}
+
+
+def compare_jobs(db: Session, job_ids: list[str]) -> dict:
+    """compare_job for each, logged as one ErpLearningRun (kind "compare")."""
+    run = ErpLearningRun(kind="compare", status="running", started_at=datetime.now(timezone.utc), counts={}, report={})
+    db.add(run)
+    db.commit()
+    jobs, total, skipped = [], 0, []
+    for jid in job_ids:
+        try:
+            out = compare_job(db, jid, run_id=run.id)
+        except Exception as exc:  # noqa: BLE001 - one job never stops the rest
+            db.rollback()
+            out = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+        if out.get("error"):
+            skipped.append({"job_id": jid, "why": out["error"]})
+        else:
+            jobs.append(out)
+            total += out["corrections"]
+    run.status, run.finished_at = "done", datetime.now(timezone.utc)
+    run.counts = {"jobs": len(jobs), "skipped": len(skipped), "corrections": total}
+    run.report = {"jobs": jobs[:200], "skipped": skipped[:200]}
+    db.commit()
+    return {"run_id": run.id, **run.counts, "skipped_jobs": skipped[:20]}
+
+
+
+# ---- phase 5: the shadow run (learn only) ----
+
+def in_erp_visiting_hours(now: datetime | None = None) -> bool:
+    """True inside ERP_LEARNING_HOURS (India time), e.g. "20-8" = 20:00 to 07:59."""
+    from zoneinfo import ZoneInfo
+
+    now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
+    try:
+        a, b = (int(x) for x in (get_settings().erp_learning_hours or "20-8").split("-"))
+    except ValueError:
+        return False
+    return (a <= now.hour or now.hour < b) if a > b else (a <= now.hour < b)
+
+
+def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14) -> list[dict]:
+    """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
+    sent to the ERP at least that many days ago (and within lookback_days), with an ERP job number,
+    and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list)."""
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    now = now or datetime.now(timezone.utc)
+    have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
+    out: list[dict] = []
+    for stream, days in wait_days().items():
+        if not stream.lower().endswith("import"):
+            continue
+        groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == stream,
+                                                               TemplateGroup.entry_mode == "excel").all()]
+        if not groups:
+            continue
+        rows = (db.query(Job).filter(Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
+                                     Job.erp_submitted_at <= now - timedelta(days=days),
+                                     Job.erp_submitted_at >= now - timedelta(days=lookback_days),
+                                     ~Job.id.in_(have_final))
+                .order_by(Job.erp_submitted_at).limit(limit * 3).all())
+        for j in rows:
+            ref = erp_job_ref(j)
+            if "/" not in ref:                   # not an ERP job number (a test copy, a failed run)
+                continue
+            first = j.erp_first_submitted_at or j.erp_submitted_at
+            if first.tzinfo is None:
+                first = first.replace(tzinfo=timezone.utc)
+            out.append({"job_id": j.id, "job_no": ref, "stream": stream, "mode": stream.split()[0],
+                        "age_days": max((now - first).days, 0)})
+    out.sort(key=lambda c: -c["age_days"])
+    return out[:limit]
+
+
+def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
+               pull=None, now: datetime | None = None) -> dict:
+    """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
+    per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
+    own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
+    ERP. Does nothing while learning is switched off (Skill Studio > Learn & apply) or outside ERP_LEARNING_HOURS (unless any_time).
+    `pull` replaces the ERP visit (tests)."""
+    if not learning_enabled(db):
+        return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
+    if not any_time and not in_erp_visiting_hours(now):
+        return {"skipped": f"outside the ERP visiting hours ({get_settings().erp_learning_hours}, India time)"}
+    cands = shadow_candidates(db, limit=limit or get_settings().erp_learning_batch, now=now)
+    if dry_run or not cands:
+        return {"due": cands, "dry_run": dry_run}
+    sent = []
+    for c in cands:
+        try:
+            out = record_sent(db, c["job_id"])
+        except Exception as exc:  # noqa: BLE001 - that job is left out, the rest go on
+            db.rollback()
+            out = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+        c["sent"] = out.get("error") or out.get("source")
+        if not out.get("error"):
+            sent.append(c)
+    if pull is None:
+        from app.core.erp_final_pull import run_final_pull as pull
+    pulls = []
+    for mode in sorted({c["mode"] for c in sent}):
+        batch = [{"job_no": c["job_no"], "age_days": c["age_days"]} for c in sent if c["mode"] == mode]
+        rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True)
+        pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
+                      "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
+                                "snapshot": (r.get("final") or {}).get("snapshot_id", "")} for r in rep.get("jobs", [])]})
+    have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
+        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
+    compared = compare_jobs(db, sorted(have_final)) if have_final else {"jobs": 0}
+    suggested: dict = {}
+    if compared.get("jobs"):                     # phase 6: repeated corrections -> draft skills
+        from app.core.erp_learning_suggest import suggest_skills
+        try:
+            s = suggest_skills(db)
+            suggested = {k: (len(v) if isinstance(v, list) else v) for k, v in s.items()}
+        except Exception as exc:  # noqa: BLE001 - learning goes on; suggesting is tried again next run
+            db.rollback()
+            suggested = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+    return {"due": cands, "pulls": pulls, "compared": compared, "suggested": suggested}

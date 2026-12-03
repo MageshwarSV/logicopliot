@@ -285,6 +285,7 @@ def test_rule_test_then_approve(client, db_session):
             "example_job_id": jobs[1].id}
     rule = client.post("/api/v1/skills/rules", json={"cards": [card]}).json()["rules"][0]
     assert rule["testable"] and rule["tested_at"] is None
+    assert rule["level"] == "importer" and rule["updated_at"]           # Nokia: the importer level
     assert client.patch(f"/api/v1/skills/rules/{rule['id']}", json={"status": "approved"}).status_code == 400   # test first
     out = client.post(f"/api/v1/skills/rules/{rule['id']}/test").json()
     res = out["result"]
@@ -378,3 +379,16 @@ def test_editing_a_skill_clears_its_test(client, db_session):
     out = client.patch(f"/api/v1/skills/rules/{rid}", json={"then": {"value": "0.018"}, "rule_type": "default_value"}).json()
     assert out["tested_at"] is None and out["then"]["value"] == "0.018"
     assert client.patch(f"/api/v1/skills/rules/{rid}", json={"rule_type": "bogus"}).status_code == 400
+
+
+def test_skill_level_is_the_narrowest_part_of_its_scope():
+    from types import SimpleNamespace as N
+
+    from app.core.skill_scope import level
+
+    base = dict(scope_kind="universal", tenant_id=None, party_name="", stream="", direction="", mode="")
+    assert level(N(**base)) == "trade"
+    assert level(N(**dict(base, direction="Import"))) == "import_export"
+    assert level(N(**dict(base, stream="Sea Export"))) == "stream"
+    assert level(N(**dict(base, scope_kind="customer", tenant_id="t1", stream="Air Import"))) == "tenant"
+    assert level(N(**dict(base, scope_kind="customer", tenant_id="t1", party_name="Nokia"))) == "importer"

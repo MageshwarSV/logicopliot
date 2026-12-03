@@ -112,12 +112,14 @@ mailbox routed to one template skips this step.
 | Assigning an Unclassified page is not billed again | The page was billed when it was OCR'd |
 | Re-classify is billed as a re-run | It sends pages through OCR/AI again |
 | An AI outage is not recorded as "no match" | The mail is retried later instead of being lost |
+| A page scanned sideways or upside down is turned upright in the job's copy (since 2026-12-03, mail and Smart Upload) | MAA/AI/36014: 8 sideways Vishay invoices read the right invoice number 7 times in 24; upright, 24 in 24. The per-page classification call also answers how many degrees the page must turn (`page_turn.TURN_QUESTION`, no extra call); a free pixel check (`page_turn.lines_run`) must agree, else nothing is turned. The turn is set on the page of the job's own PDF before its pictures are drawn, so field reading, preview, print and re-extract all see it upright; the mail's original attachment is untouched. Not yet for a file uploaded straight into a slot (no classification there) |
 
 ## Where in the code
 | What | Where |
 |---|---|
 | Module picker, AI-outage error, customer identification | `backend/app/core/classifier_common.py` - `classifier_module`, `AIServiceUnavailable`, `identify_customer` |
 | Per-mode classifiers | `core/classifier_air_import.py`, `classifier_sea_import.py`, `classifier_air_export.py`, `classifier_sea_export.py` - `classify_document`, `classify_document_from_image`, `classify_page_image`, `classify_pages_from_images`, `assign_documents_detailed`, `_augment_combined_document_claims` |
+| Sideways / upside-down pages | `core/page_turn.py` - `TURN_QUESTION`, `lines_run`, `record`, `turns_for`, `turn_document`; applied where the job document is saved (`email_puller`, `jobs._classify_and_place_files`, `pending_mail`) |
 | Learned samples | `core/document_samples.py` - `remember`, `for_slots` |
 | Slot sample text | `core/email_puller.py` - `_slot_reference` |
 | Terms pages / admin filter pages | `core/page_filter.py`, `core/custom_page_filter.py`; API `api/v1/custom_filter_pages.py` |

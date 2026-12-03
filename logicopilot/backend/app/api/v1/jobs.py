@@ -44,6 +44,7 @@ from app.core.page_filter import (
     strip_repeated_page_header,
     claim_covers_file,
 )
+from app.core.page_turn import turn_document, turns_for, turns_for_whole
 from app.core.custom_page_filter import filter_pages_with_custom, get_active_custom_filter_texts
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
@@ -5902,6 +5903,16 @@ def _build_job_excel(db: Session, job: Job, out_dir=None, *, ignore_edited: bool
 
     cfg = effective_config(grp)
     values, rows = entry_values_and_rows(db, job)
+    # Skill Studio phase 7: approved skills set their values in THIS WORKBOOK (the job keeps what was
+    # read; a value the operator corrected by hand wins) - only for a customer the Cargora team
+    # switched on (Tenant.skills_apply_enabled, off for everyone by default). app/core/skill_apply.py
+    try:
+        from app.core.skill_apply import apply_to_values
+
+        with db.begin_nested():
+            apply_to_values(db, job, values)
+    except Exception:  # noqa: BLE001 - a skill problem never stops the ERP Excel
+        logger.warning("skills not applied to %s", job.id, exc_info=True)
     # Auto ERP Submission: no mandatory ERP column may go out empty (app/core/auto_erp_complete.py).
     # Only the workbook gets the filled values; the job keeps what was read, and the note lists
     # every one for the customer to correct in the ERP.
@@ -8971,6 +8982,9 @@ def _classify_and_place_files(
                 # claim, the only one in its file, kept exactly as uploaded.
                 dorig = ddir / f"original{solo_item['ext']}"
                 dorig.write_bytes(solo_item["blob"])
+                # A page classification found lying sideways / upside down is turned upright
+                # in the job's own copy before its pictures are drawn (app/core/page_turn.py).
+                turn_document(dorig, turns_for_whole(solo_item))
                 jd.original_name = solo_item["name"][:255] or None
                 jd.page_count = _render_pages(dorig, ddir / "pages",
                                               skip=solo_item.get("drop_pages"))
@@ -8980,6 +8994,7 @@ def _classify_and_place_files(
                 # sharing an invoice number, genuinely merged into one document.
                 sources: list[tuple[bytes, list[int]]] = []
                 names: list[str] = []
+                page_turns: list[int] = []
                 for p in cluster:
                     item, claim = p["item"], p["claim"]
                     kept_original = item["kept_original"]
@@ -8989,8 +9004,10 @@ def _classify_and_place_files(
                     }) or kept_original
                     sources.append((item["blob"], orig_pages))
                     names.append(item["name"])
+                    page_turns.extend(turns_for(item, orig_pages))
                 dorig = ddir / "original.pdf"
                 dorig.write_bytes(merge_pdf_pages(sources))
+                turn_document(dorig, page_turns)
                 jd.original_name = (
                     names[0] if len(names) == 1 else f"{names[0]} +{len(names) - 1} more"
                 )[:255] or None
@@ -9322,6 +9339,8 @@ class UnclassifiedPageOut(BaseModel):
     ocr_text: str | None = None
     # The heading it is shown under (e.g. "Air Waybill" for a consolidation's house waybills).
     group_label: str | None = None
+    # Read as a reference document for a field (app/core/reference_document.py).
+    used_for: str | None = None
 
 
 @router.get("/jobs/{job_id}/unclassified-pages", response_model=list[UnclassifiedPageOut])
@@ -9348,6 +9367,7 @@ def list_unclassified_pages(
             preview_url=f"/api/v1/jobs/{job.id}/unclassified-pages/{r.id}/image",
             ocr_text=r.ocr_text,
             group_label=getattr(r, "group_label", None),
+            used_for=getattr(r, "used_for", None),
         )
         for r in rows
     ]
@@ -9486,6 +9506,8 @@ class UnclassifiedFileOut(BaseModel):
     id: str
     original_filename: str
     sheets: list[UnclassifiedSheetOut]
+    # Read as a reference document for a field (app/core/reference_document.py).
+    used_for: str | None = None
 
 
 class AssignUnclassifiedFilePayload(BaseModel):
@@ -9535,6 +9557,7 @@ def list_unclassified_files(
     rows = (db.query(UnclassifiedFile).filter(UnclassifiedFile.job_id == job.id)
             .order_by(UnclassifiedFile.original_filename).all())
     return [UnclassifiedFileOut(id=r.id, original_filename=r.original_filename,
+                                used_for=getattr(r, "used_for", None),
                                 sheets=[UnclassifiedSheetOut(name=sh.get("name") or "", rows=sh.get("rows") or 0,
                                                              reason=sh.get("reason")) for sh in (r.sheets or [])])
             for r in rows]
@@ -12081,6 +12104,19 @@ def run_extraction(
     db.commit()
     db.refresh(job)
 
+    # A line the document itself put on a scheme that calls for a supporting document (Scheme
+    # Code 03 -> the DEEC declaration) gets it read from Unclassified now - before Auto ERP
+    # Submission, so an auto-submitted job carries it too. See app/core/reference_document.py.
+    try:
+        from app.core.reference_document import run_for_job as _ref_docs
+
+        _ref = _ref_docs(db, job)
+        if _ref.get("filled"):
+            db.refresh(job)
+    except Exception:  # noqa: BLE001 - can never fail the extraction itself
+        logger.exception("job %s: reading reference documents failed", job.reference)
+        db.rollback()
+
     # Auto ERP Submission (off unless the tenant/template has it on): straight to the ERP,
     # no review in Cargora. Can never fail the extraction itself.
     from app.core.auto_erp import safe_maybe_auto_submit
@@ -13089,6 +13125,20 @@ def correct_field_value(
     db.refresh(fv)
     tdoc = db.get(TemplateDocument, fv.template_document_id) if fv.template_document_id else None
     mark = db.get(FieldMark, fv.mark_id) if fv.mark_id else None
+    if mark is not None and mark.reference_document and fv.row_index is not None:
+        # This field's new value may call for a supporting document (Scheme Code 03 -> the
+        # DEEC declaration in Unclassified): read it now for THIS line, so the operator's
+        # reload already shows the filled DEEC fields. Does nothing when the value is not one
+        # of its schemes, the line is already filled, or no such file came with the job.
+        try:
+            from app.core.reference_document import run_for_job as _ref_docs
+
+            _ref_docs(db, job_for_rules, only_line=((fv.set_index or 1), fv.row_index))
+            db.refresh(fv)
+        except Exception:  # noqa: BLE001 - the operator's own save already succeeded
+            logger.exception("job %s: reference document read after saving %s failed",
+                             job_for_rules.reference, fv.label_name)
+            db.rollback()
     owner_for_mandatory = mark
     if fv.custom_field_id:
         from app.models.custom_field import CustomField as _CF2

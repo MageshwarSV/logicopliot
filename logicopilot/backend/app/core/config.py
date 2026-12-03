@@ -83,6 +83,32 @@ class Settings(BaseSettings):
     # OFF by default (and everywhere today): computed fields work exactly as before.
     fold_ai_fields: bool = False
     uploads_dir: str = "uploads"
+    # Self-learning ERP loop (app/core/erp_learning.py). OFF until switched on per server; while
+    # off nothing pulls from an ERP or compares jobs. Wait days: how long after Cargora sent a job
+    # its ERP data counts as FINAL, per stream (JSON; a stream not listed is not learned from).
+    # Retention: snapshots and corrections older than this are deleted (4S agreement: 6 months).
+    erp_learning_enabled: bool = False   # no longer read: the switch is in Skill Studio > Learn & apply (DB)
+    erp_learning_wait_days: str = '{"Air Import": 2}'
+    erp_learning_retention_days: int = 183
+    # Hours (India time) the scheduled shadow run may visit the ERP: "20-8" = 8 pm to 8 am, outside
+    # 4S office hours, so a job is never opened while someone works on it. Per run: ERP_LEARNING_BATCH jobs.
+    erp_learning_hours: str = "20-8"
+    erp_learning_batch: int = 5
+    # Phase 6 (app/core/erp_learning_suggest.py): a correction becomes a suggested skill when at least
+    # MIN_JOBS corrected jobs ended with the same value and MIN_SHARE of the jobs in scope did.
+    erp_learning_min_jobs: int = 3
+    erp_learning_min_share: float = 0.8
+    # ERP Screen Map explorer (app/core/erp_explorer.py): its OWN read-only ERP login, separate
+    # from the robot's. Set only in the server's .env, never in code. Empty = the explorer won't run.
+    liveimpex_explorer_url: str = ""
+    liveimpex_explorer_user: str = ""
+    liveimpex_explorer_password: str = ""
+    # The branch to log in to when the ERP asks (Live IMPEX Pro's second login step). Empty = the
+    # branch the ERP shows first. The CLI's --branch overrides it.
+    liveimpex_explorer_branch: str = ""
+    # The explorer may ask the AI what is stopping a login (a pop-up the rules do not know). Advice
+    # only: hard rules decide what may be pressed. False = rules only.
+    erp_explorer_ai: bool = True
     # Logged-in ERP browser state and the ERP login/tab lock files (see erp_sessions_dir()).
     # Empty = uploads_dir/erp_sessions, as before. On a split setup the ERP server sets a LOCAL
     # path: uploads_dir is then a shared NFS folder, and these are cookies + flock files that only

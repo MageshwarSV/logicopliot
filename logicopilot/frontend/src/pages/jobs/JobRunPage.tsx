@@ -9466,6 +9466,14 @@ function UnclassifiedPageCard({
       <span className="min-w-0 truncate text-amber-800 dark:text-amber-300">
         {page.original_filename} — page {page.page_number}
       </span>
+      {page.used_for && (
+        <span
+          className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+          title="Read for this field's values - see the field on the job screen"
+        >
+          {page.used_for}
+        </span>
+      )}
       {busy && <span className="shrink-0 text-amber-600">assigning…</span>}
       {!busy && url && (
         <button

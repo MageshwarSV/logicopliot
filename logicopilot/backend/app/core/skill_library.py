@@ -76,6 +76,8 @@ CATALOG: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
         ("field_mapping", "Field mapping", "Which value goes into which ERP field"),
         ("erp_readiness", "ERP readiness", "Everything the ERP needs is there and valid"),
         ("excel_entry", "Excel entry build", "The import file the ERP reads"),
+        ("learned_from_erp", "Learned from ERP corrections",
+         "Values the team corrected in the ERP again and again - suggested by Cargora, approved by a person"),
     ]),
     ("erp_execution", "ERP Execution", "Doing the work inside the ERP (robot - Mageshwar's area).", [
         ("erp_entry", "Entry", "Create and fill the job in the ERP"),
