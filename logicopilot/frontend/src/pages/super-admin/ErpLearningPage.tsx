@@ -1,4 +1,5 @@
-/** Super Admin - ERP Learning (self-learning ERP, phase 4, 2026-12-04). For each job: what Cargora
+/** Skill Studio > Learning views (self-learning ERP; moved here from Super Admin > ERP Learning on
+ *  2026-12-04). For each job: what Cargora
  *  SENT to the ERP against what the ERP finally held, field by field. Each difference is sorted:
  *  "business" (the value itself changed - a skill may be learned from it) or "format" (the same value
  *  written the ERP's way - it belongs in the ERP map, not in a skill).
@@ -7,7 +8,7 @@
  *  api/v1/erp_learning.py, app/core/erp_learning.py. */
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
+import { Link } from "react-router-dom";
 import { Alert } from "../../components/ui/Alert";
 import * as api from "../../api/erpLearning";
 import type { Correction, LearningSummary } from "../../api/erpLearning";
@@ -55,7 +56,8 @@ function Value({ v }: { v: string }) {
   return v ? <span className="break-all font-mono text-xs">{v}</span> : <span className="text-xs italic text-slate-400">empty</span>;
 }
 
-export function ErpLearningPage() {
+/** Skill Studio > What changed: SENT against FINAL, field by field. */
+export function LearningChanges() {
   const [templateId, setTemplateId] = useState("");
   const [nature, setNature] = useState("");
   const [field, setField] = useState("");
@@ -90,12 +92,15 @@ export function ErpLearningPage() {
     { k: "Format", v: summary.format, sub: "ERP's way of writing - ERP map" },
     { k: "Suggested skills", v: (summary.suggested_skills.draft ?? 0) + (summary.suggested_skills.approved ?? 0),
       sub: `${summary.suggested_skills.draft ?? 0} to review · ${summary.suggested_skills.approved ?? 0} approved · ${summary.suggested_skills.retired ?? 0} rejected`,
-      href: "/skills" },
+      href: "/skills/review" },
   ] : [];
 
   return (
-    <AppShell title="ERP Learning" subtitle="What Cargora sent to the ERP, against what the ERP finally held - field by field.">
-      <div className="space-y-5 pb-24">
+      <div className="space-y-5">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">What changed</h2>
+          <p className="mt-1 text-sm text-slate-500">What Cargora sent to the ERP, against what the ERP finally held - field by field.</p>
+        </div>
         <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-200">
           <LockIcon className="mt-0.5 h-5 w-5 shrink-0" />
           <div>Read only. The final data is downloaded from the ERP with a separate read-only login; nothing here changes a job, a template or the ERP. Corrections that repeat become draft skills in Skill Studio, for the Cargora team to test and approve.</div>
@@ -108,7 +113,7 @@ export function ErpLearningPage() {
               <div className={label}>{t.k}</div>
               <div className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">{t.v}</div>
               <div className="text-xs text-slate-500">{t.sub}</div>
-              {"href" in t && t.href && <a href={t.href} target="_blank" rel="noopener" className="mt-1 inline-block text-xs font-semibold text-violet-600 hover:underline">Review in Skill Studio ↗</a>}
+              {"href" in t && t.href && <Link to={t.href} className="mt-1 inline-block text-xs font-semibold text-violet-600 hover:underline">Review them →</Link>}
             </div>
           ))}
         </div>
@@ -192,25 +197,44 @@ export function ErpLearningPage() {
           )}
         </div>
 
-        <ScreenWork templateId={templateId} />
+      </div>
+  );
+}
 
-        {summary && summary.runs.length > 0 && (
-          <div className={card}>
-            <h2 className="mb-3 text-base font-semibold text-slate-900 dark:text-slate-100">Last runs</h2>
-            <ul className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
-              {summary.runs.map((r) => (
-                <li key={r.id}>
-                  <span className="font-medium">{r.kind === "pull" ? "Final data pulled" : r.kind === "compare" ? "Compared" : r.kind === "suggest" ? "Skills suggested" : r.kind === "show_me" ? "Show me" : r.kind}</span>
-                  {" · "}{r.started_at ? formatDateTime(r.started_at) : ""}{" · "}{r.status}
-                  {Object.keys(r.counts).length > 0 && <span className="text-slate-500"> · {Object.entries(r.counts).map(([k, v]) => `${k} ${v}`).join(", ")}</span>}
-                  {r.error && <span className="text-rose-600"> · {r.error}</span>}
-                </li>
+const RUN_KIND: Record<string, string> = { pull: "Final data pulled", compare: "Compared", suggest: "Skills suggested", show_me: "Show me" };
+
+/** Skill Studio > Night runs: the learning run log (pull, compare, suggest, show me). */
+export function NightRuns() {
+  const [runs, setRuns] = useState<LearningSummary["runs"] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api.getSummary("").then((s) => setRuns(s.runs)).catch((e) => setError(errText(e, "Could not load the runs."))); }, []);
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Night runs</h2>
+        <p className="mt-1 text-sm text-slate-500">Each learning run: final data pulled from the ERP, compared with what Cargora sent, skills suggested, and show-me runs.</p>
+      </div>
+      {error && <Alert>{error}</Alert>}
+      <div className={card}>
+        {runs === null ? <p className="text-sm text-slate-400">Loading…</p> : runs.length === 0 ? (
+          <p className="text-sm text-slate-500">No runs yet. They start once learning is switched on in Settings › Switches.</p>
+        ) : (
+          <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
+            <thead><tr><th className={th}>Run</th><th className={th}>Started</th><th className={th}>Status</th><th className={th}>Counts</th></tr></thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {runs.map((r) => (
+                <tr key={r.id}>
+                  <td className={td}><span className="font-medium">{RUN_KIND[r.kind] ?? r.kind}</span></td>
+                  <td className={td}>{r.started_at ? formatDateTime(r.started_at) : ""}</td>
+                  <td className={td}>{r.status}{r.error && <div className="text-xs text-rose-600">{r.error}</div>}</td>
+                  <td className={td}><span className="text-xs text-slate-500">{Object.entries(r.counts).map(([k, v]) => `${k} ${v}`).join(", ")}</span></td>
+                </tr>
               ))}
-            </ul>
-          </div>
+            </tbody>
+          </table>
         )}
       </div>
-    </AppShell>
+    </div>
   );
 }
 
@@ -218,7 +242,7 @@ export function ErpLearningPage() {
  *  only the ERP's screens can do it (its work path on the screen map, confirmed by a person, and
  *  "show me" runs that highlight the fields without typing). Excel gap: the upload Excel has the
  *  sheet but Cargora leaves the column empty - adding it to the template fixes it. */
-function ScreenWork({ templateId }: { templateId: string }) {
+export function ScreenWork({ templateId = "" }: { templateId?: string }) {
   const [tasks, setTasks] = useState<api.ScreenTask[] | null>(null);
   const [runs, setRuns] = useState<api.ShowMeRun[]>([]);
   const [error, setError] = useState("");

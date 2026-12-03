@@ -6,7 +6,10 @@
  *  one ERP's codes). Cards are edited and saved as drafts, then approved or retired.
  *  First version: capture and store only - nothing in the job pipeline reads these rules yet. */
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
+import { LearningChanges, NightRuns, ScreenWork } from "../super-admin/ErpLearningPage";
+import { ErpScreenMapView } from "../super-admin/ErpScreenMapPage";
 import * as api from "../../api/skills";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
@@ -45,14 +48,40 @@ function condText(c: Condition) {
   return `${c.field} ${c.op.replace(/_/g, " ")}${c.op === "exists" || c.op === "missing" ? "" : ` "${v}"`}`;
 }
 
+/** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
+ *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
+type View = "overview" | "teach" | "review" | "all" | "library" | "changes" | "screen-work" | "screen-map" | "runs" | "switches";
+const NAV: { group: string; items: { view: View; label: string; icon: string }[] }[] = [
+  { group: "", items: [{ view: "overview", label: "Overview", icon: "🏠" }] },
+  { group: "Skills", items: [
+    { view: "teach", label: "Teach a skill", icon: "🎙" },
+    { view: "review", label: "To review", icon: "📝" },
+    { view: "all", label: "All skills", icon: "📚" },
+    { view: "library", label: "Skill library", icon: "🗂" },
+  ] },
+  { group: "Learning (from the ERP)", items: [
+    { view: "changes", label: "What changed", icon: "🔍" },
+    { view: "screen-work", label: "Screen-only work", icon: "🖥" },
+    { view: "screen-map", label: "ERP screen map", icon: "🗺" },
+    { view: "runs", label: "Night runs", icon: "🌙" },
+  ] },
+  { group: "Settings", items: [{ view: "switches", label: "Switches", icon: "⚙️" }] },
+];
+const VIEWS = new Set<string>(NAV.flatMap((g) => g.items.map((i) => i.view)));
+
 export function SkillStudioPage() {
   const { user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const seg = location.pathname.replace(/^\/skills\/?/, "").split("/")[0];
+  const view: View = !seg ? "overview" : VIEWS.has(seg) ? (seg as View) : "overview";
+  const skillId = view === "all" ? params.get("skill") : null;
+  const go = (v: View, skill?: string | null) => navigate(`/skills${v === "overview" ? "" : `/${v}`}${skill ? `?skill=${encodeURIComponent(skill)}` : ""}`);
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
-  const [skillId, setSkillId] = useState<string | null>(null);
-  const [view, setView] = useState<"library" | "teach" | "rules" | "apply">("teach");
   const [reload, setReload] = useState(0);
-  const pick = (id: string | null) => { setSkillId(id); setView("rules"); };
+  const pick = (id: string | null) => go("all", id);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -63,23 +92,33 @@ export function SkillStudioPage() {
   const allSkills = useMemo(() => sets.flatMap((s) => s.skills.map((k) => ({ ...k, setName: s.name }))), [sets]);
   const selected = allSkills.find((k) => k.id === skillId) || null;
   const totals = useMemo(() => allSkills.reduce((a, k) => ({
-    draft: a.draft + (k.rules.draft || 0), approved: a.approved + (k.rules.approved || 0),
-  }), { draft: 0, approved: 0 }), [allSkills]);
+    draft: a.draft + (k.rules.draft || 0), approved: a.approved + (k.rules.approved || 0), paused: a.paused + (k.rules.paused || 0),
+  }), { draft: 0, approved: 0, paused: 0 }), [allSkills]);
+  const badge: Partial<Record<View, number>> = { review: totals.draft + totals.paused, all: totals.approved + totals.draft + totals.paused };
+  const changed = () => setReload((n) => n + 1);
 
   return (
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
       <aside className="flex w-72 shrink-0 flex-col bg-[#1d1433] text-white">
-        <button type="button" onClick={() => { setSkillId(null); setView("teach"); }} className="flex items-center gap-3 px-5 py-5 text-left">
+        <button type="button" onClick={() => go("overview")} className="flex items-center gap-3 px-5 py-5 text-left">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skill Studio</span></span>
         </button>
-        <nav className="flex-1 space-y-1 px-3 pb-4">
-          {([["teach", "Teach a skill"], ["rules", "All skills"], ["library", "Skill library"], ["apply", "Learn & apply"]] as const).map(([v, label]) => (
-            <button key={v} type="button" onClick={() => { setView(v); setSkillId(null); }}
-              className={`w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium ${view === v ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-              {label}
-              {v === "rules" && <span className="float-right text-xs text-violet-200/70">{totals.approved + totals.draft}</span>}
-            </button>
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+          {NAV.map((g) => (
+            <div key={g.group || "top"} className="space-y-1">
+              {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
+              {g.items.map((it) => (
+                <button key={it.view} type="button" onClick={() => go(it.view)}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === it.view ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+                  <span className="w-5 text-center" aria-hidden>{it.icon}</span>
+                  <span className="flex-1">{it.label}</span>
+                  {!!badge[it.view] && (
+                    <span className={`rounded-full px-1.5 text-xs tabular-nums ${it.view === "review" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{badge[it.view]}</span>
+                  )}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="border-t border-white/10 px-5 py-4 text-xs text-violet-200/70">
@@ -92,35 +131,144 @@ export function SkillStudioPage() {
           <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skill Studio</h1>
-            <p className="text-xs text-slate-500">Teach Cargora by voice. Skills are stored in Cargora's own words, so they can be used with any ERP later.</p>
+            <p className="text-xs text-slate-500">Teach Cargora, let it learn from the ERP, and choose where skills are applied. Skills are stored in Cargora's own words, so they work with any ERP.</p>
           </div>
           <a href="/" className="ml-auto hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
         </header>
         <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            Approved skills are checked against the ERP's final values on every job (preview). They set values in a customer's ERP Excel only after that customer is switched on in Learn & apply.
-          </p>
+          {view === "overview" && <Overview onGo={go} />}
+          {view === "teach" && meta && <TeachPanel sets={sets} meta={meta} onSaved={changed} onOpenRules={() => go("review")} />}
+          {view === "review" && <AllSkills key="review" review skillId={null} title="To review"
+            description="Skills waiting for a person: drafts taught in Skill Studio, skills Cargora suggested from ERP corrections, and skills the watch paused because they were often wrong."
+            onChanged={changed} onTeach={() => go("teach")} />}
+          {view === "all" && <AllSkills key={skillId || "all"} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All skills"}
+            description={selected?.description} onChanged={changed} onTeach={() => go("teach")} />}
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
-          {view === "apply" && <ApplyPanel />}
-          {view === "teach" && meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} onOpenRules={() => pick(null)} />}
-          {view === "rules" && <AllSkills key={skillId || "all"} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All skills"}
-            description={selected?.description} onChanged={() => setReload((n) => n + 1)} onTeach={() => { setSkillId(null); setView("teach"); }} />}
+          {view === "changes" && <LearningChanges />}
+          {view === "screen-work" && <ScreenWork />}
+          {view === "screen-map" && <ErpScreenMapView />}
+          {view === "runs" && <NightRuns />}
+          {view === "switches" && <ApplyPanel />}
         </main>
       </div>
     </div>
   );
 }
 
+// ---------------------------------------------------------------- overview
+
+/** The page Skill Studio opens on: the three switches, what waits for review, last night's run,
+ *  how often approved skills were right, and which skills the watch paused. Read only - each tile
+ *  links to the page where the change is made. */
+function Overview({ onGo }: { onGo: (v: View) => void }) {
+  const [apply, setApply] = useState<api.ApplyOverview | null>(null);
+  const [rules, setRules] = useState<SkillRule[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.getApply().then(setApply).catch((e) => setError(apiError(e, "Could not load the switches.")));
+    api.listRules({}).then(setRules).catch((e) => setError(apiError(e, "Could not load the skills.")));
+  }, []);
+  const all = rules || [];
+  const drafts = all.filter((r) => r.status === "draft");
+  const suggested = drafts.filter((r) => r.origin === "learned").length;
+  const paused = all.filter((r) => r.status === "paused");
+  const approved = all.filter((r) => r.status === "approved");
+  const right = all.reduce((a, r) => a + (r.use?.right || 0), 0);
+  const wrong = all.reduce((a, r) => a + (r.use?.wrong || 0), 0);
+  const applied = all.reduce((a, r) => a + (r.use?.applied || 0), 0);
+  const pct = right + wrong ? Math.round((right / (right + wrong)) * 100) : null;
+  const inAction = approved.filter((r) => r.customer_applying).length;
+  const countOn = (k: api.SkillOrigin) => apply?.customers.filter((c) => c[k].enabled).length ?? 0;
+  const tile = "rounded-xl border border-slate-200 bg-white p-4 text-left dark:border-slate-800 dark:bg-slate-900";
+  const small = "text-[11px] font-semibold uppercase tracking-wider text-slate-400";
+  const big = "mt-1 text-3xl font-bold tabular-nums text-slate-800 dark:text-slate-100";
+  const last = apply?.learning.last_run;
+  const onOff = (on: boolean, text: string) => (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold ${on ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-slate-100 text-slate-500 dark:bg-slate-800"}`}>
+      <i className={`h-1.5 w-1.5 rounded-full ${on ? "bg-emerald-500" : "bg-slate-400"}`} />{text}
+    </span>
+  );
+  return (
+    <section className="grid gap-5">
+      <div>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Overview</h2>
+        <p className="mt-1 text-sm text-slate-500">Where self-learning stands today.</p>
+      </div>
+      {error && <p className="text-sm text-rose-600">{error}</p>}
+      <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+        Approved skills are checked against the ERP's final values on every job (preview). They set values in a customer's ERP Excel only after that customer is switched on in Settings › Switches.
+      </p>
+
+      <button type="button" onClick={() => onGo("switches")} className={`${tile} hover:border-violet-300`}>
+        <p className={small}>Switches</p>
+        {apply === null ? <p className="mt-2 text-sm text-slate-400">Loading…</p> : (
+          <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
+            <span>1 · Learn from the ERP {onOff(apply.learning.on, apply.learning.on ? "On" : "Off")}</span>
+            <span>2 · Apply created skills {onOff(countOn("created") > 0, `${countOn("created")} of ${apply.customers.length} customers`)}</span>
+            <span>3 · Apply Cargora-learned skills {onOff(countOn("learned") > 0, `${countOn("learned")} of ${apply.customers.length} customers`)}</span>
+          </div>
+        )}
+      </button>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <button type="button" onClick={() => onGo("review")} className={`${tile} hover:border-amber-300`}>
+          <p className={small}>To review</p>
+          <p className={big}>{rules === null ? "…" : drafts.length + paused.length}</p>
+          <p className="text-xs text-slate-500">{drafts.length - suggested} taught · {suggested} suggested by Cargora · {paused.length} paused</p>
+        </button>
+        <button type="button" onClick={() => onGo("all")} className={`${tile} hover:border-emerald-300`}>
+          <p className={small}>Approved</p>
+          <p className={big}>{rules === null ? "…" : approved.length}</p>
+          <p className="text-xs text-slate-500">{inAction} in action (customer switched on)</p>
+        </button>
+        <div className={tile}>
+          <p className={small}>Right against the ERP</p>
+          <p className={`${big} ${pct === null ? "" : pct >= (apply?.watch.min_accuracy ?? 0.8) * 100 ? "!text-emerald-700 dark:!text-emerald-300" : "!text-rose-700 dark:!text-rose-300"}`}>{pct === null ? "–" : `${pct}%`}</p>
+          <p className="text-xs text-slate-500">{right + wrong ? `${right} of ${right + wrong} checks` : "not checked yet"}{applied ? ` · applied ${applied}` : ""}</p>
+        </div>
+        <button type="button" onClick={() => onGo("runs")} className={`${tile} hover:border-violet-300`}>
+          <p className={small}>Last night's run</p>
+          {last ? <>
+            <p className="mt-1 text-lg font-bold text-slate-800 dark:text-slate-100">{last.status}</p>
+            <p className="text-xs text-slate-500">{last.kind}{last.at ? ` · ${formatDateTime(last.at)}` : ""}</p>
+            {Object.keys(last.counts).length > 0 && <p className="text-xs text-slate-500">{Object.entries(last.counts).map(([k, v]) => `${k} ${v}`).join(", ")}</p>}
+          </> : <p className="mt-1 text-sm text-slate-500">{apply === null ? "…" : "No run yet"}</p>}
+        </button>
+      </div>
+
+      {paused.length > 0 && (
+        <div className="rounded-xl border border-orange-200 bg-orange-50/60 p-4 dark:border-orange-500/30 dark:bg-orange-500/10">
+          <p className="text-sm font-semibold text-orange-800 dark:text-orange-200">Paused by the watch - often wrong against the ERP, not applied until approved again</p>
+          <ul className="mt-2 space-y-1 text-sm text-orange-900 dark:text-orange-100">
+            {paused.slice(0, 8).map((r) => (
+              <li key={r.id}>{r.title}{r.tenant_name ? ` · ${r.tenant_name}` : ""}{r.use ? ` · right ${r.use.right} of ${r.use.right + r.use.wrong}` : ""}</li>
+            ))}
+          </ul>
+          <button type="button" onClick={() => onGo("review")} className="mt-2 text-xs font-semibold text-orange-800 hover:underline dark:text-orange-200">Review them →</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- library overview
 
-/** The whole library at a glance: Skill Set -> Skill, with how many rules each has as Draft,
- *  Approved and In action (applied to jobs - comes when Cargora starts using the rules). */
+/** The whole library at a glance: Skill Set -> Skill area, with how many skills each has as Draft,
+ *  Approved and In action (approved, and its customer is switched on for that kind of skill). */
 function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skillId: string) => void }) {
   const skills = sets.flatMap((s) => s.skills);
   const sum = (k: RuleStatus) => skills.reduce((a, x) => a + (x.rules[k] || 0), 0);
   const draft = sum("draft"), approved = sum("approved"), retired = sum("retired");
-  const inAction = 0;                       // nothing applies rules to jobs yet
+  const [acting, setActing] = useState<Record<string, number>>({});
+  useEffect(() => {
+    api.listRules({ status: "approved" }).then((rs) => {
+      const c: Record<string, number> = {};
+      for (const r of rs) if (r.status === "approved" && r.customer_applying) c[r.skill_id] = (c[r.skill_id] || 0) + 1;
+      setActing(c);
+    }).catch(() => undefined);
+  }, [sets]);
+  const inAction = Object.values(acting).reduce((a, n) => a + n, 0);
   const withRules = skills.filter((x) => (x.rules.draft || 0) + (x.rules.approved || 0) > 0).length;
   const proposed = skills.filter((x) => x.status === "proposed").length;
   const stage = "flex-1 rounded-xl border p-4";
@@ -145,7 +293,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
         <div className={`${stage} border-dashed border-violet-300 bg-violet-50/50 dark:border-violet-500/40 dark:bg-violet-500/10`}>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">In action</p>
           <p className="mt-1 text-3xl font-bold tabular-nums text-violet-800 dark:text-violet-200">{inAction}</p>
-          <p className="text-xs text-violet-700/80 dark:text-violet-300/80">applied on jobs · starts in the next phase</p>
+          <p className="text-xs text-violet-700/80 dark:text-violet-300/80">approved, and the customer is switched on</p>
         </div>
       </div>
       <p className="text-xs text-slate-500">
@@ -195,7 +343,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
                       </td>
                       <td className="text-center">{num(k.rules.draft || 0, "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200")}</td>
                       <td className="text-center">{num(k.rules.approved || 0, "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300")}</td>
-                      <td className="pr-3 text-center">{num(0, "")}</td>
+                      <td className="pr-3 text-center">{num(acting[k.id] || 0, "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300")}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -958,8 +1106,9 @@ function useListen() {
 
 const PAGE = 10;
 
-function AllSkills({ skillId, title, description, onChanged, onTeach }: {
+function AllSkills({ skillId, title, description, onChanged, onTeach, review = false }: {
   skillId: string | null; title: string; description?: string; onChanged: () => void; onTeach: () => void;
+  review?: boolean;   // "To review": drafts (taught or suggested by Cargora) and paused skills only
 }) {
   const [rules, setRules] = useState<SkillRule[] | null>(null);
   const [error, setError] = useState("");
@@ -1002,7 +1151,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
       && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
       && (!operation || operationText(r) === operation)
       && (!kind || r.origin === kind)
-      && (status ? shownStatus(r) === status : r.status !== "retired");
+      && (status ? shownStatus(r) === status : review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired");
   };
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -1297,7 +1446,7 @@ function inActionNote(r: SkillRule) {
   const score = u.right + u.wrong ? `right on ${u.right} of ${u.right + u.wrong} jobs` : "no job checked yet";
   if (r.status === "paused") return `paused - ${score}; approve again to use it`;
   if (r.status !== "approved") return "after approval";
-  return r.customer_applying ? `applied on ${u.applied} jobs · ${score}` : `preview · ${score} · customer not switched on (Learn & apply)`;
+  return r.customer_applying ? `applied on ${u.applied} jobs · ${score}` : `preview · ${score} · customer not switched on (Settings › Switches)`;
 }
 
 // ---------------------------------------------------------------- learn & apply (the module's switches)
@@ -1340,8 +1489,8 @@ function ApplyPanel() {
   return (
     <section className="grid gap-4">
       <div>
-        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Learn &amp; apply</h2>
-        <p className="mt-1 max-w-3xl text-sm text-slate-500">The two switches of self-learning: learning from the ERP, and applying approved skills to a customer's jobs.</p>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Switches</h2>
+        <p className="mt-1 max-w-3xl text-sm text-slate-500">Every switch of self-learning in one place: learning from the ERP, and applying created and Cargora-learned skills to a customer's jobs.</p>
       </div>
       {error && <p className="text-sm text-rose-600">{error}</p>}
       {data === null ? <p className="text-sm text-slate-400">Loading…</p> : (

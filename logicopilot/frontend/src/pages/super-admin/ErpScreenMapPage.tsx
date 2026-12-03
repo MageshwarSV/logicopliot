@@ -1,4 +1,4 @@
-/** Super Admin - ERP Screen Map (step 1, 2026-12-03). What the ERP robot knows about WHERE things
+/** Skill Studio > ERP screen map (step 1, 2026-12-03; moved from Super Admin on 2026-12-04). What the ERP robot knows about WHERE things
  *  are in a customer's ERP: its screens (by menu path), each screen's fields and buttons, and where
  *  each screen leads. A person reviews it: the meaning of a screen, the Cargora standard field of a
  *  field, and whether a button is safe to press.
@@ -8,7 +8,6 @@
  *  never creates or changes a job. Backend: api/v1/erp_screen_map.py, app/core/erp_screen_map.py. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import * as mapApi from "../../api/erpScreenMap";
 import type { MapDetail, MapElement, MapMeta, ScreenDetail, ScreenMap, ScreenRow } from "../../api/erpScreenMap";
@@ -320,7 +319,7 @@ function ScreenPanel({ screenId, meta, onOpen, onChanged }: { screenId: string; 
 }
 
 /* ---------------------------------------------------------------- page */
-export function ErpScreenMapPage() {
+export function ErpScreenMapView() {
   const [meta, setMeta] = useState<MapMeta | null>(null);
   const [maps, setMaps] = useState<ScreenMap[]>([]);
   const [mapId, setMapId] = useState("");
@@ -385,8 +384,11 @@ export function ErpScreenMapPage() {
   }
 
   return (
-    <AppShell title="ERP Screen Map" subtitle="Where everything is in the customer's ERP - screens, fields, buttons and how they connect. The ERP robot's map.">
-      <div className="space-y-5 pb-24">
+      <div className="space-y-5">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">ERP screen map</h2>
+          <p className="mt-1 text-sm text-slate-500">Where everything is in the customer's ERP - screens, fields, buttons and how they connect. The ERP robot's map.</p>
+        </div>
         <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-200">
           <LockIcon className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
@@ -524,6 +526,5 @@ export function ErpScreenMapPage() {
           </section>
         )}
       </div>
-    </AppShell>
   );
 }

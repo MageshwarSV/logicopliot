@@ -59,8 +59,6 @@ import { BillingUsagePage } from "../pages/billing/BillingUsagePage";
 import { AccountSettingsPage } from "../pages/AccountSettingsPage";
 import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
-import { ErpScreenMapPage } from "../pages/super-admin/ErpScreenMapPage";
-import { ErpLearningPage } from "../pages/super-admin/ErpLearningPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
@@ -217,24 +215,9 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      {/* ERP Screen Map (step 1, 2026-12-03): read-only store of the ERP's screens; not in the menu yet. */}
-      <Route
-        path="/super-admin/erp-screen-map"
-        element={
-          <ProtectedRoute allowedRoles={["super_admin"]}>
-            <ErpScreenMapPage />
-          </ProtectedRoute>
-        }
-      />
-      {/* ERP Learning (self-learning ERP phase 4, 2026-12-04): sent vs final corrections; read only, not in the menu yet. */}
-      <Route
-        path="/super-admin/erp-learning"
-        element={
-          <ProtectedRoute allowedRoles={["super_admin"]}>
-            <ErpLearningPage />
-          </ProtectedRoute>
-        }
-      />
+      {/* ERP Screen Map and ERP Learning moved into Skill Studio (2026-12-04); old links still work. */}
+      <Route path="/super-admin/erp-screen-map" element={<Navigate to="/skills/screen-map" replace />} />
+      <Route path="/super-admin/erp-learning" element={<Navigate to="/skills/changes" replace />} />
       <Route
         path="/super-admin/customs-tariff"
         element={
