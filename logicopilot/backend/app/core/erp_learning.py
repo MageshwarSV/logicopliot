@@ -55,7 +55,7 @@ def schedule(db: Session | None = None) -> dict:
     except ValueError:
         a, b = 20, 8
     out = {"from_hour": a, "to_hour": b, "every_minutes": int(st.erp_learning_every_minutes or 60),
-           "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "saved": False}
+           "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "branches": [], "saved": False}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -70,6 +70,8 @@ def schedule(db: Session | None = None) -> dict:
                 out[k] = min(max(int(saved[k]), lo), hi)
         if isinstance(saved.get("streams"), dict):
             out["streams"] = {str(k): min(max(int(v), 0), 30) for k, v in saved["streams"].items()}
+        if isinstance(saved.get("branches"), list):
+            out["branches"] = sorted({str(b).strip().upper() for b in saved["branches"] if str(b).strip()})
         out["saved"] = True
     except (TypeError, ValueError):
         logger.warning("erp_learning_schedule is not valid - using the .env defaults")
@@ -220,6 +222,11 @@ def erp_job_ref(job) -> str:
     if isinstance(v, dict):
         v = v.get("value")
     return str(v or job.reference or "").strip()
+
+
+def branch_of(ref: str) -> str:
+    """The branch code of an ERP job number: "BLR/AI/3911/26-27" -> "BLR" ("" = not a job number)."""
+    return ref.split("/")[0].strip().upper() if "/" in (ref or "") else ""
 
 
 def _safe_name(text: str) -> str:
@@ -406,12 +413,15 @@ def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None
 def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14) -> list[dict]:
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
     sent to the ERP at least that many days ago (and within lookback_days), with an ERP job number,
-    and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list)."""
+    and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list).
+    Only the branches ticked in the schedule (the code before the first "/" of the ERP job number,
+    e.g. BLR) - none ticked = every branch."""
     from app.models.job import Job
     from app.models.template_group import TemplateGroup
 
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
+    branches = set(schedule(db)["branches"])
     out: list[dict] = []
     for stream, days in wait_days(db).items():
         if not stream.lower().endswith("import"):
@@ -424,10 +434,12 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
                                      Job.erp_submitted_at <= now - timedelta(days=days),
                                      Job.erp_submitted_at >= now - timedelta(days=lookback_days),
                                      ~Job.id.in_(have_final))
-                .order_by(Job.erp_submitted_at).limit(limit * 3).all())
+                .order_by(Job.erp_submitted_at).limit(limit * (30 if branches else 3)).all())
         for j in rows:
             ref = erp_job_ref(j)
             if "/" not in ref:                   # not an ERP job number (a test copy, a failed run)
+                continue
+            if branches and branch_of(ref) not in branches:
                 continue
             first = j.erp_first_submitted_at or j.erp_submitted_at
             if first.tzinfo is None:

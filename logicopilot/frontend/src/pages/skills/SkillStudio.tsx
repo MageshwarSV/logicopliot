@@ -1667,7 +1667,8 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 /** When the night schedule runs (India time), how often, how many jobs each time, and which streams
  *  are learned - with how many days after sending a job counts as final in the ERP. */
 function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
-  const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch, streams: { ...sch.streams } });
+  const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
+    streams: { ...sch.streams }, branches: [...sch.branches] });
   const [v, setV] = useState(init);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -1735,6 +1736,23 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
                 )}
                 {st.note && <span className="text-[11px] text-slate-400">{st.note}</span>}
               </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-3">
+        <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Branches <span className="font-normal text-slate-500">- by the ERP job number (BLR/AI/...). None ticked = every branch. The learning login sees only its own branch's jobs.</span></p>
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {sch.available_branches.length === 0 && <span className="text-xs text-slate-400">No job sent to the ERP yet in the streams ticked.</span>}
+          {sch.available_branches.map((b) => {
+            const on = v.branches.includes(b.branch);
+            return (
+              <label key={b.branch} className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm ${on ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"}`}>
+                <input type="checkbox" checked={on}
+                  onChange={(e) => setV({ ...v, branches: e.target.checked ? [...v.branches, b.branch].sort() : v.branches.filter((x) => x !== b.branch) })} />
+                <span className="font-medium">{b.branch}</span>
+                <span className="text-xs text-slate-400">{b.jobs} sent</span>
+              </label>
             );
           })}
         </div>

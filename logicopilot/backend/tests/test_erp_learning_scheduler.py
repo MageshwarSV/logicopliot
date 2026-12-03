@@ -134,3 +134,13 @@ def test_schedule_api(client, db_session):
     air = next(x for x in learning["schedule"]["available_streams"] if x["stream"] == "Air Import")
     assert air["on"] and air["supported"] and air["wait_days"] == 2
     _schedule(db_session, None)
+
+
+def test_only_the_ticked_branches_are_learned(db_session):
+    from app.core import erp_learning as el
+
+    assert el.branch_of("BLR/AI/3911/26-27") == "BLR" and el.branch_of("JOB-1") == ""
+    _schedule(db_session, {"streams": {"Air Import": 2}, "branches": ["blr", " "]})
+    assert el.schedule(db_session)["branches"] == ["BLR"]
+    _schedule(db_session, None)
+    assert el.schedule(db_session)["branches"] == []

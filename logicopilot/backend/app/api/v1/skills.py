@@ -758,7 +758,8 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
 
     cur, last_shadow = sched.current_and_last(db)
     learning.update({"every_minutes": sch["every_minutes"], "current": cur, "last_learning_run": last_shadow,
-                     "schedule": {**sch, "available_streams": _learning_streams(db, sch)}})
+                     "schedule": {**sch, "available_streams": _learning_streams(db, sch),
+                                  "available_branches": _learning_branches(db, sch)}})
     return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
                       "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
@@ -825,12 +826,32 @@ def _learning_streams(db: Session, sch: dict) -> list[dict]:
             for m in modes]
 
 
+def _learning_branches(db: Session, sch: dict) -> list[dict]:
+    """The branch codes of jobs sent to the ERP (the code before the first "/" of the ERP job
+    number), with how many sent jobs each has, per learned stream; whether each is ticked."""
+    from collections import Counter
+
+    from app.core.erp_learning import branch_of, erp_job_ref
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    groups = {g.id: g.mode for g in db.query(TemplateGroup).filter(TemplateGroup.entry_mode == "excel").all()}
+    counts: Counter = Counter()
+    for j in db.query(Job).filter(Job.group_id.in_(list(groups) or [""]), Job.erp_submitted_at.isnot(None)).all():
+        b = branch_of(erp_job_ref(j))
+        if b and groups.get(j.group_id) in sch["streams"]:
+            counts[b] += 1
+    codes = sorted(set(counts) | set(sch["branches"]), key=lambda b: (-counts[b], b))
+    return [{"branch": b, "jobs": counts[b], "on": b in sch["branches"]} for b in codes]
+
+
 class ScheduleIn(BaseModel):
     from_hour: int
     to_hour: int
     every_minutes: int
     batch: int
     streams: dict[str, int]          # stream -> days after sending; a stream left out is not learned
+    branches: list[str] = []         # ERP job-number branch codes (BLR, MAA, ...); empty = every branch
 
 
 @router.put("/learning/schedule")
@@ -857,7 +878,7 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
     db.commit()
     logging.getLogger(__name__).info("ERP learning schedule %s by %s", payload.model_dump(), user.email)
     sch = schedule(db)
-    return {**sch, "available_streams": _learning_streams(db, sch)}
+    return {**sch, "available_streams": _learning_streams(db, sch), "available_branches": _learning_branches(db, sch)}
 
 
 class RunNowIn(BaseModel):

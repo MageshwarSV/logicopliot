@@ -116,9 +116,11 @@ export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then
  *  midnight. streams: stream -> days after sending (left out = not learned). */
 export interface LearningSchedule {
   from_hour: number; to_hour: number; every_minutes: number; batch: number; streams: Record<string, number>; saved: boolean;
+  branches: string[];          // ERP job-number branch codes (BLR, MAA, ...); empty = every branch
   available_streams: { stream: string; on: boolean; wait_days: number; supported: boolean; note: string }[];
+  available_branches: { branch: string; jobs: number; on: boolean }[];
 }
-export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams">) =>
+export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches">) =>
   apiClient.put<LearningSchedule>("/skills/learning/schedule", s).then((r) => r.data);
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {
