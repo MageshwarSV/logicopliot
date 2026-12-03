@@ -27,7 +27,7 @@ const EMPTY: BondTyped = {
   space_cert_date: "", letter_date: "", q9_same_importer: "", q10_other_importer: "",
   q11_bond_sale_file: "", q12_bond_sale_date: "", q13_eou_dta: "", q15_bank_guarantee: "",
   form_export_station: "", form_removal_at: "", form_transport: "", form_container_no: "",
-  form_lock_no: "", space_available: "", inbond_from: "",
+  form_lock_no: "", form_tb_date: "", space_available: "", inbond_from: "",
 };
 
 const or = (v: string | undefined | null) => (v || "").trim();
@@ -116,7 +116,8 @@ export function BondDocumentsPage() {
         )}
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20, paddingTop: 20 }}>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20,
+                    paddingTop: 20, overflowX: "auto" }}>
         <NoteForOrder pack={pack} typed={typed} set={set} />
         <TransferForm pack={pack} typed={typed} set={set} />
         <SpaceCertificate pack={pack} typed={typed} set={set} />
@@ -253,14 +254,25 @@ function NoteForOrder({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
 
 /* ------------------------------------------------- form 2: the transfer FORM, Part A and B */
 
-const PART_A_HEADS = [
-  "Bill of Entry No. and date (if applicable).", "Warehouse code and address.", "Bond No. and date.",
-  "Description of goods.", "Description and No. of packages.", "Marks and numbers on packages.",
-  "Weight and quantity.", "Value.",
-  "Deposit in another warehouse (Furnish warehouse",
-  "For export by air or sea or land or post (Furnish details of customs station).",
-  "Date and time of removal.", "Registration No. and details of means of transport.",
-  "Container No. (if applicable).", "One- time- lock No.",
+/* The fourteen columns, with the share of the width each one has on the paper form - measured
+ * off the printed sheet, not guessed. Left to the browser they come out even, and (12)
+ * Registration No., which is the widest box on the paper, ends up the same sliver as (8)
+ * Value, which only ever holds a number. */
+const PART_A_HEADS: [string, string][] = [
+  ["Bill of Entry No. and date (if applicable).", "9.4%"],
+  ["Warehouse code and address.", "7.5%"],
+  ["Bond No. and date.", "5%"],
+  ["Description of goods.", "6.9%"],
+  ["Description and No. of packages.", "5.6%"],
+  ["Marks and numbers on packages.", "5%"],
+  ["Weight and quantity.", "5%"],
+  ["Value.", "3.4%"],
+  ["Deposit in another warehouse (Furnish warehouse", "7.2%"],
+  ["For export by air or sea or land or post (Furnish details of customs station).", "9.1%"],
+  ["Date and time of removal.", "5.3%"],
+  ["Registration No. and details of means of transport.", "16%"],
+  ["Container No. (if applicable).", "6.6%"],
+  ["One- time- lock No.", "7.8%"],
 ];
 
 function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; set: Setter }) {
@@ -287,10 +299,17 @@ function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
 
   return (
     <Sheet landscape>
-      <div style={{ display: "flex", justifyContent: "flex-end", fontSize: 10 }}>
-        <div style={{ textAlign: "left" }}>
-          <div>TB NO- {or(typed.tb_no)}</div>
-          <div>DATE-</div>
+      {/* Top right, with room to write - the paper leaves a clear run after each dash. */}
+      <div style={{ display: "flex", justifyContent: "flex-end", fontSize: 10, marginBottom: 2 }}>
+        <div style={{ textAlign: "left", minWidth: 210 }}>
+          <div style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
+            <span style={{ whiteSpace: "nowrap" }}>TB NO-</span>
+            <Edit w={150} v={typed.tb_no} on={(x) => set("tb_no", x)} />
+          </div>
+          <div style={{ display: "flex", gap: 6, alignItems: "baseline", marginTop: 3 }}>
+            <span style={{ whiteSpace: "nowrap" }}>DATE-</span>
+            <Edit w={150} v={typed.form_tb_date} on={(x) => set("form_tb_date", x)} />
+          </div>
         </div>
       </div>
       <div style={{ textAlign: "center", fontSize: 11, lineHeight: 1.4 }}>
@@ -300,7 +319,9 @@ function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
         <div>(to be filled at the dispatch warehouse)</div>
       </div>
 
-      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 8.5, marginTop: 6 }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 8.5, marginTop: 6,
+                      tableLayout: "fixed" }}>
+        <colgroup>{PART_A_HEADS.map(([h, w]) => <col key={h} style={{ width: w }} />)}</colgroup>
         <thead>
           <tr>
             <Th span={1}>Import details</Th>
@@ -309,13 +330,14 @@ function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
             <Th span={2}>Purpose of removal</Th>
             <Th span={4}>Details of despatch of goods</Th>
           </tr>
-          <tr>{PART_A_HEADS.map((h) => <Th key={h}>{h}</Th>)}</tr>
+          <tr>{PART_A_HEADS.map(([h]) => <Th key={h}>{h}</Th>)}</tr>
           <tr>{PART_A_HEADS.map((_, i) => <Th key={i}>({i + 1})</Th>)}</tr>
         </thead>
         <tbody>
           <tr>
             {cells.map((c, i) => (
-              <td key={i} style={{ ...CELL, height: 110, whiteSpace: "pre-line", verticalAlign: "top" }}>{c}</td>
+              <td key={i} style={{ ...CELL, height: 150, whiteSpace: "pre-line", verticalAlign: "top",
+                                   wordBreak: "break-word" }}>{c}</td>
             ))}
           </tr>
         </tbody>
@@ -505,9 +527,15 @@ function Edit({ v, on, w, suffix }: { v: string; on: (x: string) => void; w: num
   );
 }
 
+/** A4. The FORM is landscape and has to BE landscape on screen too, not only in the print
+ *  stylesheet: squeezed into a portrait sheet its fourteen columns wrap into unreadable
+ *  slivers, and what you are checking before you print is then not what prints. */
 function Sheet({ children, landscape }: { children: React.ReactNode; landscape?: boolean }) {
   return (
-    <div className={landscape ? "bond-sheet bond-sheet-landscape" : "bond-sheet"} style={SHEET}>
+    <div
+      className={landscape ? "bond-sheet bond-sheet-landscape" : "bond-sheet"}
+      style={landscape ? { ...SHEET, width: "297mm", minHeight: "210mm" } : SHEET}
+    >
       {children}
     </div>
   );

@@ -75,7 +75,7 @@ TYPED_FIELDS = (
     "q9_same_importer", "q10_other_importer", "q11_bond_sale_file", "q12_bond_sale_date",
     "q13_eou_dta", "q15_bank_guarantee",
     "form_export_station", "form_removal_at", "form_transport", "form_container_no",
-    "form_lock_no",
+    "form_lock_no", "form_tb_date",
     "space_available", "inbond_from",
 )
 
