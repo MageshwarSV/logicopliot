@@ -15,10 +15,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core import bond_documents as bonds
 from app.core import returnable_defaults as rd
 from app.core.deps import get_db, require_role
 from app.models.bond_profile import BondProfile
 from app.models.job import Job, JobFieldValue
+from app.models.tenant import Tenant
 from app.models.user import TENANT_ADMIN, User
 
 router = APIRouter(prefix="/master-data/bonded-warehouses", tags=["master data"])
@@ -83,14 +85,35 @@ def _customers_seen(db: Session, tenant_id: str) -> list[str]:
     return sorted(by_key.values(), key=str.lower)
 
 
+class EnabledIn(BaseModel):
+    enabled: bool
+
+
 @router.get("")
 def list_profiles(db: Session = Depends(get_db),
                   user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
     profiles = (db.query(BondProfile)
                 .filter(BondProfile.tenant_id == user.tenant_id)
                 .order_by(BondProfile.consignee_key, BondProfile.branch_label).all())
-    return {"profiles": [_as_json(p) for p in profiles],
+    return {"enabled": bonds.is_enabled(db, user.tenant_id),
+            "profiles": [_as_json(p) for p in profiles],
             "customers": _customers_seen(db, user.tenant_id)}
+
+
+@router.put("/enabled")
+def set_enabled(body: EnabledIn, db: Session = Depends(get_db),
+                user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
+    """Switch the whole Bond documents pack on or off for this tenant.
+
+    Off hides its button from every job screen AND refuses the pack itself, so a kept link
+    cannot go on printing bond paperwork for a customer who has stopped using it.
+    """
+    tenant = db.get(Tenant, user.tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    tenant.bond_documents_enabled = body.enabled
+    db.commit()
+    return {"enabled": tenant.bond_documents_enabled}
 
 
 @router.post("")

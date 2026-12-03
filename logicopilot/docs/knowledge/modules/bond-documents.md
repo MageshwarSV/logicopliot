@@ -22,6 +22,16 @@ filled in, ready to print or save as PDF.
    goods. Two layouts, because customers write it differently: a label/value list, or a one-row
    table naming the CHA.
 
+## Switching it on
+Off until a Tenant Admin turns it on: **Master Data > Bonded Warehouses**, the switch at the
+top. Only a few customers ever move goods to their own private bonded warehouse, so the rest
+should not find the feature on their screens at all.
+
+Off hides the button from every job **and refuses the pack itself** - a link someone kept would
+otherwise go on printing bond paperwork for a customer who has stopped using it. The switch
+sits on the tenant (`tenants.bond_documents_enabled`), beside `print_allowed` and
+`auto_erp_allowed`, and is off by default like both of them.
+
 ## Where every value comes from
 Three sources meet on those forms, and keeping them apart is the whole design.
 
@@ -46,6 +56,7 @@ value, so it is never substituted for one.
 | The Note for Order's questions 9-15 are **typed, never fixed** | The five real packs disagree: question 9 is "YES" on Flextronics and blank on Foxconn and Yuzhan, question 13 is "N.A" on one and "N.Ap" on another. A hardcoded "N.A" would put an answer on a customs form that the importer never gave, and nobody could change it |
 | The letterhead's position is asked, not inferred | Flextronics prints it across the top of the certificate, Yuzhan at the foot |
 | The customer is matched past punctuation and company form | Same rule as [returnable packaging](extraction.md): "PVT LTD" on one document and "PRIVATE LIMITED" on the next are one customer |
+| Two gates, both required: the tenant switch is on AND this customer has a bonded warehouse | Either alone would show a button that opens an empty pack |
 | The **Bond documents** button appears only for a customer that has a bonded warehouse on file | Moving a warehoused import to the importer's own warehouse is a small minority of jobs; every other customer would get a button opening a pack with no bond, no warehouse and no licence |
 | The master-data screen's customer box still offers **every** consignee | It is where a new customer's warehouse is added, so it cannot be limited to the ones already added |
 | A warehouse is switched off, never deleted | A bond number that printed on a filed declaration has to stay readable |

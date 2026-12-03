@@ -28,6 +28,16 @@ class BondState(BaseModel):
     state: dict
 
 
+def _require_enabled(db: Session, tenant_id: str) -> None:
+    """A switched-off feature refuses the pack, not just its button - otherwise a kept link
+    would go on printing bond paperwork after the customer stopped using it."""
+    if not bonds.is_enabled(db, tenant_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Bond documents are switched off. A Tenant Admin can turn them on in "
+                   "Master Data - Bonded Warehouses.")
+
+
 @router.get("/jobs/{job_id}/bond-pack")
 def get_bond_pack(
     job_id: str,
@@ -38,6 +48,7 @@ def get_bond_pack(
     from app.api.v1.jobs import _load_job
 
     job = _load_job(db, job_id, scope, user)
+    _require_enabled(db, job.tenant_id)
     return bonds.pack_for_job(db, job)
 
 
@@ -52,6 +63,7 @@ def save_bond_pack(
     from app.api.v1.jobs import _load_job
 
     job = _load_job(db, job_id, scope, user)
+    _require_enabled(db, job.tenant_id)
     # Only the fields the pack actually uses are kept. A screen that one day sends more would
     # otherwise quietly grow the job row with whatever it felt like storing.
     state = {k: str(body.state.get(k) or "")[:500] for k in bonds.TYPED_FIELDS}

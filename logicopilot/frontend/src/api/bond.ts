@@ -109,9 +109,21 @@ export async function saveBondPack(jobId: string, state: BondTyped): Promise<Bon
 // --- Master Data: the customer's bonded warehouses (master_data_bond.py).
 const BONDED = "/master-data/bonded-warehouses";
 
-export async function listBondProfiles(): Promise<{ profiles: BondProfile[]; customers: string[] }> {
-  const { data } = await apiClient.get<{ profiles: BondProfile[]; customers: string[] }>(BONDED);
+export interface BondProfileList {
+  /** Whether the whole Bond documents pack is switched on for this tenant. */
+  enabled: boolean;
+  profiles: BondProfile[];
+  customers: string[];
+}
+
+export async function listBondProfiles(): Promise<BondProfileList> {
+  const { data } = await apiClient.get<BondProfileList>(BONDED);
   return data;
+}
+
+export async function setBondDocumentsEnabled(enabled: boolean): Promise<boolean> {
+  const { data } = await apiClient.put<{ enabled: boolean }>(`${BONDED}/enabled`, { enabled });
+  return data.enabled;
 }
 
 export async function createBondProfile(body: BondProfileInput): Promise<BondProfile> {
