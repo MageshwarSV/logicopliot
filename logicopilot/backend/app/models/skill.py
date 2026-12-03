@@ -91,6 +91,11 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     #   party_name  empty = every importer / party, else that one ("Nokia Solutions and Networks India")
     applies_in: Mapped[str] = mapped_column(String(10), nullable=False, default="cargora")
     stream: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    # Wider than one stream (2026-12-03): direction "Import" / "Export" and mode "Sea" / "Air",
+    # empty = any. A rule for every import of any mode sets direction only. When stream is set it
+    # wins (it already names both). See app/core/skill_scope.py for matching and precedence.
+    direction: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     party_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     # A rule that applies in Cargora can name the exact field on that customer's job screen
     # (label_name, as the template has it, e.g. "insurance_percentage", shown as job_field_display

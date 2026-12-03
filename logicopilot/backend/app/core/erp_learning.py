@@ -1,0 +1,151 @@
+"""Self-learning ERP loop - shared pieces (phase 1, 2026-12-03).
+
+The loop (later phases) compares what Cargora SENT to the ERP with what the ERP FINALLY held
+for the same job, stores the differences as corrections, and suggests skills from them.
+Phase 1 is only the foundation: tables (app/models/erp_learning.py), the connector interface
+(app/core/erp_connectors), the learning map (app/core/erp_learning_map.py), the settings below
+the retention cleanup, the SENT vs FINAL difference and its sorting into business or format.
+Nothing here is called by the job flow or the ERP robot.
+
+Settings (.env): ERP_LEARNING_ENABLED (off), ERP_LEARNING_WAIT_DAYS ('{"Air Import": 2}'),
+ERP_LEARNING_RETENTION_DAYS (183).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models.erp_learning import ErpCorrection, ErpJobSnapshot, ErpLearningRun, ErpValueMap
+
+logger = logging.getLogger(__name__)
+
+
+def learning_enabled() -> bool:
+    return bool(get_settings().erp_learning_enabled)
+
+
+def wait_days() -> dict[str, int]:
+    """{stream: days} - a broken setting means no stream (nothing learned), never a crash."""
+    try:
+        raw = json.loads(get_settings().erp_learning_wait_days or "{}")
+        return {str(k): int(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+    except (ValueError, TypeError):
+        logger.warning("ERP_LEARNING_WAIT_DAYS is not valid JSON - no stream will be learned")
+        return {}
+
+
+def final_after(stream: str, submitted_at: datetime | None) -> datetime | None:
+    """When a job sent at submitted_at counts as final for its stream (None = not learned)."""
+    days = wait_days().get(stream)
+    if days is None or submitted_at is None:
+        return None
+    if submitted_at.tzinfo is None:
+        submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+    return submitted_at + timedelta(days=days)
+
+
+def cleanup(db: Session, *, now: datetime | None = None, dry_run: bool = False) -> dict:
+    """Delete snapshots, corrections and runs older than the retention, and the snapshot files.
+    Only files under the uploads folder are deleted. Returns counts."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=get_settings().erp_learning_retention_days)
+    uploads = Path(get_settings().uploads_dir).resolve()
+    snaps = db.query(ErpJobSnapshot).filter(ErpJobSnapshot.created_at < cutoff).all()
+    corr_q = db.query(ErpCorrection).filter(ErpCorrection.created_at < cutoff)
+    runs_q = db.query(ErpLearningRun).filter(ErpLearningRun.created_at < cutoff)
+    out = {"cutoff": cutoff.isoformat(), "snapshots": len(snaps), "corrections": corr_q.count(),
+           "runs": runs_q.count(), "files": 0, "dry_run": dry_run}
+    files = []
+    for s in snaps:
+        if s.file_path:
+            p = Path(s.file_path).resolve()
+            if p.is_file() and uploads in p.parents:
+                files.append(p)
+    out["files"] = len(files)
+    if dry_run:
+        return out
+    for s in snaps:
+        db.delete(s)
+    corr_q.delete(synchronize_session=False)
+    runs_q.delete(synchronize_session=False)
+    db.commit()
+    for p in files:
+        try:
+            p.unlink()
+        except OSError:
+            logger.warning("could not delete %s", p)
+    return out
+
+
+def diff_fields(sent: dict, final: dict) -> list[dict]:
+    """Every field that differs between two snapshots' fields ({"job": {}, "lines": {sheet: [..]}}).
+    Lines are paired by their "#row" serial, else by position. Serial columns are not compared.
+    -> [{"job_field", "sheet", "line_key", "sent", "final", "kind": changed|added|removed}]"""
+    out: list[dict] = []
+
+    def _cmp(a: dict, b: dict, sheet: str, line_key: str) -> None:
+        for field in sorted(set(a) | set(b)):
+            if field.startswith("#"):
+                continue
+            sv, fv = str(a.get(field) or "").strip(), str(b.get(field) or "").strip()
+            if sv == fv:
+                continue
+            kind = "added" if not sv else "removed" if not fv else "changed"
+            out.append({"job_field": field, "sheet": sheet, "line_key": line_key, "sent": sv,
+                        "final": fv, "kind": kind})
+
+    _cmp((sent or {}).get("job") or {}, (final or {}).get("job") or {}, "", "")
+    s_lines, f_lines = (sent or {}).get("lines") or {}, (final or {}).get("lines") or {}
+    for sheet in sorted(set(s_lines) | set(f_lines)):
+        def _keyed(rows: list) -> dict:
+            return {str(r.get("#row") or i + 1): r for i, r in enumerate(rows or [])}
+        a, b = _keyed(s_lines.get(sheet)), _keyed(f_lines.get(sheet))
+        for key in sorted(set(a) | set(b), key=lambda k: (len(k), k)):
+            _cmp(a.get(key) or {}, b.get(key) or {}, sheet, f"{sheet}#{key}")
+    return out
+
+
+def _num(v: str) -> float | None:
+    try:
+        return float(v.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _same_text(a: str, b: str) -> bool:
+    """Same meaning written differently. Numbers compare as numbers (12 = 12.00 = 12.0, 1,200 =
+    1200, but 12.5 is not 125); other text ignores case, spaces and punctuation."""
+    na, nb = _num(a), _num(b)
+    if na is not None or nb is not None:
+        return na is not None and nb is not None and na == nb
+    norm = lambda v: re.sub(r"[\s.,\-/_]+", "", v).casefold()  # noqa: E731
+    return norm(a) == norm(b)
+
+
+def sort_difference(db: Session, diff: dict, *, erp_name: str, tenant_id: str,
+                    standard_field: str = "") -> str:
+    """"format" when the final is the sent value written the ERP's way - the same text apart
+    from case / spaces / punctuation / number style, or a CONFIRMED ERP value map (the broker's
+    own part or the ERP product part) turns one into the other. "business" otherwise: the value
+    itself changed, so a skill may be learned. A value added or removed is always business."""
+    if diff.get("kind") != "changed":
+        return "business"
+    sv, fv = diff["sent"], diff["final"]
+    if _same_text(sv, fv):
+        return "format"
+    maps = (db.query(ErpValueMap)
+            .filter(ErpValueMap.erp_name == erp_name, ErpValueMap.status == "confirmed",
+                    ErpValueMap.tenant_id.in_(["", tenant_id or ""]))
+            .all())
+    for m in maps:
+        if m.standard_field and m.standard_field != standard_field:
+            continue
+        if _same_text(m.cargora_value, sv) and _same_text(m.erp_value, fv):
+            return "format"
+    return "business"

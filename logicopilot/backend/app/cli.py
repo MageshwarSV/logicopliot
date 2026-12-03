@@ -213,5 +213,50 @@ def erp_map_suggest_meanings(
         db.close()
 
 
+
+@cli.command("erp-learn-map")
+def erp_learn_map(
+    template_id: str = typer.Option(..., help="Template (group) id whose ERP Excel layout to show"),
+    workbook: str = typer.Option("", help="Optional: an ERP workbook to read back into template fields"),
+) -> None:
+    """Self-learning ERP, phase 1: show a template's learning map (ERP column <-> template field)
+    and, with --workbook, read that workbook back as template-field values. Read only."""
+    import json
+
+    from app.core.erp_learning_map import field_map, read_as_fields
+    from app.models.template_group import TemplateGroup
+
+    db = SessionLocal()
+    try:
+        grp = db.get(TemplateGroup, template_id)
+        if not grp or not grp.excel_config:
+            typer.echo("No template with an ERP Excel layout under that id.", err=True)
+            raise typer.Exit(code=1)
+        fmap = field_map(grp.excel_config)
+        for e in fmap:
+            typer.echo(f"{e['sheet']:<14} {e['header']:<32} {e['kind']:<8} {e['field']}")
+        if workbook:
+            typer.echo(json.dumps(read_as_fields(workbook, grp.excel_config), indent=2, ensure_ascii=False))
+    finally:
+        db.close()
+
+
+@cli.command("erp-learn-cleanup")
+def erp_learn_cleanup(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),
+) -> None:
+    """Self-learning ERP: delete snapshots, corrections and runs older than the retention
+    (ERP_LEARNING_RETENTION_DAYS, default 183 days) and their files."""
+    import json
+
+    from app.core.erp_learning import cleanup
+
+    db = SessionLocal()
+    try:
+        typer.echo(json.dumps(cleanup(db, dry_run=dry_run), indent=2))
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
     cli()

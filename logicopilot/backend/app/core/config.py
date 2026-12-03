@@ -83,6 +83,13 @@ class Settings(BaseSettings):
     # OFF by default (and everywhere today): computed fields work exactly as before.
     fold_ai_fields: bool = False
     uploads_dir: str = "uploads"
+    # Self-learning ERP loop (app/core/erp_learning.py). OFF until switched on per server; while
+    # off nothing pulls from an ERP or compares jobs. Wait days: how long after Cargora sent a job
+    # its ERP data counts as FINAL, per stream (JSON; a stream not listed is not learned from).
+    # Retention: snapshots and corrections older than this are deleted (4S agreement: 6 months).
+    erp_learning_enabled: bool = False
+    erp_learning_wait_days: str = '{"Air Import": 2}'
+    erp_learning_retention_days: int = 183
     # ERP Screen Map explorer (app/core/erp_explorer.py): its OWN read-only ERP login, separate
     # from the robot's. Set only in the server's .env, never in code. Empty = the explorer won't run.
     liveimpex_explorer_url: str = ""
