@@ -8,27 +8,32 @@ import type { BondPack, BondTyped } from "../../api/bond";
  * A warehoused import moves to the importer's own private bonded warehouse on three forms that
  * are always submitted together - the broker's NOTE FOR ORDER, the transfer FORM of the
  * Warehoused Goods (Removal) Regulations (landscape, Part A and Part B), and the importer's
- * SPACE CERTIFICATE. They are reproduced here as they are printed, down to the Hindi, because
- * the Bond Section reads the paper and nothing else.
+ * SPACE CERTIFICATE.
  *
- * Printing is the browser's own, exactly as the E-Docket does it: @page gives A4, the FORM
- * gets its own landscape page, and "Download PDF" is the same dialog with Save as PDF chosen.
- * No PDF library, so what is on screen and what comes out of the printer cannot drift apart.
+ * ANYTHING A PERSON WRITES ON THE PAPER IS A BOX HERE. Nothing is hardcoded into the form -
+ * not even the "N.A" answers, because the five real packs disagree about them: question 9 is
+ * "YES" on Flextronics and blank on Foxconn and Yuzhan, question 13 is "N.A" on one and "N.Ap"
+ * on another. A fixed answer would put words on a customs form that the importer never gave,
+ * and nobody could change them. So every such value is typed on the form and kept on the job;
+ * left empty it prints as an empty space to be written in by hand, exactly like the paper.
+ *
+ * Printing is the browser's own, as the E-Docket does it: @page gives A4, the FORM names its
+ * own landscape page, and Download PDF is the same dialog with Save as PDF chosen.
  */
 
 const EMPTY: BondTyped = {
   be_no: "", be_date: "", assessable_value: "", duty_amount: "", description_of_goods: "",
   marks_and_numbers: "", warehouse_code: "", tb_no: "", t_no: "", space_cert_ref: "",
-  space_cert_date: "",
+  space_cert_date: "", letter_date: "", q9_same_importer: "", q10_other_importer: "",
+  q11_bond_sale_file: "", q12_bond_sale_date: "", q13_eou_dta: "", q15_bank_guarantee: "",
+  form_export_station: "", form_removal_at: "", form_transport: "", form_container_no: "",
+  form_lock_no: "", space_available: "", inbond_from: "",
 };
 
-/** A blank on a customs form is a blank, not a dash or a placeholder: it gets written in. */
 const or = (v: string | undefined | null) => (v || "").trim();
+const money = (v: string) => (or(v) ? `${or(v)}/-` : "");
 
-function money(v: string) {
-  const n = or(v);
-  return n ? `${n}/-` : "";
-}
+type Setter = (key: keyof BondTyped, value: string) => void;
 
 export function BondDocumentsPage() {
   const { jobId = "" } = useParams();
@@ -41,104 +46,80 @@ export function BondDocumentsPage() {
   useEffect(() => {
     if (!jobId) return;
     bondApi.getBondPack(jobId)
-      .then((p) => {
-        setPack(p);
-        setTyped({ ...EMPTY, ...p.typed });
-        setSavedAt(p.saved_at);
-      })
+      .then((p) => { setPack(p); setTyped({ ...EMPTY, ...p.typed }); setSavedAt(p.saved_at); })
       .catch(() => setError("Could not load this job's bond pack."));
   }, [jobId]);
 
-  /** Saves as it is edited, like the docket: a reprint weeks later gives the same paper. */
   const queueSave = useCallback((next: BondTyped) => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       bondApi.saveBondPack(jobId, next)
         .then((p) => { setPack(p); setSavedAt(p.saved_at); setError(null); })
-        .catch(() => setError("Could not save - your typing is still on screen."));
+        .catch(() => setError("Could not save — your typing is still on screen."));
     }, 800);
   }, [jobId]);
 
-  function set(key: keyof BondTyped, value: string) {
+  const set: Setter = (key, value) => {
     const next = { ...typed, [key]: value };
     setTyped(next);
     queueSave(next);
-  }
+  };
 
   if (error && !pack) return <div style={{ padding: 24, fontFamily: "sans-serif" }}>{error}</div>;
   if (!pack) return <div style={{ padding: 24, fontFamily: "sans-serif" }}>Loading…</div>;
 
-  const p = pack.profile;
-  const j = pack.job;
-  const noWarehouse = !p.warehouse_code;
-
   return (
-    <div style={{ background: "#f1f5f9", minHeight: "100vh", paddingBottom: 40 }} className="bond-print">
+    <div className="bond-print" style={{ background: "#f1f5f9", minHeight: "100vh", paddingBottom: 40 }}>
       <style>{PRINT_CSS}</style>
 
       <div className="no-print" style={BAR}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 15 }}>Bond documents · {j.reference}</strong>
-          <span style={{ color: "#64748b", fontSize: 13 }}>{j.consignee || "no consignee on this job"}</span>
-          {pack.warehouses.length > 1 && (
-            <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
-              Warehouse
-              <select
-                value={typed.warehouse_code}
-                onChange={(e) => set("warehouse_code", e.target.value)}
-                style={INPUT}
-              >
-                {pack.warehouses.map((w) => (
-                  <option key={w.warehouse_code} value={w.warehouse_code}>
-                    {w.branch_label} ({w.warehouse_code})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-            <button type="button" style={BTN} onClick={() => window.print()}
-              title="Opens the print dialog — choose ‘Save as PDF’ as the destination to download">
-              Download PDF
-            </button>
-            <button type="button" style={{ ...BTN, background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}
-              onClick={() => window.print()}>
-              Print
-            </button>
-          </span>
-        </div>
-
-        {noWarehouse && (
-          <p style={NOTE}>
-            This customer has no bonded warehouse on file, so the bond number, warehouse code and
-            licence print blank. Add it in <strong>Tenant Admin → Master Data → Bonded Warehouses</strong>.
-          </p>
+        <strong style={{ fontSize: 15 }}>Bond documents · {pack.job.reference}</strong>
+        <span style={{ color: "#64748b", fontSize: 13 }}>
+          {pack.job.consignee || "no consignee on this job"}
+        </span>
+        {pack.warehouses.length > 0 && (
+          <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
+            Warehouse
+            <select value={typed.warehouse_code} onChange={(e) => set("warehouse_code", e.target.value)} style={INPUT}>
+              <option value="">— pick one —</option>
+              {pack.warehouses.map((w) => (
+                <option key={w.warehouse_code} value={w.warehouse_code}>
+                  {w.branch_label} ({w.warehouse_code})
+                </option>
+              ))}
+            </select>
+          </label>
         )}
-
-        <div style={GRID}>
-          <Field label="Warehouse B/E No." value={typed.be_no} onChange={(v) => set("be_no", v)} />
-          <Field label="B/E Date" value={typed.be_date} onChange={(v) => set("be_date", v)} placeholder="27.11.2026" />
-          <Field label="Assessable Value" value={typed.assessable_value} onChange={(v) => set("assessable_value", v)} />
-          <Field label="Duty Amount" value={typed.duty_amount} onChange={(v) => set("duty_amount", v)} />
-          <Field label="Description of goods" value={typed.description_of_goods} onChange={(v) => set("description_of_goods", v)} wide />
-          <Field label="Marks & numbers" value={typed.marks_and_numbers} onChange={(v) => set("marks_and_numbers", v)} placeholder="AS PER INVOICE" />
-          <Field label="T. No." value={typed.t_no} onChange={(v) => set("t_no", v)} />
-          <Field label="TB No." value={typed.tb_no} onChange={(v) => set("tb_no", v)} />
-          <Field label="Space cert. Ref No." value={typed.space_cert_ref} onChange={(v) => set("space_cert_ref", v)} />
-          <Field label="Space cert. date" value={typed.space_cert_date} onChange={(v) => set("space_cert_date", v)} />
-        </div>
-        <p style={{ fontSize: 12, color: "#64748b", margin: "8px 0 0" }}>
-          These four — B/E number and date, assessable value and duty — come off the assessment after
-          filing and exist nowhere else in Cargora. Everything else fills itself.
+        <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+          <button type="button" style={BTN} onClick={() => window.print()}
+            title="Opens the print dialog — choose ‘Save as PDF’ as the destination to download">
+            Download PDF
+          </button>
+          <button type="button" onClick={() => window.print()}
+            style={{ ...BTN, background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}>
+            Print
+          </button>
+        </span>
+        <p style={{ flexBasis: "100%", margin: "8px 0 0", fontSize: 12, color: "#64748b" }}>
+          Every <span style={{ background: "#fef9c3", padding: "0 4px" }}>shaded box</span> is yours to
+          type in — nothing is filled in for you that the paper does not always say. Leave one empty and it
+          prints as an empty space to write in by hand.
           {savedAt && <> Saved {new Date(savedAt).toLocaleString()}{pack.saved_by ? ` by ${pack.saved_by}` : ""}.</>}
           {error && <strong style={{ color: "#b91c1c" }}> {error}</strong>}
         </p>
+        {!pack.profile.warehouse_code && (
+          <p style={NOTE}>
+            {pack.warehouses.length > 1
+              ? "This customer has more than one bonded warehouse — pick which one above, or the bond number, warehouse code and licence print blank."
+              : "No bonded warehouse on file for this customer, so the bond number, warehouse code and licence print blank. Add it in Tenant Admin → Master Data → Bonded Warehouses."}
+          </p>
+        )}
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20, paddingTop: 20 }}>
-        <NoteForOrder pack={pack} typed={typed} />
-        <TransferForm pack={pack} typed={typed} />
-        <SpaceCertificate pack={pack} typed={typed} />
+        <NoteForOrder pack={pack} typed={typed} set={set} />
+        <TransferForm pack={pack} typed={typed} set={set} />
+        <SpaceCertificate pack={pack} typed={typed} set={set} />
       </div>
     </div>
   );
@@ -146,7 +127,7 @@ export function BondDocumentsPage() {
 
 /* ------------------------------------------------------------------ form 1: NOTE FOR ORDER */
 
-function NoteForOrder({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
+function NoteForOrder({ pack, typed, set }: { pack: BondPack; typed: BondTyped; set: Setter }) {
   const p = pack.profile;
   const j = pack.job;
   const importer = or(p.importer_name) || or(j.consignee);
@@ -154,27 +135,17 @@ function NoteForOrder({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
                or(j.gross_weight) && `GR. WT ${or(j.gross_weight)} ${or(j.gross_weight_unit) || "KGS"}`]
     .filter(Boolean).join("  / ");
 
-  const rows: [string, string, string][] = [
-    ["1.", "भांडागार/सीएफएस का नाम जहाँ माल पड़ा है|Name of the Warehouse/CFS where goods are lying", or(p.cfs_name)],
-    ["2.", "आयतक के भाडागार का पता जहां माल भेजने हो|Address of the Importer W/H where goods are proposed",
-      [importer, or(p.warehouse_address)].filter(Boolean).join("\n")],
-    ["3.", "|Description of goods", or(typed.description_of_goods)],
-    ["4.", "भा. आ.बि.सं. व तारीख|WH B/E No. & date",
-      [or(typed.be_no), or(typed.be_date) && `DT. ${or(typed.be_date)}`].filter(Boolean).join(" / ")],
-    ["5.", "हस्तांतरण करने के लिए प्रस्तावित मात्रा|Quantity proposed to be transferred", qty],
-    ["6.", "नि. के अ. माल का मूल्य|Value of goods U/r", money(typed.assessable_value)],
-    ["7.", "शामिल शुल्क की राशि|Duty amount involved", money(typed.duty_amount)],
-    ["8.", "आ.लि.के अनुसार मूल आयातक का नाम|Name of the original importer as per B/E", importer],
-    ["9.", "क्या माल को एक ही आयातक के दूसरे भांडागार में हस्तांतरित किया जाना है|Whether goods are to be transferred to Another Warehouse of the same importer?", "YES"],
-    ["10.", "यदि क्र.सं.9 का उत्तर न है तो माल हस्तांतरित करने वाले आयातक का नाम|If answer to S.No.9 is NO, name of the Importer who intend to transfer the goods", "N.A"],
-    ["11.", "क्या इन बॉन्ड सेल स.आ. द्वारा अनुमोदित है । यदि हाँ तो फा.सं बताएं|Whether in bond Sale approved by AC. If yes, Please quote the File number", "N.A"],
-    ["12.", "स.आ. द्वारा इन बॉन्ड सेल के लिए दिये गये अनुमोदन की तारीख|Date of approval in bond sales by AC", "N.A"],
-    ["13.", "क्या आयातक के पास ईओयू या डीटीए इकाई है|Whether importer is having EOU or DTA unit", "N.A"],
-    ["14.", "खरीद प्रमाणपत्र/स्पेस प्रमाण पत्र सं. एवं जारी करने वाला प्राधिकारी|Procurement Certificate/Space Certificate No. and issuing authority:", or(typed.space_cert_ref)],
-    ["15.", "प्रस्तुत बैंक गारंटी / बीमा का ब्योरा|Details of Bank Guarantee / Insurance furnished", or(p.insurance_policy) ? "YES" : ""],
-    ["16.", "पारगमन बीमा सं.& वैधता दिनांक|Transit Insurance Policy No. & Validity Date:",
-      [or(p.insurance_policy), or(p.insurance_valid_to) && `VT ${or(p.insurance_valid_to)}`].filter(Boolean).join(" ")],
-  ];
+  /** A numbered question: Hindi line, English line, and either a value or a box to type in. */
+  const Q = ({ n, hi, en, children }: { n: string; hi?: string; en: string; children: React.ReactNode }) => (
+    <tr style={{ verticalAlign: "top" }}>
+      <td style={{ width: 22, padding: "3px 0" }}>{n}</td>
+      <td style={{ width: "46%", padding: "3px 6px 3px 0", lineHeight: 1.35 }}>
+        {hi && <div>{hi}</div>}
+        <div>{en}</div>
+      </td>
+      <td style={{ padding: "3px 0", whiteSpace: "pre-line", lineHeight: 1.35 }}>: {children}</td>
+    </tr>
+  );
 
   return (
     <Sheet>
@@ -184,12 +155,12 @@ function NoteForOrder({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
 
       <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10, fontSize: 11 }}>
         <div>
-          <div>सं.सं./T.No.: {or(typed.t_no)}</div>
+          <div>सं.सं./T.No.: <Edit w={110} v={typed.t_no} on={(x) => set("t_no", x)} /></div>
           <div>बंधपत्र सं./ Bond No.: <b>{or(p.bond_no)}</b> DT: {or(p.bond_date)}</div>
         </div>
         <div style={{ textAlign: "right" }}>
           <div>Dated/दिनांक:</div>
-          <div>TB No/टीबी सं.: {or(typed.tb_no)}</div>
+          <div>TB No/टीबी सं.: <Edit w={110} v={typed.tb_no} on={(x) => set("tb_no", x)} /></div>
         </div>
       </div>
 
@@ -198,30 +169,67 @@ function NoteForOrder({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
         अधीन भांडागारित माल के हस्तांतरण की माँग करते हुए मेसर्स से प्राप्त दिनांक का पत्र देखें।
       </p>
       <p style={{ fontSize: 10.5, margin: "0 0 10px", lineHeight: 1.5, textAlign: "justify" }}>
-        Please see the letter from <b>M/s {importer}</b> have already filed a General Bond under
-        Sec. {or(p.bond_section) || "59(2)"} of C.A 62 for warehousing goods imported by us during the
-        year {or(p.bond_year)}. We, therefore, request you to debit our General Bond for the following
-        import and allow warehousing of the same at the following warehouse (for which we enclose
-        space availability certificate)
+        Please see the letter dated <Edit w={90} v={typed.letter_date} on={(x) => set("letter_date", x)} />{" "}
+        from <b>M/s {importer}</b> have already filed a General Bond under Sec.{" "}
+        {or(p.bond_section) || "59(2)"} of C.A 62 for warehousing goods imported by us during the year{" "}
+        {or(p.bond_year)}. We, therefore, request you to debit our General Bond for the following import
+        and allow warehousing of the same at the following warehouse (for which we enclose space
+        availability certificate)
       </p>
 
       <table style={{ width: "100%", fontSize: 10.5, borderCollapse: "collapse" }}>
         <tbody>
-          {rows.map(([n, label, value]) => {
-            const [hi, en] = label.split("|");
-            return (
-              <tr key={n} style={{ verticalAlign: "top" }}>
-                <td style={{ width: 22, padding: "3px 0" }}>{n}</td>
-                <td style={{ width: "46%", padding: "3px 6px 3px 0", lineHeight: 1.35 }}>
-                  {hi && <div>{hi}</div>}
-                  <div>{en}</div>
-                </td>
-                <td style={{ padding: "3px 0", whiteSpace: "pre-line", lineHeight: 1.35 }}>
-                  {value ? `: ${value}` : ":"}
-                </td>
-              </tr>
-            );
-          })}
+          <Q n="1." hi="भांडागार/सीएफएस का नाम जहाँ माल पड़ा है" en="Name of the Warehouse/CFS where goods are lying">
+            {or(p.cfs_name)}
+          </Q>
+          <Q n="2." hi="आयतक के भाडागार का पता जहां माल भेजने हो" en="Address of the Importer W/H where goods are proposed">
+            {[importer, or(p.warehouse_address)].filter(Boolean).join("\n")}
+          </Q>
+          <Q n="3." en="Description of goods">
+            <Edit w={300} v={typed.description_of_goods} on={(x) => set("description_of_goods", x)} />
+          </Q>
+          <Q n="4." hi="भा. आ.बि.सं. व तारीख" en="WH B/E No. & date">
+            <Edit w={120} v={typed.be_no} on={(x) => set("be_no", x)} /> /{" "}
+            <Edit w={100} v={typed.be_date} on={(x) => set("be_date", x)} />
+          </Q>
+          <Q n="5." hi="हस्तांतरण करने के लिए प्रस्तावित मात्रा" en="Quantity proposed to be transferred">{qty}</Q>
+          <Q n="6." hi="नि. के अ. माल का मूल्य" en="Value of goods U/r">
+            <Edit w={150} v={typed.assessable_value} on={(x) => set("assessable_value", x)} suffix="/-" />
+          </Q>
+          <Q n="7." hi="शामिल शुल्क की राशि" en="Duty amount involved">
+            <Edit w={150} v={typed.duty_amount} on={(x) => set("duty_amount", x)} suffix="/-" />
+          </Q>
+          <Q n="8." hi="आ.लि.के अनुसार मूल आयातक का नाम" en="Name of the original importer as per B/E">{importer}</Q>
+          <Q n="9." hi="क्या माल को एक ही आयातक के दूसरे भांडागार में हस्तांतरित किया जाना है"
+             en="Whether goods are to be transferred to Another Warehouse of the same importer?">
+            <Edit w={160} v={typed.q9_same_importer} on={(x) => set("q9_same_importer", x)} />
+          </Q>
+          <Q n="10." hi="यदि क्र.सं.9 का उत्तर न है तो माल हस्तांतरित करने वाले आयातक का नाम"
+             en="If answer to S.No.9 is NO, name of the Importer who intend to transfer the goods">
+            <Edit w={220} v={typed.q10_other_importer} on={(x) => set("q10_other_importer", x)} />
+          </Q>
+          <Q n="11." hi="क्या इन बॉन्ड सेल स.आ. द्वारा अनुमोदित है । यदि हाँ तो फा.सं बताएं"
+             en="Whether in bond Sale approved by AC. If yes, Please quote the File number">
+            <Edit w={220} v={typed.q11_bond_sale_file} on={(x) => set("q11_bond_sale_file", x)} />
+          </Q>
+          <Q n="12." hi="स.आ. द्वारा इन बॉन्ड सेल के लिए दिये गये अनुमोदन की तारीख"
+             en="Date of approval in bond sales by AC">
+            <Edit w={160} v={typed.q12_bond_sale_date} on={(x) => set("q12_bond_sale_date", x)} />
+          </Q>
+          <Q n="13." hi="क्या आयातक के पास ईओयू या डीटीए इकाई है" en="Whether importer is having EOU or DTA unit">
+            <Edit w={160} v={typed.q13_eou_dta} on={(x) => set("q13_eou_dta", x)} />
+          </Q>
+          <Q n="14." hi="खरीद प्रमाणपत्र/स्पेस प्रमाण पत्र सं. एवं जारी करने वाला प्राधिकारी"
+             en="Procurement Certificate/Space Certificate No. and issuing authority:">
+            <Edit w={300} v={typed.space_cert_ref} on={(x) => set("space_cert_ref", x)} />
+          </Q>
+          <Q n="15." hi="प्रस्तुत बैंक गारंटी / बीमा का ब्योरा" en="Details of Bank Guarantee / Insurance furnished">
+            <Edit w={160} v={typed.q15_bank_guarantee} on={(x) => set("q15_bank_guarantee", x)} />
+          </Q>
+          <Q n="16." hi="पारगमन बीमा सं.& वैधता दिनांक" en="Transit Insurance Policy No. & Validity Date:">
+            {[or(p.insurance_policy), or(p.insurance_valid_to) && `VT ${or(p.insurance_valid_to)}`]
+              .filter(Boolean).join(" ")}
+          </Q>
         </tbody>
       </table>
 
@@ -255,21 +263,26 @@ const PART_A_HEADS = [
   "Container No. (if applicable).", "One- time- lock No.",
 ];
 
-function TransferForm({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
+function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; set: Setter }) {
   const p = pack.profile;
   const j = pack.job;
   const importer = or(p.importer_name) || or(j.consignee);
-  const cells = [
+
+  const cells: React.ReactNode[] = [
     [or(typed.be_no), or(typed.be_date)].filter(Boolean).join(" / "),
     [or(p.warehouse_code), or(p.warehouse_address)].filter(Boolean).join("\n"),
     [or(p.bond_no), or(p.bond_date)].filter(Boolean).join(" / "),
     or(typed.description_of_goods),
     or(j.packages) && `${or(j.packages)} PKG`,
-    or(typed.marks_and_numbers),
+    <Edit key="marks" w={70} v={typed.marks_and_numbers} on={(x) => set("marks_and_numbers", x)} />,
     or(j.gross_weight) && `${or(j.gross_weight)} ${or(j.gross_weight_unit) || "KGS"}`,
     or(typed.assessable_value),
     [`A/o ${importer}`, or(p.licence_no), or(p.warehouse_address)].filter(Boolean).join("\n"),
-    "N/A", "", "", "N/A", "",
+    <Edit key="exp" w={80} v={typed.form_export_station} on={(x) => set("form_export_station", x)} />,
+    <Edit key="rem" w={70} v={typed.form_removal_at} on={(x) => set("form_removal_at", x)} />,
+    <Edit key="tra" w={120} v={typed.form_transport} on={(x) => set("form_transport", x)} />,
+    <Edit key="cnt" w={70} v={typed.form_container_no} on={(x) => set("form_container_no", x)} />,
+    <Edit key="lok" w={70} v={typed.form_lock_no} on={(x) => set("form_lock_no", x)} />,
   ];
 
   return (
@@ -346,7 +359,7 @@ function TransferForm({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
 
 /* ------------------------------------------------------------ form 3: the SPACE CERTIFICATE */
 
-function SpaceCertificate({ pack, typed }: { pack: BondPack; typed: BondTyped }) {
+function SpaceCertificate({ pack, typed, set }: { pack: BondPack; typed: BondTyped; set: Setter }) {
   const p = pack.profile;
   const j = pack.job;
   const importer = or(p.importer_name) || or(j.consignee);
@@ -355,20 +368,28 @@ function SpaceCertificate({ pack, typed }: { pack: BondPack; typed: BondTyped })
                or(j.gross_weight) && `Gross Weight: ${or(j.gross_weight)} ${or(j.gross_weight_unit) || "KGS"}`]
     .filter(Boolean).join("  ");
 
+  const letterhead = or(p.letterhead_footer);
+
   return (
     <Sheet>
+      {letterhead && p.letterhead_at_top && (
+        <div style={{ borderBottom: "2px solid #94a3b8", paddingBottom: 6, marginBottom: 16,
+                      fontSize: 9, textAlign: "right", whiteSpace: "pre-line", color: "#334155" }}>
+          {letterhead}
+        </div>
+      )}
       {!asTable && (
         <div style={{ textAlign: "center", fontWeight: 700, fontSize: 13, marginBottom: 14 }}>
           SPACE CERTIFICATE
         </div>
       )}
       <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between" }}>
-        <span>Ref No: {or(typed.space_cert_ref)}</span>
-        <span>Dated: {or(typed.space_cert_date)}</span>
+        <span>Ref No: <Edit w={200} v={typed.space_cert_ref} on={(x) => set("space_cert_ref", x)} /></span>
+        <span>Dated: <Edit w={110} v={typed.space_cert_date} on={(x) => set("space_cert_date", x)} /></span>
       </div>
 
       <div style={{ fontSize: 11, marginTop: 16, whiteSpace: "pre-line", lineHeight: 1.6 }}>
-        {"To\n" + (or(p.space_cert_to) || "The Deputy/Asst Commissioner of Customs\nBond Section\n")}
+        {"To\n" + (or(p.space_cert_to) || "The Deputy/Asst Commissioner of Customs\nBond Section")}
       </div>
 
       <p style={{ fontSize: 11, marginTop: 14 }}>Dear Sir,</p>
@@ -407,8 +428,8 @@ function SpaceCertificate({ pack, typed }: { pack: BondPack; typed: BondTyped })
           </p>
           <p style={{ fontSize: 11, lineHeight: 1.6, textAlign: "justify" }}>
             This is to inform that M/s. {importer}, Private bonded warehouse {or(p.licence_no)}
-            {or(p.licence_date) && ` Dt ${or(p.licence_date)}`}, {or(p.warehouse_address)} have been
-            accorded permission for in Bond Manufacture under Section 65 of Customs Act, 1962.
+            {or(p.licence_date) && ` Dt ${or(p.licence_date)}`}, {or(p.warehouse_address)}{" "}
+            {or(p.permission_text)}
           </p>
           <p style={{ fontSize: 11, lineHeight: 1.6, textAlign: "justify" }}>
             It is hereby certified that there is sufficient space in the licensed area of the Private
@@ -426,20 +447,25 @@ function SpaceCertificate({ pack, typed }: { pack: BondPack; typed: BondTyped })
                 ["Import Invoice & Date",
                   [or(j.invoice_no), or(j.invoice_date) && `Dt: ${or(j.invoice_date)}`].filter(Boolean).join(" ")],
                 ["HBL No.", or(j.hbl_no)],
-                ["Available Space & Space required", ""],
+                ["Available Space & Space required", null],
                 ["Assessable Value", money(typed.assessable_value)],
                 ["Duty Value (Duty + IGST)", money(typed.duty_amount)],
-              ] as [string, string][]).map(([k, v]) => (
+              ] as [string, string | null][]).map(([k, v]) => (
                 <tr key={k}>
                   <td style={{ ...CELL, width: "42%" }}>{k}</td>
-                  <td style={CELL}>{v}</td>
+                  <td style={CELL}>
+                    {v === null
+                      ? <Edit w={240} v={typed.space_available} on={(x) => set("space_available", x)} />
+                      : v}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p style={{ fontSize: 11, marginTop: 10, lineHeight: 1.6, textAlign: "justify" }}>
-            Hence, the In-bond movement of the imported goods may be permitted from the Warehouse to
-            the Private Bonded Warehouse of M/s {importer} at {or(p.warehouse_address)}.
+            Hence, the In-bond movement of the imported goods may be permitted from the Warehouse at{" "}
+            <Edit w={110} v={typed.inbond_from} on={(x) => set("inbond_from", x)} /> to the Private Bonded
+            Warehouse of M/s {importer} at {or(p.warehouse_address)}.
           </p>
         </>
       )}
@@ -449,10 +475,10 @@ function SpaceCertificate({ pack, typed }: { pack: BondPack; typed: BondTyped })
       <p style={{ fontSize: 11, marginTop: 36 }}>for <b>{importer}</b></p>
       <p style={{ fontSize: 11, marginTop: 30 }}><b>Authorized Signatory</b></p>
 
-      {or(p.letterhead_footer) && (
+      {letterhead && !p.letterhead_at_top && (
         <div style={{ borderTop: "1px solid #94a3b8", marginTop: 26, paddingTop: 6, fontSize: 9,
                       textAlign: "center", whiteSpace: "pre-line", color: "#334155" }}>
-          {or(p.letterhead_footer)}
+          {letterhead}
         </div>
       )}
     </Sheet>
@@ -460,6 +486,24 @@ function SpaceCertificate({ pack, typed }: { pack: BondPack; typed: BondTyped })
 }
 
 /* ----------------------------------------------------------------------------- small pieces */
+
+/** A box on the printed form. Shaded on screen so it is obvious what can be typed; on paper it
+ *  is the value alone, and an empty one is an empty space to write in - like the paper pack. */
+function Edit({ v, on, w, suffix }: { v: string; on: (x: string) => void; w: number; suffix?: string }) {
+  return (
+    <>
+      <input
+        value={v}
+        onChange={(e) => on(e.target.value)}
+        className="bond-edit"
+        style={{ width: w, maxWidth: "100%", font: "inherit", color: "inherit", padding: "0 2px",
+                 border: "none", borderBottom: "1px dotted #94a3b8", background: "#fef9c3",
+                 outline: "none" }}
+      />
+      {suffix && v.trim() ? suffix : ""}
+    </>
+  );
+}
 
 function Sheet({ children, landscape }: { children: React.ReactNode; landscape?: boolean }) {
   return (
@@ -473,17 +517,6 @@ function Th({ children, span }: { children: React.ReactNode; span?: number }) {
   return <th colSpan={span} style={{ ...CELL, fontWeight: 400, textAlign: "center" }}>{children}</th>;
 }
 
-function Field({ label, value, onChange, placeholder, wide }: {
-  label: string; value: string; onChange: (v: string) => void; placeholder?: string; wide?: boolean;
-}) {
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 3, gridColumn: wide ? "span 2" : undefined }}>
-      <span style={{ fontSize: 11, color: "#475569" }}>{label}</span>
-      <input value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} style={INPUT} />
-    </label>
-  );
-}
-
 const SHEET: React.CSSProperties = {
   background: "#fff", width: "210mm", minHeight: "297mm", padding: "14mm 14mm",
   boxShadow: "0 1px 6px rgba(15,23,42,.18)", fontFamily: "'Noto Sans', Arial, sans-serif",
@@ -492,10 +525,8 @@ const SHEET: React.CSSProperties = {
 const CELL: React.CSSProperties = { border: "1px solid #000", padding: "3px 4px", verticalAlign: "top" };
 const BAR: React.CSSProperties = {
   position: "sticky", top: 0, zIndex: 5, background: "#fff", padding: "12px 18px",
-  borderBottom: "1px solid #e2e8f0", fontFamily: "sans-serif",
-};
-const GRID: React.CSSProperties = {
-  display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginTop: 10,
+  borderBottom: "1px solid #e2e8f0", fontFamily: "sans-serif", display: "flex",
+  alignItems: "center", gap: 12, flexWrap: "wrap",
 };
 const INPUT: React.CSSProperties = {
   border: "1px solid #cbd5e1", borderRadius: 6, padding: "5px 8px", fontSize: 13, minWidth: 0,
@@ -505,12 +536,13 @@ const BTN: React.CSSProperties = {
   fontSize: 13, cursor: "pointer",
 };
 const NOTE: React.CSSProperties = {
-  margin: "10px 0 0", fontSize: 12.5, background: "#fef3c7", border: "1px solid #fcd34d",
-  borderRadius: 6, padding: "7px 10px", color: "#78350f",
+  flexBasis: "100%", margin: "6px 0 0", fontSize: 12.5, background: "#fef3c7",
+  border: "1px solid #fcd34d", borderRadius: 6, padding: "7px 10px", color: "#78350f",
 };
 
 /* The FORM is landscape and the other two are portrait, so each sheet names its own @page.
- * Everything that is screen furniture is dropped: what prints is the three forms alone. */
+ * The typing boxes lose their shading and their rule on paper: what prints is the value, or
+ * the blank space somebody writes into. */
 const PRINT_CSS = `
 @page { size: A4 portrait; margin: 0; }
 @page bondLandscape { size: A4 landscape; margin: 0; }
@@ -524,6 +556,7 @@ const PRINT_CSS = `
   }
   .bond-sheet-landscape { page: bondLandscape; width: 297mm; min-height: 210mm; }
   .bond-sheet:last-child { break-after: auto; page-break-after: auto; }
+  .bond-edit { background: transparent !important; border: none !important; }
   body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 `;

@@ -15,6 +15,7 @@ export interface BondProfile {
   licence_no: string;
   licence_date: string;
   iec_no: string;
+  permission_text: string;
   bond_no: string;
   bond_date: string;
   bond_section: string;
@@ -28,6 +29,7 @@ export interface BondProfile {
   space_cert_to: string;
   letterhead_footer: string;
   cha_name: string;
+  letterhead_at_top: boolean;
   is_active: boolean;
 }
 
@@ -63,6 +65,24 @@ export interface BondTyped {
   t_no: string;
   space_cert_ref: string;
   space_cert_date: string;
+  /** The covering sentence's "Please see the letter dated ..." */
+  letter_date: string;
+  /** The Note for Order's questions 9-15. NOT constants: the real packs answer them
+   *  differently, and some leave them blank. */
+  q9_same_importer: string;
+  q10_other_importer: string;
+  q11_bond_sale_file: string;
+  q12_bond_sale_date: string;
+  q13_eou_dta: string;
+  q15_bank_guarantee: string;
+  /** Filled in at the warehouse as the lorry leaves. */
+  form_export_station: string;
+  form_removal_at: string;
+  form_transport: string;
+  form_container_no: string;
+  form_lock_no: string;
+  space_available: string;
+  inbond_from: string;
 }
 
 export interface BondPack {

@@ -16,11 +16,12 @@ function errorText(err: unknown, fallback: string): string {
 
 const BLANK: BondProfileInput = {
   consignee_key: "", warehouse_code: "", branch_label: "", importer_name: "",
-  warehouse_address: "", licence_no: "", licence_date: "", iec_no: "",
+  warehouse_address: "", licence_no: "", licence_date: "", iec_no: "", permission_text: "",
   bond_no: "", bond_date: "", bond_section: "59(2)", request_section: "65",
   transfer_section: "65", bond_year: "",
   cfs_name: "", insurance_policy: "", insurance_valid_to: "",
   space_cert_style: "block", space_cert_to: "", letterhead_footer: "", cha_name: "",
+  letterhead_at_top: false,
   is_active: true,
 };
 
@@ -162,6 +163,10 @@ export function BondedWarehousesPage() {
               <L label="Branch name (shown on screen)"><input value={f.branch_label} onChange={(e) => set("branch_label", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="Kancheepuram" /></L>
               <L label="Importer name as printed"><input value={f.importer_name} onChange={(e) => set("importer_name", e.target.value)} className={`${FIELD_CLASS} w-full`} /></L>
             </div>
+            <L label="Permission sentence on the Space Certificate (who granted it, under which file)">
+              <textarea value={f.permission_text} rows={2} onChange={(e) => set("permission_text", e.target.value)} className={`${FIELD_CLASS} w-full`}
+                        placeholder="have been accorded permission by the Principal Commissioner of Customs, … vide C.No … dt. …" />
+            </L>
             <L label="Warehouse address (form field 2)">
               <textarea value={f.warehouse_address} rows={2} onChange={(e) => set("warehouse_address", e.target.value)} className={`${FIELD_CLASS} w-full`} />
             </L>
@@ -197,6 +202,10 @@ export function BondedWarehousesPage() {
             <L label="Importer letterhead footer (printed under the certificate)">
               <textarea value={f.letterhead_footer} rows={2} onChange={(e) => set("letterhead_footer", e.target.value)} className={`${FIELD_CLASS} w-full`} />
             </L>
+            <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+              <input type="checkbox" checked={f.letterhead_at_top} onChange={(e) => set("letterhead_at_top", e.target.checked)} />
+              Letterhead prints at the TOP of the certificate (Flextronics does; Yuzhan has it at the foot)
+            </label>
             <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
               <input type="checkbox" checked={f.is_active} onChange={(e) => set("is_active", e.target.checked)} />
               Active
