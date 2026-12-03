@@ -351,7 +351,15 @@ def erp_learn_shadow(
 
     db = SessionLocal()
     try:
-        typer.echo(json.dumps(run_shadow(db, limit=limit or None, any_time=any_time, dry_run=dry_run, even_if_off=even_if_off or dry_run), indent=2, default=str))
+        import os
+
+        run_id = os.environ.get("CARGORA_LEARNING_RUN_ID", "")       # set by the scheduler: live progress
+        progress = None
+        if run_id:
+            from app.core.erp_learning_scheduler import progress_writer
+            progress = progress_writer(run_id)
+        typer.echo(json.dumps(run_shadow(db, limit=limit or None, any_time=any_time, dry_run=dry_run,
+                                         even_if_off=even_if_off or dry_run, progress=progress), indent=2, default=str))
     finally:
         db.close()
 

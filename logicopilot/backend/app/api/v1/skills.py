@@ -22,6 +22,9 @@ See app/core/skill_library.py.
   POST  /skills/apply/all-off           switch applying off for every customer
   PUT   /skills/learning                the nightly learning run on / off
   POST  /skills/learning/run-now        ask the ERP server for one learning run now (a test)
+  PUT   /skills/rules/{id}/active       one skill's own Active / Off switch
+  DELETE /skills/rules/{id}             delete a skill (and its per-job checks)
+  PUT   /skills/learning/schedule       hours, how often, jobs per run, streams (+ days after sending)
 """
 from __future__ import annotations
 
@@ -74,7 +77,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "page_name": r.page_name or "", "erp_screen": r.erp_screen or "",
         "tested_at": r.tested_at.isoformat() if r.tested_at else None, "test_result": r.test_result,
         "testable": sl.testable(r) == "", "untestable_reason": sl.testable(r),
-        "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
+        "applies_to": r.applies_to, "priority": r.priority, "status": r.status, "active": bool(r.active),
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "updated_at": r.updated_at.isoformat() if r.updated_at else None,
@@ -362,7 +365,7 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
     for r in rows:
         item = _rule_out(r, skills, tenants, templates)
         item["use"] = use.get(r.id, {"right": 0, "wrong": 0, "waiting": 0, "applied": 0})
-        item["customer_applying"] = bool(r.tenant_id and item["origin"] in applying.get(r.tenant_id, set()))
+        item["customer_applying"] = bool(r.active and r.tenant_id and item["origin"] in applying.get(r.tenant_id, set()))
         n = notes.get(r.note_id or "")
         item["note"] = ({"source": n.source, "transcript": n.transcript, "english": n.english,
                          "has_audio": bool(n.audio_path)} if n else None)
@@ -410,6 +413,47 @@ class RulePatch(BaseModel):
     priority: int | None = None
     skill_id: str | None = None
     status: str | None = None
+
+
+class ActiveIn(BaseModel):
+    active: bool
+
+
+@router.put("/rules/{rule_id}/active")
+def rule_active(rule_id: str, payload: ActiveIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The skill's own switch. Off: neither applied nor checked on jobs, whatever its status and the
+    customer's switches. Status, test and history are kept."""
+    import logging
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    r.active = payload.active
+    db.commit()
+    logging.getLogger(__name__).info("skill %s %s by %s", r.id, "ACTIVE" if r.active else "OFF", user.email)
+    return {"id": r.id, "active": bool(r.active)}
+
+
+@router.delete("/rules/{rule_id}")
+def delete_rule(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Delete a skill, with its per-job checks. Values it already put in an ERP Excel stay where they
+    are (the job keeps what was read). A deleted Cargora-learned skill can be suggested again if the
+    ERP corrections keep repeating - retire it to keep it out for good. The teaching note stays."""
+    import logging
+
+    from app.models.skill import SkillJobCheck
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    applied = db.query(SkillJobCheck).filter(SkillJobCheck.rule_id == r.id, SkillJobCheck.applied.is_(True)).count()
+    checks = db.query(SkillJobCheck).filter(SkillJobCheck.rule_id == r.id).delete(synchronize_session=False)
+    title = r.title
+    db.delete(r)
+    db.commit()
+    logging.getLogger(__name__).info("skill %s (%s) DELETED by %s - %d checks, applied on %d jobs",
+                                     rule_id, title, user.email, checks, applied)
+    return {"deleted": rule_id, "checks": checks, "applied_jobs": applied}
 
 
 @router.patch("/rules/{rule_id}")
@@ -699,17 +743,23 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     from app.core.system_settings import get_system_settings
     from app.models.erp_learning import ErpLearningRun
 
+    from app.core.erp_learning import hours_text, schedule
+
     ss = get_system_settings(db)
+    sch = schedule(db)
+    el_hours = hours_text(sch)
     last = db.query(ErpLearningRun).order_by(ErpLearningRun.created_at.desc()).first()
     learning = {"on": bool(ss.erp_learning_on), "changed_by": ss.erp_learning_changed_by or "",
                 "changed_at": ss.erp_learning_changed_at.isoformat() if ss.erp_learning_changed_at else None,
-                "hours": get_settings().erp_learning_hours, "batch": get_settings().erp_learning_batch,
+                "hours": el_hours, "batch": sch["batch"],
                 "last_run": {"kind": last.kind, "status": last.status, "counts": last.counts or {},
                              "at": last.created_at.isoformat() if last.created_at else None} if last else None}
     from app.core import erp_learning_scheduler as sched
 
     cur, last_shadow = sched.current_and_last(db)
-    learning.update({"every_minutes": get_settings().erp_learning_every_minutes, "current": cur, "last_learning_run": last_shadow})
+    learning.update({"every_minutes": sch["every_minutes"], "current": cur, "last_learning_run": last_shadow,
+                     "schedule": {**sch, "available_streams": _learning_streams(db, sch),
+                                  "available_branches": _learning_branches(db, sch), "waiting": _learning_waiting(db)}})
     return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
                       "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
@@ -760,6 +810,97 @@ def learning_switch(payload: LearningIn, db: Session = Depends(get_db), user: Us
     logging.getLogger(__name__).info("ERP learning %s by %s", "ON" if payload.on else "OFF", user.email)
     return {"on": ss.erp_learning_on, "changed_by": ss.erp_learning_changed_by,
             "changed_at": ss.erp_learning_changed_at.isoformat()}
+
+
+def _learning_streams(db: Session, sch: dict) -> list[dict]:
+    """Every stream with an ERP-Excel template, whether it is learned, its days after sending, and
+    whether the learning run can do it yet (the ERP's import job list only, for now)."""
+    from app.models.template_group import TemplateGroup
+
+    modes = sorted({m for (m,) in db.query(TemplateGroup.mode).filter(TemplateGroup.entry_mode == "excel").distinct() if m}
+                   | set(sch["streams"]))
+    return [{"stream": m, "on": m in sch["streams"], "wait_days": sch["streams"].get(m, 2),
+             "supported": m.lower().endswith("import"),
+             "note": "" if m == "Air Import" else ("not tried on the ERP yet" if m.lower().endswith("import")
+                                                    else "not yet - the learning run reads the ERP's import job list")}
+            for m in modes]
+
+
+def _learning_branches(db: Session, sch: dict) -> list[dict]:
+    """The branch codes of jobs sent to the ERP (the code before the first "/" of the ERP job
+    number), with how many sent jobs each has, per learned stream; whether each is ticked."""
+    from collections import Counter
+
+    from app.core.erp_learning import branch_of, erp_job_ref
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    groups = {g.id: g.mode for g in db.query(TemplateGroup).filter(TemplateGroup.entry_mode == "excel").all()}
+    counts: Counter = Counter()
+    for j in db.query(Job).filter(Job.group_id.in_(list(groups) or [""]), Job.erp_submitted_at.isnot(None)).all():
+        b = branch_of(erp_job_ref(j))
+        if b and groups.get(j.group_id) in sch["streams"]:
+            counts[b] += 1
+    codes = sorted(set(counts) | set(sch["branches"]), key=lambda b: (-counts[b], b))
+    return [{"branch": b, "jobs": counts[b], "on": b in sch["branches"]} for b in codes]
+
+
+def _learning_waiting(db: Session) -> dict:
+    """How many jobs the schedule as saved would learn from (due, no final data yet), oldest first."""
+    from app.core.erp_learning import shadow_candidates
+
+    try:
+        due = shadow_candidates(db, limit=500)
+    except Exception:  # noqa: BLE001 - a count for the screen only
+        return {"jobs": None, "first": [], "oldest_days": None}
+    return {"jobs": len(due), "first": [d["job_no"] for d in due[:5]], "oldest_days": due[0]["age_days"] if due else None}
+
+
+class ScheduleIn(BaseModel):
+    from_hour: int
+    to_hour: int
+    every_minutes: int
+    batch: int
+    streams: dict[str, int]          # stream -> days after sending; a stream left out is not learned
+    branches: list[str] = []         # ERP job-number branch codes (BLR, MAA, ...); empty = every branch
+    sent_from: str = ""              # jobs sent to the ERP from this date (India time, YYYY-MM-DD); "" = last 14 days
+    sent_to: str = ""                # ... up to and including this date; "" = up to now
+
+
+@router.put("/learning/schedule")
+def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The learning run's schedule: India-time hours (from > to runs across midnight), how often a
+    run starts inside them, jobs per run, and which streams are learned and how many days after
+    sending a job counts as final. Takes effect at the scheduler's next look (within a minute)."""
+    import logging
+
+    from app.core.erp_learning import schedule
+    from app.core.system_settings import get_system_settings
+
+    if not (0 <= payload.from_hour <= 23 and 0 <= payload.to_hour <= 23) or payload.from_hour == payload.to_hour:
+        raise HTTPException(status_code=400, detail="Hours must be 0-23, and the start and end hour must differ")
+    if not 15 <= payload.every_minutes <= 720:
+        raise HTTPException(status_code=400, detail="Every: 15 to 720 minutes")
+    if not 1 <= payload.batch <= 20:
+        raise HTTPException(status_code=400, detail="Jobs per run: 1 to 20")
+    bad = [k for k, v in payload.streams.items() if not k.lower().endswith("import") or not 0 <= v <= 30]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Not possible yet / days must be 0-30: {', '.join(bad)}")
+    from datetime import date
+
+    try:
+        days = [date.fromisoformat(d) for d in (payload.sent_from, payload.sent_to) if d]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD") from None
+    if len(days) == 2 and days[0] > days[1]:
+        raise HTTPException(status_code=400, detail="'Jobs sent from' must be before 'to'")
+    ss = get_system_settings(db)
+    ss.erp_learning_schedule = payload.model_dump()
+    db.commit()
+    logging.getLogger(__name__).info("ERP learning schedule %s by %s", payload.model_dump(), user.email)
+    sch = schedule(db)
+    return {**sch, "available_streams": _learning_streams(db, sch), "available_branches": _learning_branches(db, sch),
+            "waiting": _learning_waiting(db)}
 
 
 class RunNowIn(BaseModel):

@@ -107,3 +107,7 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     erp_learning_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     erp_learning_changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     erp_learning_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The learning run's schedule, set in Skill Studio > Switches: {"from_hour": 20, "to_hour": 8,
+    # "every_minutes": 60, "batch": 5, "streams": {"Air Import": 2}} (stream -> days after sending;
+    # a stream left out is not learned). NULL = the .env defaults (app/core/erp_learning.schedule).
+    erp_learning_schedule: Mapped[dict | None] = mapped_column(JSON, nullable=True)

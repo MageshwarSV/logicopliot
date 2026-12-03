@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -35,8 +35,8 @@ def learning_enabled(db: Session) -> bool:
     return bool(row and row[0])
 
 
-def wait_days() -> dict[str, int]:
-    """{stream: days} - a broken setting means no stream (nothing learned), never a crash."""
+def _env_wait_days() -> dict[str, int]:
+    """{stream: days} from ERP_LEARNING_WAIT_DAYS - a broken setting means no stream, never a crash."""
     try:
         raw = json.loads(get_settings().erp_learning_wait_days or "{}")
         return {str(k): int(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
@@ -45,9 +45,68 @@ def wait_days() -> dict[str, int]:
         return {}
 
 
-def final_after(stream: str, submitted_at: datetime | None) -> datetime | None:
+def schedule(db: Session | None = None) -> dict:
+    """The learning run's schedule: what was saved in Skill Studio > Switches
+    (system_settings.erp_learning_schedule) over the .env defaults. Hours are India time;
+    from_hour > to_hour runs across midnight (20 -> 8). streams: {stream: days after sending}."""
+    st = get_settings()
+    try:
+        a, b = (int(x) for x in (st.erp_learning_hours or "20-8").split("-"))
+    except ValueError:
+        a, b = 20, 8
+    out = {"from_hour": a, "to_hour": b, "every_minutes": int(st.erp_learning_every_minutes or 60),
+           "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "branches": [],
+           "sent_from": "", "sent_to": "", "saved": False}
+    if db is None:
+        return out
+    from app.models.system_setting import SystemSetting
+
+    row = db.query(SystemSetting.erp_learning_schedule).first()
+    saved = row[0] if row else None
+    if not isinstance(saved, dict):
+        return out
+    try:
+        for k, lo, hi in (("from_hour", 0, 23), ("to_hour", 0, 23), ("every_minutes", 15, 720), ("batch", 1, 20)):
+            if k in saved:
+                out[k] = min(max(int(saved[k]), lo), hi)
+        if isinstance(saved.get("streams"), dict):
+            out["streams"] = {str(k): min(max(int(v), 0), 30) for k, v in saved["streams"].items()}
+        for k in ("sent_from", "sent_to"):
+            if saved.get(k):
+                out[k] = date.fromisoformat(str(saved[k])[:10]).isoformat()
+        if isinstance(saved.get("branches"), list):
+            out["branches"] = sorted({str(b).strip().upper() for b in saved["branches"] if str(b).strip()})
+        out["saved"] = True
+    except (TypeError, ValueError):
+        logger.warning("erp_learning_schedule is not valid - using the .env defaults")
+    return out
+
+
+def sent_window(sch: dict, now: datetime, lookback_days: int = 14) -> tuple[datetime, datetime | None]:
+    """(earliest, latest) sending time of the jobs to learn: the schedule's "jobs sent from / to"
+    dates (India time, whole days), else the last lookback_days."""
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    lo = (datetime.combine(date.fromisoformat(sch["sent_from"]), datetime.min.time(), ist) if sch.get("sent_from")
+          else now - timedelta(days=lookback_days))
+    hi = (datetime.combine(date.fromisoformat(sch["sent_to"]) + timedelta(days=1), datetime.min.time(), ist)
+          if sch.get("sent_to") else None)
+    return lo, hi
+
+
+def hours_text(sch: dict) -> str:
+    return f"{sch['from_hour']}-{sch['to_hour']}"
+
+
+def wait_days(db: Session | None = None) -> dict[str, int]:
+    """{stream: days after sending} - the streams that are learned."""
+    return dict(schedule(db)["streams"])
+
+
+def final_after(stream: str, submitted_at: datetime | None, db: Session | None = None) -> datetime | None:
     """When a job sent at submitted_at counts as final for its stream (None = not learned)."""
-    days = wait_days().get(stream)
+    days = wait_days(db).get(stream)
     if days is None or submitted_at is None:
         return None
     if submitted_at.tzinfo is None:
@@ -180,6 +239,11 @@ def erp_job_ref(job) -> str:
     if isinstance(v, dict):
         v = v.get("value")
     return str(v or job.reference or "").strip()
+
+
+def branch_of(ref: str) -> str:
+    """The branch code of an ERP job number: "BLR/AI/3911/26-27" -> "BLR" ("" = not a job number)."""
+    return ref.split("/")[0].strip().upper() if "/" in (ref or "") else ""
 
 
 def _safe_name(text: str) -> str:
@@ -351,29 +415,35 @@ def compare_jobs(db: Session, job_ids: list[str]) -> dict:
 
 # ---- phase 5: the shadow run (learn only) ----
 
-def in_erp_visiting_hours(now: datetime | None = None) -> bool:
-    """True inside ERP_LEARNING_HOURS (India time), e.g. "20-8" = 20:00 to 07:59."""
+def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None) -> bool:
+    """True inside the learning hours (India time), e.g. 20 -> 8 = 20:00 to 07:59."""
     from zoneinfo import ZoneInfo
 
     now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
-    try:
-        a, b = (int(x) for x in (get_settings().erp_learning_hours or "20-8").split("-"))
-    except ValueError:
+    sch = schedule(db)
+    a, b = sch["from_hour"], sch["to_hour"]
+    if a == b:
         return False
     return (a <= now.hour or now.hour < b) if a > b else (a <= now.hour < b)
 
 
 def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14) -> list[dict]:
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
-    sent to the ERP at least that many days ago (and within lookback_days), with an ERP job number,
-    and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list)."""
+    sent to the ERP at least that many days ago (and within the schedule's "jobs sent from / to"
+    dates, else within lookback_days), with an ERP job number,
+    and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list).
+    Only the branches ticked in the schedule (the code before the first "/" of the ERP job number,
+    e.g. BLR) - none ticked = every branch."""
     from app.models.job import Job
     from app.models.template_group import TemplateGroup
 
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
+    sch = schedule(db)
+    branches = set(sch["branches"])
+    sent_lo, sent_hi = sent_window(sch, now, lookback_days)
     out: list[dict] = []
-    for stream, days in wait_days().items():
+    for stream, days in wait_days(db).items():
         if not stream.lower().endswith("import"):
             continue
         groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == stream,
@@ -382,12 +452,15 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
             continue
         rows = (db.query(Job).filter(Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
                                      Job.erp_submitted_at <= now - timedelta(days=days),
-                                     Job.erp_submitted_at >= now - timedelta(days=lookback_days),
+                                     Job.erp_submitted_at >= sent_lo,
+                                     Job.erp_submitted_at < (sent_hi or now + timedelta(days=1)),
                                      ~Job.id.in_(have_final))
-                .order_by(Job.erp_submitted_at).limit(limit * 3).all())
+                .order_by(Job.erp_submitted_at).limit(limit * (30 if branches else 3)).all())
         for j in rows:
             ref = erp_job_ref(j)
             if "/" not in ref:                   # not an ERP job number (a test copy, a failed run)
+                continue
+            if branches and branch_of(ref) not in branches:
                 continue
             first = j.erp_first_submitted_at or j.erp_submitted_at
             if first.tzinfo is None:
@@ -399,20 +472,23 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
 
 
 def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
-               pull=None, now: datetime | None = None, even_if_off: bool = False) -> dict:
+               pull=None, now: datetime | None = None, even_if_off: bool = False, progress=None) -> dict:
     """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
     per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
     own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
     ERP. Does nothing while learning is switched off (Skill Studio > Learn & apply) or outside ERP_LEARNING_HOURS (unless any_time).
-    `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio)."""
+    `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio).
+    progress(dict): told each step as it happens, for Skill Studio's live view."""
+    tell = progress or (lambda _p: None)
     if not even_if_off and not learning_enabled(db):
         return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
-    if not any_time and not in_erp_visiting_hours(now):
-        return {"skipped": f"outside the ERP visiting hours ({get_settings().erp_learning_hours}, India time)"}
-    cands = shadow_candidates(db, limit=limit or get_settings().erp_learning_batch, now=now)
+    if not any_time and not in_erp_visiting_hours(now, db):
+        return {"skipped": f"outside the learning hours ({hours_text(schedule(db))}, India time)"}
+    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now)
     if dry_run or not cands:
         return {"due": cands, "dry_run": dry_run}
     sent = []
+    tell({"step": "sent", "done": 0, "total": len(cands), "jobs": [c["job_no"] for c in cands]})
     for c in cands:
         try:
             out = record_sent(db, c["job_id"])
@@ -427,16 +503,20 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     pulls = []
     for mode in sorted({c["mode"] for c in sent}):
         batch = [{"job_no": c["job_no"], "age_days": c["age_days"]} for c in sent if c["mode"] == mode]
-        rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True)
+        tell({"step": "login", "done": 0, "total": len(batch)})
+        kw = {"progress": tell} if progress else {}
+        rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True, **kw)
         pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
                       "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
                                 "snapshot": (r.get("final") or {}).get("snapshot_id", "")} for r in rep.get("jobs", [])]})
     have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
         ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
+    tell({"step": "compare", "done": 0, "total": len(have_final)})
     compared = compare_jobs(db, sorted(have_final)) if have_final else {"jobs": 0}
     suggested: dict = {}
     if compared.get("jobs"):                     # phase 6: repeated corrections -> draft skills
         from app.core.erp_learning_suggest import suggest_skills
+        tell({"step": "suggest"})
         try:
             s = suggest_skills(db)
             suggested = {k: (len(v) if isinstance(v, list) else v) for k, v in s.items()}

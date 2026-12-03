@@ -75,7 +75,8 @@ def skills_for_job(db: Session, job, *, statuses: tuple[str, ...] = ("approved",
 
     grp = db.get(TemplateGroup, job.group_id) if job.group_id else None
     stream = (grp.mode if grp else "") or ""
-    rules = (db.query(SkillRule).filter(SkillRule.status.in_(statuses), SkillRule.applies_in == "cargora",
+    rules = (db.query(SkillRule).filter(SkillRule.status.in_(statuses), SkillRule.active.is_(True),
+                                        SkillRule.applies_in == "cargora",
                                         SkillRule.rule_type == "default_value", SkillRule.job_field != "")
              .filter((SkillRule.tenant_id.is_(None)) | (SkillRule.tenant_id == job.tenant_id)).all())
     if importer is None and any(r.party_name for r in rules):

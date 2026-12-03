@@ -1208,7 +1208,25 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       onChanged();
     } catch (e) { setError(apiError(e, "Could not change the skill.")); }
   };
-  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported };
+  const toggle = async (r: SkillRule) => {
+    if (r.active && r.status === "approved" && r.customer_applying
+        && !window.confirm(`Switch off "${r.title}"?\n\nIt stops setting values on new jobs and is no longer checked against the ERP. Its status and history stay; switch it on again any time.`)) return;
+    setError("");
+    try { const out = await api.setRuleActive(r.id, !r.active); replace({ id: r.id, active: out.active }); onChanged(); }
+    catch (e) { setError(apiError(e, "Could not change the skill's switch.")); }
+  };
+  const remove = async (r: SkillRule) => {
+    const applied = r.use?.applied || 0;
+    const msg = [`Delete "${r.title}"?`, "",
+      applied ? `It was applied on ${applied} job${applied === 1 ? "" : "s"}. Values already sent to the ERP stay as they are; its checks and history are deleted.` : "Its checks and history are deleted.",
+      r.origin === "learned" ? "\nCargora may suggest it again if the ERP corrections keep repeating - Retire it instead to keep it out for good." : "",
+      "\nThis cannot be undone."].join("\n");
+    if (!window.confirm(msg)) return;
+    setError("");
+    try { await api.deleteRule(r.id); setRules((rs) => (rs || []).filter((x) => x.id !== r.id)); setMenu(null); onChanged(); }
+    catch (e) { setError(apiError(e, "Could not delete the skill.")); }
+  };
+  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove };
 
   const primary = (r: SkillRule) => {
     const st = shownStatus(r);
@@ -1306,7 +1324,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                   const st = SHOWN_STATUS[shownStatus(r)];
                   return (
                     <Fragment key={r.id}>
-                      <tr className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
+                      <tr className={`border-b border-slate-50 align-top last:border-0 dark:border-slate-800 ${r.active === false ? "bg-slate-50/70 dark:bg-slate-900/60" : ""}`}>
                         <td className={`max-w-md border-l-4 px-4 py-3 ${toneOf(r).bar}`}>
                           <button type="button" className="text-left" onClick={() => setOpened(opened === r.id ? null : r.id)}>
                             <span className="block font-semibold text-slate-900 hover:text-violet-700 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</span>
@@ -1325,6 +1343,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                         <td className="py-3 pr-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">{operationText(r)}</span></td>
                         <td className="py-3 pr-3">
                           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st[1]}`}>{st[0]}</span>
+                          {r.status !== "retired" && <ActiveSwitch r={r} onClick={() => toggle(r)} />}
                           <UseLine r={r} />
                         </td>
                         <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{formatDate(r.updated_at || r.created_at)}</td>
@@ -1339,8 +1358,10 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                                 <MenuItem onClick={() => setOpened(r.id)}>View details</MenuItem>
                                 {r.status !== "retired" && r.testable && <MenuItem onClick={() => runTest(r)}>{r.tested_at ? "Test again" : "Test on jobs"}</MenuItem>}
                                 {r.status === "approved" && <MenuItem onClick={() => change(r, "draft")}>Back to draft</MenuItem>}
+                                {r.status !== "retired" && <MenuItem onClick={() => toggle(r)}>{r.active ? "Switch off" : "Switch on"}</MenuItem>}
                                 {r.status !== "retired" ? <MenuItem onClick={() => change(r, "retired")}>Retire</MenuItem>
                                   : <MenuItem onClick={() => change(r, "draft")}>Restore</MenuItem>}
+                                <MenuItem onClick={() => remove(r)}><span className="text-rose-600">Delete…</span></MenuItem>
                               </div>
                             )}
                           </div>
@@ -1381,7 +1402,21 @@ type CardActions = {
   runTest: (r: SkillRule) => void; change: (r: SkillRule, next: RuleStatus) => void; testing: string | null;
   shown: string | null; setShown: (id: string | null) => void; said: string | null; setSaid: (id: string | null) => void;
   speaking: string | null; listen: (r: SkillRule) => void; supported: boolean;
+  toggle: (r: SkillRule) => void; remove: (r: SkillRule) => void;
 };
+
+/** The skill's own switch: Active, or Off (neither applied nor checked on jobs). */
+function ActiveSwitch({ r, onClick }: { r: SkillRule; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} title={r.active ? "Active - click to switch this skill off" : "Off - not applied, not checked. Click to switch on"}
+      className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold">
+      <span className={`relative inline-flex h-4 w-7 shrink-0 rounded-full transition ${r.active ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}>
+        <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition ${r.active ? "left-3.5" : "left-0.5"}`} />
+      </span>
+      <span className={r.active ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500"}>{r.active ? "Active" : "Off"}</span>
+    </button>
+  );
+}
 
 /** One skill in full: plain words, WHEN / THEN, where it applies, test, approve, what was said. */
 function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
@@ -1390,6 +1425,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
       <div className="flex flex-wrap items-center gap-2">
         <OriginChip r={r} />
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>
+        {r.status !== "retired" && <span className="-mt-1.5"><ActiveSwitch r={r} onClick={() => a.toggle(r)} /></span>}
         <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
         <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
         <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -1435,6 +1471,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
           {r.status === "approved" && <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Back to draft</button>}
           {r.status !== "retired" ? <button type="button" className={btn} onClick={() => a.change(r, "retired")}>Retire</button>
             : <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Restore</button>}
+          <button type="button" className={`${btn} !text-rose-600`} onClick={() => a.remove(r)}>Delete</button>
         </span>
       </div>
       {r.status !== "retired" && <Lifecycle r={r} />}
@@ -1470,6 +1507,7 @@ function UseLine({ r }: { r: SkillRule }) {
 function inActionNote(r: SkillRule) {
   const u = r.use || { right: 0, wrong: 0, waiting: 0, applied: 0 };
   const score = u.right + u.wrong ? `right on ${u.right} of ${u.right + u.wrong} jobs` : "no job checked yet";
+  if (r.active === false) return "switched off - not applied, not checked (switch it on to use it)";
   if (r.status === "paused") return `paused - ${score}; approve again to use it`;
   if (r.status !== "approved") return "after approval";
   return r.customer_applying ? `applied on ${u.applied} jobs · ${score}` : `preview · ${score} · customer not switched on (Settings › Switches)`;
@@ -1488,12 +1526,12 @@ function ApplyPanel() {
   const going = data?.learning.current;
   useEffect(() => {                                   // follow a Run now until it finishes
     if (!going) return;
-    const t = window.setInterval(() => { api.getApply().then(setData).catch(() => undefined); }, 10000);
+    const t = window.setInterval(() => { api.getApply().then(setData).catch(() => undefined); }, 5000);
     return () => window.clearInterval(t);
   }, [going?.id, going?.status]);
   const [runLimit, setRunLimit] = useState(1);
   const runNow = async () => {
-    if (!window.confirm(`Run learning now for ${runLimit} job${runLimit === 1 ? "" : "s"}?\n\nWithin a minute the ERP server logs in to the ERP with the spare read-only login, downloads the final data of the ${runLimit} oldest due job${runLimit === 1 ? "" : "s"}, compares and suggests skills - even with learning switched off. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in" and nothing happens.`)) return;
+    if (!window.confirm(`Manual run: learn now for ${runLimit} job${runLimit === 1 ? "" : "s"}?\n\nWithin a minute the ERP server logs in to the ERP with the spare read-only login, downloads the final data of the ${runLimit} oldest due job${runLimit === 1 ? "" : "s"}, compares and suggests skills - even with learning switched off. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in" and nothing happens.`)) return;
     setBusy("run"); setError("");
     try {
       await api.runLearningNow(runLimit);
@@ -1538,7 +1576,7 @@ function ApplyPanel() {
         <>
           <div className="flex flex-wrap items-start gap-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="min-w-0 flex-1">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">1 · Learn from the ERP</h3>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">1 · Learn from the ERP <span className="text-sm font-normal text-slate-500">- the switch turns the night schedule on / off</span></h3>
               <p className="mt-1 text-sm text-slate-500">
                 At night ({data.learning.hours}, India time) the ERP server logs in to the ERP with the spare read-only login every
                 {" "}{data.learning.every_minutes} minutes, downloads the final data of up to {data.learning.batch} jobs sent 2+ days ago,
@@ -1547,6 +1585,8 @@ function ApplyPanel() {
               <p className="mt-2 text-xs text-slate-500">
                 {data.learning.changed_by ? <>Switched {data.learning.on ? "on" : "off"} by {data.learning.changed_by}{data.learning.changed_at ? ` · ${formatDateTime(data.learning.changed_at)}` : ""}</> : "Never switched on."}
               </p>
+              <ScheduleEditor sch={data.learning.schedule}
+                onSaved={(sch) => setData((d) => d && { ...d, learning: { ...d.learning, schedule: sch, every_minutes: sch.every_minutes, batch: sch.batch, hours: `${sch.from_hour}-${sch.to_hour}` } })} />
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
                 <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">Test it now:</span>
                 <select value={runLimit} onChange={(e) => setRunLimit(Number(e.target.value))} className={field} aria-label="Jobs" disabled={!!going}>
@@ -1622,23 +1662,178 @@ function ApplyPanel() {
   );
 }
 
-/** One learning run in a line: what started it, where it is, what it did. */
+const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
+
+/** When the night schedule runs (India time), how often, how many jobs each time, and which streams
+ *  are learned - with how many days after sending a job counts as final in the ERP. */
+function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
+  const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
+    streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "" });
+  const [v, setV] = useState(init);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { setV(init()); }, [sch]);                       // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = JSON.stringify(v) !== JSON.stringify(init());
+  const hours = v.from_hour > v.to_hour ? 24 - v.from_hour + v.to_hour : v.to_hour - v.from_hour;
+  const runs = Math.max(0, Math.floor((hours * 60) / v.every_minutes));
+  const save = async () => {
+    if (v.from_hour === v.to_hour) { setMsg("The start and end hour must differ."); return; }
+    if (!Object.keys(v.streams).length && !window.confirm("No stream is ticked: the night schedule will learn nothing. Save anyway?")) return;
+    setBusy(true); setMsg("");
+    try { onSaved(await api.setLearningSchedule(v)); setMsg("Saved - used from the next check (within a minute)."); }
+    catch (e) { setMsg(apiError(e, "Could not save the schedule.")); } finally { setBusy(false); }
+  };
+  const sel = `${field} pr-7`;
+  return (
+    <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/30">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
+        <span className="font-semibold">Night schedule:</span>
+        <label className="flex items-center gap-1.5">from
+          <select className={sel} value={v.from_hour} onChange={(e) => setV({ ...v, from_hour: Number(e.target.value) })}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hh(h)}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">to
+          <select className={sel} value={v.to_hour} onChange={(e) => setV({ ...v, to_hour: Number(e.target.value) })}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hh(h)}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">every
+          <select className={sel} value={v.every_minutes} onChange={(e) => setV({ ...v, every_minutes: Number(e.target.value) })}>
+            {[...new Set([15, 30, 45, 60, 90, 120, 180, 240, v.every_minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? "" : "s"}`}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">jobs per run
+          <select className={sel} value={v.batch} onChange={(e) => setV({ ...v, batch: Number(e.target.value) })}>
+            {[...new Set([1, 2, 3, 5, 8, 10, 15, 20, v.batch])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <span className="text-xs text-slate-500">India time · about {runs} run{runs === 1 ? "" : "s"}, up to {runs * v.batch} jobs a night</span>
+      </div>
+      <div className="mt-3">
+        <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Streams learned <span className="font-normal text-slate-500">- and how many days after sending a job counts as final in the ERP</span></p>
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {sch.available_streams.map((st) => {
+            const on = st.stream in v.streams;
+            return (
+              <div key={st.stream} title={st.note}
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm ${!st.supported ? "border-dashed border-slate-200 text-slate-400 dark:border-slate-700" : on ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"}`}>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" disabled={!st.supported} checked={on}
+                    onChange={(e) => {
+                      const streams = { ...v.streams };
+                      if (e.target.checked) streams[st.stream] = st.wait_days; else delete streams[st.stream];
+                      setV({ ...v, streams });
+                    }} />
+                  <span className="font-medium">{st.stream}</span>
+                </label>
+                {on && (
+                  <label className="flex items-center gap-1 text-xs text-slate-500">after
+                    <input type="number" min={0} max={30} value={v.streams[st.stream]} className={`${field} w-14 py-0.5`}
+                      onChange={(e) => setV({ ...v, streams: { ...v.streams, [st.stream]: Math.min(30, Math.max(0, Number(e.target.value) || 0)) } })} />
+                    days
+                  </label>
+                )}
+                {st.note && <span className="text-[11px] text-slate-400">{st.note}</span>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-3">
+        <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Branches <span className="font-normal text-slate-500">- by the ERP job number (BLR/AI/...). None ticked = every branch. The learning login sees only its own branch's jobs.</span></p>
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {sch.available_branches.length === 0 && <span className="text-xs text-slate-400">No job sent to the ERP yet in the streams ticked.</span>}
+          {sch.available_branches.map((b) => {
+            const on = v.branches.includes(b.branch);
+            return (
+              <label key={b.branch} className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm ${on ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"}`}>
+                <input type="checkbox" checked={on}
+                  onChange={(e) => setV({ ...v, branches: e.target.checked ? [...v.branches, b.branch].sort() : v.branches.filter((x) => x !== b.branch) })} />
+                <span className="font-medium">{b.branch}</span>
+                <span className="text-xs text-slate-400">{b.jobs} sent</span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
+        <span className="font-semibold">Jobs sent to the ERP</span>
+        <label className="flex items-center gap-1.5">from
+          <input type="date" className={field} value={v.sent_from} max={v.sent_to || undefined} onChange={(e) => setV({ ...v, sent_from: e.target.value })} />
+        </label>
+        <label className="flex items-center gap-1.5">to
+          <input type="date" className={field} value={v.sent_to} min={v.sent_from || undefined} onChange={(e) => setV({ ...v, sent_to: e.target.value })} />
+        </label>
+        {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear - last 14 days</button>}
+        <span className="text-xs text-slate-500">{v.sent_from || v.sent_to ? "India time, both days included" : "Empty: jobs sent in the last 14 days"}</span>
+      </div>
+      {sch.waiting && sch.waiting.jobs !== null && (
+        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+          <b>{sch.waiting.jobs}</b> job{sch.waiting.jobs === 1 ? "" : "s"} waiting to be learned with the saved settings
+          {sch.waiting.first.length > 0 && <> · next: {sch.waiting.first.join(", ")}</>}
+          {dirty && <span className="text-amber-700"> · save to recount</span>}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className={btnPrimary} disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save schedule"}</button>
+        {dirty && <button type="button" className={btn} onClick={() => { setV(init()); setMsg(""); }}>Undo</button>}
+        <span className="text-xs text-slate-500">{msg || (sch.saved ? "" : "Using the server's default schedule until one is saved here.")}</span>
+      </div>
+    </div>
+  );
+}
+
+const RUN_LABEL = (r: api.LearningRun) => (r.trigger === "manual" ? "Manual run" : "Night run");
+
+/** One learning run in a line: what started it, where it is, what it did. While it goes: the step,
+ *  the job, and a bar of jobs done. */
 function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
   const tone = r.status === "done" ? "text-emerald-700 dark:text-emerald-300" : r.status === "failed" ? "text-rose-700 dark:text-rose-300"
     : r.status === "skipped" ? "text-slate-500" : "text-amber-700 dark:text-amber-300";
-  const said: Record<api.LearningRun["status"], string> = {
-    requested: "waiting for the ERP server (up to a minute)…", running: "running - logging in to the ERP and downloading…",
-    done: "done", failed: "failed", skipped: "skipped",
-  };
   const when = r.finished_at || r.started_at || r.requested_at;
   const c = r.counts;
+  const who = <><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200"}`}>{RUN_LABEL(r)}</span>
+    {r.trigger === "manual" && r.by && <span> by {r.by}</span>}</>;
+  if (live) return <RunProgress r={r} who={who} />;
   return (
     <span className="text-xs text-slate-500">
-      {live ? "" : "Last run: "}{r.trigger === "manual" ? `Run now${r.by ? ` by ${r.by}` : ""}` : "Night run"}
-      {" · "}<b className={tone}>{said[r.status]}</b>{when && !live ? ` · ${formatDateTime(when)}` : ""}
+      Last run: {who}{" · "}<b className={tone}>{r.status}</b>{when ? ` · ${formatDateTime(when)}` : ""}
       {r.status === "done" && ` · ${c.due ?? 0} due, ${c.pulled ?? 0} downloaded, ${c.compared ?? 0} compared${c.suggested ? `, ${c.suggested} skills suggested` : ""}`}
       {r.error && <span className="text-rose-600"> · {r.error.slice(0, 160)}</span>}
     </span>
+  );
+}
+
+const STEP_TEXT: Record<string, string> = {
+  sent: "saving what Cargora sent", login: "logging in to the ERP", download: "downloading from the ERP",
+  compare: "comparing SENT with FINAL", suggest: "suggesting skills",
+};
+
+/** The live view of a run that is waiting or going. */
+function RunProgress({ r, who }: { r: api.LearningRun; who: ReactNode }) {
+  const p = r.progress;
+  const total = p?.total || r.limit || 0;
+  const done = p?.step === "download" ? p.done || 0 : p?.step === "compare" || p?.step === "suggest" ? total : 0;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const text = r.status === "requested" ? "waiting for the ERP server (up to a minute)…"
+    : !p ? "starting…" : p.step === "download" && p.job && (p.done || 0) < (p.total || 0)
+      ? `downloading ${(p.done || 0) + 1} of ${p.total}: ${p.job}` : STEP_TEXT[p.step] || p.step;
+  return (
+    <div className="min-w-[18rem] flex-1 text-xs text-slate-600 dark:text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5">{who}<span className="font-semibold text-amber-700 dark:text-amber-300">{text}</span>
+        {total > 0 && <span className="text-slate-400">· {done} of {total} jobs</span>}</div>
+      <div className="mt-1.5 h-2 w-full max-w-md overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+        <div className={`h-full rounded-full bg-violet-500 transition-all ${r.status === "requested" ? "w-1/12 animate-pulse" : ""}`} style={r.status === "requested" ? undefined : { width: `${Math.max(pct, 4)}%` }} />
+      </div>
+      {(p?.results || []).length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+          {(p?.results || []).slice(-10).map((x) => (
+            <span key={x.job} title={x.error} className={x.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>{x.ok ? "✓" : "✗"} {x.job}</span>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

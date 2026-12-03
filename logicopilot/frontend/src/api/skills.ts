@@ -41,6 +41,7 @@ export interface SkillRule {
   tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
   example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
+  active: boolean;           // the skill's own switch: false = neither applied nor checked on jobs
   /** Phase 7: checks against the ERP's final values (right / wrong / waiting) and times applied. */
   use?: { right: number; wrong: number; waiting: number; applied: number };
   customer_applying?: boolean;
@@ -66,6 +67,10 @@ export const saveRules = (note_id: string | null, cards: RuleCard[]) =>
   apiClient.post<{ rules: SkillRule[] }>("/skills/rules", { note_id, cards }).then((r) => r.data.rules);
 export const listRules = (params: { skill_id?: string; status?: string }) =>
   apiClient.get<{ rules: SkillRule[] }>("/skills/rules", { params }).then((r) => r.data.rules);
+export const setRuleActive = (id: string, active: boolean) =>
+  apiClient.put<{ id: string; active: boolean }>(`/skills/rules/${id}/active`, { active }).then((r) => r.data);
+export const deleteRule = (id: string) =>
+  apiClient.delete<{ deleted: string; checks: number; applied_jobs: number }>(`/skills/rules/${id}`).then((r) => r.data);
 export const patchRule = (id: string, body: Partial<SkillRule>) =>
   apiClient.patch<SkillRule>(`/skills/rules/${id}`, body).then((r) => r.data);
 export const audioUrl = (noteId: string) => `${apiClient.defaults.baseURL}/skills/notes/${noteId}/audio`;
@@ -101,16 +106,31 @@ export interface LearningState {
   on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
   last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
   every_minutes: number;
+  schedule: LearningSchedule;
   current: LearningRun | null;            // a Run now request, or a run going now
   last_learning_run: LearningRun | null;  // the last finished learning run (night or Run now)
 }
 export interface ApplyOverview { learning: LearningState; customers: ApplyCustomer[]; trade_wide_approved: Record<SkillOrigin, number>; watch: { last: number; min_checks: number; min_accuracy: number } }
 export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then((r) => r.data);
+/** The learning run's schedule (Skill Studio > Switches). Hours are India time; from > to runs across
+ *  midnight. streams: stream -> days after sending (left out = not learned). */
+export interface LearningSchedule {
+  from_hour: number; to_hour: number; every_minutes: number; batch: number; streams: Record<string, number>; saved: boolean;
+  branches: string[];          // ERP job-number branch codes (BLR, MAA, ...); empty = every branch
+  sent_from: string; sent_to: string;   // jobs sent to the ERP between these dates (YYYY-MM-DD); "" = the last 14 days
+  waiting?: { jobs: number | null; first: string[]; oldest_days: number | null };
+  available_streams: { stream: string; on: boolean; wait_days: number; supported: boolean; note: string }[];
+  available_branches: { branch: string; jobs: number; on: boolean }[];
+}
+export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "sent_from" | "sent_to">) =>
+  apiClient.put<LearningSchedule>("/skills/learning/schedule", s).then((r) => r.data);
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {
   id: string; status: "requested" | "running" | "done" | "failed" | "skipped"; trigger: "night" | "manual" | "";
   by: string; limit: number | null; counts: Partial<Record<"due" | "pulled" | "compared" | "suggested", number>>;
   error: string; requested_at: string | null; started_at: string | null; finished_at: string | null;
+  progress?: { step: "sent" | "login" | "download" | "compare" | "suggest"; done?: number; total?: number; job?: string;
+    jobs?: string[]; at?: string; results?: { job: string; ok: boolean; error: string }[] } | null;
   result?: { due?: { job_no: string; age_days: number; sent?: string }[]; pulls?: { mode: string; error: string; jobs: { job_no: string; error: string; snapshot: string }[] }[]; skipped?: string } | null;
 }
 export const runLearningNow = (limit: number) => apiClient.post<LearningRun>("/skills/learning/run-now", { limit }).then((r) => r.data);

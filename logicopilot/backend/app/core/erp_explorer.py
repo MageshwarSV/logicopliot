@@ -991,12 +991,33 @@ def _pick_option(sel, pattern: str, page=None) -> str:
     return match or ""
 
 
+def _fill_job_no(page, job_no: str) -> str:
+    """Type a job number into the list's search box: the "search by" choice set to Job No, and the
+    text box right after it. A filter in our own browser - nothing is saved in the ERP. Returns what
+    was done ("" = no such box: the caller searches by date only)."""
+    _f, by_sel = _find_select(page, options_any=("Job No",))
+    if by_sel is None:
+        return ""
+    _pick_option(by_sel, r"^\s*job\s*no\.?\s*$", page)
+    box = by_sel.locator("xpath=following::input[(@type='text' or not(@type)) and not(@type='hidden')][1]")
+    try:
+        if not box.count() or not box.first.is_visible():
+            return ""
+        box.first.fill(job_no)
+        _settle(page, 300)
+        return "Job No = " + box.first.input_value()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: int = 120, pick: int = 5,
-              status: str = "", be_type: str = "") -> dict:
+              status: str = "", be_type: str = "", job_no: str = "") -> dict:
     """On a job list (Live IMPEX Pro Import Job): choose the mode (Air), a date range that ends
     `older_than_days` ago, the widest "Show" choice, press Search, and return the first `pick` jobs'
-    number and date. Filters and a search only - no job is opened. Field values other than job number
-    and date are not kept."""
+    number and date. job_no: also search by that job number (the list's "Job No" search box) - the
+    list shows one page of 25, so an older job of a busy day is otherwise on a later page.
+    Filters and a search only - no job is opened. Field values other than job number and date are
+    not kept."""
     from datetime import date, timedelta
 
     out: dict = {"mode": "", "show": "", "status": "", "active": "", "date_range": "", "filters": {},
@@ -1037,6 +1058,8 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
     _f, act_sel = _find_select(page, name_has="active")
     if act_sel is not None:
         out["active"] = _pick_option(act_sel, r"^\s*both\s*$", page)
+    if job_no:
+        out["job_no_search"] = _fill_job_no(page, job_no)
     # the date range box: the text box after the "Date" label, written like its current value
     end = date.today() - timedelta(days=older_than_days)
     start = end - timedelta(days=span_days)

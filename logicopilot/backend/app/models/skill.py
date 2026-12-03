@@ -68,7 +68,7 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     rule_type: one of skill_library.RULE_TYPES ("knowledge_note" = guidance with no structure).
     Scope: scope_kind "universal" (every customer) or "customer" (tenant_id set; private to that
     customer), plus applies_in / erp_name / stream / party_name below. ("erp" is an older value.)
-    status: draft -> approved -> retired (rules are retired, never deleted). "paused": an approved
+    status: draft -> approved -> retired (retire to keep it out for good; Delete removes it). "paused": an approved
     skill the ERP's final values disagreed with too often (phase 7) - not applied until approved again."""
 
     __tablename__ = "skill_rules"
@@ -117,6 +117,9 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     test_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
+    # The skill's own switch (Skill Studio): False = neither applied nor checked on jobs, whatever
+    # its status and the customer's switches.
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     taught_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     approved_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

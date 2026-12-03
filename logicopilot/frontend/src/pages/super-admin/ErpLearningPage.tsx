@@ -227,7 +227,7 @@ export function NightRuns() {
     <div className="space-y-5">
       <div>
         <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Night runs</h2>
-        <p className="mt-1 text-sm text-slate-500">Each learning run - started by the night schedule or by Run now (Settings › Switches): the jobs it took from the ERP and what came of them.</p>
+        <p className="mt-1 text-sm text-slate-500">Each learning run - a night run (the schedule) or a manual run (Run now in Settings › Switches): the jobs it took from the ERP and what came of them.</p>
       </div>
       {error && <Alert>{error}</Alert>}
       <div className={card}>
@@ -242,9 +242,10 @@ export function NightRuns() {
                 const pulled = new Map((r.result?.pulls || []).flatMap((p) => p.jobs.map((j) => [j.job_no, j] as const)));
                 return (
                   <tr key={r.id}>
-                    <td className={td}><span className="font-medium">{r.trigger === "manual" ? "Run now" : "Night schedule"}</span>{r.by && <div className="text-xs text-slate-500">{r.by}{r.limit ? ` · ${r.limit} job${r.limit === 1 ? "" : "s"}` : ""}</div>}</td>
+                    <td className={td}><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800" : "bg-indigo-100 text-indigo-800"}`}>{r.trigger === "manual" ? "Manual run" : "Night run"}</span>{r.by && <div className="text-xs text-slate-500">{r.by}{r.limit ? ` · ${r.limit} job${r.limit === 1 ? "" : "s"}` : ""}</div>}</td>
                     <td className={td}>{formatDateTime(r.started_at || r.requested_at || "")}{r.finished_at && <div className="text-xs text-slate-500">ended {formatDateTime(r.finished_at)}</div>}</td>
-                    <td className={td}><span className={`font-semibold ${tone[r.status] || ""}`}>{r.status}</span>{r.error && <div className="max-w-sm break-words text-xs text-rose-600">{r.error.slice(0, 300)}</div>}</td>
+                    <td className={td}><span className={`font-semibold ${tone[r.status] || ""}`}>{r.status}</span>
+                      {r.status === "running" && r.progress && <div className="text-xs text-amber-700">{r.progress.step}{r.progress.total ? ` · ${r.progress.done ?? 0} of ${r.progress.total}` : ""}{r.progress.job ? ` · ${r.progress.job}` : ""}</div>}{r.error && <div className="max-w-sm break-words text-xs text-rose-600">{r.error.slice(0, 300)}</div>}</td>
                     <td className={td}>
                       {(r.result?.due || []).length === 0 ? <span className="text-xs text-slate-400">{r.status === "done" ? "no job was due" : ""}</span> : (
                         <ul className="space-y-0.5 text-xs">

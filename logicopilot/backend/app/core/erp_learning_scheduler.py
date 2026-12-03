@@ -8,8 +8,8 @@ singleton lock - the server that has Chromium and the spare read-only ERP login.
     website) is started at once - even with learning switched off and in the daytime, because a
     person asked for it; the run still uses only the spare read-only login and changes nothing in
     the ERP;
-  * otherwise, while learning is ON and inside ERP_LEARNING_HOURS, a run is started when the last
-    one started ERP_LEARNING_EVERY_MINUTES ago or more.
+  * otherwise, while learning is ON and inside the learning hours, a run is started when the last
+    one started "every_minutes" ago or more (the schedule: Skill Studio > Switches, or the .env defaults).
 
 Each run is its own process (`python -m app.cli erp-learn-shadow`), with a time limit, so a stuck
 browser can never hang the app. Its JSON result is kept on the run row for Skill Studio > Night runs.
@@ -61,7 +61,7 @@ def run_out(r) -> dict:
     rep = r.report or {}
     return {"id": r.id, "status": r.status, "trigger": rep.get("trigger", ""), "by": rep.get("by", ""),
             "limit": rep.get("limit"), "counts": r.counts or {}, "error": r.error or "",
-            "result": rep.get("result"),
+            "result": rep.get("result"), "progress": rep.get("progress"),
             "requested_at": rep.get("requested_at"),
             "started_at": r.started_at.isoformat() if r.started_at else None,
             "finished_at": r.finished_at.isoformat() if r.finished_at else None}
@@ -91,6 +91,31 @@ def _counts(result: dict) -> dict:
     return out
 
 
+def progress_writer(run_id: str):
+    """For the run's own process: a function that records where the run is (step, job, n of total)
+    on its run row, in its own short session - Skill Studio polls it for the live view."""
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    def write(p: dict) -> None:
+        db = SessionLocal()
+        try:
+            run = db.get(ErpLearningRun, run_id)
+            if run is not None:
+                prev = (run.report or {}).get("progress") or {}
+                done_jobs = list(prev.get("results") or [])
+                if p.get("last"):
+                    done_jobs.append(p["last"])
+                run.report = {**(run.report or {}), "progress": {**{k: v for k, v in p.items() if k != "last"},
+                                                                "results": done_jobs[-50:], "at": _now().isoformat()}}
+                db.commit()
+        except Exception:  # noqa: BLE001 - progress is for the screen only; the run goes on
+            db.rollback()
+        finally:
+            db.close()
+    return write
+
+
 def _last_json(out: str) -> dict | None:
     """The CLI prints its result as indented JSON last: it starts on a line that is just "{"."""
     lines = out.splitlines()
@@ -116,7 +141,10 @@ def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
         cmd += ["--any-time", "--even-if-off"]
     status, error, result = "failed", "", None
     try:
-        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS)
+        import os
+
+        env = {**os.environ, "CARGORA_LEARNING_RUN_ID": run_id}       # the run reports its progress there
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS, env=env)
         out = (p.stdout or "").strip()
         result = _last_json(out)
         if p.returncode != 0 or result is None:
@@ -147,8 +175,7 @@ def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
 
 def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
     """One look: start a requested run, or a night run when one is due. Returns what it did."""
-    from app.core.config import get_settings
-    from app.core.erp_learning import in_erp_visiting_hours, learning_enabled
+    from app.core.erp_learning import in_erp_visiting_hours, learning_enabled, schedule
     from app.models.erp_learning import ErpLearningRun
 
     now = now or _now()
@@ -161,11 +188,11 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
         db.commit()
         execute(req.id, manual=True, limit=int((req.report or {}).get("limit") or 1))
         return "manual"
-    if not learning_enabled(db) or not in_erp_visiting_hours(now):
+    if not learning_enabled(db) or not in_erp_visiting_hours(now, db):
         return "idle"
     last = next((r for r in q.order_by(ErpLearningRun.created_at.desc()).limit(50).all()
                  if (r.report or {}).get("trigger") == "night"), None)
-    every = timedelta(minutes=max(int(get_settings().erp_learning_every_minutes or 60), 5))
+    every = timedelta(minutes=schedule(db)["every_minutes"])
     if last is not None and _aware(last.started_at or last.created_at) > now - every:
         return "idle"
     run = ErpLearningRun(kind=KIND, status="running", started_at=now, counts={}, report={"trigger": "night"})
