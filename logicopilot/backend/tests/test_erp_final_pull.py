@@ -13,7 +13,7 @@ from tests import test_erp_explorer as fake
 JOBDOC_X = b"""<html><body>
 <div>Job Number <input id=txtJobNo value="AI-001" readonly> Importer <input name=puOrgName value="ACME SECRET LTD"></div>
 <input type=button id=btnShowWinImportJob value="Import/Export Data"
-       onclick="document.getElementById('win').style.display=''">
+       onclick="const w=document.getElementById('win'); w.style.display=''; if (window.HIDE) setTimeout(()=>w.style.display='none', 200)">
 <input type=button id=TaskButtons1_dvSave value=Save onclick="fetch('/ImpDoc/ImpDoc.aspx',{method:'POST',body:'__EVENTTARGET=&btnSave=Save'})">
 <div id=win style="display:none"><div id=dvPlgdefimpXLSXUpload style="cursor:pointer" onclick="openX()">Excel Import/Export</div></div>
 <script>
@@ -34,11 +34,13 @@ function DownloadJobData() { location = '/Modules/Plugins/DefImpXLSX.aspx?op=Job
 
 
 class _ErpX(fake._Erp):
+    hide_menu = False
+
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0]
         if path == "/ImpDoc/ImpDoc.aspx":
             fake._Erp.hits.append(("GET", self.path))
-            return self._send(JOBDOC_X)
+            return self._send(JOBDOC_X.replace(b"<script>", b"<script>window.HIDE=true;", 1) if _ErpX.hide_menu else JOBDOC_X)
         if path == "/Modules/Plugins/DefImpXLSX.aspx":
             fake._Erp.hits.append(("GET", self.path))
             return self._send(PLUGIN)
@@ -54,6 +56,7 @@ def erp_x():
     except Exception:  # noqa: BLE001
         pytest.skip("Chromium is not installed")
     fake._Erp.hits, fake._Erp.bodies = [], []
+    _ErpX.hide_menu = False
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _ErpX)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -86,6 +89,16 @@ def test_discover_records_the_popup_and_presses_nothing_in_it(db_session, erp_x,
     run = db_session.get(ErpLearningRun, r["run_id"])
     assert run.kind == "pull" and run.status == "done"
     assert (tmp_path / "erp_learning" / "pull").exists()
+
+
+def test_a_menu_that_closes_by_itself_still_opens_the_popup(db_session, erp_x, tmp_path, monkeypatch):
+    _ErpX.hide_menu = True
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, accept_portal_prompt=True)
+    step = r["popup"]["steps"][1]
+    assert step["clicked"] == "script" and step["element"]["onclick"] == "openX()", step
+    assert any(p.startswith("/Modules/Plugins/DefImpXLSX.aspx") for m, p in fake._Erp.hits if m == "GET")
+    assert not any("op=JobData" in p or "UploadExcel" in p for m, p in fake._Erp.hits)
+    assert r["job"]["closed"] and r["logged_out"]
 
 
 def test_empty_job_no_opens_the_lists_first_job(db_session, erp_x, tmp_path, monkeypatch):

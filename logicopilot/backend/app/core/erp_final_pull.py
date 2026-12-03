@@ -69,6 +69,15 @@ INSPECT_JS = r"""
 """
 
 
+OPENER_INFO_JS = r"""
+sel => { const e = document.querySelector(sel); if (!e) return null;
+  const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+  return {tag: e.tagName.toLowerCase(), onclick: (e.getAttribute('onclick') || '').slice(0, 400),
+          visible: r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none',
+          caption: (e.innerText || e.value || '').trim().slice(0, 60)}; }
+"""
+
+
 def _frame_with(page, selector: str):
     for fr in page.frames:
         try:
@@ -108,20 +117,32 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict) -> dict:
     """Open the Excel pop-up in an open job window with the two opener clicks only, then record it."""
     out: dict = {"steps": [], "windows": [], "screens": [], "screenshots": []}
     before = set(ctx.pages)
-    for selector, label in POPUP_OPENERS:
+    for n, (selector, label) in enumerate(POPUP_OPENERS):
         step = {"click": label, "selector": selector}
         fr = _frame_with(job, selector)
         if fr is None:
             step["error"] = "not on the screen"
             out["steps"].append(step)
             break
+        try:
+            step["element"] = fr.evaluate(OPENER_INFO_JS, selector)
+        except Exception:  # noqa: BLE001
+            pass
         b0 = len(report["_guard"].blocked)
         try:
-            fr.locator(selector).first.click(timeout=10_000)
-            step["clicked"] = True
+            # Import/Export Data shows a small menu that closes again: its item is clicked at once.
+            fr.locator(selector).first.click(timeout=4_000)
+            step["clicked"] = "mouse"
         except Exception as exc:  # noqa: BLE001
-            step["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
-        ex._settle(job, 3000)
+            step["mouse_error"] = str(exc).split("\n")[0][:160]
+            try:
+                # the item exists but is hidden (the menu closed): fire its own click handler - what
+                # the mouse click on it does. Only ever for the two openers.
+                fr.evaluate("sel => document.querySelector(sel).click()", selector)
+                step["clicked"] = "script"
+            except Exception as exc2:  # noqa: BLE001
+                step["error"] = f"{type(exc2).__name__}: {str(exc2)[:160]}"
+        job.wait_for_timeout(600 if n == 0 else 4000)
         step["blocked"] = report["_guard"].blocked[b0:]
         out["steps"].append(step)
         if step.get("error"):
