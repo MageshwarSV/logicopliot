@@ -5,7 +5,8 @@ and a Space Certificate - and they mix three kinds of value: a customer's standi
 details, what the job already knows, and the few that only exist after the bill of entry is
 assessed. These tests hold the two decisions that can put the WRONG value on a customs form.
 """
-from app.core.bond_documents import JOB_FIELDS, TYPED_FIELDS, choose_profile, pick_value
+from app.core.bond_documents import (
+    JOB_FIELDS, TYPED_FIELDS, choose_profile, consignee_from_values, pick_value)
 
 
 class Warehouse:
@@ -71,3 +72,40 @@ def test_the_assessment_values_are_typed_never_read_from_the_job():
 def test_the_job_supplies_what_it_actually_knows():
     for field in ("hbl_no", "invoice_no", "invoice_date", "packages", "gross_weight"):
         assert field in JOB_FIELDS
+
+
+class Value:
+    """Stands in for JobFieldValue - consignee_from_values reads only these four."""
+
+    def __init__(self, label_name, extracted_value="", corrected_value="", row_index=None):
+        self.label_name = label_name
+        self.extracted_value = extracted_value
+        self.corrected_value = corrected_value
+        self.row_index = row_index
+
+
+def test_the_erp_name_is_preferred_over_the_documents():
+    """One customer prints its name a dozen ways; the ERP master holds it once."""
+    values = [Value("consignee_full_name", "ALLISON TRANSMISSION INDIA PVT. LTD"),
+              Value("ERP Consignee Name", "ALLISON TRANSMISSION INDIA PVT LTD")]
+    assert consignee_from_values(values) == "ALLISON TRANSMISSION INDIA PVT LTD"
+
+
+def test_the_document_name_answers_when_the_erp_has_none():
+    values = [Value("ERP Consignee Name", ""),
+              Value("consignee_full_name", "TEREX INDIA PRIVATE LIMITED")]
+    assert consignee_from_values(values) == "TEREX INDIA PRIVATE LIMITED"
+
+
+def test_a_correction_beats_what_was_read():
+    values = [Value("ERP Consignee Name", "WRONG", corrected_value="RIGHT")]
+    assert consignee_from_values(values) == "RIGHT"
+
+
+def test_a_line_item_is_never_the_consignee():
+    """Per-line values carry a row_index and have nothing to do with who the job is for."""
+    assert consignee_from_values([Value("ERP Consignee Name", "X", row_index=3)]) == ""
+
+
+def test_no_consignee_is_empty_not_an_error():
+    assert consignee_from_values([]) == ""

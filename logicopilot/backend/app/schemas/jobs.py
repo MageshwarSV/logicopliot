@@ -359,6 +359,9 @@ class VerificationDecision(BaseModel):
 
 
 class JobDetailOut(BaseModel):
+    # Whether this job's customer has a bonded warehouse on file. The job screen shows its
+    # Bond documents button only when they do - see core/bond_documents.has_profile.
+    has_bond_profile: bool = False
     id: str
     tenant_id: str
     group_id: str
