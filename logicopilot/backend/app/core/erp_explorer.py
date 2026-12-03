@@ -63,6 +63,8 @@ BLOCKED_GET_WORDS = {
     "save", "submit", "delete", "del", "remove", "insert", "update", "upload", "sign", "send",
     "approve", "reject", "generate", "create", "cancel", "transmit", "filing",
 }
+# Pictures, styles, scripts and fonts never change data (a toolbar's Save_24.gif is only a picture).
+STATIC_FILE = re.compile(r"\.(gif|png|jpe?g|svg|ico|webp|bmp|css|js|map|woff2?|ttf|eot)$", re.I)
 # Paths the login itself needs (checked only before login has finished).
 LOGIN_WORDS = {"login", "logon", "signin", "authenticate", "auth", "token", "session", "attest", "captcha", "verify"}
 
@@ -90,6 +92,8 @@ def request_verdict(method: str, url: str, logged_in: bool) -> tuple[bool, str]:
     method = (method or "GET").upper()
     if method in ("PUT", "PATCH", "DELETE"):
         return False, f"{method} is never sent"
+    if method in ("GET", "HEAD") and STATIC_FILE.search(urlparse(url).path):
+        return True, "static file"
     words = url_words(url)
     if not logged_in and words & LOGIN_WORDS:
         return True, "login"
@@ -567,6 +571,47 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
     return False, f"Still on the login page after {LOGIN_WAIT_MS // 1000}s ({msg})"
 
 
+COUNT_JS = "() => document.querySelectorAll('a, button, input, select, textarea, [role=menuitem], [role=button]').length"
+HOME_WAIT_S = 25
+
+
+def _content_count(page) -> int:
+    """How many clickable / fillable things a tab shows, its frames included."""
+    total = 0
+    for fr in page.frames:
+        try:
+            total += fr.evaluate(COUNT_JS)
+        except Exception:  # noqa: BLE001 - closed or cross-origin frame
+            continue
+    return total
+
+
+def pick_home_page(ctx, page):
+    """The tab that holds the ERP's home screen after login. Live IMPEX Pro opens it in a NEW tab
+    (NewHomePage.aspx) and leaves the first one blank, so every open tab is checked until one shows
+    real content (and keeps it for two checks), within HOME_WAIT_S. Newest tab wins a tie."""
+    best, best_n, steady = page, -1, 0
+    deadline = time.time() + HOME_WAIT_S
+    while time.time() < deadline:
+        page.wait_for_timeout(1000)
+        tabs = [p for p in ctx.pages if not p.is_closed()]
+        counts = [(_content_count(p), i, p) for i, p in enumerate(tabs)]
+        n, _i, top = max(counts, key=lambda c: (c[0], c[1]))
+        if top is best and n == best_n and n >= 5:
+            steady += 1
+            if steady >= 2:
+                break
+        else:
+            steady = 0
+        best, best_n = top, n
+    try:
+        best.bring_to_front()
+        best.wait_for_load_state("load", timeout=10_000)
+    except Exception:  # noqa: BLE001
+        pass
+    return best
+
+
 def do_logout(page) -> bool:
     """Press a VISIBLE Log out / Sign out (the one click besides login). False if none is visible."""
     for sel in ("a", "button", "[role=menuitem]", "[role=button]", "span", "li"):
@@ -668,7 +713,6 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
             ctx.set_default_timeout(15_000)
             ctx.route("**/*", guard.handle)
             page = ctx.new_page()
-            ctx.on("page", lambda p: report["tabs_opened"].append(_short_url(p.url or "")))
 
             def _dismiss(d):
                 report["dialogs_dismissed"].append(f"{d.type}: {d.message[:200]}")
@@ -677,6 +721,12 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                 except Exception:  # noqa: BLE001
                     pass
             page.on("dialog", _dismiss)
+
+            def _new_tab(p):
+                # An ERP may open its real home in a new tab: its pop-ups are cancelled the same way.
+                report["tabs_opened"].append(_short_url(p.url or ""))
+                p.on("dialog", _dismiss)
+            ctx.on("page", _new_tab)
             try:
                 ok, why = do_login(page, url, user, password, guard, branch=branch, report=report)
                 report["login"] = "ok" if ok else why
@@ -686,7 +736,8 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                                        "without pressing continue. Log that session out, or wait for it to time out."
                                        if why == "ALREADY_LOGGED_IN" else f"Login failed: {why}")
                 else:
-                    page.wait_for_timeout(2000)
+                    page = pick_home_page(ctx, page)
+                    report["home_tab"] = _short_url(page.url)
                     if time.time() - started > RUN_TIME_LIMIT_S:
                         raise TimeoutError("time limit reached")
                     captured = capture_page(page)
@@ -711,7 +762,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                     if home:
                         home.screenshot_path = str(shot)
                         db.commit()
-                    report["logged_out"] = do_logout(page)
+                    report["logged_out"] = any(do_logout(p) for p in [page] + [x for x in ctx.pages if x is not page and not x.is_closed()])
             except Exception as exc:  # noqa: BLE001 - reported, never left half-done silently
                 logger.exception("explorer first look failed")
                 report["error"] = report["error"] or f"{type(exc).__name__}: {str(exc)[:300]}"

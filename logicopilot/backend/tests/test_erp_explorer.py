@@ -23,6 +23,8 @@ from app.models.erp_screen_map import ErpMapElement, ErpMapRun, ErpMapScreen, Er
     ("POST", "https://erp/Import/GetJobs", True, False),            # strict on purpose for the first look
     ("GET", "https://erp/Import/JobList", True, True),              # a plain page load is fine
     ("GET", "https://erp/Job/DeleteJob?id=4", True, False),
+    ("GET", "https://erp/Images/Save_24.gif", True, True),          # a toolbar picture, not an action
+    ("GET", "https://erp/css/Delete.css", True, True),
     ("PUT", "https://erp/Job/Get", True, False),
     ("DELETE", "https://erp/Job/1", True, False),
     ("POST", "https://erp/api/Login/SaveLoginLog", True, False),    # after login, login words don't help
@@ -101,6 +103,11 @@ document.getElementById('go').onclick = async () => {
     };
     return;
   }
+  if (u === 'newtab') {      // Live IMPEX Pro: the home opens in a NEW tab, the first one goes blank
+    window.open('/Home', '_blank');
+    location = '/Blank';
+    return;
+  }
   location = u === 'dup' ? '/Dup' : '/Home';
 };
 </script></body></html>"""
@@ -137,7 +144,7 @@ class _Erp(BaseHTTPRequestHandler):
             self.send_header("Location", "/Login")
             self.end_headers()
             return
-        self._send({"/Home": HOME, "/Dup": DUP}.get(self.path.split("?")[0], LOGIN))
+        self._send({"/Home": HOME, "/Dup": DUP, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
 
     def do_POST(self):  # noqa: N802
         _Erp.hits.append(("POST", self.path))
@@ -293,3 +300,14 @@ def test_an_unsafe_ai_choice_is_refused(db_session, fake_erp, tmp_path, monkeypa
     assert "Login failed" in report["error"]
     assert any(n["pressed"] == "refused AI choice 'Pay Now'" for n in report["notices_closed"])
     assert ("POST", "/Billing/PayNow") not in _Erp.hits
+
+
+def test_first_look_follows_the_home_that_opens_in_a_new_tab(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="newtab", password="pw")
+    assert report["error"] == "" and report["home_tab"].startswith("/Home")
+    assert "/Home" in report["tabs_opened"][0] or report["tabs_opened"]
+    assert "Import" in report["screen"]["menus"] and report["logged_out"]
+    assert report["dialogs_dismissed"] == ["confirm: Delete old drafts?"]          # the new tab's pop-up too
+    assert "/Job/SaveDraft" not in [p for meth, p in _Erp.hits if meth == "POST"]
