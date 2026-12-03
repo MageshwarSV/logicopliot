@@ -427,13 +427,18 @@ def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None
     return (a <= now.hour or now.hour < b) if a > b else (a <= now.hour < b)
 
 
-def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14) -> list[dict]:
+PULL_CHUNK = 10        # jobs per ERP login in one run: a problem job stops only its own chunk
+
+
+def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14,
+                      streams: dict[str, int] | None = None) -> list[dict]:
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
     sent to the ERP at least that many days ago (and within the schedule's "jobs sent from / to"
     dates, else within lookback_days), with an ERP job number,
     and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list).
     Only the branches ticked in the schedule (the code before the first "/" of the ERP job number,
-    e.g. BLR) - none ticked = every branch."""
+    e.g. BLR) - none ticked = every branch. streams: {stream: days} instead of the schedule's (a
+    manual run of one stream, or counting a stream that is not ticked)."""
     from app.models.job import Job
     from app.models.template_group import TemplateGroup
 
@@ -443,7 +448,7 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
     branches = set(sch["branches"])
     sent_lo, sent_hi = sent_window(sch, now, lookback_days)
     out: list[dict] = []
-    for stream, days in wait_days(db).items():
+    for stream, days in (streams if streams is not None else wait_days(db)).items():
         if not stream.lower().endswith("import"):
             continue
         groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == stream,
@@ -472,7 +477,8 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
 
 
 def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
-               pull=None, now: datetime | None = None, even_if_off: bool = False, progress=None) -> dict:
+               pull=None, now: datetime | None = None, even_if_off: bool = False, progress=None,
+               stream: str = "") -> dict:
     """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
     per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
     own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
@@ -484,7 +490,10 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
     if not any_time and not in_erp_visiting_hours(now, db):
         return {"skipped": f"outside the learning hours ({hours_text(schedule(db))}, India time)"}
-    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now)
+    only = None
+    if stream:                                   # a manual run of one stream (its days, or 2 if not ticked)
+        only = {stream: wait_days(db).get(stream, 2)}
+    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only)
     if dry_run or not cands:
         return {"due": cands, "dry_run": dry_run}
     sent = []
@@ -501,11 +510,20 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     if pull is None:
         from app.core.erp_final_pull import run_final_pull as pull
     pulls = []
+    offset = 0
+    chunks = []
     for mode in sorted({c["mode"] for c in sent}):
-        batch = [{"job_no": c["job_no"], "age_days": c["age_days"]} for c in sent if c["mode"] == mode]
-        tell({"step": "login", "done": 0, "total": len(batch)})
-        kw = {"progress": tell} if progress else {}
+        mine = [{"job_no": c["job_no"], "age_days": c["age_days"]} for c in sent if c["mode"] == mode]
+        chunks += [(mode, mine[i:i + PULL_CHUNK]) for i in range(0, len(mine), PULL_CHUNK)]
+    for mode, batch in chunks:                   # one login per chunk of PULL_CHUNK jobs
+        base = offset
+        tell({"step": "login", "done": base, "total": len(sent)})
+
+        def chunk_tell(p: dict, base=base) -> None:
+            tell({**p, "done": base + int(p.get("done") or 0), "total": len(sent)})
+        kw = {"progress": chunk_tell} if progress else {}
         rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True, **kw)
+        offset += len(batch)
         pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
                       "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
                                 "snapshot": (r.get("final") or {}).get("snapshot_id", "")} for r in rep.get("jobs", [])]})

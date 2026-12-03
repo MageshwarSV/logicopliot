@@ -127,13 +127,19 @@ export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {
   id: string; status: "requested" | "running" | "done" | "failed" | "skipped"; trigger: "night" | "manual" | "";
-  by: string; limit: number | null; counts: Partial<Record<"due" | "pulled" | "compared" | "suggested", number>>;
+  by: string; limit: number | null; stream?: string; counts: Partial<Record<"due" | "pulled" | "compared" | "suggested", number>>;
   error: string; requested_at: string | null; started_at: string | null; finished_at: string | null;
   progress?: { step: "sent" | "login" | "download" | "compare" | "suggest"; done?: number; total?: number; job?: string;
     jobs?: string[]; at?: string; results?: { job: string; ok: boolean; error: string }[] } | null;
   result?: { due?: { job_no: string; age_days: number; sent?: string }[]; pulls?: { mode: string; error: string; jobs: { job_no: string; error: string; snapshot: string }[] }[]; skipped?: string } | null;
 }
-export const runLearningNow = (limit: number) => apiClient.post<LearningRun>("/skills/learning/run-now", { limit }).then((r) => r.data);
+export const runLearningNow = (limit: number, stream = "") => apiClient.post<LearningRun>("/skills/learning/run-now", { limit, stream }).then((r) => r.data);
+/** Jobs ready to learn from now with the saved schedule: the total (streams ticked) and per stream. */
+export interface LearningEligible {
+  total: number; streams: { stream: string; jobs: number; on: boolean; supported: boolean }[];
+  branches: string[]; sent_from: string; sent_to: string; checked_at: string;
+}
+export const getLearningEligible = () => apiClient.get<LearningEligible>("/skills/learning/eligible").then((r) => r.data);
 export const getLearningRuns = () => apiClient.get<{ runs: LearningRun[] }>("/skills/learning/runs").then((r) => r.data.runs);
 export const setLearning = (on: boolean) =>
   apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
