@@ -1,6 +1,6 @@
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, Float, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -101,3 +101,9 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Production Support settings: {"sla": {...minutes}, "alert_emails": [...]}. NULL = the
     # agreed defaults (app/api/v1/support.py DEFAULT_SLA) and no alert emails.
     support_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Self-learning ERP (Skill Studio > Learn & apply): the nightly learning run - pull the ERP's
+    # final data with the spare read-only login, compare, suggest skills. Off = it does nothing.
+    # Who flipped it last, and when, is shown next to the switch.
+    erp_learning_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    erp_learning_changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    erp_learning_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

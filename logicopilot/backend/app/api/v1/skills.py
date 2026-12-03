@@ -19,6 +19,8 @@ See app/core/skill_library.py.
   POST  /skills/rules/{id}/test         run the rule on the template's recent jobs (changes nothing)
   GET   /skills/apply                   customers: apply switch, approved skills, preview numbers
   PUT   /skills/apply/{tenant_id}       switch applying skills on / off for one customer (phase 7)
+  POST  /skills/apply/all-off           switch applying off for every customer
+  PUT   /skills/learning                the nightly learning run on / off
 """
 from __future__ import annotations
 
@@ -31,6 +33,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import skill_library as sl
+from app.core.config import get_settings
 from app.core import skill_scope
 from app.core.deps import get_db, require_role
 from app.models.skill import Skill, SkillNote, SkillRule, SkillSet
@@ -674,7 +677,17 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     customers = [{"id": t.id, "name": t.name, "enabled": bool(t.skills_apply_enabled),
                   **per.get(t.id, {"approved": 0, "paused": 0, "right": 0, "wrong": 0, "applied": 0})}
                  for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all()]
-    return {"customers": customers, "trade_wide_approved": trade,
+    from app.core.system_settings import get_system_settings
+    from app.models.erp_learning import ErpLearningRun
+
+    ss = get_system_settings(db)
+    last = db.query(ErpLearningRun).order_by(ErpLearningRun.created_at.desc()).first()
+    learning = {"on": bool(ss.erp_learning_on), "changed_by": ss.erp_learning_changed_by or "",
+                "changed_at": ss.erp_learning_changed_at.isoformat() if ss.erp_learning_changed_at else None,
+                "hours": get_settings().erp_learning_hours, "batch": get_settings().erp_learning_batch,
+                "last_run": {"kind": last.kind, "status": last.status, "counts": last.counts or {},
+                             "at": last.created_at.isoformat() if last.created_at else None} if last else None}
+    return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
                       "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
 
@@ -696,3 +709,37 @@ def apply_switch(tenant_id: str, payload: ApplyIn, db: Session = Depends(get_db)
     db.commit()
     logging.getLogger(__name__).info("skills apply %s for %s by %s", "ON" if payload.enabled else "OFF", t.name, user.email)
     return {"id": t.id, "enabled": t.skills_apply_enabled}
+
+
+class LearningIn(BaseModel):
+    on: bool
+
+
+@router.put("/learning")
+def learning_switch(payload: LearningIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The nightly learning run on / off (pulls the ERP's final data with the spare read-only login,
+    compares, suggests skills). Changes nothing in jobs or in the ERP."""
+    import logging
+    from datetime import datetime, timezone
+
+    from app.core.system_settings import get_system_settings
+
+    ss = get_system_settings(db)
+    ss.erp_learning_on = payload.on
+    ss.erp_learning_changed_by = (user.full_name or user.email or "")[:255]
+    ss.erp_learning_changed_at = datetime.now(timezone.utc)
+    db.commit()
+    logging.getLogger(__name__).info("ERP learning %s by %s", "ON" if payload.on else "OFF", user.email)
+    return {"on": ss.erp_learning_on, "changed_by": ss.erp_learning_changed_by,
+            "changed_at": ss.erp_learning_changed_at.isoformat()}
+
+
+@router.post("/apply/all-off")
+def apply_all_off(db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Stop applying skills for every customer at once (they stay approved; preview goes on)."""
+    import logging
+
+    n = db.query(Tenant).filter(Tenant.skills_apply_enabled.is_(True)).update({"skills_apply_enabled": False})
+    db.commit()
+    logging.getLogger(__name__).info("skills apply OFF for all (%d customers) by %s", n, user.email)
+    return {"switched_off": n}

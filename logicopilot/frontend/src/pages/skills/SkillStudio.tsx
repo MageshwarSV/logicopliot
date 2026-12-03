@@ -74,7 +74,7 @@ export function SkillStudioPage() {
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skill Studio</span></span>
         </button>
         <nav className="flex-1 space-y-1 px-3 pb-4">
-          {([["teach", "Teach a skill"], ["rules", "All skills"], ["library", "Skill library"], ["apply", "Apply to jobs"]] as const).map(([v, label]) => (
+          {([["teach", "Teach a skill"], ["rules", "All skills"], ["library", "Skill library"], ["apply", "Learn & apply"]] as const).map(([v, label]) => (
             <button key={v} type="button" onClick={() => { setView(v); setSkillId(null); }}
               className={`w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium ${view === v ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
               {label}
@@ -99,7 +99,7 @@ export function SkillStudioPage() {
         <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            Approved skills are checked against the ERP's final values on every job (preview). They set values in a customer's ERP Excel only after that customer is switched on in Apply to jobs.
+            Approved skills are checked against the ERP's final values on every job (preview). They set values in a customer's ERP Excel only after that customer is switched on in Learn & apply.
           </p>
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
           {view === "apply" && <ApplyPanel />}
@@ -1286,10 +1286,10 @@ function inActionNote(r: SkillRule) {
   const score = u.right + u.wrong ? `right on ${u.right} of ${u.right + u.wrong} jobs` : "no job checked yet";
   if (r.status === "paused") return `paused - ${score}; approve again to use it`;
   if (r.status !== "approved") return "after approval";
-  return r.customer_applying ? `applied on ${u.applied} jobs · ${score}` : `preview · ${score} · customer not switched on`;
+  return r.customer_applying ? `applied on ${u.applied} jobs · ${score}` : `preview · ${score} · customer not switched on (Learn & apply)`;
 }
 
-// ---------------------------------------------------------------- apply to jobs (phase 7)
+// ---------------------------------------------------------------- learn & apply (the module's switches)
 
 /** One switch per customer: off = approved skills are only checked against the ERP's final values;
  *  on = they set values in that customer's ERP Excel (the job keeps what was read; a value the
@@ -1299,6 +1299,24 @@ function ApplyPanel() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => { api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the customers."))); }, []);
+  const flipLearning = async () => {
+    if (!data) return;
+    const on = !data.learning.on;
+    if (on && !window.confirm(`Switch learning on?\n\nEvery night (${data.learning.hours}, India time) Cargora logs in to the ERP with the spare read-only login, downloads the final data of up to ${data.learning.batch} jobs, compares it with what Cargora sent and suggests skills. Nothing in the jobs or the ERP is changed.`)) return;
+    setBusy("learning"); setError("");
+    try {
+      const out = await api.setLearning(on);
+      setData((d) => d && { ...d, learning: { ...d.learning, on: out.on, changed_by: out.changed_by, changed_at: out.changed_at } });
+    } catch (e) { setError(apiError(e, "Could not change the learning switch.")); } finally { setBusy(null); }
+  };
+  const allOff = async () => {
+    if (!window.confirm("Stop applying skills for EVERY customer? The skills stay approved and keep being checked (preview).")) return;
+    setBusy("all"); setError("");
+    try {
+      await api.applyAllOff();
+      setData((d) => d && { ...d, customers: d.customers.map((x) => ({ ...x, enabled: false })) });
+    } catch (e) { setError(apiError(e, "Could not switch them off.")); } finally { setBusy(null); }
+  };
   const flip = async (c: api.ApplyCustomer) => {
     if (!c.enabled && !window.confirm(`Switch on skills for ${c.name}?\n\nTheir approved skills will set values in the ERP Excel of every new job sent to the ERP. The job screen keeps what was read, and values the operator corrected by hand are never changed.`)) return;
     setBusy(c.id); setError("");
@@ -1310,16 +1328,38 @@ function ApplyPanel() {
   return (
     <section className="grid gap-4">
       <div>
-        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Apply to jobs</h2>
-        <p className="mt-1 max-w-3xl text-sm text-slate-500">
-          Every approved skill is checked on each job against what the ERP finally held (preview) - nothing changes.
-          Switch a customer on when its numbers are good: its approved skills then set their values in the ERP Excel.
-          The job screen keeps what was read, and a value the operator corrected by hand always wins.
-        </p>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Learn &amp; apply</h2>
+        <p className="mt-1 max-w-3xl text-sm text-slate-500">The two switches of self-learning: learning from the ERP, and applying approved skills to a customer's jobs.</p>
       </div>
       {error && <p className="text-sm text-rose-600">{error}</p>}
       {data === null ? <p className="text-sm text-slate-400">Loading…</p> : (
         <>
+          <div className="flex flex-wrap items-start gap-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">1 · Learn from the ERP</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Every night ({data.learning.hours}, India time) Cargora logs in to the ERP with the spare read-only login, downloads the
+                final data of up to {data.learning.batch} jobs sent 2+ days ago, compares it with what Cargora sent, and suggests skills
+                from corrections that repeat. Nothing in the jobs or the ERP is changed.
+              </p>
+              <p className="mt-2 text-xs text-slate-500">
+                {data.learning.changed_by ? <>Switched {data.learning.on ? "on" : "off"} by {data.learning.changed_by}{data.learning.changed_at ? ` · ${formatDateTime(data.learning.changed_at)}` : ""}</> : "Never switched on."}
+                {data.learning.last_run && <> · Last run: {data.learning.last_run.kind} · {data.learning.last_run.status}{data.learning.last_run.at ? ` · ${formatDateTime(data.learning.last_run.at)}` : ""}</>}
+              </p>
+            </div>
+            <Switch on={data.learning.on} busy={busy === "learning"} onClick={flipLearning} label={data.learning.on ? "On" : "Off"} />
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
+            <div className="max-w-3xl">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">2 · Apply skills to jobs (per customer)</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Off: approved skills are only checked against what the ERP finally held (preview). On: they set their values in that
+                customer's ERP Excel. The job screen keeps what was read, and a value the operator corrected by hand always wins.
+              </p>
+            </div>
+            <button type="button" className={btn} disabled={busy === "all" || !data.customers.some((c) => c.enabled)} onClick={allOff}>Switch all off</button>
+          </div>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
             <table className="w-full text-sm">
               <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
@@ -1339,10 +1379,7 @@ function ApplyPanel() {
                         : <span className={pct >= data.watch.min_accuracy * 100 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>{pct}% ({c.right} of {checked})</span>}</td>
                       <td className="py-3">{c.applied}</td>
                       <td className="py-3 pr-4 text-right">
-                        <button type="button" role="switch" aria-checked={c.enabled} disabled={busy === c.id} onClick={() => flip(c)}
-                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${c.enabled ? "bg-violet-600" : "bg-slate-300 dark:bg-slate-700"}`}>
-                          <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition ${c.enabled ? "translate-x-5" : "translate-x-0.5"}`} />
-                        </button>
+                        <Switch on={c.enabled} busy={busy === c.id} onClick={() => flip(c)} />
                       </td>
                     </tr>
                   );
@@ -1358,6 +1395,18 @@ function ApplyPanel() {
         </>
       )}
     </section>
+  );
+}
+
+function Switch({ on, busy, onClick, label }: { on: boolean; busy?: boolean; onClick: () => void; label?: string }) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      {label && <span className={`text-sm font-semibold ${on ? "text-violet-700 dark:text-violet-300" : "text-slate-500"}`}>{label}</span>}
+      <button type="button" role="switch" aria-checked={on} disabled={busy} onClick={onClick}
+        className={`relative inline-flex h-6 w-11 items-center rounded-full transition disabled:opacity-50 ${on ? "bg-violet-600" : "bg-slate-300 dark:bg-slate-700"}`}>
+        <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition ${on ? "translate-x-5" : "translate-x-0.5"}`} />
+      </button>
+    </span>
   );
 }
 

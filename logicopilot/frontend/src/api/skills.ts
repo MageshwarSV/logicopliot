@@ -94,7 +94,14 @@ export const testRule = (id: string) =>
 
 /** Phase 7 - apply approved skills to a customer's ERP Excel (off = preview only). */
 export interface ApplyCustomer { id: string; name: string; enabled: boolean; approved: number; paused: number; right: number; wrong: number; applied: number }
-export interface ApplyOverview { customers: ApplyCustomer[]; trade_wide_approved: number; watch: { last: number; min_checks: number; min_accuracy: number } }
+export interface LearningState {
+  on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
+  last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
+}
+export interface ApplyOverview { learning: LearningState; customers: ApplyCustomer[]; trade_wide_approved: number; watch: { last: number; min_checks: number; min_accuracy: number } }
 export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then((r) => r.data);
+export const setLearning = (on: boolean) =>
+  apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
+export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);
 export const setApply = (tenantId: string, enabled: boolean) =>
   apiClient.put<{ id: string; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled }).then((r) => r.data);

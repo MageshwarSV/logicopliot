@@ -361,10 +361,16 @@ def _due_job(db, *, days_ago: float, ref="BLR/AI/4136/26-27"):
     return job
 
 
+def _learning_on(db, on=True):
+    from app.core.system_settings import get_system_settings
+
+    get_system_settings(db).erp_learning_on = on
+    db.commit()
+
+
 def test_shadow_does_nothing_while_off_or_in_office_hours(db_session, monkeypatch):
-    st = get_settings()
-    assert el.run_shadow(db_session)["skipped"].startswith("ERP_LEARNING_ENABLED")
-    monkeypatch.setattr(st, "erp_learning_enabled", True)
+    assert el.run_shadow(db_session)["skipped"].startswith("learning is switched off")
+    _learning_on(db_session)
     noon_ist = datetime(2026, 12, 4, 6, 30, tzinfo=timezone.utc)          # 12:00 in India
     night_ist = datetime(2026, 12, 4, 17, 0, tzinfo=timezone.utc)         # 22:30 in India
     assert "outside" in el.run_shadow(db_session, now=noon_ist)["skipped"]
@@ -387,7 +393,7 @@ def test_shadow_candidates_wait_two_days_and_skip_done_jobs(db_session):
 
 def test_shadow_saves_sent_pulls_once_and_compares(db_session, session_factory, tmp_path, monkeypatch):
     st = get_settings()
-    monkeypatch.setattr(st, "erp_learning_enabled", True)
+    _learning_on(db_session)
     monkeypatch.setattr(st, "uploads_dir", str(tmp_path))
     job = _due_job(db_session, days_ago=3)
     real = el.record_sent
@@ -410,8 +416,28 @@ def test_shadow_saves_sent_pulls_once_and_compares(db_session, session_factory, 
 
 
 def test_shadow_dry_run_lists_only(db_session, monkeypatch):
-    monkeypatch.setattr(get_settings(), "erp_learning_enabled", True)
+    _learning_on(db_session)
     _due_job(db_session, days_ago=3)
     out = el.run_shadow(db_session, any_time=True, dry_run=True, pull=lambda *a, **k: 1 / 0)
     assert out["dry_run"] and out["due"][0]["job_no"] == "BLR/AI/4136/26-27"
     assert db_session.query(ErpJobSnapshot).count() == 0
+
+
+def test_learning_switch_and_apply_all_off_in_skill_studio(client, db_session):
+    from app.models.user import SUPER_ADMIN
+    from tests.conftest import login, make_tenant, make_user
+
+    t = make_tenant(db_session, name="Switch Co")
+    t.skills_apply_enabled = True
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa-switch@x.com")
+    login(client, "sa-switch@x.com")
+    assert client.get("/api/v1/skills/apply").json()["learning"]["on"] is False
+    out = client.put("/api/v1/skills/learning", json={"on": True}).json()
+    assert out["on"] is True and out["changed_by"]
+    assert el.learning_enabled(db_session)
+    lr = client.get("/api/v1/skills/apply").json()["learning"]
+    assert lr["on"] and lr["changed_at"] and lr["hours"]
+    assert client.post("/api/v1/skills/apply/all-off").json()["switched_off"] >= 1
+    db_session.refresh(t)
+    assert t.skills_apply_enabled is False

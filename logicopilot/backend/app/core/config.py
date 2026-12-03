@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     # off nothing pulls from an ERP or compares jobs. Wait days: how long after Cargora sent a job
     # its ERP data counts as FINAL, per stream (JSON; a stream not listed is not learned from).
     # Retention: snapshots and corrections older than this are deleted (4S agreement: 6 months).
-    erp_learning_enabled: bool = False
+    erp_learning_enabled: bool = False   # no longer read: the switch is in Skill Studio > Learn & apply (DB)
     erp_learning_wait_days: str = '{"Air Import": 2}'
     erp_learning_retention_days: int = 183
     # Hours (India time) the scheduled shadow run may visit the ERP: "20-8" = 8 pm to 8 am, outside

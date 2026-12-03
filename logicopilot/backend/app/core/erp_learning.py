@@ -7,8 +7,9 @@ Phase 1 is only the foundation: tables (app/models/erp_learning.py), the connect
 the retention cleanup, the SENT vs FINAL difference and its sorting into business or format.
 Nothing here is called by the job flow or the ERP robot.
 
-Settings (.env): ERP_LEARNING_ENABLED (off), ERP_LEARNING_WAIT_DAYS ('{"Air Import": 2}'),
-ERP_LEARNING_RETENTION_DAYS (183).
+On / off: Skill Studio > Learn & apply (system_settings.erp_learning_on, off by default).
+Settings (.env): ERP_LEARNING_WAIT_DAYS ('{"Air Import": 2}'), ERP_LEARNING_RETENTION_DAYS (183),
+ERP_LEARNING_HOURS ("20-8"), ERP_LEARNING_BATCH (5).
 """
 from __future__ import annotations
 
@@ -26,8 +27,12 @@ from app.models.erp_learning import ErpCorrection, ErpJobSnapshot, ErpLearningRu
 logger = logging.getLogger(__name__)
 
 
-def learning_enabled() -> bool:
-    return bool(get_settings().erp_learning_enabled)
+def learning_enabled(db: Session) -> bool:
+    """The switch in Skill Studio > Learn & apply (system_settings.erp_learning_on). Off by default."""
+    from app.models.system_setting import SystemSetting
+
+    row = db.query(SystemSetting.erp_learning_on).first()
+    return bool(row and row[0])
 
 
 def wait_days() -> dict[str, int]:
@@ -398,10 +403,10 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
     per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
     own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
-    ERP. Does nothing while ERP_LEARNING_ENABLED is off or outside ERP_LEARNING_HOURS (unless any_time).
+    ERP. Does nothing while learning is switched off (Skill Studio > Learn & apply) or outside ERP_LEARNING_HOURS (unless any_time).
     `pull` replaces the ERP visit (tests)."""
-    if not learning_enabled():
-        return {"skipped": "ERP_LEARNING_ENABLED is off"}
+    if not learning_enabled(db):
+        return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
     if not any_time and not in_erp_visiting_hours(now):
         return {"skipped": f"outside the ERP visiting hours ({get_settings().erp_learning_hours}, India time)"}
     cands = shadow_candidates(db, limit=limit or get_settings().erp_learning_batch, now=now)
