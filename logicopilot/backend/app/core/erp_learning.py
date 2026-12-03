@@ -399,13 +399,13 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
 
 
 def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
-               pull=None, now: datetime | None = None) -> dict:
+               pull=None, now: datetime | None = None, even_if_off: bool = False) -> dict:
     """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
     per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
     own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
     ERP. Does nothing while learning is switched off (Skill Studio > Learn & apply) or outside ERP_LEARNING_HOURS (unless any_time).
-    `pull` replaces the ERP visit (tests)."""
-    if not learning_enabled(db):
+    `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio)."""
+    if not even_if_off and not learning_enabled(db):
         return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
     if not any_time and not in_erp_visiting_hours(now):
         return {"skipped": f"outside the ERP visiting hours ({get_settings().erp_learning_hours}, India time)"}

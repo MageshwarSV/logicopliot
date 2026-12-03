@@ -7,7 +7,8 @@ PROCESS_ROLE in .env:
     worker  mail polling (+ the large-job lane), extractions started from the website (handed
             over through Redis) and resuming interrupted ones, the pipeline, automatic printing
     erp     the ERP queue, branch logins, parked browsers, resuming interrupted ERP runs, and
-            failing any direct ERP entry the previous ERP process left half-done
+            failing any direct ERP entry the previous ERP process left half-done; the
+            self-learning ERP runs (night schedule and Skill Studio's "Run now")
 
 Each background part is started by exactly one role, so two servers never poll the same
 mailbox or drive the same ERP entry. A value that is not one of the four starts NO background
@@ -28,6 +29,7 @@ PART_OWNER = {
     "extraction": "worker",        # website Run / Re-run extraction (via Redis) + restart resume
     "erp": "erp",                   # ERP queue, branch logins, parked browsers, ERP resume
     "printing": "worker",           # automatic printing sweeper (needs Playwright Chromium)
+    "learning": "erp",              # self-learning ERP runs: night schedule + "Run now" (spare ERP login, Chromium)
 }
 
 _warned: set[str] = set()

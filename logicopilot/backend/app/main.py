@@ -385,6 +385,23 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start automatic printing")
 
     @app.on_event("startup")
+    def _start_erp_learning_scheduler() -> None:
+        """Self-learning ERP runs (app/core/erp_learning_scheduler.py) - ERP process only (or the
+        single server), singleton. Does nothing unless learning is switched on in Skill Studio, or
+        a Super Admin presses Run now."""
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not runs("learning") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.erp_learning_scheduler import start
+
+            start()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start the ERP learning scheduler")
+
+    @app.on_event("startup")
     def _start_api_cost_scheduler() -> None:
         """Nightly OpenAI cost collection (app/core/api_cost.py) - worker process only, singleton,
         and only where API_COST_RECORDING is on."""

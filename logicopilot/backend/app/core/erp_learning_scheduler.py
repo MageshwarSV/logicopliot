@@ -1,0 +1,217 @@
+"""Self-learning ERP: what starts the learning run (`erp-learn-shadow`) - on its own at night, or
+when a Super Admin presses "Run now" in Skill Studio > Switches.
+
+Runs in ONE process: the ERP server (PROCESS_ROLE=erp), or the single server (all), behind the
+singleton lock - the server that has Chromium and the spare read-only ERP login. Every minute:
+
+  * a "Run now" request (an ErpLearningRun kind="shadow", status="requested", written by the
+    website) is started at once - even with learning switched off and in the daytime, because a
+    person asked for it; the run still uses only the spare read-only login and changes nothing in
+    the ERP;
+  * otherwise, while learning is ON and inside ERP_LEARNING_HOURS, a run is started when the last
+    one started ERP_LEARNING_EVERY_MINUTES ago or more.
+
+Each run is its own process (`python -m app.cli erp-learn-shadow`), with a time limit, so a stuck
+browser can never hang the app. Its JSON result is kept on the run row for Skill Studio > Night runs.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+KIND = "shadow"
+TICK_SECONDS = 60
+RUN_TIMEOUT_SECONDS = 90 * 60
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+_started = False
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(d: datetime | None) -> datetime | None:
+    return d.replace(tzinfo=timezone.utc) if d is not None and d.tzinfo is None else d
+
+
+def request_run(db, *, limit: int, by: str) -> dict:
+    """Website side of "Run now": write a request for the scheduler. One at a time."""
+    from app.models.erp_learning import ErpLearningRun
+
+    busy = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND,
+                                            ErpLearningRun.status.in_(("requested", "running"))).first())
+    if busy is not None:
+        return {"error": f"a learning run is already {busy.status}", "run": run_out(busy)}
+    run = ErpLearningRun(kind=KIND, status="requested", counts={},
+                         report={"trigger": "manual", "limit": limit, "by": by, "requested_at": _now().isoformat()})
+    db.add(run)
+    db.commit()
+    return {"run": run_out(run)}
+
+
+def run_out(r) -> dict:
+    rep = r.report or {}
+    return {"id": r.id, "status": r.status, "trigger": rep.get("trigger", ""), "by": rep.get("by", ""),
+            "limit": rep.get("limit"), "counts": r.counts or {}, "error": r.error or "",
+            "result": rep.get("result"),
+            "requested_at": rep.get("requested_at"),
+            "started_at": r.started_at.isoformat() if r.started_at else None,
+            "finished_at": r.finished_at.isoformat() if r.finished_at else None}
+
+
+def current_and_last(db) -> tuple[dict | None, dict | None]:
+    from app.models.erp_learning import ErpLearningRun
+
+    q = db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND)
+    cur = q.filter(ErpLearningRun.status.in_(("requested", "running"))).order_by(ErpLearningRun.created_at.desc()).first()
+    last = (q.filter(ErpLearningRun.status.in_(("done", "failed", "skipped")))
+            .order_by(ErpLearningRun.created_at.desc()).first())
+    return (run_out(cur) if cur else None), (run_out(last) if last else None)
+
+
+def _counts(result: dict) -> dict:
+    """A few numbers for the run list."""
+    if not isinstance(result, dict):
+        return {}
+    pulls = result.get("pulls") or []
+    pulled = sum(1 for p in pulls for j in p.get("jobs", []) if j.get("snapshot"))
+    out = {"due": len(result.get("due") or []), "pulled": pulled,
+           "compared": (result.get("compared") or {}).get("jobs", 0)}
+    sug = result.get("suggested") or {}
+    if isinstance(sug.get("created"), int):
+        out["suggested"] = sug["created"]
+    return out
+
+
+def _last_json(out: str) -> dict | None:
+    """The CLI prints its result as indented JSON last: it starts on a line that is just "{"."""
+    lines = out.splitlines()
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].rstrip() == "{":           # top level only: nested ones are indented
+            try:
+                v = json.loads("\n".join(lines[i:]))
+                return v if isinstance(v, dict) else None
+            except ValueError:
+                return None
+    return None
+
+
+def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
+    """Run one learning run in its own process and record the outcome on the run row."""
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    cmd = [sys.executable, "-m", "app.cli", "erp-learn-shadow"]
+    if limit:
+        cmd += ["--limit", str(limit)]
+    if manual:
+        cmd += ["--any-time", "--even-if-off"]
+    status, error, result = "failed", "", None
+    try:
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS)
+        out = (p.stdout or "").strip()
+        result = _last_json(out)
+        if p.returncode != 0 or result is None:
+            error = ((p.stderr or "") + "\n" + out).strip()[-600:] or f"exit code {p.returncode}"
+        elif result.get("skipped"):
+            status, error = "skipped", str(result["skipped"])[:300]
+        else:
+            status = "done"
+            errs = [x.get("error") for x in result.get("pulls") or [] if x.get("error")]
+            if errs:
+                error = "; ".join(errs)[:600]
+    except subprocess.TimeoutExpired:
+        error = f"stopped after {RUN_TIMEOUT_SECONDS // 60} minutes"
+    except Exception as exc:  # noqa: BLE001 - recorded on the run, never raised into the loop
+        error = f"{type(exc).__name__}: {str(exc)[:300]}"
+    db = SessionLocal()
+    try:
+        run = db.get(ErpLearningRun, run_id)
+        if run is not None:
+            run.status, run.error, run.finished_at = status, error, _now()
+            run.counts = _counts(result or {})
+            run.report = {**(run.report or {}), "result": result}
+            db.commit()
+    finally:
+        db.close()
+    logger.info("ERP learning run %s (%s): %s %s", run_id, "manual" if manual else "night", status, error[:120])
+
+
+def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
+    """One look: start a requested run, or a night run when one is due. Returns what it did."""
+    from app.core.config import get_settings
+    from app.core.erp_learning import in_erp_visiting_hours, learning_enabled
+    from app.models.erp_learning import ErpLearningRun
+
+    now = now or _now()
+    q = db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND)
+    if q.filter(ErpLearningRun.status == "running").first() is not None:
+        return "busy"
+    req = q.filter(ErpLearningRun.status == "requested").order_by(ErpLearningRun.created_at).first()
+    if req is not None:
+        req.status, req.started_at = "running", now
+        db.commit()
+        execute(req.id, manual=True, limit=int((req.report or {}).get("limit") or 1))
+        return "manual"
+    if not learning_enabled(db) or not in_erp_visiting_hours(now):
+        return "idle"
+    last = next((r for r in q.order_by(ErpLearningRun.created_at.desc()).limit(50).all()
+                 if (r.report or {}).get("trigger") == "night"), None)
+    every = timedelta(minutes=max(int(get_settings().erp_learning_every_minutes or 60), 5))
+    if last is not None and _aware(last.started_at or last.created_at) > now - every:
+        return "idle"
+    run = ErpLearningRun(kind=KIND, status="running", started_at=now, counts={}, report={"trigger": "night"})
+    db.add(run)
+    db.commit()
+    execute(run.id, manual=False, limit=None)
+    return "night"
+
+
+def _fail_interrupted(db) -> None:
+    """A restart killed the run that was going: say so, so a new one can start."""
+    from app.models.erp_learning import ErpLearningRun
+
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.status == "running").all():
+        r.status, r.error, r.finished_at = "failed", "interrupted by a restart of the server", _now()
+    db.commit()
+
+
+def start() -> None:
+    """Start the loop (once per process). Called only where runs('learning') and the singleton hold."""
+    global _started
+    if _started or "pytest" in sys.modules:     # the test app must never start a real ERP visit
+        return
+    _started = True
+
+    def _loop() -> None:
+        from app.db.session import SessionLocal
+
+        db = SessionLocal()
+        try:
+            _fail_interrupted(db)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("ERP learning scheduler: could not tidy interrupted runs")
+        finally:
+            db.close()
+        while True:
+            db = SessionLocal()
+            try:
+                tick(db)
+            except Exception:  # noqa: BLE001 - the loop must keep going
+                db.rollback()
+                logger.exception("ERP learning scheduler tick failed")
+            finally:
+                db.close()
+            time.sleep(TICK_SECONDS)
+
+    threading.Thread(target=_loop, name="erp-learning-scheduler", daemon=True).start()
+    logger.info("ERP learning scheduler started (checks every %ss)", TICK_SECONDS)

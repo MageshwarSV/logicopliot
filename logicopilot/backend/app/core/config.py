@@ -94,6 +94,8 @@ class Settings(BaseSettings):
     # 4S office hours, so a job is never opened while someone works on it. Per run: ERP_LEARNING_BATCH jobs.
     erp_learning_hours: str = "20-8"
     erp_learning_batch: int = 5
+    # How often the night schedule starts a run inside ERP_LEARNING_HOURS (app/core/erp_learning_scheduler.py).
+    erp_learning_every_minutes: int = 60
     # Phase 6 (app/core/erp_learning_suggest.py): a correction becomes a suggested skill when at least
     # MIN_JOBS corrected jobs ended with the same value and MIN_SHARE of the jobs in scope did.
     erp_learning_min_jobs: int = 3

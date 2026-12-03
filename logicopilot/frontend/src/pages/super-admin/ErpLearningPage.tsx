@@ -12,6 +12,8 @@ import { Link } from "react-router-dom";
 import { Alert } from "../../components/ui/Alert";
 import * as api from "../../api/erpLearning";
 import type { Correction, LearningSummary } from "../../api/erpLearning";
+import * as skillsApi from "../../api/skills";
+import type { LearningRun } from "../../api/skills";
 import { formatDateTime } from "../../utils/dateTime";
 import { LockIcon } from "../../components/ui/icons";
 
@@ -201,26 +203,73 @@ export function LearningChanges() {
   );
 }
 
-const RUN_KIND: Record<string, string> = { pull: "Final data pulled", compare: "Compared", suggest: "Skills suggested", show_me: "Show me" };
+const RUN_KIND: Record<string, string> = { shadow: "Learning run", pull: "Final data pulled", compare: "Compared", suggest: "Skills suggested", show_me: "Show me" };
 
-/** Skill Studio > Night runs: the learning run log (pull, compare, suggest, show me). */
+/** Skill Studio > Night runs: each learning run (night schedule or Run now) with the jobs it took and
+ *  what came of each, then the detailed log (pull, compare, suggest, show me). */
 export function NightRuns() {
   const [runs, setRuns] = useState<LearningSummary["runs"] | null>(null);
+  const [learning, setLearning] = useState<LearningRun[] | null>(null);
   const [error, setError] = useState("");
-  useEffect(() => { api.getSummary("").then((s) => setRuns(s.runs)).catch((e) => setError(errText(e, "Could not load the runs."))); }, []);
+  const load = useCallback(() => {
+    skillsApi.getLearningRuns().then(setLearning).catch((e) => setError(errText(e, "Could not load the learning runs.")));
+    api.getSummary("").then((s) => setRuns(s.runs)).catch((e) => setError(errText(e, "Could not load the runs.")));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const going = learning?.some((r) => r.status === "requested" || r.status === "running");
+  useEffect(() => {
+    if (!going) return;
+    const t = window.setInterval(load, 10000);
+    return () => window.clearInterval(t);
+  }, [going, load]);
+  const tone: Record<string, string> = { done: "text-emerald-700", failed: "text-rose-700", skipped: "text-slate-500", requested: "text-amber-700", running: "text-amber-700" };
   return (
     <div className="space-y-5">
       <div>
         <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Night runs</h2>
-        <p className="mt-1 text-sm text-slate-500">Each learning run: final data pulled from the ERP, compared with what Cargora sent, skills suggested, and show-me runs.</p>
+        <p className="mt-1 text-sm text-slate-500">Each learning run - started by the night schedule or by Run now (Settings › Switches): the jobs it took from the ERP and what came of them.</p>
       </div>
       {error && <Alert>{error}</Alert>}
       <div className={card}>
-        {runs === null ? <p className="text-sm text-slate-400">Loading…</p> : runs.length === 0 ? (
-          <p className="text-sm text-slate-500">No runs yet. They start once learning is switched on in Settings › Switches.</p>
+        <h3 className="mb-3 text-base font-semibold text-slate-900 dark:text-slate-100">Learning runs</h3>
+        {learning === null ? <p className="text-sm text-slate-400">Loading…</p> : learning.length === 0 ? (
+          <p className="text-sm text-slate-500">No learning run yet. Use Run now in Settings › Switches to test one, or switch learning on for the night schedule.</p>
         ) : (
           <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
-            <thead><tr><th className={th}>Run</th><th className={th}>Started</th><th className={th}>Status</th><th className={th}>Counts</th></tr></thead>
+            <thead><tr><th className={th}>Started by</th><th className={th}>When</th><th className={th}>Status</th><th className={th}>Jobs</th></tr></thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {learning.map((r) => {
+                const pulled = new Map((r.result?.pulls || []).flatMap((p) => p.jobs.map((j) => [j.job_no, j] as const)));
+                return (
+                  <tr key={r.id}>
+                    <td className={td}><span className="font-medium">{r.trigger === "manual" ? "Run now" : "Night schedule"}</span>{r.by && <div className="text-xs text-slate-500">{r.by}{r.limit ? ` · ${r.limit} job${r.limit === 1 ? "" : "s"}` : ""}</div>}</td>
+                    <td className={td}>{formatDateTime(r.started_at || r.requested_at || "")}{r.finished_at && <div className="text-xs text-slate-500">ended {formatDateTime(r.finished_at)}</div>}</td>
+                    <td className={td}><span className={`font-semibold ${tone[r.status] || ""}`}>{r.status}</span>{r.error && <div className="max-w-sm break-words text-xs text-rose-600">{r.error.slice(0, 300)}</div>}</td>
+                    <td className={td}>
+                      {(r.result?.due || []).length === 0 ? <span className="text-xs text-slate-400">{r.status === "done" ? "no job was due" : ""}</span> : (
+                        <ul className="space-y-0.5 text-xs">
+                          {(r.result?.due || []).map((d) => {
+                            const j = pulled.get(d.job_no);
+                            return <li key={d.job_no}><span className="font-mono">{d.job_no}</span> · {d.age_days} days
+                              {" · "}{j?.snapshot ? <span className="text-emerald-700">downloaded</span> : j?.error ? <span className="text-rose-600">{j.error.slice(0, 80)}</span> : <span className="text-slate-400">not downloaded</span>}</li>;
+                          })}
+                        </ul>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div className={card}>
+        <h3 className="mb-3 text-base font-semibold text-slate-900 dark:text-slate-100">Detailed log</h3>
+        {runs === null ? <p className="text-sm text-slate-400">Loading…</p> : runs.length === 0 ? (
+          <p className="text-sm text-slate-500">Nothing yet.</p>
+        ) : (
+          <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
+            <thead><tr><th className={th}>Step</th><th className={th}>Started</th><th className={th}>Status</th><th className={th}>Counts</th></tr></thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {runs.map((r) => (
                 <tr key={r.id}>
