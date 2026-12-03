@@ -1,0 +1,73 @@
+"""The bond document pack: which warehouse a job is for, and where each value comes from.
+
+Three forms are printed together for a warehoused import - a Note for Order, the transfer FORM
+and a Space Certificate - and they mix three kinds of value: a customer's standing warehouse
+details, what the job already knows, and the few that only exist after the bill of entry is
+assessed. These tests hold the two decisions that can put the WRONG value on a customs form.
+"""
+from app.core.bond_documents import JOB_FIELDS, TYPED_FIELDS, choose_profile, pick_value
+
+
+class Warehouse:
+    """Stands in for BondProfile - choose_profile reads only the code."""
+
+    def __init__(self, warehouse_code, branch_label=""):
+        self.warehouse_code = warehouse_code
+        self.branch_label = branch_label
+
+
+SRIPERUMBUDUR = Warehouse("CDL1R019", "Sriperumbudur")
+DEVANAHALLI = Warehouse("", "Devanahalli")
+
+
+def test_one_warehouse_needs_no_choosing():
+    assert choose_profile([SRIPERUMBUDUR], "") is SRIPERUMBUDUR
+
+
+def test_the_operators_choice_wins():
+    assert choose_profile([SRIPERUMBUDUR, Warehouse("CDL1R036")], "CDL1R036").warehouse_code == "CDL1R036"
+
+
+def test_two_warehouses_and_no_choice_picks_NEITHER():
+    """Foxconn Hon Hai files against Sriperumbudur and against Devanahalli on DIFFERENT general
+    bonds. Picking the first would print one branch's bond number on the other branch's
+    declaration - the form prints blank instead, and the screen asks."""
+    assert choose_profile([SRIPERUMBUDUR, DEVANAHALLI], "") is None
+
+
+def test_a_choice_that_no_longer_exists_picks_nothing():
+    """The warehouse was switched off, or the code was corrected. Blank, never a stand-in."""
+    assert choose_profile([SRIPERUMBUDUR], "GONE") is None
+
+
+def test_no_warehouse_at_all_is_not_an_error():
+    assert choose_profile([], "") is None
+    assert choose_profile([], "CDL1R019") is None
+
+
+def test_a_blank_copy_of_a_field_never_beats_a_filled_one():
+    """The HBL number is marked on the bill of lading AND copied onto the invoice and the
+    packing list, and the copies often come back empty."""
+    values = {"Gross Wt Unit": "", "Gross Weight Unit": "KGS"}
+    assert pick_value(values, ("Gross Wt Unit", "Gross Weight Unit")) == "KGS"
+
+
+def test_whitespace_only_is_blank():
+    assert pick_value({"HBL No": "   "}, ("HBL No",)) == ""
+
+
+def test_a_field_nothing_has_comes_back_empty_not_missing():
+    assert pick_value({}, ("HBL No",)) == ""
+
+
+def test_the_assessment_values_are_typed_never_read_from_the_job():
+    """They come off the bill of entry after filing; the job only has the INVOICE value, and
+    an invoice value printed as an assessable value is a wrong declaration."""
+    for field in ("be_no", "be_date", "assessable_value", "duty_amount"):
+        assert field in TYPED_FIELDS
+        assert field not in JOB_FIELDS
+
+
+def test_the_job_supplies_what_it_actually_knows():
+    for field in ("hbl_no", "invoice_no", "invoice_date", "packages", "gross_weight"):
+        assert field in JOB_FIELDS

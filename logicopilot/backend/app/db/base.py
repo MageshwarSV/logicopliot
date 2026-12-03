@@ -51,6 +51,7 @@ from app.models.screen_layout import ScreenLayout, ScreenLayoutHistory  # noqa: 
 from app.models.erp_mapping import ErpDocSample, ErpField, ErpFieldMark, ErpMappingHistory, ErpWorkbook  # noqa: F401
 from app.models.skill import Skill, SkillNote, SkillRule, SkillSet  # noqa: F401
 from app.models.returnable_default import ReturnableRowDefault  # noqa: F401
+from app.models.bond_profile import BondProfile  # noqa: F401
 
 # Importing this installs the before_flush listener that writes a job's history. It
 # lives here so every entry point that touches the database gets it - the API, the
