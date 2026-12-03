@@ -18,7 +18,7 @@ See app/core/skill_library.py.
   GET   /skills/templates/{id}          one template's set-up: pages and fields, ERP screens
   POST  /skills/rules/{id}/test         run the rule on the template's recent jobs (changes nothing)
   GET   /skills/apply                   customers: apply switch, approved skills, preview numbers
-  PUT   /skills/apply/{tenant_id}       switch applying skills on / off for one customer (phase 7)
+  PUT   /skills/apply/{tenant_id}       apply created / Cargora-learned skills on / off for one customer
   POST  /skills/apply/all-off           switch applying off for every customer
   PUT   /skills/learning                the nightly learning run on / off
 """
@@ -49,6 +49,12 @@ _EXT = {"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mp4": ".m4a", "audio/
 STATUSES = ("draft", "approved", "paused", "retired")
 
 
+def _origin(r: SkillRule) -> str:
+    from app.core.skill_apply import origin
+
+    return origin(r)
+
+
 def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
               templates: dict[str, str] | None = None) -> dict:
     sk = skills.get(r.skill_id)
@@ -59,6 +65,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "tenant_name": tenants.get(r.tenant_id or "", ""), "erp_name": r.erp_name,
         "applies_in": r.applies_in or "cargora", "stream": r.stream or "", "party_name": r.party_name or "",
         "direction": r.direction or "", "mode": r.mode or "", "level": skill_scope.level(r),
+        "origin": _origin(r),
         "specificity": skill_scope.specificity(r),
         "job_field": r.job_field or "", "job_field_display": r.job_field_display or "",
         "example_job_id": r.example_job_id, "template_id": r.template_id,
@@ -348,12 +355,13 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
     from app.core import skill_apply
 
     use = skill_apply.stats(db, [r.id for r in rows])
-    applying = {t.id for t in db.query(Tenant.id).filter(Tenant.skills_apply_enabled.is_(True))}
+    applying = {t.id: skill_apply.allowed_kinds(t) for t in db.query(Tenant).filter(
+        (Tenant.skills_apply_enabled.is_(True)) | (Tenant.skills_apply_learned_enabled.is_(True)))}
     out = []
     for r in rows:
         item = _rule_out(r, skills, tenants, templates)
         item["use"] = use.get(r.id, {"right": 0, "wrong": 0, "waiting": 0, "applied": 0})
-        item["customer_applying"] = bool(r.tenant_id and r.tenant_id in applying)
+        item["customer_applying"] = bool(r.tenant_id and item["origin"] in applying.get(r.tenant_id, set()))
         n = notes.get(r.note_id or "")
         item["note"] = ({"source": n.source, "transcript": n.transcript, "english": n.english,
                          "has_audio": bool(n.audio_path)} if n else None)
@@ -664,18 +672,28 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     are its own, and how often they were right when the ERP's final data was compared (preview)."""
     from app.core import skill_apply
 
-    rules = db.query(SkillRule.id, SkillRule.tenant_id, SkillRule.status).filter(
-        SkillRule.status.in_(["approved", "paused"]), SkillRule.tenant_id.isnot(None)).all()
+    from app.core.erp_learning_suggest import LEARNED_BY
+
+    rules = db.query(SkillRule.id, SkillRule.tenant_id, SkillRule.status, SkillRule.taught_by_name).filter(
+        SkillRule.status.in_(["approved", "paused"])).all()
     use = skill_apply.stats(db, [r.id for r in rules])
-    per: dict[str, dict] = {}
-    for rid, tid, status in rules:
-        p = per.setdefault(tid, {"approved": 0, "paused": 0, "right": 0, "wrong": 0, "applied": 0})
+
+    def blank() -> dict:
+        return {"approved": 0, "paused": 0, "right": 0, "wrong": 0, "applied": 0}
+    per: dict[tuple[str, str], dict] = {}
+    trade = {"created": 0, "learned": 0}
+    for rid, tid, status, by in rules:
+        kind = "learned" if by == LEARNED_BY else "created"
+        if not tid:
+            trade[kind] += status == "approved"
+            continue
+        p = per.setdefault((tid, kind), blank())
         p[status] += 1
         for k in ("right", "wrong", "applied"):
             p[k] += use.get(rid, {}).get(k, 0)
-    trade = db.query(func.count(SkillRule.id)).filter(SkillRule.status == "approved", SkillRule.tenant_id.is_(None)).scalar() or 0
-    customers = [{"id": t.id, "name": t.name, "enabled": bool(t.skills_apply_enabled),
-                  **per.get(t.id, {"approved": 0, "paused": 0, "right": 0, "wrong": 0, "applied": 0})}
+    customers = [{"id": t.id, "name": t.name,
+                  "created": {"enabled": bool(t.skills_apply_enabled), **per.get((t.id, "created"), blank())},
+                  "learned": {"enabled": bool(t.skills_apply_learned_enabled), **per.get((t.id, "learned"), blank())}}
                  for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all()]
     from app.core.system_settings import get_system_settings
     from app.models.erp_learning import ErpLearningRun
@@ -694,6 +712,7 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
 
 class ApplyIn(BaseModel):
     enabled: bool
+    kind: str = "created"          # created (taught by a person) | learned (Cargora, from ERP corrections)
 
 
 @router.put("/apply/{tenant_id}")
@@ -705,10 +724,14 @@ def apply_switch(tenant_id: str, payload: ApplyIn, db: Session = Depends(get_db)
     t = db.get(Tenant, tenant_id)
     if t is None:
         raise HTTPException(status_code=404, detail="No such customer")
-    t.skills_apply_enabled = payload.enabled
+    if payload.kind not in ("created", "learned"):
+        raise HTTPException(status_code=400, detail="kind must be created or learned")
+    col = "skills_apply_enabled" if payload.kind == "created" else "skills_apply_learned_enabled"
+    setattr(t, col, payload.enabled)
     db.commit()
-    logging.getLogger(__name__).info("skills apply %s for %s by %s", "ON" if payload.enabled else "OFF", t.name, user.email)
-    return {"id": t.id, "enabled": t.skills_apply_enabled}
+    logging.getLogger(__name__).info("%s skills apply %s for %s by %s", payload.kind, "ON" if payload.enabled else "OFF",
+                                     t.name, user.email)
+    return {"id": t.id, "kind": payload.kind, "enabled": bool(getattr(t, col))}
 
 
 class LearningIn(BaseModel):
@@ -736,10 +759,11 @@ def learning_switch(payload: LearningIn, db: Session = Depends(get_db), user: Us
 
 @router.post("/apply/all-off")
 def apply_all_off(db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
-    """Stop applying skills for every customer at once (they stay approved; preview goes on)."""
+    """Stop applying skills - both kinds - for every customer at once (they stay approved; preview goes on)."""
     import logging
 
-    n = db.query(Tenant).filter(Tenant.skills_apply_enabled.is_(True)).update({"skills_apply_enabled": False})
+    n = (db.query(Tenant).filter((Tenant.skills_apply_enabled.is_(True)) | (Tenant.skills_apply_learned_enabled.is_(True)))
+         .update({"skills_apply_enabled": False, "skills_apply_learned_enabled": False}, synchronize_session=False))
     db.commit()
     logging.getLogger(__name__).info("skills apply OFF for all (%d customers) by %s", n, user.email)
     return {"switched_off": n}

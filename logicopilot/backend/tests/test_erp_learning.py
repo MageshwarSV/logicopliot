@@ -428,7 +428,7 @@ def test_learning_switch_and_apply_all_off_in_skill_studio(client, db_session):
     from tests.conftest import login, make_tenant, make_user
 
     t = make_tenant(db_session, name="Switch Co")
-    t.skills_apply_enabled = True
+    t.skills_apply_enabled = t.skills_apply_learned_enabled = True
     db_session.commit()
     make_user(db_session, role=SUPER_ADMIN, email="sa-switch@x.com")
     login(client, "sa-switch@x.com")
@@ -440,4 +440,4 @@ def test_learning_switch_and_apply_all_off_in_skill_studio(client, db_session):
     assert lr["on"] and lr["changed_at"] and lr["hours"]
     assert client.post("/api/v1/skills/apply/all-off").json()["switched_off"] >= 1
     db_session.refresh(t)
-    assert t.skills_apply_enabled is False
+    assert t.skills_apply_enabled is False and t.skills_apply_learned_enabled is False

@@ -4,7 +4,8 @@
     approved skill that applies to the job is checked - would it have been right? One
     SkillJobCheck per (skill, job): what Cargora sent, what the skill says, what the ERP ended with,
     verdict "right" / "wrong".
-7.2 APPLY (only a customer the Cargora team switched on: Tenant.skills_apply_enabled): when the ERP
+7.2 APPLY (only a customer the Cargora team switched on - Tenant.skills_apply_enabled for created skills,
+    Tenant.skills_apply_learned_enabled for Cargora-learned ones): when the ERP
     Excel is built, an approved skill sets its field's value IN THE WORKBOOK ONLY - the job keeps what
     was read, like Auto ERP's fills. A value the operator corrected by hand is never overridden.
 7.3 WATCH: a skill whose last WATCH_LAST verdicts hold fewer than SKILL_MIN_ACCURACY right (with at
@@ -49,8 +50,25 @@ def _importer_matches(rule_importer: str, job_importer: str) -> bool:
     return bool(want and have and (want in have or have in want))
 
 
-def skills_for_job(db: Session, job, *, statuses: tuple[str, ...] = ("approved",), importer: str | None = None) -> dict:
-    """job_field -> the one skill that sets it on this job (the most specific)."""
+def origin(rule) -> str:
+    """"learned" (Cargora suggested it from ERP corrections) or "created" (a person taught it)."""
+    from app.core.erp_learning_suggest import LEARNED_BY
+
+    return "learned" if (rule.taught_by_name or "") == LEARNED_BY else "created"
+
+
+def allowed_kinds(tenant) -> set[str]:
+    """The kinds of skill this customer is switched on for."""
+    if tenant is None:
+        return set()
+    return ({"created"} if getattr(tenant, "skills_apply_enabled", False) else set()) | \
+        ({"learned"} if getattr(tenant, "skills_apply_learned_enabled", False) else set())
+
+
+def skills_for_job(db: Session, job, *, statuses: tuple[str, ...] = ("approved",), importer: str | None = None,
+                   kinds: set[str] | None = None) -> dict:
+    """job_field -> the one skill that sets it on this job (the most specific). kinds: only these
+    kinds of skill ("created" / "learned"); None = both."""
     from app.core.erp_learning import _importer
     from app.models.skill import SkillRule
     from app.models.template_group import TemplateGroup
@@ -66,6 +84,8 @@ def skills_for_job(db: Session, job, *, statuses: tuple[str, ...] = ("approved",
     for r in rules:
         value = str((r.then or {}).get("value") or "").strip()
         if not value or (r.when or []):
+            continue
+        if kinds is not None and origin(r) not in kinds:
             continue
         if r.template_id and r.template_id != job.group_id:
             continue
@@ -87,10 +107,10 @@ def apply_to_values(db: Session, job, values: dict) -> list[str]:
     from app.models.skill import SkillJobCheck
     from app.models.tenant import Tenant
 
-    tenant = db.get(Tenant, job.tenant_id)
-    if tenant is None or not getattr(tenant, "skills_apply_enabled", False):
+    kinds = allowed_kinds(db.get(Tenant, job.tenant_id))
+    if not kinds:
         return []
-    skills = skills_for_job(db, job)
+    skills = skills_for_job(db, job, kinds=kinds)
     if not skills:
         return []
     by_hand = {fv.label_name for fv in db.query(JobFieldValue.label_name).filter(

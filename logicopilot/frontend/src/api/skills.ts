@@ -35,7 +35,7 @@ export interface SkillRule {
   id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
   plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
   tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
-  direction: string; mode: string; level: SkillLevel; specificity: number; updated_at: string | null;
+  direction: string; mode: string; level: SkillLevel; specificity: number; updated_at: string | null; origin: SkillOrigin;
   job_field: string; job_field_display: string; example_job_id: string | null;
   template_id: string | null; template_name: string; page_key: string; page_name: string; erp_screen: string;
   tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
@@ -93,15 +93,18 @@ export const testRule = (id: string) =>
   apiClient.post<{ result: TestResult; rule: SkillRule }>(`/skills/rules/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
 
 /** Phase 7 - apply approved skills to a customer's ERP Excel (off = preview only). */
-export interface ApplyCustomer { id: string; name: string; enabled: boolean; approved: number; paused: number; right: number; wrong: number; applied: number }
+/** created = taught by a person; learned = suggested by Cargora from ERP corrections, then approved. */
+export type SkillOrigin = "created" | "learned";
+export interface ApplyKind { enabled: boolean; approved: number; paused: number; right: number; wrong: number; applied: number }
+export interface ApplyCustomer { id: string; name: string; created: ApplyKind; learned: ApplyKind }
 export interface LearningState {
   on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
   last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
 }
-export interface ApplyOverview { learning: LearningState; customers: ApplyCustomer[]; trade_wide_approved: number; watch: { last: number; min_checks: number; min_accuracy: number } }
+export interface ApplyOverview { learning: LearningState; customers: ApplyCustomer[]; trade_wide_approved: Record<SkillOrigin, number>; watch: { last: number; min_checks: number; min_accuracy: number } }
 export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then((r) => r.data);
 export const setLearning = (on: boolean) =>
   apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
 export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);
-export const setApply = (tenantId: string, enabled: boolean) =>
-  apiClient.put<{ id: string; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled }).then((r) => r.data);
+export const setApply = (tenantId: string, kind: SkillOrigin, enabled: boolean) =>
+  apiClient.put<{ id: string; kind: SkillOrigin; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled, kind }).then((r) => r.data);

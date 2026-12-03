@@ -55,9 +55,13 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     auto_erp_rules: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Skill Studio phase 7 (app/core/skill_apply.py): off = approved skills are only previewed
     # (checked against the ERP's final values); on = they set values in this customer's ERP Excel.
-    # Switched by the Cargora team (Super Admin) in Skill Studio > Apply to jobs.
+    # One switch per kind of skill, flipped by the Cargora team in Skill Studio > Learn & apply:
+    # skills_apply_enabled = CREATED skills (taught by a person), skills_apply_learned_enabled =
+    # CARGORA-LEARNED skills (suggested from ERP corrections, then approved).
     skills_apply_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
                                                        server_default="false")
+    skills_apply_learned_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                                               server_default="false")
     # The one key that gets this tenant's IRN Pending link working (see
     # app/api/v1/public_irn.py) - generated once from the Super Admin dashboard's "Generate
     # Link" button and never rotated automatically, so a link already handed out keeps

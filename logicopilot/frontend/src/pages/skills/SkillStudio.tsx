@@ -912,6 +912,7 @@ const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
   paused: ["Paused", "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300"],
   retired: ["Retired", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
 };
+const ORIGIN_LABEL: Record<"created" | "learned", string> = { created: "Created skills", learned: "Cargora-learned skills" };
 const NOTE_SOURCE = { voice: "taught by voice", text: "typed", erp: "suggested from ERP corrections" } as const;
 const shownStatus = (r: SkillRule): ShownStatus => (r.status === "draft" && r.tested_at ? "tested" : r.status);
 
@@ -967,6 +968,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
   const [customer, setCustomer] = useState("");
   const [operation, setOperation] = useState("");
   const [status, setStatus] = useState<"" | ShownStatus>("");
+  const [kind, setKind] = useState<"" | "created" | "learned">("");
   const [layout, setLayout] = useState<"list" | "cards">("list");
   const [page, setPage] = useState(1);
   const [opened, setOpened] = useState<string | null>(null);   // the row showing its full card
@@ -981,7 +983,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
     api.listRules({ skill_id: skillId || undefined })
       .then(setRules).catch((e) => setError(apiError(e, "Could not load the skills.")));
   }, [skillId]);
-  useEffect(() => { setPage(1); }, [q, level, customer, operation, status]);
+  useEffect(() => { setPage(1); }, [q, level, customer, operation, status, kind]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -999,16 +1001,17 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
       && (skip === "level" || !level || r.level === level)
       && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
       && (!operation || operationText(r) === operation)
+      && (!kind || r.origin === kind)
       && (status ? shownStatus(r) === status : r.status !== "retired");
   };
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const r of all) if (matches(r, "level")) c[r.level] = (c[r.level] || 0) + 1;
     return c;
-  }, [all, q, customer, operation, status]);
+  }, [all, q, customer, operation, status, kind]);
   const list = useMemo(() => all.filter((r) => matches(r))
     .sort((a, b) => (b.updated_at || b.created_at || "").localeCompare(a.updated_at || a.created_at || "")),
-  [all, q, level, customer, operation, status]);
+  [all, q, level, customer, operation, status, kind]);
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   const rows = list.slice((page - 1) * PAGE, page * PAGE);
 
@@ -1066,6 +1069,11 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
         <select value={operation} onChange={(e) => setOperation(e.target.value)} className={select} aria-label="Operation">
           <option value="">Every operation</option>
           {operations.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+        <select value={kind} onChange={(e) => setKind(e.target.value as "" | "created" | "learned")} className={select} aria-label="Kind">
+          <option value="">Both kinds</option>
+          <option value="created">Created skills</option>
+          <option value="learned">Cargora-learned skills</option>
         </select>
         <select value={status} onChange={(e) => setStatus(e.target.value as ShownStatus | "")} className={select} aria-label="Status">
           <option value="">Not retired</option>
@@ -1128,7 +1136,10 @@ function AllSkills({ skillId, title, description, onChanged, onTeach }: {
                             <span className="block font-semibold text-slate-900 hover:text-violet-700 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</span>
                             {r.plain && <span className="line-clamp-2 text-xs text-slate-500">{r.plain}</span>}
                           </button>
-                          <span className="mt-1 block text-[11px] text-slate-400">
+                          <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                            <span className={`rounded px-1.5 py-0.5 font-semibold ${r.origin === "learned" ? "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
+                              {r.origin === "learned" ? "Cargora learned" : "Created"}
+                            </span>
                             {r.skill_name}{r.note ? ` · ${NOTE_SOURCE[r.note.source]}` : ""}
                           </span>
                         </td>
@@ -1314,15 +1325,16 @@ function ApplyPanel() {
     setBusy("all"); setError("");
     try {
       await api.applyAllOff();
-      setData((d) => d && { ...d, customers: d.customers.map((x) => ({ ...x, enabled: false })) });
+      setData((d) => d && { ...d, customers: d.customers.map((x) => ({ ...x, created: { ...x.created, enabled: false }, learned: { ...x.learned, enabled: false } })) });
     } catch (e) { setError(apiError(e, "Could not switch them off.")); } finally { setBusy(null); }
   };
-  const flip = async (c: api.ApplyCustomer) => {
-    if (!c.enabled && !window.confirm(`Switch on skills for ${c.name}?\n\nTheir approved skills will set values in the ERP Excel of every new job sent to the ERP. The job screen keeps what was read, and values the operator corrected by hand are never changed.`)) return;
-    setBusy(c.id); setError("");
+  const flip = async (c: api.ApplyCustomer, kind: api.SkillOrigin) => {
+    const now = c[kind].enabled;
+    if (!now && !window.confirm(`Switch on ${ORIGIN_LABEL[kind].toLowerCase()} for ${c.name}?\n\nTheir approved ${ORIGIN_LABEL[kind].toLowerCase()} will set values in the ERP Excel of every new job sent to the ERP. The job screen keeps what was read, and values the operator corrected by hand are never changed.`)) return;
+    setBusy(`${c.id}-${kind}`); setError("");
     try {
-      const out = await api.setApply(c.id, !c.enabled);
-      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, enabled: out.enabled } : x)) });
+      const out = await api.setApply(c.id, kind, !now);
+      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, [kind]: { ...x[kind], enabled: out.enabled } } : x)) });
     } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
   };
   return (
@@ -1352,45 +1364,53 @@ function ApplyPanel() {
 
           <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
             <div className="max-w-3xl">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">2 · Apply skills to jobs (per customer)</h3>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">2 · Apply skills to jobs (per customer, per kind of skill)</h3>
               <p className="mt-1 text-sm text-slate-500">
-                Off: approved skills are only checked against what the ERP finally held (preview). On: they set their values in that
-                customer's ERP Excel. The job screen keeps what was read, and a value the operator corrected by hand always wins.
+                Two kinds of skill, switched separately: <b>created skills</b> (taught by a person) and <b>Cargora-learned skills</b>
+                (suggested from ERP corrections, then approved). Off: approved skills are only checked against what the ERP finally held
+                (preview). On: they set their values in that customer's ERP Excel. The job screen keeps what was read, and a value the
+                operator corrected by hand always wins.
               </p>
             </div>
-            <button type="button" className={btn} disabled={busy === "all" || !data.customers.some((c) => c.enabled)} onClick={allOff}>Switch all off</button>
+            <button type="button" className={btn} disabled={busy === "all" || !data.customers.some((c) => c.created.enabled || c.learned.enabled)} onClick={allOff}>Switch all off</button>
           </div>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
             <table className="w-full text-sm">
               <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
-                <th className="px-4 py-3">Customer</th><th className="py-3">Approved skills</th><th className="py-3">Paused</th>
-                <th className="py-3">Right when checked</th><th className="py-3">Applied</th><th className="py-3 pr-4 text-right">Apply skills</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="py-3">Created skills <span className="font-normal">(taught by a person)</span></th>
+                <th className="py-3 pr-4">Cargora-learned skills <span className="font-normal">(from ERP corrections)</span></th>
               </tr></thead>
               <tbody>
-                {data.customers.map((c) => {
-                  const checked = c.right + c.wrong;
-                  const pct = checked ? Math.round((c.right / checked) * 100) : null;
-                  return (
-                    <tr key={c.id} className="border-b border-slate-50 last:border-0 dark:border-slate-800">
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-50">{c.name}</td>
-                      <td className="py-3">{c.approved}</td>
-                      <td className="py-3">{c.paused ? <span className="text-orange-700 dark:text-orange-300">{c.paused}</span> : 0}</td>
-                      <td className="py-3">{pct === null ? <span className="text-slate-400">not checked yet</span>
-                        : <span className={pct >= data.watch.min_accuracy * 100 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>{pct}% ({c.right} of {checked})</span>}</td>
-                      <td className="py-3">{c.applied}</td>
-                      <td className="py-3 pr-4 text-right">
-                        <Switch on={c.enabled} busy={busy === c.id} onClick={() => flip(c)} />
-                      </td>
-                    </tr>
-                  );
-                })}
+                {data.customers.map((c) => (
+                  <tr key={c.id} className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
+                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-50">{c.name}</td>
+                    {(["created", "learned"] as const).map((kind) => {
+                      const k = c[kind];
+                      const checked = k.right + k.wrong;
+                      const pct = checked ? Math.round((k.right / checked) * 100) : null;
+                      return (
+                        <td key={kind} className="py-3 pr-4">
+                          <div className="flex items-start gap-3">
+                            <Switch on={k.enabled} busy={busy === `${c.id}-${kind}`} onClick={() => flip(c, kind)} />
+                            <div className="text-xs text-slate-500">
+                              <div>{k.approved} approved{k.paused > 0 && <span className="text-orange-700 dark:text-orange-300"> · {k.paused} paused</span>}</div>
+                              <div>{pct === null ? "not checked yet" : <span className={pct >= data.watch.min_accuracy * 100 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>right {pct}% ({k.right} of {checked})</span>}
+                                {k.applied > 0 && <> · applied {k.applied}</>}</div>
+                            </div>
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
           <p className="text-xs text-slate-500">
             Watch: a skill right on fewer than {Math.round(data.watch.min_accuracy * 100)}% of its last {data.watch.last} checked jobs
             (at least {data.watch.min_checks}) is paused by itself and stops applying until it is approved again.
-            {data.trade_wide_approved > 0 && <> {data.trade_wide_approved} approved trade-wide skill{data.trade_wide_approved === 1 ? "" : "s"} apply to every customer that is switched on.</>}
+            {data.trade_wide_approved.created + data.trade_wide_approved.learned > 0 && <> Trade-wide skills ({data.trade_wide_approved.created} created, {data.trade_wide_approved.learned} Cargora-learned) apply to every customer switched on for that kind.</>}
           </p>
         </>
       )}

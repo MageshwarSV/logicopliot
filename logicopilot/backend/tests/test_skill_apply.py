@@ -116,8 +116,36 @@ def test_apply_api_lists_customers_and_switches_one(client, db_session):
     login(client, "sa-apply@x.com")
     rows = client.get("/api/v1/skills/apply").json()["customers"]
     me = next(c for c in rows if c["id"] == t.id)
-    assert me["enabled"] is False and me["approved"] == 1
+    assert me["created"]["enabled"] is False and me["created"]["approved"] == 1 and me["learned"]["approved"] == 0
     assert client.put(f"/api/v1/skills/apply/{t.id}", json={"enabled": True}).json()["enabled"] is True
+    assert client.put(f"/api/v1/skills/apply/{t.id}", json={"enabled": True, "kind": "bad"}).status_code == 400
     listed = client.get("/api/v1/skills/rules").json()["rules"]
     mine = next(x for x in listed if x["tenant_id"] == t.id)
     assert mine["customer_applying"] is True and mine["use"]["right"] == 0
+
+
+def test_created_and_learned_skills_have_separate_switches(db_session):
+    from app.core.erp_learning_suggest import LEARNED_BY
+
+    t, g, j = _setup(db_session)
+    created = _skill(db_session, t, g, value="1.0", party="")                     # taught by a person
+    learned = _skill(db_session, t, g, value="0.018", taught_by_name=LEARNED_BY)  # Cargora, from ERP corrections
+    assert sa.origin(created) == "created" and sa.origin(learned) == "learned"
+
+    t.skills_apply_enabled = True                                                  # created skills only
+    db_session.commit()
+    values = {"insurance_percentage": "1.125"}
+    sa.apply_to_values(db_session, j, values)
+    assert values["insurance_percentage"] == "1.0"                                 # the learned one is not used
+
+    t.skills_apply_enabled, t.skills_apply_learned_enabled = False, True           # learned skills only
+    db_session.commit()
+    values = {"insurance_percentage": "1.125"}
+    sa.apply_to_values(db_session, j, values)
+    assert values["insurance_percentage"] == "0.018"
+
+    t.skills_apply_enabled = True                                                  # both: the most specific wins
+    db_session.commit()
+    values = {"insurance_percentage": "1.125"}
+    sa.apply_to_values(db_session, j, values)
+    assert values["insurance_percentage"] == "0.018"
