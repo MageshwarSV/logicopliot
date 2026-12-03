@@ -68,7 +68,16 @@ LOGIN = b"""<html><body><div id=app></div><script>
 document.getElementById('app').innerHTML = '<input type=text id=u><input type=password id=p><button id=go>Login</button>';
 document.getElementById('go').onclick = async () => {
   await fetch('/Home/ValidateUser', {method:'POST'});
-  location = document.getElementById('u').value === 'dup' ? '/Dup' : '/Home';
+  const u = document.getElementById('u').value;
+  if (u === 'branch') {      // Live IMPEX Pro style second step on the same /Login address
+    document.getElementById('app').innerHTML = '<p>Hi Cargora Mumbai,</p><select id=br><option>Bangalore</option><option>Chennai</option></select><button id=sub>Submit</button>';
+    document.getElementById('sub').onclick = async () => {
+      await fetch('/Login/SubmitBranch', {method:'POST'});
+      location = '/Home?b=' + document.getElementById('br').value;
+    };
+    return;
+  }
+  location = u === 'dup' ? '/Dup' : '/Home';
 };
 </script></body></html>"""
 HOME = b"""<html><head><title>Logi-Sys PRO</title></head><body>
@@ -104,7 +113,7 @@ class _Erp(BaseHTTPRequestHandler):
             self.send_header("Location", "/Login")
             self.end_headers()
             return
-        self._send({"/Home": HOME, "/Dup": DUP}.get(self.path, LOGIN))
+        self._send({"/Home": HOME, "/Dup": DUP}.get(self.path.split("?")[0], LOGIN))
 
     def do_POST(self):  # noqa: N802
         _Erp.hits.append(("POST", self.path))
@@ -169,3 +178,31 @@ def test_first_look_stops_when_already_logged_in(db_session, fake_erp, tmp_path,
     assert ("POST", "/Session/Continue") not in _Erp.hits
     run = db_session.get(ErpMapRun, report["run_id"])
     assert run.status == "failed" and db_session.query(ErpMapScreen).count() == 0
+
+
+def test_first_look_answers_the_branch_step(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="branch", password="pw", branch="chennai")
+    assert report["error"] == "" and report["login"] == "ok"
+    assert report["branch_step"] == {"shown": "Bangalore", "options": ["Bangalore", "Chennai"], "chosen": "Chennai"}
+    assert ("GET", "/Home?b=Chennai") in _Erp.hits and ("POST", "/Login/SubmitBranch") in _Erp.hits
+    assert db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="home").one().title == "Dashboard"
+
+
+def test_first_look_branch_not_in_list_stops(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="branch", password="pw", branch="Delhi")
+    assert "not in the list" in report["error"] and "Chennai" in report["error"]
+    assert ("POST", "/Login/SubmitBranch") not in _Erp.hits
+
+
+def test_a_second_first_look_replaces_an_unreviewed_home(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    for _ in range(2):
+        assert ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="explorer", password="pw")["error"] == ""
+    home = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="home").one()
+    assert home.status == "discovered"
+    assert db_session.query(ErpMapElement).filter_by(screen_id=home.id, status="missing").count() == 0

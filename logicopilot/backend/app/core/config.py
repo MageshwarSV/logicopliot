@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     liveimpex_explorer_url: str = ""
     liveimpex_explorer_user: str = ""
     liveimpex_explorer_password: str = ""
+    # The branch to log in to when the ERP asks (Live IMPEX Pro's second login step). Empty = the
+    # branch the ERP shows first. The CLI's --branch overrides it.
+    liveimpex_explorer_branch: str = ""
     # Logged-in ERP browser state and the ERP login/tab lock files (see erp_sessions_dir()).
     # Empty = uploads_dir/erp_sessions, as before. On a split setup the ERP server sets a LOCAL
     # path: uploads_dir is then a shared NFS folder, and these are cookies + flock files that only

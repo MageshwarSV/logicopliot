@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from app.core import erp_screen_map as esm
 from app.core.config import get_settings
-from app.models.erp_screen_map import ErpMapRun, ErpMapScreen, ErpScreenMap
+from app.models.erp_screen_map import ErpMapElement, ErpMapLink, ErpMapRun, ErpMapScreen, ErpScreenMap
 
 logger = logging.getLogger(__name__)
 
@@ -257,9 +257,67 @@ def _visible_password(page):
     return None
 
 
-def do_login(page, url: str, user: str, password: str, guard: RequestGuard) -> tuple[bool, str]:
-    """Open the login page, fill the user and password, press the login button (or Enter).
-    (True, "") when the password box is gone afterwards; (False, why) otherwise."""
+def _on_login_url(page) -> bool:
+    return urlparse(page.url).path.rstrip("/").lower().endswith(("/login", "/logon", "/signin"))
+
+
+def _branch_step(page):
+    """The second login step some ERPs show (Live IMPEX Pro: "Hi <user>", company, a branch
+    dropdown, Submit). Returns the visible Submit button when the step is on screen, else None."""
+    sub = page.locator("button:text-is('Submit'), input[type=submit][value='Submit']")
+    for i in range(min(sub.count(), 5)):
+        if sub.nth(i).is_visible():
+            has_pick = (page.locator("[id^=react-select][id$=-input]").count() > 0
+                        or page.locator("select:visible").count() > 0)
+            return sub.nth(i) if has_pick else None
+    return None
+
+
+def _choose_branch(page, wanted: str) -> dict:
+    """Read the branch list and pick `wanted` (empty = keep the one shown). Opening the list and
+    picking an entry only chooses where to log in; it changes no data. Returns what it saw."""
+    info: dict = {"shown": "", "options": [], "chosen": ""}
+    native = page.locator("select:visible")
+    if native.count():
+        sel = native.first
+        info["options"] = [o.strip() for o in sel.locator("option").all_inner_texts() if o.strip()][:200]
+        info["shown"] = sel.evaluate("e => e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : ''").strip()
+        if wanted:
+            match = next((o for o in info["options"] if o.lower() == wanted.lower()), None)
+            if match:
+                sel.select_option(label=match)
+        info["chosen"] = sel.evaluate("e => e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : ''").strip()
+        return info
+    shown = page.locator("[class*=singleValue], [class*=single-value]")
+    info["shown"] = shown.first.inner_text().strip() if shown.count() else ""
+    inp = page.locator("[id^=react-select][id$=-input]").first
+    try:
+        inp.click()                                  # opens the list (react-select)
+        page.wait_for_timeout(600)
+        opts = page.locator("[id^=react-select][id*=-option-], [class*=option]")
+        info["options"] = [t.strip() for t in opts.all_inner_texts() if t.strip()][:200]
+        match = None
+        if wanted:
+            for i in range(min(opts.count(), 200)):
+                if opts.nth(i).inner_text().strip().lower() == wanted.lower():
+                    match = opts.nth(i)
+                    break
+        if match is not None:
+            match.click()
+        else:
+            page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+    except Exception:  # noqa: BLE001 - keep the branch shown
+        pass
+    info["chosen"] = shown.first.inner_text().strip() if shown.count() else info["shown"]
+    return info
+
+
+def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
+             branch: str = "", report: dict | None = None) -> tuple[bool, str]:
+    """Open the login page, fill the user and password, press the login button (or Enter), and
+    answer a branch step when one comes (pick `branch`, empty = keep the one shown, then Submit).
+    (True, "") once the browser has left the login page; (False, why) otherwise."""
     page.goto(url, wait_until="domcontentloaded", timeout=LOGIN_WAIT_MS)
     page.wait_for_selector("input[type=password]", state="visible", timeout=LOGIN_WAIT_MS)
     pwd = _visible_password(page)
@@ -286,15 +344,28 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard) -> t
             break
     if not pressed:
         pwd.press("Enter")
+    branch_done = False
     deadline = time.time() + LOGIN_WAIT_MS / 1000
     while time.time() < deadline:
         page.wait_for_timeout(1000)
-        text = page_text(page)
-        if ALREADY_LOGGED_IN.search(text):
+        if ALREADY_LOGGED_IN.search(page_text(page)):
             return False, "ALREADY_LOGGED_IN"
-        if _visible_password(page) is None:
+        if _visible_password(page) is not None:
+            continue
+        submit = None if branch_done else _branch_step(page)
+        if submit is not None:
+            info = _choose_branch(page, branch)
+            if report is not None:
+                report["branch_step"] = info
+            if branch and info.get("options") and branch.lower() not in [o.lower() for o in info["options"]]:
+                return False, f"Branch '{branch}' is not in the list: {', '.join(info['options'][:30])}"
+            submit.click()
+            branch_done = True
+            deadline = time.time() + LOGIN_WAIT_MS / 1000
+            continue
+        if not _on_login_url(page):
             guard.logged_in = True
-            page.wait_for_timeout(3000)          # let the home screen draw
+            page.wait_for_timeout(4000)          # let the home screen draw
             if ALREADY_LOGGED_IN.search(page_text(page)):
                 return False, "ALREADY_LOGGED_IN"
             return True, ""
@@ -346,20 +417,31 @@ def first_look_snapshot(captured: dict, streams: list[str]) -> dict:
     }
 
 
+def _drop_unreviewed_home(db: Session, smap: ErpScreenMap) -> None:
+    """A first look replaces the previous one's home screen unless a person has reviewed it."""
+    home = db.query(ErpMapScreen).filter_by(map_id=smap.id, key="home").first()
+    if home and home.status != "reviewed":
+        db.query(ErpMapElement).filter_by(screen_id=home.id).delete()
+        db.query(ErpMapLink).filter((ErpMapLink.from_screen_id == home.id) | (ErpMapLink.to_screen_id == home.id)).delete()
+        db.delete(home)
+        db.flush()
+
+
 def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, user: str | None = None,
-                   password: str | None = None, headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
+                   password: str | None = None, branch: str | None = None, headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
     """Step 2a. Returns the run report (also written next to the screenshot). Never raises for an
     ERP problem: a failed visit is saved as a failed run with its reason."""
     st = get_settings()
     url = url or st.liveimpex_explorer_url
     user = user or st.liveimpex_explorer_user
     password = password or st.liveimpex_explorer_password
+    branch = (branch if branch is not None else st.liveimpex_explorer_branch).strip()
     if not (url and user and password):
         raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_screen_map" / smap.id
-    report: dict = {"map_id": smap.id, "started_at": stamp, "login": "", "logged_out": False,
+    report: dict = {"map_id": smap.id, "started_at": stamp, "login": "", "branch_step": None, "logged_out": False,
                     "dialogs_dismissed": [], "tabs_opened": [], "blocked_requests": [], "non_get_requests": [],
                     "frames": [], "screen": {}, "screenshot": "", "error": ""}
     guard = RequestGuard()
@@ -384,7 +466,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                     pass
             page.on("dialog", _dismiss)
             try:
-                ok, why = do_login(page, url, user, password, guard)
+                ok, why = do_login(page, url, user, password, guard, branch=branch, report=report)
                 report["login"] = "ok" if ok else why
                 if not ok:
                     report["error"] = ("The ERP says this user is already logged in somewhere. The explorer stopped "
@@ -408,6 +490,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                                         "menus": [el["label"] for el in captured["elements"] if el["kind"] == "menu"][:200],
                                         "tabs": [el["label"] for el in captured["elements"] if el["kind"] == "tab"][:100],
                                         "buttons": [el["label"] for el in captured["elements"] if el["kind"] == "button"][:100]}
+                    _drop_unreviewed_home(db, smap)
                     run = esm.save_snapshot(db, smap, first_look_snapshot(captured, smap.streams or []),
                                             source="explorer", started_by_name=started_by)
                     report["run_id"] = run.id
