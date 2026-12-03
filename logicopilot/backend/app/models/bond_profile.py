@@ -56,7 +56,11 @@ class BondProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     bond_date: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     #: "59(2)" on most, "65(2)" on one of Foxconn's - printed into the covering sentence.
     bond_section: Mapped[str] = mapped_column(String(20), nullable=False, default="59(2)")
-    #: The section the TRANSFER is requested under: 65 or 67. Both appear in real packs.
+    #: The section the Hindi request line names - "धारा 67 के अधीन". 67 is the transfer between
+    #: warehouses; Flextronics and Yuzhan print 67 here while their own footer prints 65.
+    request_section: Mapped[str] = mapped_column(String(10), nullable=False, default="65",
+                                                 server_default="65")
+    #: The section the English footer names - "transfer of goods u/s 65 may be permitted".
     transfer_section: Mapped[str] = mapped_column(String(10), nullable=False, default="65")
     #: The year the general bond covers, as printed: "2023-24", "2025-2026".
     bond_year: Mapped[str] = mapped_column(String(20), nullable=False, default="")

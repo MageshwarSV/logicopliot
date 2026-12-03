@@ -17,7 +17,8 @@ function errorText(err: unknown, fallback: string): string {
 const BLANK: BondProfileInput = {
   consignee_key: "", warehouse_code: "", branch_label: "", importer_name: "",
   warehouse_address: "", licence_no: "", licence_date: "", iec_no: "",
-  bond_no: "", bond_date: "", bond_section: "59(2)", transfer_section: "65", bond_year: "",
+  bond_no: "", bond_date: "", bond_section: "59(2)", request_section: "65",
+  transfer_section: "65", bond_year: "",
   cfs_name: "", insurance_policy: "", insurance_valid_to: "",
   space_cert_style: "block", space_cert_to: "", letterhead_footer: "", cha_name: "",
   is_active: true,
@@ -172,7 +173,8 @@ export function BondedWarehousesPage() {
               <L label="Bond date"><input value={f.bond_date} onChange={(e) => set("bond_date", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="08.09.2026" /></L>
               <L label="Bond year"><input value={f.bond_year} onChange={(e) => set("bond_year", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="2025-2026" /></L>
               <L label="General bond under Sec."><input value={f.bond_section} onChange={(e) => set("bond_section", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="59(2)" /></L>
-              <L label="Transfer under Sec."><input value={f.transfer_section} onChange={(e) => set("transfer_section", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="65" /></L>
+              <L label="Request line Sec. (Hindi)"><input value={f.request_section} onChange={(e) => set("request_section", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="67" /></L>
+              <L label="Footer Sec. (u/s)"><input value={f.transfer_section} onChange={(e) => set("transfer_section", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="65" /></L>
               <L label="CFS where goods lie"><input value={f.cfs_name} onChange={(e) => set("cfs_name", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="DPD" /></L>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

@@ -38,6 +38,7 @@ class ProfileIn(BaseModel):
     bond_no: str = Field(default="", max_length=60)
     bond_date: str = Field(default="", max_length=40)
     bond_section: str = Field(default="59(2)", max_length=20)
+    request_section: str = Field(default="65", max_length=10)
     transfer_section: str = Field(default="65", max_length=10)
     bond_year: str = Field(default="", max_length=20)
     cfs_name: str = Field(default="", max_length=120)
