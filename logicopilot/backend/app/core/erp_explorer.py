@@ -73,6 +73,7 @@ ALREADY_LOGGED_IN = re.compile(
     r"already\s+(logged|login|signed)|another\s+(session|device|location|machine)|active\s+session|"
     r"logged\s+in\s+(from|on|at)\s+(another|other)|session\s+(is\s+)?already|concurrent\s+(session|login)",
     re.I)
+SIGN_OUT_PROMPT = re.compile(r"\b(sign|log)\s*-?\s*(out|off)\b|\blogout\b", re.I)
 LOGOUT_TEXT = re.compile(r"^\s*(log\s*-?\s*out|sign\s*-?\s*out|logoff|log\s*off)\s*$", re.I)
 
 
@@ -820,6 +821,15 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
             page = ctx.new_page()
 
             def _dismiss(d):
+                # While the explorer itself signs out: OK on the ERP's "... do you want to Sign Out?"
+                # (it never types data, so there is nothing unsaved to lose).
+                if report.get("_signing_out") and d.type == "confirm" and SIGN_OUT_PROMPT.search(d.message or ""):
+                    report["logout_confirmed"] = f"{d.type}: {d.message[:200]}"
+                    try:
+                        d.accept()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    return
                 # Only with --end-other-session (a person confirmed nobody else uses this login),
                 # and only once: OK on the ERP's "kill the other session and continue?" prompt.
                 if (end_other_session and not report["session_ended"] and d.type == "confirm"
@@ -900,6 +910,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                 logger.exception("explorer first look failed")
                 report["error"] = report["error"] or f"{type(exc).__name__}: {str(exc)[:300]}"
             finally:
+                report["_signing_out"] = True
                 if guard.logged_in:
                     # Always end the explorer's own session, even after an error: a session left open
                     # makes the next login ask to "kill the other session".
@@ -916,6 +927,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                 except Exception:  # noqa: BLE001
                     pass
 
+    report.pop("_signing_out", None)
     if report["error"] and not report.get("run_id"):
         run = ErpMapRun(map_id=smap.id, source="explorer", scope="First look (home screen after login)",
                         status="failed", started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),

@@ -139,7 +139,8 @@ HOME2 = b"""<html><head><title>LiveImpex Pro</title></head><body style="margin:0
  <div style="cursor:pointer;display:inline-block;margin:10px" onclick="fetch('/Job/NewJob',{method:'POST'})">New Job</div>
  <div style="cursor:pointer;position:absolute;right:10px;top:10px;width:30px;height:30px;background:#36f"
       onclick="document.getElementById('um').style.display='block'"></div>
- <div id=um style="display:none;position:absolute;right:10px;top:45px"><a href='/Logout'>Logout</a></div>
+ <div id=um style="display:none;position:absolute;right:10px;top:45px"><a href='/Logout'
+   onclick="return confirm('All unsaved data shall be lost, do you want to Sign Out?')">Sign Out</a></div>
 </div>
 <div id=side style="position:absolute;top:90px;left:0;width:250px">
  <div style="cursor:pointer">Dashboard</div><div style="cursor:pointer">Approvals</div></div>
@@ -376,6 +377,7 @@ def test_plain_box_menus_user_menu_logout_and_one_module(db_session, fake_erp, t
     posts = [p for meth, p in _Erp.hits if meth == "POST"]
     assert "/Customs/GetMenu" in posts and "/Job/NewJob" not in posts
     assert report["logged_out"] and ("GET", "/Logout") in _Erp.hits               # through the user menu
+    assert "Sign Out" in report["logout_confirmed"] and "_signing_out" not in report
     mod = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="module:Customs - IMP").one()
     home = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="home").one()
     assert db_session.query(ErpMapLink).filter_by(from_screen_id=home.id, to_screen_id=mod.id).count() == 1
