@@ -141,6 +141,34 @@ def create_profile(payload: ProfileIn, db: Session = Depends(get_db),
     return _as_json(p)
 
 
+@router.put("/active-all")
+def set_all_active(body: EnabledIn, db: Session = Depends(get_db),
+                   user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
+    """Switch every one of this tenant's warehouses on, or off, in one go.
+
+    Declared BEFORE /{profile_id} on purpose: FastAPI matches in order, and "active-all" would
+    otherwise be read as a profile id and 404.
+    """
+    rows = db.query(BondProfile).filter(BondProfile.tenant_id == user.tenant_id).all()
+    for row in rows:
+        row.is_active = body.enabled
+    db.commit()
+    return {"changed": len(rows), "profiles": [_as_json(r) for r in rows]}
+
+
+@router.put("/{profile_id}/active")
+def set_active(profile_id: str, body: EnabledIn, db: Session = Depends(get_db),
+               user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
+    """Switch ONE warehouse on or off, without re-sending everything else about it - so a
+    toggle cannot quietly overwrite an edit somebody else made while the page was open."""
+    p = db.get(BondProfile, profile_id)
+    if p is None or p.tenant_id != user.tenant_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    p.is_active = body.enabled
+    db.commit()
+    return _as_json(p)
+
+
 @router.put("/{profile_id}")
 def update_profile(profile_id: str, payload: ProfileIn, db: Session = Depends(get_db),
                    user: User = Depends(require_role(TENANT_ADMIN))) -> dict:

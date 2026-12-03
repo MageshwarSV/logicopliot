@@ -59,6 +59,7 @@ value, so it is never substituted for one.
 | Two gates, both required: the tenant switch is on AND this customer has a bonded warehouse | Either alone would show a button that opens an empty pack |
 | The **Bond documents** button appears only for a customer that has a bonded warehouse on file | Moving a warehoused import to the importer's own warehouse is a small minority of jobs; every other customer would get a button opening a pack with no bond, no warehouse and no licence |
 | The master-data screen's customer box still offers **every** consignee | It is where a new customer's warehouse is added, so it cannot be limited to the ones already added |
+| A warehouse is switched on or off from its own card, and all of them together | Opening the editor to find a tick box is a lot of clicks for a switch somebody flips while a bond is being renewed |
 | A warehouse is switched off, never deleted | A bond number that printed on a filed declaration has to stay readable |
 | The typed values are saved on the job | A reprint weeks later produces the same paper |
 
@@ -71,6 +72,13 @@ of transport* - the widest box on the paper - ends up as narrow as (8) *Value*, 
 holds a number.
 
 ## Printing
+Each sheet is one page. The screen stacks them with a gap and a top padding, and those few
+millimetres have to be reset for print or every sheet is pushed past the bottom of its own
+page: the first download came back as **six** pages - a blank one after the Note for Order, and
+the foot of the FORM and of the certificate each stranded on a page of their own. Measured
+rather than guessed, by printing the same markup through headless Chrome: 6 pages without the
+reset, 3 with it, and nothing clipped.
+
 The browser prints it, exactly as the E-Docket does: `@page` gives A4, the FORM names its own
 landscape page, and **Download PDF** is the same dialog with *Save as PDF* chosen. There is no
 PDF library, so what is on screen and what comes out of the printer cannot drift apart.

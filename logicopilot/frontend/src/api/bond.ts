@@ -136,6 +136,18 @@ export async function updateBondProfile(id: string, body: BondProfileInput): Pro
   return data;
 }
 
+/** Switch ONE warehouse on or off without re-sending the rest of it. */
+export async function setBondProfileActive(id: string, enabled: boolean): Promise<BondProfile> {
+  const { data } = await apiClient.put<BondProfile>(`${BONDED}/${id}/active`, { enabled });
+  return data;
+}
+
+/** Switch every warehouse of this tenant on, or off, in one go. */
+export async function setAllBondProfilesActive(enabled: boolean): Promise<number> {
+  const { data } = await apiClient.put<{ changed: number }>(`${BONDED}/active-all`, { enabled });
+  return data.changed;
+}
+
 export async function deactivateBondProfile(id: string): Promise<BondProfile> {
   const { data } = await apiClient.delete<BondProfile>(`${BONDED}/${id}`);
   return data;
