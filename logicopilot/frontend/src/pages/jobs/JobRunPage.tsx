@@ -2770,7 +2770,13 @@ export function JobRunPage() {
           {/* The bond document pack - Note for Order, the transfer FORM and the Space
               Certificate - for a warehoused import going to the importer's own bonded
               warehouse. Its own page, like the E-Docket, because it is three printed forms
-              rather than anything to fill in here. */}
+              rather than anything to fill in here.
+
+              Shown ONLY for a customer that HAS a bonded warehouse on file. Moving a
+              warehoused import to the importer's own warehouse is a small minority of jobs;
+              on every other customer the button would open a pack with no bond number, no
+              warehouse and no licence. */}
+          {job.has_bond_profile && (
           <a
             href={`/jobs/${job.id}/bond-documents`}
             target="_blank"
@@ -2781,6 +2787,7 @@ export function JobRunPage() {
             <PrinterIcon className="h-4 w-4" />
             Bond documents
           </a>
+          )}
           <div className="text-right">
             {(() => {
               const outer = job.outer_status ?? job.stage ?? job.status;

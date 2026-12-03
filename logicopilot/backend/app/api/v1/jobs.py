@@ -36,6 +36,7 @@ from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
 from app.core.line_fallback import apply_line_fallbacks
 from app.core import document_samples
 from app.core import returnable_defaults
+from app.core import bond_documents
 from app.core.page_filter import (
     claim_fingerprint,
     kept_page_to_original,
@@ -4747,6 +4748,8 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     job_stage = _job_stage(db, job)
     outer_status = _outer_status(db, job, stage=job_stage)
     return JobDetailOut(
+        has_bond_profile=bond_documents.has_profile(
+            db, job.tenant_id, bond_documents.consignee_from_values(fvs)),
         id=job.id,
         tenant_id=job.tenant_id,
         group_id=job.group_id,

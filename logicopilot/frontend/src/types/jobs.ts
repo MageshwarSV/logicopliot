@@ -280,6 +280,9 @@ export interface JobDetail {
   mode?: string | null;
   /** The template's paper docket (sea_import / sea_export / air_import / air_export); null = none. */
   docket_format?: string | null;
+  /** Whether this job's customer has a bonded warehouse on file. Only then is the Bond
+   *  documents button offered - otherwise the pack would have no bond, warehouse or licence. */
+  has_bond_profile?: boolean;
   stage?: string | null;
   outer_status?: string | null;
   /** Names of the mandatory documents still missing, in template order - set only when

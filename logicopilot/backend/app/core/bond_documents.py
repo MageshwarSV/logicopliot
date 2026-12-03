@@ -31,7 +31,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.core.returnable_defaults import consignee_match_key, job_consignee
+from app.core.returnable_defaults import (
+    _CONSIGNEE_LABELS, consignee_match_key, job_consignee)
 from app.models.bond_profile import BondProfile
 from app.models.job import Job, JobFieldValue
 
@@ -143,6 +144,35 @@ def profiles_for(db: Session, tenant_id: str, consignee: str) -> list[BondProfil
             .filter(BondProfile.tenant_id == tenant_id, BondProfile.is_active.is_(True))
             .order_by(BondProfile.branch_label, BondProfile.warehouse_code).all()
             if consignee_match_key(p.consignee_key) == key]
+
+
+def consignee_from_values(field_values: list) -> str:
+    """The job's customer, out of job field values the caller has ALREADY loaded.
+
+    Same preference as job_consignee - the ERP's own party name first, the document's second -
+    but it costs no query, which matters because the job screen asks this on every open.
+    """
+    best: dict[str, str] = {}
+    for fv in field_values:
+        if getattr(fv, "row_index", None) is not None:
+            continue
+        value = (fv.corrected_value or fv.extracted_value or "").strip()
+        if value and fv.label_name in _CONSIGNEE_LABELS and not best.get(fv.label_name):
+            best[fv.label_name] = value
+    for label in _CONSIGNEE_LABELS:
+        if best.get(label):
+            return best[label]
+    return ""
+
+
+def has_profile(db: Session, tenant_id: str, consignee: str) -> bool:
+    """Whether this customer has a bonded warehouse at all.
+
+    The job screen only offers the Bond documents button when they do. Every customer would
+    otherwise get a button that opens a pack with no bond number, no warehouse and no licence -
+    and a warehoused import to the importer's own warehouse is a small minority of jobs.
+    """
+    return bool(profiles_for(db, tenant_id, consignee))
 
 
 def _profile_json(p: BondProfile | None) -> dict[str, Any]:
