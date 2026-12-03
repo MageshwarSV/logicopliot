@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint, true
+from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -50,6 +50,10 @@ class BondProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     licence_no: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     licence_date: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     iec_no: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    #: The sentence the Space Certificate prints about this warehouse's permission - who
+    #: granted it and under which file. Kept whole, because no two customers word it alike.
+    permission_text: Mapped[str] = mapped_column(Text, nullable=False, default="",
+                                                 server_default="")
 
     # --- the general bond this import is debited against ----------------------------------
     bond_no: Mapped[str] = mapped_column(String(60), nullable=False, default="")
@@ -80,6 +84,11 @@ class BondProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     letterhead_footer: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The customs broker named on the certificate - 4S's own name, kept configurable.
     cha_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+    #: Flextronics prints its letterhead across the TOP of the certificate; Yuzhan carries the
+    #: company block at the foot. Both are real, so it is asked, not guessed from the layout.
+    letterhead_at_top: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                                    server_default=false())
 
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,
                                             server_default=true())

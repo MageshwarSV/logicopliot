@@ -35,6 +35,7 @@ class ProfileIn(BaseModel):
     licence_no: str = Field(default="", max_length=120)
     licence_date: str = Field(default="", max_length=40)
     iec_no: str = Field(default="", max_length=40)
+    permission_text: str = Field(default="", max_length=2000)
     bond_no: str = Field(default="", max_length=60)
     bond_date: str = Field(default="", max_length=40)
     bond_section: str = Field(default="59(2)", max_length=20)
@@ -48,6 +49,7 @@ class ProfileIn(BaseModel):
     space_cert_to: str = Field(default="", max_length=2000)
     letterhead_footer: str = Field(default="", max_length=2000)
     cha_name: str = Field(default="", max_length=255)
+    letterhead_at_top: bool = False
     is_active: bool = True
 
 
@@ -109,7 +111,8 @@ def create_profile(payload: ProfileIn, db: Session = Depends(get_db),
             detail="That customer already has a warehouse with this code")
     p = BondProfile(tenant_id=user.tenant_id)
     for f in FIELDS:
-        setattr(p, f, getattr(payload, f) if f == "is_active" else getattr(payload, f).strip())
+        value = getattr(payload, f)
+        setattr(p, f, value if isinstance(value, bool) else value.strip())
     db.add(p)
     db.commit()
     return _as_json(p)
@@ -122,7 +125,8 @@ def update_profile(profile_id: str, payload: ProfileIn, db: Session = Depends(ge
     if p is None or p.tenant_id != user.tenant_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     for f in FIELDS:
-        setattr(p, f, getattr(payload, f) if f == "is_active" else getattr(payload, f).strip())
+        value = getattr(payload, f)
+        setattr(p, f, value if isinstance(value, bool) else value.strip())
     db.commit()
     return _as_json(p)
 

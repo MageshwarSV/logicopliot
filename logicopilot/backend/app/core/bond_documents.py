@@ -54,10 +54,30 @@ JOB_FIELDS: dict[str, tuple[str, ...]] = {
     "voyage": ("voyage_number",),
 }
 
-#: What the operator types, because it is only known after the bill of entry is assessed.
-TYPED_FIELDS = ("be_no", "be_date", "assessable_value", "duty_amount",
-                "description_of_goods", "marks_and_numbers", "warehouse_code", "tb_no",
-                "t_no", "space_cert_ref", "space_cert_date")
+#: Everything the operator writes on the pack themselves, kept on the job so a reprint gives
+#: the same paper. Three kinds sit here together on purpose:
+#:
+#:   * the assessment's own - be_no/be_date/assessable_value/duty_amount - which exist nowhere
+#:     in Cargora until the bill of entry has been assessed;
+#:   * the answers to the Note for Order's questions 9-15. They are NOT constants: the five
+#:     real packs answer question 9 "YES" on Flextronics and leave it BLANK on Foxconn and
+#:     Yuzhan, and question 13 reads "N.A" on one and "N.Ap" on another. Printing a fixed
+#:     "N.A" would put an answer on a customs form that the importer never gave;
+#:   * the parts of the FORM that are filled in at the warehouse as the lorry leaves - time of
+#:     removal, the vehicle, the container, the one-time-lock.
+#:
+#: Every one of them is an editable box ON the printed form, so it can be typed before
+#: printing or left blank to be written in by hand.
+TYPED_FIELDS = (
+    "be_no", "be_date", "assessable_value", "duty_amount",
+    "description_of_goods", "marks_and_numbers", "warehouse_code", "tb_no", "t_no",
+    "space_cert_ref", "space_cert_date", "letter_date",
+    "q9_same_importer", "q10_other_importer", "q11_bond_sale_file", "q12_bond_sale_date",
+    "q13_eou_dta", "q15_bank_guarantee",
+    "form_export_station", "form_removal_at", "form_transport", "form_container_no",
+    "form_lock_no",
+    "space_available", "inbond_from",
+)
 
 
 def _single_values(db: Session, job_id: str) -> dict[str, str]:
@@ -132,12 +152,14 @@ def _profile_json(p: BondProfile | None) -> dict[str, Any]:
         "id": p.id, "consignee_key": p.consignee_key, "branch_label": p.branch_label,
         "warehouse_code": p.warehouse_code, "importer_name": p.importer_name,
         "warehouse_address": p.warehouse_address, "licence_no": p.licence_no,
-        "licence_date": p.licence_date, "iec_no": p.iec_no, "bond_no": p.bond_no,
+        "licence_date": p.licence_date, "iec_no": p.iec_no,
+        "permission_text": p.permission_text, "bond_no": p.bond_no,
         "bond_date": p.bond_date, "bond_section": p.bond_section,
         "request_section": p.request_section, "transfer_section": p.transfer_section, "bond_year": p.bond_year,
         "cfs_name": p.cfs_name, "insurance_policy": p.insurance_policy,
         "insurance_valid_to": p.insurance_valid_to, "space_cert_style": p.space_cert_style,
         "space_cert_to": p.space_cert_to, "letterhead_footer": p.letterhead_footer,
+        "letterhead_at_top": p.letterhead_at_top,
         "cha_name": p.cha_name,
     }
 

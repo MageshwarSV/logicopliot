@@ -29,7 +29,7 @@ Three sources meet on those forms, and keeping them apart is the whole design.
 |---|---|---|
 | The customer's warehouse | general bond no & date, the section it is filed under, warehouse code, licence, address, IEC, transit insurance, CFS, who the certificate is addressed to, letterhead | Tenant Admin > Master Data > **Bonded Warehouses** |
 | The job | packages, gross weight, HBL/AWB, invoice no & date, invoice value, consignee, supplier, job reference | read from the job's own fields |
-| Typed once per job | **warehouse B/E no & date, assessable value, duty amount**, the goods description, marks and numbers, T.No./TB No., certificate ref & date | the bar at the top of the Bond documents page |
+| Typed on the form | **warehouse B/E no & date, assessable value, duty amount**, the goods description, marks and numbers, T.No./TB No., the covering letter's date, certificate ref & date, the answers to questions 9-15, and the FORM's despatch columns (time of removal, vehicle, container, one-time-lock) | shaded boxes **on the printed form itself** |
 
 Those four typed values are not an oversight. They come off the **bill of entry assessment**,
 which happens after filing, and Cargora never sees them: a finished ERP run brings back only
@@ -43,6 +43,8 @@ value, so it is never substituted for one.
 | A customer with two warehouses and no choice made prints **blank**, and the page asks | Picking the first would put one branch's bond number on the other branch's declaration |
 | A blank copy of a field never beats a filled one | The HBL number is marked on the bill of lading and copied onto the invoice and packing list; the copies are often empty |
 | Nothing is guessed - an unknown value prints an empty box | That is what the paper pack does today, and a guessed value on a customs form is a wrong declaration |
+| The Note for Order's questions 9-15 are **typed, never fixed** | The five real packs disagree: question 9 is "YES" on Flextronics and blank on Foxconn and Yuzhan, question 13 is "N.A" on one and "N.Ap" on another. A hardcoded "N.A" would put an answer on a customs form that the importer never gave, and nobody could change it |
+| The letterhead's position is asked, not inferred | Flextronics prints it across the top of the certificate, Yuzhan at the foot |
 | The customer is matched past punctuation and company form | Same rule as [returnable packaging](extraction.md): "PVT LTD" on one document and "PRIVATE LIMITED" on the next are one customer |
 | A warehouse is switched off, never deleted | A bond number that printed on a filed declaration has to stay readable |
 | The typed values are saved on the job | A reprint weeks later produces the same paper |
