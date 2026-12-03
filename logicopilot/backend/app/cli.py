@@ -60,6 +60,9 @@ def create_superadmin(
 def erp_explore_first_look(
     map_id: str = typer.Option("", help="ERP Screen Map id; empty = the only map there is"),
     branch: str = typer.Option("", help="Branch to log in to (e.g. Chennai); empty = .env or the one shown"),
+    end_other_session: bool = typer.Option(False, "--end-other-session",
+                                           help="Press OK if the ERP asks to end this user's other session. "
+                                                "Only when nobody else uses the explorer's login."),
 ) -> None:
     """ERP Screen Map step 2a, READ-ONLY: log in with the explorer's own ERP user (.env
     LIVEIMPEX_EXPLORER_*), record the home screen, screenshot, log out. Clicks nothing else."""
@@ -82,7 +85,7 @@ def erp_explore_first_look(
             typer.echo("Map not found.", err=True)
             raise typer.Exit(code=1)
         typer.echo(f"First look for map: {smap.erp_name} {smap.site_label} ({smap.id}) - read-only")
-        report = run_first_look(db, smap, branch=branch or None)
+        report = run_first_look(db, smap, branch=branch or None, end_other_session=end_other_session)
         typer.echo(json.dumps(report, indent=2))
         if report.get("error"):
             raise typer.Exit(code=2)

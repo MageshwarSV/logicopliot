@@ -103,6 +103,13 @@ document.getElementById('go').onclick = async () => {
     };
     return;
   }
+  if (u === 'dupconfirm') {  // Live IMPEX Pro asks with a browser prompt
+    if (confirm('You have logged in from another web portal,\\nDo you want to kill the other session and continue?')) {
+      await fetch('/Session/Kill', {method:'POST'});
+      location = '/Home';
+    }
+    return;
+  }
   if (u === 'newtab') {      // Live IMPEX Pro: the home opens in a NEW tab, the first one goes blank
     window.open('/Home', '_blank');
     location = '/Blank';
@@ -311,3 +318,28 @@ def test_first_look_follows_the_home_that_opens_in_a_new_tab(db_session, fake_er
     assert "Import" in report["screen"]["menus"] and report["logged_out"]
     assert report["dialogs_dismissed"] == ["confirm: Delete old drafts?"]          # the new tab's pop-up too
     assert "/Job/SaveDraft" not in [p for meth, p in _Erp.hits if meth == "POST"]
+
+
+def test_session_prompt_is_cancelled_and_reported_at_once(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    t0 = __import__("time").time()
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="dupconfirm", password="pw")
+    assert report["login"] == "ALREADY_LOGGED_IN" and "did NOT end the other session" in report["error"]
+    assert ("POST", "/Session/Kill") not in _Erp.hits
+    assert __import__("time").time() - t0 < 20
+
+
+def test_logs_out_even_when_recording_fails(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(ex, "capture_page", lambda page: (_ for _ in ()).throw(RuntimeError("boom")))
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="explorer", password="pw")
+    assert "boom" in report["error"] and report["logged_out"] and ("GET", "/Logout") in _Erp.hits
+
+
+def test_end_other_session_only_when_asked(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="dupconfirm",
+                               password="pw", end_other_session=True)
+    assert report["error"] == "" and report["login"] == "ok"
+    assert len(report["session_ended"]) == 1 and report["dialogs_dismissed"] == ["confirm: Delete old drafts?"]
+    assert ("POST", "/Session/Kill") in _Erp.hits and "/Job/SaveDraft" not in [p for m, p in _Erp.hits if m == "POST"]

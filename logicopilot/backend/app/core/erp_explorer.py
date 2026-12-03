@@ -14,7 +14,8 @@ Safety, in layers:
      approve, generate, create, cancel ... Each blocked request is reported.
   3. Every browser dialog (alert / confirm / prompt) is dismissed (Cancel), never accepted.
   4. If the ERP says the user is already logged in elsewhere, it STOPS without pressing
-     "continue" - pressing it could log out a person or the robot.
+     "continue" - pressing it could log out a person or the robot. Only with --end-other-session
+     (a person confirmed nobody else uses this login) does it press OK on that prompt, once.
   5. One run at a time (a lock file); a time limit on the whole run.
 
 Step 2b (walking the Air Import menus) is built after this first look shows the real menu layout.
@@ -515,6 +516,8 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
         page.wait_for_timeout(1000)
         if ALREADY_LOGGED_IN.search(page_text(page)):
             return False, "ALREADY_LOGGED_IN"
+        if report is not None and any(ALREADY_LOGGED_IN.search(d) for d in report.get("dialogs_dismissed", [])):
+            return False, "ALREADY_LOGGED_IN"            # the ERP asked by a browser prompt; it was cancelled
         if _visible_password(page) is not None:
             continue
         notice = _visible_notice(page)
@@ -685,7 +688,8 @@ def _drop_unreviewed_home(db: Session, smap: ErpScreenMap) -> None:
 
 
 def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, user: str | None = None,
-                   password: str | None = None, branch: str | None = None, headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
+                   password: str | None = None, branch: str | None = None, end_other_session: bool = False,
+                   headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
     """Step 2a. Returns the run report (also written next to the screenshot). Never raises for an
     ERP problem: a failed visit is saved as a failed run with its reason."""
     st = get_settings()
@@ -698,7 +702,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_screen_map" / smap.id
-    report: dict = {"map_id": smap.id, "started_at": stamp, "login": "", "branch_step": None, "notices_closed": [], "logged_out": False,
+    report: dict = {"map_id": smap.id, "started_at": stamp, "login": "", "branch_step": None, "notices_closed": [], "session_ended": [], "logged_out": False,
                     "dialogs_dismissed": [], "tabs_opened": [], "blocked_requests": [], "non_get_requests": [],
                     "frames": [], "screen": {}, "screenshot": "", "error": ""}
     guard = RequestGuard()
@@ -715,6 +719,16 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
             page = ctx.new_page()
 
             def _dismiss(d):
+                # Only with --end-other-session (a person confirmed nobody else uses this login),
+                # and only once: OK on the ERP's "kill the other session and continue?" prompt.
+                if (end_other_session and not report["session_ended"] and d.type == "confirm"
+                        and ALREADY_LOGGED_IN.search(d.message or "")):
+                    report["session_ended"].append(f"{d.type}: {d.message[:200]}")
+                    try:
+                        d.accept()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    return
                 report["dialogs_dismissed"].append(f"{d.type}: {d.message[:200]}")
                 try:
                     d.dismiss()
@@ -733,7 +747,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                 if not ok:
                     _failure_evidence(page, folder, stamp, report)
                     report["error"] = ("The ERP says this user is already logged in somewhere. The explorer stopped "
-                                       "without pressing continue. Log that session out, or wait for it to time out."
+                                       "and did NOT end the other session. Wait for it to time out (or log it out), then run again."
                                        if why == "ALREADY_LOGGED_IN" else f"Login failed: {why}")
                 else:
                     page = pick_home_page(ctx, page)
@@ -762,11 +776,18 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                     if home:
                         home.screenshot_path = str(shot)
                         db.commit()
-                    report["logged_out"] = any(do_logout(p) for p in [page] + [x for x in ctx.pages if x is not page and not x.is_closed()])
             except Exception as exc:  # noqa: BLE001 - reported, never left half-done silently
                 logger.exception("explorer first look failed")
                 report["error"] = report["error"] or f"{type(exc).__name__}: {str(exc)[:300]}"
             finally:
+                if guard.logged_in:
+                    # Always end the explorer's own session, even after an error: a session left open
+                    # makes the next login ask to "kill the other session".
+                    try:
+                        tabs = [page] + [x for x in ctx.pages if x is not page and not x.is_closed()]
+                        report["logged_out"] = any(do_logout(t) for t in tabs if not t.is_closed())
+                    except Exception:  # noqa: BLE001
+                        report["logged_out"] = False
                 report["blocked_requests"] = guard.blocked
                 report["non_get_requests"] = guard.posts
                 try:
