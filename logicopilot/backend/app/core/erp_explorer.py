@@ -270,8 +270,22 @@ CAPTURE_JS = r"""
     const fi = el.closest('.ant-form-item, .form-group, .field, .form-field');
     if (fi) { const l = fi.querySelector('label, .ant-form-item-label'); if (l && !l.contains(el) && txt(l.innerText)) return txt(l.innerText); }
     const td = el.closest('td');
-    if (td && td.previousElementSibling && txt(td.previousElementSibling.innerText)) return txt(td.previousElementSibling.innerText);
-    return txt(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '');
+    // inside a data grid the cell to the left holds another column's VALUE: use the column heading
+    const tr = td && td.parentElement, table = tr && tr.closest('table');
+    if (table && tr.rowIndex > 0) {
+      // the heading row: one with <th>, else row 0 of an ASP.NET grid (its fields are named dgX$ctl02$...)
+      const gridRow = /[$_]ctl\d+[$_]/.test((el.getAttribute('name') || '') + ' ' + (el.id || ''));
+      const headRow = [...table.rows].find(r => r.querySelector('th')) || (gridRow ? table.rows[0] : null);
+      if (headRow && headRow !== tr) {
+        const h = headRow.cells[td.cellIndex];
+        return h && txt(h.innerText) ? txt(h.innerText) : txt(el.getAttribute('name') || '');
+      }
+    }
+    const left = td && td.previousElementSibling ? txt(td.previousElementSibling.innerText) : '';
+    if (left && !/^[\d.,:\/\s-]+$/.test(left)) return left;   // a number to the left is a value, not a label
+    // a read-only ERP box often repeats its VALUE in its title: never take that as the label
+    const notValue = a => { const v = el.getAttribute(a); return v && v !== el.value && v !== (el.innerText || '').trim() ? v : ''; };
+    return txt(notValue('placeholder') || notValue('title') || el.getAttribute('name') || '');
   };
   const sectionOf = el => {
     const s = el.closest('fieldset, .ant-card, .panel, .card, .ant-collapse-item, section, .ant-modal');
@@ -282,7 +296,16 @@ CAPTURE_JS = r"""
   const required = (el, label) => !!(el.required || el.getAttribute('aria-required') === 'true'
     || el.closest('.ant-form-item')?.querySelector('.ant-form-item-required')
     || /\*\s*$/.test(label) || /\b(mandatory|required)\b/i.test(el.className || ''));
-  const out = []; const seen = new Set();
+  // tab-like: the element or one of its 3 nearest parents is named like a tab strip ("MainTabsLink3",
+  // "tabGeneral", role=tab) - never "table", which is not a tab
+  const tabby = el => { let e = el;
+    for (let i = 0; e && e.nodeType === 1 && i < 4; i++, e = e.parentElement) {
+      const r = e.getAttribute('role') || '';
+      if (r === 'tab' || r === 'tablist') return true;
+      const n = (e.id || '') + ' ' + (typeof e.className === 'string' ? e.className : '');
+      if (/tab(?!le)|tabstrip|multipage/i.test(n)) return true; }
+    return false; };
+  const out = []; const seen = new Set(); const refs = [];
   const areaOf = el => {
     const r = el.getBoundingClientRect();
     if (r.top < 85 && r.height < 90) return 'Top bar';
@@ -290,13 +313,14 @@ CAPTURE_JS = r"""
     return '';
   };
   const add = (el, kind, extra = {}) => {
-    if (seen.has(el)) return; seen.add(el);
+    if (seen.has(el)) return; seen.add(el); refs.push(el);
     const label = extra.label !== undefined ? extra.label : labelOf(el);
     el.setAttribute('data-cx', String(out.length));        // this run only: lets the explorer click it
     out.push({ kind, tag: el.tagName.toLowerCase(), label, section: sectionOf(el) || areaOf(el), cx: String(out.length),
       input_type: (el.getAttribute('type') || el.getAttribute('role') || '').toLowerCase(),
       mandatory: !!extra.mandatory, read_only: !!(el.readOnly || el.disabled || el.getAttribute('aria-disabled') === 'true'),
-      options: extra.options || [],
+      options: extra.options || [], box: !!extra.box,
+      tabby: tabby(el),
       locator: { id: el.id || '', name: el.getAttribute('name') || '', css: cssPath(el), text: extra.text || '' } });
   };
   // menus and tabs first, so a menu link is not also counted as a plain link
@@ -331,13 +355,21 @@ CAPTURE_JS = r"""
     const t = first(el.innerText) || txt(el.getAttribute('title') || el.getAttribute('aria-label'));
     if (!t || t.length > 60) continue;
     if ([...el.querySelectorAll('[data-cx]')].length) continue;   // a child already holds this text
-    add(el, 'menu', { label: t, text: t });
+    add(el, 'menu', { label: t, text: t, box: true });
   }
   document.querySelectorAll('table, .ant-table').forEach(el => {
     if (!vis(el)) return;
     const heads = [...el.querySelectorAll('th')].map(th => first(th.innerText)).filter(Boolean).slice(0, 60);
     if (!heads.length) return;
     add(el, 'grid', { label: heads.slice(0, 4).join(' / '), options: heads });
+  });
+  // a tab strip often names only some of its tabs: whatever sits on the same row, at the same height,
+  // as a tab-like element is a tab too (Live IMPEX Pro: General ... Charges beside its icon tabs)
+  const tops = []; out.forEach((o, i) => { if (o.tabby) { const r = refs[i].getBoundingClientRect(); tops.push([r.top, r.height]); } });
+  out.forEach((o, i) => {
+    if (o.tabby || !['menu', 'link', 'tab'].includes(o.kind)) return;
+    const r = refs[i].getBoundingClientRect();
+    if (r.height <= 40 && tops.some(([t, h]) => Math.abs(t - r.top) <= 6 && Math.abs(h - r.height) <= 12)) o.tabby = true;
   });
   const heads = [...document.querySelectorAll('h1, h2, h3, .ant-page-header-heading-title, .page-title')].filter(vis).map(h => first(h.innerText)).filter(Boolean).slice(0, 6);
   return { title: document.title || '', url: location.pathname + location.hash, headings: heads, elements: out.slice(0, 1500) };
@@ -492,6 +524,12 @@ TOPMOST_CLOSE_JS = r"""
 """
 
 
+def _ai_params(max_tokens: int) -> dict:
+    from app.core.llm import reasoning_safe_chat_params
+
+    return reasoning_safe_chat_params(get_settings().openai_model, temperature=0, max_tokens=max_tokens)
+
+
 def ai_login_advice(png: bytes, buttons: list[str]) -> dict:
     """Ask the AI what is stopping the login. ADVICE ONLY - the caller applies the hard rules.
     Returns {"blocking", "kind", "button", "reason"}; kind is one of information_notice,
@@ -501,7 +539,7 @@ def ai_login_advice(png: bytes, buttons: list[str]) -> dict:
     from app.core.llm import create_chat_completion_with_retry
 
     resp = create_chat_completion_with_retry(
-        timeout=60, model=get_settings().openai_model, temperature=0, max_tokens=400,
+        timeout=60, model=get_settings().openai_model, **_ai_params(400),
         response_format={"type": "json_object"},
         messages=[{"role": "system", "content": (
             "You look at a screenshot of a business web application right after a user logged in. "
@@ -1048,6 +1086,327 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
     return out
 
 
+# ---- Step 2b part 2: one job opened read-only -------------------------------------------------
+JOB_TIME_LIMIT_S = 480
+JOB_MAX_TABS = 25
+AI_TAB_CALLS = 1
+_READ_METHOD = re.compile(r"^(get|load|bind|show|read|list|search|populate|is|has|can|keepAlive|keepalive|ping)(?=[A-Z_]|$)")
+HEARTBEAT_CALLS = {"verify", "heartbeat", "ping", "keepalive", "sessionalive"}
+_TABLIKE = re.compile(r"(tab|multipage|mpage|strip|page|pnl|panel)", re.I)
+
+
+def job_post_verdict(url: str, body: str) -> tuple[bool, str]:
+    """(allowed, reason) for a NON-GET request sent from an open job window - stricter than the list:
+    a web call only when its method name reads (GetX, LoadX, BindX ...); a form post only when its
+    trigger is a tab / page strip and no button or toolbar event is in it. Anything else is blocked
+    (and listed in the report), because in a job window a post can be a save."""
+    from urllib.parse import parse_qsl
+
+    path = urlparse(url).path
+    m = re.search(r"\.(?:asmx|aspx|svc|ashx)/(\w+)$", path, re.I)
+    method = m.group(1) if m else ("" if path.lower().endswith(".aspx") else path.rstrip("/").rsplit("/", 1)[-1])
+    if method:
+        # the ERP's own session heartbeat (Live IMPEX Pro: /attest/verify every few minutes) -
+        # blocking it ends the session in the middle of the visit
+        ok = method.lower() in HEARTBEAT_CALLS or bool(_READ_METHOD.match(method[:1].lower() + method[1:]))
+        return (True, "read call") if ok else (False, f"job window: call '{method}' is not a read")
+    try:
+        pairs = parse_qsl(body or "", keep_blank_values=True)
+    except Exception:  # noqa: BLE001
+        pairs = []
+    if not pairs:
+        return False, "job window: a post that is not a form"
+    target = ""
+    for k, v in pairs:
+        if k == "__EVENTTARGET":
+            target = v
+        elif k.startswith("__"):
+            continue
+        else:
+            last = k.rsplit("$", 1)[-1]
+            if not _BUTTONISH.search(last):
+                continue
+            if _HIDDEN_FIELD.match(last):
+                if "event" in last.lower() and v.strip():
+                    return False, f"job window: toolbar event '{v[:30]}'"
+                continue
+            w = url_words("/" + last) | (url_words("/" + v) if len(v) < 40 else set())
+            if not (w & SAFE_TRIGGER_WORDS) or (w & BLOCKED_POSTBACK_WORDS):
+                return False, f"job window: button '{last}' in the post"
+    if not target:
+        return False, "job window: a post with no tab trigger"
+    if url_words("/" + re.sub(r"[$:.]", "/", target)) & BLOCKED_POSTBACK_WORDS:
+        return False, f"job window: trigger '{target[:60]}'"
+    last = target.rsplit("$", 1)[-1]
+    if _TABLIKE.search(target) or url_words("/" + last) & SAFE_TRIGGER_WORDS:
+        return True, "tab"
+    return False, f"job window: trigger '{target[:60]}' is not a tab"
+
+
+@dataclass
+class JobScreenGuard:
+    """Route handler for an open job window (and any window it opens): the list guard's address rules,
+    then job_post_verdict() for every non-GET request. Logs into the run's RequestGuard."""
+
+    parent: RequestGuard
+
+    def handle(self, route) -> None:
+        req = route.request
+        allowed, reason = request_verdict(req.method, req.url, True)
+        if allowed and req.method.upper() not in ("GET", "HEAD"):
+            try:
+                body = req.post_data or ""
+            except Exception:  # noqa: BLE001
+                body = ""
+            allowed, reason = job_post_verdict(req.url, body)
+        short = _short_url(req.url)
+        if req.method.upper() != "GET" and len(self.parent.posts) < 300:
+            self.parent.posts.append({"method": req.method, "url": short, "allowed": allowed, "screen": "job"})
+        if allowed:
+            route.continue_()
+        else:
+            self.parent.blocked.append({"method": req.method, "url": short, "why": reason, "screen": "job"})
+            route.abort()
+
+
+def ai_pick_tabs(png: bytes, candidates: list[dict], tenant_id: str | None = None) -> dict:
+    """Ask the AI which of the clickable labels on an open job screen are its tabs / sections, in the
+    order a person would read them. ADVICE ONLY: the caller vetoes anything unsafe."""
+    import base64
+
+    from app.core.llm import create_chat_completion_with_retry
+
+    resp = create_chat_completion_with_retry(
+        timeout=90, model=get_settings().openai_model, tenant_id=tenant_id, **_ai_params(1500),
+        response_format={"type": "json_object"},
+        messages=[{"role": "system", "content": (
+            "You look at a screenshot of ONE job (a customs import job) opened in an ERP. We are only "
+            "LOOKING at it: nothing will be typed or saved. From the list of clickable labels, choose "
+            "the ones that are tabs or section headers which show more of this job's fields "
+            "(e.g. General, Invoice, Items, Duty, Container, Documents). Order them as a person reads them. "
+            "Never choose toolbar or action buttons (Save, New, Modify, Delete, Print, Submit, Send, File, "
+            "Upload, Close, Exit, Approve, Generate, Copy), menus of the main application, or links that "
+            "open a different job or module.\n"
+            'Reply with JSON only: {"tabs": [index, ...], "screen": "one line: what this screen is", '
+            '"notes": "anything a person should know, short"}')},
+            {"role": "user", "content": [
+                {"type": "text", "text": "Clickable labels (index, label, area): " + json.dumps(
+                    [[c["i"], c["label"], c.get("area", "")] for c in candidates][:150])},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}},
+            ]}])
+    raw = resp.choices[0].message.content or ""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(m.group(0)) if m else {}
+    tabs = [int(t) for t in (data.get("tabs") or []) if isinstance(t, (int, float)) or str(t).isdigit()]
+    return {"tabs": tabs, "screen": str(data.get("screen") or "")[:200], "notes": str(data.get("notes") or "")[:300]}
+
+
+TAB_NEVER = re.compile(r"\b(close|exit|quit|log\s*out|sign\s*out|home|help|upload|ocr|scan|attach|logilens|"
+                       r"more\s+options|refresh|message|chat)\b", re.I)
+
+
+def tab_allowed(label: str) -> bool:
+    """The hard rule over the AI's choice: a tab is clicked only if the safety words call it safe and
+    it reads like a tab name - not like the job's own data (a number, a sentence)."""
+    label = label.strip()
+    return (bool(label) and len(label) <= 30 and len(label.split()) <= 4 and re.search(r"[A-Za-z]{2}", label) is not None
+            and not re.search(r"\d{4,}", label) and not label.endswith((".", "!", "?"))
+            and esm.classify_action(label, "tab") == "safe"
+            and not NOTICE_NEVER.search(label) and not TAB_NEVER.search(label))
+
+
+def _tab_candidates(captured: dict) -> list[dict]:
+    out, seen = [], set()
+    for el in captured["elements"]:
+        if el["kind"] not in ("tab", "menu", "link"):
+            continue
+        label = (el.get("label") or "").strip()
+        if not label or len(label) > 40 or (label, el["kind"]) in seen:
+            continue
+        seen.add((label, el["kind"]))
+        out.append({"i": len(out), "label": label, "kind": el["kind"], "area": el.get("section") or "",
+                    "tabby": bool(el.get("tabby")) or el["kind"] == "tab"})
+        if out[-1]["tabby"] is False and el.get("tabby"):
+            out[-1]["tabby"] = True
+    return out[:150]
+
+
+def _frame_of(page, el: dict):
+    want = (el.get("locator") or {}).get("frame")
+    if not want:
+        return page.main_frame
+    for fr in page.frames:
+        if _short_url(fr.url) == want:
+            return fr
+    return None
+
+
+def _click_label(page, captured: dict, label: str) -> bool:
+    for el in captured["elements"]:
+        if el["kind"] in ("tab", "menu", "link") and (el.get("label") or "").strip() == label:
+            fr = _frame_of(page, el)
+            if fr is None:
+                continue
+            loc = fr.locator(f'[data-cx="{el["cx"]}"]')
+            if loc.count():
+                try:
+                    loc.first.click(timeout=5000)
+                except Exception:  # noqa: BLE001 - a cover / busy layer is over it
+                    page.keyboard.press("Escape")
+                    loc.first.evaluate("e => e.click()")
+                return True
+    return False
+
+
+def job_screen_elements(elements: list[dict], tab_labels: set[str]) -> list[dict]:
+    """What is kept from a job screen: field labels, dropdowns (with their choices), checkboxes, dates,
+    buttons, grid headers and the tabs. Plain clickable text and links are dropped unless they are a
+    tab - on a job screen they often show the job's own data (a party's name)."""
+    keep = []
+    for el in elements:
+        kind = el["kind"]
+        if kind in ("menu", "link"):
+            if (el.get("label") or "").strip() not in tab_labels:
+                continue
+            el = {**el, "kind": "tab"}
+        elif kind not in ("field", "dropdown", "checkbox", "date", "button", "grid", "tab"):
+            continue
+        keep.append(el)
+    return keep
+
+
+def explore_job(list_page, ctx, job_no: str, guard: RequestGuard, folder: Path, stamp: str, *,
+                use_ai: bool = True, max_tabs: int = JOB_MAX_TABS, deadline: float = 0.0,
+                tenant_id: str | None = None) -> dict:
+    """Open ONE job from the job list read-only (double-click its row, as a person does), record the
+    job screen and each tab the AI picks and the safety rules allow, then close the window without
+    saving. Every non-GET request in the job window goes through JobScreenGuard."""
+    out: dict = {"job_no": job_no, "opened": False, "closed": False, "tabs": [], "tabs_vetoed": [],
+                 "windows": [], "screenshots": [], "ai": None}
+    deadline = deadline or (time.time() + JOB_TIME_LIMIT_S)
+    jg = JobScreenGuard(guard)
+    fr = next((f for f in list_page.frames if f.evaluate(
+        "j => !![...document.querySelectorAll('td')].find(td => td.innerText.trim() === j)", job_no)), None)
+    if fr is None:
+        out["error"] = "the job is not in the list"
+        return out
+    fr.evaluate("""j => { const td = [...document.querySelectorAll('td')].find(t => t.innerText.trim() === j);
+                          td.setAttribute('data-cargora-job', '1'); }""", job_no)
+    before = len(guard.blocked)
+    try:
+        with ctx.expect_page(timeout=25_000) as info:
+            fr.locator("[data-cargora-job]").first.dblclick()
+        job = info.value
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"no job window opened ({type(exc).__name__})"
+        shot = folder / f"{stamp}-job-not-opened.png"
+        list_page.screenshot(path=str(shot), full_page=True)
+        out["screenshots"].append(str(shot))
+        out["blocked_while_opening"] = guard.blocked[before:]
+        return out
+    job.route("**/*", jg.handle)
+    out["opened"] = True
+    out["_page"] = job
+    try:
+        job.wait_for_load_state("domcontentloaded", timeout=30_000)
+        _settle(job, 3000)
+        out["url"] = urlparse(job.url).path               # no job id kept
+        main = capture_page(job)
+        shot = folder / f"{stamp}-job.png"
+        png = job.screenshot(path=str(shot), full_page=True)
+        out["screenshots"].append(str(shot))
+        cands = _tab_candidates(main)
+        out["candidates"] = len(cands)
+        chosen: list[str] = []
+        if use_ai and get_settings().erp_explorer_ai and cands:
+            try:
+                advice = ai_pick_tabs(png, cands, tenant_id=tenant_id)
+                out["ai"] = {"screen": advice["screen"], "notes": advice["notes"]}
+                chosen = [cands[i]["label"] for i in advice["tabs"] if 0 <= i < len(cands)]
+            except Exception as exc:  # noqa: BLE001 - fall back to the rule
+                out["ai"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        if not chosen:
+            chosen = [c["label"] for c in cands if c["tabby"]]
+            out["chosen_by"] = "rule (tab-like elements)"
+        else:
+            out["chosen_by"] = "ai"
+        allowed = []
+        for label in dict.fromkeys(chosen):
+            (allowed if tab_allowed(label) else out["tabs_vetoed"]).append(label)
+        allowed = allowed[:max_tabs]
+        out["tabs_chosen"] = allowed
+        out["main"] = main
+        seen_fields = {e["key"] for e in main["elements"] if e["kind"] in ("field", "dropdown", "checkbox", "date")}
+        current = main
+        for n, label in enumerate(allowed, 1):
+            if time.time() > deadline:
+                out["stopped"] = "time limit"
+                break
+            tab: dict = {"label": label}
+            pages_before = set(ctx.pages)
+            b0 = len(guard.blocked)
+            try:
+                if not _click_label(job, current, label):
+                    tab["error"] = "not found on the screen any more"
+                    out["tabs"].append(tab)
+                    continue
+                _settle(job, 2000)
+                got = capture_page(job)
+                tshot = folder / f"{stamp}-job-tab{n:02d}.png"
+                job.screenshot(path=str(tshot), full_page=True)
+                tab["screenshot"] = str(tshot)
+                keys = {e["key"] for e in got["elements"] if e["kind"] in ("field", "dropdown", "checkbox", "date")}
+                tab["fields"] = len(keys)
+                tab["new_fields"] = len(keys - seen_fields)
+                seen_fields |= keys
+                tab["captured"] = got
+                current = got
+            except Exception as exc:  # noqa: BLE001
+                tab["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+            if len(guard.blocked) > b0:
+                tab["blocked"] = guard.blocked[b0:]
+            for extra in set(ctx.pages) - pages_before:      # a tab that opens its own window
+                out["windows"].append({"from_tab": label, "url": urlparse(extra.url or "").path})
+                try:
+                    extra.close(run_before_unload=False)
+                except Exception:  # noqa: BLE001
+                    pass
+            out["tabs"].append(tab)
+    finally:
+        try:
+            job.close(run_before_unload=False)              # closed, never saved
+            out["closed"] = True
+        except Exception:  # noqa: BLE001
+            out["closed"] = job.is_closed()
+    return out
+
+
+def job_snapshot_part(module: str, job: dict, streams: list[str]) -> tuple[list[dict], list[dict]]:
+    """Screens and links of an explored job, for the map: "job:<module>" (the job screen, opened by a
+    double-click on a list row) and "job:<module>/<tab>" for each tab. No job number is stored."""
+    if not job.get("main"):
+        return [], []
+    tab_labels = {t["label"] for t in job.get("tabs", [])} | set(job.get("tabs_chosen") or [])
+    jkey = f"job:{module}"
+    screens = [{"key": jkey, "module": module, "menu_path": [module, "Job"], "title": f"{module} - job screen",
+                "screen_type": "form", "url_pattern": job.get("url", ""), "streams": streams, "needs_job_data": True,
+                "parent_key": f"module:{module}", "elements": _saved(job_screen_elements(job["main"]["elements"], tab_labels))}]
+    links = [{"from": f"module:{module}", "to": jkey, "action": "row_open", "label": "double-click a job row"}]
+    for t in job.get("tabs", []):
+        if not t.get("captured"):
+            continue
+        tkey = f"{jkey}/{t['label']}"
+        screens.append({"key": tkey, "module": module, "menu_path": [module, "Job", t["label"]], "title": t["label"],
+                        "screen_type": "tab", "url_pattern": job.get("url", ""), "streams": streams,
+                        "needs_job_data": True, "parent_key": jkey,
+                        "elements": _saved(job_screen_elements(t["captured"]["elements"], tab_labels))})
+        links.append({"from": jkey, "to": tkey, "action": "tab", "label": t["label"]})
+    return screens, links
+
+
 def _area_labels(captured: dict, area: str) -> list[str]:
     return [e["label"] for e in captured["elements"] if e["kind"] == "menu" and e.get("section") == area][:150]
 
@@ -1080,7 +1439,7 @@ def open_module(page, ctx, captured: dict, label: str) -> dict:
 
 
 def _saved(elements: list[dict]) -> list[dict]:
-    return [{k: v for k, v in el.items() if k not in ("tag", "cx")} for el in elements]
+    return [{k: v for k, v in el.items() if k not in ("tag", "cx", "box", "tabby")} for el in elements]
 
 
 def _failure_evidence(page, folder: Path, stamp: str, report: dict) -> None:
@@ -1113,7 +1472,8 @@ def _drop_unreviewed_home(db: Session, smap: ErpScreenMap) -> None:
 
 def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, end_other_session: bool = False,
-                   module: str = "", jobs: dict | None = None, headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
+                   module: str = "", jobs: dict | None = None, open_job: dict | None = None, headless: bool = True,
+                   started_by: str = "explorer (CLI)") -> dict:
     """Step 2a. Returns the run report (also written next to the screenshot). Never raises for an
     ERP problem: a failed visit is saved as a failed run with its reason."""
     st = get_settings()
@@ -1173,6 +1533,8 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                 # An ERP may open its real home in a new tab: its pop-ups are cancelled the same way.
                 report["tabs_opened"].append(_short_url(p.url or ""))
                 p.on("dialog", _dismiss)
+                if report.get("_job_guard"):          # a window opened while a job is open: job rules
+                    p.route("**/*", report["_job_guard"].handle)
             ctx.on("page", _new_tab)
             try:
                 ok, why = do_login(page, url, user, password, guard, branch=branch, report=report)
@@ -1221,11 +1583,42 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                                                 and e.get("section") not in ("Top bar", "Side menu")][:100]})
                     if jobs and mod and mod.get("captured"):
                         report["jobs"] = pick_jobs(mod["page"], **jobs)
+                    job = None
+                    if open_job is not None and mod and mod.get("captured"):
+                        picked = [j["job_no"] for j in (report.get("jobs") or {}).get("picked", [])]
+                        job_no = open_job.get("job_no") or (picked[0] if picked else "")
+                        if not job_no:
+                            report["job"] = {"error": "no job to open (none picked)"}
+                        else:
+                            report["_job_guard"] = JobScreenGuard(guard)
+                            try:
+                                job = explore_job(mod["page"], ctx, job_no, guard, folder, stamp,
+                                                  use_ai=open_job.get("use_ai", True),
+                                                  max_tabs=int(open_job.get("max_tabs") or JOB_MAX_TABS),
+                                                  deadline=started + JOB_TIME_LIMIT_S + RUN_TIME_LIMIT_S,
+                                                  tenant_id=smap.tenant_id)
+                            finally:
+                                report.pop("_job_guard", None)
+                            report["job"] = {k: v for k, v in job.items() if k not in ("_page", "main")}
+                            report["job"]["tabs"] = [{k: v for k, v in t.items() if k != "captured"} for t in job["tabs"]]
+                            if job.get("main"):
+                                kinds_j: dict[str, int] = {}
+                                for el in job["main"]["elements"]:
+                                    kinds_j[el["kind"]] = kinds_j.get(el["kind"], 0) + 1
+                                report["job"]["counts"] = kinds_j
                     _drop_unreviewed_home(db, smap)
-                    run = esm.save_snapshot(db, smap, first_look_snapshot(captured, smap.streams or [], mod),
-                                            source="explorer", started_by_name=started_by)
+                    snap = first_look_snapshot(captured, smap.streams or [], mod)
+                    shots = [("home", shot), (f"module:{module}", (mod or {}).get("captured") and mod_shot)]
+                    if job and job.get("main"):
+                        j_screens, j_links = job_snapshot_part(module, job, smap.streams or [])
+                        snap["screens"] += j_screens
+                        snap["links"] += j_links
+                        snap["scope"] += " + one job (read-only)"
+                        shots.append((f"job:{module}", job["screenshots"][0] if job["screenshots"] else None))
+                        shots += [(f"job:{module}/{t['label']}", t.get("screenshot")) for t in job["tabs"]]
+                    run = esm.save_snapshot(db, smap, snap, source="explorer", started_by_name=started_by)
                     report["run_id"] = run.id
-                    for key, path in (("home", shot), (f"module:{module}", (mod or {}).get("captured") and mod_shot)):
+                    for key, path in shots:
                         scr = db.query(ErpMapScreen).filter_by(map_id=smap.id, key=key).first()
                         if scr and path:
                             scr.screenshot_path = str(path)
@@ -1252,6 +1645,7 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                     pass
 
     report.pop("_signing_out", None)
+    report.pop("_job_guard", None)
     if report["error"] and not report.get("run_id"):
         run = ErpMapRun(map_id=smap.id, source="explorer", scope="First look (home screen after login)",
                         status="failed", started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),

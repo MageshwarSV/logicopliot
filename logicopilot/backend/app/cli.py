@@ -130,5 +130,41 @@ def erp_explore_pick_jobs(
         db.close()
 
 
+@cli.command("erp-explore-open-job")
+def erp_explore_open_job(
+    map_id: str = typer.Option("", help="ERP Screen Map id; empty = the only map there is"),
+    job_no: str = typer.Option("", help="Job to open; empty = the first job the picker finds"),
+    module: str = typer.Option("Customs - IMP", help="Top-bar module that holds the job list"),
+    mode: str = typer.Option("Air", help="Mode filter choice"),
+    older_than_days: int = typer.Option(60, help="Pick from jobs older than this many days"),
+    max_tabs: int = typer.Option(25, help="Most tabs to open inside the job"),
+    no_ai: bool = typer.Option(False, "--no-ai", help="Choose tabs by rule only (no AI)"),
+    branch: str = typer.Option("", help="Branch to log in to; empty = .env or the one shown"),
+    end_other_session: bool = typer.Option(False, "--end-other-session"),
+) -> None:
+    """ERP Screen Map step 2b part 2, READ-ONLY: find the job in the list, open it (double-click),
+    let the AI pick its tabs (hard rules veto), record labels only, close the window without saving."""
+    import json
+
+    from app.core.erp_explorer import run_first_look
+    from app.models.erp_screen_map import ErpScreenMap
+
+    db = SessionLocal()
+    try:
+        smap = db.get(ErpScreenMap, map_id) if map_id else (db.query(ErpScreenMap).all() or [None])[0]
+        if not smap or (not map_id and db.query(ErpScreenMap).count() != 1):
+            typer.echo("Pass --map-id (from the ERP Screen Map page).", err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"Open one {mode} job read-only ({job_no or 'first picked'}) - nothing is saved")
+        report = run_first_look(db, smap, branch=branch or None, end_other_session=end_other_session, module=module,
+                                jobs={"mode": mode, "older_than_days": older_than_days, "pick": 5},
+                                open_job={"job_no": job_no, "max_tabs": max_tabs, "use_ai": not no_ai})
+        typer.echo(json.dumps(report, indent=2))
+        if report.get("error") or (report.get("job") or {}).get("error"):
+            raise typer.Exit(code=2)
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
     cli()

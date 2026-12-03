@@ -195,11 +195,45 @@ async function search() {
   // the server reads the hidden start date, not the box; a "last 30 days" preset wins over both
   if (v('dtJobs_hdnLastNDays') || v('dtJobs_hdnStartDate').startsWith('2026,11,3,')) {
     document.getElementById('dtJobs_dtrange').value = '03.11.26 - 03.12.26'; return; }
-  let h = '<table><tr><th>OL</th><th>Job No</th><th>Date</th><th>Importer</th></tr></table><table>';
+  let h = '<table><tr><th>OL</th><th>Job No</th><th>Date</th><th>Importer</th></tr></table>'
+        + '<table ondblclick="window.open(\\'/ImpDoc/ImpDoc.aspx?JobId=7\\', \\'job\\', \\'resizable=1\\')">';
   for (const [j, n] of [['AI-001', 200], ['AI-002', 90], ['AI-003', 70], ['AI-004', 10]])
     h += '<tr><td>x</td><td>' + j + '</td><td>' + d(n) + '</td><td>ACME SECRET LTD</td></tr>';
   document.getElementById('grid').innerHTML = h + '</table>';
 }
+</script></body></html>"""
+# Live IMPEX Pro style job window: header fields, a text tab row + icon tabs, panels, a grid.
+JOBDOC = b"""<html><body>
+<div>Job Number <input id=txtJobNo value="AI-001" title="AI-001" readonly>
+ BE No <span>4204467</span></div>
+<table><tr>
+ <td style="cursor:pointer" onclick="tab('g')">General</td>
+ <td style="cursor:pointer" onclick="tab('i')">Invoice</td>
+ <td style="cursor:pointer" onclick="tab('s')">Save</td>
+ <td style="cursor:pointer" onclick="tab('g')">4204467</td>
+ <td><a id=impDocHeader_MainTabsLink20 title=History href="javascript:tab('h')">History</a></td>
+</tr></table>
+<div id=g><table><tr><td>Importer</td><td><input name=puOrgName value="ACME SECRET LTD" title="ACME SECRET LTD"></td></tr>
+ <tr><td>Port of Shipment</td><td><input name=txtPort value="EZHOU"></td></tr></table>
+ <span style="cursor:pointer" onclick="0">ACME SECRET LTD</span></div>
+<div id=i style="display:none"><table id=dgInv><tr><td>Currency</td><td>Amount</td></tr>
+ <tr><td>USD</td><td><input name="dgInv$ctl02$txtAmt" value="123.00"></td></tr></table></div>
+<div id=h style="display:none"><table><tr><td>No of Entries :</td><td><input name=txtEntries value="3"></td></tr></table></div>
+<input type=button value=Save onclick="save()"> <input type=button value=Close onclick="window.close()">
+<script>
+const post = (u, b, t) => fetch(u, {method:'POST', headers:{'Content-Type': t || 'application/json'}, body: b}).catch(() => 0);
+function tab(x) {
+  for (const id of ['g','i','h']) document.getElementById(id).style.display = id === x ? '' : 'none';
+  if (x === 's') save();
+  else post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx', '__EVENTTARGET=MainTabs%24lnk' + x + '&__EVENTARGUMENT=',
+            'application/x-www-form-urlencoded');
+}
+function save() { post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx',
+                       '__EVENTTARGET=&btnSave=Save&puOrgName=x', 'application/x-www-form-urlencoded'); }
+post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx/KeepAlive', '{}');
+post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx/IsChargeBilled', '{}');
+post('/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx/SaveDraft', '{"a":1}');
+post('/attest/verify', '{}');
 </script></body></html>"""
 DUP = b"""<html><body><p>This user is already logged in. Continue?</p>
 <button onclick="fetch('/Session/Continue',{method:'POST'})">Continue</button></body></html>"""
@@ -222,7 +256,7 @@ class _Erp(BaseHTTPRequestHandler):
             self.send_header("Location", "/Login")
             self.end_headers()
             return
-        self._send({"/Home": HOME, "/Home2": HOME2, "/ImpDocList": IMPLIST, "/Dup": DUP, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
+        self._send({"/Home": HOME, "/Home2": HOME2, "/ImpDocList": IMPLIST, "/Dup": DUP, "/ImpDoc/ImpDoc.aspx": JOBDOC, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
 
     def do_POST(self):  # noqa: N802
         n = int(self.headers.get("Content-Length") or 0)
@@ -487,3 +521,83 @@ def test_pick_jobs_filters_searches_and_opens_nothing(db_session, fake_erp, tmp_
     assert any("btnSearch" in b for b in _Erp.bodies)                          # the search went through
     assert not any("btnSave" in b for b in _Erp.bodies)                        # the hidden save never arrived
     assert any("form post names save" in b["why"] for b in report["blocked_requests"])
+
+
+def _open_job(db_session, fake_erp, tmp_path, monkeypatch, ai):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(ex, "ai_pick_tabs", ai)
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="liveimpex", password="pw",
+                               module="Customs - IMP", jobs={"mode": "Air", "older_than_days": 60, "pick": 5},
+                               open_job={"job_no": "", "max_tabs": 25, "use_ai": True})
+    return m, report
+
+
+def test_open_job_reads_tabs_blocks_saves_and_keeps_no_values(db_session, fake_erp, tmp_path, monkeypatch):
+    import json
+
+    def no_ai(*a, **k):
+        raise RuntimeError("401 - no key")
+    m, report = _open_job(db_session, fake_erp, tmp_path, monkeypatch, no_ai)
+    job = report["job"]
+    assert report["error"] == "" and job.get("error") is None, job
+    assert job["job_no"] == "AI-001" and job["opened"] and job["closed"] and report["logged_out"]
+    assert job["chosen_by"].startswith("rule") and "error" in job["ai"]
+    assert {"General", "Invoice", "History"} <= set(job["tabs_chosen"])        # same-row text tabs found
+    assert {"Save", "4204467"} <= set(job["tabs_vetoed"])                      # an action and job data: never clicked
+    paths = [p for meth, p in _Erp.hits if meth == "POST"]
+    assert "/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx/KeepAlive" in paths   # reads and heartbeat pass
+    assert "/attest/verify" in paths
+    assert "/Modules/CustomClearing/Import/ImpDoc/ImpDoc.aspx/SaveDraft" not in paths
+    assert not any("btnSave" in b for b in _Erp.bodies)
+    assert any("MainTabs%24lnki" in b for b in _Erp.bodies)                  # a tab post is allowed
+    assert any("SaveDraft" in b["url"] for b in report["blocked_requests"])      # blocked (by either guard)
+    screens = {s.key: s for s in db_session.query(ErpMapScreen).filter_by(map_id=m.id).all()}
+    assert {"job:Customs - IMP", "job:Customs - IMP/Invoice", "job:Customs - IMP/History"} <= set(screens)
+    assert screens["job:Customs - IMP"].needs_job_data and screens["job:Customs - IMP/Invoice"].screen_type == "tab"
+    labels = [e.label for e in db_session.query(ErpMapElement).join(ErpMapScreen, ErpMapElement.screen_id == ErpMapScreen.id)
+              .filter(ErpMapScreen.map_id == m.id, ErpMapScreen.key.like("job:%")).all()]
+    assert "Importer" in labels and "Amount" in labels                         # grid field named by its column
+    assert not [x for x in labels if "ACME" in x or x in ("USD", "AI-001", "4204467", "123.00")], labels
+    assert not any("AI-001" in k or "JobId" in (s.url_pattern or "") for k, s in screens.items())
+    assert "ACME" not in json.dumps(report)
+
+
+def test_open_job_follows_the_ai_but_the_rules_veto(db_session, fake_erp, tmp_path, monkeypatch):
+    asked = []
+
+    def ai(png, cands, tenant_id=None):
+        asked.append([c["label"] for c in cands])
+        pick = [c["i"] for c in cands if c["label"] in ("Invoice", "Save", "Close")]
+        return {"tabs": pick, "screen": "an import job", "notes": ""}
+    m, report = _open_job(db_session, fake_erp, tmp_path, monkeypatch, ai)
+    job = report["job"]
+    assert asked and job["chosen_by"] == "ai" and job["ai"]["screen"] == "an import job"
+    assert job["tabs_chosen"] == ["Invoice"] and "Save" in job["tabs_vetoed"]
+    assert not any("btnSave" in b for b in _Erp.bodies) and job["closed"] and report["logged_out"]
+
+
+@pytest.mark.parametrize("url,body,allowed", [
+    ("/x/ImpDoc.aspx/KeepAlive", "{}", True),
+    ("/x/ImpDoc.aspx/GetCharges", "{}", True),
+    ("/x/ImpDoc.aspx/IsChargeBilled", "{}", True),
+    ("/attest/verify", "{}", True),
+    ("/x/ImpDoc.aspx/SaveDraft", "{}", False),
+    ("/x/ImpDoc.aspx/VerifyAndSave", "{}", False),
+    ("/x/ImpDoc.aspx/Issue", "{}", False),
+    ("/x/ImpDoc.aspx", "__EVENTTARGET=MainTabs%24lnk3&__EVENTARGUMENT=", True),
+    ("/x/ImpDoc.aspx", "__EVENTTARGET=&btnSave=Save", False),
+    ("/x/ImpDoc.aspx", "__EVENTTARGET=MainTabs%24lnk3&ToolBarsCtrl1%24hdnEventID=Save", False),
+    ("/x/ImpDoc.aspx", "__EVENTTARGET=ddlCustomHouse", False),       # changing a field is not looking
+    ("/x/ImpDoc.aspx", '{"a": 1}', False),
+])
+def test_job_post_verdict(url, body, allowed):
+    assert ex.job_post_verdict("https://erp" + url, body)[0] is allowed
+
+
+@pytest.mark.parametrize("label,ok", [
+    ("Invoice", True), ("Exch. Rate", True), ("E-Docket", True), ("4204467", False), ("Save & Close", False),
+    ("LogiLENS", False), ("Credit Limit has exhausted/exceeded.", False), ("More Options", False), ("Close", False),
+])
+def test_tab_allowed(label, ok):
+    assert ex.tab_allowed(label) is ok
