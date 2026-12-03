@@ -339,6 +339,7 @@ def erp_learn_shadow(
     limit: int = typer.Option(0, help="Jobs this run (0 = ERP_LEARNING_BATCH)"),
     any_time: bool = typer.Option(False, "--any-time", help="Run outside ERP_LEARNING_HOURS too (a person is watching)"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Only list the jobs that are due; no ERP visit, nothing saved"),
+    even_if_off: bool = typer.Option(False, "--even-if-off", help="Run although learning is switched off (Skill Studio Run now, a test)"),
 ) -> None:
     """Self-learning ERP phase 5, LEARN ONLY: for jobs sent 2+ days ago (per stream), save SENT,
     pull FINAL from the ERP with the spare read-only login (one login per batch, each job closed with
@@ -350,7 +351,7 @@ def erp_learn_shadow(
 
     db = SessionLocal()
     try:
-        typer.echo(json.dumps(run_shadow(db, limit=limit or None, any_time=any_time, dry_run=dry_run), indent=2, default=str))
+        typer.echo(json.dumps(run_shadow(db, limit=limit or None, any_time=any_time, dry_run=dry_run, even_if_off=even_if_off or dry_run), indent=2, default=str))
     finally:
         db.close()
 

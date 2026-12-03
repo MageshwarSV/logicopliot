@@ -1485,10 +1485,25 @@ function ApplyPanel() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => { api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the customers."))); }, []);
+  const going = data?.learning.current;
+  useEffect(() => {                                   // follow a Run now until it finishes
+    if (!going) return;
+    const t = window.setInterval(() => { api.getApply().then(setData).catch(() => undefined); }, 10000);
+    return () => window.clearInterval(t);
+  }, [going?.id, going?.status]);
+  const [runLimit, setRunLimit] = useState(1);
+  const runNow = async () => {
+    if (!window.confirm(`Run learning now for ${runLimit} job${runLimit === 1 ? "" : "s"}?\n\nWithin a minute the ERP server logs in to the ERP with the spare read-only login, downloads the final data of the ${runLimit} oldest due job${runLimit === 1 ? "" : "s"}, compares and suggests skills - even with learning switched off. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in" and nothing happens.`)) return;
+    setBusy("run"); setError("");
+    try {
+      await api.runLearningNow(runLimit);
+      setData(await api.getApply());
+    } catch (e) { setError(apiError(e, "Could not start the run.")); } finally { setBusy(null); }
+  };
   const flipLearning = async () => {
     if (!data) return;
     const on = !data.learning.on;
-    if (on && !window.confirm(`Switch learning on?\n\nEvery night (${data.learning.hours}, India time) Cargora logs in to the ERP with the spare read-only login, downloads the final data of up to ${data.learning.batch} jobs, compares it with what Cargora sent and suggests skills. Nothing in the jobs or the ERP is changed.`)) return;
+    if (on && !window.confirm(`Switch learning on?\n\nEvery ${data.learning.every_minutes} minutes between ${data.learning.hours} (India time) the ERP server logs in to the ERP with the spare read-only login, downloads the final data of up to ${data.learning.batch} due jobs, compares it with what Cargora sent and suggests skills. Nothing in the jobs or the ERP is changed.`)) return;
     setBusy("learning"); setError("");
     try {
       const out = await api.setLearning(on);
@@ -1525,14 +1540,24 @@ function ApplyPanel() {
             <div className="min-w-0 flex-1">
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">1 · Learn from the ERP</h3>
               <p className="mt-1 text-sm text-slate-500">
-                Every night ({data.learning.hours}, India time) Cargora logs in to the ERP with the spare read-only login, downloads the
-                final data of up to {data.learning.batch} jobs sent 2+ days ago, compares it with what Cargora sent, and suggests skills
-                from corrections that repeat. Nothing in the jobs or the ERP is changed.
+                At night ({data.learning.hours}, India time) the ERP server logs in to the ERP with the spare read-only login every
+                {" "}{data.learning.every_minutes} minutes, downloads the final data of up to {data.learning.batch} jobs sent 2+ days ago,
+                compares it with what Cargora sent, and suggests skills from corrections that repeat. Nothing in the jobs or the ERP is changed.
               </p>
               <p className="mt-2 text-xs text-slate-500">
                 {data.learning.changed_by ? <>Switched {data.learning.on ? "on" : "off"} by {data.learning.changed_by}{data.learning.changed_at ? ` · ${formatDateTime(data.learning.changed_at)}` : ""}</> : "Never switched on."}
-                {data.learning.last_run && <> · Last run: {data.learning.last_run.kind} · {data.learning.last_run.status}{data.learning.last_run.at ? ` · ${formatDateTime(data.learning.last_run.at)}` : ""}</>}
               </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">Test it now:</span>
+                <select value={runLimit} onChange={(e) => setRunLimit(Number(e.target.value))} className={field} aria-label="Jobs" disabled={!!going}>
+                  {[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n} job{n === 1 ? "" : "s"}</option>)}
+                </select>
+                <button type="button" className={btnPrimary} disabled={!!going || busy === "run"} onClick={runNow}>
+                  {busy === "run" ? "Asking…" : "Run now"}
+                </button>
+                {going ? <RunLine r={going} live /> : data.learning.last_learning_run && <RunLine r={data.learning.last_learning_run} />}
+              </div>
+              <p className="mt-1 text-xs text-slate-400">Run now works even when learning is off, and in the daytime. Every run is listed in Learning › Night runs.</p>
             </div>
             <Switch on={data.learning.on} busy={busy === "learning"} onClick={flipLearning} label={data.learning.on ? "On" : "Off"} />
           </div>
@@ -1594,6 +1619,26 @@ function ApplyPanel() {
         </>
       )}
     </section>
+  );
+}
+
+/** One learning run in a line: what started it, where it is, what it did. */
+function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
+  const tone = r.status === "done" ? "text-emerald-700 dark:text-emerald-300" : r.status === "failed" ? "text-rose-700 dark:text-rose-300"
+    : r.status === "skipped" ? "text-slate-500" : "text-amber-700 dark:text-amber-300";
+  const said: Record<api.LearningRun["status"], string> = {
+    requested: "waiting for the ERP server (up to a minute)…", running: "running - logging in to the ERP and downloading…",
+    done: "done", failed: "failed", skipped: "skipped",
+  };
+  const when = r.finished_at || r.started_at || r.requested_at;
+  const c = r.counts;
+  return (
+    <span className="text-xs text-slate-500">
+      {live ? "" : "Last run: "}{r.trigger === "manual" ? `Run now${r.by ? ` by ${r.by}` : ""}` : "Night run"}
+      {" · "}<b className={tone}>{said[r.status]}</b>{when && !live ? ` · ${formatDateTime(when)}` : ""}
+      {r.status === "done" && ` · ${c.due ?? 0} due, ${c.pulled ?? 0} downloaded, ${c.compared ?? 0} compared${c.suggested ? `, ${c.suggested} skills suggested` : ""}`}
+      {r.error && <span className="text-rose-600"> · {r.error.slice(0, 160)}</span>}
+    </span>
   );
 }
 

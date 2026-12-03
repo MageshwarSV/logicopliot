@@ -100,9 +100,21 @@ export interface ApplyCustomer { id: string; name: string; created: ApplyKind; l
 export interface LearningState {
   on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
   last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
+  every_minutes: number;
+  current: LearningRun | null;            // a Run now request, or a run going now
+  last_learning_run: LearningRun | null;  // the last finished learning run (night or Run now)
 }
 export interface ApplyOverview { learning: LearningState; customers: ApplyCustomer[]; trade_wide_approved: Record<SkillOrigin, number>; watch: { last: number; min_checks: number; min_accuracy: number } }
 export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then((r) => r.data);
+/** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
+export interface LearningRun {
+  id: string; status: "requested" | "running" | "done" | "failed" | "skipped"; trigger: "night" | "manual" | "";
+  by: string; limit: number | null; counts: Partial<Record<"due" | "pulled" | "compared" | "suggested", number>>;
+  error: string; requested_at: string | null; started_at: string | null; finished_at: string | null;
+  result?: { due?: { job_no: string; age_days: number; sent?: string }[]; pulls?: { mode: string; error: string; jobs: { job_no: string; error: string; snapshot: string }[] }[]; skipped?: string } | null;
+}
+export const runLearningNow = (limit: number) => apiClient.post<LearningRun>("/skills/learning/run-now", { limit }).then((r) => r.data);
+export const getLearningRuns = () => apiClient.get<{ runs: LearningRun[] }>("/skills/learning/runs").then((r) => r.data.runs);
 export const setLearning = (on: boolean) =>
   apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
 export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);

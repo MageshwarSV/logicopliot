@@ -21,6 +21,7 @@ See app/core/skill_library.py.
   PUT   /skills/apply/{tenant_id}       apply created / Cargora-learned skills on / off for one customer
   POST  /skills/apply/all-off           switch applying off for every customer
   PUT   /skills/learning                the nightly learning run on / off
+  POST  /skills/learning/run-now        ask the ERP server for one learning run now (a test)
 """
 from __future__ import annotations
 
@@ -705,6 +706,10 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
                 "hours": get_settings().erp_learning_hours, "batch": get_settings().erp_learning_batch,
                 "last_run": {"kind": last.kind, "status": last.status, "counts": last.counts or {},
                              "at": last.created_at.isoformat() if last.created_at else None} if last else None}
+    from app.core import erp_learning_scheduler as sched
+
+    cur, last_shadow = sched.current_and_last(db)
+    learning.update({"every_minutes": get_settings().erp_learning_every_minutes, "current": cur, "last_learning_run": last_shadow})
     return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
                       "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
@@ -755,6 +760,40 @@ def learning_switch(payload: LearningIn, db: Session = Depends(get_db), user: Us
     logging.getLogger(__name__).info("ERP learning %s by %s", "ON" if payload.on else "OFF", user.email)
     return {"on": ss.erp_learning_on, "changed_by": ss.erp_learning_changed_by,
             "changed_at": ss.erp_learning_changed_at.isoformat()}
+
+
+class RunNowIn(BaseModel):
+    limit: int = 1
+
+
+@router.post("/learning/run-now")
+def learning_run_now(payload: RunNowIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """One learning run now, for testing: the ERP server picks the request up within a minute and
+    pulls the final data of up to `limit` due jobs (1-5) with the spare read-only login, compares
+    and suggests skills. Runs even with learning switched off and in the daytime - a person asked.
+    Nothing in the jobs or the ERP is changed."""
+    import logging
+
+    from app.core.erp_learning_scheduler import request_run
+
+    if not 1 <= payload.limit <= 5:
+        raise HTTPException(status_code=400, detail="limit must be 1 to 5 jobs")
+    out = request_run(db, limit=payload.limit, by=(user.full_name or user.email or "")[:120])
+    if out.get("error"):
+        raise HTTPException(status_code=409, detail=out["error"])
+    logging.getLogger(__name__).info("ERP learning Run now (%d jobs) by %s", payload.limit, user.email)
+    return out["run"]
+
+
+@router.get("/learning/runs")
+def learning_runs(db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The learning runs (night and Run now), newest first, with what each did."""
+    from app.core import erp_learning_scheduler as sched
+    from app.models.erp_learning import ErpLearningRun
+
+    rows = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == sched.KIND)
+            .order_by(ErpLearningRun.created_at.desc()).limit(50).all())
+    return {"runs": [sched.run_out(r) for r in rows]}
 
 
 @router.post("/apply/all-off")
