@@ -148,12 +148,12 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict) -> dict:
     return out
 
 
-def run_final_pull(db: Session, *, job_no: str, mode: str = "Air", module: str = "Customs - IMP",
+def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: str = "Customs - IMP",
                    older_than_days: int = 2, span_days: int = 30, be_type: str = "", discover: bool = True,
                    accept_portal_prompt: bool = False, end_other_session: bool = False, headless: bool = True,
                    url: str | None = None, user: str | None = None, password: str | None = None,
                    branch: str | None = None) -> dict:
-    """Phase 2a: log in with the spare explorer user, find job_no in the job list, open it read-only,
+    """Phase 2a: log in with the spare explorer user, find job_no (empty = the list's first job) in the job list, open it read-only,
     open its Excel pop-up and record it, close without saving, log out. Returns the report (also
     written to uploads/erp_learning/pull/<stamp>/report.json and logged as an ErpLearningRun).
 
@@ -231,6 +231,11 @@ def run_final_pull(db: Session, *, job_no: str, mode: str = "Air", module: str =
                 listing = ex.pick_jobs(mod["page"], mode=mode, older_than_days=older_than_days,
                                        span_days=span_days, pick=5, be_type=be_type)
                 report["list"] = {k: listing.get(k) for k in ("mode", "date_range", "rows_found", "error")}
+                report["list"]["jobs_seen"] = [j.get("job_no") for j in listing.get("picked", [])]
+                if not job_no:                     # discover: any job of the list shows the pop-up
+                    job_no = report["job_no"] = (report["list"]["jobs_seen"] or [""])[0]
+                    if not job_no:
+                        raise LookupError("no job in the list to open")
                 if time.time() - started > PULL_TIME_LIMIT_S:
                     raise TimeoutError("time limit reached")
                 report["_job_guard"] = ex.JobScreenGuard(guard)

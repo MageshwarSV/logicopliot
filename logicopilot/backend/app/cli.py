@@ -244,7 +244,7 @@ def erp_learn_map(
 
 @cli.command("erp-learn-pull")
 def erp_learn_pull(
-    job_no: str = typer.Option(..., help="Live IMPEX job number, e.g. BLR/AI/3161/26-27"),
+    job_no: str = typer.Option("", help="Live IMPEX job number, e.g. BLR/AI/3161/26-27; empty = the list's first job"),
     discover: bool = typer.Option(False, "--discover", help="Phase 2a: open the job's Excel pop-up and record it; download nothing"),
     mode: str = typer.Option("Air", help="Mode filter on the job list"),
     older_than_days: int = typer.Option(2, help="The list's date range ends this many days ago"),

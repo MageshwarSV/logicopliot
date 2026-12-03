@@ -88,6 +88,13 @@ def test_discover_records_the_popup_and_presses_nothing_in_it(db_session, erp_x,
     assert (tmp_path / "erp_learning" / "pull").exists()
 
 
+def test_empty_job_no_opens_the_lists_first_job(db_session, erp_x, tmp_path, monkeypatch):
+    monkeypatch.setattr(fp.get_settings(), "uploads_dir", str(tmp_path))
+    r = fp.run_final_pull(db_session, url=f"{erp_x}/Login", user="liveimpex", password="pw",
+                          older_than_days=60, span_days=120)
+    assert r["error"] == "" and r["job_no"] == r["list"]["jobs_seen"][0] and r["job"]["closed"]
+
+
 def test_portal_prompt_is_cancelled_unless_asked(db_session, erp_x, tmp_path, monkeypatch):
     r = _pull(db_session, erp_x, tmp_path, monkeypatch)
     assert r["portal_prompt"] == ""
