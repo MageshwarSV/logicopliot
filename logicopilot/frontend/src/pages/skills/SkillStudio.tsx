@@ -5,12 +5,12 @@
  *  rule cards filed under the right Skill Set and Skill, written on standard field names (never
  *  one ERP's codes). Cards are edited and saved as drafts, then approved or retired.
  *  First version: capture and store only - nothing in the job pipeline reads these rules yet. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/skills";
-import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
+import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
-import { formatDateTime } from "../../utils/dateTime";
+import { formatDate, formatDateTime } from "../../utils/dateTime";
 
 const TYPE_LABEL: Record<string, string> = {
   match_preference: "Match preference", default_value: "Default value", field_source: "Field source",
@@ -102,8 +102,8 @@ export function SkillStudioPage() {
           </p>
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
           {view === "teach" && meta && <TeachPanel sets={sets} meta={meta} onSaved={() => setReload((n) => n + 1)} onOpenRules={() => pick(null)} />}
-          {view === "rules" && <RulesList key={`${skillId}-${reload}`} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All skills"}
-            description={selected?.description} onChanged={() => setReload((n) => n + 1)} />}
+          {view === "rules" && <AllSkills key={skillId || "all"} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All skills"}
+            description={selected?.description} onChanged={() => setReload((n) => n + 1)} onTeach={() => { setSkillId(null); setView("teach"); }} />}
         </main>
       </div>
     </div>
@@ -248,7 +248,6 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
     if (!src || recording || busy === "transcribe" || src === translatedFor.current) return;
     const t = window.setTimeout(() => { void doTranslate(src); }, 1200);
     return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, recording, busy]);
 
   const start = async () => {
@@ -880,126 +879,385 @@ function ExampleJobPicker({ card, onChange }: { card: RuleCard; onChange: (c: Pa
   );
 }
 
-// ---------------------------------------------------------------- rules
+// ---------------------------------------------------------------- all skills (overview)
 
-function RulesList({ skillId, title, description, onChanged }: { skillId: string | null; title: string; description?: string; onChanged: () => void }) {
-  const [status, setStatus] = useState<"" | RuleStatus>("");
+/** The five levels a skill can be kept at (backend: skill_scope.level). The most specific skill
+ *  that applies to a job wins: importer > tenant > stream > import/export > trade-wide. */
+const LEVELS: { key: SkillLevel; label: string; sub: string; tile: string; chip: string; path: string }[] = [
+  { key: "trade", label: "Trade-wide", sub: "Every customer", tile: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
+    chip: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
+    path: "M12 3a9 9 0 100 18 9 9 0 000-18zm0 0c2.5 2.4 3.8 5.4 3.8 9s-1.3 6.6-3.8 9m0-18C9.5 5.4 8.2 8.4 8.2 12s1.3 6.6 3.8 9M3.5 9h17M3.5 15h17" },
+  { key: "tenant", label: "Tenant-wise", sub: "One customer", tile: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+    chip: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+    path: "M4 21V5a1 1 0 011-1h9a1 1 0 011 1v16m0-11h4a1 1 0 011 1v10M3 21h18M8 8h3m-3 4h3m-3 4h3" },
+  { key: "importer", label: "Importer-wise", sub: "One importer of a customer", tile: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
+    chip: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
+    path: "M12 12a4 4 0 100-8 4 4 0 000 8zm-7 9a7 7 0 0114 0" },
+  { key: "stream", label: "Stream-wise", sub: "Air / Sea, import / export", tile: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+    chip: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+    path: "M3 15l7-2 4-8 2 1-2 7 5-1 2 2-6 2-4 4-2-1 1-3-6 1z" },
+  { key: "import_export", label: "Import / Export", sub: "Direction, any mode", tile: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
+    chip: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
+    path: "M4 8h14m0 0l-4-4m4 4l-4 4M20 16H6m0 0l4-4m-4 4l4 4" },
+];
+const LEVEL = Object.fromEntries(LEVELS.map((l) => [l.key, l])) as Record<SkillLevel, (typeof LEVELS)[number]>;
+
+type ShownStatus = "draft" | "tested" | "approved" | "retired";
+const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
+  draft: ["Draft", "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"],
+  tested: ["Tested", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"],
+  approved: ["Approved", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
+  retired: ["Retired", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
+};
+const shownStatus = (r: SkillRule): ShownStatus => (r.status === "draft" && r.tested_at ? "tested" : r.status);
+
+/** Where the skill works: its stream, else its direction / mode, else every operation. */
+function operationText(r: SkillRule) {
+  if (r.stream) return r.stream;
+  if (r.direction || r.mode) return [r.mode, r.direction].filter(Boolean).join(" ") + (r.mode && r.direction ? "" : " · any");
+  return "All operations";
+}
+
+function levelText(r: SkillRule) {
+  if (r.level === "importer") return r.party_name;
+  if (r.level === "tenant") return `Tenant: ${r.tenant_name || "one customer"}`;
+  return LEVEL[r.level]?.label || r.level;
+}
+
+function LevelGlyph({ level, className }: { level: SkillLevel; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d={LEVEL[level]?.path || ""} />
+    </svg>
+  );
+}
+
+/** Read the skill aloud (the browser's own voice) - check it by ear before approving. */
+function useListen() {
+  const [speaking, setSpeaking] = useState<string | null>(null);
+  useEffect(() => () => { window.speechSynthesis?.cancel(); }, []);
+  const listen = (r: SkillRule) => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.cancel();
+    if (speaking === r.id) { setSpeaking(null); return; }
+    const u = new SpeechSynthesisUtterance([r.title, r.plain].filter(Boolean).join(". "));
+    u.lang = "en-IN";
+    u.rate = 0.95;
+    u.onend = u.onerror = () => setSpeaking((s) => (s === r.id ? null : s));
+    setSpeaking(r.id);
+    synth.speak(u);
+  };
+  return { speaking, listen, supported: typeof window !== "undefined" && "speechSynthesis" in window };
+}
+
+const PAGE = 10;
+
+function AllSkills({ skillId, title, description, onChanged, onTeach }: {
+  skillId: string | null; title: string; description?: string; onChanged: () => void; onTeach: () => void;
+}) {
   const [rules, setRules] = useState<SkillRule[] | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [q, setQ] = useState("");
+  const [level, setLevel] = useState<"" | SkillLevel>("");
+  const [customer, setCustomer] = useState("");
+  const [operation, setOperation] = useState("");
+  const [status, setStatus] = useState<"" | ShownStatus>("");
+  const [layout, setLayout] = useState<"list" | "cards">("list");
+  const [page, setPage] = useState(1);
+  const [opened, setOpened] = useState<string | null>(null);   // the row showing its full card
+  const [menu, setMenu] = useState<string | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(null);     // the card showing its test result
+  const [said, setSaid] = useState<string | null>(null);       // the card showing what was said
+  const { speaking, listen, supported } = useListen();
 
   useEffect(() => {
     setRules(null);
-    api.listRules({ skill_id: skillId || undefined, status: status || undefined })
+    api.listRules({ skill_id: skillId || undefined })
       .then(setRules).catch((e) => setError(apiError(e, "Could not load the skills.")));
-  }, [skillId, status]);
+  }, [skillId]);
+  useEffect(() => { setPage(1); }, [q, level, customer, operation, status]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [menu]);
 
-  const [testing, setTesting] = useState<string | null>(null);
-  const [shown, setShown] = useState<string | null>(null);
+  const all = useMemo(() => rules || [], [rules]);
+  const customers = useMemo(() => [...new Map(all.filter((r) => r.tenant_id).map((r) => [r.tenant_id as string, r.tenant_name || "One customer"])).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1])), [all]);
+  const operations = useMemo(() => [...new Set(all.map(operationText))].sort(), [all]);
+  const matches = (r: SkillRule, skip?: "level") => {
+    const text = `${r.title} ${r.plain} ${r.tenant_name} ${r.party_name} ${r.skill_name} ${r.stream} ${r.job_field_display}`.toLowerCase();
+    return (!q.trim() || q.toLowerCase().split(/\s+/).every((w) => text.includes(w)))
+      && (skip === "level" || !level || r.level === level)
+      && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
+      && (!operation || operationText(r) === operation)
+      && (status ? shownStatus(r) === status : r.status !== "retired");
+  };
+  const counts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const r of all) if (matches(r, "level")) c[r.level] = (c[r.level] || 0) + 1;
+    return c;
+  }, [all, q, customer, operation, status]);
+  const list = useMemo(() => all.filter((r) => matches(r))
+    .sort((a, b) => (b.updated_at || b.created_at || "").localeCompare(a.updated_at || a.created_at || "")),
+  [all, q, level, customer, operation, status]);
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const rows = list.slice((page - 1) * PAGE, page * PAGE);
+
+  const replace = (out: Partial<SkillRule> & { id: string }) =>
+    setRules((rs) => (rs || []).map((x) => (x.id === out.id ? { ...x, ...out } : x)));
   const runTest = async (r: SkillRule) => {
     setTesting(r.id); setError("");
     try {
       const out = await api.testRule(r.id);
-      setRules((rs) => (rs || []).map((x) => (x.id === r.id ? { ...x, ...out.rule } : x)));
+      replace(out.rule);
       setShown(r.id);
+      setOpened(r.id);
     } catch (e) { setError(apiError(e, "Could not test the skill.")); } finally { setTesting(null); }
   };
   const change = async (r: SkillRule, next: RuleStatus) => {
+    setError("");
     try {
-      const out = await api.patchRule(r.id, { status: next });
-      setRules((rs) => (rs || []).map((x) => (x.id === r.id ? { ...x, ...out } : x)));
+      replace(await api.patchRule(r.id, { status: next }));
       onChanged();
     } catch (e) { setError(apiError(e, "Could not change the skill.")); }
   };
+  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported };
+
+  const primary = (r: SkillRule) => {
+    const st = shownStatus(r);
+    if (st === "draft" && r.testable)
+      return <button type="button" className={btnPrimary} disabled={testing === r.id} onClick={() => runTest(r)}>{testing === r.id ? "Testing…" : "Test"}</button>;
+    if (st === "draft" || st === "tested")
+      return <button type="button" className={btnPrimary} onClick={() => change(r, "approved")}>Approve</button>;
+    return <button type="button" className={btn} onClick={() => setOpened(opened === r.id ? null : r.id)}>{opened === r.id ? "Hide" : "View"}</button>;
+  };
+  const select = `${field} pr-7`;
 
   return (
-    <section className="grid gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">{title}</h2>
-          {description && <p className="text-xs text-slate-500">{description}</p>}
-        </div>
-        <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
-          {(["", "draft", "approved", "retired"] as const).map((s) => (
-            <button key={s} type="button" onClick={() => setStatus(s)}
-              className={`rounded-md px-3 py-1 ${status === s ? "bg-white font-semibold shadow-sm dark:bg-slate-900" : "text-slate-500"}`}>
-              {s ? s[0].toUpperCase() + s.slice(1) : "All"}
+    <section className="grid gap-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">{title}</h2>
+        <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
+          {list.length} skill{list.length === 1 ? "" : "s"}
+        </span>
+        {description && <p className="w-full text-xs text-slate-500">{description}</p>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills, customers, importers…" className={`${field} min-w-[16rem] flex-1`} />
+        <select value={level} onChange={(e) => setLevel(e.target.value as SkillLevel | "")} className={select} aria-label="Level">
+          <option value="">Every level</option>
+          {LEVELS.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
+        </select>
+        <select value={customer} onChange={(e) => setCustomer(e.target.value)} className={select} aria-label="Customer">
+          <option value="">Every customer</option>
+          <option value="-">Trade-wide only</option>
+          {customers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <select value={operation} onChange={(e) => setOperation(e.target.value)} className={select} aria-label="Operation">
+          <option value="">Every operation</option>
+          {operations.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+        <select value={status} onChange={(e) => setStatus(e.target.value as ShownStatus | "")} className={select} aria-label="Status">
+          <option value="">Not retired</option>
+          {(Object.keys(SHOWN_STATUS) as ShownStatus[]).map((s) => <option key={s} value={s}>{SHOWN_STATUS[s][0]}</option>)}
+        </select>
+        <button type="button" className={`${btnPrimary} flex items-center gap-1.5 px-4 py-2`} onClick={onTeach}><MicGlyph className="h-4 w-4" />Teach a skill</button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-slate-500">ⓘ The most specific skill that applies to a job wins: importer › tenant › stream › import / export › trade-wide.</p>
+        <div className="flex rounded-lg border border-slate-200 p-0.5 text-sm dark:border-slate-700">
+          {(["list", "cards"] as const).map((v) => (
+            <button key={v} type="button" onClick={() => setLayout(v)}
+              className={`rounded-md px-3 py-1 ${layout === v ? "bg-violet-50 font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" : "text-slate-500"}`}>
+              {v === "list" ? "List" : "Cards"}
             </button>
           ))}
         </div>
       </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {LEVELS.map((l) => (
+          <button key={l.key} type="button" onClick={() => setLevel(level === l.key ? "" : l.key)}
+            className={`flex items-center gap-3 rounded-xl px-4 py-3 text-left ring-2 transition ${l.tile} ${level === l.key ? "ring-current" : "ring-transparent hover:ring-current/30"}`}>
+            <LevelGlyph level={l.key} className="h-7 w-7 shrink-0" />
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block font-semibold text-slate-900 dark:text-slate-50">{l.label}</span>
+              <span className="block truncate text-xs text-slate-500">{l.sub}</span>
+            </span>
+            <span className="text-2xl font-bold">{counts[l.key] || 0}</span>
+          </button>
+        ))}
+      </div>
+
       {error && <p className="text-sm text-rose-600">{error}</p>}
       {rules === null ? <p className="text-sm text-slate-400">Loading…</p>
-        : rules.length === 0 ? (
+        : list.length === 0 ? (
           <p className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500 dark:border-slate-700">
-            No skills here yet. Teach one from Teach.
+            {all.length ? "No skill matches these filters." : "No skills here yet. Teach one from Teach a skill."}
           </p>
-        ) : rules.map((r) => (
-          <article key={r.id} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${STATUS_TONE[r.status]}`}>{r.status}</span>
-              <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
-              <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
-              <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                {whereText(r)}
-              </span>
-            </div>
-            {r.plain && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
-            {(r.when.length > 0 || r.then.field || r.then.check) && (
-              <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
-                <p className="rounded-md bg-slate-50 px-2 py-1.5 font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-                  <b className="font-sans text-slate-400">WHEN </b>{r.when.map(condText).join(" AND ") || "always"}
-                </p>
-                <p className="rounded-md bg-violet-50 px-2 py-1.5 font-mono text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">
-                  <b className="font-sans text-violet-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}
-                </p>
-              </div>
-            )}
-            {(r.job_field_display || r.example) && (
-              <p className="mt-2 flex flex-wrap gap-3 text-xs text-slate-600 dark:text-slate-300">
-                {r.job_field_display && <span>Job-screen field: <b>{r.job_field_display}</b></span>}
-                {r.example && <span>Example: <a href={`/jobs/${r.example.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{r.example.reference} ↗</a>
-                  {r.job_field && <> · on that job now: <b>{r.example.value ?? "empty"}</b></>}</span>}
-              </p>
-            )}
-            <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-              <span>Taught by {r.taught_by_name || "—"}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
-              {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
-              {r.note && <button type="button" className="font-semibold text-violet-600" onClick={() => setOpen(open === r.id ? null : r.id)}>
-                {open === r.id ? "Hide what was said" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
-              </button>}
-              <span className="ml-auto flex gap-2">
-                {r.status !== "retired" && r.testable && (
-                  <button type="button" className={r.tested_at ? btn : btnPrimary} disabled={testing === r.id} onClick={() => runTest(r)}>
-                    {testing === r.id ? "Testing…" : r.tested_at ? "Test again" : "Test on jobs"}
-                  </button>
-                )}
-                {r.status !== "approved" && r.status !== "retired" && (
-                  <button type="button" className={r.tested_at || !r.testable ? btnPrimary : btn} disabled={r.testable && !r.tested_at}
-                    title={r.testable && !r.tested_at ? "Test the skill first" : undefined} onClick={() => change(r, "approved")}>Approve</button>
-                )}
-                {r.status === "approved" && <button type="button" className={btn} onClick={() => change(r, "draft")}>Back to draft</button>}
-                {r.status !== "retired" ? <button type="button" className={btn} onClick={() => change(r, "retired")}>Retire</button>
-                  : <button type="button" className={btn} onClick={() => change(r, "draft")}>Restore</button>}
-              </span>
-            </div>
-            {r.status !== "retired" && <Lifecycle r={r} />}
-            {r.test_result && shown === r.id && <TestPanel res={r.test_result} />}
-            {r.test_result && shown !== r.id && (
-              <button type="button" className="mt-2 text-xs font-semibold text-violet-600 hover:underline" onClick={() => setShown(r.id)}>
-                Show test result ({r.test_result.matched} job{r.test_result.matched === 1 ? "" : "s"}: {r.test_result.agrees} agree · {r.test_result.differs} differ · {r.test_result.fills} would fill)
-              </button>
-            )}
-            {open === r.id && r.note && (
-              <div className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
-                {r.note.has_audio && r.note_id && <audio controls preload="none" src={api.audioUrl(r.note_id)} className="w-full max-w-md" />}
-                <p className="text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
-                {r.note.english && r.note.english !== r.note.transcript && <p className="text-xs text-slate-500">{r.note.english}</p>}
-              </div>
-            )}
-          </article>
-        ))}
+        ) : layout === "cards" ? (
+          <div className="grid gap-3">{rows.map((r) => <SkillCard key={r.id} r={r} a={actions} />)}</div>
+        ) : (
+          <div className="overflow-visible rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
+                  <th className="px-4 py-3">Skill</th><th className="py-3">Level</th><th className="py-3">Operation</th>
+                  <th className="py-3">Status</th><th className="py-3">Last updated</th><th className="py-3 pr-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const st = SHOWN_STATUS[shownStatus(r)];
+                  return (
+                    <Fragment key={r.id}>
+                      <tr className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
+                        <td className="max-w-md px-4 py-3">
+                          <button type="button" className="text-left" onClick={() => setOpened(opened === r.id ? null : r.id)}>
+                            <span className="block font-semibold text-slate-900 hover:text-violet-700 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</span>
+                            {r.plain && <span className="line-clamp-2 text-xs text-slate-500">{r.plain}</span>}
+                          </button>
+                          <span className="mt-1 block text-[11px] text-slate-400">
+                            {r.skill_name}{r.note ? ` · ${r.note.source === "voice" ? "taught by voice" : "typed"}` : ""}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <span className={`inline-flex max-w-[14rem] items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ${LEVEL[r.level]?.chip || ""}`} title={levelText(r)}>
+                            <LevelGlyph level={r.level} className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{levelText(r)}</span>
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">{operationText(r)}</span></td>
+                        <td className="py-3 pr-3"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st[1]}`}>{st[0]}</span></td>
+                        <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{formatDate(r.updated_at || r.created_at)}</td>
+                        <td className="py-3 pr-4">
+                          <div className="relative flex items-center justify-end gap-1">
+                            {primary(r)}
+                            <button type="button" aria-label="More" className="rounded-md px-2 py-1 text-lg leading-none text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              onClick={(e) => { e.stopPropagation(); setMenu(menu === r.id ? null : r.id); }}>⋮</button>
+                            {menu === r.id && (
+                              <div className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                                {supported && <MenuItem onClick={() => listen(r)}>{speaking === r.id ? "Stop listening" : "Listen"}</MenuItem>}
+                                <MenuItem onClick={() => setOpened(r.id)}>View details</MenuItem>
+                                {r.status !== "retired" && r.testable && <MenuItem onClick={() => runTest(r)}>{r.tested_at ? "Test again" : "Test on jobs"}</MenuItem>}
+                                {r.status === "approved" && <MenuItem onClick={() => change(r, "draft")}>Back to draft</MenuItem>}
+                                {r.status !== "retired" ? <MenuItem onClick={() => change(r, "retired")}>Retire</MenuItem>
+                                  : <MenuItem onClick={() => change(r, "draft")}>Restore</MenuItem>}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {opened === r.id && (
+                        <tr><td colSpan={6} className="bg-slate-50/60 px-4 py-3 dark:bg-slate-800/30"><SkillCard r={r} a={actions} /></td></tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+      {list.length > PAGE && (
+        <div className="flex items-center justify-between text-sm text-slate-500">
+          <span>Showing {(page - 1) * PAGE + 1}–{Math.min(page * PAGE, list.length)} of {list.length} skills</span>
+          <span className="flex gap-1">
+            <button type="button" className={btn} disabled={page === 1} onClick={() => setPage(page - 1)}>‹</button>
+            {Array.from({ length: pages }, (_, i) => i + 1).map((n) => (
+              <button key={n} type="button" onClick={() => setPage(n)} className={n === page ? btnPrimary : btn}>{n}</button>
+            ))}
+            <button type="button" className={btn} disabled={page === pages} onClick={() => setPage(page + 1)}>›</button>
+          </span>
+        </div>
+      )}
     </section>
+  );
+}
+
+function MenuItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <button type="button" onClick={onClick} className="block w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800">{children}</button>;
+}
+
+type CardActions = {
+  runTest: (r: SkillRule) => void; change: (r: SkillRule, next: RuleStatus) => void; testing: string | null;
+  shown: string | null; setShown: (id: string | null) => void; said: string | null; setSaid: (id: string | null) => void;
+  speaking: string | null; listen: (r: SkillRule) => void; supported: boolean;
+};
+
+/** One skill in full: plain words, WHEN / THEN, where it applies, test, approve, what was said. */
+function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
+  return (
+    <article className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>
+        <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
+        <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
+        <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+          {whereText(r)}
+        </span>
+      </div>
+      {r.plain && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
+      {(r.when.length > 0 || r.then.field || r.then.check) && (
+        <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
+          <p className="rounded-md bg-slate-50 px-2 py-1.5 font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+            <b className="font-sans text-slate-400">WHEN </b>{r.when.map(condText).join(" AND ") || "always"}
+          </p>
+          <p className="rounded-md bg-violet-50 px-2 py-1.5 font-mono text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">
+            <b className="font-sans text-violet-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}
+          </p>
+        </div>
+      )}
+      {(r.job_field_display || r.example) && (
+        <p className="mt-2 flex flex-wrap gap-3 text-xs text-slate-600 dark:text-slate-300">
+          {r.job_field_display && <span>Job-screen field: <b>{r.job_field_display}</b></span>}
+          {r.example && <span>Example: <a href={`/jobs/${r.example.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{r.example.reference} ↗</a>
+            {r.job_field && <> · on that job now: <b>{r.example.value ?? "empty"}</b></>}</span>}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+        <span>Taught by {r.taught_by_name || "—"}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
+        {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
+        {r.note && <button type="button" className="font-semibold text-violet-600" onClick={() => a.setSaid(a.said === r.id ? null : r.id)}>
+          {a.said === r.id ? "Hide what was said" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
+        </button>}
+        <span className="ml-auto flex gap-2">
+          {a.supported && <button type="button" className={btn} onClick={() => a.listen(r)}>{a.speaking === r.id ? "■ Stop" : "▶ Listen"}</button>}
+          {r.status !== "retired" && r.testable && (
+            <button type="button" className={r.tested_at ? btn : btnPrimary} disabled={a.testing === r.id} onClick={() => a.runTest(r)}>
+              {a.testing === r.id ? "Testing…" : r.tested_at ? "Test again" : "Test on jobs"}
+            </button>
+          )}
+          {r.status !== "approved" && r.status !== "retired" && (
+            <button type="button" className={r.tested_at || !r.testable ? btnPrimary : btn} disabled={r.testable && !r.tested_at}
+              title={r.testable && !r.tested_at ? "Test the skill first" : undefined} onClick={() => a.change(r, "approved")}>Approve</button>
+          )}
+          {r.status === "approved" && <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Back to draft</button>}
+          {r.status !== "retired" ? <button type="button" className={btn} onClick={() => a.change(r, "retired")}>Retire</button>
+            : <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Restore</button>}
+        </span>
+      </div>
+      {r.status !== "retired" && <Lifecycle r={r} />}
+      {r.test_result && a.shown === r.id && <TestPanel res={r.test_result} />}
+      {r.test_result && a.shown !== r.id && (
+        <button type="button" className="mt-2 text-xs font-semibold text-violet-600 hover:underline" onClick={() => a.setShown(r.id)}>
+          Show test result ({r.test_result.matched} job{r.test_result.matched === 1 ? "" : "s"}: {r.test_result.agrees} agree · {r.test_result.differs} differ · {r.test_result.fills} would fill)
+        </button>
+      )}
+      {a.said === r.id && r.note && (
+        <div className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
+          {r.note.has_audio && r.note_id && <audio controls preload="none" src={api.audioUrl(r.note_id)} className="w-full max-w-md" />}
+          <p className="text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
+          {r.note.english && r.note.english !== r.note.transcript && <p className="text-xs text-slate-500">{r.note.english}</p>}
+        </div>
+      )}
+    </article>
   );
 }
 

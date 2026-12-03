@@ -39,6 +39,25 @@ def rule_scope(rule) -> dict:
             "stream": stream, "direction": direction, "mode": mode}
 
 
+LEVELS = ("trade", "import_export", "stream", "tenant", "importer")
+
+
+def level(rule) -> str:
+    """The one level a skill is shown under in Skill Studio - its narrowest part: importer >
+    tenant > stream > import/export > trade-wide. (A tenant skill for one stream is "tenant";
+    the stream shows as its operation.)"""
+    sc = rule_scope(rule)
+    if sc["importer"]:
+        return "importer"
+    if sc["tenant_id"]:
+        return "tenant"
+    if sc["direction"] and sc["mode"]:
+        return "stream"
+    if sc["direction"] or sc["mode"]:
+        return "import_export"
+    return "trade"
+
+
 def applies(rule, *, tenant_id: str, stream: str, importer: str = "") -> bool:
     """Does this rule's scope cover a job of this tenant / stream / importer?"""
     sc = rule_scope(rule)

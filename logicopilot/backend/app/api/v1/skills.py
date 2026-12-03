@@ -29,6 +29,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import skill_library as sl
+from app.core import skill_scope
 from app.core.deps import get_db, require_role
 from app.models.skill import Skill, SkillNote, SkillRule, SkillSet
 from app.models.tenant import Tenant
@@ -52,6 +53,8 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "then": r.then or {}, "scope_kind": r.scope_kind, "tenant_id": r.tenant_id,
         "tenant_name": tenants.get(r.tenant_id or "", ""), "erp_name": r.erp_name,
         "applies_in": r.applies_in or "cargora", "stream": r.stream or "", "party_name": r.party_name or "",
+        "direction": r.direction or "", "mode": r.mode or "", "level": skill_scope.level(r),
+        "specificity": skill_scope.specificity(r),
         "job_field": r.job_field or "", "job_field_display": r.job_field_display or "",
         "example_job_id": r.example_job_id, "template_id": r.template_id,
         "template_name": (templates or {}).get(r.template_id or "", ""), "page_key": r.page_key or "",
@@ -61,6 +64,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
+        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
     }
 
 

@@ -5,6 +5,8 @@ import { apiClient } from "./client";
 export type ScopeKind = "universal" | "customer" | "erp";
 export type RuleStatus = "draft" | "approved" | "retired";
 export type AppliesIn = "cargora" | "erp";
+/** The level a skill is shown under: its narrowest part (backend: skill_scope.level). */
+export type SkillLevel = "trade" | "import_export" | "stream" | "tenant" | "importer";
 
 export interface Condition { field: string; op: string; value: string | number | string[] | null }
 export interface RuleThen { field?: string; value?: string; check?: string }
@@ -33,6 +35,7 @@ export interface SkillRule {
   id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
   plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
   tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
+  direction: string; mode: string; level: SkillLevel; specificity: number; updated_at: string | null;
   job_field: string; job_field_display: string; example_job_id: string | null;
   template_id: string | null; template_name: string; page_key: string; page_name: string; erp_screen: string;
   tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
