@@ -41,6 +41,7 @@ export interface SkillRule {
   tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
   example?: { job_id: string; reference: string; value: string | null } | null;
   applies_to: string; priority: number; status: RuleStatus;
+  active: boolean;           // the skill's own switch: false = neither applied nor checked on jobs
   /** Phase 7: checks against the ERP's final values (right / wrong / waiting) and times applied. */
   use?: { right: number; wrong: number; waiting: number; applied: number };
   customer_applying?: boolean;
@@ -66,6 +67,10 @@ export const saveRules = (note_id: string | null, cards: RuleCard[]) =>
   apiClient.post<{ rules: SkillRule[] }>("/skills/rules", { note_id, cards }).then((r) => r.data.rules);
 export const listRules = (params: { skill_id?: string; status?: string }) =>
   apiClient.get<{ rules: SkillRule[] }>("/skills/rules", { params }).then((r) => r.data.rules);
+export const setRuleActive = (id: string, active: boolean) =>
+  apiClient.put<{ id: string; active: boolean }>(`/skills/rules/${id}/active`, { active }).then((r) => r.data);
+export const deleteRule = (id: string) =>
+  apiClient.delete<{ deleted: string; checks: number; applied_jobs: number }>(`/skills/rules/${id}`).then((r) => r.data);
 export const patchRule = (id: string, body: Partial<SkillRule>) =>
   apiClient.patch<SkillRule>(`/skills/rules/${id}`, body).then((r) => r.data);
 export const audioUrl = (noteId: string) => `${apiClient.defaults.baseURL}/skills/notes/${noteId}/audio`;

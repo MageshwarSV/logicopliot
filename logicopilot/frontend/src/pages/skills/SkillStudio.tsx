@@ -1208,7 +1208,25 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       onChanged();
     } catch (e) { setError(apiError(e, "Could not change the skill.")); }
   };
-  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported };
+  const toggle = async (r: SkillRule) => {
+    if (r.active && r.status === "approved" && r.customer_applying
+        && !window.confirm(`Switch off "${r.title}"?\n\nIt stops setting values on new jobs and is no longer checked against the ERP. Its status and history stay; switch it on again any time.`)) return;
+    setError("");
+    try { const out = await api.setRuleActive(r.id, !r.active); replace({ id: r.id, active: out.active }); onChanged(); }
+    catch (e) { setError(apiError(e, "Could not change the skill's switch.")); }
+  };
+  const remove = async (r: SkillRule) => {
+    const applied = r.use?.applied || 0;
+    const msg = [`Delete "${r.title}"?`, "",
+      applied ? `It was applied on ${applied} job${applied === 1 ? "" : "s"}. Values already sent to the ERP stay as they are; its checks and history are deleted.` : "Its checks and history are deleted.",
+      r.origin === "learned" ? "\nCargora may suggest it again if the ERP corrections keep repeating - Retire it instead to keep it out for good." : "",
+      "\nThis cannot be undone."].join("\n");
+    if (!window.confirm(msg)) return;
+    setError("");
+    try { await api.deleteRule(r.id); setRules((rs) => (rs || []).filter((x) => x.id !== r.id)); setMenu(null); onChanged(); }
+    catch (e) { setError(apiError(e, "Could not delete the skill.")); }
+  };
+  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove };
 
   const primary = (r: SkillRule) => {
     const st = shownStatus(r);
@@ -1306,7 +1324,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                   const st = SHOWN_STATUS[shownStatus(r)];
                   return (
                     <Fragment key={r.id}>
-                      <tr className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
+                      <tr className={`border-b border-slate-50 align-top last:border-0 dark:border-slate-800 ${r.active === false ? "bg-slate-50/70 dark:bg-slate-900/60" : ""}`}>
                         <td className={`max-w-md border-l-4 px-4 py-3 ${toneOf(r).bar}`}>
                           <button type="button" className="text-left" onClick={() => setOpened(opened === r.id ? null : r.id)}>
                             <span className="block font-semibold text-slate-900 hover:text-violet-700 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</span>
@@ -1325,6 +1343,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                         <td className="py-3 pr-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">{operationText(r)}</span></td>
                         <td className="py-3 pr-3">
                           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st[1]}`}>{st[0]}</span>
+                          {r.status !== "retired" && <ActiveSwitch r={r} onClick={() => toggle(r)} />}
                           <UseLine r={r} />
                         </td>
                         <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{formatDate(r.updated_at || r.created_at)}</td>
@@ -1339,8 +1358,10 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                                 <MenuItem onClick={() => setOpened(r.id)}>View details</MenuItem>
                                 {r.status !== "retired" && r.testable && <MenuItem onClick={() => runTest(r)}>{r.tested_at ? "Test again" : "Test on jobs"}</MenuItem>}
                                 {r.status === "approved" && <MenuItem onClick={() => change(r, "draft")}>Back to draft</MenuItem>}
+                                {r.status !== "retired" && <MenuItem onClick={() => toggle(r)}>{r.active ? "Switch off" : "Switch on"}</MenuItem>}
                                 {r.status !== "retired" ? <MenuItem onClick={() => change(r, "retired")}>Retire</MenuItem>
                                   : <MenuItem onClick={() => change(r, "draft")}>Restore</MenuItem>}
+                                <MenuItem onClick={() => remove(r)}><span className="text-rose-600">Delete…</span></MenuItem>
                               </div>
                             )}
                           </div>
@@ -1381,7 +1402,21 @@ type CardActions = {
   runTest: (r: SkillRule) => void; change: (r: SkillRule, next: RuleStatus) => void; testing: string | null;
   shown: string | null; setShown: (id: string | null) => void; said: string | null; setSaid: (id: string | null) => void;
   speaking: string | null; listen: (r: SkillRule) => void; supported: boolean;
+  toggle: (r: SkillRule) => void; remove: (r: SkillRule) => void;
 };
+
+/** The skill's own switch: Active, or Off (neither applied nor checked on jobs). */
+function ActiveSwitch({ r, onClick }: { r: SkillRule; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} title={r.active ? "Active - click to switch this skill off" : "Off - not applied, not checked. Click to switch on"}
+      className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold">
+      <span className={`relative inline-flex h-4 w-7 shrink-0 rounded-full transition ${r.active ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}>
+        <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition ${r.active ? "left-3.5" : "left-0.5"}`} />
+      </span>
+      <span className={r.active ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500"}>{r.active ? "Active" : "Off"}</span>
+    </button>
+  );
+}
 
 /** One skill in full: plain words, WHEN / THEN, where it applies, test, approve, what was said. */
 function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
@@ -1390,6 +1425,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
       <div className="flex flex-wrap items-center gap-2">
         <OriginChip r={r} />
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>
+        {r.status !== "retired" && <span className="-mt-1.5"><ActiveSwitch r={r} onClick={() => a.toggle(r)} /></span>}
         <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
         <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
         <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -1435,6 +1471,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
           {r.status === "approved" && <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Back to draft</button>}
           {r.status !== "retired" ? <button type="button" className={btn} onClick={() => a.change(r, "retired")}>Retire</button>
             : <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Restore</button>}
+          <button type="button" className={`${btn} !text-rose-600`} onClick={() => a.remove(r)}>Delete</button>
         </span>
       </div>
       {r.status !== "retired" && <Lifecycle r={r} />}
@@ -1470,6 +1507,7 @@ function UseLine({ r }: { r: SkillRule }) {
 function inActionNote(r: SkillRule) {
   const u = r.use || { right: 0, wrong: 0, waiting: 0, applied: 0 };
   const score = u.right + u.wrong ? `right on ${u.right} of ${u.right + u.wrong} jobs` : "no job checked yet";
+  if (r.active === false) return "switched off - not applied, not checked (switch it on to use it)";
   if (r.status === "paused") return `paused - ${score}; approve again to use it`;
   if (r.status !== "approved") return "after approval";
   return r.customer_applying ? `applied on ${u.applied} jobs · ${score}` : `preview · ${score} · customer not switched on (Settings › Switches)`;

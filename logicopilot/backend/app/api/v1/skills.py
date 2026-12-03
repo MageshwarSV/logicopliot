@@ -22,6 +22,8 @@ See app/core/skill_library.py.
   POST  /skills/apply/all-off           switch applying off for every customer
   PUT   /skills/learning                the nightly learning run on / off
   POST  /skills/learning/run-now        ask the ERP server for one learning run now (a test)
+  PUT   /skills/rules/{id}/active       one skill's own Active / Off switch
+  DELETE /skills/rules/{id}             delete a skill (and its per-job checks)
   PUT   /skills/learning/schedule       hours, how often, jobs per run, streams (+ days after sending)
 """
 from __future__ import annotations
@@ -75,7 +77,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "page_name": r.page_name or "", "erp_screen": r.erp_screen or "",
         "tested_at": r.tested_at.isoformat() if r.tested_at else None, "test_result": r.test_result,
         "testable": sl.testable(r) == "", "untestable_reason": sl.testable(r),
-        "applies_to": r.applies_to, "priority": r.priority, "status": r.status,
+        "applies_to": r.applies_to, "priority": r.priority, "status": r.status, "active": bool(r.active),
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "updated_at": r.updated_at.isoformat() if r.updated_at else None,
@@ -363,7 +365,7 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
     for r in rows:
         item = _rule_out(r, skills, tenants, templates)
         item["use"] = use.get(r.id, {"right": 0, "wrong": 0, "waiting": 0, "applied": 0})
-        item["customer_applying"] = bool(r.tenant_id and item["origin"] in applying.get(r.tenant_id, set()))
+        item["customer_applying"] = bool(r.active and r.tenant_id and item["origin"] in applying.get(r.tenant_id, set()))
         n = notes.get(r.note_id or "")
         item["note"] = ({"source": n.source, "transcript": n.transcript, "english": n.english,
                          "has_audio": bool(n.audio_path)} if n else None)
@@ -411,6 +413,47 @@ class RulePatch(BaseModel):
     priority: int | None = None
     skill_id: str | None = None
     status: str | None = None
+
+
+class ActiveIn(BaseModel):
+    active: bool
+
+
+@router.put("/rules/{rule_id}/active")
+def rule_active(rule_id: str, payload: ActiveIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The skill's own switch. Off: neither applied nor checked on jobs, whatever its status and the
+    customer's switches. Status, test and history are kept."""
+    import logging
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    r.active = payload.active
+    db.commit()
+    logging.getLogger(__name__).info("skill %s %s by %s", r.id, "ACTIVE" if r.active else "OFF", user.email)
+    return {"id": r.id, "active": bool(r.active)}
+
+
+@router.delete("/rules/{rule_id}")
+def delete_rule(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Delete a skill, with its per-job checks. Values it already put in an ERP Excel stay where they
+    are (the job keeps what was read). A deleted Cargora-learned skill can be suggested again if the
+    ERP corrections keep repeating - retire it to keep it out for good. The teaching note stays."""
+    import logging
+
+    from app.models.skill import SkillJobCheck
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    applied = db.query(SkillJobCheck).filter(SkillJobCheck.rule_id == r.id, SkillJobCheck.applied.is_(True)).count()
+    checks = db.query(SkillJobCheck).filter(SkillJobCheck.rule_id == r.id).delete(synchronize_session=False)
+    title = r.title
+    db.delete(r)
+    db.commit()
+    logging.getLogger(__name__).info("skill %s (%s) DELETED by %s - %d checks, applied on %d jobs",
+                                     rule_id, title, user.email, checks, applied)
+    return {"deleted": rule_id, "checks": checks, "applied_jobs": applied}
 
 
 @router.patch("/rules/{rule_id}")

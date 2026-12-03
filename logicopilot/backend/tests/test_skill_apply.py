@@ -149,3 +149,35 @@ def test_created_and_learned_skills_have_separate_switches(db_session):
     values = {"insurance_percentage": "1.125"}
     sa.apply_to_values(db_session, j, values)
     assert values["insurance_percentage"] == "0.018"
+
+
+def test_a_skill_switched_off_is_not_applied_nor_checked(db_session):
+    t, g, j = _setup(db_session, on=True)
+    r = _skill(db_session, t, g)
+    r.active = False
+    db_session.commit()
+    values = {"insurance_percentage": "1.125"}
+    assert sa.apply_to_values(db_session, j, values) == [] and values["insurance_percentage"] == "1.125"
+    assert sa.check_job(db_session, j, {}, {"insurance_percentage": "0.018"})["right"] == 0
+    r.active = True
+    db_session.commit()
+    assert sa.apply_to_values(db_session, j, values) and values["insurance_percentage"] == "0.018"
+
+
+def test_skill_switch_and_delete_api(client, db_session):
+    from app.models.user import SUPER_ADMIN
+
+    t, g, j = _setup(db_session, on=True)
+    r = _skill(db_session, t, g)
+    sa.apply_to_values(db_session, j, {"insurance_percentage": "1.125"})
+    make_user(db_session, role=SUPER_ADMIN, email="sa-del@x.com")
+    login(client, "sa-del@x.com")
+    assert client.put(f"/api/v1/skills/rules/{r.id}/active", json={"active": False}).json()["active"] is False
+    mine = next(x for x in client.get("/api/v1/skills/rules").json()["rules"] if x["id"] == r.id)
+    assert mine["active"] is False
+    rid = r.id
+    out = client.delete(f"/api/v1/skills/rules/{rid}").json()
+    assert out == {"deleted": rid, "checks": 1, "applied_jobs": 1}
+    db_session.expire_all()
+    assert db_session.get(SkillRule, rid) is None and db_session.query(SkillJobCheck).filter_by(rule_id=rid).count() == 0
+    assert client.delete(f"/api/v1/skills/rules/{rid}").status_code == 404
