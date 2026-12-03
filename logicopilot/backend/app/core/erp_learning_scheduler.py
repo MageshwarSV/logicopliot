@@ -61,7 +61,7 @@ def run_out(r) -> dict:
     rep = r.report or {}
     return {"id": r.id, "status": r.status, "trigger": rep.get("trigger", ""), "by": rep.get("by", ""),
             "limit": rep.get("limit"), "counts": r.counts or {}, "error": r.error or "",
-            "result": rep.get("result"),
+            "result": rep.get("result"), "progress": rep.get("progress"),
             "requested_at": rep.get("requested_at"),
             "started_at": r.started_at.isoformat() if r.started_at else None,
             "finished_at": r.finished_at.isoformat() if r.finished_at else None}
@@ -91,6 +91,31 @@ def _counts(result: dict) -> dict:
     return out
 
 
+def progress_writer(run_id: str):
+    """For the run's own process: a function that records where the run is (step, job, n of total)
+    on its run row, in its own short session - Skill Studio polls it for the live view."""
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    def write(p: dict) -> None:
+        db = SessionLocal()
+        try:
+            run = db.get(ErpLearningRun, run_id)
+            if run is not None:
+                prev = (run.report or {}).get("progress") or {}
+                done_jobs = list(prev.get("results") or [])
+                if p.get("last"):
+                    done_jobs.append(p["last"])
+                run.report = {**(run.report or {}), "progress": {**{k: v for k, v in p.items() if k != "last"},
+                                                                "results": done_jobs[-50:], "at": _now().isoformat()}}
+                db.commit()
+        except Exception:  # noqa: BLE001 - progress is for the screen only; the run goes on
+            db.rollback()
+        finally:
+            db.close()
+    return write
+
+
 def _last_json(out: str) -> dict | None:
     """The CLI prints its result as indented JSON last: it starts on a line that is just "{"."""
     lines = out.splitlines()
@@ -116,7 +141,10 @@ def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
         cmd += ["--any-time", "--even-if-off"]
     status, error, result = "failed", "", None
     try:
-        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS)
+        import os
+
+        env = {**os.environ, "CARGORA_LEARNING_RUN_ID": run_id}       # the run reports its progress there
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS, env=env)
         out = (p.stdout or "").strip()
         result = _last_json(out)
         if p.returncode != 0 or result is None:

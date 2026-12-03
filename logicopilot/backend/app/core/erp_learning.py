@@ -472,12 +472,14 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
 
 
 def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
-               pull=None, now: datetime | None = None, even_if_off: bool = False) -> dict:
+               pull=None, now: datetime | None = None, even_if_off: bool = False, progress=None) -> dict:
     """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
     per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
     own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
     ERP. Does nothing while learning is switched off (Skill Studio > Learn & apply) or outside ERP_LEARNING_HOURS (unless any_time).
-    `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio)."""
+    `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio).
+    progress(dict): told each step as it happens, for Skill Studio's live view."""
+    tell = progress or (lambda _p: None)
     if not even_if_off and not learning_enabled(db):
         return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
     if not any_time and not in_erp_visiting_hours(now, db):
@@ -486,6 +488,7 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     if dry_run or not cands:
         return {"due": cands, "dry_run": dry_run}
     sent = []
+    tell({"step": "sent", "done": 0, "total": len(cands), "jobs": [c["job_no"] for c in cands]})
     for c in cands:
         try:
             out = record_sent(db, c["job_id"])
@@ -500,16 +503,20 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     pulls = []
     for mode in sorted({c["mode"] for c in sent}):
         batch = [{"job_no": c["job_no"], "age_days": c["age_days"]} for c in sent if c["mode"] == mode]
-        rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True)
+        tell({"step": "login", "done": 0, "total": len(batch)})
+        kw = {"progress": tell} if progress else {}
+        rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True, **kw)
         pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
                       "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
                                 "snapshot": (r.get("final") or {}).get("snapshot_id", "")} for r in rep.get("jobs", [])]})
     have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
         ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
+    tell({"step": "compare", "done": 0, "total": len(have_final)})
     compared = compare_jobs(db, sorted(have_final)) if have_final else {"jobs": 0}
     suggested: dict = {}
     if compared.get("jobs"):                     # phase 6: repeated corrections -> draft skills
         from app.core.erp_learning_suggest import suggest_skills
+        tell({"step": "suggest"})
         try:
             s = suggest_skills(db)
             suggested = {k: (len(v) if isinstance(v, list) else v) for k, v in s.items()}

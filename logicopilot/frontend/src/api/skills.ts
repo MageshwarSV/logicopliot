@@ -129,6 +129,8 @@ export interface LearningRun {
   id: string; status: "requested" | "running" | "done" | "failed" | "skipped"; trigger: "night" | "manual" | "";
   by: string; limit: number | null; counts: Partial<Record<"due" | "pulled" | "compared" | "suggested", number>>;
   error: string; requested_at: string | null; started_at: string | null; finished_at: string | null;
+  progress?: { step: "sent" | "login" | "download" | "compare" | "suggest"; done?: number; total?: number; job?: string;
+    jobs?: string[]; at?: string; results?: { job: string; ok: boolean; error: string }[] } | null;
   result?: { due?: { job_no: string; age_days: number; sent?: string }[]; pulls?: { mode: string; error: string; jobs: { job_no: string; error: string; snapshot: string }[] }[]; skipped?: string } | null;
 }
 export const runLearningNow = (limit: number) => apiClient.post<LearningRun>("/skills/learning/run-now", { limit }).then((r) => r.data);

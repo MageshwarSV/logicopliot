@@ -441,3 +441,28 @@ def test_learning_switch_and_apply_all_off_in_skill_studio(client, db_session):
     assert client.post("/api/v1/skills/apply/all-off").json()["switched_off"] >= 1
     db_session.refresh(t)
     assert t.skills_apply_enabled is False and t.skills_apply_learned_enabled is False
+
+
+def test_shadow_tells_its_progress_and_keeps_to_the_branch(db_session, session_factory, tmp_path, monkeypatch):
+    from app.core.system_settings import get_system_settings
+
+    st = get_settings()
+    _learning_on(db_session)
+    monkeypatch.setattr(st, "uploads_dir", str(tmp_path))
+    _due_job(db_session, days_ago=3)                                          # BLR/AI/4136/26-27
+    _due_job(db_session, days_ago=3, ref="MAA/AI/9000/26-27")
+    real = el.record_sent
+    monkeypatch.setattr(el, "record_sent", lambda db, jid, **kw: real(db, jid, session_factory=session_factory, **kw))
+    get_system_settings(db_session).erp_learning_schedule = {"streams": {"Air Import": 2}, "branches": ["BLR"]}
+    db_session.commit()
+    seen, steps = [], []
+
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, progress):
+        seen.extend(j["job_no"] for j in jobs)
+        progress({"step": "download", "job": jobs[0]["job_no"], "done": 0, "total": len(jobs)})
+        return {"run_id": "r1", "error": "", "jobs": [{"job_no": jobs[0]["job_no"], "error": "not found", "final": {}}]}
+    el.run_shadow(db_session, any_time=True, pull=fake_pull, progress=steps.append)
+    assert seen == ["BLR/AI/4136/26-27"]                                      # MAA is not ticked
+    assert [s["step"] for s in steps] == ["sent", "login", "download", "compare"]
+    get_system_settings(db_session).erp_learning_schedule = None
+    db_session.commit()

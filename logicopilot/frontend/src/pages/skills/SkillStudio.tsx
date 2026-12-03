@@ -1526,12 +1526,12 @@ function ApplyPanel() {
   const going = data?.learning.current;
   useEffect(() => {                                   // follow a Run now until it finishes
     if (!going) return;
-    const t = window.setInterval(() => { api.getApply().then(setData).catch(() => undefined); }, 10000);
+    const t = window.setInterval(() => { api.getApply().then(setData).catch(() => undefined); }, 5000);
     return () => window.clearInterval(t);
   }, [going?.id, going?.status]);
   const [runLimit, setRunLimit] = useState(1);
   const runNow = async () => {
-    if (!window.confirm(`Run learning now for ${runLimit} job${runLimit === 1 ? "" : "s"}?\n\nWithin a minute the ERP server logs in to the ERP with the spare read-only login, downloads the final data of the ${runLimit} oldest due job${runLimit === 1 ? "" : "s"}, compares and suggests skills - even with learning switched off. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in" and nothing happens.`)) return;
+    if (!window.confirm(`Manual run: learn now for ${runLimit} job${runLimit === 1 ? "" : "s"}?\n\nWithin a minute the ERP server logs in to the ERP with the spare read-only login, downloads the final data of the ${runLimit} oldest due job${runLimit === 1 ? "" : "s"}, compares and suggests skills - even with learning switched off. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in" and nothing happens.`)) return;
     setBusy("run"); setError("");
     try {
       await api.runLearningNow(runLimit);
@@ -1784,23 +1784,56 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
   );
 }
 
-/** One learning run in a line: what started it, where it is, what it did. */
+const RUN_LABEL = (r: api.LearningRun) => (r.trigger === "manual" ? "Manual run" : "Night run");
+
+/** One learning run in a line: what started it, where it is, what it did. While it goes: the step,
+ *  the job, and a bar of jobs done. */
 function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
   const tone = r.status === "done" ? "text-emerald-700 dark:text-emerald-300" : r.status === "failed" ? "text-rose-700 dark:text-rose-300"
     : r.status === "skipped" ? "text-slate-500" : "text-amber-700 dark:text-amber-300";
-  const said: Record<api.LearningRun["status"], string> = {
-    requested: "waiting for the ERP server (up to a minute)…", running: "running - logging in to the ERP and downloading…",
-    done: "done", failed: "failed", skipped: "skipped",
-  };
   const when = r.finished_at || r.started_at || r.requested_at;
   const c = r.counts;
+  const who = <><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200"}`}>{RUN_LABEL(r)}</span>
+    {r.trigger === "manual" && r.by && <span> by {r.by}</span>}</>;
+  if (live) return <RunProgress r={r} who={who} />;
   return (
     <span className="text-xs text-slate-500">
-      {live ? "" : "Last run: "}{r.trigger === "manual" ? `Run now${r.by ? ` by ${r.by}` : ""}` : "Night run"}
-      {" · "}<b className={tone}>{said[r.status]}</b>{when && !live ? ` · ${formatDateTime(when)}` : ""}
+      Last run: {who}{" · "}<b className={tone}>{r.status}</b>{when ? ` · ${formatDateTime(when)}` : ""}
       {r.status === "done" && ` · ${c.due ?? 0} due, ${c.pulled ?? 0} downloaded, ${c.compared ?? 0} compared${c.suggested ? `, ${c.suggested} skills suggested` : ""}`}
       {r.error && <span className="text-rose-600"> · {r.error.slice(0, 160)}</span>}
     </span>
+  );
+}
+
+const STEP_TEXT: Record<string, string> = {
+  sent: "saving what Cargora sent", login: "logging in to the ERP", download: "downloading from the ERP",
+  compare: "comparing SENT with FINAL", suggest: "suggesting skills",
+};
+
+/** The live view of a run that is waiting or going. */
+function RunProgress({ r, who }: { r: api.LearningRun; who: ReactNode }) {
+  const p = r.progress;
+  const total = p?.total || r.limit || 0;
+  const done = p?.step === "download" ? p.done || 0 : p?.step === "compare" || p?.step === "suggest" ? total : 0;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const text = r.status === "requested" ? "waiting for the ERP server (up to a minute)…"
+    : !p ? "starting…" : p.step === "download" && p.job && (p.done || 0) < (p.total || 0)
+      ? `downloading ${(p.done || 0) + 1} of ${p.total}: ${p.job}` : STEP_TEXT[p.step] || p.step;
+  return (
+    <div className="min-w-[18rem] flex-1 text-xs text-slate-600 dark:text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5">{who}<span className="font-semibold text-amber-700 dark:text-amber-300">{text}</span>
+        {total > 0 && <span className="text-slate-400">· {done} of {total} jobs</span>}</div>
+      <div className="mt-1.5 h-2 w-full max-w-md overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+        <div className={`h-full rounded-full bg-violet-500 transition-all ${r.status === "requested" ? "w-1/12 animate-pulse" : ""}`} style={r.status === "requested" ? undefined : { width: `${Math.max(pct, 4)}%` }} />
+      </div>
+      {(p?.results || []).length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+          {(p?.results || []).slice(-10).map((x) => (
+            <span key={x.job} title={x.error} className={x.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>{x.ok ? "✓" : "✗"} {x.job}</span>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
