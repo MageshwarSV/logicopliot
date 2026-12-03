@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -37,6 +38,27 @@ PULL_TIME_LIMIT_S = 420
 # robot's recorded script uses). Both only show a window; anything else is never clicked.
 POPUP_OPENERS = (("#btnShowWinImportJob", "Import/Export Data"), ("#dvPlgdefimpXLSXUpload", "Excel Import/Export"))
 PORTAL_PROMPT = ex.ALREADY_LOGGED_IN
+# The Excel pop-up's own page carries "Upload" in its address (Live IMPEX Pro:
+# /Plugins/XLSXUpload/ImpUpload.aspx), so the job guard refuses even to LOAD it. Loading exactly
+# this page (GET, nothing sent) is the one exception; everything the page then sends - its Upload
+# above all - still goes through JobScreenGuard.
+POPUP_PAGE_LOADS = {"/plugins/xlsxupload/impupload.aspx"}
+
+
+@dataclass
+class PullGuard:
+    """JobScreenGuard plus the one exception above."""
+
+    job: ex.JobScreenGuard
+
+    def handle(self, route) -> None:
+        req = route.request
+        if req.method.upper() == "GET" and urlparse(req.url).path.lower() in POPUP_PAGE_LOADS:
+            self.job.parent.posts.append({"method": "GET", "url": ex._short_url(req.url), "allowed": True,
+                                          "screen": "job", "why": "Excel pop-up page (view only)"})
+            route.continue_()
+            return
+        self.job.handle(route)
 
 # Every visible control in one frame: what it is and what it would call - for a button its own
 # caption; for a text box only its name/id (never what is typed in it). For an onclick that names a
@@ -259,7 +281,7 @@ def run_final_pull(db: Session, *, job_no: str = "", mode: str = "Air", module: 
                         raise LookupError("no job in the list to open")
                 if time.time() - started > PULL_TIME_LIMIT_S:
                     raise TimeoutError("time limit reached")
-                report["_job_guard"] = ex.JobScreenGuard(guard)
+                report["_job_guard"] = PullGuard(ex.JobScreenGuard(guard))
                 job = _open_job_window(mod["page"], ctx, job_no)
                 job.route("**/*", report["_job_guard"].handle)
                 report["job"]["opened"] = True

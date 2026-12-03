@@ -19,17 +19,17 @@ JOBDOC_X = b"""<html><body>
 <script>
 function openX() {
   if (!confirm('You have logged in from another web portal,\\nDo you want to kill the other session ?')) return;
-  const f = document.createElement('iframe'); f.src = '/Modules/Plugins/DefImpXLSX.aspx'; f.style.cssText = 'width:700px;height:300px';
+  const f = document.createElement('iframe'); f.src = '/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1'; f.style.cssText = 'width:700px;height:300px';
   document.body.appendChild(f);
 }
 </script></body></html>"""
-PLUGIN = b"""<html><body><form action="/Modules/Plugins/DefImpXLSX.aspx?JobId=7">
+PLUGIN = b"""<html><body><form action="/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1">
 <input type=checkbox id=chkAll> All Sheets <input type=checkbox id=chkGen> GENERAL
 <input type=file id=fuXls> <input type=button id=btnUpload value=Upload onclick="up()">
 <input type=button id=btnDownload value="Download Job Data" onclick="DownloadJobData()"></form>
 <script>
-function up() { fetch('/Modules/Plugins/DefImpXLSX.aspx/UploadExcel', {method:'POST', body:'{}'}); }
-function DownloadJobData() { location = '/Modules/Plugins/DefImpXLSX.aspx?op=JobData'; }
+function up() { fetch('/Plugins/XLSXUpload/ImpUpload.aspx/UploadExcel', {method:'POST', body:'{}'}); }
+function DownloadJobData() { location = '/Plugins/XLSXUpload/ImpUpload.aspx?op=JobData'; }
 </script></body></html>"""
 
 
@@ -41,7 +41,7 @@ class _ErpX(fake._Erp):
         if path == "/ImpDoc/ImpDoc.aspx":
             fake._Erp.hits.append(("GET", self.path))
             return self._send(JOBDOC_X.replace(b"<script>", b"<script>window.HIDE=true;", 1) if _ErpX.hide_menu else JOBDOC_X)
-        if path == "/Modules/Plugins/DefImpXLSX.aspx":
+        if path == "/Plugins/XLSXUpload/ImpUpload.aspx":
             fake._Erp.hits.append(("GET", self.path))
             return self._send(PLUGIN)
         return super().do_GET()
@@ -81,9 +81,10 @@ def test_discover_records_the_popup_and_presses_nothing_in_it(db_session, erp_x,
     assert any(c["caption"] == "Upload" for c in controls)
     gets = [p for m, p in fake._Erp.hits if m == "GET"]
     posts = [p for m, p in fake._Erp.hits if m == "POST"]
-    assert any(p.startswith("/Modules/Plugins/DefImpXLSX.aspx") for p in gets)      # the pop-up loaded
+    assert any(p.startswith("/Plugins/XLSXUpload/ImpUpload.aspx") for p in gets)      # the pop-up loaded
     assert not any("op=JobData" in p for p in gets)                                 # nothing downloaded
     assert not any("UploadExcel" in p for p in posts) and not any("btnSave" in b for b in fake._Erp.bodies)
+    assert not any("ImpUpload" in b["url"] and b["method"] == "GET" for b in r["blocked_requests"])   # the page view passes
     text = json.dumps(r)
     assert "ACME" not in text                                                       # no field values kept
     run = db_session.get(ErpLearningRun, r["run_id"])
@@ -96,7 +97,7 @@ def test_a_menu_that_closes_by_itself_still_opens_the_popup(db_session, erp_x, t
     r = _pull(db_session, erp_x, tmp_path, monkeypatch, accept_portal_prompt=True)
     step = r["popup"]["steps"][1]
     assert step["clicked"] == "script" and step["element"]["onclick"] == "openX()", step
-    assert any(p.startswith("/Modules/Plugins/DefImpXLSX.aspx") for m, p in fake._Erp.hits if m == "GET")
+    assert any(p.startswith("/Plugins/XLSXUpload/ImpUpload.aspx") for m, p in fake._Erp.hits if m == "GET")
     assert not any("op=JobData" in p or "UploadExcel" in p for m, p in fake._Erp.hits)
     assert r["job"]["closed"] and r["logged_out"]
 
@@ -112,8 +113,31 @@ def test_portal_prompt_is_cancelled_unless_asked(db_session, erp_x, tmp_path, mo
     r = _pull(db_session, erp_x, tmp_path, monkeypatch)
     assert r["portal_prompt"] == ""
     assert any(d["answer"] == "cancel" and "web portal" in d["message"] for d in r["dialogs"])
-    assert not any(p.startswith("/Modules/Plugins/") for m, p in fake._Erp.hits)
+    assert not any(p.startswith("/Plugins/") for m, p in fake._Erp.hits)
     assert r["job"]["closed"] and r["logged_out"]
+
+
+def test_pull_guard_allows_only_the_popup_page_view():
+    class _Route:
+        def __init__(self, method, url):
+            self.request = type("R", (), {"method": method, "url": url, "post_data": "{}"})()
+            self.done = ""
+
+        def continue_(self):
+            self.done = "go"
+
+        def abort(self):
+            self.done = "stop"
+    g = fp.PullGuard(fp.ex.JobScreenGuard(fp.ex.RequestGuard(logged_in=True)))
+    cases = [("GET", "https://x/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1", "go"),
+             ("POST", "https://x/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1", "stop"),
+             ("POST", "https://x/Plugins/XLSXUpload/ImpUpload.aspx/UploadExcel", "stop"),
+             ("GET", "https://x/Plugins/XLSXUpload/DoUpload.aspx", "stop"),
+             ("GET", "https://x/Modules/ImpDoc/ImpDoc.aspx", "go")]
+    for method, url, want in cases:
+        r = _Route(method, url)
+        g.handle(r)
+        assert r.done == want, (method, url)
 
 
 def test_download_mode_is_not_built_yet(db_session):
