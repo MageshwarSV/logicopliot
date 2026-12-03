@@ -59,6 +59,7 @@ import { BillingUsagePage } from "../pages/billing/BillingUsagePage";
 import { AccountSettingsPage } from "../pages/AccountSettingsPage";
 import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
+import { ErpScreenMapPage } from "../pages/super-admin/ErpScreenMapPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
@@ -212,6 +213,15 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>
             <ErpColumnRulesPage />
+          </ProtectedRoute>
+        }
+      />
+      {/* ERP Screen Map (step 1, 2026-12-03): read-only store of the ERP's screens; not in the menu yet. */}
+      <Route
+        path="/super-admin/erp-screen-map"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <ErpScreenMapPage />
           </ProtectedRoute>
         }
       />
