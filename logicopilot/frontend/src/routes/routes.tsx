@@ -23,6 +23,7 @@ import { MastersPage } from "../pages/tenant-admin/MastersPage";
 import { QuotationMasterDataPage } from "../pages/tenant-admin/QuotationMasterDataPage";
 import { CthMasterDataPage } from "../pages/tenant-admin/CthMasterDataPage";
 import { ReturnablePackagingPage } from "../pages/tenant-admin/ReturnablePackagingPage";
+import { BondedWarehousesPage } from "../pages/tenant-admin/BondedWarehousesPage";
 import { ImporterMasterDataPage } from "../pages/tenant-admin/ImporterMasterDataPage";
 import { UsersPage } from "../pages/tenant-admin/UsersPage";
 import { OperatorDashboard } from "../pages/operator/DashboardShell";
@@ -31,6 +32,7 @@ import { JobsPage } from "../pages/jobs/JobsPage";
 import { DuplicateEmailsPage } from "../pages/jobs/DuplicateEmailsPage";
 import { JobRunPage } from "../pages/jobs/JobRunPage";
 import { EDocketPage } from "../pages/jobs/EDocketPage";
+import { BondDocumentsPage } from "../pages/jobs/BondDocumentsPage";
 import { IrnPendingListPage } from "../pages/irn/IrnPendingListPage";
 import { IrnPendingDetailPage } from "../pages/irn/IrnPendingDetailPage";
 import { CustomerListPage } from "../pages/tenant-admin/CustomerListPage";
@@ -458,6 +460,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/tenant-admin/master-data/bonded-warehouses"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+            <BondedWarehousesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/tenant-admin/printers"
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>
@@ -536,6 +546,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin"]}>
             <EDocketPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/jobs/:jobId/bond-documents"
+        element={
+          <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin"]}>
+            <BondDocumentsPage />
           </ProtectedRoute>
         }
       />

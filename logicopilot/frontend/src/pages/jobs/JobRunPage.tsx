@@ -2767,6 +2767,20 @@ export function JobRunPage() {
             <PrinterIcon className="h-4 w-4" />
             Print pages
           </button>
+          {/* The bond document pack - Note for Order, the transfer FORM and the Space
+              Certificate - for a warehoused import going to the importer's own bonded
+              warehouse. Its own page, like the E-Docket, because it is three printed forms
+              rather than anything to fill in here. */}
+          <a
+            href={`/jobs/${job.id}/bond-documents`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-700 shadow-sm transition-colors hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
+            title="Note for Order, transfer FORM and Space Certificate - print or save as PDF"
+          >
+            <PrinterIcon className="h-4 w-4" />
+            Bond documents
+          </a>
           <div className="text-right">
             {(() => {
               const outer = job.outer_status ?? job.stage ?? job.status;
