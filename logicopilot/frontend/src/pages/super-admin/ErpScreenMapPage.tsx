@@ -252,6 +252,15 @@ function ScreenPanel({ screenId, meta, onOpen, onChanged }: { screenId: string; 
         </div>
       </div>
 
+      {screen.has_screenshot && (
+        <details className="rounded-xl border border-slate-200 dark:border-slate-800">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Screenshot from the explorer</summary>
+          <a href={mapApi.screenshotUrl(screen.id)} target="_blank" rel="noreferrer">
+            <img src={mapApi.screenshotUrl(screen.id)} alt={`Screenshot of ${screen.title}`} className="w-full rounded-b-xl" />
+          </a>
+        </details>
+      )}
+
       {sections.length === 0 && <div className="text-sm text-slate-500">No fields or buttons recorded for this screen.</div>}
       {sections.map((g) => (
         <div key={g.name} className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">

@@ -56,5 +56,38 @@ def create_superadmin(
         db.close()
 
 
+@cli.command("erp-explore-first-look")
+def erp_explore_first_look(
+    map_id: str = typer.Option("", help="ERP Screen Map id; empty = the only map there is"),
+) -> None:
+    """ERP Screen Map step 2a, READ-ONLY: log in with the explorer's own ERP user (.env
+    LIVEIMPEX_EXPLORER_*), record the home screen, screenshot, log out. Clicks nothing else."""
+    import json
+
+    from app.core.erp_explorer import run_first_look
+    from app.models.erp_screen_map import ErpScreenMap
+
+    db = SessionLocal()
+    try:
+        if map_id:
+            smap = db.get(ErpScreenMap, map_id)
+        else:
+            maps = db.query(ErpScreenMap).all()
+            if len(maps) != 1:
+                typer.echo(f"{len(maps)} maps exist - pass --map-id (from the ERP Screen Map page).", err=True)
+                raise typer.Exit(code=1)
+            smap = maps[0]
+        if not smap:
+            typer.echo("Map not found.", err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"First look for map: {smap.erp_name} {smap.site_label} ({smap.id}) - read-only")
+        report = run_first_look(db, smap)
+        typer.echo(json.dumps(report, indent=2))
+        if report.get("error"):
+            raise typer.Exit(code=2)
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
     cli()

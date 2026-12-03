@@ -1,0 +1,171 @@
+"""ERP Screen Map explorer, step 2a first look (app/core/erp_explorer.py). READ-ONLY: the network
+guard, the already-logged-in stop, and a full run against a small fake ERP served on localhost
+(skipped when Chromium is not installed)."""
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from app.core import erp_explorer as ex
+from app.models.erp_screen_map import ErpMapElement, ErpMapRun, ErpMapScreen, ErpScreenMap
+
+
+@pytest.mark.parametrize("method,url,logged_in,allowed", [
+    ("GET", "https://erp/js/core/Login.bundle.js?v=1", False, True),
+    ("POST", "https://erp/Home/ValidateUser", False, True),
+    ("POST", "https://erp/api/Login/Authenticate", False, True),
+    ("POST", "https://erp/Job/GetJobList", True, True),
+    ("POST", "https://erp/Job/SaveJob", True, False),
+    ("POST", "https://erp/api/IGM/UpdateIGMDetails", True, False),
+    ("POST", "https://erp/Doc/UploadFile", True, False),
+    ("POST", "https://erp/Checklist/SendMail", True, False),
+    ("POST", "https://erp/Job/NewJob", True, False),
+    ("POST", "https://erp/Import/GetJobs", True, False),            # strict on purpose for the first look
+    ("GET", "https://erp/Import/JobList", True, True),              # a plain page load is fine
+    ("GET", "https://erp/Job/DeleteJob?id=4", True, False),
+    ("PUT", "https://erp/Job/Get", True, False),
+    ("DELETE", "https://erp/Job/1", True, False),
+    ("POST", "https://erp/api/Login/SaveLoginLog", True, False),    # after login, login words don't help
+])
+def test_request_verdict(method, url, logged_in, allowed):
+    assert ex.request_verdict(method, url, logged_in)[0] is allowed
+
+
+def test_url_words_split_camel_case():
+    assert {"save", "job", "details"} <= ex.url_words("https://x/Job/SaveJobDetails?mode=1")
+    assert "igm" in ex.url_words("https://x/api/IGMFetch")
+
+
+@pytest.mark.parametrize("text,hit", [
+    ("This user is already logged in. Do you want to continue?", True),
+    ("User already login from another machine", True),
+    ("An active session exists for this user", True),
+    ("Welcome to Logi-Sys PRO", False),
+])
+def test_already_logged_in_text(text, hit):
+    assert bool(ex.ALREADY_LOGGED_IN.search(text)) is hit
+
+
+def test_element_keys_are_unique_and_stable():
+    els = [{"kind": "button", "label": "Search", "locator": {}}, {"kind": "button", "label": "Search", "locator": {}},
+           {"kind": "field", "label": "IGM No", "locator": {"id": "txtIGM"}}]
+    keys = [e["key"] for e in ex.element_keys(els)]
+    assert keys == ["button:Search", "button:Search#2", "field:txtIGM"]
+
+
+def test_missing_login_settings_stop_the_run(db_session, monkeypatch):
+    m = ErpScreenMap(erp_name="Live IMPEX Pro", streams=["Air Import"], modules=["Import"])
+    db_session.add(m)
+    db_session.commit()
+    s = ex.get_settings()
+    monkeypatch.setattr(s, "liveimpex_explorer_url", "")
+    with pytest.raises(RuntimeError, match="not all set"):
+        ex.run_first_look(db_session, m)
+
+
+# ------------------------------------------------------------------ fake ERP, end to end
+LOGIN = b"""<html><body><div id=app></div><script>
+document.getElementById('app').innerHTML = '<input type=text id=u><input type=password id=p><button id=go>Login</button>';
+document.getElementById('go').onclick = async () => {
+  await fetch('/Home/ValidateUser', {method:'POST'});
+  location = document.getElementById('u').value === 'dup' ? '/Dup' : '/Home';
+};
+</script></body></html>"""
+HOME = b"""<html><head><title>Logi-Sys PRO</title></head><body>
+<ul class=menu><li><a href='/Import'>Import</a></li><li><a href='/Export'>Export</a></li><li><a href='/New'>New Job</a></li></ul>
+<h1>Dashboard</h1>
+<div class=form-group><label for=br>Branch *</label><select id=br><option>Chennai</option><option>Bangalore</option></select></div>
+<div class=form-group><label for=job>Job No</label><input id=job type=text value='SECRET-123'></div>
+<button id=search>Search</button><button id=save onclick="fetch('/Job/SaveJob',{method:'POST'})">Save</button>
+<table><tr><th>Job No</th><th>Importer</th></tr><tr><td>1</td><td>x</td></tr></table>
+<a href='/Logout'>Logout</a>
+<script>
+fetch('/Job/SaveDraft', {method:'POST'});
+fetch('/Job/GetJobList', {method:'POST'});
+confirm('Delete old drafts?');
+</script></body></html>"""
+DUP = b"""<html><body><p>This user is already logged in. Continue?</p>
+<button onclick="fetch('/Session/Continue',{method:'POST'})">Continue</button></body></html>"""
+
+
+class _Erp(BaseHTTPRequestHandler):
+    hits: list = []
+
+    def _send(self, body: bytes):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802
+        _Erp.hits.append(("GET", self.path))
+        if self.path.startswith("/Logout"):
+            self.send_response(302)
+            self.send_header("Location", "/Login")
+            self.end_headers()
+            return
+        self._send({"/Home": HOME, "/Dup": DUP}.get(self.path, LOGIN))
+
+    def do_POST(self):  # noqa: N802
+        _Erp.hits.append(("POST", self.path))
+        self._send(b"{}")
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture()
+def fake_erp():
+    pw = pytest.importorskip("playwright.sync_api")
+    try:
+        with pw.sync_playwright() as p:
+            p.chromium.launch().close()
+    except Exception:  # noqa: BLE001
+        pytest.skip("Chromium is not installed")
+    _Erp.hits = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Erp)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def _map(db):
+    m = ErpScreenMap(erp_name="Live IMPEX Pro", site_label="fake", streams=["Air Import"], modules=["Import"])
+    db.add(m)
+    db.commit()
+    return m
+
+
+def test_first_look_reads_home_and_changes_nothing(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="explorer", password="pw")
+
+    assert report["error"] == "" and report["login"] == "ok"
+    posts = [p for meth, p in _Erp.hits if meth == "POST"]
+    assert "/Home/ValidateUser" in posts and "/Job/GetJobList" in posts
+    assert "/Job/SaveDraft" not in posts and "/Job/SaveJob" not in posts     # guard + never clicked
+    assert any(b["url"] == "/Job/SaveDraft" for b in report["blocked_requests"])
+    assert report["dialogs_dismissed"] == ["confirm: Delete old drafts?"]
+    assert report["logged_out"] and ("GET", "/Logout") in _Erp.hits
+    assert ("GET", "/New") not in _Erp.hits and ("GET", "/Import") not in _Erp.hits   # menus not opened
+
+    home = db_session.query(ErpMapScreen).filter_by(map_id=m.id, key="home").one()
+    assert home.title == "Dashboard" and home.screenshot_path and (tmp_path / "erp_screen_map").exists()
+    els = {e.key: e for e in db_session.query(ErpMapElement).filter_by(screen_id=home.id)}
+    assert els["dropdown:br"].mandatory and els["dropdown:br"].options == ["Chennai", "Bangalore"]
+    assert els["field:job"].label == "Job No"
+    assert els["menu:Import"].action_safety == "safe" and els["menu:New Job"].action_safety == "blocked"
+    assert els["button:save"].action_safety == "blocked"
+    assert not any("SECRET-123" in str(e.__dict__) for e in els.values())                 # no field values kept
+    assert report["screen"]["counts"]["grid"] == 1
+
+
+def test_first_look_stops_when_already_logged_in(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    m = _map(db_session)
+    report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="dup", password="pw")
+    assert report["login"] == "ALREADY_LOGGED_IN" and "already logged in" in report["error"]
+    assert ("POST", "/Session/Continue") not in _Erp.hits
+    run = db_session.get(ErpMapRun, report["run_id"])
+    assert run.status == "failed" and db_session.query(ErpMapScreen).count() == 0

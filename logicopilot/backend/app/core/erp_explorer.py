@@ -1,0 +1,441 @@
+"""ERP Screen Map explorer - step 2a "first look" (2026-12-03). READ-ONLY.
+
+Logs in to the customer's ERP with the explorer's OWN user (settings liveimpex_explorer_*, set in
+the server's .env; never the robot's login), records the first screen after login (its menus,
+fields, buttons, tabs, tables - labels and dropdown options only, never field values), takes a
+screenshot, logs out and saves the result to the ERP Screen Map (app/core/erp_screen_map.py).
+
+A standalone program: it does not use or change the ERP robot (app/core/browser.py, ERP scripts).
+
+Safety, in layers:
+  1. It clicks nothing except the login button and, at the end, a visible Log out / Sign out.
+  2. A network guard (RequestGuard) aborts every PUT / PATCH / DELETE request, and every request
+     whose address carries a word like save, update, delete, insert, submit, upload, send, sign,
+     approve, generate, create, cancel ... Each blocked request is reported.
+  3. Every browser dialog (alert / confirm / prompt) is dismissed (Cancel), never accepted.
+  4. If the ERP says the user is already logged in elsewhere, it STOPS without pressing
+     "continue" - pressing it could log out a person or the robot.
+  5. One run at a time (a lock file); a time limit on the whole run.
+
+Step 2b (walking the Air Import menus) is built after this first look shows the real menu layout.
+
+Run on the server:  ./venv/bin/python -m app.cli erp-explore-first-look [--map-id ID]
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import logging
+import re
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+
+from sqlalchemy.orm import Session
+
+from app.core import erp_screen_map as esm
+from app.core.config import get_settings
+from app.models.erp_screen_map import ErpMapRun, ErpMapScreen, ErpScreenMap
+
+logger = logging.getLogger(__name__)
+
+RUN_TIME_LIMIT_S = 180
+LOGIN_WAIT_MS = 30_000
+VIEWPORT = {"width": 1366, "height": 850}
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+
+# Words in a request address that mean "this could change data". Matched against the address split
+# into words (camelCase and punctuation), so GetJobList passes and SaveJob / UpdateIGM are blocked.
+BLOCKED_REQUEST_WORDS = {
+    "save", "saved", "submit", "delete", "del", "remove", "insert", "update", "upd", "upload",
+    "sign", "signing", "send", "mail", "email", "approve", "reject", "generate", "create", "add",
+    "cancel", "lock", "unlock", "transmit", "file", "filing", "amend", "modify", "assign", "release",
+    "finalise", "finalize", "pay", "payment", "merge", "split", "restore", "archive", "sync",
+    "transfer", "register", "write", "put", "patch", "copy", "duplicate", "attach", "post", "posting",
+    "import", "fetch", "close", "edit", "change", "set", "reset", "clear", "new",
+}
+# A GET only loads a page, script or picture; it is blocked only for these clearly dangerous words.
+BLOCKED_GET_WORDS = {
+    "save", "submit", "delete", "del", "remove", "insert", "update", "upload", "sign", "send",
+    "approve", "reject", "generate", "create", "cancel", "transmit", "filing",
+}
+# Paths the login itself needs (checked only before login has finished).
+LOGIN_WORDS = {"login", "logon", "signin", "authenticate", "auth", "token", "session", "attest", "captcha", "verify"}
+
+ALREADY_LOGGED_IN = re.compile(
+    r"already\s+(logged|login|signed)|another\s+(session|device|location|machine)|active\s+session|"
+    r"logged\s+in\s+(from|on|at)\s+(another|other)|session\s+(is\s+)?already|concurrent\s+(session|login)",
+    re.I)
+LOGOUT_TEXT = re.compile(r"^\s*(log\s*-?\s*out|sign\s*-?\s*out|logoff|log\s*off)\s*$", re.I)
+
+
+def url_words(url: str) -> set[str]:
+    """The words of a request's path and query: 'Job/SaveJobDetails?mode=1' -> job, save, details, mode."""
+    p = urlparse(url)
+    text = f"{p.path} {p.query}"
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
+    return {w for w in re.split(r"[^a-z]+", text.lower()) if w}
+
+
+def request_verdict(method: str, url: str, logged_in: bool) -> tuple[bool, str]:
+    """(allowed, reason). PUT / PATCH / DELETE never. GET / HEAD unless the address carries a
+    clearly dangerous word (BLOCKED_GET_WORDS). POST and anything else only when the address carries
+    none of the strict list (BLOCKED_REQUEST_WORDS) - strict on purpose for the first look; the
+    report lists every blocked request so the list can be tuned on evidence."""
+    method = (method or "GET").upper()
+    if method in ("PUT", "PATCH", "DELETE"):
+        return False, f"{method} is never sent"
+    words = url_words(url)
+    if not logged_in and words & LOGIN_WORDS:
+        return True, "login"
+    hit = sorted(words & (BLOCKED_GET_WORDS if method in ("GET", "HEAD") else BLOCKED_REQUEST_WORDS))
+    if hit:
+        return False, "address has " + ", ".join(hit)
+    return True, ""
+
+
+@dataclass
+class RequestGuard:
+    """Playwright route handler: aborts unsafe requests and keeps a log of every non-GET request
+    (method and address only - never bodies) for the run report."""
+
+    logged_in: bool = False
+    blocked: list[dict] = field(default_factory=list)
+    posts: list[dict] = field(default_factory=list)
+
+    def handle(self, route) -> None:
+        req = route.request
+        allowed, reason = request_verdict(req.method, req.url, self.logged_in)
+        short = _short_url(req.url)
+        if req.method.upper() != "GET" and len(self.posts) < 300:
+            self.posts.append({"method": req.method, "url": short, "allowed": allowed})
+        if allowed:
+            route.continue_()
+        else:
+            self.blocked.append({"method": req.method, "url": short, "why": reason})
+            route.abort()
+
+
+def _short_url(url: str) -> str:
+    p = urlparse(url)
+    return (p.path + ("?" + p.query if p.query else ""))[:300]
+
+
+# Records what is on the page (and each same-origin frame): labels and options, never values.
+CAPTURE_JS = r"""
+() => {
+  const vis = el => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false;
+    const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
+  const txt = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const first = s => txt((s || '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '');
+  const cssPath = el => {
+    if (el.id) return '#' + CSS.escape(el.id);
+    const parts = []; let e = el;
+    while (e && e.nodeType === 1 && parts.length < 6) {
+      let p = e.tagName.toLowerCase();
+      if (e.id) { parts.unshift('#' + CSS.escape(e.id)); break; }
+      const sib = e.parentElement ? [...e.parentElement.children].filter(c => c.tagName === e.tagName) : [];
+      if (sib.length > 1) p += `:nth-of-type(${sib.indexOf(e) + 1})`;
+      parts.unshift(p); e = e.parentElement;
+    }
+    return parts.join(' > ');
+  };
+  const labelOf = el => {
+    if (el.id) { const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l && txt(l.innerText)) return txt(l.innerText); }
+    const al = el.getAttribute('aria-label'); if (al) return txt(al);
+    const lb = el.getAttribute('aria-labelledby');
+    if (lb) { const l = document.getElementById(lb.split(' ')[0]); if (l && txt(l.innerText)) return txt(l.innerText); }
+    const fi = el.closest('.ant-form-item, .form-group, .field, .form-field');
+    if (fi) { const l = fi.querySelector('label, .ant-form-item-label'); if (l && !l.contains(el) && txt(l.innerText)) return txt(l.innerText); }
+    const td = el.closest('td');
+    if (td && td.previousElementSibling && txt(td.previousElementSibling.innerText)) return txt(td.previousElementSibling.innerText);
+    return txt(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '');
+  };
+  const sectionOf = el => {
+    const s = el.closest('fieldset, .ant-card, .panel, .card, .ant-collapse-item, section, .ant-modal');
+    if (!s) return '';
+    const h = s.querySelector('legend, .ant-card-head-title, .panel-heading, .card-header, .ant-collapse-header, .ant-modal-title, h1, h2, h3, h4');
+    return h ? first(h.innerText) : '';
+  };
+  const required = (el, label) => !!(el.required || el.getAttribute('aria-required') === 'true'
+    || el.closest('.ant-form-item')?.querySelector('.ant-form-item-required')
+    || /\*\s*$/.test(label) || /\b(mandatory|required)\b/i.test(el.className || ''));
+  const out = []; const seen = new Set();
+  const add = (el, kind, extra = {}) => {
+    if (seen.has(el)) return; seen.add(el);
+    const label = extra.label !== undefined ? extra.label : labelOf(el);
+    out.push({ kind, tag: el.tagName.toLowerCase(), label, section: sectionOf(el),
+      input_type: (el.getAttribute('type') || el.getAttribute('role') || '').toLowerCase(),
+      mandatory: !!extra.mandatory, read_only: !!(el.readOnly || el.disabled || el.getAttribute('aria-disabled') === 'true'),
+      options: extra.options || [],
+      locator: { id: el.id || '', name: el.getAttribute('name') || '', css: cssPath(el), text: extra.text || '' } });
+  };
+  // menus and tabs first, so a menu link is not also counted as a plain link
+  document.querySelectorAll('[role=menuitem], .ant-menu-item, .ant-menu-submenu-title, nav a, .menu a, .navbar a, .sidebar a, li.menu-item > a, .dropdown-menu a')
+    .forEach(el => { if (vis(el)) { const t = first(el.innerText) || txt(el.title); if (t) add(el, 'menu', { label: t, text: t }); } });
+  document.querySelectorAll('[role=tab], .ant-tabs-tab, .nav-tabs a, .tab-header li')
+    .forEach(el => { if (vis(el)) { const t = first(el.innerText); if (t) add(el, 'tab', { label: t, text: t }); } });
+  document.querySelectorAll('input, select, textarea').forEach(el => {
+    if (!vis(el)) return;
+    const t = (el.getAttribute('type') || '').toLowerCase();
+    if (t === 'hidden' || t === 'password') return;
+    if (['submit', 'button', 'image', 'reset'].includes(t)) { const l = txt(el.value || el.title); add(el, 'button', { label: l, text: l }); return; }
+    let kind = 'field', options = [];
+    const label = labelOf(el);
+    if (el.tagName === 'SELECT') { kind = 'dropdown'; options = [...el.options].map(o => txt(o.text)).filter(Boolean).slice(0, 300); }
+    else if (t === 'checkbox' || t === 'radio') kind = 'checkbox';
+    else if (t === 'date' || el.closest('.ant-picker')) kind = 'date';
+    else if (el.closest('.ant-select') || el.getAttribute('role') === 'combobox') kind = 'dropdown';
+    add(el, kind, { label, mandatory: required(el, label), options });
+  });
+  document.querySelectorAll('button, [role=button], a.btn, .ant-btn').forEach(el => {
+    if (!vis(el)) return; const t = first(el.innerText) || txt(el.getAttribute('aria-label') || el.title);
+    add(el, 'button', { label: t, text: t });
+  });
+  document.querySelectorAll('a[href]').forEach(el => { if (vis(el)) { const t = first(el.innerText) || txt(el.title); if (t) add(el, 'link', { label: t, text: t }); } });
+  document.querySelectorAll('table, .ant-table').forEach(el => {
+    if (!vis(el)) return;
+    const heads = [...el.querySelectorAll('th')].map(th => first(th.innerText)).filter(Boolean).slice(0, 60);
+    if (!heads.length) return;
+    add(el, 'grid', { label: heads.slice(0, 4).join(' / '), options: heads });
+  });
+  const heads = [...document.querySelectorAll('h1, h2, h3, .ant-page-header-heading-title, .page-title')].filter(vis).map(h => first(h.innerText)).filter(Boolean).slice(0, 6);
+  return { title: document.title || '', url: location.pathname + location.hash, headings: heads, elements: out.slice(0, 1500) };
+}
+"""
+
+
+def element_keys(elements: list[dict]) -> list[dict]:
+    """Give each captured element a stable key: kind + id / name / label, with #2, #3 for repeats."""
+    used: dict[str, int] = {}
+    out = []
+    for el in elements:
+        loc = el.get("locator") or {}
+        base = f"{el.get('kind', 'other')}:{loc.get('id') or loc.get('name') or el.get('label') or loc.get('css') or '?'}"[:280]
+        used[base] = used.get(base, 0) + 1
+        out.append({**el, "key": base if used[base] == 1 else f"{base}#{used[base]}"})
+    return out
+
+
+def capture_page(page) -> dict:
+    """Everything on the page and in its frames (a frame that cannot be read is listed by address)."""
+    main = page.evaluate(CAPTURE_JS)
+    frames = []
+    for fr in page.frames:
+        if fr == page.main_frame:
+            continue
+        try:
+            got = fr.evaluate(CAPTURE_JS)
+            for el in got["elements"]:
+                el["locator"]["frame"] = _short_url(fr.url)
+            main["elements"].extend(got["elements"])
+            frames.append({"url": _short_url(fr.url), "elements": len(got["elements"])})
+        except Exception as exc:  # noqa: BLE001 - cross-origin or closed frame
+            frames.append({"url": _short_url(fr.url), "error": str(exc)[:120]})
+    main["frames"] = frames
+    main["elements"] = element_keys(main["elements"])
+    return main
+
+
+def page_text(page) -> str:
+    try:
+        return page.inner_text("body", timeout=3000)[:20000]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _visible_password(page):
+    loc = page.locator("input[type=password]")
+    for i in range(min(loc.count(), 5)):
+        if loc.nth(i).is_visible():
+            return loc.nth(i)
+    return None
+
+
+def do_login(page, url: str, user: str, password: str, guard: RequestGuard) -> tuple[bool, str]:
+    """Open the login page, fill the user and password, press the login button (or Enter).
+    (True, "") when the password box is gone afterwards; (False, why) otherwise."""
+    page.goto(url, wait_until="domcontentloaded", timeout=LOGIN_WAIT_MS)
+    page.wait_for_selector("input[type=password]", state="visible", timeout=LOGIN_WAIT_MS)
+    pwd = _visible_password(page)
+    if pwd is None:
+        return False, "No password box on the login page"
+    users = page.locator("input:not([type]), input[type=text], input[type=email]")
+    filled = False
+    for i in range(min(users.count(), 10)):
+        u = users.nth(i)
+        if u.is_visible() and u.is_editable():
+            u.fill(user)
+            filled = True
+            break
+    if not filled:
+        return False, "No user name box on the login page"
+    pwd.fill(password)
+    pressed = False
+    for sel in ("button:has-text('Login')", "button:has-text('Log in')", "button:has-text('Sign in')",
+                "input[type=submit]", "button[type=submit]", "[role=button]:has-text('Login')"):
+        loc = page.locator(sel)
+        if loc.count() and loc.first.is_visible():
+            loc.first.click()
+            pressed = True
+            break
+    if not pressed:
+        pwd.press("Enter")
+    deadline = time.time() + LOGIN_WAIT_MS / 1000
+    while time.time() < deadline:
+        page.wait_for_timeout(1000)
+        text = page_text(page)
+        if ALREADY_LOGGED_IN.search(text):
+            return False, "ALREADY_LOGGED_IN"
+        if _visible_password(page) is None:
+            guard.logged_in = True
+            page.wait_for_timeout(3000)          # let the home screen draw
+            if ALREADY_LOGGED_IN.search(page_text(page)):
+                return False, "ALREADY_LOGGED_IN"
+            return True, ""
+    msg = re.sub(r"\s+", " ", page_text(page))[:200]
+    return False, f"Still on the login page after {LOGIN_WAIT_MS // 1000}s ({msg})"
+
+
+def do_logout(page) -> bool:
+    """Press a VISIBLE Log out / Sign out (the one click besides login). False if none is visible."""
+    for sel in ("a", "button", "[role=menuitem]", "[role=button]", "span", "li"):
+        loc = page.locator(sel)
+        for i in range(min(loc.count(), 400)):
+            el = loc.nth(i)
+            try:
+                if el.is_visible() and LOGOUT_TEXT.match(el.inner_text(timeout=500) or ""):
+                    el.click(timeout=3000)
+                    page.wait_for_timeout(2000)
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+    return False
+
+
+@contextmanager
+def _run_lock(folder: Path):
+    folder.mkdir(parents=True, exist_ok=True)
+    fh = open(folder / "explorer.lock", "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        raise RuntimeError("Another explorer run is already going - try again when it ends")
+    try:
+        yield
+    finally:
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        fh.close()
+
+
+def first_look_snapshot(captured: dict, streams: list[str]) -> dict:
+    """The captured home screen as a map snapshot (one screen, key "home")."""
+    title = (captured.get("headings") or [None])[0] or captured.get("title") or "Home"
+    return {
+        "scope": "First look (home screen after login)",
+        "screens": [{"key": "home", "module": "Home", "menu_path": ["Home"], "title": title,
+                     "screen_type": "other", "url_pattern": captured.get("url", ""), "streams": streams,
+                     "elements": [{k: v for k, v in el.items() if k != "tag"} for el in captured["elements"]]}],
+        "links": [],
+    }
+
+
+def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, user: str | None = None,
+                   password: str | None = None, headless: bool = True, started_by: str = "explorer (CLI)") -> dict:
+    """Step 2a. Returns the run report (also written next to the screenshot). Never raises for an
+    ERP problem: a failed visit is saved as a failed run with its reason."""
+    st = get_settings()
+    url = url or st.liveimpex_explorer_url
+    user = user or st.liveimpex_explorer_user
+    password = password or st.liveimpex_explorer_password
+    if not (url and user and password):
+        raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    folder = Path(st.uploads_dir) / "erp_screen_map" / smap.id
+    report: dict = {"map_id": smap.id, "started_at": stamp, "login": "", "logged_out": False,
+                    "dialogs_dismissed": [], "tabs_opened": [], "blocked_requests": [], "non_get_requests": [],
+                    "frames": [], "screen": {}, "screenshot": "", "error": ""}
+    guard = RequestGuard()
+    started = time.time()
+
+    from playwright.sync_api import sync_playwright
+
+    with _run_lock(Path(st.uploads_dir) / "erp_screen_map"):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
+            ctx = browser.new_context(viewport=VIEWPORT, user_agent=USER_AGENT, ignore_https_errors=True)
+            ctx.set_default_timeout(15_000)
+            ctx.route("**/*", guard.handle)
+            page = ctx.new_page()
+            ctx.on("page", lambda p: report["tabs_opened"].append(_short_url(p.url or "")))
+
+            def _dismiss(d):
+                report["dialogs_dismissed"].append(f"{d.type}: {d.message[:200]}")
+                try:
+                    d.dismiss()
+                except Exception:  # noqa: BLE001
+                    pass
+            page.on("dialog", _dismiss)
+            try:
+                ok, why = do_login(page, url, user, password, guard)
+                report["login"] = "ok" if ok else why
+                if not ok:
+                    report["error"] = ("The ERP says this user is already logged in somewhere. The explorer stopped "
+                                       "without pressing continue. Log that session out, or wait for it to time out."
+                                       if why == "ALREADY_LOGGED_IN" else f"Login failed: {why}")
+                else:
+                    page.wait_for_timeout(2000)
+                    if time.time() - started > RUN_TIME_LIMIT_S:
+                        raise TimeoutError("time limit reached")
+                    captured = capture_page(page)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    shot = folder / f"{stamp}-home.png"
+                    page.screenshot(path=str(shot), full_page=True)
+                    report["screenshot"] = str(shot)
+                    report["frames"] = captured.get("frames", [])
+                    kinds: dict[str, int] = {}
+                    for el in captured["elements"]:
+                        kinds[el["kind"]] = kinds.get(el["kind"], 0) + 1
+                    report["screen"] = {"title": captured.get("title"), "url": captured.get("url"),
+                                        "headings": captured.get("headings"), "counts": kinds,
+                                        "menus": [el["label"] for el in captured["elements"] if el["kind"] == "menu"][:200],
+                                        "tabs": [el["label"] for el in captured["elements"] if el["kind"] == "tab"][:100],
+                                        "buttons": [el["label"] for el in captured["elements"] if el["kind"] == "button"][:100]}
+                    run = esm.save_snapshot(db, smap, first_look_snapshot(captured, smap.streams or []),
+                                            source="explorer", started_by_name=started_by)
+                    report["run_id"] = run.id
+                    home = db.query(ErpMapScreen).filter_by(map_id=smap.id, key="home").first()
+                    if home:
+                        home.screenshot_path = str(shot)
+                        db.commit()
+                    report["logged_out"] = do_logout(page)
+            except Exception as exc:  # noqa: BLE001 - reported, never left half-done silently
+                logger.exception("explorer first look failed")
+                report["error"] = report["error"] or f"{type(exc).__name__}: {str(exc)[:300]}"
+            finally:
+                report["blocked_requests"] = guard.blocked
+                report["non_get_requests"] = guard.posts
+                try:
+                    ctx.close()
+                    browser.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    if report["error"] and not report.get("run_id"):
+        run = ErpMapRun(map_id=smap.id, source="explorer", scope="First look (home screen after login)",
+                        status="failed", started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),
+                        counts={}, blocked_skipped=len(guard.blocked), error=report["error"][:2000],
+                        started_by_name=started_by)
+        db.add(run)
+        db.commit()
+        report["run_id"] = run.id
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{stamp}-report.json").write_text(json.dumps(report, indent=2))
+    return report

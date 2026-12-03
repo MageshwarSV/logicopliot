@@ -11,10 +11,14 @@ Nothing here connects to any ERP: it reads and writes the map's own tables only.
   GET   /erp-screen-map/screens/{id}           one screen: fields, buttons, where it leads
   PATCH /erp-screen-map/screens/{id}           a person's review: meaning, note, reviewed
   PATCH /erp-screen-map/elements/{id}          a person's review: meaning, standard field, safe / blocked
+  GET   /erp-screen-map/screens/{id}/screenshot  the explorer's screenshot of the screen
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -199,12 +203,21 @@ def get_screen(screen_id: str, db: Session = Depends(get_db), _u: User = Depends
         "streams": s.streams or [], "needs_job_data": s.needs_job_data, "meaning": s.meaning,
         "status": s.status, "first_seen_at": _iso(s.first_seen_at), "last_seen_at": _iso(s.last_seen_at),
         "review_note": s.review_note, "reviewed_by_name": s.reviewed_by_name,
+        "has_screenshot": bool(s.screenshot_path and Path(s.screenshot_path).is_file()),
         "elements": [_element_out(e) for e in elements],
         "leads_to": [{"screen_id": lk.to_screen_id, "title": titles.get(lk.to_screen_id, ""), "action": lk.action,
                       "label": lk.label} for lk in links if lk.from_screen_id == s.id],
         "comes_from": [{"screen_id": lk.from_screen_id, "title": titles.get(lk.from_screen_id, ""),
                         "action": lk.action, "label": lk.label} for lk in links if lk.to_screen_id == s.id],
     }
+
+
+@router.get("/screens/{screen_id}/screenshot")
+def screen_screenshot(screen_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> FileResponse:
+    s = db.get(ErpMapScreen, screen_id)
+    if not s or not s.screenshot_path or not Path(s.screenshot_path).is_file():
+        raise HTTPException(status_code=404, detail="No screenshot for this screen")
+    return FileResponse(s.screenshot_path, media_type="image/png")
 
 
 class ScreenPatch(BaseModel):

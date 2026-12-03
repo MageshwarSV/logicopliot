@@ -101,6 +101,7 @@ export interface ScreenDetail {
   last_seen_at: string | null;
   review_note: string;
   reviewed_by_name: string | null;
+  has_screenshot: boolean;
   elements: MapElement[];
   leads_to: ScreenLinkRow[];
   comes_from: ScreenLinkRow[];
@@ -115,6 +116,11 @@ export interface MapMeta {
 }
 
 const base = "/erp-screen-map";
+
+/** The explorer's screenshot (cookie-authenticated, so a plain <img src> works). */
+export function screenshotUrl(screenId: string): string {
+  return `${apiClient.defaults.baseURL ?? "/api/v1"}${base}/screens/${screenId}/screenshot`;
+}
 
 export async function getMeta(): Promise<MapMeta> {
   return (await apiClient.get(`${base}/meta`)).data;

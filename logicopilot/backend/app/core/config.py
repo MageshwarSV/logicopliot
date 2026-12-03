@@ -83,6 +83,11 @@ class Settings(BaseSettings):
     # OFF by default (and everywhere today): computed fields work exactly as before.
     fold_ai_fields: bool = False
     uploads_dir: str = "uploads"
+    # ERP Screen Map explorer (app/core/erp_explorer.py): its OWN read-only ERP login, separate
+    # from the robot's. Set only in the server's .env, never in code. Empty = the explorer won't run.
+    liveimpex_explorer_url: str = ""
+    liveimpex_explorer_user: str = ""
+    liveimpex_explorer_password: str = ""
     # Logged-in ERP browser state and the ERP login/tab lock files (see erp_sessions_dir()).
     # Empty = uploads_dir/erp_sessions, as before. On a split setup the ERP server sets a LOCAL
     # path: uploads_dir is then a shared NFS folder, and these are cookies + flock files that only
