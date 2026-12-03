@@ -337,7 +337,7 @@ function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
         <tbody>
           <tr>
             {cells.map((c, i) => (
-              <td key={i} style={{ ...CELL, height: 150, whiteSpace: "pre-line", verticalAlign: "top",
+              <td key={i} style={{ ...CELL, height: 125, whiteSpace: "pre-line", verticalAlign: "top",
                                    wordBreak: "break-word" }}>{c}</td>
             ))}
           </tr>
@@ -349,7 +349,7 @@ function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
         <span>Signature of licensee or the warehouse keeper at the warehouse of despatch.<br />Date:</span>
       </div>
 
-      <div style={{ textAlign: "center", fontSize: 11, marginTop: 24 }}>
+      <div style={{ textAlign: "center", fontSize: 11, marginTop: 14 }}>
         <div>Part B</div>
         <div>(to be filled by the recipient)</div>
       </div>
@@ -367,12 +367,12 @@ function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
         <tbody><tr>{[0, 1, 2, 3].map((n) => <td key={n} style={{ ...CELL, height: 44 }} />)}</tr></tbody>
       </table>
 
-      <div style={{ textAlign: "center", fontSize: 9, marginTop: 10, lineHeight: 1.6 }}>
+      <div style={{ textAlign: "center", fontSize: 9, marginTop: 6, lineHeight: 1.6 }}>
         Signature of the licensee or the warehouse keeper at the warehouse of receipt with date.
         <div>Or</div>
         Signature of the proper officer at the customs station of export with date.
       </div>
-      <div style={{ textAlign: "center", fontSize: 9, marginTop: 18 }}>
+      <div style={{ textAlign: "center", fontSize: 9, marginTop: 10 }}>
         (Ruchi Bisht)<br />Under Secretary to the Government of India.<br />
         <b>F. No: 484/03/2015-LC</b>
       </div>
@@ -535,7 +535,9 @@ function Sheet({ children, landscape }: { children: React.ReactNode; landscape?:
   return (
     <div
       className={landscape ? "bond-sheet bond-sheet-landscape" : "bond-sheet"}
-      style={landscape ? { ...SHEET, width: "297mm", minHeight: "210mm" } : SHEET}
+      style={landscape
+        ? { ...SHEET, width: "297mm", minHeight: "210mm", padding: "10mm" }
+        : SHEET}
     >
       {children}
     </div>
@@ -587,11 +589,17 @@ const PRINT_CSS = `
      missing and 3 with it, nothing clipped. */
   .bond-sheets { display: block !important; gap: 0 !important; padding: 0 !important;
                  overflow: visible !important; align-items: initial !important; }
+  /* min-height is dropped for print. 297mm is 793.7 CSS px, which rounds UP to 794 - one
+     pixel TALLER than the page it is sitting on - so every sheet shed a sliver onto a page of
+     its own: first a blank one, then the FORM's "(Ruchi Bisht)" footer. Measured: with the
+     forcing off, the three sheets are 260.3mm, 196.3mm and 236.8mm against pages of 297, 210
+     and 297, so each is comfortably inside its own page and break-after does the rest. */
   .bond-sheet {
-    box-shadow: none !important; margin: 0 !important; width: 210mm; min-height: 297mm;
+    box-shadow: none !important; margin: 0 !important; width: 210mm;
+    min-height: 0 !important; height: auto !important;
     break-after: page; page-break-after: always;
   }
-  .bond-sheet-landscape { page: bondLandscape; width: 297mm; min-height: 210mm; }
+  .bond-sheet-landscape { page: bondLandscape; width: 297mm; padding: 10mm !important; }
   .bond-sheet:last-child { break-after: auto; page-break-after: auto; }
   .bond-edit { background: transparent !important; border: none !important; }
   body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
