@@ -467,7 +467,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    discover: bool = True, accept_portal_prompt: bool = False, dry_click: bool = False,
                    dry_close: bool = False, end_other_session: bool = False, headless: bool = True,
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
-                   password: str | None = None, branch: str | None = None, show_me=None) -> dict:
+                   password: str | None = None, branch: str | None = None, show_me=None, progress=None) -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -568,9 +568,11 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                 job = None
                 try:
                     if item.get("age_days") is not None:
-                        listing = ex.pick_jobs(list_page, mode=mode, older_than_days=max(int(item["age_days"]) - 1, 0),
-                                               span_days=3, pick=5, be_type=be_type)
-                        jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "error")}
+                        # By the job number too: the list shows one page of 25, newest first, so an
+                        # older job of a busy day is on a later page (seen on production, 4 Dec).
+                        listing = ex.pick_jobs(list_page, mode=mode, older_than_days=max(int(item["age_days"]) - 7, 0),
+                                               span_days=21, pick=5, be_type=be_type, job_no=jno)
+                        jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "job_no_search", "error")}
                     if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(todo)):
                         raise TimeoutError("time limit reached")
                     job = _open_job_window(list_page, ctx, jno)
@@ -646,9 +648,14 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                         job_no = report["job_no"] = todo[0]["job_no"] = (report["list"]["jobs_seen"] or [""])[0]
                         if not job_no:
                             raise LookupError("no job in the list to open")
-                for item in todo:
+                for n, item in enumerate(todo):
+                    if progress:                       # Skill Studio shows "downloading 2 of 5: BLR/AI/..."
+                        progress({"step": "download", "job": item["job_no"], "done": n, "total": len(todo)})
                     jr = _one(item, mod_page)
                     results.append(jr)
+                    if progress:
+                        progress({"step": "download", "job": item["job_no"], "done": n + 1, "total": len(todo),
+                                  "last": {"job": item["job_no"], "ok": bool(jr.get("final") or {}), "error": (jr.get("error") or "")[:120]}})
                     if not jr["job"]["closed"] or (not dry_close and (jr.get("close") or {}).get("error")):
                         report["error"] = f"{item['job_no']}: the job did not close properly - batch stopped"
                         break
