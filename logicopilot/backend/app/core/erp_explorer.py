@@ -315,7 +315,128 @@ def _choose_branch(page, wanted: str) -> dict:
 
 NOTICE_CLOSE_SELECTORS = (".ant-modal-close", "[aria-label=Close]", "[aria-label=close]", "button.close",
                           ".modal-header .close", ".ant-notification-notice-close")
-NOTICE_BUTTON_TEXT = re.compile(r"^\s*(ok|okay|close|later|remind me later|not now|skip|got it|dismiss|x|×|✕)\s*$", re.I)
+NOTICE_BUTTON_TEXT = re.compile(r"^\s*(ok|okay|close|later|remind me later|not now|skip|got it|dismiss|noted|"
+                                r"acknowledge|i understand|x|×|✕)\s*$", re.I)
+# A pop-up whose words are about the session or login is never closed by the rule alone: pressing
+# its OK could log out another session. The AI is asked instead, and "already logged in" stops.
+SESSION_WORDS = re.compile(r"\b(session|logged|log\s*in|login|another|other\s+(user|device|machine)|concurrent)\b", re.I)
+AI_CALLS_PER_RUN = 2
+IDLE_BEFORE_AI_S = 6
+
+# Marks the top-most visible OK / Close / Later ... button (not part of a form with a password) and
+# returns the words around it. Works for any pop-up style: old table pop-ups, jQuery, antd, custom.
+TOPMOST_CLOSE_JS = r"""
+(pattern) => {
+  const re = new RegExp(pattern, 'i');
+  const txt = s => (s || '').replace(/\s+/g, ' ').trim();
+  document.querySelectorAll('[data-cargora-close]').forEach(e => e.removeAttribute('data-cargora-close'));
+  const cands = [...document.querySelectorAll('button, input[type=button], input[type=submit], [role=button], a')];
+  for (const el of cands) {
+    const label = txt(el.innerText || el.value || el.getAttribute('aria-label') || '');
+    if (!re.test(label)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!top || !(top === el || el.contains(top))) continue;
+    const form = el.closest('form');
+    if (form && form.querySelector('input[type=password]')) continue;
+    let box = el.parentElement, words = '';
+    for (let i = 0; box && i < 8; i++, box = box.parentElement) {
+      words = txt(box.innerText);
+      if (words.length > label.length + 25) break;
+    }
+    el.setAttribute('data-cargora-close', '1');
+    return { label, words: words.slice(0, 400) };
+  }
+  return null;
+}
+"""
+
+
+def ai_login_advice(png: bytes, buttons: list[str]) -> dict:
+    """Ask the AI what is stopping the login. ADVICE ONLY - the caller applies the hard rules.
+    Returns {"blocking", "kind", "button", "reason"}; kind is one of information_notice,
+    already_logged_in, payment, error, other, none."""
+    import base64
+
+    from app.core.llm import create_chat_completion_with_retry
+
+    resp = create_chat_completion_with_retry(
+        timeout=60, model=get_settings().openai_model, temperature=0, max_tokens=400,
+        response_format={"type": "json_object"},
+        messages=[{"role": "system", "content": (
+            "You look at a screenshot of a business web application right after a user logged in. "
+            "The login has not reached the application's home screen. Say what is stopping it.\n"
+            "kind: information_notice (a reminder or message that only needs to be closed), "
+            "already_logged_in (the user is logged in elsewhere / another session), payment (asks to "
+            "pay or renew), error (wrong password, account locked, server error), other, none.\n"
+            "button: for information_notice only, the ONE button from the list that just closes the "
+            "message (OK, Close, Later ...), copied exactly; otherwise null. Never choose a button "
+            "that pays, renews, accepts terms, continues a session or proceeds.\n"
+            'Reply with JSON only: {"blocking": true|false, "kind": "...", "button": "..."|null, "reason": "short"}')},
+            {"role": "user", "content": [
+                {"type": "text", "text": "Buttons on screen: " + json.dumps(buttons[:40])},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}},
+            ]}])
+    raw = resp.choices[0].message.content or ""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(m.group(0)) if m else {}
+    return {"blocking": bool(data.get("blocking")), "kind": str(data.get("kind") or "other"),
+            "button": data.get("button") if isinstance(data.get("button"), str) else None,
+            "reason": str(data.get("reason") or "")[:200]}
+
+
+def _press_marked(page) -> bool:
+    loc = page.locator("[data-cargora-close]")
+    if loc.count():
+        loc.first.click()
+        return True
+    return False
+
+
+def _rule_close_popup(page, notices: list[dict]) -> str:
+    """The style-free rule: press a top-most OK / Close / Later button unless its pop-up talks about
+    the session. Returns "pressed", "session" (left for the AI) or "" (none on screen)."""
+    found = page.evaluate(TOPMOST_CLOSE_JS, NOTICE_BUTTON_TEXT.pattern)
+    if not found:
+        return ""
+    if SESSION_WORDS.search(found["words"]) or NOTICE_NEVER.search(found["label"]):
+        return "session"
+    if _press_marked(page):
+        notices.append({"text": found["words"], "pressed": f"button '{found['label']}'", "by": "rule"})
+        return "pressed"
+    return ""
+
+
+def _ai_close_popup(page, notices: list[dict], report: dict | None) -> str:
+    """Ask the AI (advice only) and apply the hard rules. Returns "pressed", "already_logged_in",
+    or "" (nothing done)."""
+    try:
+        got = capture_page(page)
+        buttons = [e["label"] for e in got["elements"] if e["kind"] in ("button", "link") and e["label"]]
+        advice = ai_login_advice(page.screenshot(), buttons)
+    except Exception as exc:  # noqa: BLE001 - the AI is a helper; without it the run just stops later
+        advice = {"blocking": False, "kind": "error", "button": None, "reason": f"AI not available: {str(exc)[:120]}"}
+    if report is not None:
+        report.setdefault("ai_advice", []).append(advice)
+    if advice["kind"] == "already_logged_in":
+        return "already_logged_in"
+    label = (advice.get("button") or "").strip()
+    if advice["kind"] != "information_notice" or not label:
+        return ""
+    if not NOTICE_BUTTON_TEXT.match(label) or NOTICE_NEVER.search(label):
+        notices.append({"text": advice["reason"], "pressed": f"refused AI choice '{label}'", "by": "ai"})
+        return ""
+    found = page.evaluate(TOPMOST_CLOSE_JS, "^\\s*" + re.escape(label) + "\\s*$")
+    if found and _press_marked(page):
+        notices.append({"text": found["words"], "pressed": f"button '{label}'", "by": "ai"})
+        return "pressed"
+    return ""
+
+
 NOTICE_NEVER = re.compile(r"\b(pay|payment|renew|buy|purchase|upgrade|subscribe|continue|proceed|yes|accept|agree)\b", re.I)
 
 
@@ -382,6 +503,9 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
         pwd.press("Enter")
     branch_done = False
     notices: list[dict] = []
+    ai_calls = 0
+    last_action = time.time()
+    use_ai = get_settings().erp_explorer_ai
     deadline = time.time() + LOGIN_WAIT_MS / 1000
     while time.time() < deadline:
         page.wait_for_timeout(1000)
@@ -400,6 +524,15 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
                 page.wait_for_timeout(1500)
                 deadline = time.time() + LOGIN_WAIT_MS / 1000
             continue
+        if len(notices) < 3:
+            rule = _rule_close_popup(page, notices)
+            if report is not None:
+                report["notices_closed"] = notices
+            if rule == "pressed":
+                page.wait_for_timeout(1500)
+                last_action = time.time()
+                deadline = time.time() + LOGIN_WAIT_MS / 1000
+                continue
         submit = None if branch_done else _branch_step(page)
         if submit is not None:
             info = _choose_branch(page, branch)
@@ -409,6 +542,7 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
                 return False, f"Branch '{branch}' is not in the list: {', '.join(info['options'][:30])}"
             submit.click()
             branch_done = True
+            last_action = time.time()
             deadline = time.time() + LOGIN_WAIT_MS / 1000
             continue
         if not _on_login_url(page):
@@ -417,6 +551,18 @@ def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
             if ALREADY_LOGGED_IN.search(page_text(page)):
                 return False, "ALREADY_LOGGED_IN"
             return True, ""
+        # Stuck on the login page with nothing the rules know: ask the AI (advice only).
+        if use_ai and ai_calls < AI_CALLS_PER_RUN and time.time() - last_action > IDLE_BEFORE_AI_S:
+            ai_calls += 1
+            last_action = time.time()
+            got = _ai_close_popup(page, notices, report)
+            if report is not None:
+                report["notices_closed"] = notices
+            if got == "already_logged_in":
+                return False, "ALREADY_LOGGED_IN"
+            if got == "pressed":
+                page.wait_for_timeout(1500)
+                deadline = time.time() + LOGIN_WAIT_MS / 1000
     msg = re.sub(r"\s+", " ", page_text(page))[:200]
     return False, f"Still on the login page after {LOGIN_WAIT_MS // 1000}s ({msg})"
 

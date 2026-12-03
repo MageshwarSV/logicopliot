@@ -69,12 +69,27 @@ document.getElementById('app').innerHTML = '<input type=text id=u><input type=pa
 document.getElementById('go').onclick = async () => {
   await fetch('/Home/ValidateUser', {method:'POST'});
   const u = document.getElementById('u').value;
-  if (u === 'branch' || u === 'notice' || u === 'paywall') {      // Live IMPEX Pro style second step on the same /Login address
+  if (['branch', 'notice', 'paywall', 'oldpopup', 'sessionpop', 'lastlogin'].includes(u)) {      // Live IMPEX Pro style second step on the same /Login address
     document.getElementById('app').innerHTML = '<p>Hi Cargora Mumbai,</p><select id=br><option>Bangalore</option><option>Chennai</option></select><button id=sub>Submit</button>';
     document.getElementById('sub').onclick = async () => {
       await fetch('/Login/SubmitBranch', {method:'POST'});
       const go = () => { location = '/Home?b=' + document.getElementById('br').value; };
       if (u === 'branch') return go();
+      if (u !== 'notice' && u !== 'paywall') {
+        // old-style pop-up: a plain fixed box, no modal classes (like Live IMPEX's reminder)
+        const texts = {oldpopup: 'Subscription Reminder. Invoice has already been sent. Please make the payment.',
+                       sessionpop: 'Your login is in use elsewhere. Press OK to end it.',
+                       lastlogin: 'Last login: yesterday 10:42. Have a good day.'};
+        const b = document.createElement('div');
+        b.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:#fff;z-index:9';
+        b.innerHTML = '<table><tr><td>' + texts[u] + '</td></tr><tr><td><input type=button id=okb value=OK></td></tr></table>';
+        document.body.appendChild(b);
+        document.getElementById('okb').onclick = async () => {
+          if (u === 'sessionpop') { await fetch('/Session/End', {method:'POST'}); return; }
+          go();
+        };
+        return;
+      }
       // Live IMPEX Pro: a page-drawn "Subscription Reminder" pop-up before the home screen
       const w = document.createElement('div');
       w.className = 'ant-modal-wrap';
@@ -230,9 +245,51 @@ def test_first_look_closes_an_information_notice(db_session, fake_erp, tmp_path,
 def test_first_look_never_presses_pay_and_keeps_evidence(db_session, fake_erp, tmp_path, monkeypatch):
     monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
     monkeypatch.setattr(ex, "LOGIN_WAIT_MS", 6000)
+    monkeypatch.setattr(ex.get_settings(), "erp_explorer_ai", False)
     m = _map(db_session)
     report = ex.run_first_look(db_session, m, url=f"{fake_erp}/Login", user="paywall", password="pw")
     assert "Login failed" in report["error"]
     assert report["notices_closed"][0]["pressed"] == "nothing safe to press"
     assert ("POST", "/Billing/PayNow") not in _Erp.hits
     assert report["screenshot"].endswith("-login-failed.png") and "Pay Now" in report["login_screen"]["buttons"]
+
+
+def test_old_style_popup_is_closed_by_the_rule(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(ex, "ai_login_advice", lambda *a: pytest.fail("the AI must not be needed"))
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="oldpopup", password="pw")
+    assert report["error"] == "" and report["login"] == "ok"
+    assert report["notices_closed"][0]["by"] == "rule" and "Subscription Reminder" in report["notices_closed"][0]["text"]
+
+
+def test_session_popup_goes_to_the_ai_and_already_logged_in_stops(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(ex, "IDLE_BEFORE_AI_S", 1)
+    asked = []
+    monkeypatch.setattr(ex, "ai_login_advice", lambda png, buttons: asked.append(buttons) or
+                        {"blocking": True, "kind": "already_logged_in", "button": None, "reason": "in use elsewhere"})
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="sessionpop", password="pw")
+    assert report["login"] == "ALREADY_LOGGED_IN" and "OK" in asked[0]
+    assert ("POST", "/Session/End") not in _Erp.hits
+
+
+def test_ai_can_close_a_notice_the_rule_left(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(ex, "IDLE_BEFORE_AI_S", 1)
+    monkeypatch.setattr(ex, "ai_login_advice", lambda png, buttons:
+                        {"blocking": True, "kind": "information_notice", "button": "OK", "reason": "last login note"})
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="lastlogin", password="pw")
+    assert report["error"] == "" and report["notices_closed"][-1]["by"] == "ai"
+    assert report["ai_advice"][0]["kind"] == "information_notice"
+
+
+def test_an_unsafe_ai_choice_is_refused(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(ex, "IDLE_BEFORE_AI_S", 1)
+    monkeypatch.setattr(ex, "LOGIN_WAIT_MS", 8000)
+    monkeypatch.setattr(ex, "ai_login_advice", lambda png, buttons:
+                        {"blocking": True, "kind": "information_notice", "button": "Pay Now", "reason": "reminder"})
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login", user="paywall", password="pw")
+    assert "Login failed" in report["error"]
+    assert any(n["pressed"] == "refused AI choice 'Pay Now'" for n in report["notices_closed"])
+    assert ("POST", "/Billing/PayNow") not in _Erp.hits
