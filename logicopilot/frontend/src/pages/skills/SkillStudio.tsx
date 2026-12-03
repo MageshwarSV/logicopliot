@@ -205,8 +205,8 @@ function Overview({ onGo }: { onGo: (v: View) => void }) {
         {apply === null ? <p className="mt-2 text-sm text-slate-400">Loading…</p> : (
           <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
             <span>1 · Learn from the ERP {onOff(apply.learning.on, apply.learning.on ? "On" : "Off")}</span>
-            <span>2 · Apply created skills {onOff(countOn("created") > 0, `${countOn("created")} of ${apply.customers.length} customers`)}</span>
-            <span>3 · Apply Cargora-learned skills {onOff(countOn("learned") > 0, `${countOn("learned")} of ${apply.customers.length} customers`)}</span>
+            <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.created.dot}`} />2 · Apply created skills {onOff(countOn("created") > 0, `${countOn("created")} of ${apply.customers.length} customers`)}</span>
+            <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.learned.dot}`} />3 · Apply Cargora-learned skills {onOff(countOn("learned") > 0, `${countOn("learned")} of ${apply.customers.length} customers`)}</span>
           </div>
         )}
       </button>
@@ -215,7 +215,11 @@ function Overview({ onGo }: { onGo: (v: View) => void }) {
         <button type="button" onClick={() => onGo("review")} className={`${tile} hover:border-amber-300`}>
           <p className={small}>To review</p>
           <p className={big}>{rules === null ? "…" : drafts.length + paused.length}</p>
-          <p className="text-xs text-slate-500">{drafts.length - suggested} taught · {suggested} suggested by Cargora · {paused.length} paused</p>
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1"><i className={`h-2 w-2 rounded-sm ${ORIGIN_TONE.created.dot}`} />{drafts.length - suggested} created</span>
+            <span className="inline-flex items-center gap-1"><i className={`h-2 w-2 rounded-sm ${ORIGIN_TONE.learned.dot}`} />{suggested} Cargora learned</span>
+            <span>· {paused.length} paused</span>
+          </p>
         </button>
         <button type="button" onClick={() => onGo("all")} className={`${tile} hover:border-emerald-300`}>
           <p className={small}>Approved</p>
@@ -1061,6 +1065,28 @@ const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
   retired: ["Retired", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
 };
 const ORIGIN_LABEL: Record<"created" | "learned", string> = { created: "Created skills", learned: "Cargora-learned skills" };
+/** One colour per kind of skill, used everywhere a skill shows: blue = created (taught by a person),
+ *  pink = Cargora-learned (suggested from ERP corrections). */
+const ORIGIN_TONE: Record<"created" | "learned", { text: string; chip: string; bar: string; dot: string; tint: string }> = {
+  created: { text: "Created", chip: "bg-sky-100 text-sky-800 ring-1 ring-inset ring-sky-300 dark:bg-sky-500/15 dark:text-sky-200 dark:ring-sky-500/40",
+             bar: "border-l-sky-500", dot: "bg-sky-500", tint: "bg-sky-50/60 dark:bg-sky-500/5" },
+  learned: { text: "Cargora learned", chip: "bg-fuchsia-100 text-fuchsia-800 ring-1 ring-inset ring-fuchsia-300 dark:bg-fuchsia-500/15 dark:text-fuchsia-200 dark:ring-fuchsia-500/40",
+             bar: "border-l-fuchsia-500", dot: "bg-fuchsia-500", tint: "bg-fuchsia-50/60 dark:bg-fuchsia-500/5" },
+};
+const toneOf = (r: SkillRule) => ORIGIN_TONE[r.origin === "learned" ? "learned" : "created"];
+function OriginChip({ r }: { r: SkillRule }) {
+  const t = toneOf(r);
+  return <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${t.chip}`}><i className={`h-1.5 w-1.5 rounded-full ${t.dot}`} />{t.text}</span>;
+}
+function OriginLegend() {
+  return (
+    <span className="flex items-center gap-3 text-xs text-slate-500">
+      {(["created", "learned"] as const).map((k) => (
+        <span key={k} className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />{ORIGIN_LABEL[k]}</span>
+      ))}
+    </span>
+  );
+}
 const NOTE_SOURCE = { voice: "taught by voice", text: "typed", erp: "suggested from ERP corrections" } as const;
 const shownStatus = (r: SkillRule): ShownStatus => (r.status === "draft" && r.tested_at ? "tested" : r.status);
 
@@ -1201,6 +1227,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
         <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
           {list.length} skill{list.length === 1 ? "" : "s"}
         </span>
+        <span className="ml-auto"><OriginLegend /></span>
         {description && <p className="w-full text-xs text-slate-500">{description}</p>}
       </div>
 
@@ -1280,15 +1307,13 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                   return (
                     <Fragment key={r.id}>
                       <tr className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
-                        <td className="max-w-md px-4 py-3">
+                        <td className={`max-w-md border-l-4 px-4 py-3 ${toneOf(r).bar}`}>
                           <button type="button" className="text-left" onClick={() => setOpened(opened === r.id ? null : r.id)}>
                             <span className="block font-semibold text-slate-900 hover:text-violet-700 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</span>
                             {r.plain && <span className="line-clamp-2 text-xs text-slate-500">{r.plain}</span>}
                           </button>
                           <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                            <span className={`rounded px-1.5 py-0.5 font-semibold ${r.origin === "learned" ? "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
-                              {r.origin === "learned" ? "Cargora learned" : "Created"}
-                            </span>
+                            <OriginChip r={r} />
                             {r.skill_name}{r.note ? ` · ${NOTE_SOURCE[r.note.source]}` : ""}
                           </span>
                         </td>
@@ -1361,8 +1386,9 @@ type CardActions = {
 /** One skill in full: plain words, WHEN / THEN, where it applies, test, approve, what was said. */
 function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+    <article className={`rounded-xl border border-l-4 border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 ${toneOf(r).bar}`}>
       <div className="flex flex-wrap items-center gap-2">
+        <OriginChip r={r} />
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>
         <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
         <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
@@ -1527,8 +1553,12 @@ function ApplyPanel() {
             <table className="w-full text-sm">
               <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
                 <th className="px-4 py-3">Customer</th>
-                <th className="py-3">Created skills <span className="font-normal">(taught by a person)</span></th>
-                <th className="py-3 pr-4">Cargora-learned skills <span className="font-normal">(from ERP corrections)</span></th>
+                {(["created", "learned"] as const).map((k) => (
+                  <th key={k} className={`border-t-4 px-3 py-3 ${k === "created" ? "border-t-sky-500" : "border-t-fuchsia-500"} ${ORIGIN_TONE[k].tint}`}>
+                    <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />{ORIGIN_LABEL[k]}</span>
+                    <span className="font-normal"> ({k === "created" ? "taught by a person" : "from ERP corrections"})</span>
+                  </th>
+                ))}
               </tr></thead>
               <tbody>
                 {data.customers.map((c) => (
@@ -1539,7 +1569,7 @@ function ApplyPanel() {
                       const checked = k.right + k.wrong;
                       const pct = checked ? Math.round((k.right / checked) * 100) : null;
                       return (
-                        <td key={kind} className="py-3 pr-4">
+                        <td key={kind} className={`px-3 py-3 ${ORIGIN_TONE[kind].tint}`}>
                           <div className="flex items-start gap-3">
                             <Switch on={k.enabled} busy={busy === `${c.id}-${kind}`} onClick={() => flip(c, kind)} />
                             <div className="text-xs text-slate-500">
