@@ -22,6 +22,7 @@ See app/core/skill_library.py.
   POST  /skills/apply/all-off           switch applying off for every customer
   PUT   /skills/learning                the nightly learning run on / off
   POST  /skills/learning/run-now        ask the ERP server for one learning run now (a test)
+  PUT   /skills/learning/schedule       hours, how often, jobs per run, streams (+ days after sending)
 """
 from __future__ import annotations
 
@@ -699,17 +700,22 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     from app.core.system_settings import get_system_settings
     from app.models.erp_learning import ErpLearningRun
 
+    from app.core.erp_learning import hours_text, schedule
+
     ss = get_system_settings(db)
+    sch = schedule(db)
+    el_hours = hours_text(sch)
     last = db.query(ErpLearningRun).order_by(ErpLearningRun.created_at.desc()).first()
     learning = {"on": bool(ss.erp_learning_on), "changed_by": ss.erp_learning_changed_by or "",
                 "changed_at": ss.erp_learning_changed_at.isoformat() if ss.erp_learning_changed_at else None,
-                "hours": get_settings().erp_learning_hours, "batch": get_settings().erp_learning_batch,
+                "hours": el_hours, "batch": sch["batch"],
                 "last_run": {"kind": last.kind, "status": last.status, "counts": last.counts or {},
                              "at": last.created_at.isoformat() if last.created_at else None} if last else None}
     from app.core import erp_learning_scheduler as sched
 
     cur, last_shadow = sched.current_and_last(db)
-    learning.update({"every_minutes": get_settings().erp_learning_every_minutes, "current": cur, "last_learning_run": last_shadow})
+    learning.update({"every_minutes": sch["every_minutes"], "current": cur, "last_learning_run": last_shadow,
+                     "schedule": {**sch, "available_streams": _learning_streams(db, sch)}})
     return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
                       "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
@@ -760,6 +766,55 @@ def learning_switch(payload: LearningIn, db: Session = Depends(get_db), user: Us
     logging.getLogger(__name__).info("ERP learning %s by %s", "ON" if payload.on else "OFF", user.email)
     return {"on": ss.erp_learning_on, "changed_by": ss.erp_learning_changed_by,
             "changed_at": ss.erp_learning_changed_at.isoformat()}
+
+
+def _learning_streams(db: Session, sch: dict) -> list[dict]:
+    """Every stream with an ERP-Excel template, whether it is learned, its days after sending, and
+    whether the learning run can do it yet (the ERP's import job list only, for now)."""
+    from app.models.template_group import TemplateGroup
+
+    modes = sorted({m for (m,) in db.query(TemplateGroup.mode).filter(TemplateGroup.entry_mode == "excel").distinct() if m}
+                   | set(sch["streams"]))
+    return [{"stream": m, "on": m in sch["streams"], "wait_days": sch["streams"].get(m, 2),
+             "supported": m.lower().endswith("import"),
+             "note": "" if m == "Air Import" else ("not tried on the ERP yet" if m.lower().endswith("import")
+                                                    else "not yet - the learning run reads the ERP's import job list")}
+            for m in modes]
+
+
+class ScheduleIn(BaseModel):
+    from_hour: int
+    to_hour: int
+    every_minutes: int
+    batch: int
+    streams: dict[str, int]          # stream -> days after sending; a stream left out is not learned
+
+
+@router.put("/learning/schedule")
+def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The learning run's schedule: India-time hours (from > to runs across midnight), how often a
+    run starts inside them, jobs per run, and which streams are learned and how many days after
+    sending a job counts as final. Takes effect at the scheduler's next look (within a minute)."""
+    import logging
+
+    from app.core.erp_learning import schedule
+    from app.core.system_settings import get_system_settings
+
+    if not (0 <= payload.from_hour <= 23 and 0 <= payload.to_hour <= 23) or payload.from_hour == payload.to_hour:
+        raise HTTPException(status_code=400, detail="Hours must be 0-23, and the start and end hour must differ")
+    if not 15 <= payload.every_minutes <= 720:
+        raise HTTPException(status_code=400, detail="Every: 15 to 720 minutes")
+    if not 1 <= payload.batch <= 20:
+        raise HTTPException(status_code=400, detail="Jobs per run: 1 to 20")
+    bad = [k for k, v in payload.streams.items() if not k.lower().endswith("import") or not 0 <= v <= 30]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Not possible yet / days must be 0-30: {', '.join(bad)}")
+    ss = get_system_settings(db)
+    ss.erp_learning_schedule = payload.model_dump()
+    db.commit()
+    logging.getLogger(__name__).info("ERP learning schedule %s by %s", payload.model_dump(), user.email)
+    sch = schedule(db)
+    return {**sch, "available_streams": _learning_streams(db, sch)}
 
 
 class RunNowIn(BaseModel):

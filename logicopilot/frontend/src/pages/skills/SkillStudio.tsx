@@ -1538,7 +1538,7 @@ function ApplyPanel() {
         <>
           <div className="flex flex-wrap items-start gap-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="min-w-0 flex-1">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">1 · Learn from the ERP</h3>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">1 · Learn from the ERP <span className="text-sm font-normal text-slate-500">- the switch turns the night schedule on / off</span></h3>
               <p className="mt-1 text-sm text-slate-500">
                 At night ({data.learning.hours}, India time) the ERP server logs in to the ERP with the spare read-only login every
                 {" "}{data.learning.every_minutes} minutes, downloads the final data of up to {data.learning.batch} jobs sent 2+ days ago,
@@ -1547,6 +1547,8 @@ function ApplyPanel() {
               <p className="mt-2 text-xs text-slate-500">
                 {data.learning.changed_by ? <>Switched {data.learning.on ? "on" : "off"} by {data.learning.changed_by}{data.learning.changed_at ? ` · ${formatDateTime(data.learning.changed_at)}` : ""}</> : "Never switched on."}
               </p>
+              <ScheduleEditor sch={data.learning.schedule}
+                onSaved={(sch) => setData((d) => d && { ...d, learning: { ...d.learning, schedule: sch, every_minutes: sch.every_minutes, batch: sch.batch, hours: `${sch.from_hour}-${sch.to_hour}` } })} />
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
                 <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">Test it now:</span>
                 <select value={runLimit} onChange={(e) => setRunLimit(Number(e.target.value))} className={field} aria-label="Jobs" disabled={!!going}>
@@ -1619,6 +1621,92 @@ function ApplyPanel() {
         </>
       )}
     </section>
+  );
+}
+
+const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
+
+/** When the night schedule runs (India time), how often, how many jobs each time, and which streams
+ *  are learned - with how many days after sending a job counts as final in the ERP. */
+function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
+  const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch, streams: { ...sch.streams } });
+  const [v, setV] = useState(init);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { setV(init()); }, [sch]);                       // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = JSON.stringify(v) !== JSON.stringify(init());
+  const hours = v.from_hour > v.to_hour ? 24 - v.from_hour + v.to_hour : v.to_hour - v.from_hour;
+  const runs = Math.max(0, Math.floor((hours * 60) / v.every_minutes));
+  const save = async () => {
+    if (v.from_hour === v.to_hour) { setMsg("The start and end hour must differ."); return; }
+    if (!Object.keys(v.streams).length && !window.confirm("No stream is ticked: the night schedule will learn nothing. Save anyway?")) return;
+    setBusy(true); setMsg("");
+    try { onSaved(await api.setLearningSchedule(v)); setMsg("Saved - used from the next check (within a minute)."); }
+    catch (e) { setMsg(apiError(e, "Could not save the schedule.")); } finally { setBusy(false); }
+  };
+  const sel = `${field} pr-7`;
+  return (
+    <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/30">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
+        <span className="font-semibold">Night schedule:</span>
+        <label className="flex items-center gap-1.5">from
+          <select className={sel} value={v.from_hour} onChange={(e) => setV({ ...v, from_hour: Number(e.target.value) })}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hh(h)}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">to
+          <select className={sel} value={v.to_hour} onChange={(e) => setV({ ...v, to_hour: Number(e.target.value) })}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hh(h)}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">every
+          <select className={sel} value={v.every_minutes} onChange={(e) => setV({ ...v, every_minutes: Number(e.target.value) })}>
+            {[...new Set([15, 30, 45, 60, 90, 120, 180, 240, v.every_minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? "" : "s"}`}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">jobs per run
+          <select className={sel} value={v.batch} onChange={(e) => setV({ ...v, batch: Number(e.target.value) })}>
+            {[...new Set([1, 2, 3, 5, 8, 10, 15, 20, v.batch])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <span className="text-xs text-slate-500">India time · about {runs} run{runs === 1 ? "" : "s"}, up to {runs * v.batch} jobs a night</span>
+      </div>
+      <div className="mt-3">
+        <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Streams learned <span className="font-normal text-slate-500">- and how many days after sending a job counts as final in the ERP</span></p>
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {sch.available_streams.map((st) => {
+            const on = st.stream in v.streams;
+            return (
+              <div key={st.stream} title={st.note}
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm ${!st.supported ? "border-dashed border-slate-200 text-slate-400 dark:border-slate-700" : on ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"}`}>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" disabled={!st.supported} checked={on}
+                    onChange={(e) => {
+                      const streams = { ...v.streams };
+                      if (e.target.checked) streams[st.stream] = st.wait_days; else delete streams[st.stream];
+                      setV({ ...v, streams });
+                    }} />
+                  <span className="font-medium">{st.stream}</span>
+                </label>
+                {on && (
+                  <label className="flex items-center gap-1 text-xs text-slate-500">after
+                    <input type="number" min={0} max={30} value={v.streams[st.stream]} className={`${field} w-14 py-0.5`}
+                      onChange={(e) => setV({ ...v, streams: { ...v.streams, [st.stream]: Math.min(30, Math.max(0, Number(e.target.value) || 0)) } })} />
+                    days
+                  </label>
+                )}
+                {st.note && <span className="text-[11px] text-slate-400">{st.note}</span>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className={btnPrimary} disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save schedule"}</button>
+        {dirty && <button type="button" className={btn} onClick={() => { setV(init()); setMsg(""); }}>Undo</button>}
+        <span className="text-xs text-slate-500">{msg || (sch.saved ? "" : "Using the server's default schedule until one is saved here.")}</span>
+      </div>
+    </div>
   );
 }
 

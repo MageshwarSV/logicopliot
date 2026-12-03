@@ -84,3 +84,53 @@ def test_run_now_api(client, db_session):
     assert learning["current"]["status"] == "requested" and learning["every_minutes"] == 60
     assert client.get("/api/v1/skills/learning/runs").json()["runs"][0]["id"] == r.json()["id"]
     _clear(db_session)
+
+
+def _schedule(db, value):
+    from app.core.system_settings import get_system_settings
+
+    get_system_settings(db).erp_learning_schedule = value
+    db.commit()
+
+
+def test_schedule_set_on_screen_wins_over_the_env(db_session):
+    from app.core import erp_learning as el
+
+    _schedule(db_session, None)
+    sch = el.schedule(db_session)
+    assert (sch["from_hour"], sch["to_hour"], sch["every_minutes"], sch["saved"]) == (20, 8, 60, False)
+    _schedule(db_session, {"from_hour": 22, "to_hour": 6, "every_minutes": 30, "batch": 3, "streams": {"Air Import": 3, "Sea Import": 4}})
+    sch = el.schedule(db_session)
+    assert (sch["from_hour"], sch["to_hour"], sch["every_minutes"], sch["batch"]) == (22, 6, 30, 3)
+    assert el.wait_days(db_session) == {"Air Import": 3, "Sea Import": 4}
+    at_21 = datetime(2026, 12, 4, 15, 30, tzinfo=timezone.utc)                # 21:00 India time
+    assert el.in_erp_visiting_hours(at_21) and not el.in_erp_visiting_hours(at_21, db_session)
+
+    _clear(db_session)
+    _learning(db_session, True)
+    fake = Fake()
+    assert sched.tick(db_session, now=NIGHT, execute=fake) == "night"          # 22:30, inside 22-6
+    db_session.query(ErpLearningRun).filter_by(kind=sched.KIND).update({"status": "done"})
+    db_session.commit()
+    assert sched.tick(db_session, now=NIGHT + timedelta(minutes=31), execute=fake) == "night"   # every 30
+    _learning(db_session, False)
+    _schedule(db_session, None)
+    _clear(db_session)
+
+
+def test_schedule_api(client, db_session):
+    from app.models.user import SUPER_ADMIN
+
+    _schedule(db_session, None)
+    make_user(db_session, role=SUPER_ADMIN, email="sa-sched@x.com")
+    login(client, "sa-sched@x.com")
+    body = {"from_hour": 21, "to_hour": 7, "every_minutes": 90, "batch": 4, "streams": {"Air Import": 2}}
+    assert client.put("/api/v1/skills/learning/schedule", json={**body, "to_hour": 21}).status_code == 400
+    assert client.put("/api/v1/skills/learning/schedule", json={**body, "streams": {"Air Export": 2}}).status_code == 400
+    out = client.put("/api/v1/skills/learning/schedule", json=body).json()
+    assert out["every_minutes"] == 90 and out["saved"] is True
+    learning = client.get("/api/v1/skills/apply").json()["learning"]
+    assert learning["hours"] == "21-7" and learning["batch"] == 4
+    air = next(x for x in learning["schedule"]["available_streams"] if x["stream"] == "Air Import")
+    assert air["on"] and air["supported"] and air["wait_days"] == 2
+    _schedule(db_session, None)

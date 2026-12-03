@@ -101,11 +101,20 @@ export interface LearningState {
   on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
   last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
   every_minutes: number;
+  schedule: LearningSchedule;
   current: LearningRun | null;            // a Run now request, or a run going now
   last_learning_run: LearningRun | null;  // the last finished learning run (night or Run now)
 }
 export interface ApplyOverview { learning: LearningState; customers: ApplyCustomer[]; trade_wide_approved: Record<SkillOrigin, number>; watch: { last: number; min_checks: number; min_accuracy: number } }
 export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then((r) => r.data);
+/** The learning run's schedule (Skill Studio > Switches). Hours are India time; from > to runs across
+ *  midnight. streams: stream -> days after sending (left out = not learned). */
+export interface LearningSchedule {
+  from_hour: number; to_hour: number; every_minutes: number; batch: number; streams: Record<string, number>; saved: boolean;
+  available_streams: { stream: string; on: boolean; wait_days: number; supported: boolean; note: string }[];
+}
+export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams">) =>
+  apiClient.put<LearningSchedule>("/skills/learning/schedule", s).then((r) => r.data);
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {
   id: string; status: "requested" | "running" | "done" | "failed" | "skipped"; trigger: "night" | "manual" | "";

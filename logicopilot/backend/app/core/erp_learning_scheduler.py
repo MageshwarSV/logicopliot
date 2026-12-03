@@ -8,8 +8,8 @@ singleton lock - the server that has Chromium and the spare read-only ERP login.
     website) is started at once - even with learning switched off and in the daytime, because a
     person asked for it; the run still uses only the spare read-only login and changes nothing in
     the ERP;
-  * otherwise, while learning is ON and inside ERP_LEARNING_HOURS, a run is started when the last
-    one started ERP_LEARNING_EVERY_MINUTES ago or more.
+  * otherwise, while learning is ON and inside the learning hours, a run is started when the last
+    one started "every_minutes" ago or more (the schedule: Skill Studio > Switches, or the .env defaults).
 
 Each run is its own process (`python -m app.cli erp-learn-shadow`), with a time limit, so a stuck
 browser can never hang the app. Its JSON result is kept on the run row for Skill Studio > Night runs.
@@ -147,8 +147,7 @@ def _execute(run_id: str, *, manual: bool, limit: int | None) -> None:
 
 def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
     """One look: start a requested run, or a night run when one is due. Returns what it did."""
-    from app.core.config import get_settings
-    from app.core.erp_learning import in_erp_visiting_hours, learning_enabled
+    from app.core.erp_learning import in_erp_visiting_hours, learning_enabled, schedule
     from app.models.erp_learning import ErpLearningRun
 
     now = now or _now()
@@ -161,11 +160,11 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
         db.commit()
         execute(req.id, manual=True, limit=int((req.report or {}).get("limit") or 1))
         return "manual"
-    if not learning_enabled(db) or not in_erp_visiting_hours(now):
+    if not learning_enabled(db) or not in_erp_visiting_hours(now, db):
         return "idle"
     last = next((r for r in q.order_by(ErpLearningRun.created_at.desc()).limit(50).all()
                  if (r.report or {}).get("trigger") == "night"), None)
-    every = timedelta(minutes=max(int(get_settings().erp_learning_every_minutes or 60), 5))
+    every = timedelta(minutes=schedule(db)["every_minutes"])
     if last is not None and _aware(last.started_at or last.created_at) > now - every:
         return "idle"
     run = ErpLearningRun(kind=KIND, status="running", started_at=now, counts={}, report={"trigger": "night"})

@@ -35,8 +35,8 @@ def learning_enabled(db: Session) -> bool:
     return bool(row and row[0])
 
 
-def wait_days() -> dict[str, int]:
-    """{stream: days} - a broken setting means no stream (nothing learned), never a crash."""
+def _env_wait_days() -> dict[str, int]:
+    """{stream: days} from ERP_LEARNING_WAIT_DAYS - a broken setting means no stream, never a crash."""
     try:
         raw = json.loads(get_settings().erp_learning_wait_days or "{}")
         return {str(k): int(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
@@ -45,9 +45,49 @@ def wait_days() -> dict[str, int]:
         return {}
 
 
-def final_after(stream: str, submitted_at: datetime | None) -> datetime | None:
+def schedule(db: Session | None = None) -> dict:
+    """The learning run's schedule: what was saved in Skill Studio > Switches
+    (system_settings.erp_learning_schedule) over the .env defaults. Hours are India time;
+    from_hour > to_hour runs across midnight (20 -> 8). streams: {stream: days after sending}."""
+    st = get_settings()
+    try:
+        a, b = (int(x) for x in (st.erp_learning_hours or "20-8").split("-"))
+    except ValueError:
+        a, b = 20, 8
+    out = {"from_hour": a, "to_hour": b, "every_minutes": int(st.erp_learning_every_minutes or 60),
+           "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "saved": False}
+    if db is None:
+        return out
+    from app.models.system_setting import SystemSetting
+
+    row = db.query(SystemSetting.erp_learning_schedule).first()
+    saved = row[0] if row else None
+    if not isinstance(saved, dict):
+        return out
+    try:
+        for k, lo, hi in (("from_hour", 0, 23), ("to_hour", 0, 23), ("every_minutes", 15, 720), ("batch", 1, 20)):
+            if k in saved:
+                out[k] = min(max(int(saved[k]), lo), hi)
+        if isinstance(saved.get("streams"), dict):
+            out["streams"] = {str(k): min(max(int(v), 0), 30) for k, v in saved["streams"].items()}
+        out["saved"] = True
+    except (TypeError, ValueError):
+        logger.warning("erp_learning_schedule is not valid - using the .env defaults")
+    return out
+
+
+def hours_text(sch: dict) -> str:
+    return f"{sch['from_hour']}-{sch['to_hour']}"
+
+
+def wait_days(db: Session | None = None) -> dict[str, int]:
+    """{stream: days after sending} - the streams that are learned."""
+    return dict(schedule(db)["streams"])
+
+
+def final_after(stream: str, submitted_at: datetime | None, db: Session | None = None) -> datetime | None:
     """When a job sent at submitted_at counts as final for its stream (None = not learned)."""
-    days = wait_days().get(stream)
+    days = wait_days(db).get(stream)
     if days is None or submitted_at is None:
         return None
     if submitted_at.tzinfo is None:
@@ -351,14 +391,14 @@ def compare_jobs(db: Session, job_ids: list[str]) -> dict:
 
 # ---- phase 5: the shadow run (learn only) ----
 
-def in_erp_visiting_hours(now: datetime | None = None) -> bool:
-    """True inside ERP_LEARNING_HOURS (India time), e.g. "20-8" = 20:00 to 07:59."""
+def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None) -> bool:
+    """True inside the learning hours (India time), e.g. 20 -> 8 = 20:00 to 07:59."""
     from zoneinfo import ZoneInfo
 
     now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
-    try:
-        a, b = (int(x) for x in (get_settings().erp_learning_hours or "20-8").split("-"))
-    except ValueError:
+    sch = schedule(db)
+    a, b = sch["from_hour"], sch["to_hour"]
+    if a == b:
         return False
     return (a <= now.hour or now.hour < b) if a > b else (a <= now.hour < b)
 
@@ -373,7 +413,7 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
     out: list[dict] = []
-    for stream, days in wait_days().items():
+    for stream, days in wait_days(db).items():
         if not stream.lower().endswith("import"):
             continue
         groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == stream,
@@ -407,9 +447,9 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio)."""
     if not even_if_off and not learning_enabled(db):
         return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
-    if not any_time and not in_erp_visiting_hours(now):
-        return {"skipped": f"outside the ERP visiting hours ({get_settings().erp_learning_hours}, India time)"}
-    cands = shadow_candidates(db, limit=limit or get_settings().erp_learning_batch, now=now)
+    if not any_time and not in_erp_visiting_hours(now, db):
+        return {"skipped": f"outside the learning hours ({hours_text(schedule(db))}, India time)"}
+    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now)
     if dry_run or not cands:
         return {"due": cands, "dry_run": dry_run}
     sent = []
