@@ -5,6 +5,7 @@ and a Space Certificate - and they mix three kinds of value: a customer's standi
 details, what the job already knows, and the few that only exist after the bill of entry is
 assessed. These tests hold the two decisions that can put the WRONG value on a customs form.
 """
+from app.core import bond_documents
 from app.core.bond_documents import (
     JOB_FIELDS, TYPED_FIELDS, choose_profile, consignee_from_values, pick_value)
 
@@ -109,3 +110,43 @@ def test_a_line_item_is_never_the_consignee():
 
 def test_no_consignee_is_empty_not_an_error():
     assert consignee_from_values([]) == ""
+
+
+class Db:
+    """Enough of a session for the two gates: the tenant switch and the warehouse lookup."""
+
+    def __init__(self, on):
+        self.on = on
+
+    def query(self, *_a, **_k):
+        return self
+
+    def filter(self, *_a, **_k):
+        return self
+
+    def order_by(self, *_a, **_k):
+        return self
+
+    def all(self):
+        return []          # this tenant has no bonded warehouse on file at all
+
+    def scalar(self):
+        return self.on
+
+
+def test_the_switch_off_means_no_button_whatever_the_warehouses(monkeypatch):
+    """A customer that HAS a bonded warehouse still gets nothing while the feature is off."""
+    monkeypatch.setattr(bond_documents, "profiles_for",
+                        lambda db, t, c: [Warehouse("CDL1R036")])
+    assert bond_documents.has_profile(Db(False), "t1", "FLEX") is False
+
+
+def test_the_switch_on_still_needs_a_warehouse():
+    """On, but this customer has none - the pack would have no bond, warehouse or licence."""
+    assert bond_documents.has_profile(Db(True), "t1", "TEREX INDIA PRIVATE LIMITED") is False
+
+
+def test_on_and_a_warehouse_is_the_only_combination_that_shows_it(monkeypatch):
+    monkeypatch.setattr(bond_documents, "profiles_for",
+                        lambda db, t, c: [Warehouse("CDL1R036")])
+    assert bond_documents.has_profile(Db(True), "t1", "FLEX") is True

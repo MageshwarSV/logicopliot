@@ -38,6 +38,11 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # {template_group_id: {"enabled": bool, "branches": [str]}} - empty branches = every branch.
     # A template with no entry, or a tenant not allowed, keeps the normal manual review.
     auto_erp_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The Bond documents pack (Note for Order, transfer FORM, Space Certificate) for a
+    # warehoused import. Off until a Tenant Admin turns it on in Master Data > Bonded
+    # Warehouses: only a few customers ever move goods to their own private bonded warehouse.
+    bond_documents_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                                         server_default="false")
     # Office printing (app/core/printing.py). print_allowed is the SaaS Admin's switch (off = no
     # printing at all for this customer); auto_print_enabled and print_cover_sheet are the Tenant
     # Admin's: automatic printing on/off, and a cover sheet (assigned user, job) before each set.

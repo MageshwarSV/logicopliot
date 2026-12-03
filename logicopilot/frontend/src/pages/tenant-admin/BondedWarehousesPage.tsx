@@ -6,7 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
 import { Modal } from "../../components/ui/Modal";
 import { DatabaseIcon, PencilIcon, PlusIcon } from "../../components/ui/icons";
-import { FIELD_CLASS, OUTLINE_BTN } from "../../components/tenant-admin/masterDataUi";
+import { FIELD_CLASS, OUTLINE_BTN, StatusToggle } from "../../components/tenant-admin/masterDataUi";
 import * as bondApi from "../../api/bond";
 import type { BondProfile, BondProfileInput } from "../../api/bond";
 
@@ -33,6 +33,8 @@ const BLANK: BondProfileInput = {
 export function BondedWarehousesPage() {
   const [profiles, setProfiles] = useState<BondProfile[] | null>(null);
   const [customers, setCustomers] = useState<string[]>([]);
+  const [enabled, setEnabled] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [editing, setEditing] = useState<{ id: string | null; form: BondProfileInput } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -40,7 +42,7 @@ export function BondedWarehousesPage() {
 
   function load() {
     bondApi.listBondProfiles()
-      .then((d) => { setProfiles(d.profiles); setCustomers(d.customers); })
+      .then((d) => { setProfiles(d.profiles); setCustomers(d.customers); setEnabled(d.enabled); })
       .catch((err) => setError(errorText(err, "Could not load the bonded warehouses.")));
   }
   useEffect(load, []);
@@ -72,6 +74,21 @@ export function BondedWarehousesPage() {
     }
   }
 
+  async function flip(next: boolean) {
+    setSwitching(true);
+    setError(null);
+    try {
+      setEnabled(await bondApi.setBondDocumentsEnabled(next));
+      setNotice(next
+        ? "Bond documents are on. The button shows on a job whose customer has a bonded warehouse here."
+        : "Bond documents are off. The button is gone from every job, and the pack itself is refused.");
+    } catch (err) {
+      setError(errorText(err, "Could not change the switch."));
+    } finally {
+      setSwitching(false);
+    }
+  }
+
   const f = editing?.form;
   const set = (k: keyof BondProfileInput, v: string | boolean) =>
     setEditing((e) => (e ? { ...e, form: { ...e.form, [k]: v } } : e));
@@ -91,6 +108,24 @@ export function BondedWarehousesPage() {
         )}
 
         <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-700 dark:bg-slate-800/40">
+            <StatusToggle
+              active={enabled}
+              busy={switching}
+              label="Bond documents"
+              onChange={(next) => void flip(next)}
+            />
+            <div className="text-sm">
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                Bond documents {enabled ? "on" : "off"}
+              </span>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {enabled
+                  ? "Shown on a job whose customer has a bonded warehouse below."
+                  : "Hidden from every job, and the pack itself is refused even with a kept link."}
+              </p>
+            </div>
+          </div>
           <div className="flex items-center gap-3 border-b border-slate-200 px-6 py-4 dark:border-slate-700">
             <p className="text-sm text-slate-500 dark:text-slate-400">
               Printed onto the Bond Documents pack on a job — Note for Order, transfer FORM and Space Certificate.

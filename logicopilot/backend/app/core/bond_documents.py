@@ -165,14 +165,26 @@ def consignee_from_values(field_values: list) -> str:
     return ""
 
 
-def has_profile(db: Session, tenant_id: str, consignee: str) -> bool:
-    """Whether this customer has a bonded warehouse at all.
+def is_enabled(db: Session, tenant_id: str) -> bool:
+    """Whether this tenant has the Bond documents pack switched on at all.
 
-    The job screen only offers the Bond documents button when they do. Every customer would
-    otherwise get a button that opens a pack with no bond number, no warehouse and no licence -
-    and a warehoused import to the importer's own warehouse is a small minority of jobs.
+    Off until a Tenant Admin turns it on, like the other tenant switches beside it.
     """
-    return bool(profiles_for(db, tenant_id, consignee))
+    from app.models.tenant import Tenant
+
+    return bool(db.query(Tenant.bond_documents_enabled)
+                .filter(Tenant.id == tenant_id).scalar())
+
+
+def has_profile(db: Session, tenant_id: str, consignee: str) -> bool:
+    """Whether to offer the Bond documents button on this job.
+
+    Two gates, and both matter. The feature has to be ON for the tenant, and THIS customer has
+    to have a bonded warehouse: a warehoused import moving to the importer's own warehouse is
+    a small minority of jobs, so on every other customer the button would open a pack with no
+    bond number, no warehouse code and no licence.
+    """
+    return is_enabled(db, tenant_id) and bool(profiles_for(db, tenant_id, consignee))
 
 
 def _profile_json(p: BondProfile | None) -> dict[str, Any]:
