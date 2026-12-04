@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
-import { AppShell } from "../../components/AppShell";
+import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/mySkills";
 import type { MySkill, MySkills, SkillCardDraft, SkillForm, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
 import { ProposalBox } from "../skills/ProposalBox";
-import { TestPanel } from "../skills/SkillStudio";
+import { MicGlyph, TestPanel } from "../skills/SkillStudio";
 import { formatDateTime } from "../../utils/dateTime";
+import { indianUtterance } from "../../utils/indianVoice";
 
 /** Skills (My Skills): the company's own skills. Operators / GK2 create and send to the Tenant Admin;
  *  the Tenant Admin sends on to Cargora; the Cargora team gives every final approval. A Manager reads.
@@ -19,12 +21,71 @@ const box = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-8
 const input = "w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800";
 
 type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
+/** The customer's Skills studio (2026-12-05): its own tab and its own menu, like Skill Studio -
+ *  /my-skills/<view>. "overview" = how it works + numbers; "use" = applying skills on new jobs. */
+type View = "overview" | Tab | "use";
+const VIEW_KEYS = new Set<string>(["overview", "todo", "waiting", "live", "retired", "requests", "use"]);
 const tabOf = (r: MySkill): Exclude<Tab, "requests"> =>
   r.status === "approved" ? "live" : r.status === "retired" ? "retired" : r.waiting?.kind === "approve" ? "waiting" : "todo";
 const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
   pending: ["Waiting", "bg-amber-100 text-amber-800"], approved: ["Yes", "bg-emerald-100 text-emerald-800"],
   rejected: ["No", "bg-rose-100 text-rose-800"], withdrawn: ["Taken back", "bg-slate-100 text-slate-600"],
 };
+
+/** The customer's Skills studio frame: its own tab, a menu like Skill Studio's, and a way back to Cargora. */
+function SkillsShell({ view, onGo, menu, title, subtitle, role, badge, news, onNew, children }: {
+  view: View; onGo: (v: View) => void; menu: { group: string; items: [View, string, string][] }[]; title: string; subtitle: string;
+  role: string; badge: (v: View) => number; news: number; onNew?: () => void; children: ReactNode;
+}) {
+  const { user } = useAuth();
+  return (
+    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
+      <aside className="flex w-64 shrink-0 flex-col bg-[#1d1433] text-white">
+        <button type="button" onClick={() => onGo("overview")} className="flex items-center gap-3 px-5 py-5 text-left">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
+          <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skills</span></span>
+        </button>
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+          {onNew && <button type="button" onClick={onNew} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold hover:bg-violet-500">
+            <MicGlyph className="h-4 w-4" />New skill</button>}
+          {menu.map((g) => (
+            <div key={g.group || "top"} className="space-y-1">
+              {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
+              {g.items.map(([v, label, icon]) => {
+                const n = badge(v);
+                return (
+                  <button key={v} type="button" onClick={() => onGo(v)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === v ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+                    <span className="w-5 text-center" aria-hidden>{icon}</span>
+                    <span className="flex-1">{label}</span>
+                    {v === "requests" && news > 0 && <span className="rounded-full bg-fuchsia-500 px-1.5 text-xs font-semibold" title="New decisions">{news} new</span>}
+                    {n > 0 && <span className={`rounded-full px-1.5 text-xs tabular-nums ${v === "todo" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{n}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="border-t border-white/10 px-5 py-4 text-xs text-violet-200/70">
+          <p className="truncate font-medium text-slate-100">{user?.full_name || user?.email}</p>
+          <p>{role.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()) || "—"}</p>
+          <a href="/" className="mt-2 inline-block font-semibold text-violet-200 hover:text-white">← Back to Cargora</a>
+        </div>
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+          <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">{title}</h1>
+            <p className="text-xs text-slate-500">{subtitle}</p>
+          </div>
+          <a href="/" className="ml-auto hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
+        </header>
+        <main className="mx-auto w-full max-w-6xl p-8">{children}</main>
+      </div>
+    </div>
+  );
+}
 
 function Switch({ on, label }: { on: boolean; label: string }) {
   return (
@@ -49,9 +110,7 @@ function useListen() {
     synth.cancel();
     if (speaking === r.id) { setSpeaking(null); return; }
     const said = r.simple ? [r.simple.title, r.simple.what, r.simple.why, r.simple.evidence] : [r.title, r.plain !== r.title ? r.plain : ""];
-    const u = new SpeechSynthesisUtterance(said.filter(Boolean).join(". "));
-    u.lang = "en-IN";
-    u.rate = 0.95;
+    const u = indianUtterance(said.filter(Boolean).join(". "));     // an Indian English woman's voice
     u.onend = u.onerror = () => setSpeaking((x) => (x === r.id ? null : x));
     setSpeaking(r.id);
     synth.speak(u);
@@ -60,9 +119,14 @@ function useListen() {
 }
 
 export function MySkillsPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const seg = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[0];
+  const view: View = VIEW_KEYS.has(seg) ? (seg as View) : "overview";
+  const setTab = (v: View) => navigate(v === "overview" ? "/my-skills" : `/my-skills/${v}`);
+  const tab = view;
   const [data, setData] = useState<MySkills | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<Tab>("todo");
   const [busy, setBusy] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [editing, setEditing] = useState<MySkill | "new" | null>(null);
@@ -82,7 +146,7 @@ export function MySkillsPage() {
   const rules = useMemo(() => data?.rules || [], [data]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
-  const list = tab === "requests" ? [] : rules.filter((r) => tabOf(r) === tab);
+  const list = tab === "requests" || tab === "overview" || tab === "use" ? [] : rules.filter((r) => tabOf(r) === tab);
   const count = (t: Tab) => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
 
   const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
@@ -140,26 +204,42 @@ export function MySkillsPage() {
     : [["1", "Create", "Write a skill in your own words (English or Tamil)."], ["2", "Test", "Run it on your recent jobs. Nothing is changed."],
        ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
 
+  const menu: { group: string; items: [View, string, string][] }[] = [
+    { group: "", items: [["overview", "Overview", "🏠"]] },
+    { group: "Skills", items: [["todo", "To do", "📝"], ["waiting", "Waiting for approval", "⏳"], ["live", "Live", "✅"], ["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
+    { group: "Settings", items: [["use", "Use on new jobs", "⚙️"]] },
+  ];
+  const titles: Record<View, [string, string]> = {
+    overview: ["Overview", "How your team works, as skills Cargora uses on your jobs. Every skill is tested and approved by the Cargora team before it is used."],
+    todo: ["To do", "Skills to test and send: new ones, ones Cargora learned from your ERP, and ones that stopped themselves."],
+    waiting: ["Waiting for approval", "Sent on - with your Tenant Admin or the Cargora team."],
+    live: ["Live", "Approved skills. A skill that goes wrong too often stops itself."],
+    retired: ["Not used", "Skills set aside. Nothing here runs on your jobs."],
+    requests: ["Requests", "What your team asked and what the Cargora team decided."],
+    use: ["Use on new jobs", "Whether approved skills fill your new jobs' ERP Excel."],
+  };
   return (
-    <AppShell title="Skills" subtitle="How your team works, as skills Cargora uses on your jobs. Every skill is tested and approved by the Cargora team before it is used.">
-      <div className="grid max-w-5xl gap-4">
+    <SkillsShell view={view} onGo={setTab} menu={menu} title={titles[view][0]} subtitle={titles[view][1]} role={role}
+      badge={(v) => (v === "overview" || v === "use" ? 0 : data?.allowed ? count(v) : 0)} news={data?.news || 0}
+      onNew={maker && data?.allowed ? () => { setEditing("new"); if (view !== "todo") setTab("todo"); } : undefined}>
+      <div className="grid gap-4">
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {data === null ? <p className="text-sm text-slate-400">Loading…</p> : !data.allowed ? (
           <div className={box}><p className="text-sm text-slate-600 dark:text-slate-300">Skills are not switched on for your company yet. Ask the Cargora team.</p></div>
         ) : (
           <>
-            <div className={box}>
+            {view === "overview" && <div className={box}>
               <ol className="grid gap-2 text-sm sm:grid-cols-4">
                 {(maker ? steps : [["1", "Skills", "What Cargora uses on your jobs."], ["2", "Numbers", "How often each skill was right."], ["3", "Requests", "What your team asked and what Cargora decided."], ["4", "Read-only", "Your Tenant Admin makes changes."]]).map(([n, h, t]) => (
                   <li key={n} className="flex gap-2"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">{n}</span>
                     <span><b className="text-slate-800 dark:text-slate-100">{h}</b><span className="block text-xs text-slate-500">{t}</span></span></li>
                 ))}
               </ol>
-            </div>
+            </div>}
 
-            <Summary rules={rules} />
+            {view === "overview" && <Summary rules={rules} />}
 
-            <div className={`${box} grid gap-3 sm:grid-cols-2`}>
+            {(view === "use" || view === "overview") && <div className={`${box} grid gap-3 sm:grid-cols-2`}>
               {(["learned", "created"] as const).map((k) => {
                 const on = !!data.apply?.[k];
                 const asked = !!data.apply_asked?.[k];
@@ -176,9 +256,9 @@ export function MySkillsPage() {
                 );
               })}
               <p className="text-xs text-slate-400 sm:col-span-2">A skill right on fewer than {Math.round((data.watch?.min_accuracy || 0.8) * 100)}% of its last {data.watch?.last || 10} jobs stops itself and comes back to "To do".</p>
-            </div>
+            </div>}
 
-            {head && teamWaiting.length > 0 && (
+            {head && teamWaiting.length > 0 && (view === "overview" || view === "todo" || view === "waiting") && (
               <div className={`${box} border-violet-200 dark:border-violet-500/30`}>
                 <h3 className="font-semibold text-slate-900 dark:text-slate-50">From your team ({teamWaiting.length})</h3>
                 <div className="mt-2 grid gap-2">
@@ -197,20 +277,10 @@ export function MySkillsPage() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-end gap-2 border-b border-slate-200 dark:border-slate-800">
-              {([["todo", "To do"], ["waiting", "Waiting for approval"], ["live", "Live"], ["retired", "Not used"], ["requests", "Requests"]] as [Tab, string][]).map(([k, label]) => (
-                <button key={k} type="button" onClick={() => setTab(k)}
-                  className={`-mb-px rounded-t-lg border px-4 py-2 text-sm font-semibold ${tab === k ? "border-slate-200 border-b-white bg-white text-violet-700 dark:border-slate-800 dark:border-b-slate-900 dark:bg-slate-900 dark:text-violet-300" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
-                  {label} <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{count(k)}</span>
-                  {k === "requests" && !!data.news && <span className="ml-1 rounded-full bg-violet-600 px-1.5 text-xs font-bold text-white" title="New decisions">{data.news} new</span>}
-                </button>
-              ))}
-              {maker && <button type="button" className={`${btnPrimary} mb-1 ml-auto`} onClick={() => setEditing("new")}>+ New skill</button>}
-            </div>
-
             {editing && <SkillEditor skill={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setTab("todo"); void load(); }} />}
 
-            {tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
+            {view === "overview" || view === "use" ? null
+              : tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
               : list.length === 0 ? <p className="text-sm text-slate-400">{tab === "todo" ? "Nothing to do right now." : "None."}</p>
               : list.map((r, i) => {
                 const myTeamReq = teamWaiting.find((q) => q.rule_id === r.id);
@@ -231,7 +301,7 @@ export function MySkillsPage() {
           </>
         )}
       </div>
-    </AppShell>
+    </SkillsShell>
   );
 }
 

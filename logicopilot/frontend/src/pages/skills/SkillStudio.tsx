@@ -17,6 +17,7 @@ import { ProposalBox } from "./ProposalBox";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
+import { indianUtterance } from "../../utils/indianVoice";
 
 const TYPE_LABEL: Record<string, string> = {
   match_preference: "Match preference", default_value: "Default value", field_source: "Field source",
@@ -1181,9 +1182,7 @@ function useListen() {
     synth.cancel();
     if (speaking === r.id) { setSpeaking(null); return; }
     const said = r.simple ? [r.simple.title, r.simple.what, r.simple.why, r.simple.evidence] : [r.title, r.plain];
-    const u = new SpeechSynthesisUtterance(said.filter(Boolean).join(". "));
-    u.lang = "en-IN";
-    u.rate = 0.95;
+    const u = indianUtterance(said.filter(Boolean).join(". "));     // an Indian English woman's voice
     u.onend = u.onerror = () => setSpeaking((s) => (s === r.id ? null : s));
     setSpeaking(r.id);
     synth.speak(u);
@@ -2626,7 +2625,7 @@ export function TestPanel({ res }: { res: TestResult }) {
   );
 }
 
-function MicGlyph({ className }: { className?: string }) {
+export function MicGlyph({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
       <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2z" />
