@@ -18,7 +18,8 @@ See app/core/skill_library.py.
   GET   /skills/templates/{id}          one template's set-up: pages and fields, ERP screens
   POST  /skills/rules/{id}/test         run the rule on the template's recent jobs (changes nothing)
   GET   /skills/apply                   customers: apply switch, approved skills, preview numbers
-  PUT   /skills/apply/{tenant_id}       apply created / Cargora-learned skills on / off for one customer
+  PUT   /skills/apply/{tenant_id}       apply created / Cargora-learned skills on / off for one customer,
+                                        or (kind=customer) let its Tenant Admin run its own skills (My Skills)
   POST  /skills/apply/all-off           switch applying off for every customer
   PUT   /skills/learning                the nightly learning run on / off
   POST  /skills/learning/run-now        ask the ERP server for one learning run now (a test)
@@ -767,7 +768,8 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
             p[k] += use.get(rid, {}).get(k, 0)
     customers = [{"id": t.id, "name": t.name,
                   "created": {"enabled": bool(t.skills_apply_enabled), **per.get((t.id, "created"), blank())},
-                  "learned": {"enabled": bool(t.skills_apply_learned_enabled), **per.get((t.id, "learned"), blank())}}
+                  "learned": {"enabled": bool(t.skills_apply_learned_enabled), **per.get((t.id, "learned"), blank())},
+                  "customer_access": bool(t.skills_customer_access)}
                  for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all()]
     from app.core.system_settings import get_system_settings
     from app.models.erp_learning import ErpLearningRun
@@ -798,6 +800,7 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
 class ApplyIn(BaseModel):
     enabled: bool
     kind: str = "created"          # created (taught by a person) | learned (Cargora, from ERP corrections)
+    #                                | customer = the customer's own Tenant Admin manages its skills (My Skills)
 
 
 @router.put("/apply/{tenant_id}")
@@ -809,9 +812,10 @@ def apply_switch(tenant_id: str, payload: ApplyIn, db: Session = Depends(get_db)
     t = db.get(Tenant, tenant_id)
     if t is None:
         raise HTTPException(status_code=404, detail="No such customer")
-    if payload.kind not in ("created", "learned"):
-        raise HTTPException(status_code=400, detail="kind must be created or learned")
-    col = "skills_apply_enabled" if payload.kind == "created" else "skills_apply_learned_enabled"
+    if payload.kind not in ("created", "learned", "customer"):
+        raise HTTPException(status_code=400, detail="kind must be created, learned or customer")
+    col = {"created": "skills_apply_enabled", "learned": "skills_apply_learned_enabled",
+           "customer": "skills_customer_access"}[payload.kind]
     setattr(t, col, payload.enabled)
     db.commit()
     logging.getLogger(__name__).info("%s skills apply %s for %s by %s", payload.kind, "ON" if payload.enabled else "OFF",

@@ -1838,6 +1838,15 @@ function ApplyToJobs() {
       setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, [kind]: { ...x[kind], enabled: out.enabled } } : x)) });
     } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
   };
+  const flipCustomer = async (c: api.ApplyCustomer) => {
+    const now = c.customer_access;
+    if (!now && !window.confirm(`Let ${c.name} manage its own skills?\n\nIts Tenant Admin gets a "Skills" page: it sees its own skills (and the general ones), tests them on its jobs, approves them and switches applying on or off itself. Teaching, editing and deleting stay here.`)) return;
+    setBusy(`${c.id}-customer`); setError("");
+    try {
+      const out = await api.setApply(c.id, "customer", !now);
+      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, customer_access: out.enabled } : x)) });
+    } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
+  };
   return (
     <section className="grid gap-4">
       <div>
@@ -1866,6 +1875,7 @@ function ApplyToJobs() {
                         <span className="font-normal"> ({k === "created" ? "taught by a person" : "from ERP corrections"})</span>
                       </th>
                     ))}
+                    <th className="px-3 py-3">Customer manages<span className="block font-normal">its own Skills page (Tenant Admin)</span></th>
                   </tr></thead>
                   <tbody>
                     {data.customers.map((c) => (
@@ -1888,6 +1898,12 @@ function ApplyToJobs() {
                             </td>
                           );
                         })}
+                        <td className="px-3 py-3">
+                          <div className="flex items-start gap-3">
+                            <Switch on={c.customer_access} busy={busy === `${c.id}-customer`} onClick={() => flipCustomer(c)} />
+                            <span className="text-xs text-slate-500">{c.customer_access ? "sees, tests, approves, applies" : "Cargora team only"}</span>
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -2289,7 +2305,7 @@ function Lifecycle({ r }: { r: SkillRule }) {
 }
 
 /** What the test found, one line per job of the rule's importer. */
-function TestPanel({ res }: { res: TestResult }) {
+export function TestPanel({ res }: { res: TestResult }) {
   const verdict = { agrees: ["Agrees", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
     differs: ["Differs", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
     fills: ["Would fill", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"] } as const;
