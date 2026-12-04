@@ -979,6 +979,35 @@ def _settle(page, ms: int = 1500) -> None:
     page.wait_for_timeout(ms)
 
 
+def wait_until(page, check, timeout_s: float, step_ms: int = 250) -> bool:
+    """Poll `check()` until it is true or `timeout_s` passes (L1 speed, 2026-12-04): wait for the
+    exact thing the next step needs instead of "the page went quiet" (networkidle), which Live
+    IMPEX's background calls often never reach - every such wait ran its full 10 seconds."""
+    deadline = time.time() + timeout_s
+    while True:
+        try:
+            if check():
+                return True
+        except Exception:  # noqa: BLE001 - a frame being replaced mid-check: look again
+            pass
+        if time.time() >= deadline:
+            return False
+        page.wait_for_timeout(step_ms)
+
+
+def frame_with_text(page, text: str):
+    """The frame of `page` whose document is fully loaded and has a table cell reading exactly
+    `text` (a job number in the job list), or None."""
+    for fr in page.frames:
+        try:
+            if fr.evaluate("t => document.readyState === 'complete' && "
+                           "!![...document.querySelectorAll('td')].find(td => td.innerText.trim() === t)", text):
+                return fr
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
 def _pick_option(sel, pattern: str, page=None) -> str:
     opts = [o.strip() for o in sel.locator("option").all_inner_texts()]
     match = next((o for o in opts if re.search(pattern, o, re.I)), None)
@@ -991,7 +1020,7 @@ def _pick_option(sel, pattern: str, page=None) -> str:
     return match or ""
 
 
-def _fill_job_no(page, job_no: str) -> str:
+def _fill_job_no(page, job_no: str, fast: bool = False) -> str:
     """Type a job number into the list's search box: the "search by" choice set to Job No, and the
     text box right after it. A filter in our own browser - nothing is saved in the ERP. Returns what
     was done ("" = no such box: the caller searches by date only)."""
@@ -1004,20 +1033,23 @@ def _fill_job_no(page, job_no: str) -> str:
         if not box.count() or not box.first.is_visible():
             return ""
         box.first.fill(job_no)
-        _settle(page, 300)
+        if not fast:                    # fast: typing in a text box reloads nothing; Search follows
+            _settle(page, 300)
         return "Job No = " + box.first.input_value()
     except Exception:  # noqa: BLE001
         return ""
 
 
 def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: int = 120, pick: int = 5,
-              status: str = "", be_type: str = "", job_no: str = "") -> dict:
+              status: str = "", be_type: str = "", job_no: str = "", fast: bool = False) -> dict:
     """On a job list (Live IMPEX Pro Import Job): choose the mode (Air), a date range that ends
     `older_than_days` ago, the widest "Show" choice, press Search, and return the first `pick` jobs'
     number and date. job_no: also search by that job number (the list's "Job No" search box) - the
     list shows one page of 25, so an older job of a busy day is otherwise on a later page.
     Filters and a search only - no job is opened. Field values other than job number and date are
-    not kept."""
+    not kept.
+    fast (the learning batch download, L1 2026-12-04): after Search, wait until the job's own row
+    is in the list instead of a fixed pause; filters already set are not touched again."""
     from datetime import date, timedelta
 
     out: dict = {"mode": "", "show": "", "status": "", "active": "", "date_range": "", "filters": {},
@@ -1059,7 +1091,7 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
     if act_sel is not None:
         out["active"] = _pick_option(act_sel, r"^\s*both\s*$", page)
     if job_no:
-        out["job_no_search"] = _fill_job_no(page, job_no)
+        out["job_no_search"] = _fill_job_no(page, job_no, fast=fast)
     # the date range box: the text box after the "Date" label, written like its current value
     end = date.today() - timedelta(days=older_than_days)
     start = end - timedelta(days=span_days)
@@ -1073,11 +1105,24 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
             continue
     if box is not None:
         value = f"{start:%d.%m.%y} - {end:%d.%m.%y}"
+        set_js = "(e, v) => { e.value = v; e.dispatchEvent(new Event('change', {bubbles: true})); }"
         try:
-            box.fill(value)
-        except Exception:  # noqa: BLE001 - a read-only box: set it the way its date picker would
-            box.evaluate("(e, v) => { e.value = v; e.dispatchEvent(new Event('change', {bubbles: true})); }", value)
-        _settle(page, 800)
+            # Live IMPEX's box is read-only: fill() would wait its whole 15 s timeout for it to
+            # become editable on every job before falling back (L1, 2026-12-04) - check first.
+            if box.is_editable():
+                box.fill(value)
+            else:
+                box.evaluate(set_js, value)
+        except Exception:  # noqa: BLE001 - set it the way its date picker would
+            box.evaluate(set_js, value)
+        if fast:                        # a short look for a reload the change may start
+            try:
+                page.wait_for_load_state("networkidle", timeout=1500)
+            except Exception:  # noqa: BLE001
+                pass
+            page.wait_for_timeout(200)
+        else:
+            _settle(page, 800)
         # The date control keeps its real choice in hidden fields next to the box (Live IMPEX Pro:
         # dtJobs$hdnDateRangeString holds the range, dtJobs$hdnLastNDays=30 a "last N days" preset that
         # wins over the box). Write the range there too and clear the preset - a filter in our own
@@ -1096,7 +1141,12 @@ def pick_jobs(page, *, mode: str = "Air", older_than_days: int = 60, span_days: 
         out["error"] = "no Search button"
         return out
     search.first.click()
-    _settle(page, 3000)
+    if fast and job_no:
+        # the new list has the job's own row (the old list showed the previous job's)
+        out["found_in_list"] = wait_until(page, lambda: frame_with_text(page, job_no) is not None, 20)
+        page.wait_for_timeout(300)
+    else:
+        _settle(page, 3000)
     grid = fr.evaluate(GRID_JS)
     rows = grid.get("rows", [])
     out["rows_found"] = len(rows)

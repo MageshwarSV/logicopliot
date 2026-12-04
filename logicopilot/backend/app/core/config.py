@@ -96,6 +96,14 @@ class Settings(BaseSettings):
     erp_learning_batch: int = 5
     # How often the night schedule starts a run inside ERP_LEARNING_HOURS (app/core/erp_learning_scheduler.py).
     erp_learning_every_minutes: int = 60
+    # How learning downloads its jobs (L2, 2026-12-04): "classic" = one process does all its jobs (as
+    # before); "queue" = each job is an item on the Redis learning queue (app/core/erp_learning_queue.py),
+    # so a restart resumes the run instead of losing it. Classic until the queue is proven.
+    erp_learning_engine: str = "classic"
+    # L5: extra ERP logins the learning run may BORROW at night (JSON list, logins stay in .env):
+    # [{"id": "maa-night", "label": "...", "branch": "MAA", "user": "...", "password": "...",
+    #   "url": "" (= the explorer URL), "hours": "21-7", "weekdays": [6] (empty = every night)}]
+    erp_learning_lanes: str = ""
     # Phase 6 (app/core/erp_learning_suggest.py): a correction becomes a suggested skill when at least
     # MIN_JOBS corrected jobs ended with the same value and MIN_SHARE of the jobs in scope did.
     erp_learning_min_jobs: int = 3

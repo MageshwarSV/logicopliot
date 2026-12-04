@@ -120,7 +120,7 @@ def _queue(client, name: str, label: str, wait_key: str, run_key: str, now: floa
 
 
 def snapshot() -> dict:
-    from app.core import erp_redis_queue, extract_queue, mail_queue
+    from app.core import erp_learning_queue, erp_redis_queue, extract_queue, mail_queue
 
     client = _client()
     if client is None:
@@ -134,6 +134,12 @@ def snapshot() -> dict:
                extract_queue.PROCESSING_KEY, now),
         _queue(client, "erp", "ERP entry", erp_redis_queue.QUEUE_KEY,
                erp_redis_queue.PROCESSING_KEY, now),
+        # Learning from the ERP (one lane today): it waits for its hours on purpose, so it never
+        # raises the "waited too long" or "no workers" warnings below.
+        {**_queue(client, "learn", "Learning (ERP)",
+                  erp_learning_queue.QUEUE_KEY.format(lane=erp_learning_queue.DEFAULT_LANE),
+                  erp_learning_queue.PROCESSING_KEY.format(lane=erp_learning_queue.DEFAULT_LANE), now),
+         "stale": False},
     ]
     servers = []
     for key in client.scan_iter(match=f"{HEARTBEAT_KEY}:*", count=100):
@@ -151,7 +157,7 @@ def snapshot() -> dict:
     worker_field = {"mail": "mail_workers", "mail_large": "mail_workers",
                     "extract": "extract_workers", "erp": "erp_workers"}
     for q in queues:
-        if q["waiting"] and servers and not any(s.get(worker_field[q["name"]]) for s in servers):
+        if q["name"] in worker_field and q["waiting"] and servers and not any(s.get(worker_field[q["name"]]) for s in servers):
             warnings.append(f"{q['label']}: {q['waiting']} waiting but no server is running its workers")
     for s in servers:
         w = s.get("ai_wait")

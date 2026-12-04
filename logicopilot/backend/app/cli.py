@@ -360,7 +360,8 @@ def erp_learn_shadow(
             from app.core.erp_learning_scheduler import progress_writer
             progress = progress_writer(run_id)
         typer.echo(json.dumps(run_shadow(db, limit=limit or None, any_time=any_time, dry_run=dry_run,
-                                         even_if_off=even_if_off or dry_run, progress=progress, stream=stream),
+                                         even_if_off=even_if_off or dry_run, progress=progress, stream=stream,
+                                         run_id=run_id),
                                     indent=2, default=str))
     finally:
         db.close()

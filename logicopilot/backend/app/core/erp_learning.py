@@ -45,6 +45,16 @@ def _env_wait_days() -> dict[str, int]:
         return {}
 
 
+DEFAULT_WINDOWS = 3          # browser windows per ERP login (L3)
+MAX_WINDOWS = 4              # learning windows on the ERP server at most (each ~300-400 MB)
+DAYTIME_WINDOWS = 2          # a Run now outside the learning hours uses at most this many
+# L4 (2026-12-04): per customer - learn every night, once a week on its own night, or not at all
+CADENCES = ("daily", "weekly", "off")
+DEFAULT_WEEKDAY = 6          # Sunday (Monday = 0): the night that starts on Sunday evening
+LOOKBACK_MIN = 14            # "since the last run": at least this many days back ...
+LOOKBACK_MAX = 45            # ... and never more (a long break does not flood the next run)
+
+
 def schedule(db: Session | None = None) -> dict:
     """The learning run's schedule: what was saved in Skill Studio > Switches
     (system_settings.erp_learning_schedule) over the .env defaults. Hours are India time;
@@ -56,7 +66,16 @@ def schedule(db: Session | None = None) -> dict:
         a, b = 20, 8
     out = {"from_hour": a, "to_hour": b, "every_minutes": int(st.erp_learning_every_minutes or 60),
            "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "branches": [],
-           "sent_from": "", "sent_to": "", "saved": False}
+           "sent_from": "", "sent_to": "", "saved": False,
+           # L3: browser windows on the one ERP login (configurable, default 3), and whether a
+           # person may press Run now outside the learning hours (on while developing; later off,
+           # so learning runs only at night and early morning).
+           "windows": DEFAULT_WINDOWS, "daytime_run_now": True,
+           # L4: {tenant_id: {"cadence": daily|weekly|off, "weekday": 0-6}}; never saved = every
+           # customer daily (as before L4); once saved, a customer left out is off.
+           "customers": {}, "customers_saved": False,
+           # L5: may the run borrow other people's ERP logins (ERP_LEARNING_LANES) in their quiet hours
+           "borrowed_lanes": False}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -74,6 +93,19 @@ def schedule(db: Session | None = None) -> dict:
         for k in ("sent_from", "sent_to"):
             if saved.get(k):
                 out[k] = date.fromisoformat(str(saved[k])[:10]).isoformat()
+        if "windows" in saved:
+            out["windows"] = min(max(int(saved["windows"]), 1), MAX_WINDOWS)
+        if "daytime_run_now" in saved:
+            out["daytime_run_now"] = bool(saved["daytime_run_now"])
+        if "borrowed_lanes" in saved:
+            out["borrowed_lanes"] = bool(saved["borrowed_lanes"])
+        if isinstance(saved.get("customers"), dict):
+            out["customers_saved"] = True
+            for tid, c in saved["customers"].items():
+                c = c if isinstance(c, dict) else {}
+                cad = str(c.get("cadence") or "off")
+                out["customers"][str(tid)] = {"cadence": cad if cad in CADENCES else "off",
+                                              "weekday": min(max(int(c.get("weekday", DEFAULT_WEEKDAY)), 0), 6)}
         if isinstance(saved.get("branches"), list):
             out["branches"] = sorted({str(b).strip().upper() for b in saved["branches"] if str(b).strip()})
         out["saved"] = True
@@ -97,6 +129,59 @@ def sent_window(sch: dict, now: datetime, lookback_days: int = 14) -> tuple[date
 
 def hours_text(sch: dict) -> str:
     return f"{sch['from_hour']}-{sch['to_hour']}"
+
+
+def customer_plan(db: Session, sch: dict | None = None) -> dict[str, dict]:
+    """Every active customer -> {"name", "cadence", "weekday"} (L4). Until customers are saved in
+    the schedule, every customer is daily - learning works as it did before L4."""
+    from app.models.tenant import Tenant
+
+    sch = sch or schedule(db)
+    out = {}
+    for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all():
+        c = sch["customers"].get(t.id) if sch["customers_saved"] else {"cadence": "daily", "weekday": DEFAULT_WEEKDAY}
+        c = c or {"cadence": "off", "weekday": DEFAULT_WEEKDAY}
+        out[t.id] = {"name": t.name, **c}
+    return out
+
+
+def night_of(now: datetime, sch: dict) -> date:
+    """The evening a learning night belongs to (India time): with hours 20 -> 8, Monday 03:00 is
+    still Sunday's night - so a "Sunday" customer learns from Sunday 20:00 to Monday 08:00."""
+    from zoneinfo import ZoneInfo
+
+    local = now.astimezone(ZoneInfo("Asia/Kolkata"))
+    if sch["from_hour"] > sch["to_hour"] and local.hour < sch["to_hour"]:
+        return local.date() - timedelta(days=1)
+    return local.date()
+
+
+def due_customers(db: Session, now: datetime | None = None, *, manual: bool = False) -> list[str]:
+    """The customers to learn for now: a manual run (Run now) = every customer not off; a night run =
+    the daily ones, and the weekly ones whose night it is."""
+    now = now or datetime.now(timezone.utc)
+    sch = schedule(db)
+    plan = customer_plan(db, sch)
+    if manual:
+        return [t for t, c in plan.items() if c["cadence"] != "off"]
+    wd = night_of(now, sch).weekday()
+    return [t for t, c in plan.items() if c["cadence"] == "daily" or (c["cadence"] == "weekly" and c["weekday"] == wd)]
+
+
+def since_last_run_days(db: Session, tenant_id: str, now: datetime | None = None) -> int:
+    """"Since the last run": back to this customer's newest FINAL data, plus the longest wait and two
+    days; at least LOOKBACK_MIN, at most LOOKBACK_MAX (the first run: LOOKBACK_MIN)."""
+    from sqlalchemy import func
+
+    now = now or datetime.now(timezone.utc)
+    newest = (db.query(func.max(ErpJobSnapshot.created_at))
+              .filter(ErpJobSnapshot.tenant_id == tenant_id, ErpJobSnapshot.kind == "final").scalar())
+    if newest is None:
+        return LOOKBACK_MIN
+    if newest.tzinfo is None:
+        newest = newest.replace(tzinfo=timezone.utc)
+    days = (now - newest).days + max(wait_days(db).values() or [0]) + 2
+    return min(max(days, LOOKBACK_MIN), LOOKBACK_MAX)
 
 
 def wait_days(db: Session | None = None) -> dict[str, int]:
@@ -430,23 +515,50 @@ def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None
 PULL_CHUNK = 10        # jobs per ERP login in one run: a problem job stops only its own chunk
 
 
-def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14,
-                      streams: dict[str, int] | None = None) -> list[dict]:
+def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int | None = None,
+                      streams: dict[str, int] | None = None, tenants: list[str] | None = None) -> list[dict]:
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
     sent to the ERP at least that many days ago (and within the schedule's "jobs sent from / to"
     dates, else within lookback_days), with an ERP job number,
     and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list).
     Only the branches ticked in the schedule (the code before the first "/" of the ERP job number,
     e.g. BLR) - none ticked = every branch. streams: {stream: days} instead of the schedule's (a
-    manual run of one stream, or counting a stream that is not ticked)."""
-    from app.models.job import Job
-    from app.models.template_group import TemplateGroup
-
+    manual run of one stream, or counting a stream that is not ticked).
+    tenants (L4): only these customers (None = every customer not off), each looking back "since its
+    last run" (since_last_run_days) unless lookback_days or the schedule's dates say otherwise."""
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
     sch = schedule(db)
     branches = set(sch["branches"])
-    sent_lo, sent_hi = sent_window(sch, now, lookback_days)
+    if tenants is None:
+        tenants = due_customers(db, now, manual=True)
+    out: list[dict] = []
+    for tid in tenants:
+        sent_lo, sent_hi = sent_window(sch, now, lookback_days if lookback_days is not None
+                                       else (LOOKBACK_MIN if sch["sent_from"] else since_last_run_days(db, tid, now)))
+        out += _candidates_of(db, tid, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams)
+    return fair_share(out)[:limit]
+
+
+def fair_share(cands: list[dict]) -> list[dict]:
+    """L5: the customers take turns - each one's oldest job, then each one's next - so one busy
+    customer never fills a run (a customer with the oldest waiting job goes first)."""
+    by: dict[str, list[dict]] = {}
+    for c in sorted(cands, key=lambda c: -c["age_days"]):
+        by.setdefault(c.get("tenant_id") or "", []).append(c)
+    out: list[dict] = []
+    while by:
+        for tid in list(by):
+            out.append(by[tid].pop(0))
+            if not by[tid]:
+                del by[tid]
+    return out
+
+
+def _candidates_of(db, tenant_id, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams) -> list[dict]:
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
     out: list[dict] = []
     for stream, days in (streams if streams is not None else wait_days(db)).items():
         if not stream.lower().endswith("import"):
@@ -455,7 +567,7 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
                                                                TemplateGroup.entry_mode == "excel").all()]
         if not groups:
             continue
-        rows = (db.query(Job).filter(Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
+        rows = (db.query(Job).filter(Job.tenant_id == tenant_id, Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
                                      Job.erp_submitted_at <= now - timedelta(days=days),
                                      Job.erp_submitted_at >= sent_lo,
                                      Job.erp_submitted_at < (sent_hi or now + timedelta(days=1)),
@@ -471,31 +583,57 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
             if first.tzinfo is None:
                 first = first.replace(tzinfo=timezone.utc)
             out.append({"job_id": j.id, "job_no": ref, "stream": stream, "mode": stream.split()[0],
-                        "age_days": max((now - first).days, 0)})
-    out.sort(key=lambda c: -c["age_days"])
-    return out[:limit]
+                        "age_days": max((now - first).days, 0), "tenant_id": tenant_id})
+    return out
 
 
 def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
                pull=None, now: datetime | None = None, even_if_off: bool = False, progress=None,
-               stream: str = "") -> dict:
+               stream: str = "", run_id: str = "", queue_client=None) -> dict:
     """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
     per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
     own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
     ERP. Does nothing while learning is switched off (Skill Studio > Learn & apply) or outside ERP_LEARNING_HOURS (unless any_time).
     `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio).
-    progress(dict): told each step as it happens, for Skill Studio's live view."""
+    progress(dict): told each step as it happens, for Skill Studio's live view.
+    run_id / queue_client: with ERP_LEARNING_ENGINE=queue the jobs go through the Redis learning
+    queue under this run (app/core/erp_learning_queue.py) - a restart resumes the run."""
     tell = progress or (lambda _p: None)
-    if not even_if_off and not learning_enabled(db):
-        return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
-    if not any_time and not in_erp_visiting_hours(now, db):
-        return {"skipped": f"outside the learning hours ({hours_text(schedule(db))}, India time)"}
+    from app.core import erp_learning_queue as lq
+
+    use_queue = bool(run_id) and (queue_client is not None or lq.enabled())
+    if use_queue:
+        queue_client = queue_client or lq._client()
+        if queue_client is None:
+            return {"skipped": "the learning queue (Redis) is not reachable - learning waits", "engine": "queue"}
+    skip = ""
+    if any_time and even_if_off and not dry_run and not in_erp_visiting_hours(now, db) \
+            and not schedule(db)["daytime_run_now"]:
+        skip = "Run now outside the learning hours is switched off (Skill Studio > Switches)"
+    elif not even_if_off and not learning_enabled(db):
+        skip = "learning is switched off (Skill Studio > Learn & apply)"
+    elif not any_time and not in_erp_visiting_hours(now, db):
+        skip = f"outside the learning hours ({hours_text(schedule(db))}, India time)"
+    if use_queue:
+        again = lq.planned(queue_client, run_id)
+        if again is not None:                    # resumed after a restart: the plan is kept
+            if skip:
+                lq.clear_run(queue_client, run_id)
+                return {"skipped": skip, "engine": "queue"}
+            return _run_queue(db, queue_client, run_id, again, tell=tell, pull=pull, resumed=True)
+    if skip:
+        return {"skipped": skip}
     only = None
     if stream:                                   # a manual run of one stream (its days, or 2 if not ticked)
         only = {stream: wait_days(db).get(stream, 2)}
-    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only)
+    tenants = due_customers(db, now, manual=any_time)     # L4: a night run learns tonight's customers only
+    if not tenants:
+        return {"skipped": "no customer is due for learning now (Skill Studio > Switches > customers)"}
+    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only, tenants=tenants)
+    if use_queue and not dry_run and not cands and lq.pending_compare(queue_client):
+        return {"due": [], "engine": "queue", **learn_stage(db, queue_client, [], tell)}   # L6: leftovers only
     if dry_run or not cands:
-        return {"due": cands, "dry_run": dry_run}
+        return {"due": cands, "dry_run": dry_run, "customers": tenants}
     sent = []
     tell({"step": "sent", "done": 0, "total": len(cands), "jobs": [c["job_no"] for c in cands]})
     for c in cands:
@@ -507,6 +645,8 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         c["sent"] = out.get("error") or out.get("source")
         if not out.get("error"):
             sent.append(c)
+    if use_queue:
+        return _run_queue(db, queue_client, run_id, cands, sent=sent, tell=tell, pull=pull)
     if pull is None:
         from app.core.erp_final_pull import run_final_pull as pull
     pulls = []
@@ -526,9 +666,51 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         offset += len(batch)
         pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
                       "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
-                                "snapshot": (r.get("final") or {}).get("snapshot_id", "")} for r in rep.get("jobs", [])]})
+                                "snapshot": (r.get("final") or {}).get("snapshot_id", ""),
+                                "timing": r.get("timing") or {}} for r in rep.get("jobs", [])]})
+    return {"due": cands, "pulls": pulls, **_compare_and_suggest(db, [c["job_id"] for c in sent], tell)}
+
+
+def _run_queue(db: Session, r, run_id: str, cands: list[dict], *, tell, pull=None, sent: list[dict] | None = None,
+               resumed: bool = False) -> dict:
+    """The queue engine: queue the run's jobs (once), download them through the lane, compare, suggest."""
+    from app.core import erp_learning_queue as lq
+
+    use = lq.active_lanes(db)                    # L5: our own lane + borrowed ones allowed now
+    no_lane: list[str] = []
+    if not resumed:
+        routed, no_lane = lq.route(sent if sent is not None else cands, use)
+        lq.plan(r, run_id, routed)
+    windows, why = lq.lane_windows(db)
+    pulls = lq.run_lanes(db, r, run_id, use, pull=pull, tell=tell, windows=windows, resumed=resumed)
+    dropped = lq.clear_run(r, run_id)
+    out = {"due": cands, "pulls": pulls, "engine": "queue", "windows": {"count": windows, "why": why},
+           "lanes": [ln["id"] for ln in use], "no_lane": no_lane,
+           "queue": {**lq.counts(r, run_id), "dropped": dropped, "resumed": resumed}}
+    return {**out, **learn_stage(db, r, [c["job_id"] for c in cands], tell)}
+
+
+def learn_stage(db: Session, r, job_ids: list[str], tell=lambda _p: None) -> dict:
+    """L6: the learn stage, after the ERP logins are closed. Compares every job that has its FINAL
+    data - this run's, and any an interrupted run downloaded but never compared (Redis learn:compare)
+    - then suggests skills once. A job still without FINAL data stays marked while it is queued;
+    otherwise it is dropped (the planner picks it again: it has no FINAL yet)."""
+    from app.core import erp_learning_queue as lq
+
+    marked = set(lq.pending_compare(r))
+    todo = sorted(set(job_ids) | marked)
     have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
-        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
+        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_(todo))} if todo else set()
+    out = _compare_and_suggest(db, todo, tell)
+    lq.compare_done(r, [j for j in marked if j in have_final or not lq.still_queued(r, j)])
+    out["learn_stage"] = {"compared": len(have_final), "from_earlier_runs": len(have_final & (marked - set(job_ids)))}
+    return out
+
+
+def _compare_and_suggest(db: Session, job_ids: list[str], tell) -> dict:
+    """Compare the jobs that now have a FINAL snapshot; then repeated corrections -> draft skills."""
+    have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
+        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_(job_ids))} if job_ids else set()
     tell({"step": "compare", "done": 0, "total": len(have_final)})
     compared = compare_jobs(db, sorted(have_final)) if have_final else {"jobs": 0}
     suggested: dict = {}
@@ -541,4 +723,4 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         except Exception as exc:  # noqa: BLE001 - learning goes on; suggesting is tried again next run
             db.rollback()
             suggested = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
-    return {"due": cands, "pulls": pulls, "compared": compared, "suggested": suggested}
+    return {"compared": compared, "suggested": suggested}

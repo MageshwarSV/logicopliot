@@ -50,14 +50,26 @@ function condText(c: Condition) {
 
 /** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
  *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
-type View = "overview" | "teach" | "review" | "all" | "library" | "changes" | "screen-work" | "screen-map" | "runs" | "switches";
-const NAV: { group: string; items: { view: View; label: string; icon: string }[] }[] = [
+type View = "overview" | "teach" | "review" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches";
+/** All skills, one page per level (2026-12-04) - the same five levels as the tiles; inside a page,
+ *  the kind (created / Cargora-learned / built-in) and the status are filters. */
+type Category = SkillLevel;
+const CATEGORIES: { key: Category; label: string; icon: string }[] = [
+  { key: "trade", label: "Trade-wide", icon: "🌐" },
+  { key: "tenant", label: "Customer-wise", icon: "🏢" },
+  { key: "importer", label: "Importer-wise", icon: "👤" },
+  { key: "stream", label: "Stream-wise", icon: "✈️" },
+  { key: "import_export", label: "Import / Export", icon: "⇄" },
+];
+const CATEGORY_KEYS = new Set<string>(CATEGORIES.map((c) => c.key));
+const NAV: { group: string; items: { view: View; label: string; icon: string; sub?: boolean }[] }[] = [
   { group: "", items: [{ view: "overview", label: "Overview", icon: "🏠" }] },
   { group: "Skills", items: [
     { view: "teach", label: "Teach a skill", icon: "🎙" },
     { view: "review", label: "To review", icon: "📝" },
-    { view: "all", label: "All skills", icon: "📚" },
+    { view: "all", label: "All skills", icon: "📚", sub: true },
     { view: "library", label: "Skill library", icon: "🗂" },
+    { view: "apply", label: "Apply to jobs", icon: "🧩" },
   ] },
   { group: "Learning (from the ERP)", items: [
     { view: "changes", label: "What changed", icon: "🔍" },
@@ -76,8 +88,12 @@ export function SkillStudioPage() {
   const [params] = useSearchParams();
   const seg = location.pathname.replace(/^\/skills\/?/, "").split("/")[0];
   const view: View = !seg ? "overview" : VIEWS.has(seg) ? (seg as View) : "overview";
+  const seg2 = location.pathname.replace(/^\/skills\/?/, "").split("/")[1] || "";
+  const category: Category | null = view === "all" && CATEGORY_KEYS.has(seg2) ? (seg2 as Category) : null;
   const skillId = view === "all" ? params.get("skill") : null;
   const go = (v: View, skill?: string | null) => navigate(`/skills${v === "overview" ? "" : `/${v}`}${skill ? `?skill=${encodeURIComponent(skill)}` : ""}`);
+  const goCategory = (c: Category) => navigate(`/skills/all/${c}`);
+  const catTitle = (c: Category) => CATEGORIES.find((x) => x.key === c)?.label || "";
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
   const [reload, setReload] = useState(0);
@@ -94,7 +110,7 @@ export function SkillStudioPage() {
   const totals = useMemo(() => allSkills.reduce((a, k) => ({
     draft: a.draft + (k.rules.draft || 0), approved: a.approved + (k.rules.approved || 0), paused: a.paused + (k.rules.paused || 0),
   }), { draft: 0, approved: 0, paused: 0 }), [allSkills]);
-  const badge: Partial<Record<View, number>> = { review: totals.draft + totals.paused, all: totals.approved + totals.draft + totals.paused };
+  const badge: Partial<Record<View, number>> = { review: totals.draft + totals.paused };
   const changed = () => setReload((n) => n + 1);
 
   return (
@@ -108,7 +124,21 @@ export function SkillStudioPage() {
           {NAV.map((g) => (
             <div key={g.group || "top"} className="space-y-1">
               {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
-              {g.items.map((it) => (
+              {g.items.map((it) => it.sub ? (
+                <div key={it.view} className="space-y-0.5">
+                  <button type="button" onClick={() => go("all")}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === it.view && !category ? "bg-violet-600 text-white" : view === it.view ? "text-white" : "text-violet-100 hover:bg-white/5"}`}>
+                    <span className="w-5 text-center" aria-hidden>{it.icon}</span>
+                    <span className="flex-1">{it.label}</span>
+                  </button>
+                  {CATEGORIES.map((c) => (
+                    <button key={c.key} type="button" onClick={() => goCategory(c.key)}
+                      className={`ml-7 flex w-[calc(100%-1.75rem)] items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[13px] ${category === c.key ? "bg-violet-600 font-semibold text-white" : "text-violet-200/90 hover:bg-white/5"}`}>
+                      <span className="w-4 text-center text-[10px]" aria-hidden>{c.icon}</span>{c.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
                 <button key={it.view} type="button" onClick={() => go(it.view)}
                   className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === it.view ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
                   <span className="w-5 text-center" aria-hidden>{it.icon}</span>
@@ -142,9 +172,11 @@ export function SkillStudioPage() {
           {view === "review" && <AllSkills key="review" review skillId={null} title="To review"
             description="Skills waiting for a person: drafts taught in Skill Studio, skills Cargora suggested from ERP corrections, and skills the watch paused because they were often wrong."
             onChanged={changed} onTeach={() => go("teach")} />}
-          {view === "all" && <AllSkills key={skillId || "all"} skillId={skillId} title={selected ? `${selected.setName} › ${selected.name}` : "All skills"}
-            description={selected?.description} onChanged={changed} onTeach={() => go("teach")} />}
+          {view === "all" && <AllSkills key={`${category || "every"}-${skillId || ""}`} skillId={skillId} category={category}
+            title={selected ? `${selected.setName} › ${selected.name}` : category ? catTitle(category) : "All skills"}
+            description={selected?.description || (category ? LEVEL_HELP[category] : undefined)} onChanged={changed} onTeach={() => go("teach")} />}
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
+          {view === "apply" && <ApplyToJobs />}
           {view === "changes" && <LearningChanges />}
           {view === "screen-work" && <ScreenWork />}
           {view === "screen-map" && <ErpScreenMapView />}
@@ -197,19 +229,19 @@ function Overview({ onGo }: { onGo: (v: View) => void }) {
       </div>
       {error && <p className="text-sm text-rose-600">{error}</p>}
       <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-        Approved skills are checked against the ERP's final values on every job (preview). They set values in a customer's ERP Excel only after that customer is switched on in Settings › Switches.
+        Approved skills are checked against the ERP's final values on every job (preview). They set values in a customer's ERP Excel only after that customer is switched on in Skills › Apply to jobs.
       </p>
 
-      <button type="button" onClick={() => onGo("switches")} className={`${tile} hover:border-violet-300`}>
+      <div className={tile}>
         <p className={small}>Switches</p>
         {apply === null ? <p className="mt-2 text-sm text-slate-400">Loading…</p> : (
           <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
-            <span>1 · Learn from the ERP {onOff(apply.learning.on, apply.learning.on ? "On" : "Off")}</span>
-            <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.created.dot}`} />2 · Apply created skills {onOff(countOn("created") > 0, `${countOn("created")} of ${apply.customers.length} customers`)}</span>
-            <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.learned.dot}`} />3 · Apply Cargora-learned skills {onOff(countOn("learned") > 0, `${countOn("learned")} of ${apply.customers.length} customers`)}</span>
+            <button type="button" onClick={() => onGo("switches")} className="hover:text-violet-700">1 · Learn from the ERP {onOff(apply.learning.on, apply.learning.on ? "On" : "Off")}</button>
+            <button type="button" onClick={() => onGo("apply")} className="inline-flex items-center gap-1.5 hover:text-violet-700"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.created.dot}`} />2 · Apply created skills {onOff(countOn("created") > 0, `${countOn("created")} of ${apply.customers.length} customers`)}</button>
+            <button type="button" onClick={() => onGo("apply")} className="inline-flex items-center gap-1.5 hover:text-violet-700"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.learned.dot}`} />3 · Apply Cargora-learned skills {onOff(countOn("learned") > 0, `${countOn("learned")} of ${apply.customers.length} customers`)}</button>
           </div>
         )}
-      </button>
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <button type="button" onClick={() => onGo("review")} className={`${tile} hover:border-amber-300`}>
@@ -1045,20 +1077,27 @@ const LEVELS: { key: SkillLevel; label: string; sub: string; tile: string; chip:
   { key: "trade", label: "Trade-wide", sub: "Every customer", tile: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
     chip: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
     path: "M12 3a9 9 0 100 18 9 9 0 000-18zm0 0c2.5 2.4 3.8 5.4 3.8 9s-1.3 6.6-3.8 9m0-18C9.5 5.4 8.2 8.4 8.2 12s1.3 6.6 3.8 9M3.5 9h17M3.5 15h17" },
-  { key: "tenant", label: "Tenant-wise", sub: "One customer", tile: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+  { key: "tenant", label: "Customer-wise", sub: "One customer", tile: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
     chip: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
     path: "M4 21V5a1 1 0 011-1h9a1 1 0 011 1v16m0-11h4a1 1 0 011 1v10M3 21h18M8 8h3m-3 4h3m-3 4h3" },
-  { key: "importer", label: "Importer-wise", sub: "One importer of a customer", tile: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
+  { key: "importer", label: "Importer-wise", sub: "One importer", tile: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
     chip: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
     path: "M12 12a4 4 0 100-8 4 4 0 000 8zm-7 9a7 7 0 0114 0" },
-  { key: "stream", label: "Stream-wise", sub: "Air / Sea, import / export", tile: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+  { key: "stream", label: "Stream-wise", sub: "e.g. Air Import", tile: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
     chip: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
     path: "M3 15l7-2 4-8 2 1-2 7 5-1 2 2-6 2-4 4-2-1 1-3-6 1z" },
-  { key: "import_export", label: "Import / Export", sub: "Direction, any mode", tile: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
+  { key: "import_export", label: "Import / Export", sub: "Air or Sea", tile: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
     chip: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
     path: "M4 8h14m0 0l-4-4m4 4l-4 4M20 16H6m0 0l4-4m-4 4l4 4" },
 ];
 const LEVEL = Object.fromEntries(LEVELS.map((l) => [l.key, l])) as Record<SkillLevel, (typeof LEVELS)[number]>;
+const LEVEL_HELP: Record<SkillLevel, string> = {
+  trade: "Skills for every customer. A more specific skill (stream, customer, importer) wins over these.",
+  tenant: "Skills for one customer - they win over stream and trade-wide skills.",
+  importer: "Skills for one importer of a customer - the most specific, they win over everything else.",
+  stream: "Skills for one stream (e.g. Air Import), every customer.",
+  import_export: "Skills for every import or every export, Air or Sea.",
+};
 
 type ShownStatus = "draft" | "tested" | "approved" | "paused" | "retired" | "builtin";
 const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
@@ -1104,12 +1143,12 @@ const shownStatus = (r: SkillRule): ShownStatus => (isBuiltin(r) ? "builtin" : r
 function operationText(r: SkillRule) {
   if (r.stream) return r.stream;
   if (r.direction || r.mode) return [r.mode, r.direction].filter(Boolean).join(" ") + (r.mode && r.direction ? "" : " · any");
-  return "All operations";
+  return "All streams";
 }
 
 function levelText(r: SkillRule) {
   if (r.level === "importer") return r.party_name;
-  if (r.level === "tenant") return `Tenant: ${r.tenant_name || "one customer"}`;
+  if (r.level === "tenant") return r.tenant_name || "One customer";
   return LEVEL[r.level]?.label || r.level;
 }
 
@@ -1142,14 +1181,16 @@ function useListen() {
 
 const PAGE = 10;
 
-function AllSkills({ skillId, title, description, onChanged, onTeach, review = false }: {
+function AllSkills({ skillId, title, description, onChanged, onTeach, review = false, category = null }: {
   skillId: string | null; title: string; description?: string; onChanged: () => void; onTeach: () => void;
   review?: boolean;   // "To review": drafts (taught or suggested by Cargora) and paused skills only
+  category?: SkillLevel | null;   // a level's own page (All skills submenu): the level is fixed, kinds are tabs
 }) {
   const [rules, setRules] = useState<SkillRule[] | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
-  const [level, setLevel] = useState<"" | SkillLevel>("");
+  const [levelPick, setLevel] = useState<"" | SkillLevel>("");
+  const level: "" | SkillLevel = category || levelPick;
   const [customer, setCustomer] = useState("");
   const [operation, setOperation] = useState("");
   const [status, setStatus] = useState<"" | ShownStatus>("");
@@ -1196,11 +1237,26 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       && (!kind || r.origin === kind)
       && (status ? shownStatus(r) === status : review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired");
   };
+  const matchesExceptKind = (r: SkillRule) => {
+    const text = `${r.title} ${r.plain} ${r.tenant_name} ${r.party_name} ${r.skill_name} ${r.stream} ${r.job_field_display}`.toLowerCase();
+    return (!q.trim() || q.toLowerCase().split(/\s+/).every((w) => text.includes(w)))
+      && (!level || r.level === level)
+      && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
+      && (!operation || operationText(r) === operation)
+      && (status ? shownStatus(r) === status : review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired");
+  };
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const r of all) if (matches(r, "level")) c[r.level] = (c[r.level] || 0) + 1;
     return c;
   }, [all, q, customer, operation, status, kind]);
+  const kindCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const r of all) if (matchesExceptKind(r)) c[r.origin] = (c[r.origin] || 0) + 1;
+    return c;
+  }, [all, q, level, customer, operation, status]);
+  const total = useMemo(() => all.filter((r) => (!level || r.level === level)
+    && (review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired")).length, [all, level, review]);
   const list = useMemo(() => all.filter((r) => matches(r))
     .sort((a, b) => Number(isBuiltin(a)) - Number(isBuiltin(b))
       || (b.updated_at || b.created_at || "").localeCompare(a.updated_at || a.created_at || "")),
@@ -1263,33 +1319,29 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">{title}</h2>
         <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
-          {list.length} skill{list.length === 1 ? "" : "s"}
+          {list.length === total ? `${total} skill${total === 1 ? "" : "s"}` : `${list.length} of ${total} skills`}
         </span>
-        <span className="ml-auto"><OriginLegend builtin={!review} /></span>
+        {!category && <span className="ml-auto"><OriginLegend builtin={!review} /></span>}
         {description && <p className="w-full text-xs text-slate-500">{description}</p>}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills, customers, importers…" className={`${field} min-w-[16rem] flex-1`} />
-        <select value={level} onChange={(e) => setLevel(e.target.value as SkillLevel | "")} className={select} aria-label="Level">
-          <option value="">Every level</option>
-          {LEVELS.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
-        </select>
         <select value={customer} onChange={(e) => setCustomer(e.target.value)} className={select} aria-label="Customer">
           <option value="">Every customer</option>
           <option value="-">Trade-wide only</option>
           {customers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
-        <select value={operation} onChange={(e) => setOperation(e.target.value)} className={select} aria-label="Operation">
-          <option value="">Every operation</option>
+        <select value={operation} onChange={(e) => setOperation(e.target.value)} className={select} aria-label="Stream">
+          <option value="">Every stream</option>
           {operations.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
-        <select value={kind} onChange={(e) => setKind(e.target.value as "" | Kind)} className={select} aria-label="Kind">
+        {!category && <select value={kind} onChange={(e) => setKind(e.target.value as "" | Kind)} className={select} aria-label="Kind">
           <option value="">{review ? "Both kinds" : "Every kind"}</option>
           <option value="created">Created skills</option>
           <option value="learned">Cargora-learned skills</option>
           {!review && <option value="builtin">Built-in skills</option>}
-        </select>
+        </select>}
         <select value={status} onChange={(e) => setStatus(e.target.value as ShownStatus | "")} className={select} aria-label="Status">
           <option value="">Not retired</option>
           {(Object.keys(SHOWN_STATUS) as ShownStatus[]).map((s) => <option key={s} value={s}>{SHOWN_STATUS[s][0]}</option>)}
@@ -1298,7 +1350,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-slate-500">ⓘ The most specific skill that applies to a job wins: importer › tenant › stream › import / export › trade-wide.</p>
+        <p className="text-xs text-slate-500">ⓘ The most specific skill that applies to a job wins: importer › customer › stream › import / export › trade-wide.</p>
         <div className="flex rounded-lg border border-slate-200 p-0.5 text-sm dark:border-slate-700">
           {(["list", "cards"] as const).map((v) => (
             <button key={v} type="button" onClick={() => setLayout(v)}
@@ -1309,6 +1361,21 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
         </div>
       </div>
 
+      {category ? (
+        <div className="flex flex-wrap gap-2">
+          {([["", "All kinds"], ["created", ORIGIN_LABEL.created], ["learned", ORIGIN_LABEL.learned], ...(review ? [] : [["builtin", ORIGIN_LABEL.builtin]])] as [("" | Kind), string][]).map(([k, label]) => {
+            const n = k ? kindCounts[k] || 0 : Object.values(kindCounts).reduce((a, b) => a + b, 0);
+            return (
+              <button key={k || "all"} type="button" onClick={() => setKind(k)}
+                className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${kind === k
+                  ? "border-violet-600 bg-violet-600 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
+                {k && <i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />}{label}
+                <span className={`tabular-nums ${kind === k ? "text-violet-100" : "text-slate-400"}`}>{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {LEVELS.map((l) => (
           <button key={l.key} type="button" onClick={() => setLevel(level === l.key ? "" : l.key)}
@@ -1322,6 +1389,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
           </button>
         ))}
       </div>
+      )}
 
       {error && <p className="text-sm text-rose-600">{error}</p>}
       {rules === null ? <p className="text-sm text-slate-400">Loading…</p>
@@ -1336,7 +1404,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
-                  <th className="px-4 py-3">Skill</th><th className="py-3">Level</th><th className="py-3">Operation</th>
+                  <th className="px-4 py-3">Skill</th>{!category && <th className="py-3">Level</th>}<th className="py-3">Stream</th>
                   <th className="py-3">Status</th><th className="py-3">Last updated</th><th className="py-3 pr-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -1356,23 +1424,24 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                             {r.skill_name}{r.note ? ` · ${NOTE_SOURCE[r.note.source]}` : ""}
                           </span>
                         </td>
+                        {!category ? (
                         <td className="py-3 pr-3">
                           <span className={`inline-flex max-w-[14rem] items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ${LEVEL[r.level]?.chip || ""}`} title={levelText(r)}>
                             <LevelGlyph level={r.level} className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{levelText(r)}</span>
                           </span>
-                        </td>
+                        </td>) : null}
                         <td className="py-3 pr-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">{operationText(r)}</span></td>
                         <td className="py-3 pr-3">
                           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st[1]}`}>{st[0]}</span>
-                          {isBuiltin(r) ? <span className="mt-1.5 block text-[11px] text-slate-500">Runs where it lives</span>
+                          {isBuiltin(r) ? <span className="mt-1.5 block text-[11px] text-slate-500">{r.builtin?.source === "template" ? "Template setting" : "In the code"}</span>
                             : <>{r.status !== "retired" && <ActiveSwitch r={r} onClick={() => toggle(r)} />}<UseLine r={r} /></>}
                         </td>
-                        <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{isBuiltin(r) ? "—" : formatDate(r.updated_at || r.created_at)}</td>
+                        <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{isBuiltin(r) ? "always on" : formatDate(r.updated_at || r.created_at)}</td>
                         <td className="py-3 pr-4">
                           <div className="relative flex items-center justify-end gap-1">
                             {primary(r)}
-                            <button type="button" aria-label="More" className="rounded-md px-2 py-1 text-lg leading-none text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                              onClick={(e) => { e.stopPropagation(); setMenu(menu === r.id ? null : r.id); }}>⋮</button>
+                            {!isBuiltin(r) && <button type="button" aria-label="More" className="rounded-md px-2 py-1 text-lg leading-none text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              onClick={(e) => { e.stopPropagation(); setMenu(menu === r.id ? null : r.id); }}>⋮</button>}
                             {menu === r.id && (
                               <div className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900">
                                 {supported && <MenuItem onClick={() => listen(r)}>{speaking === r.id ? "Stop listening" : "Listen"}</MenuItem>}
@@ -1391,7 +1460,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                         </td>
                       </tr>
                       {opened === r.id && (
-                        <tr><td colSpan={6} className="bg-slate-50/60 px-4 py-3 dark:bg-slate-800/30"><SkillCard r={r} a={actions} /></td></tr>
+                        <tr><td colSpan={category ? 5 : 6} className="bg-slate-50/60 px-4 py-3 dark:bg-slate-800/30"><SkillCard r={r} a={actions} /></td></tr>
                       )}
                     </Fragment>
                   );
@@ -1551,12 +1620,11 @@ function inActionNote(r: SkillRule) {
 /** One switch per customer: off = approved skills are only checked against the ERP's final values;
  *  on = they set values in that customer's ERP Excel (the job keeps what was read; a value the
  *  operator corrected by hand wins). Skills that are often wrong pause themselves. */
-type SwitchTab = "learn" | "apply" | "run" | "history";
+type SwitchTab = "learn" | "run" | "history";
 const SWITCH_TABS: { key: SwitchTab; label: string; icon: string }[] = [
   { key: "learn", label: "1. Learn from ERP", icon: "🗄" },
-  { key: "apply", label: "2. Apply skills to jobs", icon: "🧩" },
-  { key: "run", label: "3. Eligibility & Run now", icon: "▶" },
-  { key: "history", label: "4. History & Logs", icon: "🕘" },
+  { key: "run", label: "2. Eligibility & Run now", icon: "▶" },
+  { key: "history", label: "3. History & Logs", icon: "🕘" },
 ];
 
 /** Settings > Switches: every switch of self-learning, in four tabs - learning from the ERP (switch +
@@ -1584,29 +1652,12 @@ function ApplyPanel() {
       setData((d) => d && { ...d, learning: { ...d.learning, on: out.on, changed_by: out.changed_by, changed_at: out.changed_at } });
     } catch (e) { setError(apiError(e, "Could not change the learning switch.")); } finally { setBusy(null); }
   };
-  const allOff = async () => {
-    if (!window.confirm("Stop applying skills for EVERY customer? The skills stay approved and keep being checked (preview).")) return;
-    setBusy("all"); setError("");
-    try {
-      await api.applyAllOff();
-      setData((d) => d && { ...d, customers: d.customers.map((x) => ({ ...x, created: { ...x.created, enabled: false }, learned: { ...x.learned, enabled: false } })) });
-    } catch (e) { setError(apiError(e, "Could not switch them off.")); } finally { setBusy(null); }
-  };
-  const flip = async (c: api.ApplyCustomer, kind: api.SkillOrigin) => {
-    const now = c[kind].enabled;
-    if (!now && !window.confirm(`Switch on ${ORIGIN_LABEL[kind].toLowerCase()} for ${c.name}?\n\nTheir approved ${ORIGIN_LABEL[kind].toLowerCase()} will set values in the ERP Excel of every new job sent to the ERP. The job screen keeps what was read, and values the operator corrected by hand are never changed.`)) return;
-    setBusy(`${c.id}-${kind}`); setError("");
-    try {
-      const out = await api.setApply(c.id, kind, !now);
-      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, [kind]: { ...x[kind], enabled: out.enabled } } : x)) });
-    } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
-  };
   const box = "rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900";
   return (
     <section className="grid gap-4">
       <div>
         <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Switches</h2>
-        <p className="mt-1 text-sm text-slate-500">Control how Cargora learns from the ERP and applies skills to customer jobs.</p>
+        <p className="mt-1 text-sm text-slate-500">Control how Cargora learns from the ERP. Applying skills to a customer's jobs is under Skills › Apply to jobs.</p>
       </div>
       <div className="flex flex-wrap gap-1 border-b border-slate-200 dark:border-slate-800">
         {SWITCH_TABS.map((t) => (
@@ -1634,7 +1685,7 @@ function ApplyPanel() {
                   <p className="text-sm text-slate-500">Cargora logs in to the ERP on the schedule below with the spare read-only login, downloads the final data of jobs it sent, and suggests skills from corrections that repeat. Nothing in the jobs or the ERP is changed.</p>
                   <p className="mt-1 text-xs text-slate-400">
                     {data.learning.changed_by ? <>Switched {data.learning.on ? "on" : "off"} by {data.learning.changed_by}{data.learning.changed_at ? ` · ${formatDateTime(data.learning.changed_at)}` : ""}</> : "Never switched on."}
-                    {" "}The switch turns the night schedule on / off; a manual run (tab 3) works either way.
+                    {" "}The switch turns the night schedule on / off; a manual run (tab 2) works either way.
                   </p>
                 </div>
                 <Switch on={data.learning.on} busy={busy === "learning"} onClick={flipLearning} label={data.learning.on ? "On" : "Off"} />
@@ -1644,7 +1695,47 @@ function ApplyPanel() {
             </div>
           )}
 
-          {tab === "apply" && (
+          {tab === "run" && <EligibleRunNow data={data} onStarted={() => void reload()} onEditSchedule={() => setTab("learn")} />}
+          {tab === "history" && <NightRuns />}
+        </>
+      )}
+    </section>
+  );
+}
+
+
+/** Skills > Apply to jobs (moved out of Settings, 2026-12-04): the last step of a skill's life -
+ *  per customer, do approved skills set their values in the ERP Excel, with how often they were right. */
+function ApplyToJobs() {
+  const [data, setData] = useState<api.ApplyOverview | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => { api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the customers."))); }, []);
+  const allOff = async () => {
+    if (!window.confirm("Stop applying skills for EVERY customer? The skills stay approved and keep being checked (preview).")) return;
+    setBusy("all"); setError("");
+    try {
+      await api.applyAllOff();
+      setData((d) => d && { ...d, customers: d.customers.map((x) => ({ ...x, created: { ...x.created, enabled: false }, learned: { ...x.learned, enabled: false } })) });
+    } catch (e) { setError(apiError(e, "Could not switch them off.")); } finally { setBusy(null); }
+  };
+  const flip = async (c: api.ApplyCustomer, kind: api.SkillOrigin) => {
+    const now = c[kind].enabled;
+    if (!now && !window.confirm(`Switch on ${ORIGIN_LABEL[kind].toLowerCase()} for ${c.name}?\n\nTheir approved ${ORIGIN_LABEL[kind].toLowerCase()} will set values in the ERP Excel of every new job sent to the ERP. The job screen keeps what was read, and values the operator corrected by hand are never changed.`)) return;
+    setBusy(`${c.id}-${kind}`); setError("");
+    try {
+      const out = await api.setApply(c.id, kind, !now);
+      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, [kind]: { ...x[kind], enabled: out.enabled } } : x)) });
+    } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
+  };
+  return (
+    <section className="grid gap-4">
+      <div>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Apply to jobs</h2>
+        <p className="mt-1 text-sm text-slate-500">The last step: teach or learn → review → approve → apply. Choose, per customer, whether approved skills set values on its jobs.</p>
+      </div>
+      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {data === null ? <p className="text-sm text-slate-400">Loading…</p> : (
             <div className="grid gap-3">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <p className="max-w-3xl text-sm text-slate-500">
@@ -1698,12 +1789,7 @@ function ApplyPanel() {
                 {data.trade_wide_approved.created + data.trade_wide_approved.learned > 0 && <> Trade-wide skills ({data.trade_wide_approved.created} created, {data.trade_wide_approved.learned} Cargora-learned) apply to every customer switched on for that kind.</>}
               </p>
             </div>
-          )}
-
-          {tab === "run" && <EligibleRunNow data={data} onStarted={() => void reload()} onEditSchedule={() => setTab("learn")} />}
-          {tab === "history" && <NightRuns />}
-        </>
-      )}
+                )}
     </section>
   );
 }
@@ -1789,7 +1875,7 @@ function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOv
             {busy ? "Asking…" : going ? "A run is going…" : "▶ Run now"}
           </button>
         </div>
-        <p className="mt-2 text-xs text-slate-500">ⓘ A manual run works even with learning off and in the daytime; it logs in 10 jobs at a time. The night schedule (tab 1) carries on as saved.</p>
+        <p className="mt-2 text-xs text-slate-500">ⓘ A manual run works even with learning off; outside the learning hours only while "Allow Run now outside the learning hours" is ticked in tab 1. The night schedule (tab 1) carries on as saved.</p>
       </div>
       <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         {going ? <RunLine r={going} live /> : data.learning.last_learning_run ? <RunLine r={data.learning.last_learning_run} /> : <p className="text-sm text-slate-500">No learning run yet.</p>}
@@ -1804,7 +1890,9 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
  *  sending, the branches (ERP job-number code) and the jobs' sending dates. */
 function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
   const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
-    streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "" });
+    streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "",
+    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true, borrowed_lanes: sch.borrowed_lanes ?? false,
+    customers: Object.fromEntries((sch.available_customers || []).map((c) => [c.id, { cadence: c.cadence, weekday: c.weekday }])) as Record<string, api.LearningCustomerPlan> });
   const [v, setV] = useState(init);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -1905,6 +1993,76 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
         </label>
         {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear (last 14 days)</button>}
       </div>
+      {(sch.available_customers || []).length > 0 && (
+        <div className={row}>
+          <span className={`${head} self-start pt-1.5`}>👥 Customers</span>
+          <div className="grid flex-1 gap-1.5">
+            {(sch.available_customers || []).map((c) => {
+              const p = v.customers[c.id] || { cadence: "off" as api.LearningCadence, weekday: 6 };
+              const set = (np: Partial<api.LearningCustomerPlan>) => setV({ ...v, customers: { ...v.customers, [c.id]: { ...p, ...np } } });
+              return (
+                <div key={c.id} className="flex flex-wrap items-center gap-2">
+                  <span className="w-48 truncate font-medium" title={c.name}>{c.name}</span>
+                  <select className={sel} value={p.cadence} onChange={(e) => set({ cadence: e.target.value as api.LearningCadence })}>
+                    <option value="daily">Every night</option>
+                    <option value="weekly">Once a week</option>
+                    <option value="off">Off</option>
+                  </select>
+                  {p.cadence === "weekly" && (
+                    <select className={sel} value={p.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>
+                      {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d} night</option>)}
+                    </select>
+                  )}
+                  {p.cadence !== "off" && <span className="text-xs text-slate-500">looks back {c.since_days} days (since its last run)</span>}
+                  {c.tonight && p.cadence !== "off" && <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200">tonight</span>}
+                </div>
+              );
+            })}
+            <span className="text-xs text-slate-500">A night counts by its evening: "Sunday night" runs Sunday {v.from_hour}:00 to Monday {v.to_hour}:00. Run now learns every customer that is not off.</span>
+          </div>
+        </div>
+      )}
+      {(sch.lanes || []).length > 0 && (
+        <div className={row}>
+          <span className={`${head} self-start pt-0.5`}>🛣️ ERP logins</span>
+          <div className="grid flex-1 gap-1.5">
+            {(sch.lanes || []).map((l) => (
+              <span key={l.id} className="inline-flex flex-wrap items-center gap-2">
+                <span className="font-medium">{l.label}</span>
+                <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${l.kind === "own" ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200" : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"}`}>{l.kind}</span>
+                {l.branch && <span className="text-xs text-slate-500">branch {l.branch}</span>}
+                {l.kind === "borrowed" && <span className="text-xs text-slate-500">{l.hours}{l.weekdays.length ? `, ${l.weekdays.map((d) => WEEKDAYS[d].slice(0, 3)).join("/")} nights` : ", every night"}</span>}
+                {!l.login_set ? <span className="text-xs font-semibold text-rose-600">login not set on the server</span>
+                  : l.used_now ? <span className="text-xs font-semibold text-emerald-600">used now</span>
+                  : <span className="text-xs text-slate-500">not used: {l.why_not}</span>}
+              </span>
+            ))}
+            {(sch.lanes || []).some((l) => l.kind === "borrowed") ? (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.borrowed_lanes}
+                  onChange={(e) => setV({ ...v, borrowed_lanes: e.target.checked })} />
+                Borrow the other logins in their hours (a borrowed login never ends anyone's session, and is never a branch login)
+              </label>
+            ) : <span className="text-xs text-slate-500">Only our own lane. Other logins to borrow at night are added on the server, never here.</span>}
+          </div>
+        </div>
+      )}
+      <div className={row}>
+        <span className={head}>🪟 Parallel windows</span>
+        <label className="flex items-center gap-1.5">
+          <select className={sel} value={v.windows} onChange={(e) => setV({ ...v, windows: Number(e.target.value) })}>
+            {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          windows on the one ERP login
+        </label>
+        <span className="text-xs text-slate-500">In the daytime at most 2; only 1 while ERP submissions are waiting.</span>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.daytime_run_now}
+            onChange={(e) => setV({ ...v, daytime_run_now: e.target.checked })} />
+          Allow Run now outside the learning hours (testing)
+        </label>
+        {!v.daytime_run_now && <span className="text-xs text-slate-500">Off: learning runs only in the hours above.</span>}
+      </div>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <button type="button" className={`${btnPrimary} !px-5 !py-2`} disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save schedule"}</button>
         {dirty && <button type="button" className={`${btn} !py-2`} onClick={() => { setV(init()); setMsg(""); }}>Undo</button>}
@@ -1918,6 +2076,8 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
   );
 }
 
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];   // 0 = Monday, as the server counts
+
 const RUN_LABEL = (r: api.LearningRun) => (r.trigger === "manual" ? "Manual run" : "Night run");
 
 /** One learning run in a line: what started it, where it is, what it did. While it goes: the step,
@@ -1928,7 +2088,9 @@ function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
   const when = r.finished_at || r.started_at || r.requested_at;
   const c = r.counts;
   const who = <><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200"}`}>{RUN_LABEL(r)}</span>
-    {r.trigger === "manual" && r.by && <span> by {r.by}</span>}</>;
+    {r.trigger === "manual" && r.by && <span> by {r.by}</span>}
+    {r.engine === "queue" && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300" title="Its jobs went through the learning queue: a restart does not lose the run">queue</span>}
+    {(r.resumed || 0) > 0 && <span className="ml-1 text-[11px] text-amber-700 dark:text-amber-300">· resumed after a restart</span>}</>;
   if (live) return <RunProgress r={r} who={who} />;
   return (
     <span className="text-xs text-slate-500">
@@ -1941,7 +2103,7 @@ function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
 
 const STEP_TEXT: Record<string, string> = {
   sent: "saving what Cargora sent", login: "logging in to the ERP", download: "downloading from the ERP",
-  compare: "comparing SENT with FINAL", suggest: "suggesting skills",
+  compare: "comparing SENT with FINAL", suggest: "suggesting skills", resuming: "resuming after a restart",
 };
 
 /** The live view of a run that is waiting or going. */
@@ -1962,8 +2124,10 @@ function RunProgress({ r, who }: { r: api.LearningRun; who: ReactNode }) {
       </div>
       {(p?.results || []).length > 0 && (
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
-          {(p?.results || []).slice(-10).map((x) => (
-            <span key={x.job} title={x.error} className={x.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>{x.ok ? "✓" : "✗"} {x.job}</span>
+          {(p?.results || []).slice(-10).map((x, i) => (       // a job tried again shows twice
+            <span key={`${x.job}-${i}`} title={x.error} className={x.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>
+              {x.ok ? "✓" : "✗"} {x.job}{x.seconds ? <span className="text-slate-400"> {Math.round(x.seconds)}s</span> : null}
+            </span>
           ))}
         </div>
       )}

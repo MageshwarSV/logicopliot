@@ -5,6 +5,10 @@ export interface EDocketSaved {
   state: Record<string, unknown> | null;
   saved_at: string | null;
   saved_by: string | null;
+  /** Who sent the mail the job was made from - GATE-I's "Prepared By Mr./Mrs. (Email)" on the
+   *  back of the Sea Import docket. Read live by the server, never part of the saved state;
+   *  null for a job someone uploaded by hand. */
+  source_email?: string | null;
 }
 
 export async function getEDocket(jobId: string): Promise<EDocketSaved> {
