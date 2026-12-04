@@ -8,6 +8,7 @@ import { useAuth } from "../../auth/useAuth";
 import { apiError } from "../../api/onboardingTemplate";
 import * as S from "../../api/sales";
 import * as Pwa from "./salesPwa";
+import { Toaster, toast } from "sonner";
 import { formatDate, formatDateTime, formatTime } from "../../utils/dateTime";
 import {
   AlarmIcon, ArrowLeft, BarsIcon, BoardIcon, BriefIcon, CalIcon, Card, ChartIcon, CheckIcon, ChevronRight, Chip, Empty,
@@ -345,7 +346,6 @@ function LeadView() {
   const nav = useNavigate();
   const { data: lead, error, reload } = useLoad(() => S.getLead(id), [id]);
   const team = useLoad(S.getTeam);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [sheet, setSheet] = useState<SheetKind>(params.get("book") ? "book" : "");
   const [doneId, setDoneId] = useState("");
   const [tab, setTab] = useState<"details" | "activity" | "meetings">("details");
@@ -354,9 +354,8 @@ function LeadView() {
   const close = useCallback(() => { setSheet(""); if (params.get("book")) setParams({}, { replace: true }); }, [params, setParams]);
 
   async function act(p: Promise<unknown>, done = "") {
-    setMsg(null);
-    try { await p; close(); setNote(""); setMemo(""); reload(); if (done) setMsg({ ok: true, text: done }); }
-    catch (e) { setMsg({ ok: false, text: apiError(e, "Could not save.") }); }
+    try { await p; close(); setNote(""); setMemo(""); reload(); if (done) toast.success(done); }
+    catch (e) { toast.error(apiError(e, "Could not save.")); }
   }
   if (error) return <ErrorLine msg={error} />;
   if (!lead) return <Loading />;
@@ -388,7 +387,6 @@ function LeadView() {
         <QuickAction label="Map" href={map} cls="bg-violet-50 text-violet-600" icon={<PinIcon className="h-6 w-6" />} external />
       </div>
 
-      {msg && <p className={cx("mt-4 rounded-xl px-4 py-3 text-sm font-medium", msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-700")}>{msg.text}</p>}
 
       {!closed && !lead.do_not_call && (
         <Card className="mt-4" title="After the call, tap one">
@@ -1202,7 +1200,6 @@ function AppSheetBody() {
   const [status, setStatus] = useState<S.PushStatus | null>(null);
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const installed = Pwa.isInstalled();
   const ios = Pwa.isIos();
 
@@ -1215,8 +1212,8 @@ function AppSheetBody() {
   useEffect(() => { refresh(); return Pwa.onPwaChange(() => force((n) => n + 1)); }, [refresh]);
 
   const run = async (f: () => Promise<void>, ok: string) => {
-    setBusy(true); setMsg(null);
-    try { await f(); setMsg({ ok: true, text: ok }); } catch (e) { setMsg({ ok: false, text: e instanceof Error && !("response" in e) ? e.message : apiError(e, "Something went wrong.") }); }
+    setBusy(true);
+    try { await f(); toast.success(ok); } catch (e) { toast.error(e instanceof Error && !("response" in e) ? e.message : apiError(e, "Something went wrong.")); }
     setBusy(false);
     refresh();
   };
@@ -1264,7 +1261,6 @@ function AppSheetBody() {
             <BellIcon className="h-5 w-5" />Turn on notifications
           </button>
         )}
-        {msg && <p className={cx("mt-3 text-sm", msg.ok ? "text-emerald-700" : "text-rose-600")}>{msg.text}</p>}
         {status && status.phones > 0 && <p className="mt-2 text-xs text-slate-400">On for {status.phones} device{status.phones === 1 ? "" : "s"} of yours.</p>}
       </section>
     </div>
@@ -1369,6 +1365,8 @@ export function SalesPortal() {
           <button type="button" onClick={signOut} className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left text-[15px] font-medium text-rose-600 hover:bg-rose-50"><LogoutIcon />Sign out</button>
         </div>
       </Sheet>
+      <Toaster position="top-center" richColors closeButton offset={16} mobileOffset={{ top: "calc(env(safe-area-inset-top) + 12px)" }}
+               toastOptions={{ className: "rounded-2xl text-[15px]" }} />
       <Sheet open={appSheet} onClose={() => setAppSheet(false)} title="App & notifications">
         {appSheet && <AppSheetBody />}
       </Sheet>

@@ -1,7 +1,8 @@
 /** Building blocks for the sales portal (pages/sales/SalesPortal.tsx): colours, badges, cards, the
  * bottom sheet used for every form, and the few icons the shared icon set does not have.
  * Purple = the main action, green = a good outcome, soft grey = secondary. */
-import { type ReactNode, type SVGProps, useEffect } from "react";
+import { type ReactNode, type SVGProps, useEffect, useState } from "react";
+import { Drawer } from "vaul";
 import type { Stage } from "../../api/sales";
 
 // ------------------------------------------------------------------ look
@@ -95,8 +96,51 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="rounded-xl bg-slate-50 px-4 py-5 text-center text-sm text-slate-500">{children}</p>;
 }
 
-/** A form that slides up from the bottom on a phone and sits in the middle on a desktop. */
+function useIsPhone(): boolean {
+  const q = "(max-width: 639px)";
+  const [phone, setPhone] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const f = () => setPhone(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return phone;
+}
+
+/** A form that slides up from the bottom on a phone (Vaul: swipe down to close) and sits in the
+ * middle on a tablet / desktop. Same props everywhere it is used. */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const phone = useIsPhone();
+  const head = (Title: (p: { className: string; children: ReactNode }) => ReactNode) => (
+    <div className="mb-4 flex items-center justify-between gap-3">
+      <Title className="text-lg font-semibold text-slate-900">{title}</Title>
+      <button type="button" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100" aria-label="Close">
+        <XIcon />
+      </button>
+    </div>
+  );
+  if (phone) {
+    return (
+      <Drawer.Root open={open} onOpenChange={(o) => { if (!o) onClose(); }} repositionInputs={false}>
+        <Drawer.Portal>
+          <Drawer.Overlay className="fixed inset-0 z-50 bg-slate-900/40" />
+          <Drawer.Content aria-describedby={undefined}
+                          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-3xl bg-white outline-none">
+            <div className="mx-auto mt-3 h-1.5 w-10 shrink-0 rounded-full bg-slate-200" />
+            <div className="overflow-y-auto px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3">
+              {head(({ className, children: c }) => <Drawer.Title className={className}>{c}</Drawer.Title>)}
+              {children}
+            </div>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+    );
+  }
+  return <CenterSheet open={open} onClose={onClose} title={title}>{head(({ className, children: c }) => <h2 className={className}>{c}</h2>)}{children}</CenterSheet>;
+}
+
+function CenterSheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -107,18 +151,9 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" aria-label="Close" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
-      <div className="relative max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-xl sm:max-w-lg sm:rounded-3xl">
-        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-          <button type="button" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100" aria-label="Close">
-            <XIcon />
-          </button>
-        </div>
-        {children}
-      </div>
+      <div className="relative max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-xl">{children}</div>
     </div>
   );
 }
