@@ -68,3 +68,27 @@ def test_a_run_with_nothing_new_still_compares_what_was_left(db_session, monkeyp
     out = el.run_shadow(db_session, any_time=True, even_if_off=True, run_id="run2", queue_client=r)
     assert compared == [[left.id]] and out["learn_stage"]["from_earlier_runs"] == 1
     assert lq.pending_compare(r) == []
+
+
+def test_the_final_file_is_kept_by_the_planned_job_even_if_its_reference_differs(db_session, tmp_path):
+    """Production, 4 Dec: 3 of 10 jobs had the ERP number only in the captured ERP data, not as the
+    job's reference - their downloaded file was read but not kept. The planned job id finds them."""
+    from openpyxl import Workbook
+
+    from app.core.erp_final_pull import record_final
+    from tests.test_erp_learning import _sent_setup
+
+    job = _sent_setup(db_session)
+    job.reference = "4S-AIR-0099"                                         # not the ERP number
+    db_session.commit()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "GENERAL"
+    ws.append(["Invoice No", "BE Type"])
+    ws.append(["INV-78", "H"])
+    path = tmp_path / "final.xlsx"
+    wb.save(path)
+    assert record_final(db_session, str(path), "BLR/AI/4136/26-27")["read"] is False      # by reference: not found
+    out = record_final(db_session, str(path), "BLR/AI/4136/26-27", job_id=job.id)
+    assert out["read"] is True
+    assert db_session.query(ErpJobSnapshot).filter(ErpJobSnapshot.job_id == job.id, ErpJobSnapshot.kind == "final").count() == 1

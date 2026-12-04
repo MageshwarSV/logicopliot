@@ -653,7 +653,7 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     offset = 0
     chunks = []
     for mode in sorted({c["mode"] for c in sent}):
-        mine = [{"job_no": c["job_no"], "age_days": c["age_days"]} for c in sent if c["mode"] == mode]
+        mine = [{"job_no": c["job_no"], "age_days": c["age_days"], "job_id": c["job_id"]} for c in sent if c["mode"] == mode]
         chunks += [(mode, mine[i:i + PULL_CHUNK]) for i in range(0, len(mine), PULL_CHUNK)]
     for mode, batch in chunks:                   # one login per chunk of PULL_CHUNK jobs
         base = offset
