@@ -30,12 +30,19 @@ logger = logging.getLogger(__name__)
 KIND = "shadow"
 TICK_SECONDS = 60
 RUN_TIMEOUT_SECONDS = 90 * 60
+MAX_RESUMES = 2              # queue engine: a run cut off by a restart goes on, at most this often
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 _started = False
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _engine() -> str:
+    from app.core import erp_learning_queue as lq
+
+    return "queue" if lq.enabled() else "classic"
 
 
 def _aware(d: datetime | None) -> datetime | None:
@@ -52,7 +59,7 @@ def request_run(db, *, limit: int, by: str, stream: str = "") -> dict:
         return {"error": f"a learning run is already {busy.status}", "run": run_out(busy)}
     run = ErpLearningRun(kind=KIND, status="requested", counts={},
                          report={"trigger": "manual", "limit": limit, "stream": stream, "by": by,
-                                 "requested_at": _now().isoformat()})
+                                 "requested_at": _now().isoformat(), "engine": _engine()})
     db.add(run)
     db.commit()
     return {"run": run_out(run)}
@@ -62,7 +69,8 @@ def run_out(r) -> dict:
     rep = r.report or {}
     return {"id": r.id, "status": r.status, "trigger": rep.get("trigger", ""), "by": rep.get("by", ""),
             "limit": rep.get("limit"), "stream": rep.get("stream", ""), "counts": r.counts or {}, "error": r.error or "",
-            "result": rep.get("result"), "progress": rep.get("progress"),
+            "result": rep.get("result"), "progress": rep.get("progress"), "engine": rep.get("engine", "classic"),
+            "resumed": rep.get("resumed", 0),
             "requested_at": rep.get("requested_at"),
             "started_at": r.started_at.isoformat() if r.started_at else None,
             "finished_at": r.finished_at.isoformat() if r.finished_at else None}
@@ -191,8 +199,10 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
         req.status, req.started_at = "running", now
         db.commit()
         rep = req.report or {}
-        execute(req.id, manual=True, limit=int(rep.get("limit") or 1), stream=str(rep.get("stream") or ""))
-        return "manual"
+        manual = rep.get("trigger", "manual") != "night"      # a night run here was resumed after a restart
+        limit = int(rep["limit"]) if rep.get("limit") else (1 if manual else None)
+        execute(req.id, manual=manual, limit=limit, stream=str(rep.get("stream") or ""))
+        return "manual" if manual else "resumed"
     if not learning_enabled(db) or not in_erp_visiting_hours(now, db):
         return "idle"
     last = next((r for r in q.order_by(ErpLearningRun.created_at.desc()).limit(50).all()
@@ -200,7 +210,7 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
     every = timedelta(minutes=schedule(db)["every_minutes"])
     if last is not None and _aware(last.started_at or last.created_at) > now - every:
         return "idle"
-    run = ErpLearningRun(kind=KIND, status="running", started_at=now, counts={}, report={"trigger": "night"})
+    run = ErpLearningRun(kind=KIND, status="running", started_at=now, counts={}, report={"trigger": "night", "engine": _engine()})
     db.add(run)
     db.commit()
     execute(run.id, manual=False, limit=None)
@@ -208,12 +218,32 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
 
 
 def _fail_interrupted(db) -> None:
-    """A restart killed the run that was going: say so, so a new one can start."""
+    """A restart killed the run that was going. Queue engine: the run goes on - its jobs are still
+    on the learning queue (put back first), it is requested again and resumes where it stopped (at
+    most MAX_RESUMES times). Otherwise: say so, so a new one can start. A pull left "running" by the
+    killed process is closed too (it showed as running for ever)."""
     from app.models.erp_learning import ErpLearningRun
 
+    resumed = False
     for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.status == "running").all():
+        rep = dict(r.report or {})
+        if rep.get("engine") == "queue" and int(rep.get("resumed") or 0) < MAX_RESUMES:
+            rep["resumed"] = int(rep.get("resumed") or 0) + 1
+            rep["progress"] = {**(rep.get("progress") or {}), "step": "resuming"}
+            r.report, r.status = rep, "requested"
+            resumed = True
+            continue
+        r.status, r.error, r.finished_at = "failed", "interrupted by a restart of the server", _now()
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "pull", ErpLearningRun.status == "running").all():
         r.status, r.error, r.finished_at = "failed", "interrupted by a restart of the server", _now()
     db.commit()
+    try:
+        from app.core import erp_learning_queue as lq
+
+        if resumed or lq.enabled():
+            lq.requeue_orphans()
+    except Exception:  # noqa: BLE001 - the run then re-plans what it misses
+        logger.warning("learning queue: could not put interrupted jobs back", exc_info=True)
 
 
 def start() -> None:

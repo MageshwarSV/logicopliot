@@ -135,8 +135,10 @@ export interface LearningRun {
   id: string; status: "requested" | "running" | "done" | "failed" | "skipped"; trigger: "night" | "manual" | "";
   by: string; limit: number | null; stream?: string; counts: Partial<Record<"due" | "pulled" | "compared" | "suggested", number>>;
   error: string; requested_at: string | null; started_at: string | null; finished_at: string | null;
-  progress?: { step: "sent" | "login" | "download" | "compare" | "suggest"; done?: number; total?: number; job?: string;
-    jobs?: string[]; at?: string; results?: { job: string; ok: boolean; error: string }[] } | null;
+  /** "queue": its jobs went through the Redis learning queue (L2); resumed = times a restart was survived. */
+  engine?: "classic" | "queue"; resumed?: number;
+  progress?: { step: "sent" | "login" | "download" | "compare" | "suggest" | "resuming"; done?: number; total?: number; job?: string;
+    jobs?: string[]; at?: string; results?: { job: string; ok: boolean; error: string; seconds?: number }[] } | null;
   result?: { due?: { job_no: string; age_days: number; sent?: string }[]; pulls?: { mode: string; error: string; jobs: { job_no: string; error: string; snapshot: string }[] }[]; skipped?: string } | null;
 }
 export const runLearningNow = (limit: number, stream = "") => apiClient.post<LearningRun>("/skills/learning/run-now", { limit, stream }).then((r) => r.data);

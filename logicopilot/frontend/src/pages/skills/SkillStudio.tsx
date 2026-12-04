@@ -1928,7 +1928,9 @@ function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
   const when = r.finished_at || r.started_at || r.requested_at;
   const c = r.counts;
   const who = <><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200"}`}>{RUN_LABEL(r)}</span>
-    {r.trigger === "manual" && r.by && <span> by {r.by}</span>}</>;
+    {r.trigger === "manual" && r.by && <span> by {r.by}</span>}
+    {r.engine === "queue" && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300" title="Its jobs went through the learning queue: a restart does not lose the run">queue</span>}
+    {(r.resumed || 0) > 0 && <span className="ml-1 text-[11px] text-amber-700 dark:text-amber-300">· resumed after a restart</span>}</>;
   if (live) return <RunProgress r={r} who={who} />;
   return (
     <span className="text-xs text-slate-500">
@@ -1941,7 +1943,7 @@ function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
 
 const STEP_TEXT: Record<string, string> = {
   sent: "saving what Cargora sent", login: "logging in to the ERP", download: "downloading from the ERP",
-  compare: "comparing SENT with FINAL", suggest: "suggesting skills",
+  compare: "comparing SENT with FINAL", suggest: "suggesting skills", resuming: "resuming after a restart",
 };
 
 /** The live view of a run that is waiting or going. */
@@ -1962,8 +1964,10 @@ function RunProgress({ r, who }: { r: api.LearningRun; who: ReactNode }) {
       </div>
       {(p?.results || []).length > 0 && (
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
-          {(p?.results || []).slice(-10).map((x) => (
-            <span key={x.job} title={x.error} className={x.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>{x.ok ? "✓" : "✗"} {x.job}</span>
+          {(p?.results || []).slice(-10).map((x, i) => (       // a job tried again shows twice
+            <span key={`${x.job}-${i}`} title={x.error} className={x.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>
+              {x.ok ? "✓" : "✗"} {x.job}{x.seconds ? <span className="text-slate-400"> {Math.round(x.seconds)}s</span> : null}
+            </span>
           ))}
         </div>
       )}

@@ -478,18 +478,37 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
 
 def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
                pull=None, now: datetime | None = None, even_if_off: bool = False, progress=None,
-               stream: str = "") -> dict:
+               stream: str = "", run_id: str = "", queue_client=None) -> dict:
     """Phase 5, learn only: for the jobs due, save SENT (no ERP), pull FINAL from the ERP in ONE login
     per mode (the spare read-only user; only Download Job Data is sent; each job is closed with its
     own Close), and compare. Changes nothing in Cargora's jobs, templates or skills, nothing in the
     ERP. Does nothing while learning is switched off (Skill Studio > Learn & apply) or outside ERP_LEARNING_HOURS (unless any_time).
     `pull` replaces the ERP visit (tests). even_if_off: a person pressed Run now (Skill Studio).
-    progress(dict): told each step as it happens, for Skill Studio's live view."""
+    progress(dict): told each step as it happens, for Skill Studio's live view.
+    run_id / queue_client: with ERP_LEARNING_ENGINE=queue the jobs go through the Redis learning
+    queue under this run (app/core/erp_learning_queue.py) - a restart resumes the run."""
     tell = progress or (lambda _p: None)
+    from app.core import erp_learning_queue as lq
+
+    use_queue = bool(run_id) and (queue_client is not None or lq.enabled())
+    if use_queue:
+        queue_client = queue_client or lq._client()
+        if queue_client is None:
+            return {"skipped": "the learning queue (Redis) is not reachable - learning waits", "engine": "queue"}
+    skip = ""
     if not even_if_off and not learning_enabled(db):
-        return {"skipped": "learning is switched off (Skill Studio > Learn & apply)"}
-    if not any_time and not in_erp_visiting_hours(now, db):
-        return {"skipped": f"outside the learning hours ({hours_text(schedule(db))}, India time)"}
+        skip = "learning is switched off (Skill Studio > Learn & apply)"
+    elif not any_time and not in_erp_visiting_hours(now, db):
+        skip = f"outside the learning hours ({hours_text(schedule(db))}, India time)"
+    if use_queue:
+        again = lq.planned(queue_client, run_id)
+        if again is not None:                    # resumed after a restart: the plan is kept
+            if skip:
+                lq.clear_run(queue_client, run_id)
+                return {"skipped": skip, "engine": "queue"}
+            return _run_queue(db, queue_client, run_id, again, tell=tell, pull=pull, resumed=True)
+    if skip:
+        return {"skipped": skip}
     only = None
     if stream:                                   # a manual run of one stream (its days, or 2 if not ticked)
         only = {stream: wait_days(db).get(stream, 2)}
@@ -507,6 +526,8 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         c["sent"] = out.get("error") or out.get("source")
         if not out.get("error"):
             sent.append(c)
+    if use_queue:
+        return _run_queue(db, queue_client, run_id, cands, sent=sent, tell=tell, pull=pull)
     if pull is None:
         from app.core.erp_final_pull import run_final_pull as pull
     pulls = []
@@ -528,8 +549,27 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
                       "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
                                 "snapshot": (r.get("final") or {}).get("snapshot_id", ""),
                                 "timing": r.get("timing") or {}} for r in rep.get("jobs", [])]})
+    return {"due": cands, "pulls": pulls, **_compare_and_suggest(db, [c["job_id"] for c in sent], tell)}
+
+
+def _run_queue(db: Session, r, run_id: str, cands: list[dict], *, tell, pull=None, sent: list[dict] | None = None,
+               resumed: bool = False) -> dict:
+    """The queue engine: queue the run's jobs (once), download them through the lane, compare, suggest."""
+    from app.core import erp_learning_queue as lq
+
+    if not resumed:
+        lq.plan(r, run_id, sent if sent is not None else cands)
+    pulls = lq.run_lane(db, r, run_id, pull=pull, tell=tell)
+    dropped = lq.clear_run(r, run_id)
+    out = {"due": cands, "pulls": pulls, "engine": "queue", "queue": {**lq.counts(r, run_id), "dropped": dropped,
+                                                                      "resumed": resumed}}
+    return {**out, **_compare_and_suggest(db, [c["job_id"] for c in cands], tell)}
+
+
+def _compare_and_suggest(db: Session, job_ids: list[str], tell) -> dict:
+    """Compare the jobs that now have a FINAL snapshot; then repeated corrections -> draft skills."""
     have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
-        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
+        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_(job_ids))} if job_ids else set()
     tell({"step": "compare", "done": 0, "total": len(have_final)})
     compared = compare_jobs(db, sorted(have_final)) if have_final else {"jobs": 0}
     suggested: dict = {}
@@ -542,4 +582,4 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         except Exception as exc:  # noqa: BLE001 - learning goes on; suggesting is tried again next run
             db.rollback()
             suggested = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
-    return {"due": cands, "pulls": pulls, "compared": compared, "suggested": suggested}
+    return {"compared": compared, "suggested": suggested}

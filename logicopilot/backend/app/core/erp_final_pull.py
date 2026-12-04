@@ -487,7 +487,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    discover: bool = True, accept_portal_prompt: bool = False, dry_click: bool = False,
                    dry_close: bool = False, end_other_session: bool = False, headless: bool = True,
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
-                   password: str | None = None, branch: str | None = None, show_me=None, progress=None) -> dict:
+                   password: str | None = None, branch: str | None = None, show_me=None, progress=None,
+                   next_job=None, on_job_done=None) -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -508,9 +509,15 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     CLOSE_CALLS is learned.
     show_me: phase 8.3 - a step (app/core/erp_screen_tasks.show_me_step) run in the open job instead
     of the Excel pop-up: tab clicks along a work path, outlines and labels drawn on top, a screenshot.
-    Nothing is typed or downloaded; the job is closed with its own Close as always."""
+    Nothing is typed or downloaded; the job is closed with its own Close as always.
+    next_job / on_job_done (the learning queue, L2 2026-12-04): instead of a fixed `jobs` list, ask
+    next_job() for each job after the login ({"job_no", "age_days", ...}; None = no more) and tell
+    on_job_done(item, result) as each one finishes - its FINAL snapshot is already saved then."""
+    feeder = next_job is not None
+    if feeder:
+        jobs = jobs or []
     batch = jobs is not None
-    if batch and (discover or not jobs):
+    if batch and (discover or not (jobs or feeder)):
         raise ValueError("a batch downloads, and needs at least one job")
     if show_me is not None and (batch or discover or not job_no):
         raise ValueError("show me is for one job, by its number")
@@ -606,7 +613,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                         jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "job_no_search", "error",
                                                                    "found_in_list")}
                         _mark("list")
-                    if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(todo)):
+                    if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(results) + 1 if feeder else len(todo)):
                         raise TimeoutError("time limit reached")
                     job = _open_job_window(list_page, ctx, jno)
                     job.route("**/*", report["_job_guard"].handle)
@@ -694,11 +701,34 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                         job_no = report["job_no"] = todo[0]["job_no"] = (report["list"]["jobs_seen"] or [""])[0]
                         if not job_no:
                             raise LookupError("no job in the list to open")
-                for n, item in enumerate(todo):
+                def _items():
+                    if not feeder:
+                        yield from todo
+                        return
+                    while True:                        # the learning queue: one job at a time
+                        it = next_job()
+                        if it is None:
+                            return
+                        yield it
+
+                for n, item in enumerate(_items()):
                     if progress:                       # Skill Studio shows "downloading 2 of 5: BLR/AI/..."
                         progress({"step": "download", "job": item["job_no"], "done": n, "total": len(todo)})
                     jr = _one(item, mod_page)
                     results.append(jr)
+                    if feeder:
+                        # saved now, not after logout: a restart never loses a downloaded job
+                        if (jr.get("download") or {}).get("saved") and not jr["error"]:
+                            try:
+                                jr["final"] = record_final(db, jr["download"]["saved"], jr["job_no"],
+                                                           template_id=template_id)
+                            except Exception as exc:  # noqa: BLE001
+                                db.rollback()
+                                jr["final"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+                        try:
+                            on_job_done(item, jr)
+                        except Exception:  # noqa: BLE001 - the queue's bookkeeping never stops the ERP visit
+                            logger.warning("learning queue: on_job_done failed", exc_info=True)
                     if progress:
                         progress({"step": "download", "job": item["job_no"], "done": n + 1, "total": len(todo),
                                   "last": {"job": item["job_no"],                 # downloaded = the file is saved; it
@@ -744,7 +774,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     for k in ("_guard", "_job_guard", "_signing_out", "_in_popup", "_closing", "_portal_ok"):
         report.pop(k, None)
     for jr in results:
-        if (jr.get("download") or {}).get("saved") and not jr["error"]:
+        if (jr.get("download") or {}).get("saved") and not jr["error"] and "final" not in jr:
             try:
                 jr["final"] = record_final(db, jr["download"]["saved"], jr["job_no"], template_id=template_id)
             except Exception as exc:  # noqa: BLE001 - the file is kept; reading can be run again

@@ -336,3 +336,18 @@ def test_show_me_clicks_the_path_outlines_fields_and_types_nothing(db_session, e
     assert not any("DownloadJobData" in p or "SaveJob" in p or p == "/ImpDoc/ImpDoc.aspx" for p in posts)
     run = db_session.get(ErpLearningRun, r["run_id"])
     assert run.kind == "show_me" and run.report["task"] == "BONDS_CERTIFICATES" and run.report["show_me"]["fields"]
+
+
+def test_jobs_from_the_learning_queue_one_at_a_time_in_one_login(db_session, erp_x, tmp_path, monkeypatch):
+    monkeypatch.setattr(fp, "CLOSE_CALLS", {"/impdoc/impdoc.aspx/releaselock"})
+    monkeypatch.setattr(fp.get_settings(), "uploads_dir", str(tmp_path))
+    waiting = [{"job_no": "AI-001", "age_days": 200, "_item": "i1"}, {"job_no": "AI-002", "age_days": 90, "_item": "i2"}]
+    done = []
+    r = fp.run_final_pull(db_session, url=f"{erp_x}/Login", user="liveimpex", password="pw", discover=False,
+                          accept_portal_prompt=True, next_job=lambda: waiting.pop(0) if waiting else None,
+                          on_job_done=lambda item, jr: done.append((item["_item"], bool(jr["download"].get("saved")),
+                                                                      "final" in jr)))
+    assert r["error"] == "", r
+    assert done == [("i1", True, True), ("i2", True, True)]                  # told as each finished, FINAL already read
+    assert sum(1 for m, p in fake._Erp.hits if m == "GET" and p.startswith("/Home")) <= 2          # logged in once
+    assert r["logged_out"] and [j["job_no"] for j in r["jobs"]] == ["AI-001", "AI-002"]
