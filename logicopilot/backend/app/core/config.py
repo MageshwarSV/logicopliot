@@ -179,6 +179,11 @@ class Settings(BaseSettings):
     # ... and all runs together stop at this many Google searches a calendar month (IST), under the
     # 1,000 free Text Search requests Google gives each month - so the agent never costs money.
     sales_collect_monthly_searches: int = 900
+    # Sales portal phone app (PWA) push notifications - Web Push VAPID keys (app/core/web_push.py).
+    # Make them once with `venv/bin/python -m app.core.web_push`; empty = notifications off.
+    sales_push_vapid_public: str = ""
+    sales_push_vapid_private: str = ""
+    sales_push_subject: str = "https://axioralabs.ai"
 
     # Outbound email for Production Support alerts (app/core/support_alerts.py). Empty host =
     # alerts are still raised and shown on the support screen, just not emailed. Port 465 =

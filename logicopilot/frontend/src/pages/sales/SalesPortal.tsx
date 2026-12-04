@@ -7,11 +7,12 @@ import { Link, NavLink, Route, Routes, useNavigate, useParams, useSearchParams }
 import { useAuth } from "../../auth/useAuth";
 import { apiError } from "../../api/onboardingTemplate";
 import * as S from "../../api/sales";
+import * as Pwa from "./salesPwa";
 import { formatDate, formatDateTime, formatTime } from "../../utils/dateTime";
 import {
   AlarmIcon, ArrowLeft, BarsIcon, BoardIcon, BriefIcon, CalIcon, Card, ChartIcon, CheckIcon, ChevronRight, Chip, Empty,
   ErrorLine, HomeIcon, ListIcon, Loading, Logo, LogoutIcon, MonitorIcon, PageTitle, PencilIcon, PersonIcon, PhoneIcon,
-  PinIcon, PlaneIcon, PlusIcon, SearchIcon, Sheet, StageBadge, TempBadge, TrophyIcon, UploadIcon, UsersIcon,
+  BellIcon, PinIcon, PlaneIcon, XIcon, PlusIcon, SearchIcon, Sheet, StageBadge, TempBadge, TrophyIcon, UploadIcon, UsersIcon,
   WalletIcon, WhatsAppIcon, btnBad, btnGood, btnOutline, btnPrimary, btnSoft, cx, inputCls, labelCls, money,
 } from "./salesUi";
 
@@ -147,6 +148,7 @@ function TodayView() {
   const nextCall = data.late[0] ?? data.due[0] ?? data.new[0];
   return (
     <div>
+      <GetAppBanner />
       <PageTitle title="Today" sub="Your calls, meetings and follow-ups."
                  right={<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-violet-200 bg-white px-3 py-1.5 text-sm font-semibold text-violet-700"><CalIcon className="h-4 w-4" />{WEEKDAY.format(new Date())}</span>} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -418,7 +420,7 @@ function LeadView() {
                   : !closed && <button type="button" className="text-sm font-semibold text-violet-700" onClick={() => setSheet("qualify")}>Ask now</button>}>
             <dl className="divide-y divide-slate-100 text-sm">
               <QRow icon={<PlaneIcon className="h-4 w-4" />} label="Work streams" value={S.STREAMS.filter((s) => lead.streams[s]).join(", ")} />
-              <QRow icon={<BarsIcon className="h-4 w-4" />} label="Jobs per month" value={S.STREAMS.filter((s) => lead.streams[s]).map((s) => `${s}: ${lead.streams[s]}`).join(", ")} />
+              <QRow icon={<BarsIcon className="h-4 w-4" />} label="Jobs per month" value={lead.jobs_total ? String(lead.jobs_total) : ""} />
               <QRow icon={<MonitorIcon className="h-4 w-4" />} label="ERP / software" value={lead.erp} />
               <QRow icon={<UsersIcon className="h-4 w-4" />} label="Data-entry people" value={lead.data_entry_staff == null ? "" : String(lead.data_entry_staff)} />
               <QRow icon={<PersonIcon className="h-4 w-4" />} label="Decision maker" value={lead.decision_maker} />
@@ -608,7 +610,8 @@ function TempPicker({ value, onChange }: { value: string; onChange: (v: string) 
 }
 
 function Qualify({ lead, onSave }: { lead: S.LeadFull; onSave: (b: Parameters<typeof S.qualify>[1]) => void }) {
-  const [streams, setStreams] = useState<Record<string, string>>(Object.fromEntries(S.STREAMS.map((s) => [s, lead.streams[s] ? String(lead.streams[s]) : ""])));
+  const [streams, setStreams] = useState<Record<string, boolean>>(Object.fromEntries(S.STREAMS.map((s) => [s, !!lead.streams[s]])));
+  const [jobs, setJobs] = useState(lead.jobs_total ? String(lead.jobs_total) : "");
   const [erp, setErp] = useState(lead.erp);
   const [staff, setStaff] = useState(lead.data_entry_staff == null ? "" : String(lead.data_entry_staff));
   const [dm, setDm] = useState(lead.decision_maker);
@@ -619,13 +622,24 @@ function Qualify({ lead, onSave }: { lead: S.LeadFull; onSave: (b: Parameters<ty
   return (
     <div className="space-y-5">
       <div>
-        <p className="mb-2 text-sm font-semibold text-slate-900">1 & 2. Which work, and how many jobs a month in each?</p>
-        <div className="grid grid-cols-2 gap-3">
+        <p className="mb-2 text-sm font-semibold text-slate-900">1. Which work do they do?</p>
+        <div className="space-y-2">
           {S.STREAMS.map((s) => (
-            <Field key={s} label={s}><input className={inputCls} inputMode="numeric" placeholder="jobs / month" value={streams[s]} onChange={(e) => setStreams({ ...streams, [s]: num(e.target.value) })} /></Field>
+            <div key={s} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2">
+              <span className="text-[15px] font-medium text-slate-800">{s}</span>
+              <div className="grid shrink-0 grid-cols-2 gap-1.5">
+                <button type="button" onClick={() => setStreams({ ...streams, [s]: true })}
+                        className={cx("min-h-10 w-16 rounded-lg text-sm font-semibold", streams[s] ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600")}>Yes</button>
+                <button type="button" onClick={() => setStreams({ ...streams, [s]: false })}
+                        className={cx("min-h-10 w-16 rounded-lg text-sm font-semibold", !streams[s] ? "bg-slate-700 text-white" : "bg-slate-100 text-slate-600")}>No</button>
+              </div>
+            </div>
           ))}
         </div>
       </div>
+      <Field label="2. Total jobs per month (all work together)">
+        <input className={inputCls} inputMode="numeric" placeholder="e.g. 300" value={jobs} onChange={(e) => setJobs(num(e.target.value))} />
+      </Field>
       <Field label="3. Which ERP or software?">
         <input className={inputCls} list="erp-list" value={erp} onChange={(e) => setErp(e.target.value)} />
         <datalist id="erp-list"><option value="Live IMPEX (Softlink)" /><option value="ICEGATE only" /><option value="Excel" /><option value="Own software" /></datalist>
@@ -638,7 +652,7 @@ function Qualify({ lead, onSave }: { lead: S.LeadFull; onSave: (b: Parameters<ty
       </div>
       <TempPicker value={interest} onChange={setInterest} />
       <button type="button" className={cx(btnPrimary, "w-full")} onClick={() => onSave({
-        streams, erp, data_entry_staff: staff ? Number(staff) : null, decision_maker: dm, contact_name: contact, contact_role: role, interest,
+        streams, jobs_month: jobs ? Number(jobs) : null, erp, data_entry_staff: staff ? Number(staff) : null, decision_maker: dm, contact_name: contact, contact_role: role, interest,
       })}>Save answers</button>
     </div>
   );
@@ -846,7 +860,7 @@ function AnalysisView() {
   if (!data) return <Loading />;
   const f = data.funnel;
   const funnel: [string, number][] = [["Leads", f.leads], ["Called", f.called], ["Qualified", f.qualified], ["Met", f.meetings], ["Demo", f.demos], ["Won", f.won]];
-  const maxStream = Math.max(0, ...data.streams.map((s) => s.jobs));
+  const maxStream = Math.max(0, ...data.streams.map((s) => s.leads));
   const maxErp = Math.max(0, ...data.erps.map((e) => e.leads));
   const maxLost = Math.max(0, ...data.lost_reasons.map((e) => e.leads));
   /** On a phone one tab shows at a time; on a desktop every panel shows. */
@@ -900,8 +914,8 @@ function AnalysisView() {
           </p>
         </Card>
 
-        <Card title="Jobs a month by stream" className={on("overview", "market")}>
-          {data.streams.map((s) => <HBar key={s.stream} label={`${s.stream} · ${s.leads} broker${s.leads === 1 ? "" : "s"}`} value={s.jobs} max={maxStream} right={s.jobs.toLocaleString("en-IN")} />)}
+        <Card title="Brokers by stream" className={on("overview", "market")}>
+          {data.streams.map((s) => <HBar key={s.stream} label={s.stream} value={s.leads} max={maxStream} right={`${s.leads} broker${s.leads === 1 ? "" : "s"}`} />)}
         </Card>
 
         <Card title="ERP / software used" className={on("market")}>
@@ -1162,6 +1176,101 @@ function CollectCard() {
   );
 }
 
+// ------------------------------------------------------------------ phone app & notifications
+
+const openAppSheet = () => window.dispatchEvent(new Event("sales:app-sheet"));
+
+/** On Today, in a phone browser only: the app is not installed yet. Hidden inside the installed app. */
+function GetAppBanner() {
+  const [hidden, setHidden] = useState(() => Pwa.isInstalled() || localStorage.getItem("sales-app-banner") === "no");
+  if (hidden) return null;
+  return (
+    <div className="mb-4 flex items-center gap-3 rounded-2xl bg-violet-50 p-3 lg:hidden">
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-600 text-white"><BellIcon className="h-5 w-5" /></span>
+      <button type="button" onClick={openAppSheet} className="min-w-0 flex-1 text-left">
+        <span className="block text-sm font-semibold text-slate-900">Put Axiora Sales on your phone</span>
+        <span className="block text-xs text-slate-600">Opens like an app, reminds you of calls and meetings.</span>
+      </button>
+      <button type="button" aria-label="Hide" onClick={() => { localStorage.setItem("sales-app-banner", "no"); setHidden(true); }}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-violet-100"><XIcon className="h-4 w-4" /></button>
+    </div>
+  );
+}
+
+function AppSheetBody() {
+  const [, force] = useState(0);
+  const [status, setStatus] = useState<S.PushStatus | null>(null);
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const installed = Pwa.isInstalled();
+  const ios = Pwa.isIos();
+
+  const refresh = useCallback(async () => {
+    const sub = await Pwa.currentSub().catch(() => null);
+    const st = await S.getPush(sub?.endpoint ?? "").catch(() => null);
+    setStatus(st);
+    setOn(!!sub && !!st?.this_phone);
+  }, []);
+  useEffect(() => { refresh(); return Pwa.onPwaChange(() => force((n) => n + 1)); }, [refresh]);
+
+  const run = async (f: () => Promise<void>, ok: string) => {
+    setBusy(true); setMsg(null);
+    try { await f(); setMsg({ ok: true, text: ok }); } catch (e) { setMsg({ ok: false, text: e instanceof Error && !("response" in e) ? e.message : apiError(e, "Something went wrong.") }); }
+    setBusy(false);
+    refresh();
+  };
+
+  return (
+    <div className="space-y-5">
+      <section>
+        <h3 className="mb-2 font-semibold text-slate-900">The app</h3>
+        {installed ? (
+          <p className="flex items-center gap-2 text-sm text-emerald-700"><CheckIcon className="h-5 w-5" />Installed - you are using the app.</p>
+        ) : Pwa.canInstall() ? (
+          <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy}
+                  onClick={() => run(async () => { if (!(await Pwa.install())) throw new Error("Not installed."); }, "Installed. Open Axiora Sales from your home screen.")}>
+            Install the app
+          </button>
+        ) : ios ? (
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
+            <li>Open this page in <b>Safari</b>.</li>
+            <li>Tap the <b>Share</b> button (square with an arrow).</li>
+            <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+            <li>Open <b>Axiora Sales</b> from the home screen and turn on notifications there.</li>
+          </ol>
+        ) : (
+          <p className="text-sm text-slate-700">Open the browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.</p>
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-1 font-semibold text-slate-900">Notifications</h3>
+        <p className="mb-3 text-sm text-slate-500">Morning summary at 9:00, 30 minutes before your meetings, when a call-back is due, and when someone books a meeting or gives a lead to you.</p>
+        {status && !status.configured ? (
+          <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Not set up on the server yet - ask the admin.</p>
+        ) : ios && !installed ? (
+          <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">On iPhone, notifications work inside the installed app. Add it to the Home Screen first (above).</p>
+        ) : !Pwa.pushSupported() ? (
+          <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">This browser cannot show notifications. Use Chrome on Android or the installed app on iPhone.</p>
+        ) : on ? (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button type="button" className={btnPrimary} disabled={busy} onClick={() => run(Pwa.sendTest, "Sent. Tap it - it should open Meetings.")}>Send a test</button>
+            <button type="button" className={btnOutline} disabled={busy} onClick={() => run(Pwa.turnOff, "Notifications off on this phone.")}>Turn off</button>
+          </div>
+        ) : (
+          <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy || !status}
+                  onClick={() => run(() => Pwa.turnOn(status!.public_key), "Notifications on. Send a test to check.")}>
+            <BellIcon className="h-5 w-5" />Turn on notifications
+          </button>
+        )}
+        {msg && <p className={cx("mt-3 text-sm", msg.ok ? "text-emerald-700" : "text-rose-600")}>{msg.text}</p>}
+        {status && status.phones > 0 && <p className="mt-2 text-xs text-slate-400">On for {status.phones} device{status.phones === 1 ? "" : "s"} of yours.</p>}
+      </section>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ shell
 
 const NAV: { to: string; label: string; icon: (p: { className?: string }) => ReactNode; desktopOnly?: boolean }[] = [
@@ -1178,7 +1287,15 @@ export function SalesPortal() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
   const [menu, setMenu] = useState(false);
+  const [appSheet, setAppSheet] = useState(false);
   const name = user?.full_name || user?.email || "";
+  useEffect(() => {
+    Pwa.setupSalesPwa();
+    const open = () => setAppSheet(true);
+    window.addEventListener("sales:app-sheet", open);
+    if (Pwa.isInstalled()) S.getPush().then((p) => Pwa.setBadge(p.badge)).catch(() => {});
+    return () => window.removeEventListener("sales:app-sheet", open);
+  }, []);
   const signOut = async () => { await logout(); nav("/login"); };
   return (
     <div className="min-h-dvh overflow-x-hidden bg-white text-slate-900 lg:bg-slate-50">
@@ -1202,6 +1319,7 @@ export function SalesPortal() {
           ))}
         </nav>
         <div className="mt-auto border-t border-slate-100 pt-4">
+          <button type="button" onClick={() => setAppSheet(true)} className="mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><BellIcon className="h-5 w-5" />App &amp; notifications</button>
           {user?.role === "super_admin" && <Link to="/super-admin" className="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"><BriefIcon className="h-5 w-5" />Super Admin</Link>}
           <div className="flex items-center gap-3 px-3 py-2">
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1)}</span>
@@ -1246,9 +1364,13 @@ export function SalesPortal() {
         <div className="space-y-1" onClick={() => setMenu(false)}>
           <MenuLink to="/sales/pipeline" icon={<BoardIcon />}>Pipeline board</MenuLink>
           <MenuLink to="/sales/import" icon={<UploadIcon />}>Import a list</MenuLink>
+          <button type="button" onClick={() => setAppSheet(true)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left text-[15px] font-medium text-slate-800 hover:bg-slate-50"><span className="text-slate-500"><BellIcon /></span>App &amp; notifications</button>
           {user?.role === "super_admin" && <MenuLink to="/super-admin" icon={<BriefIcon />}>Super Admin</MenuLink>}
           <button type="button" onClick={signOut} className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left text-[15px] font-medium text-rose-600 hover:bg-rose-50"><LogoutIcon />Sign out</button>
         </div>
+      </Sheet>
+      <Sheet open={appSheet} onClose={() => setAppSheet(false)} title="App & notifications">
+        {appSheet && <AppSheetBody />}
       </Sheet>
     </div>
   );

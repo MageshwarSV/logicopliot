@@ -8,7 +8,7 @@ Only the `sales` role and the Super Admin (app/models/sales.py). Mobile-first: e
   GET  /sales/leads/{id}                  one lead with its calls, notes and meetings
   PATCH /sales/leads/{id}                 change its details
   POST /sales/leads/{id}/call             the outcome of a call (one tap) - moves the stage
-  POST /sales/leads/{id}/qualify          streams + jobs per month, ERP, staff, decision maker
+  POST /sales/leads/{id}/qualify          streams (yes / no) + total jobs a month, ERP, staff, decision maker
   POST /sales/leads/{id}/appointments     book a meeting for someone
   PATCH /sales/appointments/{id}          the meeting happened (or not)
   POST /sales/leads/{id}/stage            pilot / won / lost (with a reason) by hand
@@ -18,7 +18,9 @@ Only the `sales` role and the Super Admin (app/models/sales.py). Mobile-first: e
   GET  /sales/analysis                    market size, pipeline value, conversion, lost reasons
   GET  /sales/collect                     the collecting agent: is it set up, its last runs
   POST /sales/collect                     start a run (Super Admin) - Google Maps (free cap) / OpenStreetMap + websites
-  POST /sales/leads/parse-pdf             read the Customs licensed-broker list PDF into rows (then import)"""
+  POST /sales/leads/parse-pdf             read the Customs licensed-broker list PDF into rows (then import)
+  GET  /sales/push                        phone notifications: are they set up, the server's public key, mine on?
+  POST /sales/push                        turn this phone's notifications on / off, or send it a test"""
 from __future__ import annotations
 
 import re
@@ -32,9 +34,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
-from app.core import sales_collector
+from app.core import sales_collector, sales_push
 from app.core.config import get_settings
-from app.models.sales import STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesLead
+from app.models.sales import STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesLead, SalesPushSubscription
 from app.models.user import SALES, SUPER_ADMIN, User
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -47,6 +49,11 @@ PAGES_PER_JOB = 10
 PRICE_PER_PAGE = 2.50
 OUTCOMES = ("no_answer", "busy", "call_back", "interested", "not_interested", "wrong_number")
 OPEN_STAGES = ("new", "called", "qualified", "appointment", "demo", "pilot")
+
+
+def _sessions(db: Session) -> sessionmaker:
+    """A session factory on the same database, for work after the reply (BackgroundTasks)."""
+    return sessionmaker(bind=db.get_bind(), autoflush=False)
 
 
 def _name(u: User) -> str:
@@ -67,7 +74,10 @@ def phone_key(phone: str) -> str:
 
 
 def jobs_total(lead: SalesLead) -> int:
-    return sum(int(v or 0) for v in (lead.streams or {}).values())
+    """The total jobs a month. Leads answered before 2026-12-05 had a number per stream: their sum."""
+    if lead.jobs_month is not None:
+        return lead.jobs_month
+    return sum(v for v in (lead.streams or {}).values() if isinstance(v, int) and not isinstance(v, bool))
 
 
 def monthly_value(lead: SalesLead) -> float:
@@ -82,7 +92,7 @@ def score(lead: SalesLead) -> int:
     s = min(jobs_total(lead) // 10, 50)
     if re.search(r"impex|softlink", lead.erp or "", re.I):
         s += 20
-    if int((lead.streams or {}).get("Air Import") or 0) > 0:
+    if (lead.streams or {}).get("Air Import"):
         s += 10
     s += {"hot": 20, "warm": 10}.get(lead.interest, 0)
     return s
@@ -119,7 +129,7 @@ def lead_out(lead: SalesLead) -> dict:
         "address": lead.address, "phone": lead.phone, "alt_phone": lead.alt_phone, "email": lead.email,
         "website": lead.website, "contact_name": lead.contact_name, "contact_role": lead.contact_role,
         "source": lead.source, "source_ref": lead.source_ref, "stage": lead.stage, "owner_id": lead.owner_id,
-        "owner_name": lead.owner_name, "streams": lead.streams or {}, "jobs_total": jobs_total(lead), "erp": lead.erp,
+        "owner_name": lead.owner_name, "streams": lead.streams or {}, "jobs_month": lead.jobs_month, "jobs_total": jobs_total(lead), "erp": lead.erp,
         "data_entry_staff": lead.data_entry_staff, "decision_maker": lead.decision_maker, "interest": lead.interest,
         "next_action_at": _iso(lead.next_action_at), "next_action_note": lead.next_action_note,
         "lost_reason": lead.lost_reason, "do_not_call": lead.do_not_call, "notes": lead.notes, "score": lead.score,
@@ -161,9 +171,14 @@ def _duplicate(db: Session, company: str, phone: str, exclude: str | None = None
 
 
 def _clean_streams(streams: dict | None) -> dict:
-    out = {}
+    """{stream: yes}. A yes is true / "yes"; a number (older lists, imports) is kept as that stream's jobs."""
+    out: dict = {}
     for k, v in (streams or {}).items():
         if k in STREAMS:
+            if isinstance(v, bool) or (isinstance(v, str) and v.strip().lower() in ("yes", "y", "true", "no", "n", "false", "")):
+                if v is True or (isinstance(v, str) and v.strip().lower() in ("yes", "y", "true")):
+                    out[k] = True
+                continue
             try:
                 n = int(v or 0)
             except (TypeError, ValueError):
@@ -193,6 +208,7 @@ class LeadIn(BaseModel):
     owner_id: str | None = None
     source_ref: str = ""
     streams: dict | None = None
+    jobs_month: int | None = None
     erp: str = ""
 
 
@@ -207,6 +223,7 @@ def _new_lead(db: Session, data: LeadIn, user: User, source: str) -> SalesLead:
         setattr(lead, k, (getattr(data, k) or "").strip())
     lead.city = lead.city or "Chennai"
     lead.streams = _clean_streams(data.streams)
+    lead.jobs_month = data.jobs_month if data.jobs_month and data.jobs_month > 0 else None
     owner = db.get(User, data.owner_id) if data.owner_id else (user if user.role == SALES else None)
     if owner is not None and owner.role in (SALES, SUPER_ADMIN):
         lead.owner_id, lead.owner_name = owner.id, _name(owner)
@@ -347,8 +364,10 @@ class LeadPatch(BaseModel):
 
 
 @router.patch("/leads/{lead_id}")
-def patch_lead(lead_id: str, payload: LeadPatch, db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
+def patch_lead(lead_id: str, payload: LeadPatch, background: BackgroundTasks, db: Session = Depends(get_db),
+               user: User = Depends(_team)) -> dict:
     lead = _lead(db, lead_id)
+    old_owner = lead.owner_id
     data = payload.model_dump(exclude_unset=True)
     if "company" in data or "phone" in data:
         dup = _duplicate(db, data.get("company", lead.company), data.get("phone", lead.phone), exclude=lead.id)
@@ -368,6 +387,9 @@ def patch_lead(lead_id: str, payload: LeadPatch, db: Session = Depends(get_db), 
         _log(db, lead, user, "note", "Marked: do not call")
     lead.score = score(lead)
     db.commit()
+    if lead.owner_id and lead.owner_id != old_owner and lead.owner_id != user.id:
+        background.add_task(sales_push.notify_later, _sessions(db), [lead.owner_id], "A lead for you",
+                            f"{_name(user)} gave you {lead.company}.", f"/sales/lead/{lead.id}", f"lead-{lead.id}")
     return lead_out(lead)
 
 
@@ -413,6 +435,7 @@ def log_call(lead_id: str, payload: CallIn, db: Session = Depends(get_db), user:
 
 class QualifyIn(BaseModel):
     streams: dict
+    jobs_month: int | None = None
     erp: str = ""
     data_entry_staff: int | None = None
     decision_maker: str = ""
@@ -424,11 +447,20 @@ class QualifyIn(BaseModel):
 
 @router.post("/leads/{lead_id}/qualify")
 def qualify(lead_id: str, payload: QualifyIn, db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
-    """The 5 questions: streams with jobs per month, ERP, data-entry staff, decision maker, interest."""
+    """The 5 questions: which streams (yes / no) and the total jobs a month, ERP, data-entry staff,
+    decision maker, interest."""
     lead = _lead(db, lead_id)
     lead.streams = _clean_streams(payload.streams)
     if not lead.streams:
-        raise HTTPException(status_code=400, detail="Give the jobs per month for at least one stream.")
+        raise HTTPException(status_code=400, detail="Pick at least one: Air Import, Air Export, Sea Import or Sea Export.")
+    if payload.jobs_month is not None:
+        if payload.jobs_month <= 0:
+            raise HTTPException(status_code=400, detail="Total jobs a month must be more than 0.")
+        lead.jobs_month = payload.jobs_month
+    elif any(v is True for v in lead.streams.values()):
+        raise HTTPException(status_code=400, detail="Give the total jobs a month.")
+    else:
+        lead.jobs_month = None              # an older screen: a number per stream
     lead.erp = payload.erp.strip()
     lead.data_entry_staff = payload.data_entry_staff
     lead.decision_maker = payload.decision_maker.strip()
@@ -437,7 +469,7 @@ def qualify(lead_id: str, payload: QualifyIn, db: Session = Depends(get_db), use
             setattr(lead, k, getattr(payload, k).strip())
     if payload.interest in ("hot", "warm", "cold"):
         lead.interest = payload.interest
-    summary = ", ".join(f"{k} {v}/month" for k, v in lead.streams.items())
+    summary = ", ".join(lead.streams) + f" - {jobs_total(lead)} jobs/month"
     _log(db, lead, user, "note", f"Qualified: {summary}; ERP {lead.erp or '?'}; {lead.data_entry_staff or '?'} data-entry staff"
          + (f"; {payload.note.strip()}" if payload.note.strip() else ""))
     _move(db, lead, user, "qualified")
@@ -455,7 +487,8 @@ class AppointmentIn(BaseModel):
 
 
 @router.post("/leads/{lead_id}/appointments")
-def book(lead_id: str, payload: AppointmentIn, db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
+def book(lead_id: str, payload: AppointmentIn, background: BackgroundTasks, db: Session = Depends(get_db),
+         user: User = Depends(_team)) -> dict:
     lead = _lead(db, lead_id)
     who = db.get(User, payload.with_id) if payload.with_id else user
     if who is None or who.role not in (SALES, SUPER_ADMIN):
@@ -468,6 +501,10 @@ def book(lead_id: str, payload: AppointmentIn, db: Session = Depends(get_db), us
     _move(db, lead, user, "appointment")
     lead.next_action_at, lead.next_action_note = payload.at, f"Meeting ({_name(who)})"
     db.commit()
+    if who.id != user.id:
+        background.add_task(sales_push.notify_later, _sessions(db), [who.id], "Meeting booked for you",
+                            f"{lead.company}, {when}" + (f" - {a.place}" if a.place else ""), f"/sales/lead/{lead.id}",
+                            f"meet-{a.id}")
     return appt_out(a, lead)
 
 
@@ -609,9 +646,10 @@ def analysis(db: Session = Depends(get_db), _u: User = Depends(_team)) -> dict:
         st["jobs"] += jobs_total(r)
         st["monthly_value"] = round(st["monthly_value"] + monthly_value(r), 2)
         for k, v in (r.streams or {}).items():
-            streams[k] += int(v or 0)
+            if isinstance(v, int) and not isinstance(v, bool):
+                streams[k] += v                 # jobs per stream: only older answers had them
             stream_leads[k] += 1
-        if r.streams:
+        if jobs_total(r):
             known += 1
         if r.erp:
             erps[r.erp.strip()] += 1
@@ -731,3 +769,70 @@ async def parse_pdf(file: UploadFile = File(...), _u: User = Depends(_team)) -> 
     if not rows:
         raise HTTPException(status_code=400, detail="No table with a Name column was found in this PDF. If it is a scan, paste the list instead.")
     return {"rows": rows[:5000], "count": len(rows)}
+
+
+# ---------------------------------------------------------------- phone notifications
+
+class PushKeys(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str
+    keys: PushKeys
+
+
+class PushIn(BaseModel):
+    action: str                                  # subscribe | unsubscribe | test
+    subscription: PushSubscriptionIn | None = None
+    user_agent: str = ""
+
+
+@router.get("/push")
+def push_status(endpoint: str = "", db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
+    """Is it set up on this server, its public key, and is this phone (endpoint) / any phone of mine on."""
+    mine = db.query(SalesPushSubscription).filter(SalesPushSubscription.user_id == user.id)
+    this = bool(endpoint) and mine.filter(SalesPushSubscription.endpoint_hash == sales_push.endpoint_hash(endpoint)).count() > 0
+    return {"configured": sales_push.configured(), "public_key": get_settings().sales_push_vapid_public,
+            "phones": mine.count(), "this_phone": this, "badge": sales_push.badge_for(db, user.id)}
+
+
+@router.post("/push")
+def push_action(payload: PushIn, db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
+    """subscribe: keep this phone (one row per endpoint; a phone that changes hands moves to the new person).
+    unsubscribe: forget it. test: send a notification to this phone now - it opens Meetings, not this page,
+    so a tap shows the app really opened from the notification."""
+    if not sales_push.configured():
+        raise HTTPException(status_code=400, detail="Notifications are not set up on this server yet.")
+    sub = payload.subscription
+    if payload.action in ("subscribe", "unsubscribe", "test") and sub is None:
+        raise HTTPException(status_code=400, detail="This phone's subscription is missing.")
+    h = sales_push.endpoint_hash(sub.endpoint)
+    row = db.query(SalesPushSubscription).filter(SalesPushSubscription.endpoint_hash == h).first()
+    if payload.action == "subscribe":
+        if not sub.endpoint.startswith("https://"):
+            raise HTTPException(status_code=400, detail="Not a valid push address.")
+        if row is None:
+            row = SalesPushSubscription(endpoint=sub.endpoint, endpoint_hash=h)
+            db.add(row)
+        row.user_id, row.user_name = user.id, _name(user)
+        row.p256dh, row.auth = sub.keys.p256dh[:255], sub.keys.auth[:64]
+        row.user_agent, row.fail_count = payload.user_agent[:255], 0
+        db.commit()
+        return {"ok": True, "on": True}
+    if payload.action == "unsubscribe":
+        if row is not None and row.user_id == user.id:
+            db.delete(row)
+            db.commit()
+        return {"ok": True, "on": False}
+    if payload.action == "test":
+        if row is None or row.user_id != user.id:
+            raise HTTPException(status_code=400, detail="Turn notifications on for this phone first.")
+        msg = {"title": "Notifications work", "body": "Tap to open your meetings.", "url": "/sales/meetings",
+               "tag": "test", "badge": sales_push.badge_for(db, user.id)}
+        sent, _ = sales_push.send_to(db, [row], msg)
+        if not sent:
+            raise HTTPException(status_code=502, detail="The phone's push service did not accept it. Turn notifications off and on again.")
+        return {"ok": True, "sent": sent}
+    raise HTTPException(status_code=400, detail="Action is subscribe, unsubscribe or test.")

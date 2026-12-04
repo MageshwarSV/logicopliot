@@ -289,6 +289,24 @@ def mark_stale(db: Session) -> None:
     db.commit()
 
 
+def _tell_starter(db: Session, run_id: str) -> None:
+    """A phone notification to whoever started the run (app/core/sales_push.py). Never raises."""
+    try:
+        from app.core import sales_push
+
+        run = db.get(SalesCollectRun, run_id)
+        if run is None or not run.started_by_id or not sales_push.configured():
+            return
+        if run.status == "done":
+            body = f"{run.added} new leads, details filled on {run.updated}."
+        else:
+            body = (run.error or "It stopped.")[:200]
+        sales_push.notify(db, [run.started_by_id], "Collecting agent finished" if run.status == "done"
+                          else "Collecting agent stopped", body, "/sales/import", f"collect-{run.id}")
+    except Exception:  # noqa: BLE001
+        log.exception("sales collector notification failed")
+
+
 def run_collection(run_id: str, session_factory: sessionmaker, client: httpx.Client | None = None) -> None:
     """The background run: Google searches -> keep the trade's Chennai businesses -> read their
     websites -> import (duplicates only fill blanks). Counts are saved as it goes."""
@@ -366,4 +384,5 @@ def run_collection(run_id: str, session_factory: sessionmaker, client: httpx.Cli
     finally:
         if own_client:
             client.close()
+        _tell_starter(db, run_id)
         db.close()

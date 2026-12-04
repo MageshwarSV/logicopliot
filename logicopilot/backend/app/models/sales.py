@@ -4,12 +4,14 @@ Not customer data: no tenant. Only the `sales` role and the Super Admin reach it
 SalesLead      one company (a customs broker / forwarder), its stage and what we learned on calls
 SalesActivity  what happened: a call and its outcome, a note, a stage change, a meeting
 SalesAppointment  a meeting Visha (or anyone) booked for the person who will go
-SalesCollectRun   one run of the collecting agent (Google Maps listings + company websites)"""
+SalesCollectRun   one run of the collecting agent (Google Maps listings + company websites)
+SalesPushSubscription  a phone / browser that allowed sales notifications (app/core/sales_push.py)
+SalesPushLog      "already sent" marks for scheduled notifications"""
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -44,7 +46,8 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     stage: Mapped[str] = mapped_column(String(20), nullable=False, default="new", index=True)
     owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     owner_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    streams: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    streams: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)   # {"Air Import": true, ...} = does this work
+    jobs_month: Mapped[int | None] = mapped_column(Integer, nullable=True)        # total jobs a month, all streams together
     erp: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     data_entry_staff: Mapped[int | None] = mapped_column(Integer, nullable=True)
     decision_maker: Mapped[str] = mapped_column(String(255), nullable=False, default="")
@@ -112,3 +115,31 @@ class SalesCollectRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     log: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SalesPushSubscription(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One phone or browser of a sales-team member that said Allow. endpoint / p256dh / auth come from
+    the browser's PushManager; endpoint_hash = sha256(endpoint), unique. Removed when the push service
+    says it is gone (404 / 410)."""
+
+    __tablename__ = "sales_push_subscriptions"
+
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    user_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    endpoint: Mapped[str] = mapped_column(Text, nullable=False)
+    endpoint_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(255), nullable=False)
+    auth: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_agent: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    fail_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SalesPushLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A scheduled notification already sent (ref_key e.g. "digest:<user>:2026-12-05") - claimed by
+    inserting it first, so two processes never send the same one."""
+
+    __tablename__ = "sales_push_log"
+    __table_args__ = (UniqueConstraint("ref_key", name="uq_sales_push_log_ref"),)
+
+    ref_key: Mapped[str] = mapped_column(String(200), nullable=False)

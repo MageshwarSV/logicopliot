@@ -88,3 +88,19 @@ def test_import_skips_duplicates(client, db_session):
     assert out["added"] == 2 and out["skipped"] == 2
     leads = client.get("/api/v1/sales/leads?q=beta").json()["leads"]
     assert len(leads) == 1 and leads[0]["source"] == "agent" and leads[0]["cb_license"] == "11/123"
+
+
+def test_streams_are_yes_no_with_one_total(client, db_session):
+    """2026-12-05: which work is yes / no; the jobs a month are one total for the firm."""
+    _sales(client, db_session)
+    lid = client.post("/api/v1/sales/leads", json={"company": "Yes No Co", "phone": "9000000099"}).json()["id"]
+    q = lambda b: client.post(f"/api/v1/sales/leads/{lid}/qualify", json={"erp": "Live IMPEX", "decision_maker": "MD", **b})  # noqa: E731
+    assert q({"streams": {}, "jobs_month": 200}).status_code == 400                                   # pick one
+    assert q({"streams": {"Air Import": True}}).status_code == 400                                     # total needed
+    assert q({"streams": {"Air Import": True}, "jobs_month": 0}).status_code == 400
+    out = q({"streams": {"Air Import": True, "Sea Export": True, "Air Export": False}, "jobs_month": 200}).json()
+    assert out["streams"] == {"Air Import": True, "Sea Export": True} and out["jobs_month"] == 200
+    assert out["jobs_total"] == 200 and out["monthly_value"] == 200 * 10 * 2.5
+    assert out["score"] == 20 + 20 + 10            # 200 jobs // 10, Live IMPEX, Air Import
+    an = client.get("/api/v1/sales/analysis").json()
+    assert {"stream": "Sea Export", "jobs": 0, "leads": 1} in an["streams"]

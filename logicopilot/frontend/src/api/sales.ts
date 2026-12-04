@@ -9,7 +9,7 @@ export type Outcome = "no_answer" | "busy" | "call_back" | "interested" | "not_i
 export interface Lead {
   id: string; company: string; cb_license: string; city: string; area: string; address: string; phone: string; alt_phone: string;
   email: string; website: string; contact_name: string; contact_role: string; source: string; source_ref: string; stage: Stage;
-  owner_id: string | null; owner_name: string; streams: Record<string, number>; jobs_total: number; erp: string;
+  owner_id: string | null; owner_name: string; streams: Record<string, number | boolean>; jobs_month: number | null; jobs_total: number; erp: string;
   data_entry_staff: number | null; decision_maker: string; interest: "" | "hot" | "warm" | "cold"; next_action_at: string | null;
   next_action_note: string; lost_reason: string; do_not_call: boolean; notes: string; score: number; monthly_value: number;
   created_by_name: string; created_at: string | null; updated_at: string | null;
@@ -21,7 +21,7 @@ export interface Appointment {
 }
 export interface Activity { id: string; kind: string; outcome: string; note: string; by: string; at: string | null }
 export type LeadFull = Lead & { activities: Activity[]; appointments: Appointment[] };
-export type LeadIn = Partial<Omit<Lead, "id" | "streams">> & { company: string; streams?: Record<string, number | string> };
+export type LeadIn = Partial<Omit<Lead, "id" | "streams">> & { company: string; streams?: Record<string, number | string | boolean> };
 export interface Today { due: Lead[]; late: Lead[]; new: Lead[]; meetings: Appointment[]; me: string }
 export interface Member { id: string; name: string; role: string }
 export interface Analysis {
@@ -45,7 +45,7 @@ export const importLeads = (leads: LeadIn[], source: "agent" | "import" = "impor
 export const patchLead = (id: string, b: Partial<Lead>) => apiClient.patch<Lead>(`${base}/leads/${id}`, b).then((r) => r.data);
 export const logCall = (id: string, b: { outcome: Outcome; note?: string; call_back_at?: string }) =>
   apiClient.post<Lead>(`${base}/leads/${id}/call`, b).then((r) => r.data);
-export const qualify = (id: string, b: { streams: Record<string, number | string>; erp: string; data_entry_staff: number | null; decision_maker: string;
+export const qualify = (id: string, b: { streams: Record<string, boolean>; jobs_month: number | null; erp: string; data_entry_staff: number | null; decision_maker: string;
   contact_name?: string; contact_role?: string; interest: string; note?: string }) => apiClient.post<Lead>(`${base}/leads/${id}/qualify`, b).then((r) => r.data);
 export const book = (id: string, b: { at: string; with_id: string; place: string; note: string }) =>
   apiClient.post<Appointment>(`${base}/leads/${id}/appointments`, b).then((r) => r.data);
@@ -79,3 +79,10 @@ export const parseLicencePdf = (file: File) => {
   form.append("file", file);
   return apiClient.post<{ rows: LeadIn[]; count: number }>(`${base}/leads/parse-pdf`, form).then((r) => r.data);
 };
+
+/** Phone notifications (backend /sales/push, app/core/sales_push.py). */
+export interface PushStatus { configured: boolean; public_key: string; phones: number; this_phone: boolean; badge: number }
+export interface PushSub { endpoint: string; keys: { p256dh: string; auth: string } }
+export const getPush = (endpoint = "") => apiClient.get<PushStatus>(`${base}/push`, { params: { endpoint } }).then((r) => r.data);
+export const pushAction = (action: "subscribe" | "unsubscribe" | "test", subscription: PushSub) =>
+  apiClient.post<{ ok: boolean }>(`${base}/push`, { action, subscription, user_agent: navigator.userAgent.slice(0, 255) }).then((r) => r.data);
