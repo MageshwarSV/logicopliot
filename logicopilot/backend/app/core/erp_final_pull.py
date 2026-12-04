@@ -655,7 +655,9 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     results.append(jr)
                     if progress:
                         progress({"step": "download", "job": item["job_no"], "done": n + 1, "total": len(todo),
-                                  "last": {"job": item["job_no"], "ok": bool(jr.get("final") or {}), "error": (jr.get("error") or "")[:120]}})
+                                  "last": {"job": item["job_no"],                 # downloaded = the file is saved; it
+                                           "ok": bool((jr.get("download") or {}).get("saved")) and not jr.get("error"),
+                                           "error": (jr.get("error") or "")[:120]}})   # becomes a snapshot after logout
                     if not jr["job"]["closed"] or (not dry_close and (jr.get("close") or {}).get("error")):
                         report["error"] = f"{item['job_no']}: the job did not close properly - batch stopped"
                         break

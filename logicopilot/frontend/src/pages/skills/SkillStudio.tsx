@@ -264,6 +264,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
   const skills = sets.flatMap((s) => s.skills);
   const sum = (k: RuleStatus) => skills.reduce((a, x) => a + (x.rules[k] || 0), 0);
   const draft = sum("draft"), approved = sum("approved"), retired = sum("retired");
+  const builtin = skills.reduce((a, x) => a + (x.rules.builtin || 0), 0);
   const [acting, setActing] = useState<Record<string, number>>({});
   useEffect(() => {
     api.listRules({ status: "approved" }).then((rs) => {
@@ -303,6 +304,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
       <p className="text-xs text-slate-500">
         {sets.length} skill sets · {skills.length} skill areas · {withRules} with skills
         {proposed ? ` · ${proposed} proposed by teaching notes` : ""}{retired ? ` · ${retired} retired` : ""}
+        {builtin ? <> · <span className="inline-flex items-center gap-1"><i className={`h-2 w-2 rounded-sm ${ORIGIN_TONE.builtin.dot}`} />{builtin} built-in (rules Cargora already follows - read-only)</span></> : ""}
       </p>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -334,7 +336,8 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
                     <th className="px-4 py-1.5 text-left font-semibold">Skill area</th>
                     <th className="w-16 py-1.5 text-center font-semibold">Draft</th>
                     <th className="w-20 py-1.5 text-center font-semibold">Approved</th>
-                    <th className="w-20 py-1.5 pr-3 text-center font-semibold">In action</th>
+                    <th className="w-20 py-1.5 text-center font-semibold">In action</th>
+                    <th className="w-16 py-1.5 pr-3 text-center font-semibold" title="Rules Cargora already follows (template settings and code) - read-only">Built-in</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -347,7 +350,8 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
                       </td>
                       <td className="text-center">{num(k.rules.draft || 0, "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200")}</td>
                       <td className="text-center">{num(k.rules.approved || 0, "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300")}</td>
-                      <td className="pr-3 text-center">{num(acting[k.id] || 0, "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300")}</td>
+                      <td className="text-center">{num(acting[k.id] || 0, "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300")}</td>
+                      <td className="pr-3 text-center">{num(k.rules.builtin || 0, "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200")}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1056,39 +1060,45 @@ const LEVELS: { key: SkillLevel; label: string; sub: string; tile: string; chip:
 ];
 const LEVEL = Object.fromEntries(LEVELS.map((l) => [l.key, l])) as Record<SkillLevel, (typeof LEVELS)[number]>;
 
-type ShownStatus = "draft" | "tested" | "approved" | "paused" | "retired";
+type ShownStatus = "draft" | "tested" | "approved" | "paused" | "retired" | "builtin";
 const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
   draft: ["Draft", "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"],
   tested: ["Tested", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"],
   approved: ["Approved", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
   paused: ["Paused", "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300"],
   retired: ["Retired", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
+  builtin: ["Built-in", "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"],
 };
-const ORIGIN_LABEL: Record<"created" | "learned", string> = { created: "Created skills", learned: "Cargora-learned skills" };
+type Kind = "created" | "learned" | "builtin";
+const ORIGIN_LABEL: Record<Kind, string> = { created: "Created skills", learned: "Cargora-learned skills", builtin: "Built-in skills" };
 /** One colour per kind of skill, used everywhere a skill shows: blue = created (taught by a person),
- *  pink = Cargora-learned (suggested from ERP corrections). */
-const ORIGIN_TONE: Record<"created" | "learned", { text: string; chip: string; bar: string; dot: string; tint: string }> = {
+ *  pink = Cargora-learned (suggested from ERP corrections), grey = built-in (a rule Cargora already
+ *  follows in a template setting or the code - read-only). */
+const ORIGIN_TONE: Record<Kind, { text: string; chip: string; bar: string; dot: string; tint: string }> = {
   created: { text: "Created", chip: "bg-sky-100 text-sky-800 ring-1 ring-inset ring-sky-300 dark:bg-sky-500/15 dark:text-sky-200 dark:ring-sky-500/40",
              bar: "border-l-sky-500", dot: "bg-sky-500", tint: "bg-sky-50/60 dark:bg-sky-500/5" },
   learned: { text: "Cargora learned", chip: "bg-fuchsia-100 text-fuchsia-800 ring-1 ring-inset ring-fuchsia-300 dark:bg-fuchsia-500/15 dark:text-fuchsia-200 dark:ring-fuchsia-500/40",
              bar: "border-l-fuchsia-500", dot: "bg-fuchsia-500", tint: "bg-fuchsia-50/60 dark:bg-fuchsia-500/5" },
+  builtin: { text: "Built-in", chip: "bg-slate-200 text-slate-700 ring-1 ring-inset ring-slate-300 dark:bg-slate-700/60 dark:text-slate-200 dark:ring-slate-500/40",
+             bar: "border-l-slate-400", dot: "bg-slate-400", tint: "bg-slate-50/60 dark:bg-slate-500/5" },
 };
-const toneOf = (r: SkillRule) => ORIGIN_TONE[r.origin === "learned" ? "learned" : "created"];
+const isBuiltin = (r: SkillRule) => r.origin === "builtin";
+const toneOf = (r: SkillRule) => ORIGIN_TONE[r.origin === "learned" ? "learned" : r.origin === "builtin" ? "builtin" : "created"];
 function OriginChip({ r }: { r: SkillRule }) {
   const t = toneOf(r);
   return <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${t.chip}`}><i className={`h-1.5 w-1.5 rounded-full ${t.dot}`} />{t.text}</span>;
 }
-function OriginLegend() {
+function OriginLegend({ builtin = false }: { builtin?: boolean }) {
   return (
     <span className="flex items-center gap-3 text-xs text-slate-500">
-      {(["created", "learned"] as const).map((k) => (
+      {(builtin ? ["created", "learned", "builtin"] as const : ["created", "learned"] as const).map((k) => (
         <span key={k} className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />{ORIGIN_LABEL[k]}</span>
       ))}
     </span>
   );
 }
 const NOTE_SOURCE = { voice: "taught by voice", text: "typed", erp: "suggested from ERP corrections" } as const;
-const shownStatus = (r: SkillRule): ShownStatus => (r.status === "draft" && r.tested_at ? "tested" : r.status);
+const shownStatus = (r: SkillRule): ShownStatus => (isBuiltin(r) ? "builtin" : r.status === "draft" && r.tested_at ? "tested" : r.status);
 
 /** Where the skill works: its stream, else its direction / mode, else every operation. */
 function operationText(r: SkillRule) {
@@ -1143,7 +1153,8 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
   const [customer, setCustomer] = useState("");
   const [operation, setOperation] = useState("");
   const [status, setStatus] = useState<"" | ShownStatus>("");
-  const [kind, setKind] = useState<"" | "created" | "learned">("");
+  const [kind, setKind] = useState<"" | Kind>("");
+  const [builtins, setBuiltins] = useState<SkillRule[]>([]);   // read-only, never stored (GET /skills/builtin)
   const [layout, setLayout] = useState<"list" | "cards">("list");
   const [page, setPage] = useState(1);
   const [opened, setOpened] = useState<string | null>(null);   // the row showing its full card
@@ -1158,6 +1169,12 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     api.listRules({ skill_id: skillId || undefined })
       .then(setRules).catch((e) => setError(apiError(e, "Could not load the skills.")));
   }, [skillId]);
+  useEffect(() => {
+    setBuiltins([]);
+    if (review) return;                 // built-ins are never to review
+    api.listBuiltin().then((bs) => setBuiltins(skillId ? bs.filter((b) => b.skill_id === skillId) : bs))
+      .catch(() => setBuiltins([]));    // a failure here only leaves them out
+  }, [skillId, review]);
   useEffect(() => { setPage(1); }, [q, level, customer, operation, status, kind]);
   useEffect(() => {
     if (!menu) return;
@@ -1166,7 +1183,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     return () => window.removeEventListener("click", close);
   }, [menu]);
 
-  const all = useMemo(() => rules || [], [rules]);
+  const all = useMemo(() => [...(rules || []), ...(rules ? builtins : [])], [rules, builtins]);
   const customers = useMemo(() => [...new Map(all.filter((r) => r.tenant_id).map((r) => [r.tenant_id as string, r.tenant_name || "One customer"])).entries()]
     .sort((a, b) => a[1].localeCompare(b[1])), [all]);
   const operations = useMemo(() => [...new Set(all.map(operationText))].sort(), [all]);
@@ -1185,7 +1202,8 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     return c;
   }, [all, q, customer, operation, status, kind]);
   const list = useMemo(() => all.filter((r) => matches(r))
-    .sort((a, b) => (b.updated_at || b.created_at || "").localeCompare(a.updated_at || a.created_at || "")),
+    .sort((a, b) => Number(isBuiltin(a)) - Number(isBuiltin(b))
+      || (b.updated_at || b.created_at || "").localeCompare(a.updated_at || a.created_at || "")),
   [all, q, level, customer, operation, status, kind]);
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   const rows = list.slice((page - 1) * PAGE, page * PAGE);
@@ -1230,6 +1248,8 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
 
   const primary = (r: SkillRule) => {
     const st = shownStatus(r);
+    if (st === "builtin")
+      return <button type="button" className={btn} onClick={() => setOpened(opened === r.id ? null : r.id)}>{opened === r.id ? "Hide" : "View"}</button>;
     if (st === "draft" && r.testable)
       return <button type="button" className={btnPrimary} disabled={testing === r.id} onClick={() => runTest(r)}>{testing === r.id ? "Testing…" : "Test"}</button>;
     if (st === "draft" || st === "tested" || st === "paused")
@@ -1245,7 +1265,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
         <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
           {list.length} skill{list.length === 1 ? "" : "s"}
         </span>
-        <span className="ml-auto"><OriginLegend /></span>
+        <span className="ml-auto"><OriginLegend builtin={!review} /></span>
         {description && <p className="w-full text-xs text-slate-500">{description}</p>}
       </div>
 
@@ -1264,10 +1284,11 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
           <option value="">Every operation</option>
           {operations.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
-        <select value={kind} onChange={(e) => setKind(e.target.value as "" | "created" | "learned")} className={select} aria-label="Kind">
-          <option value="">Both kinds</option>
+        <select value={kind} onChange={(e) => setKind(e.target.value as "" | Kind)} className={select} aria-label="Kind">
+          <option value="">{review ? "Both kinds" : "Every kind"}</option>
           <option value="created">Created skills</option>
           <option value="learned">Cargora-learned skills</option>
+          {!review && <option value="builtin">Built-in skills</option>}
         </select>
         <select value={status} onChange={(e) => setStatus(e.target.value as ShownStatus | "")} className={select} aria-label="Status">
           <option value="">Not retired</option>
@@ -1343,10 +1364,10 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                         <td className="py-3 pr-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">{operationText(r)}</span></td>
                         <td className="py-3 pr-3">
                           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st[1]}`}>{st[0]}</span>
-                          {r.status !== "retired" && <ActiveSwitch r={r} onClick={() => toggle(r)} />}
-                          <UseLine r={r} />
+                          {isBuiltin(r) ? <span className="mt-1.5 block text-[11px] text-slate-500">Runs where it lives</span>
+                            : <>{r.status !== "retired" && <ActiveSwitch r={r} onClick={() => toggle(r)} />}<UseLine r={r} /></>}
                         </td>
-                        <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{formatDate(r.updated_at || r.created_at)}</td>
+                        <td className="whitespace-nowrap py-3 pr-3 text-xs text-slate-500">{isBuiltin(r) ? "—" : formatDate(r.updated_at || r.created_at)}</td>
                         <td className="py-3 pr-4">
                           <div className="relative flex items-center justify-end gap-1">
                             {primary(r)}
@@ -1356,12 +1377,14 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                               <div className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900">
                                 {supported && <MenuItem onClick={() => listen(r)}>{speaking === r.id ? "Stop listening" : "Listen"}</MenuItem>}
                                 <MenuItem onClick={() => setOpened(r.id)}>View details</MenuItem>
+                                {!isBuiltin(r) && <>
                                 {r.status !== "retired" && r.testable && <MenuItem onClick={() => runTest(r)}>{r.tested_at ? "Test again" : "Test on jobs"}</MenuItem>}
                                 {r.status === "approved" && <MenuItem onClick={() => change(r, "draft")}>Back to draft</MenuItem>}
                                 {r.status !== "retired" && <MenuItem onClick={() => toggle(r)}>{r.active ? "Switch off" : "Switch on"}</MenuItem>}
                                 {r.status !== "retired" ? <MenuItem onClick={() => change(r, "retired")}>Retire</MenuItem>
                                   : <MenuItem onClick={() => change(r, "draft")}>Restore</MenuItem>}
                                 <MenuItem onClick={() => remove(r)}><span className="text-rose-600">Delete…</span></MenuItem>
+                                </>}
                               </div>
                             )}
                           </div>
@@ -1425,7 +1448,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
       <div className="flex flex-wrap items-center gap-2">
         <OriginChip r={r} />
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>
-        {r.status !== "retired" && <span className="-mt-1.5"><ActiveSwitch r={r} onClick={() => a.toggle(r)} /></span>}
+        {r.status !== "retired" && !isBuiltin(r) && <span className="-mt-1.5"><ActiveSwitch r={r} onClick={() => a.toggle(r)} /></span>}
         <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
         <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
         <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -1450,6 +1473,15 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
             {r.job_field && <> · on that job now: <b>{r.example.value ?? "empty"}</b></>}</span>}
         </p>
       )}
+      {r.builtin && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+          <span>Where it lives: <b className="font-mono text-slate-700 dark:text-slate-200">{r.builtin.where}</b>
+            {r.builtin.source === "template" ? " (a template setting - change it there)" : " (in the code)"}</span>
+          <span>Read-only: it already runs there; nothing here applies or changes it.</span>
+          {a.supported && <span className="ml-auto"><button type="button" className={btn} onClick={() => a.listen(r)}>{a.speaking === r.id ? "■ Stop" : "▶ Listen"}</button></span>}
+        </div>
+      )}
+      {!r.builtin && <>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
         <span>Taught by {r.taught_by_name || "—"}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
         {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
@@ -1475,6 +1507,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
         </span>
       </div>
       {r.status !== "retired" && <Lifecycle r={r} />}
+      </>}
       {r.test_result && a.shown === r.id && <TestPanel res={r.test_result} />}
       {r.test_result && a.shown !== r.id && (
         <button type="button" className="mt-2 text-xs font-semibold text-violet-600 hover:underline" onClick={() => a.setShown(r.id)}>

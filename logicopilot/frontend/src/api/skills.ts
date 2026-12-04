@@ -13,7 +13,7 @@ export interface RuleThen { field?: string; value?: string; check?: string }
 
 export interface SkillItem {
   id: string; key: string; name: string; description: string; status: "active" | "proposed";
-  rules: Partial<Record<RuleStatus, number>>;
+  rules: Partial<Record<RuleStatus | "builtin", number>>;   // "builtin": read-only built-in skills
 }
 export interface SkillSetItem { id: string; key: string; name: string; description: string; skills: SkillItem[] }
 export interface SkillMeta {
@@ -35,7 +35,7 @@ export interface SkillRule {
   id: string; skill_id: string; skill_name: string; note_id: string | null; rule_type: string; title: string;
   plain: string; when: Condition[]; then: RuleThen; scope_kind: ScopeKind; tenant_id: string | null;
   tenant_name: string; applies_in: AppliesIn; erp_name: string | null; stream: string; party_name: string;
-  direction: string; mode: string; level: SkillLevel; specificity: number; updated_at: string | null; origin: SkillOrigin;
+  direction: string; mode: string; level: SkillLevel; specificity: number; updated_at: string | null; origin: SkillOrigin | "builtin";
   job_field: string; job_field_display: string; example_job_id: string | null;
   template_id: string | null; template_name: string; page_key: string; page_name: string; erp_screen: string;
   tested_at: string | null; test_result: TestResult | null; testable: boolean; untestable_reason: string;
@@ -45,6 +45,9 @@ export interface SkillRule {
   /** Phase 7: checks against the ERP's final values (right / wrong / waiting) and times applied. */
   use?: { right: number; wrong: number; waiting: number; applied: number };
   customer_applying?: boolean;
+  /** Built-in skills only (GET /skills/builtin): a rule Cargora already follows, read-only -
+   *  where it lives (a template setting or a code file:line). Never stored, never applied. */
+  builtin?: { source: "code" | "template"; where: string };
   taught_by_name: string; approved_by_name: string | null; created_at: string | null;
   note?: { source: "voice" | "text" | "erp"; transcript: string; english: string; has_audio: boolean } | null;
 }
@@ -67,6 +70,9 @@ export const saveRules = (note_id: string | null, cards: RuleCard[]) =>
   apiClient.post<{ rules: SkillRule[] }>("/skills/rules", { note_id, cards }).then((r) => r.data.rules);
 export const listRules = (params: { skill_id?: string; status?: string }) =>
   apiClient.get<{ rules: SkillRule[] }>("/skills/rules", { params }).then((r) => r.data.rules);
+/** Read-only built-in skills: the template settings and code rules Cargora already follows. */
+export const listBuiltin = () =>
+  apiClient.get<{ rules: SkillRule[]; error?: string }>("/skills/builtin").then((r) => r.data.rules);
 export const setRuleActive = (id: string, active: boolean) =>
   apiClient.put<{ id: string; active: boolean }>(`/skills/rules/${id}/active`, { active }).then((r) => r.data);
 export const deleteRule = (id: string) =>
