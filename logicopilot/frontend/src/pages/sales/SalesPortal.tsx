@@ -1572,18 +1572,33 @@ function GoalForm({ goal, onSaved }: { goal: S.Goal; onSaved: () => void }) {
 
 const openAppSheet = () => window.dispatchEvent(new Event("sales:app-sheet"));
 
-/** On Today, in a phone browser only: the app is not installed yet. Hidden inside the installed app. */
+/** Top of Focus / Today on a phone: "Put the app on your phone" until installed, then
+ * "Turn on notifications" until this phone gets them. Hidden once done (or dismissed). */
 function GetAppBanner() {
-  const [hidden, setHidden] = useState(() => Pwa.isInstalled() || localStorage.getItem("sales-app-banner") === "no");
-  if (hidden) return null;
+  const installed = Pwa.isInstalled();
+  const [hidden, setHidden] = useState(() => localStorage.getItem(installed ? "sales-notify-banner" : "sales-app-banner") === "no");
+  const [needsNotify, setNeedsNotify] = useState(false);
+  useEffect(() => {
+    if (!installed || !Pwa.pushSupported()) return;
+    let live = true;
+    (async () => {
+      const sub = await Pwa.currentSub().catch(() => null);
+      const st = await S.getPush(sub?.endpoint ?? "").catch(() => null);
+      if (live) setNeedsNotify(!!st?.configured && !(sub && st.this_phone));
+    })();
+    return () => { live = false; };
+  }, [installed]);
+  if (hidden || (installed && !needsNotify)) return null;
+  const title = installed ? "Turn on notifications" : "Put Axiora Sales on your phone";
+  const sub = installed ? "Demos, call-backs and wins - with a number on the app icon." : "Opens like an app, reminds you of calls and meetings.";
   return (
     <div className="mb-4 flex items-center gap-3 rounded-2xl bg-violet-50 p-3 lg:hidden">
       <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-600 text-white"><BellIcon className="h-5 w-5" /></span>
       <button type="button" onClick={openAppSheet} className="min-w-0 flex-1 text-left">
-        <span className="block text-sm font-semibold text-slate-900">Put Axiora Sales on your phone</span>
-        <span className="block text-xs text-slate-600">Opens like an app, reminds you of calls and meetings.</span>
+        <span className="block text-sm font-semibold text-slate-900">{title}</span>
+        <span className="block text-xs text-slate-600">{sub}</span>
       </button>
-      <button type="button" aria-label="Hide" onClick={() => { localStorage.setItem("sales-app-banner", "no"); setHidden(true); }}
+      <button type="button" aria-label="Hide" onClick={() => { localStorage.setItem(installed ? "sales-notify-banner" : "sales-app-banner", "no"); setHidden(true); }}
               className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-violet-100"><XIcon className="h-4 w-4" /></button>
     </div>
   );
@@ -1691,8 +1706,10 @@ export function SalesPortal() {
     Pwa.setupSalesPwa();
     const open = () => setAppSheet(true);
     window.addEventListener("sales:app-sheet", open);
-    if (Pwa.isInstalled()) S.getPush().then((p) => Pwa.setBadge(p.badge)).catch(() => {});
-    return () => window.removeEventListener("sales:app-sheet", open);
+    Pwa.markSeen();
+    const seen = () => { if (document.visibilityState === "visible") Pwa.markSeen(); };
+    document.addEventListener("visibilitychange", seen);
+    return () => { window.removeEventListener("sales:app-sheet", open); document.removeEventListener("visibilitychange", seen); };
   }, []);
   const signOut = async () => { await logout(); nav("/login"); };
   return (
@@ -1700,8 +1717,12 @@ export function SalesPortal() {
       {/* phone / tablet header */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
         <Link to="/sales" className="flex items-center gap-2"><Logo className="h-7 w-7" /><span className="text-[17px] font-bold text-slate-900">Axiora Sales</span></Link>
+        <div className="flex items-center gap-1">
+        <button type="button" onClick={() => setAppSheet(true)} aria-label="App and notifications"
+                className="grid h-10 w-10 place-items-center rounded-full text-slate-600 hover:bg-slate-100"><BellIcon className="h-5 w-5" /></button>
         <button type="button" onClick={() => setMenu(true)} aria-label="Menu"
                 className="grid h-10 w-10 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1) || "?"}</button>
+        </div>
       </header>
 
       {/* desktop side menu */}

@@ -113,8 +113,13 @@ export async function sendTest(): Promise<void> {
   await S.pushAction("test", asSub(sub));
 }
 
-/** The app-icon number (calls due today). Quietly does nothing where phones do not support it. */
-export function setBadge(n: number): void {
-  const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
-  try { (n > 0 ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => {}); } catch { /* unsupported */ }
+/** The app is open: unread notifications are read (icon number back to 0, like WhatsApp). */
+export async function markSeen(): Promise<void> {
+  const nav = navigator as Navigator & { clearAppBadge?: () => Promise<void> };
+  try { await nav.clearAppBadge?.(); } catch { /* unsupported */ }
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration(SCOPE);
+    reg?.active?.postMessage({ type: "seen" });
+  } catch { /* no worker yet */ }
 }

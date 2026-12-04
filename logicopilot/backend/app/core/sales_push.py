@@ -9,7 +9,7 @@ When we send (each to the one person it concerns, never to the whole team):
                 09:00 IST morning summary: your meetings, calls due and late today
                 30 minutes before a meeting you go to
                 a call-back you own is due now
-Every message carries the app-icon number = your calls due today (incl. late).
+Every message carries the app-icon number = the leads waiting in Focus.
 A push problem never breaks the request or the loop that triggered it."""
 from __future__ import annotations
 
@@ -57,7 +57,14 @@ def _day_bounds(now: datetime) -> tuple[datetime, datetime]:
 
 
 def badge_for(db: Session, user_id: str, now: datetime | None = None) -> int:
-    """Calls due for this person today, late ones included (the app-icon number)."""
+    """The app-icon number: the leads waiting in the phone's Focus (app/core/sales_goal.py queue)."""
+    from app.core import sales_goal
+
+    return len(sales_goal.queue(db, now))
+
+
+def calls_due(db: Session, user_id: str, now: datetime | None = None) -> int:
+    """Calls due for this person today, late ones included (the morning summary)."""
     from app.models.sales import SalesLead
 
     _, end = _day_bounds(now or datetime.now(timezone.utc))
@@ -174,7 +181,7 @@ def check_once(db: Session, now: datetime | None = None, client: httpx.Client | 
             meets = db.query(SalesAppointment).filter(SalesAppointment.with_id == uid,
                                                       SalesAppointment.status == "planned",
                                                       SalesAppointment.at >= start, SalesAppointment.at < end).count()
-            due = badge_for(db, uid, now)
+            due = calls_due(db, uid, now)
             late = db.query(SalesLead).filter(SalesLead.owner_id == uid, SalesLead.stage.in_(OPEN_STAGES),
                                               SalesLead.do_not_call.is_(False), SalesLead.next_action_at.isnot(None),
                                               SalesLead.next_action_at < start).count()

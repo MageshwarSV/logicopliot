@@ -170,8 +170,8 @@ def test_the_schedule_sends_once_and_only_to_people_with_a_phone(db_session, pus
 
     now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)          # 09:30 IST
     due = SalesLead(company="Sri Murugan Clearing", owner_id=visha.id, stage="called", next_action_at=now - timedelta(minutes=2),
-                    next_action_note="asked for rates")
-    late = SalesLead(company="Old Lead", owner_id=visha.id, stage="called", next_action_at=now - timedelta(days=2))
+                    next_action_note="asked for rates", focus=True)
+    late = SalesLead(company="Old Lead", owner_id=visha.id, stage="called", next_action_at=now - timedelta(days=2), focus=True)
     theirs = SalesLead(company="Not Sent", owner_id=nophone.id, stage="called", next_action_at=now - timedelta(minutes=1))
     gone_lead = SalesLead(company="Gone Lead", owner_id=gone.id, stage="called", next_action_at=now - timedelta(days=1))
     db_session.add_all([due, late, theirs, gone_lead])
@@ -185,7 +185,7 @@ def test_the_schedule_sends_once_and_only_to_people_with_a_phone(db_session, pus
     assert titles == ["Call back now", "Good morning - your day", "Meeting in 30 minutes"]
     digest = next(m for m in msgs if m["tag"] == "digest")
     assert "1 meeting" in digest["body"] and "2 calls to make (1 late)" in digest["body"]
-    assert all(m["badge"] == 2 for m in msgs)
+    assert all(m["badge"] == 2 for m in msgs)          # the two Focus leads
     assert sent == 3
     assert not any("Not Sent" in json.dumps(m) for m in msgs)
     db_session.expire_all()
