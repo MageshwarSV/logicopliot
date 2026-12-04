@@ -143,6 +143,33 @@ new description without a rule of its own.
 **Preview a crate line** on that screen runs the rules through the same code a job runs them
 through, so the screen cannot show one thing and the job produce another.
 
+### ERP Branch: FTWZ decides itself
+
+A consignment that lands in a **Free Trade Warehousing Zone** is filed under the FTWZ branch,
+not the plain city branch - the goods go into a bonded FTWZ unit and are cleared from there,
+so "Chennai" files an in-bond movement as an ordinary home-consumption import. Operators were
+changing it by hand on every such job (4 Dec 2026).
+
+Either mark on the paperwork is enough:
+
+| mark | example |
+|---|---|
+| the consignee's address names a free trade zone | `ADD:J.MATADEE FREE TRADE ZONE, UNIT NO SG12` |
+| the consignee is a forwarder's account line | `4S LOGISTIC SOLUTIONS PVT LTD` / `A/C ASCENTRADE INDIA PRIVATE LIMITED` |
+
+The second is not redundant. When 4S consigns to its **own** FTWZ unit for a customer,
+extraction resolves the consignee to that customer and reports the customer's registered
+address - on MAA/AI/36158/26-27 that reads "S.V. Chathiram Main Road, Tiruvallur" while the
+air waybill plainly says J.Matadee FTWZ. So both marks are read off the documents' **own
+text**, never off the extracted consignee fields.
+
+Nothing is tied to a template or a customer: the branch is only ever set to a value the
+field's **own option list** already offers, so a template whose ERP Branch has no FTWZ option
+is left exactly as it was, and renaming the option ("Chennai FTWZ" today) needs no code
+change. The operator can still pick something else - this sets the starting value, not a lock.
+
+`core/erp_branch_rules.py`.
+
 ### Parallel extraction
 `parallel_extract.py` speeds up a job without changing its results:
 1. page OCR is fetched side by side;
