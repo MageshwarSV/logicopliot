@@ -22,7 +22,7 @@ from pathlib import Path
 
 from app.core.classifier_common import AIServiceUnavailable
 from app.core.config import get_settings
-from app.core.page_turn import TURN_QUESTION, record as record_turn
+from app.core.page_turn import TURN_QUESTION, image_for_ai, record as record_turn
 
 logger = logging.getLogger(__name__)
 
@@ -789,7 +789,10 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
 
         from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
 
-        b64 = base64.b64encode(image_path.read_bytes()).decode()
+        # A page lying on its side is shown already turned a quarter, so the AI only has to
+        # say upright or upside down - the one direction question it never got wrong.
+        image_bytes, pre_turn, lines = image_for_ai(image_path)
+        b64 = base64.b64encode(image_bytes).decode()
         content = [
             {"type": "text", "text": instruction},
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
@@ -804,7 +807,7 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         data = json.loads(resp.choices[0].message.content or "{}")
         # Kept beside the page picture whatever the page turns out to be; the page is
         # turned only when a free pixel check agrees (page_turn.record).
-        record_turn(image_path, data.get("turn"))
+        record_turn(image_path, data.get("turn"), pre_turn, lines)
         valid = {c["key"] for c in candidates}
         key = data.get("key")
         ev = str(data.get("evidence") or "").strip()
