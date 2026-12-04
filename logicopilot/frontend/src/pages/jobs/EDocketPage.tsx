@@ -733,7 +733,25 @@ export function EDocketPage() {
       if (st.gate && typeof st.gate === "object") {
         setGate((prev) => ({ ...prev, ...(st.gate as Record<string, string>) }));
       }
-      if (Array.isArray(st.advance)) setAdvance(st.advance as string[][]);
+      if (Array.isArray(st.advance)) {
+        const rows = (st.advance as string[][])
+          .map((r) => ADVANCE_COLUMNS.map((_c, j) => String(r?.[j] ?? "")));
+        // A docket saved before 2026-12-04 numbered only the TWO preset rows it had, so the
+        // third scope row came back with an empty Sl.No. That number belongs to the form,
+        // not to the operator, so it is always ours to write.
+        for (let i = 0; i < ADVANCE_PRESET.length; i += 1) {
+          if (!rows[i]) rows[i] = ADVANCE_COLUMNS.map(() => "");
+          rows[i][0] = String(i + 1);
+        }
+        // The same dockets carried ten rows, one more than the sheet has room for now. Drop
+        // the empty tail only - a row somebody typed in is kept even if it makes the table
+        // one line longer, because losing a cheque beats a tidy page.
+        while (rows.length > PAGE2_ROWS && rows[rows.length - 1].every((c) => !c.trim())) {
+          rows.pop();
+        }
+        while (rows.length < PAGE2_ROWS) rows.push(ADVANCE_COLUMNS.map(() => ""));
+        setAdvance(rows);
+      }
       // `st.yesNo` from before 2026-12-04 is deliberately ignored - see `scopes` above.
       if (st.scopes && typeof st.scopes === "object") {
         const saved = st.scopes as Record<number, string | null>;

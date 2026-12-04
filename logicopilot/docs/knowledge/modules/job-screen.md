@@ -185,6 +185,11 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   *Free Do* / *CFS Charges On Forwarders Scope* Yes-No rows, whose saved answers are
   deliberately not carried over - a stale "Yes" must never come back as a ticked scope.
 - **A REMARKS box sits under ADVANCE DETAILS** as well as under GATE - II.
+- A docket **saved before 4 Dec 2026** numbered only the two preset rows it had, so the third
+  scope row came back with a blank Sl.No. The number belongs to the form, not the operator, so
+  it is rewritten on load. Those dockets also carried ten rows: the empty tail is dropped, but
+  a row somebody typed in is kept even though it makes the table one line longer (270.4mm,
+  still inside the sheet) - losing a cheque beats a tidy page.
 - **FEEDBACK STATUS prints three rows**, down from ten, to leave the gate blocks their room.
   A docket saved before 4 Dec 2026 keeps every row somebody had typed in; only the empty tail
   is dropped. ADVANCE DETAILS is unchanged at ten.
