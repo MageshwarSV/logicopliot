@@ -43,13 +43,13 @@ def test_nothing_until_the_saas_admin_switches_it_on(client, db_session):
     t, _g, rid, users = _setup(db_session, on=False)
     login(client, users[TENANT_ADMIN])
     assert client.get("/api/v1/my-skills").json() == {"allowed": False}
-    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": False, "to_check": 0}
+    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": False, "to_check": 0, "news": 0}
     assert client.post(f"/api/v1/my-skills/{rid}/test").status_code == 403
     assert client.get("/api/v1/skills/rules").status_code == 403                 # Skill Studio stays Cargora's
     login(client, users[SUPER_ADMIN])
     assert client.put(f"/api/v1/skills/apply/{t.id}", json={"kind": "customer", "enabled": True}).json()["enabled"] is True
     login(client, users[TENANT_ADMIN])
-    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": True, "to_check": 1}   # the learned draft
+    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": True, "to_check": 1, "news": 0}   # the learned draft
 
 
 def test_tenant_admin_tests_and_sends_cargora_approves(client, db_session):
@@ -156,3 +156,67 @@ def test_never_another_companys_skills(client, db_session):
     finally:
         db_session.delete(trade)
         db_session.commit()
+
+
+def test_who_is_told(client, db_session, monkeypatch):
+    """Email (when SMTP is set) to the Cargora team for a request, to the asker and the company's
+    Tenant Admins for a decision; and the Skills menu counts decisions not seen yet."""
+    import threading
+
+    from app.core import support_alerts
+
+    sent = []
+    monkeypatch.setattr(support_alerts, "email_configured", lambda: True)
+    monkeypatch.setattr(support_alerts, "send_email", lambda to, subject, body: sent.append((to, subject)))
+
+    class Now:
+        def __init__(self, target, **kw):
+            self.target = target
+
+        def start(self):
+            self.target()
+    monkeypatch.setattr(threading, "Thread", Now)
+
+    t, g, rid, users = _setup(db_session)
+    login(client, users[OPERATOR])
+    mine = client.post("/api/v1/my-skills/rules", json={"title": "Nokia insurance", "template_id": g.id,
+                                                         "job_field": "insurance_percentage", "value": "0.018"}).json()
+    client.post(f"/api/v1/my-skills/{mine['id']}/test")
+    out = client.post(f"/api/v1/my-skills/{mine['id']}/submit", json={}).json()
+    assert sent[-1][0] == [users[TENANT_ADMIN]] and "sent you a skill" in sent[-1][1]
+    login(client, users[TENANT_ADMIN])
+    client.post(f"/api/v1/my-skills/requests/{out['waiting']['id']}/forward", json={})
+    assert users[SUPER_ADMIN] in sent[-1][0] and t.name in sent[-1][1]
+    _decide(client, users, mine["id"])
+    assert set(sent[-1][0]) == {users[TENANT_ADMIN], users[OPERATOR]} and sent[-1][1].startswith("[Cargora Skills] Yes")
+    # the menu: one decision not seen by the operator, nor by the Tenant Admin
+    for who in (OPERATOR, TENANT_ADMIN):
+        login(client, users[who])
+        assert client.get("/api/v1/my-skills/allowed").json()["news"] == 1
+        assert client.post("/api/v1/my-skills/requests/seen").json()["seen"] == 1
+        assert client.get("/api/v1/my-skills/allowed").json()["news"] == 0
+
+
+def test_say_a_skill(client, db_session, monkeypatch, tmp_path):
+    """Spoken (or typed) in any language: the words come back to check, then Cargora reads them."""
+    from app.core import skill_library as sl
+    from app.models.skill import SkillNote
+
+    monkeypatch.setattr(sl, "audio_folder", lambda: tmp_path)
+    monkeypatch.setattr(sl, "transcribe", lambda data, name, ctype: "நோக்கியா insurance 0.018")
+    monkeypatch.setattr(sl, "translate", lambda text: {"english": "Nokia insurance is 0.018", "language": "Tamil"})
+    monkeypatch.setattr(sl, "understand", lambda db, text, customer_name=None: {"english": text, "questions": [], "rules": [
+        {"skill_key": "", "rule_type": "default_value", "title": "Nokia insurance", "plain": text,
+         "then": {"field": "insurance_percentage", "value": "0.018"}, "party_name": NOKIA, "stream": "Air Import"}]})
+    _t, _g, _rid, users = _setup(db_session)
+    login(client, users[OPERATOR])
+    said = client.post("/api/v1/my-skills/teach/voice", files={"file": ("note.webm", b"abc", "audio/webm")}).json()
+    assert said["text"].startswith("நோக்கியா") and (tmp_path / f"{said['note_id']}.webm").exists()
+    out = client.post("/api/v1/my-skills/teach", json={"text": said["text"], "note_id": said["note_id"]}).json()
+    assert out["note_id"] == said["note_id"] and out["english"] == "Nokia insurance is 0.018"
+    assert out["cards"][0]["then"]["value"] == "0.018" and out["cards"][0]["party_name"] == NOKIA
+    note = db_session.get(SkillNote, said["note_id"])
+    db_session.refresh(note)
+    assert note.source == "voice" and note.english == "Nokia insurance is 0.018"
+    login(client, users[MANAGER])
+    assert client.post("/api/v1/my-skills/teach/voice", files={"file": ("n.webm", b"abc", "audio/webm")}).status_code == 403

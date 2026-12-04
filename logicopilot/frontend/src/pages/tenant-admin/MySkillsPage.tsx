@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AppShell } from "../../components/AppShell";
 import * as api from "../../api/mySkills";
 import type { MySkill, MySkills, SkillCardDraft, SkillForm, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
+import { ProposalBox } from "../skills/ProposalBox";
 import { TestPanel } from "../skills/SkillStudio";
 import { formatDateTime } from "../../utils/dateTime";
 
@@ -38,6 +39,26 @@ function Switch({ on, label }: { on: boolean; label: string }) {
 
 const ask = (q: string) => window.prompt(q, "");   // null = cancelled
 
+/** Read a skill aloud (the browser's own voice, Indian English). */
+function useListen() {
+  const [speaking, setSpeaking] = useState<string | null>(null);
+  useEffect(() => () => { window.speechSynthesis?.cancel(); }, []);
+  const listen = (r: MySkill) => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.cancel();
+    if (speaking === r.id) { setSpeaking(null); return; }
+    const said = r.simple ? [r.simple.title, r.simple.what, r.simple.why, r.simple.evidence] : [r.title, r.plain !== r.title ? r.plain : ""];
+    const u = new SpeechSynthesisUtterance(said.filter(Boolean).join(". "));
+    u.lang = "en-IN";
+    u.rate = 0.95;
+    u.onend = u.onerror = () => setSpeaking((x) => (x === r.id ? null : x));
+    setSpeaking(r.id);
+    synth.speak(u);
+  };
+  return { speaking, listen, supported: typeof window !== "undefined" && "speechSynthesis" in window };
+}
+
 export function MySkillsPage() {
   const [data, setData] = useState<MySkills | null>(null);
   const [error, setError] = useState("");
@@ -45,9 +66,15 @@ export function MySkillsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [editing, setEditing] = useState<MySkill | "new" | null>(null);
+  const { speaking, listen, supported } = useListen();
 
   const load = () => api.getMySkills().then(setData).catch((e) => setError(apiError(e, "Could not load the skills.")));
   useEffect(() => { void load(); }, []);
+  // Opening Requests = the new decisions are seen (the menu count goes down).
+  useEffect(() => {
+    if (tab !== "requests" || !data?.news) return;
+    api.markRequestsSeen().then(() => setData((d) => d && { ...d, news: 0 })).catch(() => undefined);
+  }, [tab, data?.news]);
 
   const role = data?.role || "";
   const head = role === "tenant_admin";
@@ -130,6 +157,8 @@ export function MySkillsPage() {
               </ol>
             </div>
 
+            <Summary rules={rules} />
+
             <div className={`${box} grid gap-3 sm:grid-cols-2`}>
               {(["learned", "created"] as const).map((k) => {
                 const on = !!data.apply?.[k];
@@ -173,6 +202,7 @@ export function MySkillsPage() {
                 <button key={k} type="button" onClick={() => setTab(k)}
                   className={`-mb-px rounded-t-lg border px-4 py-2 text-sm font-semibold ${tab === k ? "border-slate-200 border-b-white bg-white text-violet-700 dark:border-slate-800 dark:border-b-slate-900 dark:bg-slate-900 dark:text-violet-300" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
                   {label} <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{count(k)}</span>
+                  {k === "requests" && !!data.news && <span className="ml-1 rounded-full bg-violet-600 px-1.5 text-xs font-bold text-white" title="New decisions">{data.news} new</span>}
                 </button>
               ))}
               {maker && <button type="button" className={`${btnPrimary} mb-1 ml-auto`} onClick={() => setEditing("new")}>+ New skill</button>}
@@ -186,6 +216,12 @@ export function MySkillsPage() {
                 const myTeamReq = teamWaiting.find((q) => q.rule_id === r.id);
                 return (
                   <SkillCard key={r.id} n={i + 1} r={r} head={head} busy={busy} shown={shown === r.id} onShow={() => setShown(shown === r.id ? null : r.id)}
+                    onListen={supported ? () => listen(r) : undefined} speaking={speaking === r.id}
+                    onProposal={(use) => {
+                      if (use && !window.confirm(r.proposal?.action === "retire" ? `Retire "${r.title}"?`
+                        : `Use Cargora's fix for "${r.title}"?\n\nThe skill changes and goes back to draft: test it again and send it for approval.`)) return;
+                      void run(`proposal:${r.id}`, () => api.decideMyProposal(r.id, use), "Could not save the decision.");
+                    }}
                     onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => setEditing(r)} onRetire={() => retire(r)}
                     onStop={() => stop(r)} onResume={() => resume(r)} onNever={() => never(r)}
                     onWithdraw={r.waiting && r.waiting.kind !== "stop" && (head || r.mine) ? () => withdraw(r.waiting as { id: string }) : undefined}
@@ -199,8 +235,42 @@ export function MySkillsPage() {
   );
 }
 
-function SkillCard({ n, r, head, busy, shown, onShow, onTest, onSubmit, onChange, onRetire, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
+/** The numbers at a glance: what is live, how often it was right against the final ERP data,
+ *  how many jobs it filled, and what waits. Only the company's own skills are counted. */
+function Summary({ rules }: { rules: MySkill[] }) {
+  const own = rules.filter((r) => r.own);
+  const approved = own.filter((r) => r.status === "approved");
+  const live = approved.filter((r) => r.active && r.customer_applying).length;
+  const right = own.reduce((n, r) => n + (r.use?.right || 0), 0);
+  const wrong = own.reduce((n, r) => n + (r.use?.wrong || 0), 0);
+  const filled = own.reduce((n, r) => n + (r.use?.applied || 0), 0);
+  const waiting = own.filter((r) => r.waiting?.kind === "approve").length;
+  const todo = own.filter((r) => (r.status === "draft" || r.status === "paused") && !r.waiting).length;
+  const pct = right + wrong ? Math.round((right / (right + wrong)) * 100) : null;
+  const tiles: { k: string; v: string; sub: string; tone?: string }[] = [
+    { k: "Live", v: String(live), sub: `filling new jobs · ${approved.length} approved in all` },
+    { k: "Right", v: pct === null ? "—" : `${pct}%`, sub: pct === null ? "not checked yet" : `${right} right · ${wrong} wrong against your final ERP data`,
+      tone: pct === null ? "" : pct >= 80 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300" },
+    { k: "Jobs filled", v: String(filled), sub: "values a skill put in the ERP Excel" },
+    { k: "Waiting", v: String(waiting), sub: "for approval" },
+    { k: "To do", v: String(todo), sub: "to test and send" },
+  ];
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      {tiles.map((t) => (
+        <div key={t.k} className={box}>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{t.k}</p>
+          <p className={`mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50 ${t.tone || ""}`}>{t.v}</p>
+          <p className="text-xs text-slate-500">{t.sub}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
   n: number; r: MySkill; head: boolean; busy: string | null; shown: boolean; onShow: () => void; onTest: () => void; onSubmit: () => void;
+  onListen?: () => void; speaking?: boolean; onProposal: (use: boolean) => void;
   onChange: () => void; onRetire: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
   onWithdraw?: () => void; onForward?: () => void; onSendBack?: () => void;
 }) {
@@ -220,9 +290,17 @@ function SkillCard({ n, r, head, busy, shown, onShow, onTest, onSubmit, onChange
         {r.status === "paused" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Paused itself</span>}
         {r.status === "approved" && !r.active && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">Stopped</span>}
         {r.status === "approved" && r.active && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{r.customer_applying ? "Live - filling jobs" : "Approved - checked only"}</span>}
-        <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
+        <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.simple?.title || r.title || r.plain.slice(0, 80)}</h3>
+        {onListen && <button type="button" className="ml-auto rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+          onClick={onListen}>{speaking ? "■ Stop" : "▶ Listen"}</button>}
       </div>
-      {r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
+      {r.simple ? (
+        <div className="mt-2 grid gap-2 text-sm md:grid-cols-2">
+          <p className="rounded-lg bg-violet-50/70 px-3 py-2 text-slate-700 dark:bg-violet-500/10 dark:text-slate-200"><b className="block text-violet-900 dark:text-violet-200">What Cargora should do</b>{r.simple.what || r.plain}</p>
+          {(r.simple.why || r.simple.evidence) && <p className="rounded-lg bg-sky-50/70 px-3 py-2 text-slate-700 dark:bg-sky-500/10 dark:text-slate-200"><b className="block text-slate-900 dark:text-slate-50">Why is this suggested?</b>
+            {r.simple.why}{r.simple.evidence && <b className="ml-1 text-emerald-700 dark:text-emerald-300">✓ {r.simple.evidence}</b>}</p>}
+        </div>
+      ) : r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
         {r.template_name && <span>Template: <b>{r.template_name}</b></span>}
         {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}
@@ -267,6 +345,8 @@ function SkillCard({ n, r, head, busy, shown, onShow, onTest, onSubmit, onChange
           </span>
         </div>
       )}
+      {r.own && r.proposal && <ProposalBox p={r.proposal} busy={busy === `proposal:${r.id}`} canDecide={r.can_work && free}
+        onUse={() => onProposal(true)} onDismiss={() => onProposal(false)} />}
       {!r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
       {shown && r.test_result && <TestPanel res={r.test_result} />}
       {shown && r.note && (
@@ -323,6 +403,36 @@ function SkillEditor({ skill, onClose, onSaved }: { skill: MySkill | null; onClo
     value: skill?.then?.value != null ? String(skill.then.value) : "", party_name: skill?.party_name || "" }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);     // the recording's note, when spoken
+  const [recording, setRecording] = useState(false);
+  const [hearing, setHearing] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const rec = useRef<MediaRecorder | null>(null);
+  const timer = useRef<number | null>(null);
+  useEffect(() => () => { if (timer.current) window.clearInterval(timer.current); }, []);
+  const record = async () => {
+    setError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
+      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      const chunks: Blob[] = [];
+      r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      r.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: r.mimeType || "audio/webm" });
+        const ext = (r.mimeType || "").includes("mp4") ? "m4a" : (r.mimeType || "").includes("ogg") ? "ogg" : "webm";
+        setHearing(true);
+        try { const out = await api.sayMySkill(blob, `skill.${ext}`); setVoiceNote(out.note_id); setText((x) => (x.trim() ? `${x.trim()}\n${out.text}` : out.text)); }
+        catch (e) { setError(apiError(e, "Could not turn the recording into text. Type the skill instead.")); } finally { setHearing(false); }
+      };
+      r.start();
+      rec.current = r;
+      setRecording(true); setSeconds(0);
+      timer.current = window.setInterval(() => setSeconds((s) => s + 1), 1000);
+    } catch { setError("The microphone could not be opened. Allow microphone access for this site, or type the skill."); }
+  };
+  const stopRecording = () => { rec.current?.stop(); setRecording(false); if (timer.current) window.clearInterval(timer.current); };
 
   useEffect(() => { api.getMyTemplates().then(setTemplates).catch(() => {}); }, []);
   useEffect(() => {
@@ -333,7 +443,7 @@ function SkillEditor({ skill, onClose, onSaved }: { skill: MySkill | null; onClo
   const read = async () => {
     setReading(true); setError("");
     try {
-      const out = await api.teachMySkill(text.trim());
+      const out = await api.teachMySkill(text.trim(), voiceNote);
       setCards(out.cards); setQuestions(out.questions || []);
       setF((x) => ({ ...x, note_id: out.note_id }));
       if (out.cards.length === 1) pick(out.cards[0]);
@@ -362,11 +472,14 @@ function SkillEditor({ skill, onClose, onSaved }: { skill: MySkill | null; onClo
       </div>
       {!skill && (
         <div className="mt-3">
-          <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Say it in your own words (English or Tamil)</label>
+          <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Say it or type it in your own words (English or Tamil)</label>
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={5000} className={`${input} mt-1`}
             placeholder='e.g. "For Nokia air imports the insurance rate is always 0.018"' />
           <div className="mt-2 flex gap-2">
-            <button type="button" className={btnPrimary} disabled={!text.trim() || reading} onClick={read}>{reading ? "Reading…" : "Let Cargora read it"}</button>
+            {typeof MediaRecorder !== "undefined" && (recording
+              ? <button type="button" className={btnDanger} onClick={stopRecording}>■ Stop ({seconds}s)</button>
+              : <button type="button" className={btn} disabled={hearing || reading} onClick={record}>{hearing ? "Listening back…" : "🎙 Record"}</button>)}
+            <button type="button" className={btnPrimary} disabled={!text.trim() || reading || recording || hearing} onClick={read}>{reading ? "Reading…" : "Let Cargora read it"}</button>
             <span className="self-center text-xs text-slate-500">or fill in the skill below yourself</span>
           </div>
           {cards && cards.length > 1 && (

@@ -248,7 +248,7 @@ export function AppShell({
   }, [user?.role]);
 
   // Skills: the Tenant Admin's "Skills" link only once the Cargora team has allowed it (My Skills).
-  const [mySkills, setMySkills] = useState<{ allowed: boolean; to_check: number }>({ allowed: false, to_check: 0 });
+  const [mySkills, setMySkills] = useState<{ allowed: boolean; to_check: number; news: number }>({ allowed: false, to_check: 0, news: 0 });
   useEffect(() => {
     if (!["tenant_admin", "operator", "gk2", "manager"].includes(user?.role || "")) return;
     let alive = true;
@@ -270,8 +270,9 @@ export function AppShell({
     return (
       <Link to="/my-skills" className={navClass("/my-skills")}>
         <CheckBadgeIcon /> <span className="min-w-0 flex-1 truncate">Skills</span>
-        {mySkills.to_check > 0 && (
-          <span title="Skills waiting for you" className="rounded-full bg-violet-600 px-1.5 text-[10px] font-bold text-white">{mySkills.to_check}</span>
+        {mySkills.to_check + mySkills.news > 0 && (
+          <span title={`${mySkills.to_check} waiting for you · ${mySkills.news} new decision${mySkills.news === 1 ? "" : "s"}`}
+            className="rounded-full bg-violet-600 px-1.5 text-[10px] font-bold text-white">{mySkills.to_check + mySkills.news}</span>
         )}
       </Link>
     );

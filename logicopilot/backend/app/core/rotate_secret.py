@@ -40,6 +40,7 @@ COLUMNS = [
     ("system_settings", "id", "openai_admin_key_encrypted"),
     ("erp_branch_sessions", "id", "password_encrypted"),
     ("archive_passwords", "id", "password_encrypted"),
+    ("system_settings", "id", "notify_smtp_password_encrypted"),
 ]
 
 

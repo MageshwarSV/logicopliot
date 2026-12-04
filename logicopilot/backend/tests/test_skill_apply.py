@@ -181,3 +181,23 @@ def test_skill_switch_and_delete_api(client, db_session):
     db_session.expire_all()
     assert db_session.get(SkillRule, rid) is None and db_session.query(SkillJobCheck).filter_by(rule_id=rid).count() == 0
     assert client.delete(f"/api/v1/skills/rules/{rid}").status_code == 404
+
+
+def test_set_by_skill_marks_on_the_job_screen(client, db_session):
+    """GET /jobs/{id}/skill-marks lists what skills set in the job's ERP Excel, and why."""
+    from app.models.user import TENANT_ADMIN
+
+    t, g, j = _setup(db_session, on=True)
+    r = _skill(db_session, t, g, job_field_display="Insurance Rate (%)")
+    r.plain = "Nokia insurance is 0.018"
+    db_session.commit()
+    sa.apply_to_values(db_session, j, {"insurance_percentage": "1.125"})
+    db_session.commit()
+    u = make_user(db_session, role=TENANT_ADMIN, email=f"ta-{uuid.uuid4().hex[:5]}@x.com", tenant=t)
+    login(client, u.email)
+    resp = client.get(f"/api/v1/jobs/{j.id}/skill-marks")
+    assert resp.status_code == 200, resp.text
+    marks = resp.json()["marks"]
+    assert marks == [{"field": "insurance_percentage", "field_display": "Insurance Rate (%)", "before": "1.125", "value": "0.018",
+                      "rule_id": r.id, "title": "x", "plain": "Nokia insurance is 0.018", "origin": marks[0]["origin"],
+                      "party_name": NOKIA, "verdict": "", "final": ""}]

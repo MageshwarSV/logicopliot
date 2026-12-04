@@ -34,9 +34,33 @@ def _filtered(q, template_id: str, nature: str, job_field: str = ""):
     return q
 
 
+def _skipped_fields(db: Session, template_id: str) -> tuple[set[str], dict[str, int]]:
+    """Fields marked "Not for skills" (IGM Date ...): their corrections are facts of one shipment,
+    not mistakes - shown greyed and left out of the totals. Returns the job fields whose every
+    correction (here) is covered by a mark, and the corrections left out per nature."""
+    from app.core.erp_learning_suggest import skip_marks, skipped_by
+
+    marks = skip_marks(db)
+    if not marks:
+        return set(), {}
+    rows = (_filtered(db.query(ErpCorrection.tenant_id, ErpCorrection.template_id, ErpCorrection.job_field,
+                               ErpCorrection.standard_field, ErpCorrection.nature, func.count()), template_id, "")
+            .group_by(ErpCorrection.tenant_id, ErpCorrection.template_id, ErpCorrection.job_field,
+                      ErpCorrection.standard_field, ErpCorrection.nature).all())
+    out: dict[str, int] = {}
+    seen: dict[str, bool] = {}
+    for tid, gid, field, std, nature, n in rows:
+        hit = skipped_by(marks, tenant_id=tid or "", template_id=gid or "", job_field=field or "", standard_field=std or "") is not None
+        seen[field] = seen.get(field, True) and hit
+        if hit:
+            out[nature] = out.get(nature, 0) + n
+    return {f for f, all_hit in seen.items() if all_hit}, out
+
+
 @router.get("/summary")
 def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depends(_admin)) -> dict:
-    """Totals, the most-corrected fields (with one example each) and the last runs."""
+    """Totals, the most-corrected fields (with one example each) and the last runs. Fields marked
+    "Not for skills" are listed last, greyed, and left out of the totals."""
     cq = _filtered(db.query(ErpCorrection), template_id, "")
     by_nature = dict(_filtered(db.query(ErpCorrection.nature, func.count()), template_id, "")
                      .group_by(ErpCorrection.nature).all())
@@ -55,6 +79,10 @@ def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depe
         fields.append({"job_field": field, "sheet": sheet, "column": column, "nature": nature, "corrections": n,
                        "jobs": jobs, "example": {"sent": ex.sent_value[:120], "final": ex.final_value[:120],
                                                  "job_reference": ex.job_reference, "importer": ex.importer} if ex else None})
+    skipped, left_out = _skipped_fields(db, template_id)
+    for f in fields:
+        f["not_for_skills"] = f["job_field"] in skipped
+    fields.sort(key=lambda f: f["not_for_skills"])          # stable: the order above stays within each part
     runs = db.query(ErpLearningRun).order_by(ErpLearningRun.created_at.desc()).limit(10).all()
     templates = (db.query(TemplateGroup.id, TemplateGroup.name, Tenant.name)
                  .join(Tenant, Tenant.id == TemplateGroup.tenant_id)
@@ -67,8 +95,11 @@ def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depe
     return {
         "suggested_skills": suggested,
         "jobs_compared": cq.with_entities(func.count(func.distinct(ErpCorrection.job_id))).scalar() or 0,
-        "corrections": sum(by_nature.values()),
-        "business": by_nature.get("business", 0), "format": by_nature.get("format", 0),
+        "corrections": sum(by_nature.values()) - sum(left_out.values()),
+        "business": by_nature.get("business", 0) - left_out.get("business", 0),
+        "format": by_nature.get("format", 0) - left_out.get("format", 0),
+        "not_for_skills": sum(left_out.values()),
+        "unsure": by_nature.get("unsure", 0) - left_out.get("unsure", 0),
         "snapshots": dict(snaps.all()),
         "fields": fields,
         "runs": [{"id": r.id, "kind": r.kind, "status": r.status, "started_at": _iso(r.started_at),
@@ -81,12 +112,62 @@ def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depe
 def corrections(template_id: str = "", nature: str = "", job_field: str = "", limit: int = 200,
                 db: Session = Depends(get_db), _: User = Depends(_admin)) -> list[dict]:
     """The latest corrections, newest first (at most 500)."""
+    from app.core.erp_learning_suggest import skip_marks, skipped_by
+
+    marks = skip_marks(db)
     q = _filtered(db.query(ErpCorrection), template_id, nature, job_field).order_by(ErpCorrection.created_at.desc())
-    return [{"id": c.id, "job_id": c.job_id, "job_reference": c.job_reference, "importer": c.importer,
+    return [{"not_for_skills": bool(marks) and skipped_by(marks, tenant_id=c.tenant_id or "", template_id=c.template_id or "",
+                                                          job_field=c.job_field or "", standard_field=c.standard_field or "") is not None,
+             "id": c.id, "job_id": c.job_id, "job_reference": c.job_reference, "importer": c.importer,
              "stream": c.stream, "office": c.office, "job_field": c.job_field, "standard_field": c.standard_field,
              "sheet": c.sheet, "column": c.column, "line_key": c.line_key, "sent": c.sent_value, "final": c.final_value,
              "kind": c.kind, "nature": c.nature, "created_at": _iso(c.created_at)}
             for c in q.limit(max(1, min(limit, 500))).all()]
+
+
+@router.get("/unsure")
+def unsure(template_id: str = "", db: Session = Depends(get_db), _: User = Depends(_admin)) -> list[dict]:
+    """The "Not sure" pile: differences that may be the ERP's way of writing a value, which the code
+    cannot tell (erp_learning.maybe_format). One row per customer, field and pair of values."""
+    from app.core.erp_learning import _same_text
+
+    rows = (_filtered(db.query(ErpCorrection), template_id, "unsure")
+            .order_by(ErpCorrection.created_at.desc()).limit(1000).all())
+    tenants = {t.id: t.name for t in db.query(Tenant).all()}
+    groups: list[dict] = []
+    for c in rows:
+        g = next((x for x in groups if x["_tid"] == c.tenant_id and x["job_field"] == c.job_field
+                  and _same_text(x["sent"], c.sent_value) and _same_text(x["final"], c.final_value)), None)
+        if g is None:
+            g = {"_tid": c.tenant_id, "id": c.id, "customer": tenants.get(c.tenant_id, ""), "job_field": c.job_field,
+                 "sheet": c.sheet, "column": c.column, "sent": c.sent_value, "final": c.final_value, "jobs": 0,
+                 "example": {"job_id": c.job_id, "job_reference": c.job_reference, "importer": c.importer}}
+            groups.append(g)
+        g["jobs"] += 1
+    groups.sort(key=lambda x: -x["jobs"])
+    return [{k: v for k, v in g.items() if k != "_tid"} for g in groups[:200]]
+
+
+class UnsureIn(BaseModel):
+    correction_id: str
+    nature: str                 # format (the same value, the ERP's way) | business (a real change)
+    save_map: bool = True       # format: remember the pair, so the next job sorts itself
+
+
+@router.post("/unsure/decide")
+def decide_unsure(payload: UnsureIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """A person sorts a Not-sure difference (and every one like it for that customer and field).
+    Business: a skill may be learned from it. Format: the ERP's spelling - with save_map, a
+    confirmed value map for that customer."""
+    from app.core import erp_learning as el
+
+    c = db.get(ErpCorrection, payload.correction_id)
+    if c is None or c.nature != "unsure":
+        raise HTTPException(status_code=404, detail="No such Not-sure difference")
+    try:
+        return el.decide_unsure(db, c, payload.nature, save_map=payload.save_map, by=user.full_name or user.email or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ---- phase 8: screen-only work ----

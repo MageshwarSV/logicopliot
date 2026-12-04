@@ -32,6 +32,8 @@ const NATURE: Record<string, { text: string; cls: string; hint: string }> = {
               hint: "The value itself changed - a skill may be learned from it" },
   format: { text: "Format", cls: "bg-slate-100 text-slate-700 ring-slate-500/20 dark:bg-slate-700/40 dark:text-slate-300",
             hint: "The same value, written the ERP's way - belongs in the ERP map" },
+  unsure: { text: "Not sure", cls: "bg-amber-50 text-amber-800 ring-amber-600/30 dark:bg-amber-500/10 dark:text-amber-300",
+            hint: "May be the ERP's way of writing it - a person decides (Not sure, above)" },
 };
 const KIND: Record<string, string> = { changed: "Changed", added: "Added in the ERP", removed: "Removed in the ERP" };
 
@@ -65,6 +67,9 @@ export function LearningChanges() {
   const [field, setField] = useState("");
   const [summary, setSummary] = useState<LearningSummary | null>(null);
   const [rows, setRows] = useState<Correction[]>([]);
+  const [unsure, setUnsure] = useState<api.UnsurePair[]>([]);
+  const [remember, setRemember] = useState(true);
+  const [sorting, setSorting] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -72,12 +77,14 @@ export function LearningChanges() {
     setLoading(true);
     setError("");
     try {
-      const [s, c] = await Promise.all([
+      const [s, c, u] = await Promise.all([
         api.getSummary(templateId),
         api.listCorrections({ template_id: templateId, nature, job_field: field }),
+        api.listUnsure(templateId),
       ]);
       setSummary(s);
       setRows(c);
+      setUnsure(u);
     } catch (err) {
       setError(errText(err, "Could not load the learning results."));
     } finally {
@@ -87,11 +94,18 @@ export function LearningChanges() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const sortPair = async (p: api.UnsurePair, n: "format" | "business") => {
+    setSorting(p.id); setError("");
+    try { await api.decideUnsure(p.id, n, remember); await load(); }
+    catch (err) { setError(errText(err, "Could not sort it.")); } finally { setSorting(null); }
+  };
+
   const tiles = summary ? [
     { k: "Jobs compared", v: summary.jobs_compared, sub: `${summary.snapshots.sent ?? 0} sent · ${summary.snapshots.final ?? 0} final saved` },
-    { k: "Differences", v: summary.corrections, sub: "between SENT and FINAL" },
+    { k: "Differences", v: summary.corrections, sub: summary.not_for_skills ? `between SENT and FINAL · ${summary.not_for_skills} on "Not for skills" fields left out` : "between SENT and FINAL" },
     { k: "Business", v: summary.business, sub: "value changed - may become a skill" },
     { k: "Format", v: summary.format, sub: "ERP's way of writing - ERP map" },
+    { k: "Not sure", v: summary.unsure ?? 0, sub: "a person decides - see below" },
     { k: "Suggested skills", v: (summary.suggested_skills.draft ?? 0) + (summary.suggested_skills.approved ?? 0),
       sub: `${summary.suggested_skills.draft ?? 0} to review · ${summary.suggested_skills.approved ?? 0} approved · ${summary.suggested_skills.retired ?? 0} rejected`,
       href: "/skills/review" },
@@ -109,7 +123,7 @@ export function LearningChanges() {
         </div>
         {error && <Alert>{error}</Alert>}
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
           {tiles.map((t) => (
             <div key={t.k} className={card}>
               <div className={label}>{t.k}</div>
@@ -119,6 +133,43 @@ export function LearningChanges() {
             </div>
           ))}
         </div>
+
+        {unsure.length > 0 && (
+          <div className={`${card} border-amber-200 dark:border-amber-500/30`}>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Not sure - you decide ({unsure.length})</h2>
+                <p className="text-sm text-slate-500">These may be the ERP's way of writing the same value, or a real change - the code cannot tell. Nothing is learned from them until you decide. Each answer sorts every job with the same pair for that customer.</p>
+              </div>
+              <label className="ml-auto flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                "Same value": remember the pair (ERP map), so it sorts itself next time
+              </label>
+            </div>
+            <div className="mt-3 overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
+                <thead><tr><th className={th}>#</th><th className={th}>Customer · field</th><th className={th}>Sent → final in ERP</th><th className={th}>Jobs</th><th className={th} /></tr></thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {unsure.map((p, i) => (
+                    <tr key={p.id}>
+                      <td className={td}>{i + 1}</td>
+                      <td className={td}><div className="text-xs text-slate-500">{p.customer}</div><FieldName field={p.job_field} sheet={p.sheet} column={p.column} /></td>
+                      <td className={td}><div className="flex flex-wrap items-center gap-1"><Value v={p.sent} /> <span className="text-slate-400">→</span> <Value v={p.final} /></div>
+                        <div className="text-xs text-slate-500">e.g. {p.example.job_reference}{p.example.importer ? ` · ${p.example.importer}` : ""}</div></td>
+                      <td className={td}>{p.jobs}</td>
+                      <td className={`${td} whitespace-nowrap text-right`}>
+                        <button type="button" disabled={sorting === p.id} onClick={() => sortPair(p, "format")}
+                          className="mr-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200">Same value (format)</button>
+                        <button type="button" disabled={sorting === p.id} onClick={() => sortPair(p, "business")}
+                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">Real change (business)</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className={`${card} flex flex-wrap items-end gap-3`}>
           <label className="flex flex-col gap-1">
@@ -133,6 +184,7 @@ export function LearningChanges() {
             <select className={input} value={nature} onChange={(e) => setNature(e.target.value)}>
               <option value="">Business and format</option>
               <option value="business">Business only</option>
+              <option value="unsure">Not sure only</option>
               <option value="format">Format only</option>
             </select>
           </label>
@@ -153,9 +205,11 @@ export function LearningChanges() {
                 <thead><tr><th className={th}>Field</th><th className={th}>Kind</th><th className={th}>Jobs</th><th className={th}>Example: sent → final</th></tr></thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {summary?.fields.filter((f) => !nature || f.nature === nature).map((f) => (
-                    <tr key={`${f.job_field}|${f.nature}`} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    <tr key={`${f.job_field}|${f.nature}`} className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 ${f.not_for_skills ? "opacity-50" : ""}`}
+                        title={f.not_for_skills ? "Not for skills: a fact of one shipment (e.g. filled from tracking) - left out of the totals" : undefined}
                         onClick={() => setField(f.job_field)}>
-                      <td className={td}><FieldName field={f.job_field} sheet={f.sheet} column={f.column} /></td>
+                      <td className={td}><FieldName field={f.job_field} sheet={f.sheet} column={f.column} />
+                        {f.not_for_skills && <span className="mt-0.5 inline-block rounded bg-slate-200 px-1.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">Not for skills</span>}</td>
                       <td className={td}><Chip nature={f.nature} /></td>
                       <td className={td}>{f.jobs}</td>
                       <td className={td}>
@@ -179,7 +233,7 @@ export function LearningChanges() {
                 <thead><tr><th className={th}>Job</th><th className={th}>Field</th><th className={th}>Sent</th><th className={th}>Final in ERP</th><th className={th}>Kind</th></tr></thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {rows.map((r) => (
-                    <tr key={r.id}>
+                    <tr key={r.id} className={r.not_for_skills ? "opacity-50" : ""} title={r.not_for_skills ? "Not for skills - left out of the totals" : undefined}>
                       <td className={td}>
                         <div className="font-medium">{r.job_reference}</div>
                         <div className="text-xs text-slate-500">{[r.importer, r.stream].filter(Boolean).join(" · ")}</div>

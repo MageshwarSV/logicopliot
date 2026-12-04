@@ -120,6 +120,13 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # The skill's own switch (Skill Studio): False = neither applied nor checked on jobs, whatever
     # its status and the customer's switches.
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    # A paused skill's proposed fix (app/core/skill_fix.py): {"by": code|ai, "action": change_value|
+    # narrow|retire, "value", "party_name", "plain", "reason", "at", "right", "checked", "examples",
+    # "status": open|used|dismissed}. NULL = none worked out yet.
+    proposal: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Plain wording written by the AI (app/core/skill_text.py) - DISPLAY ONLY, never read to run the
+    # skill: {"title", "what", "why", "evidence", "by": ai|admin, "src": fingerprint, "at"}.
+    simple_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     taught_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     approved_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -180,3 +187,7 @@ class SkillRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     decided_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     answer: Mapped[str] = mapped_column(Text, nullable=False, default="")        # the decision's note
+    # The decision was seen (the Skills menu counts unseen decisions): by whoever asked, and by the
+    # company's Tenant Admins (one mark for them all).
+    seen_by_requester_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    seen_by_company_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

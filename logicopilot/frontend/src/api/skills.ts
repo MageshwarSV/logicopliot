@@ -45,6 +45,10 @@ export interface SkillRule {
   /** Phase 7: checks against the ERP's final values (right / wrong / waiting) and times applied. */
   use?: { right: number; wrong: number; waiting: number; applied: number };
   customer_applying?: boolean;
+  /** A paused skill's proposed fix (backend app/core/skill_fix.py); only an open one is sent. */
+  proposal?: SkillProposal | null;
+  /** Plain wording written by the AI (or an admin) - display only; title / when / then stay as they are. */
+  simple?: SkillSimple | null;
   /** Built-in skills only (GET /skills/builtin): a rule Cargora already follows, read-only -
    *  where it lives (a template setting or a code file:line). Never stored, never applied. */
   builtin?: { source: "code" | "template"; where: string };
@@ -183,3 +187,40 @@ export const getSkipFields = () => apiClient.get<SkipField[]>("/skills/not-for-s
 export const markNotForSkills = (b: { rule_id?: string; job_field?: string; scope: SkipField["scope"]; reason?: string }) =>
   apiClient.post<SkipField & { retired: number; approved_left: number }>("/skills/not-for-skills", b).then((r) => r.data);
 export const unmarkNotForSkills = (id: string) => apiClient.delete<{ deleted: string }>(`/skills/not-for-skills/${id}`).then((r) => r.data);
+
+/** A paused skill's proposed fix: code (one clear value) or AI (value, narrower importer, or retire). */
+export interface SkillProposal {
+  by: "code" | "ai"; action: "change_value" | "narrow" | "retire"; value: string; party_name: string; plain?: string;
+  reason: string; at: string; right: number; checked: number; status: "open" | "used" | "dismissed";
+  examples?: { job: string; importer: string; skill: string; final: string; verdict: string }[];
+}
+export const decideProposal = (id: string, use: boolean) =>
+  apiClient.post<SkillRule>(`/skills/rules/${id}/proposal`, { use }).then((r) => r.data);
+export const proposeFix = (id: string) => apiClient.post<SkillRule>(`/skills/rules/${id}/propose`, null, { timeout: 90000 }).then((r) => r.data);
+
+/** The mailbox Skills notices go out from (Skill Studio > Switches > Mail). The password is never sent back. */
+export interface SkillsMail {
+  on: boolean; host: string; port: number; user: string; from_addr: string; password_saved: boolean;
+  changed_by: string; changed_at: string | null; server_fallback: boolean;
+}
+export const getSkillsMail = () => apiClient.get<SkillsMail>("/skills/mail").then((r) => r.data);
+export const setSkillsMail = (m: { on: boolean; host: string; port: number; user: string; from_addr: string; password?: string }) =>
+  apiClient.put<SkillsMail>("/skills/mail", m).then((r) => r.data);
+export const testSkillsMail = () => apiClient.post<{ sent_to: string; via: string }>("/skills/mail/test", null, { timeout: 60000 }).then((r) => r.data);
+
+/** "Set by skill" on the job screen: what approved skills set in this job's ERP Excel, and why. */
+export interface SkillMark {
+  field: string; field_display: string; before: string; value: string; rule_id: string; title: string; plain: string;
+  origin: string; party_name: string; verdict: "" | "right" | "wrong"; final: string;
+}
+export const getSkillMarks = (jobId: string) =>
+  apiClient.get<{ marks: SkillMark[] }>(`/jobs/${jobId}/skill-marks`).then((r) => r.data.marks);
+
+/** A skill's plain wording (app/core/skill_text.py): heading, what Cargora does, why, evidence. */
+export interface SkillSimple { title: string; what: string; why: string; evidence?: string; by: "ai" | "admin"; edited_by?: string; at?: string }
+export type WordingIn = { title: string; what: string; why: string };
+export const getRule = (id: string) => apiClient.get<SkillRule>(`/skills/rules/${id}`).then((r) => r.data);
+export const editWording = (id: string, w: WordingIn) => apiClient.put<SkillRule>(`/skills/rules/${id}/wording`, w).then((r) => r.data);
+export const rewriteWording = (id: string) => apiClient.post<SkillRule>(`/skills/rules/${id}/wording/ai`, null, { timeout: 60000 }).then((r) => r.data);
+export const editBuiltinWording = (id: string, w: WordingIn) => apiClient.put<SkillSimple>("/skills/builtin/wording", { id, ...w }).then((r) => r.data);
+export const rewriteBuiltinWording = (id: string) => apiClient.post<SkillSimple>("/skills/builtin/wording/ai", { id }, { timeout: 60000 }).then((r) => r.data);

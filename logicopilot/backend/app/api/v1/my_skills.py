@@ -17,25 +17,30 @@ Studio > Apply to jobs). Everything here is limited to the user's own company. W
   GET  /my-skills                         skills (+ general Cargora ones, read-only), switches, requests
   GET  /my-skills/templates               the company's templates
   GET  /my-skills/job-fields?template_id= one template's job-screen fields
-  POST /my-skills/teach                   what the person wrote (any language) -> skill cards (AI)
+  POST /my-skills/teach/voice             a spoken skill -> its words (kept with the recording)
+  POST /my-skills/teach                   what the person wrote or said (any language) -> skill cards (AI)
   POST /my-skills/rules                   save one skill as a draft (this company only)
   PATCH /my-skills/{id}                   change a draft (not while it waits for a decision)
   POST /my-skills/{id}/test               run it on the company's recent jobs (changes nothing)
   POST /my-skills/{id}/submit             send it for approval (to the Tenant Admin, or to Cargora)
   POST /my-skills/{id}/retire             a draft that is not right (it never ran on a job)
+  POST /my-skills/{id}/proposal           a paused skill's proposed fix: use it / dismiss it
   POST /my-skills/{id}/stop               Tenant Admin: stop a live skill now (Cargora reviews)
   POST /my-skills/{id}/resume             Tenant Admin: ask to switch a stopped skill on again
   POST /my-skills/{id}/not-for-skills     Tenant Admin: ask that this field is never a skill
   PUT  /my-skills/apply                   Tenant Admin: ask to apply (on) / turn applying off now
   POST /my-skills/requests/{id}/forward   Tenant Admin: a team member's skill -> Cargora
   POST /my-skills/requests/{id}/send-back Tenant Admin: back to the team member, with a note
-  POST /my-skills/requests/{id}/withdraw  take back a request that waits"""
+  POST /my-skills/requests/{id}/withdraw  take back a request that waits
+  POST /my-skills/requests/seen           the person has seen the decisions (menu count)
+
+Who is told: app/core/skill_notify.py (menu counts always; email when SMTP is set)."""
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -108,6 +113,25 @@ def _ask(db: Session, t: Tenant, user: User, kind: str, *, rule: SkillRule | Non
     return req
 
 
+def _told(db: Session, t: Tenant, req: SkillRequest, rule: SkillRule | None = None) -> None:
+    """After the commit: tell who must act (app/core/skill_notify.py)."""
+    from app.core import skill_notify
+
+    try:
+        skill_notify.request_made(db, req, customer=t.name, title=(rule.title if rule else "") or "")
+    except Exception:  # noqa: BLE001 - telling never undoes the request
+        logger.exception("skill request notice")
+
+
+def _told_decided(db: Session, req: SkillRequest, rule: SkillRule | None = None) -> None:
+    from app.core import skill_notify
+
+    try:
+        skill_notify.request_decided(db, req, title=(rule.title if rule else "") or "")
+    except Exception:  # noqa: BLE001
+        logger.exception("skill decision notice")
+
+
 def request_out(req: SkillRequest, rules: dict[str, SkillRule] | None = None, tenants: dict[str, str] | None = None) -> dict:
     r = (rules or {}).get(req.rule_id or "")
     return {"id": req.id, "kind": req.kind, "kind_text": KIND_TEXT.get(req.kind, req.kind), "detail": req.detail or {},
@@ -164,14 +188,41 @@ def my_skills_allowed(db: Session = Depends(get_db), user: User = Depends(_reade
     """For the menu: is Skills on for this company; for a Tenant Admin, what waits for them."""
     t = _tenant(db, user)
     if not t.skills_customer_access:
-        return {"allowed": False, "to_check": 0}
+        return {"allowed": False, "to_check": 0, "news": 0}
     n = 0
     if user.role == TENANT_ADMIN:
         n = db.query(SkillRequest).filter(SkillRequest.tenant_id == t.id, SkillRequest.status == "pending",
                                           SkillRequest.stage == "company").count()
         n += db.query(SkillRule).filter(SkillRule.tenant_id == t.id, SkillRule.status.in_(["draft", "paused"]),
                                         SkillRule.taught_by_name == _learned_by()).count()
-    return {"allowed": True, "to_check": n}
+    return {"allowed": True, "to_check": n, "news": _unseen(db, t, user).count()}
+
+
+def _unseen(db: Session, t: Tenant, user: User):
+    """Decisions this person has not seen: on their own requests; a Tenant Admin also the company's."""
+    from datetime import timedelta
+
+    q = db.query(SkillRequest).filter(SkillRequest.tenant_id == t.id, SkillRequest.status.in_(["approved", "rejected"]),
+                                      SkillRequest.decided_at >= _now() - timedelta(days=30))
+    mine = (SkillRequest.requested_by_id == user.id) & SkillRequest.seen_by_requester_at.is_(None)
+    if user.role == TENANT_ADMIN:
+        return q.filter(mine | SkillRequest.seen_by_company_at.is_(None))
+    return q.filter(mine)
+
+
+@router.post("/requests/seen")
+def my_requests_seen(db: Session = Depends(get_db), user: User = Depends(_reader)) -> dict:
+    """The person opened Requests: their unseen decisions are seen."""
+    t = _allowed(db, user)
+    n = 0
+    for q in _unseen(db, t, user).all():
+        if q.requested_by_id == user.id:
+            q.seen_by_requester_at = _now()
+        if user.role == TENANT_ADMIN:
+            q.seen_by_company_at = _now()
+        n += 1
+    db.commit()
+    return {"seen": n}
 
 
 def _learned_by() -> str:
@@ -182,11 +233,12 @@ def _learned_by() -> str:
 
 @router.get("")
 def my_skills(db: Session = Depends(get_db), user: User = Depends(_reader)) -> dict:
-    from app.core import skill_apply
+    from app.core import skill_apply, skill_text
 
     t = _tenant(db, user)
     if not t.skills_customer_access:
         return {"allowed": False}
+    skill_text.kick()                      # plain wording for new / changed skills, in the background
     rows = (db.query(SkillRule)
             .filter((SkillRule.tenant_id == t.id)
                     | ((SkillRule.tenant_id.is_(None) | (SkillRule.tenant_id == "")) & (SkillRule.status == "approved")
@@ -205,7 +257,8 @@ def my_skills(db: Session = Depends(get_db), user: User = Depends(_reader)) -> d
             "apply_asked": {"created": "created" in pending_apply, "learned": "learned" in pending_apply},
             "watch": {"last": skill_apply.WATCH_LAST, "min_accuracy": skill_apply.SKILL_MIN_ACCURACY},
             "rules": _views(db, rows, t, user),
-            "requests": [request_out(q, rules, {t.id: t.name}) for q in reqs]}
+            "requests": [request_out(q, rules, {t.id: t.name}) for q in reqs],
+            "news": _unseen(db, t, user).count()}
 
 
 # ------------------------------------------------------------------------------ create
@@ -241,8 +294,44 @@ def my_job_fields(template_id: str, db: Session = Depends(get_db), user: User = 
     return {"fields": sorted(seen.values(), key=lambda f: f["display"].lower())}
 
 
+MAX_VOICE_BYTES = 10 * 1024 * 1024          # a few minutes of speech is plenty for one skill
+
+
+@router.post("/teach/voice")
+async def my_teach_voice(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """A spoken skill (English, Tamil, mixed) -> its words, to check before Cargora reads it. The
+    recording is kept with the note, like Skill Studio's."""
+    from pathlib import Path
+
+    from app.api.v1.skills import _EXT
+    from app.core import skill_library as sl
+
+    t = _allowed(db, user)
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="The recording is empty. Record again.")
+    if len(data) > MAX_VOICE_BYTES:
+        raise HTTPException(status_code=400, detail="The recording is too long. Say one skill at a time.")
+    ctype = (file.content_type or "audio/webm").split(";")[0].strip()
+    note = SkillNote(source="voice", taught_by_id=user.id, taught_by_name=_name(user), audio_type=ctype)
+    db.add(note)
+    db.flush()
+    path = sl.audio_folder() / f"{note.id}{_EXT.get(ctype, Path(file.filename or '').suffix or '.webm')}"
+    path.write_bytes(data)
+    note.audio_path = str(path)
+    try:
+        note.transcript = sl.transcribe(data, path.name, ctype)
+    except Exception as exc:  # noqa: BLE001
+        db.commit()
+        raise HTTPException(status_code=502, detail=f"Could not turn the recording into text ({exc}). Type the skill instead, or try again.")
+    db.commit()
+    logger.info("my skills: %s recorded a skill (%s)", user.email, t.name)
+    return {"note_id": note.id, "text": note.transcript}
+
+
 class TeachIn(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
+    note_id: str | None = None        # the recording's note (teach/voice), when it was spoken
 
 
 @router.post("/teach")
@@ -260,9 +349,12 @@ def my_teach(payload: TeachIn, db: Session = Depends(get_db), user: User = Depen
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"The AI could not be reached ({exc}). Try again, or fill the skill in yourself.")
-    note = SkillNote(source="text", taught_by_id=user.id, taught_by_name=_name(user), transcript=text,
-                     english=english if english != text else out.get("english", ""))
-    db.add(note)
+    note = db.get(SkillNote, payload.note_id) if payload.note_id else None
+    if note is None or note.taught_by_id != user.id:
+        note = SkillNote(source="text", taught_by_id=user.id, taught_by_name=_name(user))
+        db.add(note)
+    note.transcript = text                                    # as checked by the person
+    note.english = english if english != text else out.get("english", "")
     db.commit()
     skills = {s.key: s for s in db.query(Skill).all()}
     cards = []
@@ -322,6 +414,9 @@ def my_save(payload: SkillIn, db: Session = Depends(get_db), user: User = Depend
     db.add(r)
     db.commit()
     logger.info("my skills: %s taught %s (%s)", user.email, r.id, t.name)
+    from app.core import skill_text as _st
+
+    _st.kick()
     return _one(db, r, t, user)
 
 
@@ -336,6 +431,9 @@ def my_change(rule_id: str, payload: SkillIn, db: Session = Depends(get_db), use
         raise HTTPException(status_code=400, detail="It waits for a decision - take the request back first.")
     _fill(db, t, r, payload)
     db.commit()
+    from app.core import skill_text as _st
+
+    _st.kick()
     return _one(db, r, t, user)
 
 
@@ -385,9 +483,11 @@ def my_submit(rule_id: str, payload: NoteIn, db: Session = Depends(get_db), user
         waiting.stage, waiting.company_by_name, waiting.company_at = "cargora", _name(user), _now()
         if payload.note.strip():
             waiting.note = (waiting.note + "\n" + payload.note.strip()).strip()[:2000]
+        req = waiting
     else:
-        _ask(db, t, user, "approve", rule=r, note=payload.note, stage="cargora" if user.role == TENANT_ADMIN else "company")
+        req = _ask(db, t, user, "approve", rule=r, note=payload.note, stage="cargora" if user.role == TENANT_ADMIN else "company")
     db.commit()
+    _told(db, t, req, r)
     logger.info("my skills: %s sent %s for approval (%s)", user.email, r.id, t.name)
     return _one(db, r, t, user)
 
@@ -409,6 +509,26 @@ def my_retire(rule_id: str, payload: NoteIn, db: Session = Depends(get_db), user
     return _one(db, r, t, user)
 
 
+class UseIn(BaseModel):
+    use: bool
+
+
+@router.post("/{rule_id}/proposal")
+def my_proposal(rule_id: str, payload: UseIn, db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """A paused skill's proposed fix: use it (the skill changes and goes back to draft - test it and
+    send it for approval again) or dismiss it."""
+    from app.core import skill_fix
+
+    t = _allowed(db, user)
+    r = _own(db, t, rule_id)
+    _mine_to_work_on(r, user)
+    try:
+        (skill_fix.use if payload.use else skill_fix.dismiss)(db, r, by=_name(user))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return _one(db, r, t, user)
+
+
 # ------------------------------------------------------------------------------ Tenant Admin
 
 @router.post("/{rule_id}/stop")
@@ -419,8 +539,9 @@ def my_stop(rule_id: str, payload: NoteIn, db: Session = Depends(get_db), user: 
     if not r.active:
         raise HTTPException(status_code=400, detail="It is already stopped.")
     r.active = False
-    _ask(db, t, user, "stop", rule=r, note=payload.note)
+    req = _ask(db, t, user, "stop", rule=r, note=payload.note)
     db.commit()
+    _told(db, t, req, r)
     logger.warning("my skills: %s STOPPED %s (%s)", user.email, r.id, t.name)
     return _one(db, r, t, user)
 
@@ -433,8 +554,9 @@ def my_resume(rule_id: str, payload: NoteIn, db: Session = Depends(get_db), user
         raise HTTPException(status_code=400, detail="It is on already.")
     if _pending(db, r.id, ("resume",)):
         raise HTTPException(status_code=400, detail="Already asked.")
-    _ask(db, t, user, "resume", rule=r, note=payload.note)
+    req = _ask(db, t, user, "resume", rule=r, note=payload.note)
     db.commit()
+    _told(db, t, req, r)
     return _one(db, r, t, user)
 
 
@@ -445,8 +567,9 @@ def my_not_for_skills(rule_id: str, payload: NoteIn, db: Session = Depends(get_d
     r = _own(db, t, rule_id)
     if _pending(db, r.id, ("skip_field",)):
         raise HTTPException(status_code=400, detail="Already asked.")
-    _ask(db, t, user, "skip_field", rule=r, detail={"field": r.job_field_display or r.job_field}, note=payload.note)
+    req = _ask(db, t, user, "skip_field", rule=r, detail={"field": r.job_field_display or r.job_field}, note=payload.note)
     db.commit()
+    _told(db, t, req, r)
     return _one(db, r, t, user)
 
 
@@ -472,8 +595,9 @@ def my_apply(payload: ApplyIn, db: Session = Depends(get_db), user: User = Depen
             raise HTTPException(status_code=400, detail="It is on already.")
     else:
         setattr(t, col, False)
-    _ask(db, t, user, "apply", detail={"kind": payload.kind, "enabled": payload.enabled}, note=payload.note)
+    req = _ask(db, t, user, "apply", detail={"kind": payload.kind, "enabled": payload.enabled}, note=payload.note)
     db.commit()
+    _told(db, t, req)
     logger.warning("my skills: %s asked %s skills apply %s for %s", user.email, payload.kind,
                    "ON" if payload.enabled else "OFF (now)", t.name)
     return {"created": bool(t.skills_apply_enabled), "learned": bool(t.skills_apply_learned_enabled)}
@@ -499,6 +623,7 @@ def my_forward(request_id: str, payload: NoteIn, db: Session = Depends(get_db), 
     if payload.note.strip():
         q.note = (q.note + "\n" + payload.note.strip()).strip()[:2000]
     db.commit()
+    _told(db, t, q, db.get(SkillRule, q.rule_id) if q.rule_id else None)
     return request_out(q)
 
 
@@ -509,7 +634,9 @@ def my_send_back(request_id: str, payload: NoteIn, db: Session = Depends(get_db)
     if q.stage != "company":
         raise HTTPException(status_code=400, detail="It is with the Cargora team already.")
     q.status, q.decided_by_name, q.decided_at, q.answer = "rejected", _name(user), _now(), payload.note.strip()[:2000]
+    q.seen_by_company_at = _now()                             # the Tenant Admin decided it
     db.commit()
+    _told_decided(db, q, db.get(SkillRule, q.rule_id) if q.rule_id else None)
     return request_out(q)
 
 

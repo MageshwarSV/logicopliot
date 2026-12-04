@@ -10,6 +10,8 @@ export interface LearningField {
   corrections: number;
   jobs: number;
   example: { sent: string; final: string; job_reference: string; importer: string } | null;
+  /** Marked "Not for skills" (e.g. IGM Date): a fact of one shipment - greyed, left out of the totals. */
+  not_for_skills?: boolean;
 }
 
 export interface LearningRun {
@@ -28,6 +30,8 @@ export interface LearningSummary {
   corrections: number;
   business: number;
   format: number;
+  not_for_skills?: number;      // differences on "Not for skills" fields, left out of the totals above
+  unsure?: number;              // "Not sure": may be the ERP's way of writing - a person sorts them
   snapshots: Record<string, number>;
   fields: LearningField[];
   runs: LearningRun[];
@@ -51,9 +55,22 @@ export interface Correction {
   kind: string;
   nature: string;
   created_at: string | null;
+  not_for_skills?: boolean;
 }
 
 const base = "/erp-learning";
+
+/** One "Not sure" pair: may be the ERP's way of writing the value - a person sorts it. */
+export interface UnsurePair {
+  id: string; customer: string; job_field: string; sheet: string; column: string; sent: string; final: string; jobs: number;
+  example: { job_id: string; job_reference: string; importer: string };
+}
+export async function listUnsure(templateId = ""): Promise<UnsurePair[]> {
+  return (await apiClient.get(`${base}/unsure`, { params: { template_id: templateId } })).data;
+}
+export async function decideUnsure(correctionId: string, nature: "format" | "business", saveMap = true): Promise<{ sorted: number; map_saved: boolean }> {
+  return (await apiClient.post(`${base}/unsure/decide`, { correction_id: correctionId, nature, save_map: saveMap })).data;
+}
 
 export async function getSummary(templateId = ""): Promise<LearningSummary> {
   return (await apiClient.get(`${base}/summary`, { params: { template_id: templateId } })).data;

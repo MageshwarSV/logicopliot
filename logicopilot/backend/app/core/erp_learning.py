@@ -294,12 +294,35 @@ def _same_text(a: str, b: str) -> bool:
     return norm(a) == norm(b)
 
 
+_CODE = re.compile(r"^[A-Z0-9]{1,5}$")
+
+
+def maybe_format(sv: str, fv: str) -> bool:
+    """Could the final be the sent value in the ERP's own words, though the code cannot be sure?
+    One holds the other ("3" -> "3 (3)", "BLR" -> "INBLR4"), or a short code stands against a word
+    ("NOS" -> "NUMBERS", "KGS" -> "KILOGRAMS"). A person decides (the "Not sure" pile)."""
+    norm = lambda v: re.sub(r"[\s.,\-/_()]+", "", v or "").casefold()  # noqa: E731
+    a, b = norm(sv), norm(fv)
+    if not a or not b or a == b:
+        return False
+    if _num(sv or "x") is not None and _num(fv or "x") is not None:
+        return False                                   # two different numbers: a real change
+    short, long_ = sorted((a, b), key=len)
+    if short in long_:
+        return True
+    s, f = (sv or "").strip(), (fv or "").strip()
+    code, word = (s, f) if _CODE.match(s) else (f, s) if _CODE.match(f) else ("", "")
+    return bool(code) and len(re.sub(r"[^A-Za-z]", "", word)) >= 4 and word[:1].upper() == code[:1].upper()
+
+
 def sort_difference(db: Session, diff: dict, *, erp_name: str, tenant_id: str,
                     standard_field: str = "") -> str:
     """"format" when the final is the sent value written the ERP's way - the same text apart
     from case / spaces / punctuation / number style, or a CONFIRMED ERP value map (the broker's
-    own part or the ERP product part) turns one into the other. "business" otherwise: the value
-    itself changed, so a skill may be learned. A value added or removed is always business."""
+    own part or the ERP product part) turns one into the other. "unsure" when it may be the ERP's
+    way but the code cannot tell (maybe_format) - a person decides, nothing is learned from it
+    until then. "business" otherwise: the value itself changed, so a skill may be learned. A value
+    added or removed is always business."""
     if diff.get("kind") != "changed":
         return "business"
     sv, fv = diff["sent"], diff["final"]
@@ -314,7 +337,37 @@ def sort_difference(db: Session, diff: dict, *, erp_name: str, tenant_id: str,
             continue
         if _same_text(m.cargora_value, sv) and _same_text(m.erp_value, fv):
             return "format"
-    return "business"
+    return "unsure" if maybe_format(sv, fv) else "business"
+
+
+def decide_unsure(db: Session, correction, nature: str, *, save_map: bool, by: str) -> dict:
+    """A person sorts a "Not sure" difference. Every Not-sure difference of the same customer, field
+    and values is sorted with it. "format" + save_map: a confirmed value map for that customer, so
+    the next job's same pair sorts itself as format."""
+    if nature not in ("format", "business"):
+        raise ValueError("nature must be format or business")
+    same = [c for c in db.query(ErpCorrection).filter(ErpCorrection.nature == "unsure",
+                                                    ErpCorrection.tenant_id == correction.tenant_id,
+                                                    ErpCorrection.job_field == correction.job_field).all()
+            if _same_text(c.sent_value, correction.sent_value) and _same_text(c.final_value, correction.final_value)]
+    for c in same:
+        c.nature = nature
+    mapped = False
+    if nature == "format" and save_map:
+        exists = db.query(ErpValueMap).filter(
+            ErpValueMap.erp_name == correction.erp_name, ErpValueMap.tenant_id == correction.tenant_id,
+            ErpValueMap.standard_field == (correction.standard_field or ""),
+            ErpValueMap.cargora_value == correction.sent_value[:255], ErpValueMap.erp_value == correction.final_value[:255]).first()
+        if exists is None:
+            db.add(ErpValueMap(erp_name=correction.erp_name, tenant_id=correction.tenant_id,
+                               standard_field=correction.standard_field or "", cargora_value=correction.sent_value[:255],
+                               erp_value=correction.final_value[:255], status="confirmed", set_by_name=by[:255],
+                               example_job_id=correction.job_id or "", note=f"Not sure -> format ({correction.job_field})"))
+        elif exists.status != "confirmed":
+            exists.status, exists.set_by_name = "confirmed", by[:255]
+        mapped = True
+    db.commit()
+    return {"sorted": len(same), "nature": nature, "map_saved": mapped}
 
 
 def erp_job_ref(job) -> str:
@@ -443,7 +496,7 @@ def compare_job(db: Session, job_id: str, *, run_id: str = "") -> dict:
               "office": ref.split("/")[0] if "/" in ref else "", "erp_name": final.erp_name or sent.erp_name,
               "run_id": run_id}
     db.query(ErpCorrection).filter(ErpCorrection.job_id == job.id).delete(synchronize_session=False)
-    counts = {"changed": 0, "added": 0, "removed": 0, "business": 0, "format": 0}
+    counts = {"changed": 0, "added": 0, "removed": 0, "business": 0, "format": 0, "unsure": 0}
     for d in diff_fields(sent.fields or {}, final.fields or {}):
         field = d["job_field"]
         if "|" in field and not column_for_field(fmap, field):      # an ERP-only column: SHEET|Header
@@ -723,4 +776,11 @@ def _compare_and_suggest(db: Session, job_ids: list[str], tell) -> dict:
         except Exception as exc:  # noqa: BLE001 - learning goes on; suggesting is tried again next run
             db.rollback()
             suggested = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
-    return {"compared": compared, "suggested": suggested}
+    proposed = 0
+    try:                                         # a paused skill gets a proposed fix (after the commit)
+        from app.core.skill_fix import propose_for_paused
+        proposed = propose_for_paused(db)
+    except Exception:  # noqa: BLE001 - a proposal is a help, never a reason to fail the run
+        db.rollback()
+        logger.exception("skill fix proposals")
+    return {"compared": compared, "suggested": suggested, "proposed": proposed}

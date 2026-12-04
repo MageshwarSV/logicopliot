@@ -141,9 +141,9 @@ def test_sort_business_or_format(db_session):
     ])
     db_session.commit()
     assert el.sort_difference(db_session, diff("pcs", "NOS"), **kw) == "format"        # ERP product part
-    assert el.sort_difference(db_session, diff("BLR", "INBLR4"), **kw) == "business"   # another broker's part
+    assert el.sort_difference(db_session, diff("BLR", "INBLR4"), **kw) == "unsure"     # another broker's part: a person sorts it
     assert el.sort_difference(db_session, diff("BLR", "INBLR4"), erp_name="Live IMPEX Pro", tenant_id="t2") == "format"
-    assert el.sort_difference(db_session, diff("KG", "KGS"), **kw) == "business"       # not confirmed
+    assert el.sort_difference(db_session, diff("KG", "KGS"), **kw) == "unsure"         # not confirmed: a person sorts it
 
 
 def _rule(**kw):
