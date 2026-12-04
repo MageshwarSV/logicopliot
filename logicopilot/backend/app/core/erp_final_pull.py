@@ -377,8 +377,9 @@ def close_job(job, report: dict, *, record: bool = False) -> dict:
     return out
 
 
-def download_job_data(job, report: dict, target: Path) -> dict:
-    """Press "Download Job Data" once with the guard armed for its one request; wait for the file."""
+def download_job_data(job, report: dict, target: Path, fast: bool = False) -> dict:
+    """Press "Download Job Data" once with the guard armed for its one request; wait for the file.
+    fast (L1): the file is already written when the loop ends, so only a short pause follows."""
     guard: PullGuard = report["_job_guard"]
     fr = next((f for f in job.frames if urlparse(f.url or "").path.lower() in POPUP_PAGE_LOADS), None)
     if fr is None:
@@ -390,8 +391,8 @@ def download_job_data(job, report: dict, target: Path) -> dict:
         deadline = time.time() + DOWNLOAD_WAIT_S
         while dl["pressed"] and time.time() < deadline and not (dl["saved"] or dl.get("error") or dl.get("not_excel")
                                                                   or dl.get("refused")):
-            job.wait_for_timeout(500)
-        job.wait_for_timeout(1500)
+            job.wait_for_timeout(250 if fast else 500)
+        job.wait_for_timeout(300 if fast else 1500)
     finally:
         guard.download = None
     out = {k: (str(v) if isinstance(v, Path) else v) for k, v in dl.items() if k != "path"}
@@ -400,10 +401,24 @@ def download_job_data(job, report: dict, target: Path) -> dict:
     return out
 
 
+def popup_ready(job) -> bool:
+    """The Excel pop-up page is loaded in the job window and shows its Download Job Data button."""
+    for f in job.frames:
+        if urlparse(f.url or "").path.lower() in POPUP_PAGE_LOADS:
+            try:
+                return bool(f.evaluate("cap => document.readyState === 'complete' && "
+                                       "!![...document.querySelectorAll('input[type=button], input[type=submit], button')]"
+                                       ".find(e => (e.value || e.innerText || '').trim() === cap)", DOWNLOAD_CAPTION))
+            except Exception:  # noqa: BLE001
+                return False
+    return False
+
+
 def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_click: bool = False,
-                   inspect: bool = True) -> dict:
+                   inspect: bool = True, fast: bool = False) -> dict:
     """Open the Excel pop-up in an open job window with the two opener clicks only, then (inspect)
-    record it."""
+    record it. fast (L1, the batch download only): after the second click, wait until the pop-up's
+    Download button is there instead of fixed pauses."""
     out: dict = {"steps": [], "windows": [], "screens": [], "screenshots": []}
     before = set(ctx.pages)
     for n, (selector, label) in enumerate(POPUP_OPENERS):
@@ -431,12 +446,17 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_clic
                 step["clicked"] = "script"
             except Exception as exc2:  # noqa: BLE001
                 step["error"] = f"{type(exc2).__name__}: {str(exc2)[:160]}"
-        job.wait_for_timeout(600 if n == 0 else 4000)
+        if fast and n > 0:
+            step["ready"] = ex.wait_until(job, lambda: popup_ready(job), 25)
+            job.wait_for_timeout(300)
+        else:
+            job.wait_for_timeout(600 if n == 0 else 4000)
         step["blocked"] = report["_guard"].blocked[b0:]
         out["steps"].append(step)
         if step.get("error"):
             break
-    ex._settle(job, 3000)
+    if not fast:
+        ex._settle(job, 3000)
     if not inspect:
         return out
     if dry_click and not any(st.get("error") for st in out["steps"]):
@@ -566,23 +586,45 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                 report["_portal_ok"] = False
                 jstamp = f"{stamp}-{len(results) + 1:02d}"
                 job = None
+                # L1 (2026-12-04): the batch download waits for exact things, not fixed pauses or
+                # "page is quiet"; discover / show me keep their slower, careful waits.
+                fast = item.get("age_days") is not None and show_me is None and not discover
+                t0 = time.time()
+                timing: dict = {}
+                jr["timing"] = timing
+
+                def _mark(step: str, since=[t0]) -> None:  # noqa: B006 - a running clock for this job
+                    now = time.time()
+                    timing[step] = round(now - since[0], 1)
+                    since[0] = now
                 try:
                     if item.get("age_days") is not None:
                         # By the job number too: the list shows one page of 25, newest first, so an
                         # older job of a busy day is on a later page (seen on production, 4 Dec).
                         listing = ex.pick_jobs(list_page, mode=mode, older_than_days=max(int(item["age_days"]) - 7, 0),
-                                               span_days=21, pick=5, be_type=be_type, job_no=jno)
-                        jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "job_no_search", "error")}
+                                               span_days=21, pick=5, be_type=be_type, job_no=jno, fast=fast)
+                        jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "job_no_search", "error",
+                                                                   "found_in_list")}
+                        _mark("list")
                     if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(todo)):
                         raise TimeoutError("time limit reached")
                     job = _open_job_window(list_page, ctx, jno)
                     job.route("**/*", report["_job_guard"].handle)
                     jr["job"]["opened"] = True
                     job.wait_for_load_state("domcontentloaded", timeout=30_000)
-                    ex._settle(job, 3000)
-                    shot = folder / f"{jstamp}-job.png"
-                    job.screenshot(path=str(shot), full_page=True)
-                    jr["job"]["screenshot"] = str(shot)
+                    if fast:
+                        # ready = the Import/Export Data button is on a fully loaded page
+                        sel = POPUP_OPENERS[0][0]
+                        ex.wait_until(job, lambda: any(
+                            f.evaluate("s => document.readyState === 'complete' && !!document.querySelector(s)", sel)
+                            for f in job.frames), 25)
+                        job.wait_for_timeout(500)
+                    else:
+                        ex._settle(job, 3000)
+                        shot = folder / f"{jstamp}-job.png"     # fast: a screenshot only when a job fails
+                        job.screenshot(path=str(shot), full_page=True)
+                        jr["job"]["screenshot"] = str(shot)
+                    _mark("open")
                     report["_in_popup"] = True
                     if show_me is not None:
                         report["_in_popup"] = False
@@ -590,11 +632,13 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     elif discover:
                         jr["popup"] = discover_popup(job, ctx, folder, jstamp, report, dry_click=dry_click)
                     else:
-                        jr["popup"] = discover_popup(job, ctx, folder, jstamp, report, inspect=False)
+                        jr["popup"] = discover_popup(job, ctx, folder, jstamp, report, inspect=False, fast=fast)
+                        _mark("popup")
                         if any(st_.get("error") for st_ in jr["popup"]["steps"]):
                             raise RuntimeError("the Excel pop-up did not open")
                         target = final_folder() / f"{_safe(jno)}_{stamp}.xlsx"
-                        jr["download"] = download_job_data(job, report, target)
+                        jr["download"] = download_job_data(job, report, target, fast=fast)
+                        _mark("download")
                         if jr["download"].get("error"):
                             raise RuntimeError(f"download: {jr['download']['error']}")
                 except Exception as exc:  # noqa: BLE001 - reported; the job is still closed
@@ -624,6 +668,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                             except Exception:  # noqa: BLE001
                                 pass
                     jr["job"]["closed"] = job is None or job.is_closed()
+                    _mark("close")
+                    timing["total"] = round(time.time() - t0, 1)
                 return jr
 
             mod_page = None
@@ -657,7 +703,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                         progress({"step": "download", "job": item["job_no"], "done": n + 1, "total": len(todo),
                                   "last": {"job": item["job_no"],                 # downloaded = the file is saved; it
                                            "ok": bool((jr.get("download") or {}).get("saved")) and not jr.get("error"),
-                                           "error": (jr.get("error") or "")[:120]}})   # becomes a snapshot after logout
+                                           "error": (jr.get("error") or "")[:120],
+                                           "seconds": (jr.get("timing") or {}).get("total")}})   # a snapshot after logout
                     if not jr["job"]["closed"] or (not dry_close and (jr.get("close") or {}).get("error")):
                         report["error"] = f"{item['job_no']}: the job did not close properly - batch stopped"
                         break

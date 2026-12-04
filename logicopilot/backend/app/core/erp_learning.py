@@ -526,7 +526,8 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         offset += len(batch)
         pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
                       "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),
-                                "snapshot": (r.get("final") or {}).get("snapshot_id", "")} for r in rep.get("jobs", [])]})
+                                "snapshot": (r.get("final") or {}).get("snapshot_id", ""),
+                                "timing": r.get("timing") or {}} for r in rep.get("jobs", [])]})
     have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
         ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_([c["job_id"] for c in sent]))}
     tell({"step": "compare", "done": 0, "total": len(have_final)})

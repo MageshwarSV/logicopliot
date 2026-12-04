@@ -304,6 +304,10 @@ def test_a_batch_uses_one_login_and_closes_every_job(db_session, erp_x, tmp_path
     assert r["error"] == "", r
     assert [j["job_no"] for j in r["jobs"]] == ["AI-001", "AI-002"]
     assert all(j["download"]["saved"] and j["close"]["closed_by_erp"] for j in r["jobs"]), r["jobs"]
+    assert all(set(j["timing"]) >= {"list", "open", "popup", "download", "close", "total"} for j in r["jobs"])
+    assert all(j["list"]["found_in_list"] for j in r["jobs"])
+    assert max(j["timing"]["list"] for j in r["jobs"][1:]) < 10      # no 15 s wait on the read-only date box
+    assert not any("screenshot" in j["job"] for j in r["jobs"])                 # fast: none unless a job fails
     posts = [p for m, p in fake._Erp.hits if m == "POST"]
     assert posts.count("/Plugins/XLSXDownload/DownloadJobData") == 2 and posts.count("/ImpDoc/ImpDoc.aspx/ReleaseLock") == 2
     assert sum(1 for m, p in fake._Erp.hits if m == "GET" and p.startswith("/Home")) <= 2          # logged in once
