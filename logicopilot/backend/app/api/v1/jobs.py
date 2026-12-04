@@ -1378,7 +1378,8 @@ def _maybe_auto_extract(db: Session, job: Job) -> None:
     _begin_extraction(db, job)
 
 
-# The "Importer/Exporter" column is specifically the CONSIGNEE - not the buyer, not
+# The "Importer/Exporter" column on an IMPORT template is specifically the CONSIGNEE (the
+# importer; an export template reads _EXPORTER_LABELS below instead) - not the buyer, not
 # anything else a template happens to call its party field. Those used to be fallbacks,
 # which meant an export template with no "consignee" field ever marked would show its
 # buyer there instead - a different party, silently standing in for the one the column is
@@ -1387,6 +1388,22 @@ def _maybe_auto_extract(db: Session, job: Job) -> None:
 _CUSTOMER_LABELS = (
     "consignee full name", "consignee name", "consignee",
 )
+# An EXPORT job's own party is the exporter: its consignee is the buyer abroad (JOB-639C32 read
+# "GEHC UL MANUFACTURING" where the 4S customer is Auto CNC Machining). On an import job the
+# consignee IS the importer, so _CUSTOMER_LABELS stays right there.
+_EXPORTER_LABELS = (
+    # No bare "exporter": its loose match below would take "Exporter Type" / "Exporter Branch".
+    "exporter full name", "exporter name", "name of exporter",
+)
+
+
+def _is_export_template(db: Session, group_id: str | None) -> bool:
+    """The template's own mode says export (Sea Export / Air Export) - cached for the request."""
+    cache = db.info.setdefault("_export_by_group", {})
+    if group_id not in cache:
+        group = db.get(TemplateGroup, group_id) if group_id else None
+        cache[group_id] = "export" in ((getattr(group, "mode", None) or "").lower())
+    return cache[group_id]
 
 
 def _customer_name(
@@ -1444,11 +1461,12 @@ def _customer_name(
     # Import template) should show nothing here until its consignee is a genuine per-job
     # reading (a mark or an AI field), rather than repeat a constant that tells two jobs
     # apart no better than a blank would.
-    for want in _CUSTOMER_LABELS:
+    wanted = _EXPORTER_LABELS if _is_export_template(db, job.group_id) else _CUSTOMER_LABELS
+    for want in wanted:
         for key, (val, is_fixed) in by_label.items():
             if key == want and not is_fixed:
                 return _just_the_name(val)
-    for want in _CUSTOMER_LABELS:
+    for want in wanted:
         for key, (val, is_fixed) in by_label.items():
             if want in key and not is_fixed:
                 return _just_the_name(val)
