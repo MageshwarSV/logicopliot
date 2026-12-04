@@ -60,7 +60,7 @@ const SIMS_ROW = "SIMS/PIMS/NFMIMS";
 // ADVANCE DETAILS rows 1-3: their Cheque Favour is this fixed charge name, and whose scope
 // it falls in. One of the two is ticked and ONLY the ticked one prints (client, 4 Dec 2026) -
 // a docket that goes out showing both would say nothing at all about who pays.
-const ADVANCE_PRESET = ["BO Charges", "CFS Charges", "Transport"];
+const ADVANCE_PRESET = ["DO Charges", "CFS Charges", "Transport"];
 const ADVANCE_SCOPES = ["4S Scope", "Forwarder's Scope"] as const;
 // Filled from the Bill of Lading, not by a label pattern - one constant so the row and
 // the value put into it can never drift apart (the same reasoning as CONTAINER_ROW).
@@ -1148,7 +1148,7 @@ export function EDocketPage() {
                 className="border border-black px-2 py-1 text-left align-top font-bold"
                 style={{ width: GATE2_WIDTHS[1], fontSize: 11 }}
               >
-                Mr. BABO
+                Mr. BABU
               </th>
               <td
                 className="border border-black px-1.5 py-1 align-top"
@@ -1173,11 +1173,11 @@ export function EDocketPage() {
                 {gateBox("gate2_approved_by")}
               </td>
               <td className="border border-black px-1.5 py-1 align-top">
-                <div className="leading-tight" style={{ fontSize: 10.5 }}>Verification Completed Date</div>
+                <div className="font-bold leading-tight" style={{ fontSize: 10.5 }}>Verification Completed Date</div>
                 {gateBox("gate2_completed_date")}
               </td>
               <td className="border border-black px-1.5 py-1 align-top">
-                <div className="leading-tight" style={{ fontSize: 10.5 }}>Time</div>
+                <div className="font-bold leading-tight" style={{ fontSize: 10.5 }}>Time</div>
                 {gateBox("gate2_completed_time")}
               </td>
             </tr>
