@@ -268,8 +268,8 @@ export function AppShell({
   function skillsLink() {
     if (!mySkills.allowed) return null;
     return (
-      <Link to="/my-skills" className={navClass("/my-skills")}>
-        <CheckBadgeIcon /> <span className="min-w-0 flex-1 truncate">Skills</span>
+      <Link to="/my-skills" target="_blank" rel="noopener" title="Opens Skills in a new tab" className={navClass("/my-skills")}>
+        <CheckBadgeIcon /> <span className="min-w-0 flex-1 truncate">Skills <span className="text-[10px] opacity-60">↗</span></span>
         {mySkills.to_check + mySkills.news > 0 && (
           <span title={`${mySkills.to_check} waiting for you · ${mySkills.news} new decision${mySkills.news === 1 ? "" : "s"}`}
             className="rounded-full bg-violet-600 px-1.5 text-[10px] font-bold text-white">{mySkills.to_check + mySkills.news}</span>
