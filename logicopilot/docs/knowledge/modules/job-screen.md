@@ -167,8 +167,20 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   the printed sheet. **Priority Type and FCL / LCL / B.B are pre-ticked** from the job's Bill
   of Entry Type and Consignment Type.
 - The operator's choices and edits (transaction mode, priority, FCL / LCL, edited rows, back
-  page tables) save as they edit, so the docket prints the same from the E-Docket page and from
-  Print pages.
+  page tables, the gate blocks) save as they edit, so the docket prints the same from the
+  E-Docket page and from Print pages.
+- **The back page carries GATE - I, GATE - II and REMARKS above FEEDBACK STATUS** (4 Dec 2026).
+  GATE - I is Cargora's own record and fills itself: *Prepared By Mr./Mrs. (Email)* is the
+  address the job's mail came from, and *Prepared Date* / *Time* are when Cargora made the job
+  out of it. GATE - II is signed at the gate by hand, so every box in it starts and stays
+  empty - Cargora does not know when a checklist was received or verified, and a date printed
+  there that nobody checked is worse than a blank line. Every box, GATE - I's included, stays
+  typeable, and what the operator types wins over what was filled in.
+- **FEEDBACK STATUS prints three rows**, down from ten, to leave the gate blocks their room.
+  A docket saved before 4 Dec 2026 keeps every row somebody had typed in; only the empty tail
+  is dropped. ADVANCE DETAILS is unchanged at ten.
+- The back page is one A4 sheet and is printed `overflow: hidden`, so anything past 273mm is
+  cut silently. Measure after changing it - with the gate blocks in, the content is 254mm.
 
 ## Business rules
 - **A product line's boxes follow the order extraction wrote the fields in** - the template's

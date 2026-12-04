@@ -27,7 +27,19 @@ const FCL_OPTIONS = ["FCL", "LCL", "B.B"] as const;
 const CONTAINER_ROW = "No. of Container 20” & 40” / FCL / LCL";
 // Page 2 (the back of the paper docket): its two tables, ten rows each, as printed.
 const PAGE2_ROWS = 10;
+// FEEDBACK STATUS prints THREE rows, not ten (client, 2026-12-04): the GATE - I / GATE - II
+// and REMARKS blocks now sit above it and need the room. ADVANCE DETAILS keeps its ten.
+const FEEDBACK_ROWS = 3;
 const FEEDBACK_COLUMNS = ["Container No.", "Empty Received Date", "Handover to Liner Date"];
+// The gate block on the back of the docket (client, 2026-12-04). GATE - I is Cargora's own
+// record of how the job arrived - the address the mail came from and the moment Cargora made
+// the job from it - so it fills itself. GATE - II is signed at the gate, by hand, and so is
+// left blank on purpose: Cargora has no idea when the checklist was received or verified, and
+// a date printed there that nobody checked is worse than an empty line.
+const GATE1_FIELDS = ["gate1_checklist", "gate1_email", "gate1_date", "gate1_time"] as const;
+const GATE1_HEADINGS = ["A) CHECKLIST", "Prepared By Mr./Mrs. (Email)", "Prepared Date", "Time"];
+const GATE1_WIDTHS = ["22%", "38%", "22%", "18%"];
+const GATE2_WIDTHS = ["32%", "18%", "32%", "18%"];
 const ADVANCE_COLUMNS = ["Sl.No.", "Remarks", "Cheque Favour", "Amount", "Cheque No.", "Cheque Dt.", "Paid by"];
 const ADVANCE_WIDTHS = ["7%", "13%", "28%", "12%", "13%", "13%", "14%"];
 // ADVANCE DETAILS rows 1 and 2: their Cheque Favour is this fixed label + Yes / No tick boxes.
@@ -380,7 +392,10 @@ export function EDocketPage() {
   // Page 2 - the paper docket's back side: both tables start blank, exactly like the paper,
   // and every cell is editable.
   const [feedback, setFeedback] = useState<string[][]>(() =>
-    Array.from({ length: PAGE2_ROWS }, () => FEEDBACK_COLUMNS.map(() => "")));
+    Array.from({ length: FEEDBACK_ROWS }, () => FEEDBACK_COLUMNS.map(() => "")));
+  // GATE - I / GATE - II and REMARKS, keyed by field name like `values`. GATE - I's three
+  // automatic boxes are filled below from the job; everything else starts empty.
+  const [gate, setGate] = useState<Record<string, string>>({});
   // ADVANCE DETAILS rows 1 and 2 come pre-printed (by request): their Cheque Favour is a fixed
   // label with Yes / No tick boxes (ADVANCE_PRESET, yesNo below). The rest is blank.
   const [advance, setAdvance] = useState<string[][]>(() =>
@@ -619,6 +634,15 @@ export function EDocketPage() {
       return next;
     });
     if (erpJobNoValue) setErpJobNo((prev) => prev || erpJobNoValue);
+    // GATE - I, from Cargora itself: the address the job's mail came from, and when Cargora
+    // made the job out of it. `prev.x ||` so a re-render never writes over a correction, and
+    // so an operator who deliberately cleared a box does not get it filled in again.
+    setGate((prev) => ({
+      ...prev,
+      gate1_email: prev.gate1_email || (saved?.source_email ?? ""),
+      gate1_date: prev.gate1_date || formatDateDDMMYYYY(job.created_at),
+      gate1_time: prev.gate1_time || formatTime(job.created_at),
+    }));
     // The operator's saved choices win over the automatic values, field by field.
     const st = (saved?.state ?? null) as Record<string, unknown> | null;
     if (st) {
@@ -643,7 +667,22 @@ export function EDocketPage() {
         delete savedValues[OLD_MOTHER_VESSEL_ROW];
         setValues((prev) => ({ ...prev, ...savedValues }));
       }
-      if (Array.isArray(st.feedback)) setFeedback(st.feedback as string[][]);
+      if (Array.isArray(st.feedback)) {
+        // Dockets saved before 2026-12-04 carry ten FEEDBACK STATUS rows. Keep every row
+        // somebody typed in, drop the empty tail, and never show fewer than the three the
+        // form now prints - so no container number is lost to the shorter table.
+        const rows = (st.feedback as string[][])
+          .map((r) => FEEDBACK_COLUMNS.map((_c, j) => String(r?.[j] ?? "")));
+        while (rows.length > FEEDBACK_ROWS && rows[rows.length - 1].every((c) => !c.trim())) {
+          rows.pop();
+        }
+        while (rows.length < FEEDBACK_ROWS) rows.push(FEEDBACK_COLUMNS.map(() => ""));
+        setFeedback(rows);
+      }
+      // The operator's own gate boxes win over the automatic GATE - I values set above.
+      if (st.gate && typeof st.gate === "object") {
+        setGate((prev) => ({ ...prev, ...(st.gate as Record<string, string>) }));
+      }
       if (Array.isArray(st.advance)) setAdvance(st.advance as string[][]);
       if (st.yesNo && typeof st.yesNo === "object") setYesNo(st.yesNo as Record<number, "Yes" | "No" | null>);
     }
@@ -656,7 +695,7 @@ export function EDocketPage() {
   // page never writes anything by itself.
   const snapshot = JSON.stringify({
     jobNo, erpJobNo, fclLcl, categories: [...categories].sort(), transactionMode, priorityType,
-    values, feedback, advance, yesNo,
+    values, feedback, advance, yesNo, gate,
   });
   const baseline = useRef<string | null>(null);
   useEffect(() => {
@@ -695,6 +734,18 @@ export function EDocketPage() {
     document.body.dataset.edocketReady = "1";
     return () => { delete w.renderEDocketPages; delete document.body.dataset.edocketReady; };
   }, [embed, filled, job?.docket_format]);
+
+  /** One typeable box in the gate blocks. Same look as every other box on the docket: no
+   *  frame of its own, because the table's own rules are the boxes on the paper form. */
+  function gateBox(key: string) {
+    return (
+      <input
+        value={gate[key] ?? ""}
+        onChange={(e) => setGate((g) => ({ ...g, [key]: e.target.value }))}
+        className="w-full bg-transparent font-mono text-xs"
+      />
+    );
+  }
 
   function toggleCategory(cat: string) {
     setCategories((prev) => {
@@ -960,8 +1011,93 @@ export function EDocketPage() {
         className="edocket-page edocket-page2 mx-auto max-w-3xl border-2 border-black p-4 font-sans text-sm"
         style={{ background: PAGE_BG }}
       >
+        {/* GATE - I / GATE - II and REMARKS (client, 2026-12-04), above FEEDBACK STATUS exactly
+            as on the paper they sent. GATE - I fills itself from Cargora; GATE - II is written
+            at the gate by hand, so every box in it starts and stays empty. */}
+        <h2 className="mb-1 text-base font-bold underline">GATE - I</h2>
+        <table className="mb-3 w-full table-fixed border-collapse text-sm">
+          <tbody>
+            <tr>
+              {GATE1_HEADINGS.map((heading, j) => (
+                <th
+                  key={heading}
+                  className="border border-black px-2 py-1 text-left font-bold"
+                  style={{ width: GATE1_WIDTHS[j], fontSize: 11 }}
+                >
+                  {heading}
+                </th>
+              ))}
+            </tr>
+            <tr>
+              {GATE1_FIELDS.map((key) => (
+                <td key={key} className="border border-black px-1.5" style={{ height: 30 }}>
+                  {gateBox(key)}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+
+        <h2 className="mb-1 text-base font-bold underline">GATE - II</h2>
+        <table className="mb-3 w-full table-fixed border-collapse text-sm">
+          <tbody>
+            <tr>
+              <th
+                className="border border-black px-2 py-1 text-left align-top font-bold"
+                style={{ width: GATE2_WIDTHS[0], fontSize: 11 }}
+              >
+                B) CHECKLIST VERIFIED / APPROVED BY
+              </th>
+              <th
+                className="border border-black px-2 py-1 text-left align-top font-bold"
+                style={{ width: GATE2_WIDTHS[1], fontSize: 11 }}
+              >
+                Mr. BABO
+              </th>
+              <td
+                className="border border-black px-1.5 py-1 align-top"
+                style={{ width: GATE2_WIDTHS[2] }}
+              >
+                <div className="font-bold leading-tight" style={{ fontSize: 11 }}>Received Date</div>
+                {gateBox("gate2_received_date")}
+              </td>
+              <td
+                className="border border-black px-1.5 py-1 align-top"
+                style={{ width: GATE2_WIDTHS[3] }}
+              >
+                <div className="font-bold leading-tight" style={{ fontSize: 11 }}>Time</div>
+                {gateBox("gate2_received_time")}
+              </td>
+            </tr>
+            <tr>
+              <td className="border border-black px-1.5 align-top" style={{ height: 32 }}>
+                {gateBox("gate2_verified_by")}
+              </td>
+              <td className="border border-black px-1.5 align-top">
+                {gateBox("gate2_approved_by")}
+              </td>
+              <td className="border border-black px-1.5 py-1 align-top">
+                <div className="leading-tight" style={{ fontSize: 10.5 }}>Verification Completed Date</div>
+                {gateBox("gate2_completed_date")}
+              </td>
+              <td className="border border-black px-1.5 py-1 align-top">
+                <div className="leading-tight" style={{ fontSize: 10.5 }}>Time</div>
+                {gateBox("gate2_completed_time")}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2 className="mb-1 text-base font-bold underline">REMARKS:</h2>
+        <textarea
+          value={gate.remarks ?? ""}
+          onChange={(e) => setGate((g) => ({ ...g, remarks: e.target.value }))}
+          rows={4}
+          className="mb-4 w-full resize-none border border-black bg-transparent px-2 py-1 font-mono text-xs"
+        />
+
         <h2 className="mb-2 text-base font-bold underline">FEEDBACK STATUS</h2>
-        <table className="mb-8 w-full table-fixed border-collapse text-sm">
+        <table className="mb-6 w-full table-fixed border-collapse text-sm">
           <thead>
             <tr>
               {FEEDBACK_COLUMNS.map((c, j) => (
