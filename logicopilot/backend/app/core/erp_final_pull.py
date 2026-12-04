@@ -74,6 +74,53 @@ def final_folder() -> Path:
     return Path(get_settings().uploads_dir) / "erp_learning" / "final" / datetime.now(timezone.utc).strftime("%Y%m")
 
 
+WINDOW_JOIN_S = 30 * 60          # the longest the main window waits for a helper window to finish
+
+
+def start_windows(n: int, *, state: dict, list_url: str, mode: str, be_type: str, template_id, headless: bool,
+                  next_job, on_job_done, bind=None) -> list:
+    """L3: start `n` helper windows on the main window's login. Each is its own browser started
+    from the saved session (no login), in its own thread with its own database session, taking jobs
+    from the same next_job until there are none. Returns [(thread, box)]; box["report"] when done."""
+    import threading
+
+    from sqlalchemy.orm import Session as _Session
+
+    from app.db.session import SessionLocal
+
+    out = []
+    for i in range(2, n + 2):
+        box: dict = {}
+
+        def work(i=i, box=box) -> None:
+            db2 = _Session(bind=bind) if bind is not None else SessionLocal()   # the main window's database
+            try:
+                box["report"] = run_final_pull(db2, mode=mode, be_type=be_type, discover=False, accept_portal_prompt=False,
+                                               headless=headless, template_id=template_id, next_job=next_job,
+                                               on_job_done=on_job_done,
+                                               session={"state": state, "list_url": list_url, "window": i})
+            except Exception as exc:  # noqa: BLE001 - this window stops; the others go on
+                logger.warning("learning window %s failed", i, exc_info=True)
+                box["report"] = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "jobs": []}
+            finally:
+                db2.close()
+        t = threading.Thread(target=work, name=f"learn-window-{i}", daemon=True)
+        t.start()
+        out.append((t, box))
+    return out
+
+
+def join_windows(helpers: list) -> list[dict]:
+    """Wait for the helper windows; each one's report (error and jobs)."""
+    reports = []
+    for n, (t, box) in enumerate(helpers, start=2):
+        t.join(WINDOW_JOIN_S)
+        rep = box.get("report") or {"error": "the window did not finish in time", "jobs": []}
+        reports.append({"window": n, "error": rep.get("error", ""), "run_id": rep.get("run_id"),
+                        "jobs": rep.get("jobs") or []})
+    return reports
+
+
 def _safe(job_no: str) -> str:
     import re as _re
     return _re.sub(r"[^A-Za-z0-9._-]+", "_", job_no).strip("_")[:80] or "job"
@@ -175,6 +222,15 @@ class PullGuard:
     def _download(self, route, req) -> None:
         d = describe_request(req)
         dl = self.download
+        asked = asked_job_no(req)
+        dl["asked_job_no"] = asked
+        if dl.get("strict") and dl.get("expect") and not same_job(asked, dl["expect"]):
+            # L3: several windows share one login - the file must be THIS window's job
+            dl["error"] = f"the download asked for job {asked or '(none)'}, not {dl['expect']} - refused"
+            self.job.parent.blocked.append({"method": req.method, "url": d["path"], "screen": "job",
+                                            "why": "download for another job"})
+            route.abort()
+            return
         if dl["left"] < 1 or not d["body_keys"] or not set(d["body_keys"]) <= DOWNLOAD_FIELDS:
             dl.setdefault("refused", []).append(d)
             self.job.parent.blocked.append({"method": req.method, "url": d["path"], "screen": "job",
@@ -377,14 +433,34 @@ def close_job(job, report: dict, *, record: bool = False) -> dict:
     return out
 
 
-def download_job_data(job, report: dict, target: Path, fast: bool = False) -> dict:
+def asked_job_no(req) -> str:
+    """The job number a Download Job Data request asks for (its JobNo form field), or ""."""
+    try:
+        body = req.post_data or ""
+    except Exception:  # noqa: BLE001
+        return ""
+    m = re.search(r'name="JobNo"\r?\n\r?\n([^\r\n]*)', body)
+    return m.group(1).strip() if m else ""
+
+
+def same_job(asked: str, expect: str) -> bool:
+    """Is the job a download asked for the job the window opened? Same number (spaces and case
+    aside), or just its running number (BLR/AI/3798/26-27 -> 3798)."""
+    a, e = re.sub(r"\s+", "", asked or "").upper(), re.sub(r"\s+", "", expect or "").upper()
+    if not a or not e:
+        return False
+    return a == e or (a.isdigit() and a in e.split("/"))
+
+
+def download_job_data(job, report: dict, target: Path, fast: bool = False, expect: str = "",
+                      strict: bool = False) -> dict:
     """Press "Download Job Data" once with the guard armed for its one request; wait for the file.
     fast (L1): the file is already written when the loop ends, so only a short pause follows."""
     guard: PullGuard = report["_job_guard"]
     fr = next((f for f in job.frames if urlparse(f.url or "").path.lower() in POPUP_PAGE_LOADS), None)
     if fr is None:
         return {"error": "the Excel pop-up page is not loaded"}
-    guard.download = {"left": 1, "path": target, "saved": ""}
+    guard.download = {"left": 1, "path": target, "saved": "", "expect": expect, "strict": strict}
     dl = guard.download
     try:
         dl["pressed"] = bool(fr.evaluate(PRESS_JS, DOWNLOAD_CAPTION))
@@ -488,7 +564,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    dry_close: bool = False, end_other_session: bool = False, headless: bool = True,
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, show_me=None, progress=None,
-                   next_job=None, on_job_done=None) -> dict:
+                   next_job=None, on_job_done=None, windows: int = 1, session: dict | None = None) -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -512,7 +588,12 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     Nothing is typed or downloaded; the job is closed with its own Close as always.
     next_job / on_job_done (the learning queue, L2 2026-12-04): instead of a fixed `jobs` list, ask
     next_job() for each job after the login ({"job_no", "age_days", ...}; None = no more) and tell
-    on_job_done(item, result) as each one finishes - its FINAL snapshot is already saved then."""
+    on_job_done(item, result) as each one finishes - its FINAL snapshot is already saved then.
+    windows (L3): with next_job, this many browser windows share the ONE login - the others start
+    from this window's saved session (start_windows), take jobs from the same next_job, and never
+    log in or out; only this window logs out, after all of them have finished.
+    session: such a helper window - {"state": storage state, "list_url": the job list} - no login,
+    no logout, no run lock; a sign-out request is blocked so it can never end the shared login."""
     feeder = next_job is not None
     if feeder:
         jobs = jobs or []
@@ -528,12 +609,19 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     user = user or st.liveimpex_explorer_user
     password = password or st.liveimpex_explorer_password
     branch = (branch if branch is not None else st.liveimpex_explorer_branch).strip()
-    if not (url and user and password):
+    if session is None and not (url and user and password):
         raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+    shared = session is not None or (feeder and windows > 1)      # several windows on one login
+    if shared:
+        accept_portal_prompt = False           # never answer "kill the other session?" with OK
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_learning" / "pull" / stamp
     folder.mkdir(parents=True, exist_ok=True)
+    if session is not None:
+        stamp = f"{stamp}-w{session.get('window', 2)}"
+        folder = Path(st.uploads_dir) / "erp_learning" / "pull" / stamp
+        folder.mkdir(parents=True, exist_ok=True)
     run = ErpLearningRun(kind="show_me" if show_me is not None else "pull", status="running", started_at=datetime.now(timezone.utc), counts={}, report={})
     db.add(run)
     db.commit()
@@ -547,13 +635,34 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
 
     from playwright.sync_api import sync_playwright
 
-    with ex._run_lock(Path(st.uploads_dir) / "erp_screen_map"):     # one run at a time on the spare login
+    from contextlib import nullcontext
+
+    def _route(handler):
+        """With several windows on one login, no window may sign out but the main one at its very
+        end: everything else that would end the session is blocked."""
+        if not shared:
+            return handler
+
+        def handle(route):
+            if session is None and report.get("_signing_out"):
+                return handler(route)
+            words = ex.url_words(route.request.url)
+            if {"sign", "out"} <= words or {"log", "out"} <= words or words & {"logout", "logoff", "signout"}:
+                guard.blocked.append({"method": route.request.method, "url": ex._short_url(route.request.url),
+                                      "why": "sign-out blocked: the login is shared by the other windows"})
+                return route.abort()
+            return handler(route)
+        return handle
+
+    lock = ex._run_lock(Path(st.uploads_dir) / "erp_screen_map") if session is None else nullcontext()
+    with lock:                                 # one run at a time on the spare login (helpers share it)
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
             ctx = browser.new_context(viewport=ex.VIEWPORT, user_agent=ex.USER_AGENT, ignore_https_errors=True,
-                                      accept_downloads=False)
+                                      accept_downloads=False,
+                                      **({"storage_state": session["state"]} if session is not None else {}))
             ctx.set_default_timeout(15_000)
-            ctx.route("**/*", guard.handle)
+            ctx.route("**/*", _route(guard.handle))
             page = ctx.new_page()
 
             def _dialog(d):
@@ -583,7 +692,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
             def _new_tab(p):
                 p.on("dialog", _dialog)
                 if report.get("_job_guard"):
-                    p.route("**/*", report["_job_guard"].handle)
+                    p.route("**/*", _route(report["_job_guard"].handle))
             ctx.on("page", _new_tab)
 
             def _one(item: dict, list_page) -> dict:
@@ -616,7 +725,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(results) + 1 if feeder else len(todo)):
                         raise TimeoutError("time limit reached")
                     job = _open_job_window(list_page, ctx, jno)
-                    job.route("**/*", report["_job_guard"].handle)
+                    job.route("**/*", _route(report["_job_guard"].handle))
                     jr["job"]["opened"] = True
                     job.wait_for_load_state("domcontentloaded", timeout=30_000)
                     if fast:
@@ -644,7 +753,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                         if any(st_.get("error") for st_ in jr["popup"]["steps"]):
                             raise RuntimeError("the Excel pop-up did not open")
                         target = final_folder() / f"{_safe(jno)}_{stamp}.xlsx"
-                        jr["download"] = download_job_data(job, report, target, fast=fast)
+                        jr["download"] = download_job_data(job, report, target, fast=fast, expect=jno, strict=shared)
                         _mark("download")
                         if jr["download"].get("error"):
                             raise RuntimeError(f"download: {jr['download']['error']}")
@@ -680,18 +789,39 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                 return jr
 
             mod_page = None
+            helpers: list = []
             try:
-                ok, why = ex.do_login(page, url, user, password, guard, branch=branch, report=report)
-                report["login"] = "ok" if ok else why
-                if not ok:
-                    raise RuntimeError("The spare user is logged in somewhere else - stopped, nothing ended"
-                                       if why == "ALREADY_LOGGED_IN" else f"Login failed: {why}")
-                page = ex.pick_home_page(ctx, page)
-                mod = ex.open_module(page, ctx, ex.capture_page(page), module)
-                if not mod.get("captured"):
-                    raise RuntimeError(f"module {module!r} did not open: {mod.get('error', '')}")
-                mod_page = mod["page"]
+                if session is None:
+                    ok, why = ex.do_login(page, url, user, password, guard, branch=branch, report=report)
+                    report["login"] = "ok" if ok else why
+                    if not ok:
+                        raise RuntimeError("The spare user is logged in somewhere else - stopped, nothing ended"
+                                           if why == "ALREADY_LOGGED_IN" else f"Login failed: {why}")
+                    page = ex.pick_home_page(ctx, page)
+                    mod = ex.open_module(page, ctx, ex.capture_page(page), module)
+                    if not mod.get("captured"):
+                        raise RuntimeError(f"module {module!r} did not open: {mod.get('error', '')}")
+                    mod_page = mod["page"]
+                else:
+                    # a helper window: already logged in (the main window's session) - open the job
+                    # list and check it really is there before taking any job
+                    guard.logged_in = True
+                    report["login"] = "shared"
+                    page.goto(session["list_url"], wait_until="domcontentloaded", timeout=30_000)
+                    other = "Sea" if mode.lower() == "air" else "Air"
+                    if not ex.wait_until(page, lambda: ex._find_select(page, options_all=(mode, other))[1] is not None, 20):
+                        raise RuntimeError("the job list did not open in this window (the shared login did not carry over)")
+                    mod_page = page
                 report["_job_guard"] = PullGuard(ex.JobScreenGuard(guard))
+                if feeder and session is None and windows > 1:
+                    # the job list itself (often a frame inside the module page) - the helpers open it directly
+                    lfr, _sel = ex._find_select(mod_page, options_all=(mode, "Sea" if mode.lower() == "air" else "Air"))
+                    list_url = (lfr.url if lfr is not None and lfr.url and lfr.url != "about:blank" else mod_page.url)
+                    report["list_url"] = urlparse(list_url).path
+                    helpers = start_windows(windows - 1, state=ctx.storage_state(), list_url=list_url, mode=mode,
+                                            be_type=be_type, template_id=template_id, headless=headless,
+                                            next_job=next_job, on_job_done=on_job_done, bind=db.get_bind())
+                    report["windows"] = windows
                 if not batch:
                     listing = ex.pick_jobs(mod_page, mode=mode, older_than_days=older_than_days,
                                            span_days=span_days, pick=5, be_type=be_type)
@@ -757,8 +887,12 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                             p.close(run_before_unload=False)
                         except Exception:  # noqa: BLE001
                             pass
+                if helpers:                            # the others finish before the shared login ends
+                    report["window_reports"] = join_windows(helpers)
+                    for h in report["window_reports"]:
+                        results.extend(h.get("jobs") or [])
                 report["_signing_out"] = True
-                if guard.logged_in:
+                if guard.logged_in and session is None:
                     try:
                         report["logged_out"] = any(ex.do_logout(t) for t in [page] + [x for x in ctx.pages if x is not page]
                                                    if not t.is_closed())

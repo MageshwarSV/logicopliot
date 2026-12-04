@@ -27,7 +27,7 @@ async function closeJob() {
   window.close();
 }
 function openX() {
-  if (!confirm('You have logged in from another web portal,\\nDo you want to kill the other session ?')) return;
+  if (!window.NOPORTAL && !confirm('You have logged in from another web portal,\\nDo you want to kill the other session ?')) return;
   const f = document.createElement('iframe'); f.src = '/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1'; f.style.cssText = 'width:700px;height:300px';
   document.body.appendChild(f);
 }
@@ -66,6 +66,7 @@ def _xlsx() -> bytes:
 
 
 class _ErpX(fake._Erp):
+    no_portal = False
     hide_menu = False
     extra_field = False
     save_question = False
@@ -92,6 +93,8 @@ class _ErpX(fake._Erp):
             page = JOBDOC_X
             if _ErpX.hide_menu:
                 page = page.replace(b"<script>", b"<script>window.HIDE=true;", 1)
+            if _ErpX.no_portal:
+                page = page.replace(b"<script>", b"<script>window.NOPORTAL=true;", 1)
             if _ErpX.save_question:
                 page = page.replace(b"<script>", b"<script>window.SAVEQ=true;", 1)
             if _ErpX.bond_tab:
@@ -113,6 +116,7 @@ def erp_x():
         pytest.skip("Chromium is not installed")
     fake._Erp.hits, fake._Erp.bodies = [], []
     _ErpX.hide_menu = False
+    _ErpX.no_portal = False
     _ErpX.extra_field = False
     _ErpX.save_question = False
     _ErpX.bond_tab = False
@@ -351,3 +355,33 @@ def test_jobs_from_the_learning_queue_one_at_a_time_in_one_login(db_session, erp
     assert done == [("i1", True, True), ("i2", True, True)]                  # told as each finished, FINAL already read
     assert sum(1 for m, p in fake._Erp.hits if m == "GET" and p.startswith("/Home")) <= 2          # logged in once
     assert r["logged_out"] and [j["job_no"] for j in r["jobs"]] == ["AI-001", "AI-002"]
+
+
+def test_two_windows_share_one_login_and_a_wrong_job_is_refused(db_session, erp_x, tmp_path, monkeypatch):
+    monkeypatch.setattr(fp, "CLOSE_CALLS", {"/impdoc/impdoc.aspx/releaselock"})
+    monkeypatch.setattr(fp.get_settings(), "uploads_dir", str(tmp_path))
+    import threading
+
+    _ErpX.no_portal = True                     # with windows sharing a login the prompt is answered Cancel
+    lock = threading.Lock()
+    # the fake ERP's job window is always AI-001: the AI-002 item must be refused (another job's file)
+    waiting = [{"job_no": "AI-001", "age_days": 200}, {"job_no": "AI-001", "age_days": 200},
+               {"job_no": "AI-002", "age_days": 90}]
+    done = []
+
+    def next_job():
+        with lock:
+            return waiting.pop(0) if waiting else None
+
+    def on_done(item, jr):
+        with lock:
+            done.append((item["job_no"], bool(jr["download"].get("saved")), jr["download"].get("error", "")))
+    r = fp.run_final_pull(db_session, url=f"{erp_x}/Login", user="liveimpex", password="pw", discover=False,
+                          accept_portal_prompt=True, next_job=next_job, on_job_done=on_done, windows=2)
+    assert r["error"] == "", r
+    assert sorted(d[:2] for d in done) == [("AI-001", True), ("AI-001", True), ("AI-002", False)], done
+    assert any("not AI-002" in d[2] for d in done)
+    assert r["window_reports"][0]["error"] == "" and len(r["jobs"]) == 3
+    assert sum(1 for m, p in fake._Erp.hits if m == "GET" and p.startswith("/Home")) <= 3       # one login
+    assert sum(1 for m, p in fake._Erp.hits if p.endswith("/SignOut")) == 1          # ONE logout, by the main window
+    assert r["logged_out"]

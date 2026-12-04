@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 
 logger = logging.getLogger(__name__)
@@ -206,15 +207,34 @@ def depth(r=None) -> dict:
     return {"waiting": waiting, "running": running, "retrying": r.zcard(LATER_KEY)}
 
 
+def lane_windows(db, now=None) -> tuple[int, str]:
+    """How many browser windows the lane may use now (L3), and why: the schedule's setting (default
+    3), at most DAYTIME_WINDOWS outside the learning hours, at most MAX_WINDOWS on the server, and
+    ONE while ERP submission jobs wait - submissions always come first."""
+    from app.core import erp_redis_queue
+    from app.core.erp_learning import DAYTIME_WINDOWS, MAX_WINDOWS, in_erp_visiting_hours, schedule
+
+    n, why = min(int(schedule(db)["windows"]), MAX_WINDOWS), "the setting"
+    if not in_erp_visiting_hours(now, db) and n > DAYTIME_WINDOWS:
+        n, why = DAYTIME_WINDOWS, "daytime"
+    try:
+        if (erp_redis_queue.queue_depth().get("waiting") or 0) > 0:
+            n, why = 1, "ERP submissions are waiting"
+    except Exception:  # noqa: BLE001
+        pass
+    return max(1, n), why
+
+
 def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=lambda _p: None,
-             sleep=time.sleep) -> list[dict]:
-    """Download this lane's items, one login per session (one window in L2). Ends when the lane's
-    list is empty and no retry of this run is due soon, or the ERP visit has to stop. Returns one
-    entry per login session, in the shape the run report always used ("pulls")."""
+             sleep=time.sleep, windows: int = 1) -> list[dict]:
+    """Download this lane's items: one login per session, `windows` browser windows on it (L3).
+    Ends when the lane's list is empty and no retry of this run is due soon, or the ERP visit has to
+    stop. Returns one entry per login session, in the shape the run report always used ("pulls")."""
     if pull is None:
         from app.core.erp_final_pull import run_final_pull as pull
     sessions: list[dict] = []
     login_failures = 0
+    lock = threading.Lock()                        # the windows call next_job / on_job_done at once
     while True:
         first = reserve(r, lane)
         if first is None:
@@ -232,6 +252,10 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
         handed: list[dict] = []
 
         def next_job(mode=mode, held=held, served=served, handed=handed):
+            with lock:
+                return _next(mode, held, served, handed)
+
+        def _next(mode, held, served, handed):
             if held:
                 it = held.pop()
             else:
@@ -250,6 +274,10 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
             return {"job_no": it["job_no"], "age_days": it.get("age_days"), "_item": it}
 
         def on_job_done(job: dict, jr: dict) -> None:
+            with lock:
+                _done_one(job, jr)
+
+        def _done_one(job: dict, jr: dict) -> None:
             it = job["_item"]
             ok = bool((jr.get("download") or {}).get("saved")) and not jr.get("error")
             outcome = {"ok": ok, "error": (jr.get("error") or "")[:300],
@@ -264,14 +292,17 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
                   "last": {"job": it["job_no"], "ok": ok, "error": outcome["error"][:120] + (" - will try again" if again else ""),
                            "seconds": outcome["timing"].get("total")}})
 
-        tell({"step": "login", **{k: v for k, v in counts(r, run_id).items() if k == "total"}})
+        n = max(1, min(windows, r.llen(QUEUE_KEY.format(lane=lane)) + 1))   # never more windows than jobs
+        tell({"step": "login", "windows": n, **{k: v for k, v in counts(r, run_id).items() if k == "total"}})
         try:
-            rep = pull(db, mode=mode, discover=False, accept_portal_prompt=True, next_job=next_job, on_job_done=on_job_done)
+            rep = pull(db, mode=mode, discover=False, accept_portal_prompt=True, next_job=next_job,
+                       on_job_done=on_job_done, windows=n)
         except Exception as exc:  # noqa: BLE001 - e.g. no login set: the run reports it
             rep = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "jobs": []}
         for it in held:                            # the session ended before its first job ran
             unreserve(r, it)
-        sessions.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
+        sessions.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""), "windows": n,
+                         "window_errors": [w["error"] for w in rep.get("window_reports") or [] if w.get("error")],
                          "jobs": [{"job_no": j["job_no"], "error": j.get("error", ""),
                                    "snapshot": (j.get("final") or {}).get("snapshot_id", ""),
                                    "timing": j.get("timing") or {}} for j in rep.get("jobs", [])]})

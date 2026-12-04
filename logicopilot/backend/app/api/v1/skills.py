@@ -891,6 +891,8 @@ class ScheduleIn(BaseModel):
     branches: list[str] = []         # ERP job-number branch codes (BLR, MAA, ...); empty = every branch
     sent_from: str = ""              # jobs sent to the ERP from this date (India time, YYYY-MM-DD); "" = last 14 days
     sent_to: str = ""                # ... up to and including this date; "" = up to now
+    windows: int = 3                 # browser windows on the one ERP login (1-4)
+    daytime_run_now: bool = True     # may a person press Run now outside the learning hours
 
 
 @router.put("/learning/schedule")
@@ -909,6 +911,9 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
         raise HTTPException(status_code=400, detail="Every: 15 to 720 minutes")
     if not 1 <= payload.batch <= 20:
         raise HTTPException(status_code=400, detail="Jobs per run: 1 to 20")
+    from app.core.erp_learning import MAX_WINDOWS
+    if not 1 <= payload.windows <= MAX_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"Windows: 1 to {MAX_WINDOWS}")
     bad = [k for k, v in payload.streams.items() if not k.lower().endswith("import") or not 0 <= v <= 30]
     if bad:
         raise HTTPException(status_code=400, detail=f"Not possible yet / days must be 0-30: {', '.join(bad)}")
@@ -949,6 +954,10 @@ def learning_run_now(payload: RunNowIn, db: Session = Depends(get_db), user: Use
         raise HTTPException(status_code=400, detail="limit must be 1 to 500 jobs")
     if payload.stream and not payload.stream.lower().endswith("import"):
         raise HTTPException(status_code=400, detail="Only import streams can be learned for now")
+    from app.core.erp_learning import in_erp_visiting_hours, schedule
+    if not in_erp_visiting_hours(None, db) and not schedule(db)["daytime_run_now"]:
+        raise HTTPException(status_code=409, detail="Run now outside the learning hours is switched off "
+                                                    "(Skill Studio > Switches > Learn from ERP)")
     out = request_run(db, limit=payload.limit, by=(user.full_name or user.email or "")[:120], stream=payload.stream)
     if out.get("error"):
         raise HTTPException(status_code=409, detail=out["error"])

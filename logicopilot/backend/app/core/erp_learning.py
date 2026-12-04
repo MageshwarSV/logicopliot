@@ -45,6 +45,11 @@ def _env_wait_days() -> dict[str, int]:
         return {}
 
 
+DEFAULT_WINDOWS = 3          # browser windows per ERP login (L3)
+MAX_WINDOWS = 4              # learning windows on the ERP server at most (each ~300-400 MB)
+DAYTIME_WINDOWS = 2          # a Run now outside the learning hours uses at most this many
+
+
 def schedule(db: Session | None = None) -> dict:
     """The learning run's schedule: what was saved in Skill Studio > Switches
     (system_settings.erp_learning_schedule) over the .env defaults. Hours are India time;
@@ -56,7 +61,11 @@ def schedule(db: Session | None = None) -> dict:
         a, b = 20, 8
     out = {"from_hour": a, "to_hour": b, "every_minutes": int(st.erp_learning_every_minutes or 60),
            "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "branches": [],
-           "sent_from": "", "sent_to": "", "saved": False}
+           "sent_from": "", "sent_to": "", "saved": False,
+           # L3: browser windows on the one ERP login (configurable, default 3), and whether a
+           # person may press Run now outside the learning hours (on while developing; later off,
+           # so learning runs only at night and early morning).
+           "windows": DEFAULT_WINDOWS, "daytime_run_now": True}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -74,6 +83,10 @@ def schedule(db: Session | None = None) -> dict:
         for k in ("sent_from", "sent_to"):
             if saved.get(k):
                 out[k] = date.fromisoformat(str(saved[k])[:10]).isoformat()
+        if "windows" in saved:
+            out["windows"] = min(max(int(saved["windows"]), 1), MAX_WINDOWS)
+        if "daytime_run_now" in saved:
+            out["daytime_run_now"] = bool(saved["daytime_run_now"])
         if isinstance(saved.get("branches"), list):
             out["branches"] = sorted({str(b).strip().upper() for b in saved["branches"] if str(b).strip()})
         out["saved"] = True
@@ -496,7 +509,10 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         if queue_client is None:
             return {"skipped": "the learning queue (Redis) is not reachable - learning waits", "engine": "queue"}
     skip = ""
-    if not even_if_off and not learning_enabled(db):
+    if any_time and even_if_off and not dry_run and not in_erp_visiting_hours(now, db) \
+            and not schedule(db)["daytime_run_now"]:
+        skip = "Run now outside the learning hours is switched off (Skill Studio > Switches)"
+    elif not even_if_off and not learning_enabled(db):
         skip = "learning is switched off (Skill Studio > Learn & apply)"
     elif not any_time and not in_erp_visiting_hours(now, db):
         skip = f"outside the learning hours ({hours_text(schedule(db))}, India time)"
@@ -559,10 +575,11 @@ def _run_queue(db: Session, r, run_id: str, cands: list[dict], *, tell, pull=Non
 
     if not resumed:
         lq.plan(r, run_id, sent if sent is not None else cands)
-    pulls = lq.run_lane(db, r, run_id, pull=pull, tell=tell)
+    windows, why = lq.lane_windows(db)
+    pulls = lq.run_lane(db, r, run_id, pull=pull, tell=tell, windows=windows)
     dropped = lq.clear_run(r, run_id)
-    out = {"due": cands, "pulls": pulls, "engine": "queue", "queue": {**lq.counts(r, run_id), "dropped": dropped,
-                                                                      "resumed": resumed}}
+    out = {"due": cands, "pulls": pulls, "engine": "queue", "windows": {"count": windows, "why": why},
+           "queue": {**lq.counts(r, run_id), "dropped": dropped, "resumed": resumed}}
     return {**out, **_compare_and_suggest(db, [c["job_id"] for c in cands], tell)}
 
 

@@ -1789,7 +1789,7 @@ function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOv
             {busy ? "Asking…" : going ? "A run is going…" : "▶ Run now"}
           </button>
         </div>
-        <p className="mt-2 text-xs text-slate-500">ⓘ A manual run works even with learning off and in the daytime; it logs in 10 jobs at a time. The night schedule (tab 1) carries on as saved.</p>
+        <p className="mt-2 text-xs text-slate-500">ⓘ A manual run works even with learning off; outside the learning hours only while "Allow Run now outside the learning hours" is ticked in tab 1. The night schedule (tab 1) carries on as saved.</p>
       </div>
       <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         {going ? <RunLine r={going} live /> : data.learning.last_learning_run ? <RunLine r={data.learning.last_learning_run} /> : <p className="text-sm text-slate-500">No learning run yet.</p>}
@@ -1804,7 +1804,8 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
  *  sending, the branches (ERP job-number code) and the jobs' sending dates. */
 function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
   const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
-    streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "" });
+    streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "",
+    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true });
   const [v, setV] = useState(init);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -1904,6 +1905,22 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
           <input type="date" className={field} value={v.sent_to} min={v.sent_from || undefined} onChange={(e) => setV({ ...v, sent_to: e.target.value })} />
         </label>
         {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear (last 14 days)</button>}
+      </div>
+      <div className={row}>
+        <span className={head}>🪟 Parallel windows</span>
+        <label className="flex items-center gap-1.5">
+          <select className={sel} value={v.windows} onChange={(e) => setV({ ...v, windows: Number(e.target.value) })}>
+            {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          windows on the one ERP login
+        </label>
+        <span className="text-xs text-slate-500">In the daytime at most 2; only 1 while ERP submissions are waiting.</span>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.daytime_run_now}
+            onChange={(e) => setV({ ...v, daytime_run_now: e.target.checked })} />
+          Allow Run now outside the learning hours (testing)
+        </label>
+        {!v.daytime_run_now && <span className="text-xs text-slate-500">Off: learning runs only in the hours above.</span>}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <button type="button" className={`${btnPrimary} !px-5 !py-2`} disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save schedule"}</button>

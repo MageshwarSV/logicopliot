@@ -145,7 +145,7 @@ def test_the_end_of_a_run_drops_what_is_left():
 
 def _fake_pull(results_by_job, calls):
     """An ERP visit: takes jobs from next_job until it says no more, reports each one."""
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1):
         calls.append(mode)
         out = []
         while (job := next_job()) is not None:
@@ -196,7 +196,7 @@ def _setup_run(db, tmp_path, monkeypatch, session_factory):
 
 
 def _queue_pull(job):
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1):
         out = []
         while (j := next_job()) is not None:
             snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
@@ -294,3 +294,69 @@ def test_platform_settings_shows_the_learning_queue(monkeypatch):
     assert learn["label"] == "Learning (ERP)" and learn["waiting"] == 1 and learn["stale"] is False
     assert not any("Learning" in w for w in snap["warnings"])
     json.dumps(snap)
+
+
+def _sched(db, value):
+    from app.core.system_settings import get_system_settings
+
+    get_system_settings(db).erp_learning_schedule = value
+    db.commit()
+
+
+def test_how_many_windows(db_session, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.core import erp_redis_queue
+
+    night = datetime(2026, 12, 4, 17, 0, tzinfo=timezone.utc)                # 22:30 India time
+    day = datetime(2026, 12, 4, 6, 0, tzinfo=timezone.utc)                   # 11:30
+    monkeypatch.setattr(erp_redis_queue, "queue_depth", lambda: {"waiting": 0})
+    _sched(db_session, None)
+    assert lq.lane_windows(db_session, night) == (3, "the setting")          # default 3
+    assert lq.lane_windows(db_session, day) == (2, "daytime")
+    _sched(db_session, {"windows": 9})
+    assert lq.lane_windows(db_session, night)[0] == 4                        # the server's cap
+    monkeypatch.setattr(erp_redis_queue, "queue_depth", lambda: {"waiting": 2})
+    assert lq.lane_windows(db_session, night) == (1, "ERP submissions are waiting")
+    _sched(db_session, None)
+
+
+def test_never_more_windows_than_jobs():
+    r = FakeRedis()
+    lq.plan(r, "run1", _cands("A", "B"))
+    seen = []
+
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1):
+        seen.append(windows)
+        while (j := next_job()) is not None:
+            on_job_done(j, {"job_no": j["job_no"], "error": "", "download": {"saved": "f"}, "final": {}, "timing": {}})
+        return {"run_id": "p", "error": "", "jobs": []}
+    lq.run_lane(None, r, "run1", pull=pull, windows=3, sleep=lambda s: None)
+    assert seen == [2]
+
+
+def test_the_download_must_be_the_windows_own_job():
+    from app.core.erp_final_pull import same_job
+
+    assert same_job("BLR/AI/3798/26-27", "blr/ai/3798/26-27 ")
+    assert same_job("3798", "BLR/AI/3798/26-27")
+    assert not same_job("BLR/AI/3818/26-27", "BLR/AI/3798/26-27")
+    assert not same_job("", "BLR/AI/3798/26-27") and not same_job("37", "BLR/AI/3798/26-27")
+
+
+def test_windows_and_daytime_switch_in_the_schedule(client, db_session, monkeypatch):
+    from app.core import erp_learning
+    from app.models.user import SUPER_ADMIN
+    from tests.conftest import login, make_user
+
+    _sched(db_session, None)
+    make_user(db_session, role=SUPER_ADMIN, email="sa-windows@x.com")
+    login(client, "sa-windows@x.com")
+    body = {"from_hour": 20, "to_hour": 8, "every_minutes": 60, "batch": 5, "streams": {"Air Import": 2}}
+    assert client.put("/api/v1/skills/learning/schedule", json={**body, "windows": 5}).status_code == 400
+    out = client.put("/api/v1/skills/learning/schedule", json={**body, "windows": 2, "daytime_run_now": False}).json()
+    assert out["windows"] == 2 and out["daytime_run_now"] is False
+    monkeypatch.setattr(erp_learning, "in_erp_visiting_hours", lambda now=None, db=None: False)
+    r = client.post("/api/v1/skills/learning/run-now", json={"limit": 1})
+    assert r.status_code == 409 and "switched off" in r.json()["detail"]
+    _sched(db_session, None)
