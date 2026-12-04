@@ -26,7 +26,11 @@ const FCL_OPTIONS = ["FCL", "LCL", "B.B"] as const;
 // drift apart. Its value ends with the job's own FCL / LCL (Consignment Type).
 const CONTAINER_ROW = "No. of Container 20” & 40” / FCL / LCL";
 // Page 2 (the back of the paper docket): its two tables, ten rows each, as printed.
-const PAGE2_ROWS = 10;
+// ADVANCE DETAILS' own rows: three pre-printed scope rows and six blank ones. It was ten
+// until 4 Dec 2026, when a REMARKS box was added underneath and the sheet no longer closed -
+// measured at 276.8mm against the 273.1mm the page has. The blank line given up here is the
+// last of seven; every pre-printed row is untouched.
+const PAGE2_ROWS = 9;
 // FEEDBACK STATUS prints THREE rows, not ten (client, 2026-12-04): the GATE - I / GATE - II
 // and REMARKS blocks now sit above it and need the room. ADVANCE DETAILS keeps its ten.
 const FEEDBACK_ROWS = 3;
@@ -42,8 +46,19 @@ const GATE1_WIDTHS = ["22%", "38%", "22%", "18%"];
 const GATE2_WIDTHS = ["32%", "18%", "32%", "18%"];
 const ADVANCE_COLUMNS = ["Sl.No.", "Remarks", "Cheque Favour", "Amount", "Cheque No.", "Cheque Dt.", "Paid by"];
 const ADVANCE_WIDTHS = ["7%", "13%", "28%", "12%", "13%", "13%", "14%"];
-// ADVANCE DETAILS rows 1 and 2: their Cheque Favour is this fixed label + Yes / No tick boxes.
-const ADVANCE_PRESET = ["Free Do", "CFS Charges On Forwarders Scope"];
+// The sea docket's assessable value was dropped on 4 Dec 2026 - the row is the invoice value
+// alone, with Duty moved up beside it, and the line Duty used to occupy now carries the
+// import-monitoring registrations. Named constants because the saved docket is keyed by row
+// LABEL, so a rename has to be carried across (see the saved-state block).
+const INVOICE_VALUE_ROW = "Invoice Value";
+const OLD_INVOICE_VALUE_ROW = "Ass. Value / Invoice Value";
+const DUTY_ROW = "Duty";
+const SIMS_ROW = "SIMS/PIMS/NFMIMS";
+// ADVANCE DETAILS rows 1-3: their Cheque Favour is this fixed charge name, and whose scope
+// it falls in. One of the two is ticked and ONLY the ticked one prints (client, 4 Dec 2026) -
+// a docket that goes out showing both would say nothing at all about who pays.
+const ADVANCE_PRESET = ["BO Charges", "CFS Charges", "Transport"];
+const ADVANCE_SCOPES = ["4S Scope", "Forwarder's Scope"] as const;
 // Filled from the Bill of Lading, not by a label pattern - one constant so the row and
 // the value put into it can never drift apart (the same reasoning as CONTAINER_ROW).
 const MOTHER_VESSEL_ROW = "Mother Vessel Name / Voyage No.";
@@ -305,10 +320,15 @@ function seaRows(isExport: boolean): DocketRow[] {
       pairWith: { label: "Date", patterns: [/bill\s*of\s*entry\s*date/i, /\bboe\s*date\b/i] },
     },
     {
-      label: "Ass. Value / Invoice Value",
-      patterns: [/assessable\s*value/i, /ass(essment)?\.?\s*value/i],
+      // Assessable value was dropped on 4 Dec 2026: this row is the INVOICE value alone,
+      // with Duty moved up beside it. No label patterns - the value is built from the
+      // Invoice's own Currency_type + Product Value further down, never read off a mark.
+      label: INVOICE_VALUE_ROW,
+      pairWith: { label: DUTY_ROW },
     },
-    { label: "Duty" },
+    // The line Duty used to occupy. SIMS / PIMS / NFMIMS are the steel, paper and non-ferrous
+    // metal import monitoring registrations; filled in by hand, like Cleared on below.
+    { label: SIMS_ROW },
     { label: "F.F / Consol / Liner Name" },
     {
       label: "INCO Terms",
@@ -396,12 +416,24 @@ export function EDocketPage() {
   // GATE - I / GATE - II and REMARKS, keyed by field name like `values`. GATE - I's three
   // automatic boxes are filled below from the job; everything else starts empty.
   const [gate, setGate] = useState<Record<string, string>>({});
-  // ADVANCE DETAILS rows 1 and 2 come pre-printed (by request): their Cheque Favour is a fixed
-  // label with Yes / No tick boxes (ADVANCE_PRESET, yesNo below). The rest is blank.
+  // ADVANCE DETAILS rows 1-3 come pre-printed: their Cheque Favour is a fixed charge name
+  // and whose scope it falls in (ADVANCE_PRESET / ADVANCE_SCOPES, `scopes` below). The rest
+  // is blank.
   const [advance, setAdvance] = useState<string[][]>(() =>
     Array.from({ length: PAGE2_ROWS }, (_, i) => ADVANCE_COLUMNS.map((_c, j) =>
       (j === 0 && i < ADVANCE_PRESET.length ? String(i + 1) : ""))));
-  const [yesNo, setYesNo] = useState<Record<number, "Yes" | "No" | null>>({});
+  // Which scope is ticked on each of the three rows, by row index. Saved under its own key,
+  // NOT the old `yesNo`: that held Yes / No for "Free Do" and "CFS Charges On Forwarders
+  // Scope", rows which no longer exist, and a stale "Yes" must never come back as a ticked
+  // scope on a docket that goes to a customer.
+  const [scopes, setScopes] = useState<Record<number, string | null>>({});
+  //: The rows still waiting for a tick. The docket cannot be printed or downloaded until
+  //  this is empty (client, 4 Dec 2026) - a docket that says nothing about who pays a charge
+  //  is worse than no docket.
+  const unpickedScopes = ADVANCE_PRESET.filter((_name, i) => !scopes[i]);
+  const blockedReason = unpickedScopes.length
+    ? `Tick a scope for ${unpickedScopes.join(", ")} under ADVANCE DETAILS first.`
+    : null;
 
   // This yellow form IS the Sea Import docket (TemplateGroup.docket_format "sea_import"), whatever
   // the template's own mode says - the air docket it used to switch to was retired 2026-11-30.
@@ -624,9 +656,10 @@ export function EDocketPage() {
       // The sea docket's old "Chargeable Weight" row (which showed the B/L's CBM Measurement)
       // was removed by the client on 2026-11-24 - its Net Weight box replaces it. Air still has
       // a Chargeable Weight row and fills it from its own patterns, as it always did.
-      if (!("Ass. Value / Invoice Value" in prev) && invoiceValueDisplay) {
-        const assValue = next["Ass. Value / Invoice Value"] ?? "";
-        next["Ass. Value / Invoice Value"] = `${assValue} / ${invoiceValueDisplay}`;
+      // The invoice value on its own now - it used to be appended after the assessable
+      // value, which is why the printed row read " / USD 19446.24" with nothing before it.
+      if (!(INVOICE_VALUE_ROW in prev) && invoiceValueDisplay) {
+        next[INVOICE_VALUE_ROW] = invoiceValueDisplay;
       }
       if (!("F.F / Consol / Liner Name" in prev) && ffConsolLiner) {
         next["F.F / Consol / Liner Name"] = ffConsolLiner;
@@ -665,6 +698,23 @@ export function EDocketPage() {
           savedValues[MOTHER_VESSEL_ROW] = savedValues[OLD_MOTHER_VESSEL_ROW];
         }
         delete savedValues[OLD_MOTHER_VESSEL_ROW];
+        // "Ass. Value / Invoice Value" became "Invoice Value" on 2026-12-04. The old auto
+        // value was the assessable value, a " / ", then the invoice value - and the
+        // assessable value was almost always blank, so it reads " / USD 19446.24". Carry the
+        // figure across and drop that leading separator rather than printing it.
+        if (savedValues[OLD_INVOICE_VALUE_ROW] && !savedValues[INVOICE_VALUE_ROW]) {
+          savedValues[INVOICE_VALUE_ROW] =
+            savedValues[OLD_INVOICE_VALUE_ROW].replace(/^\s*\/\s*/, "");
+        }
+        delete savedValues[OLD_INVOICE_VALUE_ROW];
+        // Duty stopped being a row of its own and became the second box on the Invoice Value
+        // row, which is keyed "<box label>, a NUL, then <row label>". A duty somebody had typed in would
+        // otherwise vanish from a docket reprinted after today.
+        const dutyPairKey = DUTY_ROW + "\u0000" + INVOICE_VALUE_ROW;
+        if (savedValues[DUTY_ROW] && !savedValues[dutyPairKey]) {
+          savedValues[dutyPairKey] = savedValues[DUTY_ROW];
+        }
+        delete savedValues[DUTY_ROW];
         setValues((prev) => ({ ...prev, ...savedValues }));
       }
       if (Array.isArray(st.feedback)) {
@@ -684,7 +734,14 @@ export function EDocketPage() {
         setGate((prev) => ({ ...prev, ...(st.gate as Record<string, string>) }));
       }
       if (Array.isArray(st.advance)) setAdvance(st.advance as string[][]);
-      if (st.yesNo && typeof st.yesNo === "object") setYesNo(st.yesNo as Record<number, "Yes" | "No" | null>);
+      // `st.yesNo` from before 2026-12-04 is deliberately ignored - see `scopes` above.
+      if (st.scopes && typeof st.scopes === "object") {
+        const saved = st.scopes as Record<number, string | null>;
+        // Only a scope the form still offers; anything else is left unticked so the operator
+        // is asked again rather than shown a choice nobody made.
+        setScopes(Object.fromEntries(Object.entries(saved).filter(
+          ([, v]) => typeof v === "string" && (ADVANCE_SCOPES as readonly string[]).includes(v))));
+      }
     }
     setFilled(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -695,7 +752,7 @@ export function EDocketPage() {
   // page never writes anything by itself.
   const snapshot = JSON.stringify({
     jobNo, erpJobNo, fclLcl, categories: [...categories].sort(), transactionMode, priorityType,
-    values, feedback, advance, yesNo, gate,
+    values, feedback, advance, scopes, gate,
   });
   const baseline = useRef<string | null>(null);
   useEffect(() => {
@@ -722,6 +779,12 @@ export function EDocketPage() {
     if (!embed || !filled || job?.docket_format !== "sea_import") return;
     const w = window as unknown as { renderEDocketPages?: (pages: number[]) => Promise<string[]> };
     w.renderEDocketPages = async (pages: number[]) => {
+      // The same gate as this page's own Print button. Refusing HERE is what actually stops a
+      // half-answered docket leaving the building: Print pages renders the sheets through
+      // this hook and never opens the E-Docket screen, so disabling a button it never sees
+      // would stop nothing. The "E-Docket:" prefix is how PrintPagesModal knows to show this
+      // sentence rather than its own generic failure.
+      if (blockedReason) throw new Error(`E-Docket: ${blockedReason}`);
       await document.fonts?.ready;
       const sheets = Array.from(document.querySelectorAll<HTMLElement>(".edocket-sheet"));
       const out: string[] = [];
@@ -733,7 +796,9 @@ export function EDocketPage() {
     };
     document.body.dataset.edocketReady = "1";
     return () => { delete w.renderEDocketPages; delete document.body.dataset.edocketReady; };
-  }, [embed, filled, job?.docket_format]);
+    // blockedReason is a dependency on purpose: the hook closes over it, so without it a
+    // docket whose scopes were ticked after this effect first ran would keep refusing.
+  }, [embed, filled, job?.docket_format, blockedReason]);
 
   /** One typeable box in the gate blocks. Same look as every other box on the docket: no
    *  frame of its own, because the table's own rules are the boxes on the paper form. */
@@ -785,25 +850,35 @@ export function EDocketPage() {
           browsers do not print the page's own background, and a margin (which the earlier
           version used) left that background showing white above page 1 and below page 2.
           Page 2's frame is drawn down to the bottom gap, as on the paper docket. */}
-      <style>{`@page { size: A4; margin: 0; } @media print { html, body { margin: 0 !important; padding: 0 !important; } .no-print { display: none !important; } .edocket-print { min-height: 0 !important; padding: 0 !important; background: transparent !important; } .edocket-sheet { box-sizing: border-box; width: 210mm; height: 297mm; padding: 12mm 12mm; margin: 0 !important; overflow: hidden; break-after: page; page-break-after: always; } .edocket-sheet:last-child { break-after: auto; page-break-after: auto; } .edocket-page { box-sizing: border-box; width: 100% !important; max-width: none !important; margin: 0 !important; } .edocket-page2 { height: 100%; } body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } input { border: none !important; outline: none !important; background: transparent !important; } }`}</style>
+      <style>{`@page { size: A4; margin: 0; } @media print { html, body { margin: 0 !important; padding: 0 !important; } .no-print { display: none !important; } .edocket-print { min-height: 0 !important; padding: 0 !important; background: transparent !important; } .edocket-sheet { box-sizing: border-box; width: 210mm; height: 297mm; padding: 12mm 12mm; margin: 0 !important; overflow: hidden; break-after: page; page-break-after: always; } .edocket-sheet:last-child { break-after: auto; page-break-after: auto; } .edocket-page { box-sizing: border-box; width: 100% !important; max-width: none !important; margin: 0 !important; } .edocket-page2 { height: 100%; } body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } input { border: none !important; outline: none !important; background: transparent !important; } .docket-unpicked { display: none !important; } }`}</style>
 
       {/* Embedded for Print pages: the same A4 sheet layout as printing, on screen. */}
-      {embed && <style>{`.edocket-capture { min-height: 0 !important; } .edocket-capture .edocket-sheet { box-sizing: border-box; width: 210mm; height: 297mm; padding: 12mm; margin: 0 !important; overflow: hidden; } .edocket-capture .edocket-page { box-sizing: border-box; width: 100% !important; max-width: none !important; margin: 0 !important; } .edocket-capture .edocket-page2 { height: 100%; } .edocket-capture input, .edocket-capture select { border: none !important; outline: none !important; background: transparent !important; }`}</style>}
+      {embed && <style>{`.edocket-capture { min-height: 0 !important; } .edocket-capture .edocket-sheet { box-sizing: border-box; width: 210mm; height: 297mm; padding: 12mm; margin: 0 !important; overflow: hidden; } .edocket-capture .edocket-page { box-sizing: border-box; width: 100% !important; max-width: none !important; margin: 0 !important; } .edocket-capture .edocket-page2 { height: 100%; } .edocket-capture input, .edocket-capture select { border: none !important; outline: none !important; background: transparent !important; } .edocket-capture .docket-unpicked { display: none !important; }`}</style>}
 
       <div className={`no-print flex items-center justify-end gap-2 p-3 ${embed ? "hidden" : ""}`}>
+        {/* Neither button works until the three ADVANCE DETAILS scopes are ticked, and the
+            reason names the ones still missing - a dead button with no explanation reads as a
+            broken page. Print pages is stopped by the same check (renderEDocketPages). */}
+        {blockedReason && (
+          <span className="mr-auto text-xs font-medium text-rose-700">{blockedReason}</span>
+        )}
         {saveNote && <span className="mr-2 text-xs text-black/60">{saveNote}</span>}
         <button
           type="button"
           onClick={() => window.print()}
-          title="Opens the print dialog - choose \u2018Save as PDF\u2019 as the destination to download"
-          className="rounded-lg border-2 border-black px-4 py-2 text-sm font-medium hover:bg-black/5"
+          disabled={blockedReason !== null}
+          title={blockedReason
+            ?? "Opens the print dialog - choose \u2018Save as PDF\u2019 as the destination to download"}
+          className="rounded-lg border-2 border-black px-4 py-2 text-sm font-medium hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Download PDF
         </button>
         <button
           type="button"
           onClick={() => window.print()}
-          className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          disabled={blockedReason !== null}
+          title={blockedReason ?? undefined}
+          className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Print
         </button>
@@ -1092,12 +1167,12 @@ export function EDocketPage() {
         <textarea
           value={gate.remarks ?? ""}
           onChange={(e) => setGate((g) => ({ ...g, remarks: e.target.value }))}
-          rows={4}
+          rows={3}
           className="mb-4 w-full resize-none border border-black bg-transparent px-2 py-1 font-mono text-xs"
         />
 
         <h2 className="mb-2 text-base font-bold underline">FEEDBACK STATUS</h2>
-        <table className="mb-6 w-full table-fixed border-collapse text-sm">
+        <table className="mb-4 w-full table-fixed border-collapse text-sm">
           <thead>
             <tr>
               {FEEDBACK_COLUMNS.map((c, j) => (
@@ -1150,24 +1225,27 @@ export function EDocketPage() {
                 {row.map((cell, j) => (
                   <td key={j} className="border border-black px-1" style={{ height: 30 }}>
                     {i < ADVANCE_PRESET.length && j === 2 ? (
-                      // Rows 1-2's Cheque Favour: a fixed label (plain text, so it WRAPS - a
-                      // text box never wraps and was cut off on the narrower printed page) and a
-                      // Yes / No tick box, one or neither.
+                      // Rows 1-3's Cheque Favour: the charge name (plain text, so it WRAPS - a
+                      // text box never wraps and was cut off on the narrower printed page) and
+                      // whose scope it falls in. On SCREEN both scopes show so one can be
+                      // picked; on paper and in the downloaded PDF only the picked one is
+                      // there (.docket-unpicked, see the print and capture styles).
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-0.5 text-xs font-semibold leading-tight">
                         <span>{ADVANCE_PRESET[i]}</span>
                         <span className="flex items-center gap-2.5">
-                          {(["Yes", "No"] as const).map((o) => (
+                          {ADVANCE_SCOPES.map((o) => (
                             <button
                               key={o}
                               type="button"
-                              onClick={() => setYesNo((v) => ({ ...v, [i]: v[i] === o ? null : o }))}
-                              className="flex items-center gap-1"
+                              onClick={() => setScopes((v) => ({ ...v, [i]: v[i] === o ? null : o }))}
+                              className={`flex items-center gap-1 ${
+                                scopes[i] === o ? "" : "docket-unpicked"}`}
                             >
                               <span
                                 className="flex h-3.5 w-3.5 shrink-0 items-center justify-center border border-black leading-none"
                                 style={{ fontSize: 10 }}
                               >
-                                {yesNo[i] === o ? "✓" : ""}
+                                {scopes[i] === o ? "✓" : ""}
                               </span>
                               {o}
                             </button>
@@ -1180,7 +1258,8 @@ export function EDocketPage() {
                       onChange={(e) => setAdvance((t) => t.map((r, ri) =>
                         ri === i ? r.map((c, ci) => (ci === j ? e.target.value : c)) : r))}
                       className={`w-full bg-transparent text-xs ${
-                        i < 2 && (j === 0 || j === 2) ? "font-semibold" : "font-mono"
+                        i < ADVANCE_PRESET.length && (j === 0 || j === 2)
+                          ? "font-semibold" : "font-mono"
                       } ${j === 0 ? "text-center" : ""}`}
                     />
                     )}
@@ -1190,6 +1269,14 @@ export function EDocketPage() {
             ))}
           </tbody>
         </table>
+
+        <h2 className="mb-1 mt-3 text-base font-bold underline">REMARKS:</h2>
+        <textarea
+          value={gate.advance_remarks ?? ""}
+          onChange={(e) => setGate((g) => ({ ...g, advance_remarks: e.target.value }))}
+          rows={2}
+          className="w-full resize-none border border-black bg-transparent px-2 py-1 font-mono text-xs"
+        />
       </div>
       </div>
     </div>
