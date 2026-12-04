@@ -163,6 +163,22 @@ address - on MAA/AI/36158/26-27 that reads "S.V. Chathiram Main Road, Tiruvallur
 air waybill plainly says J.Matadee FTWZ. So both marks are read off the documents' **own
 text**, never off the extracted consignee fields.
 
+**The first mark is read inside the consignee block only** - what follows a "Consignee's Name
+and Address" label, up to the next party on the form (Care Of, Notify, Shipper, Deliver To...).
+Reading the whole page was wrong: MAA/AI/36162/26-27 carries `Care Of / Schenker India Private
+Limited / J Matadee Free Trade Zone Pvt.` - a care-of address, and the FTWZ operator's own
+company NAME at that. Its consignee was somebody else and Chennai was right. The terminator is
+what does the work, not a length cap, because that line sits only ~120 characters below the
+consignee label. A blank line is deliberately not a terminator - real OCR drops them inside a
+block and invents them between wrapped lines. The label must also begin a line, because every
+one of these documents carries boilerplate about "the authorized ultimate consignee".
+
+The second mark still reads the whole page: the forwarder's name and the `A/C` have to sit
+together, so it anchors itself.
+
+Measured over 27 real production jobs, the rule changes exactly three - the three an operator
+had already set to Chennai FTWZ by hand - and leaves every other job's branch alone.
+
 Nothing is tied to a template or a customer: the branch is only ever set to a value the
 field's **own option list** already offers, so a template whose ERP Branch has no FTWZ option
 is left exactly as it was, and renaming the option ("Chennai FTWZ" today) needs no code
