@@ -35,6 +35,7 @@ from app.core.classifier_common import AIServiceUnavailable, classifier_module
 from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
 from app.core.line_fallback import apply_line_fallbacks
 from app.core import document_samples
+from app.core import erp_branch_rules
 from app.core import returnable_defaults
 from app.core import bond_documents
 from app.core.page_filter import (
@@ -11550,6 +11551,15 @@ def run_extraction(
             chunks.append(f"=== {name} ===\n{text}")
         return "\n\n".join(chunks)
 
+    def _all_documents_text() -> str:
+        """Every uploaded file's OWN text, whole and untruncated.
+
+        For the handful of rules that read what the PAPER says rather than what extraction
+        made of it - see core/erp_branch_rules.py. Reads the cache the per-document pass has
+        already filled, so it costs no OCR and no model call.
+        """
+        return "\n".join(doc_text_cache.values())
+
     def _row_context() -> list[dict]:
         descs = _line_values("product_description")
         codes = _line_values("item_material_code")
@@ -11853,6 +11863,14 @@ def run_extraction(
             continue
         if cf.kind == "hardcoded":
             value = cf.hardcoded_value or ""
+            # An FTWZ consignment is filed under the FTWZ branch, not the plain city one -
+            # see core/erp_branch_rules.py for the two marks on the paperwork that say so.
+            # Only ever one of the field's OWN options, so every other hardcoded field (and
+            # every template whose ERP Branch offers no FTWZ) is untouched.
+            ftwz = erp_branch_rules.branch_for(cf, _all_documents_text())
+            if ftwz is not None:
+                value, why = ftwz
+                logger.info("job %s: ERP Branch -> %r (%s)", job.id, value, why)
         else:
             src_ids = cf.source_document_ids or [d.id for d in group.documents]
             docs_text = _ai_docs_text(src_ids)
