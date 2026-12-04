@@ -53,7 +53,7 @@ function condText(c: Condition) {
 
 /** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
  *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
-type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches";
+type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches" | "skill";
 /** All skills, one page per level (2026-12-04) - the same five levels as the tiles; inside a page,
  *  the kind (created / Cargora-learned / built-in) and the status are filters. */
 type Category = SkillLevel;
@@ -83,7 +83,9 @@ const NAV: { group: string; items: { view: View; label: string; icon: string; su
   ] },
   { group: "Settings", items: [{ view: "switches", label: "Switches", icon: "⚙️" }] },
 ];
-const VIEWS = new Set<string>(NAV.flatMap((g) => g.items.map((i) => i.view)));
+const VIEWS = new Set<string>([...NAV.flatMap((g) => g.items.map((i) => i.view)), "skill"]);
+/** A skill's own page: /skills/skill/<id> (opened in a new tab from a list). */
+export const skillHref = (id: string) => `/skills/skill/${encodeURIComponent(id)}`;
 
 export function SkillStudioPage() {
   const { user } = useAuth();
@@ -174,6 +176,7 @@ export function SkillStudioPage() {
         <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
           {view === "overview" && <Overview onGo={go} />}
+          {view === "skill" && seg2 && <AllSkills key={`one-${seg2}`} only={decodeURIComponent(seg2)} skillId={null} title="Skill" onChanged={changed} onTeach={() => go("teach")} />}
           {view === "teach" && meta && <TeachPanel sets={sets} meta={meta} onSaved={changed} onOpenRules={() => go("review")} />}
           {view === "review" && <AllSkills key="review" review skillId={null} title="To review"
             description="Skills waiting for a person: drafts taught in Skill Studio, skills Cargora suggested from ERP corrections, and skills the watch paused because they were often wrong."
@@ -1176,7 +1179,8 @@ function useListen() {
     if (!synth) return;
     synth.cancel();
     if (speaking === r.id) { setSpeaking(null); return; }
-    const u = new SpeechSynthesisUtterance([r.title, r.plain].filter(Boolean).join(". "));
+    const said = r.simple ? [r.simple.title, r.simple.what, r.simple.why, r.simple.evidence] : [r.title, r.plain];
+    const u = new SpeechSynthesisUtterance(said.filter(Boolean).join(". "));
     u.lang = "en-IN";
     u.rate = 0.95;
     u.onend = u.onerror = () => setSpeaking((s) => (s === r.id ? null : s));
@@ -1188,8 +1192,9 @@ function useListen() {
 
 const PAGE = 10;
 
-function AllSkills({ skillId, title, description, onChanged, onTeach, review = false, category = null }: {
+function AllSkills({ skillId, title, description, onChanged, onTeach, review = false, category = null, only }: {
   skillId: string | null; title: string; description?: string; onChanged: () => void; onTeach: () => void;
+  only?: string;      // one skill's own page (/skills/skill/<id>): its card alone
   review?: boolean;   // "To review": drafts (taught or suggested by Cargora) and paused skills only
   category?: SkillLevel | null;   // a level's own page (All skills submenu): the level is fixed, kinds are tabs
 }) {
@@ -1212,17 +1217,23 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
   const [said, setSaid] = useState<string | null>(null);       // the card showing what was said
   const { speaking, listen, supported } = useListen();
 
+  const onlyBuiltin = !!only && only.startsWith("builtin:");
   useEffect(() => {
     setRules(null);
+    if (only) {
+      if (onlyBuiltin) { setRules([]); return; }
+      api.getRule(only).then((x) => setRules([x])).catch((e) => setError(apiError(e, "Could not load the skill.")));
+      return;
+    }
     api.listRules({ skill_id: skillId || undefined })
       .then(setRules).catch((e) => setError(apiError(e, "Could not load the skills.")));
-  }, [skillId]);
+  }, [skillId, only, onlyBuiltin]);
   useEffect(() => {
     setBuiltins([]);
-    if (review) return;                 // built-ins are never to review
-    api.listBuiltin().then((bs) => setBuiltins(skillId ? bs.filter((b) => b.skill_id === skillId) : bs))
+    if (review || (only && !onlyBuiltin)) return;     // built-ins are never to review
+    api.listBuiltin().then((bs) => setBuiltins(only ? bs.filter((b) => b.id === only) : skillId ? bs.filter((b) => b.skill_id === skillId) : bs))
       .catch(() => setBuiltins([]));    // a failure here only leaves them out
-  }, [skillId, review]);
+  }, [skillId, review, only, onlyBuiltin]);
   useEffect(() => { setPage(1); }, [q, level, customer, operation, status, kind]);
   useEffect(() => {
     if (!menu) return;
@@ -1289,6 +1300,15 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       onChanged();
     } catch (e) { setError(apiError(e, "Could not change the skill.")); }
   };
+  const wording = async (r: SkillRule, w: api.WordingIn | null) => {
+    setError("");
+    try {
+      if (isBuiltin(r)) {
+        const st = w ? await api.editBuiltinWording(r.id, w) : await api.rewriteBuiltinWording(r.id);
+        setBuiltins((bs) => bs.map((b) => (b.id === r.id ? { ...b, simple: st } : b)));
+      } else replace(w ? await api.editWording(r.id, w) : await api.rewriteWording(r.id));
+    } catch (e) { setError(apiError(e, "Could not save the wording.")); throw e; }
+  };
   const [proposing, setProposing] = useState<string | null>(null);
   const proposal = async (r: SkillRule, use: boolean) => {
     if (use && !window.confirm(r.proposal?.action === "retire" ? `Retire "${r.title}"?`
@@ -1332,7 +1352,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     setSkipFor(null);
     onChanged();
   };
-  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove, notForSkills, proposal, propose, proposing };
+  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove, notForSkills, proposal, propose, proposing, wording, single: !!only };
 
   const primary = (r: SkillRule) => {
     const st = shownStatus(r);
@@ -1345,6 +1365,17 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     return <button type="button" className={btn} onClick={() => setOpened(opened === r.id ? null : r.id)}>{opened === r.id ? "Hide" : "View"}</button>;
   };
   const select = `${field} pr-7`;
+
+  if (only) {
+    const one = all[0];
+    return (
+      <section className="grid gap-4">
+        {skipFor && <NotForSkillsDialog r={skipFor} onClose={() => setSkipFor(null)} onDone={skipDone} />}
+        {error && <p className="text-sm text-rose-600">{error}</p>}
+        {one ? <SkillCard r={one} a={actions} /> : !error && <p className="text-sm text-slate-400">{rules === null ? "Loading…" : "No such skill."}</p>}
+      </section>
+    );
+  }
 
   return (
     <section className="grid gap-4">
@@ -1449,10 +1480,10 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                       <tr className={`border-b border-slate-50 align-top last:border-0 dark:border-slate-800 ${r.active === false ? "bg-slate-50/70 dark:bg-slate-900/60" : ""}`}>
                         <td className={`w-12 border-l-4 py-3 pl-4 text-right text-xs tabular-nums text-slate-400 ${toneOf(r).bar}`}>{(page - 1) * PAGE + i + 1}</td>
                         <td className="max-w-md px-4 py-3">
-                          <button type="button" className="text-left" onClick={() => setOpened(opened === r.id ? null : r.id)}>
-                            <span className="block font-semibold text-slate-900 hover:text-violet-700 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</span>
-                            {r.plain && <span className="line-clamp-2 text-xs text-slate-500">{r.plain}</span>}
-                          </button>
+                          <a href={skillHref(r.id)} target="_blank" rel="noopener" className="group block text-left" title="Open this skill in a new tab">
+                            <span className="block font-semibold text-slate-900 group-hover:text-violet-700 dark:text-slate-50">{headingOf(r)} <span className="text-xs text-slate-300 group-hover:text-violet-500">↗</span></span>
+                            {(r.simple?.what || r.plain) && <span className="line-clamp-2 text-xs text-slate-500">{r.simple?.what || r.plain}</span>}
+                          </a>
                           <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
                             <OriginChip r={r} />
                             {r.skill_name}{r.note ? ` · ${NOTE_SOURCE[r.note.source]}` : ""}
@@ -1531,6 +1562,7 @@ type CardActions = {
   speaking: string | null; listen: (r: SkillRule) => void; supported: boolean;
   toggle: (r: SkillRule) => void; remove: (r: SkillRule) => void; notForSkills: (r: SkillRule) => void;
   proposal: (r: SkillRule, use: boolean) => void; propose: (r: SkillRule) => void; proposing: string | null;
+  wording: (r: SkillRule, w: api.WordingIn | null) => Promise<void>; single: boolean;
 };
 
 /** A learned skill's field can be marked "Not for skills" (its values are facts of one shipment). */
@@ -1605,78 +1637,160 @@ function ActiveSwitch({ r, onClick }: { r: SkillRule; onClick: () => void }) {
 }
 
 /** One skill in full: plain words, WHEN / THEN, where it applies, test, approve, what was said. */
+/** The heading a person reads: the AI's (or an admin's) plain wording, else the skill's own title. */
+const headingOf = (r: SkillRule) => r.simple?.title || r.title || r.plain.slice(0, 80);
+
 function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
+  const s = r.simple;
+  const built = isBuiltin(r);
+  const learned = r.origin === "learned";
+  const what = s?.what || r.plain;
+  const why = s?.why || "";
+  const [tech, setTech] = useState(false);
+  const [edit, setEdit] = useState<api.WordingIn | null>(null);
+  const [busy, setBusy] = useState<"save" | "ai" | null>(null);
+  const save = async (w: api.WordingIn | null) => {
+    setBusy(w ? "save" : "ai");
+    try { await a.wording(r, w); setEdit(null); } catch { /* shown above */ } finally { setBusy(null); }
+  };
+  const draftish = r.status === "draft" || r.status === "paused";
+  const box = "rounded-xl p-4";
   return (
-    <article className={`rounded-xl border border-l-4 border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 ${toneOf(r).bar}`}>
+    <article className={`rounded-2xl border border-l-4 border-violet-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 ${toneOf(r).bar}`}>
       <div className="flex flex-wrap items-center gap-2">
         <OriginChip r={r} />
-        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>
-        {r.status !== "retired" && !isBuiltin(r) && <span className="-mt-1.5"><ActiveSwitch r={r} onClick={() => a.toggle(r)} /></span>}
-        <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
-        <span className="text-xs text-slate-400">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type}</span>
-        <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-          {whereText(r)}
+        {built ? <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-200">System skill</span>
+          : <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>}
+        {r.status !== "retired" && !built && <span className="-mt-1.5"><ActiveSwitch r={r} onClick={() => a.toggle(r)} /></span>}
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          <span className="rounded-lg bg-violet-50 px-3 py-1 text-xs text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">ⓘ Applied to: {whereText(r)}</span>
+          {!a.single && <a href={skillHref(r.id)} target="_blank" rel="noopener" className="text-xs font-semibold text-violet-600 hover:underline">Open in new tab ↗</a>}
         </span>
       </div>
-      {r.plain && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
-      {(r.when.length > 0 || r.then.field || r.then.check) && (
-        <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
-          <p className="rounded-md bg-slate-50 px-2 py-1.5 font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-            <b className="font-sans text-slate-400">WHEN </b>{r.when.map(condText).join(" AND ") || "always"}
+
+      <div className="mt-3 flex items-start gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-xl dark:bg-violet-500/15" aria-hidden>{built ? "🔒" : "📄"}</span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">{headingOf(r)}</h3>
+          <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-slate-500">
+            <span>Customer: <b className="font-medium text-slate-700 dark:text-slate-200">{r.tenant_name || "All customers"}</b></span><span className="text-slate-300">|</span>
+            <span>Stream: <b className="font-medium text-slate-700 dark:text-slate-200">{r.template_name || operationText(r)}</b></span>
+            {!built && <><span className="text-slate-300">|</span><span>Importer: <b className="font-medium text-slate-700 dark:text-slate-200">{r.party_name || "All importers"}</b></span></>}
           </p>
-          <p className="rounded-md bg-violet-50 px-2 py-1.5 font-mono text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">
-            <b className="font-sans text-violet-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            Technical name: {r.title || "—"}{s ? ` · wording ${s.by === "admin" ? `by ${s.edited_by || "an admin"}` : "by AI"}` : " · plain wording not written yet"}
           </p>
         </div>
+      </div>
+
+      {edit ? (
+        <div className="mt-4 grid gap-2 rounded-xl border border-violet-200 bg-violet-50/50 p-4 text-sm dark:border-violet-500/30 dark:bg-violet-500/10">
+          <p className="text-xs text-slate-500">Only the words people read change - the skill itself (field, value, conditions) stays exactly as it is.</p>
+          <label className="font-semibold text-slate-700 dark:text-slate-200">Heading
+            <input className={`${field} mt-1 w-full`} value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
+          <label className="font-semibold text-slate-700 dark:text-slate-200">{built ? "What it does" : "What Cargora should do"}
+            <textarea className={`${field} mt-1 w-full`} rows={2} value={edit.what} onChange={(e) => setEdit({ ...edit, what: e.target.value })} /></label>
+          {!built && <label className="font-semibold text-slate-700 dark:text-slate-200">Why is this suggested?
+            <textarea className={`${field} mt-1 w-full`} rows={2} value={edit.why} onChange={(e) => setEdit({ ...edit, why: e.target.value })} /></label>}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={btn} onClick={() => setEdit(null)}>Cancel</button>
+            <button type="button" className={btn} disabled={busy !== null} onClick={() => save(null)}>{busy === "ai" ? "Writing…" : "✨ Rewrite with AI"}</button>
+            <button type="button" className={btnPrimary} disabled={busy !== null || !edit.title.trim()} onClick={() => save(edit)}>{busy === "save" ? "Saving…" : "Save wording"}</button>
+          </div>
+        </div>
+      ) : (
+      <div className={`mt-4 grid gap-3 ${!built && (why || s?.evidence) ? "md:grid-cols-2" : ""}`}>
+        <div className={`${box} flex gap-3 bg-violet-50/70 dark:bg-violet-500/10`}>
+          <span className="text-2xl" aria-hidden>{built ? "📄" : "🎯"}</span>
+          <div>
+            <p className="font-bold text-violet-900 dark:text-violet-200">{built ? "What it does" : learned ? "What Cargora learned" : "What Cargora should do"}</p>
+            <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{what || "—"}</p>
+          </div>
+        </div>
+        {!built && (why || s?.evidence) && (
+          <div className={`${box} flex flex-wrap gap-3 bg-sky-50/70 dark:bg-sky-500/10`}>
+            <span className="text-xl text-sky-600" aria-hidden>ⓘ</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-slate-900 dark:text-slate-50">Why is this suggested?</p>
+              <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{why || "—"}</p>
+            </div>
+            {s?.evidence && <p className="flex items-center gap-2 border-l border-sky-200 pl-3 text-lg font-bold text-emerald-700 dark:border-sky-500/30 dark:text-emerald-300">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-sm text-white">✓</span>{s.evidence}</p>}
+          </div>
+        )}
+      </div>
       )}
-      {(r.job_field_display || r.example) && (
-        <p className="mt-2 flex flex-wrap gap-3 text-xs text-slate-600 dark:text-slate-300">
-          {r.job_field_display && <span>Job-screen field: <b>{r.job_field_display}</b></span>}
-          {r.example && <span>Example: <a href={`/jobs/${r.example.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{r.example.reference} ↗</a>
-            {r.job_field && <> · on that job now: <b>{r.example.value ?? "empty"}</b></>}</span>}
+
+      {!built && (r.then.field || r.then.check) && (
+        <div className={`${box} mt-3 flex flex-wrap items-center gap-3 bg-emerald-50/70 py-3 dark:bg-emerald-500/10`}>
+          <span className="text-xl" aria-hidden>⚙️</span>
+          <p className="font-bold text-emerald-800 dark:text-emerald-200">What Cargora will do</p>
+          {r.then.field && <><span className="text-slate-700 dark:text-slate-200">{r.job_field_display || r.then.field}</span>
+            <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">Set to {String(r.then.value ?? "")}</span></>}
+          {r.then.check && <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">Check: {r.then.check}</span>}
+          {r.when.length > 0 && <span className="text-xs text-slate-500">when {r.when.map(condText).join(" and ")}</span>}
+        </div>
+      )}
+
+      {!built && (
+        <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+          {r.example && <span>📄 Example job: <a href={`/jobs/${r.example.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{r.example.reference} ↗</a>
+            {r.job_field && <> · Current value: <b className="text-slate-700 dark:text-slate-200">{r.example.value ?? "empty"}</b></>}</span>}
+          <span>📅 {learned ? "Suggested by Cargora from changes made in ERP" : `Taught by ${r.taught_by_name || "—"}`}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
+          {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
+          {r.note && <button type="button" className="font-semibold text-violet-600" onClick={() => a.setSaid(a.said === r.id ? null : r.id)}>
+            {a.said === r.id ? (r.note.source === "erp" ? "Hide the evidence" : "Hide what was said")
+              : r.note.source === "erp" ? "Evidence: ERP corrections" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
+          </button>}
         </p>
       )}
-      {r.builtin && (
-        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-          <span>Where it lives: <b className="font-mono text-slate-700 dark:text-slate-200">{r.builtin.where}</b>
-            {r.builtin.source === "template" ? " (a template setting - change it there)" : " (in the code)"}</span>
-          <span>Read-only: it already runs there; nothing here applies or changes it.</span>
-          {a.supported && <span className="ml-auto"><button type="button" className={btn} onClick={() => a.listen(r)}>{a.speaking === r.id ? "■ Stop" : "▶ Listen"}</button></span>}
+
+      {built ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 text-sm dark:border-slate-800">
+          <span className="text-lg" aria-hidden>⚙️</span><b className="text-slate-800 dark:text-slate-100">Technical details</b>
+          <code className="rounded-lg bg-slate-100 px-3 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200">{r.builtin?.where}</code>
+          <span className="text-xs text-slate-500">{r.builtin?.source === "template" ? "A template setting - change it there" : "Location in code (for reference)"} · read-only, it already runs there</span>
+          <span className="ml-auto flex gap-2">
+            {!edit && <button type="button" className={btn} onClick={() => setEdit({ title: headingOf(r), what: what || "", why })}>✎ Edit wording</button>}
+            {a.supported && <button type="button" className={btn} onClick={() => a.listen(r)}>{a.speaking === r.id ? "■ Stop" : "▶ Listen"}</button>}
+          </span>
+        </div>
+      ) : (<>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {a.supported && <button type="button" className={btn} onClick={() => a.listen(r)}>{a.speaking === r.id ? "■ Stop" : "▶ Listen"}</button>}
+        {r.status !== "retired" && r.testable && (
+          <button type="button" className={r.tested_at ? btn : btnPrimary} disabled={a.testing === r.id} onClick={() => a.runTest(r)}>
+            {a.testing === r.id ? "Testing…" : r.tested_at ? "🧪 Test again" : "🧪 Test on jobs"}</button>
+        )}
+        {r.status !== "approved" && r.status !== "retired" && (
+          <button type="button" className={r.tested_at || !r.testable ? btnPrimary : btn} disabled={r.testable && !r.tested_at}
+            title={r.testable && !r.tested_at ? "Test the skill first" : undefined} onClick={() => a.change(r, "approved")}>✓ Approve skill</button>
+        )}
+        {r.status === "approved" && <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Back to draft</button>}
+        {r.status !== "retired" ? <button type="button" className={btn} title="Keep it out for good (it can be restored)" onClick={() => a.change(r, "retired")}>
+          {draftish ? "⊘ Ignore suggestion" : "Retire"}</button>
+          : <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Restore</button>}
+        {r.status === "paused" && !r.proposal && <button type="button" className={btn} disabled={a.proposing === r.id}
+          title="Cargora looks at what the ERP finally held on this skill's jobs and proposes a corrected skill" onClick={() => a.propose(r)}>
+          {a.proposing === r.id ? "Working it out…" : "Work out a fix"}</button>}
+        {canSkip(r) && <button type="button" className={btn} title="This field's values are facts of each shipment (e.g. filled from tracking): never suggest a skill for it"
+          onClick={() => a.notForSkills(r)}>Not for skills</button>}
+        {!edit && <button type="button" className={btn} onClick={() => setEdit({ title: headingOf(r), what: what || "", why })}>✎ Edit wording</button>}
+        <button type="button" className={`${btn} !border-rose-200 !text-rose-600`} onClick={() => a.remove(r)}>🗑 Delete</button>
+        <button type="button" className="ml-auto text-xs font-semibold text-slate-500 hover:text-violet-600" onClick={() => setTech(!tech)}>{tech ? "Hide technical details" : "Technical details"}</button>
+      </div>
+      {tech && (
+        <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
+          <p className="rounded-md bg-slate-50 px-2 py-1.5 font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+            <b className="font-sans text-slate-400">WHEN </b>{r.when.map(condText).join(" AND ") || "always"}</p>
+          <p className="rounded-md bg-violet-50 px-2 py-1.5 font-mono text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">
+            <b className="font-sans text-violet-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}</p>
+          <p className="text-slate-500 md:col-span-2">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type} · job-screen field {r.job_field || "—"}{r.plain ? ` · ${r.plain}` : ""}</p>
         </div>
       )}
-      {!r.builtin && <>
-      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-        <span>Taught by {r.taught_by_name || "—"}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
-        {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
-        {r.note && <button type="button" className="font-semibold text-violet-600" onClick={() => a.setSaid(a.said === r.id ? null : r.id)}>
-          {a.said === r.id ? (r.note.source === "erp" ? "Hide the evidence" : "Hide what was said")
-            : r.note.source === "erp" ? "Evidence: ERP corrections" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
-        </button>}
-        <span className="ml-auto flex gap-2">
-          {a.supported && <button type="button" className={btn} onClick={() => a.listen(r)}>{a.speaking === r.id ? "■ Stop" : "▶ Listen"}</button>}
-          {r.status !== "retired" && r.testable && (
-            <button type="button" className={r.tested_at ? btn : btnPrimary} disabled={a.testing === r.id} onClick={() => a.runTest(r)}>
-              {a.testing === r.id ? "Testing…" : r.tested_at ? "Test again" : "Test on jobs"}
-            </button>
-          )}
-          {r.status !== "approved" && r.status !== "retired" && (
-            <button type="button" className={r.tested_at || !r.testable ? btnPrimary : btn} disabled={r.testable && !r.tested_at}
-              title={r.testable && !r.tested_at ? "Test the skill first" : undefined} onClick={() => a.change(r, "approved")}>Approve</button>
-          )}
-          {r.status === "approved" && <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Back to draft</button>}
-          {r.status !== "retired" ? <button type="button" className={btn} onClick={() => a.change(r, "retired")}>Retire</button>
-            : <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Restore</button>}
-          {r.status === "paused" && !r.proposal && <button type="button" className={btn} disabled={a.proposing === r.id}
-            title="Cargora looks at what the ERP finally held on this skill's jobs and proposes a corrected skill" onClick={() => a.propose(r)}>
-            {a.proposing === r.id ? "Working it out…" : "Work out a fix"}</button>}
-          {canSkip(r) && <button type="button" className={btn} title="This field's values are facts of each shipment (e.g. filled from tracking): never suggest a skill for it"
-            onClick={() => a.notForSkills(r)}>Not for skills</button>}
-          <button type="button" className={`${btn} !text-rose-600`} onClick={() => a.remove(r)}>Delete</button>
-        </span>
-      </div>
       {r.proposal && <ProposalBox p={r.proposal} busy={a.proposing === r.id} canDecide onUse={() => a.proposal(r, true)} onDismiss={() => a.proposal(r, false)} />}
       {r.status !== "retired" && <Lifecycle r={r} />}
-      </>}
+      </>)}
       {r.test_result && a.shown === r.id && <TestPanel res={r.test_result} />}
       {r.test_result && a.shown !== r.id && (
         <button type="button" className="mt-2 text-xs font-semibold text-violet-600 hover:underline" onClick={() => a.setShown(r.id)}>
@@ -2368,32 +2482,34 @@ function Switch({ on, busy, onClick, label }: { on: boolean; busy?: boolean; onC
 
 /** Draft -> Tested -> Approved -> In action, for one rule. */
 function Lifecycle({ r }: { r: SkillRule }) {
-  const steps: { label: string; state: "done" | "now" | "todo" | "skip" | "locked"; note: string }[] = [
-    { label: "Draft", state: "done", note: "added" },
-    { label: "Tested", state: !r.testable ? "skip" : r.tested_at ? "done" : "now",
-      note: !r.testable ? r.untestable_reason : r.tested_at ? `on ${r.test_result?.matched ?? 0} jobs` : "run Test on jobs" },
-    { label: "Approved", state: r.status === "approved" ? "done" : (r.tested_at || !r.testable) ? "now" : "todo",
-      note: r.status === "approved" ? `by ${r.approved_by_name || "admin"}` : "after the test" },
-    { label: "In action", state: r.status === "approved" && r.customer_applying ? "done" : r.status === "approved" ? "now" : "locked",
-      note: inActionNote(r) },
+  const learned = r.origin === "learned";
+  const steps: { label: string; icon: string; state: "done" | "now" | "todo" | "skip"; note: string; tone: string }[] = [
+    { label: learned ? "Suggested" : "Draft", icon: "✨", state: "done", note: "added", tone: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" },
+    { label: "Tested", icon: "🧪", state: !r.testable ? "skip" : r.tested_at ? "done" : "now",
+      note: !r.testable ? r.untestable_reason : r.tested_at ? `on ${r.test_result?.matched ?? 0} jobs` : "run Test on jobs", tone: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200" },
+    { label: "Approved", icon: "☑", state: r.status === "approved" ? "done" : (r.tested_at || !r.testable) ? "now" : "todo",
+      note: r.status === "approved" ? `by ${r.approved_by_name || "admin"}` : "after the test", tone: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200" },
+    { label: "Active", icon: "▷", state: r.status === "approved" && r.customer_applying ? "done" : "todo",
+      note: inActionNote(r), tone: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200" },
   ];
-  const tone = { done: "bg-emerald-500 text-white", now: "bg-violet-600 text-white", todo: "bg-slate-200 text-slate-500 dark:bg-slate-700",
-    skip: "bg-slate-200 text-slate-500 dark:bg-slate-700", locked: "bg-slate-100 text-slate-400 dark:bg-slate-800" } as const;
+  const now = r.status === "paused" ? "Paused itself - it was often wrong; fix it, then test and approve it again."
+    : r.status === "approved" ? (r.customer_applying ? "Active - it sets this value on new jobs." : `Approved. ${inActionNote(r)}`)
+    : r.tested_at || !r.testable ? `${learned ? "Suggested" : "Draft"}, tested. Approve to start using this skill on new jobs.`
+    : `${learned ? "Suggested" : "Draft"}. Test on past jobs and approve to start using this skill on new jobs.`;
   return (
-    <ol className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/50">
-      {steps.map((st, i) => (
-        <li key={st.label} className="flex items-center gap-2" title={st.note}>
-          <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${tone[st.state]}`}>
-            {st.state === "done" ? "✓" : st.state === "locked" ? "🔒" : st.state === "skip" ? "–" : i + 1}
-          </span>
-          <span className={st.state === "now" ? "font-semibold text-violet-700 dark:text-violet-300" : st.state === "done" ? "text-slate-700 dark:text-slate-200" : "text-slate-400"}>{st.label}</span>
-          <span className={st.state === "skip" && r.rule_type !== "knowledge_note" && r.applies_in !== "erp" ? "text-amber-600" : "text-slate-400"}>
-            {st.state !== "skip" ? st.note : r.rule_type === "knowledge_note" ? "not needed (guidance)" : r.applies_in === "erp" ? "later (ERP phase)" : "pick template + field to test"}
-          </span>
-          {i < steps.length - 1 && <span className="mx-1 text-slate-300">→</span>}
-        </li>
-      ))}
-    </ol>
+    <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+      <ol className="flex flex-wrap items-center gap-2 text-sm">
+        {steps.map((st, i) => (
+          <li key={st.label} className="flex items-center gap-2" title={st.note}>
+            <span className={`flex items-center gap-2 rounded-full px-4 py-1.5 font-semibold ${st.state === "done" || st.state === "now" ? st.tone : "bg-slate-100 text-slate-400 dark:bg-slate-800"} ${st.state === "now" ? "ring-2 ring-current/40" : ""}`}>
+              <span aria-hidden>{st.state === "done" ? "✓" : st.icon}</span>{i + 1}. {st.label}
+            </span>
+            {i < steps.length - 1 && <span className="text-slate-300">→</span>}
+          </li>
+        ))}
+      </ol>
+      <p className="mt-2 text-xs text-slate-500">ⓘ Currently: {now}</p>
+    </div>
   );
 }
 

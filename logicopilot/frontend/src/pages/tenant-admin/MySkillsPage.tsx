@@ -48,7 +48,8 @@ function useListen() {
     if (!synth) return;
     synth.cancel();
     if (speaking === r.id) { setSpeaking(null); return; }
-    const u = new SpeechSynthesisUtterance([r.title, r.plain !== r.title ? r.plain : ""].filter(Boolean).join(". "));
+    const said = r.simple ? [r.simple.title, r.simple.what, r.simple.why, r.simple.evidence] : [r.title, r.plain !== r.title ? r.plain : ""];
+    const u = new SpeechSynthesisUtterance(said.filter(Boolean).join(". "));
     u.lang = "en-IN";
     u.rate = 0.95;
     u.onend = u.onerror = () => setSpeaking((x) => (x === r.id ? null : x));
@@ -289,11 +290,17 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
         {r.status === "paused" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Paused itself</span>}
         {r.status === "approved" && !r.active && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">Stopped</span>}
         {r.status === "approved" && r.active && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{r.customer_applying ? "Live - filling jobs" : "Approved - checked only"}</span>}
-        <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
+        <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.simple?.title || r.title || r.plain.slice(0, 80)}</h3>
         {onListen && <button type="button" className="ml-auto rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
           onClick={onListen}>{speaking ? "■ Stop" : "▶ Listen"}</button>}
       </div>
-      {r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
+      {r.simple ? (
+        <div className="mt-2 grid gap-2 text-sm md:grid-cols-2">
+          <p className="rounded-lg bg-violet-50/70 px-3 py-2 text-slate-700 dark:bg-violet-500/10 dark:text-slate-200"><b className="block text-violet-900 dark:text-violet-200">What Cargora should do</b>{r.simple.what || r.plain}</p>
+          {(r.simple.why || r.simple.evidence) && <p className="rounded-lg bg-sky-50/70 px-3 py-2 text-slate-700 dark:bg-sky-500/10 dark:text-slate-200"><b className="block text-slate-900 dark:text-slate-50">Why is this suggested?</b>
+            {r.simple.why}{r.simple.evidence && <b className="ml-1 text-emerald-700 dark:text-emerald-300">✓ {r.simple.evidence}</b>}</p>}
+        </div>
+      ) : r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
         {r.template_name && <span>Template: <b>{r.template_name}</b></span>}
         {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}

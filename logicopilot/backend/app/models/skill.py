@@ -124,6 +124,9 @@ class SkillRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # narrow|retire, "value", "party_name", "plain", "reason", "at", "right", "checked", "examples",
     # "status": open|used|dismissed}. NULL = none worked out yet.
     proposal: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Plain wording written by the AI (app/core/skill_text.py) - DISPLAY ONLY, never read to run the
+    # skill: {"title", "what", "why", "evidence", "by": ai|admin, "src": fingerprint, "at"}.
+    simple_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     taught_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     taught_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     approved_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -115,4 +115,7 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # {"host", "port", "user", "from", "on"}. The password is kept encrypted (mail_crypto) on its own
     # column. NULL = the server's SMTP_* settings.
     notify_smtp: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Plain wording of the built-in skills (app/core/skill_text.py) - they are built on the fly, so
+    # their wording is kept here: {"builtin:<id>": {"title", "what", "why", "by", "src", "at"}}.
+    builtin_skill_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     notify_smtp_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)

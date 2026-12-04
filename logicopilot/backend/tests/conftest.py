@@ -45,6 +45,16 @@ def _reset_ai_wait():
     _puller.clear_ai_wait()
 
 
+@pytest.fixture(autouse=True)
+def _no_skill_wording_thread():
+    """app.core.skill_text fills skill wording on a background thread with the app's own database
+    session - never inside a test (its tests call skill_text.write / fill directly)."""
+    from app.core import skill_text
+
+    skill_text.AUTO = False
+    yield
+
+
 @pytest.fixture()
 def test_engine():
     engine = create_engine(

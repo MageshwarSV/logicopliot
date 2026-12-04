@@ -233,11 +233,12 @@ def _learned_by() -> str:
 
 @router.get("")
 def my_skills(db: Session = Depends(get_db), user: User = Depends(_reader)) -> dict:
-    from app.core import skill_apply
+    from app.core import skill_apply, skill_text
 
     t = _tenant(db, user)
     if not t.skills_customer_access:
         return {"allowed": False}
+    skill_text.kick()                      # plain wording for new / changed skills, in the background
     rows = (db.query(SkillRule)
             .filter((SkillRule.tenant_id == t.id)
                     | ((SkillRule.tenant_id.is_(None) | (SkillRule.tenant_id == "")) & (SkillRule.status == "approved")
@@ -413,6 +414,9 @@ def my_save(payload: SkillIn, db: Session = Depends(get_db), user: User = Depend
     db.add(r)
     db.commit()
     logger.info("my skills: %s taught %s (%s)", user.email, r.id, t.name)
+    from app.core import skill_text as _st
+
+    _st.kick()
     return _one(db, r, t, user)
 
 
@@ -427,6 +431,9 @@ def my_change(rule_id: str, payload: SkillIn, db: Session = Depends(get_db), use
         raise HTTPException(status_code=400, detail="It waits for a decision - take the request back first.")
     _fill(db, t, r, payload)
     db.commit()
+    from app.core import skill_text as _st
+
+    _st.kick()
     return _one(db, r, t, user)
 
 

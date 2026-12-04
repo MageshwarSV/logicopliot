@@ -89,6 +89,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "testable": sl.testable(r) == "", "untestable_reason": sl.testable(r),
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status, "active": bool(r.active),
         "proposal": r.proposal if (r.proposal or {}).get("status") == "open" else None,
+        "simple": ({k: v for k, v in r.simple_text.items() if k != "src"} if r.simple_text else None),
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "updated_at": r.updated_at.isoformat() if r.updated_at else None,
@@ -102,9 +103,17 @@ def list_builtin(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> d
     (app/core/builtin_skills.py). A failure here only empties this list."""
     from app.core import builtin_skills
 
+    from app.core import skill_text
+
     sl.ensure_catalog(db)
     try:
-        return {"rules": builtin_skills.all_builtin(db)}
+        rules = builtin_skills.all_builtin(db)
+        texts = skill_text.builtin_texts(db)
+        for b in rules:
+            st = texts.get(b["id"])
+            b["simple"] = {k: v for k, v in st.items() if k != "src"} if st else None
+        skill_text.kick()
+        return {"rules": rules}
     except Exception as exc:  # noqa: BLE001 - never break Skill Studio for a read-only list
         import logging
 
@@ -374,6 +383,9 @@ def save_rules(payload: SaveIn, db: Session = Depends(get_db), user: User = Depe
         db.add(rule)
         saved.append(rule)
     db.commit()
+    from app.core import skill_text as _st
+
+    _st.kick()
     skills = {s.id: s for s in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     templates = _template_names(db)
@@ -389,6 +401,94 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
     if status:
         q = q.filter(SkillRule.status == status)
     rows = q.order_by(SkillRule.priority, SkillRule.created_at.desc()).limit(500).all()
+    from app.core import skill_text
+
+    skill_text.kick()                      # wording for new / changed skills, in the background
+    return {"rules": _items(db, rows)}
+
+
+@router.get("/rules/{rule_id}")
+def get_rule(rule_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """One skill, as on the list - for the skill's own page (opened in a new tab)."""
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    return _items(db, [r])[0]
+
+
+class WordingIn(BaseModel):
+    title: str
+    what: str = ""
+    why: str = ""
+
+
+@router.put("/rules/{rule_id}/wording")
+def edit_wording(rule_id: str, payload: WordingIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The admin's own heading and explanation (display only - the skill itself does not change)."""
+    from app.core import skill_text
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Give the skill a heading.")
+    skill_text.edit(db, r, title=payload.title, what=payload.what, why=payload.why, by=user.full_name or user.email)
+    return _items(db, [r])[0]
+
+
+@router.post("/rules/{rule_id}/wording/ai")
+def rewrite_wording(rule_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Ask the AI again now (replaces an admin's wording too). The skill keeps its wording if it fails."""
+    from app.core import skill_text
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    if skill_text.write(db, r) is None:
+        raise HTTPException(status_code=502, detail="The AI could not write a clear heading for this skill - it keeps its current one.")
+    return _items(db, [r])[0]
+
+
+class BuiltinWordingIn(WordingIn):
+    id: str
+
+
+def _builtin(db: Session, bid: str) -> dict:
+    from app.core import builtin_skills
+
+    item = next((b for b in builtin_skills.all_builtin(db) if b["id"] == bid), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="No such built-in skill")
+    return item
+
+
+@router.put("/builtin/wording")
+def edit_builtin_wording(payload: BuiltinWordingIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The admin's own heading and explanation for a built-in skill (display only)."""
+    from app.core import skill_text
+
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Give the skill a heading.")
+    st = skill_text.edit_builtin(db, _builtin(db, payload.id), title=payload.title, what=payload.what, why=payload.why,
+                                 by=user.full_name or user.email)
+    return {k: v for k, v in st.items() if k != "src"}
+
+
+class BuiltinIdIn(BaseModel):
+    id: str
+
+
+@router.post("/builtin/wording/ai")
+def rewrite_builtin_wording(payload: BuiltinIdIn, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    from app.core import skill_text
+
+    st = skill_text.write_builtin(db, _builtin(db, payload.id))
+    if st is None:
+        raise HTTPException(status_code=502, detail="The AI could not write a clear heading for this skill - it keeps its current one.")
+    return {k: v for k, v in st.items() if k != "src"}
+
+
+def _items(db: Session, rows: list[SkillRule]) -> list[dict]:
     skills = {s.id: s for s in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     templates = _template_names(db)
@@ -408,7 +508,7 @@ def list_rules(skill_id: str | None = None, status: str | None = None, db: Sessi
                          "has_audio": bool(n.audio_path)} if n else None)
         item["example"] = _example_view(db, r)
         out.append(item)
-    return {"rules": out}
+    return out
 
 
 def _example_view(db: Session, r: SkillRule) -> dict | None:
@@ -538,6 +638,9 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
     for k, v in {**data, **where}.items():
         setattr(r, k, v)
     db.commit()
+    from app.core import skill_text as _st
+
+    _st.kick()
     skills = {s.id: s for s in db.query(Skill).all()}
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     templates = _template_names(db)

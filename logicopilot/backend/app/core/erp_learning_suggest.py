@@ -287,4 +287,8 @@ def suggest_skills(db: Session, *, tenant_id: str | None = None, dry_run: bool =
                       "one_shipment": out["one_shipment"]}
         run.report = {"created": out["created"][:100], "updated": out["updated"][:100]}
         db.commit()
+        if out["created"] or out["updated"]:
+            from app.core import skill_text
+
+            skill_text.kick()                  # plain wording for the new skills, in the background
     return out

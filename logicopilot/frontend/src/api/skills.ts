@@ -47,6 +47,8 @@ export interface SkillRule {
   customer_applying?: boolean;
   /** A paused skill's proposed fix (backend app/core/skill_fix.py); only an open one is sent. */
   proposal?: SkillProposal | null;
+  /** Plain wording written by the AI (or an admin) - display only; title / when / then stay as they are. */
+  simple?: SkillSimple | null;
   /** Built-in skills only (GET /skills/builtin): a rule Cargora already follows, read-only -
    *  where it lives (a template setting or a code file:line). Never stored, never applied. */
   builtin?: { source: "code" | "template"; where: string };
@@ -213,3 +215,12 @@ export interface SkillMark {
 }
 export const getSkillMarks = (jobId: string) =>
   apiClient.get<{ marks: SkillMark[] }>(`/jobs/${jobId}/skill-marks`).then((r) => r.data.marks);
+
+/** A skill's plain wording (app/core/skill_text.py): heading, what Cargora does, why, evidence. */
+export interface SkillSimple { title: string; what: string; why: string; evidence?: string; by: "ai" | "admin"; edited_by?: string; at?: string }
+export type WordingIn = { title: string; what: string; why: string };
+export const getRule = (id: string) => apiClient.get<SkillRule>(`/skills/rules/${id}`).then((r) => r.data);
+export const editWording = (id: string, w: WordingIn) => apiClient.put<SkillRule>(`/skills/rules/${id}/wording`, w).then((r) => r.data);
+export const rewriteWording = (id: string) => apiClient.post<SkillRule>(`/skills/rules/${id}/wording/ai`, null, { timeout: 60000 }).then((r) => r.data);
+export const editBuiltinWording = (id: string, w: WordingIn) => apiClient.put<SkillSimple>("/skills/builtin/wording", { id, ...w }).then((r) => r.data);
+export const rewriteBuiltinWording = (id: string) => apiClient.post<SkillSimple>("/skills/builtin/wording/ai", { id }, { timeout: 60000 }).then((r) => r.data);
