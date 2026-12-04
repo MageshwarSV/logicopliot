@@ -1404,17 +1404,18 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
-                  <th className="px-4 py-3">Skill</th>{!category && <th className="py-3">Level</th>}<th className="py-3">Stream</th>
+                  <th className="w-12 py-3 pl-4 text-right">#</th><th className="px-4 py-3">Skill</th>{!category && <th className="py-3">Level</th>}<th className="py-3">Stream</th>
                   <th className="py-3">Status</th><th className="py-3">Last updated</th><th className="py-3 pr-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {rows.map((r, i) => {
                   const st = SHOWN_STATUS[shownStatus(r)];
                   return (
                     <Fragment key={r.id}>
                       <tr className={`border-b border-slate-50 align-top last:border-0 dark:border-slate-800 ${r.active === false ? "bg-slate-50/70 dark:bg-slate-900/60" : ""}`}>
-                        <td className={`max-w-md border-l-4 px-4 py-3 ${toneOf(r).bar}`}>
+                        <td className={`w-12 border-l-4 py-3 pl-4 text-right text-xs tabular-nums text-slate-400 ${toneOf(r).bar}`}>{(page - 1) * PAGE + i + 1}</td>
+                        <td className="max-w-md px-4 py-3">
                           <button type="button" className="text-left" onClick={() => setOpened(opened === r.id ? null : r.id)}>
                             <span className="block font-semibold text-slate-900 hover:text-violet-700 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</span>
                             {r.plain && <span className="line-clamp-2 text-xs text-slate-500">{r.plain}</span>}
@@ -1460,7 +1461,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                         </td>
                       </tr>
                       {opened === r.id && (
-                        <tr><td colSpan={category ? 5 : 6} className="bg-slate-50/60 px-4 py-3 dark:bg-slate-800/30"><SkillCard r={r} a={actions} /></td></tr>
+                        <tr><td colSpan={category ? 6 : 7} className="bg-slate-50/60 px-4 py-3 dark:bg-slate-800/30"><SkillCard r={r} a={actions} /></td></tr>
                       )}
                     </Fragment>
                   );
