@@ -2072,8 +2072,8 @@ function ApplyToJobs() {
                 </p>
                 <button type="button" className={btn} disabled={busy === "all" || !data.customers.some((c) => c.created.enabled || c.learned.enabled)} onClick={allOff}>Switch all off</button>
               </div>
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <table className="w-full text-sm">
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                <table className="w-full min-w-[56rem] text-sm">
                   <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
                     <th className="px-4 py-3">Customer</th>
                     {(["created", "learned"] as const).map((k) => (
