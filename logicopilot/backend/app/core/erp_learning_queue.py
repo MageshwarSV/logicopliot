@@ -134,15 +134,19 @@ def lanes(db=None, now=None) -> list[dict]:
     hours, whether its login is set, whether it is used now and why not."""
     from app.core.erp_learning import schedule
 
+    from app.core.process_role import runs
+
     use_borrowed = bool(schedule(db).get("borrowed_lanes")) if db is not None else False
     keepers = _keeper_users(db)
+    here = runs("learning")                  # the logins are in the .env of the server that learns only
     out = []
     for ln in _lane_config():
         why = _blocked(ln, keepers)
         if not why and ln["kind"] == "borrowed":
             why = ("borrowing is off" if not use_borrowed else "" if lane_open(ln, now) else "outside its hours")
         out.append({"id": ln["id"], "kind": ln["kind"], "label": ln["label"], "branch": ln["branch"],
-                    "login_set": bool(ln["url"] and ln["user"] and ln["password"]),
+                    # None = not known on this server (the website; the logins live on the ERP server)
+                    "login_set": bool(ln["url"] and ln["user"] and ln["password"]) if here else None,
                     "hours": ln["hours"] or "the learning hours", "weekdays": ln["weekdays"],
                     "used_now": not why, "why_not": why})
     return out

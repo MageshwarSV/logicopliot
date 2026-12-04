@@ -2032,7 +2032,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
                 <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${l.kind === "own" ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200" : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"}`}>{l.kind}</span>
                 {l.branch && <span className="text-xs text-slate-500">branch {l.branch}</span>}
                 {l.kind === "borrowed" && <span className="text-xs text-slate-500">{l.hours}{l.weekdays.length ? `, ${l.weekdays.map((d) => WEEKDAYS[d].slice(0, 3)).join("/")} nights` : ", every night"}</span>}
-                {!l.login_set ? <span className="text-xs font-semibold text-rose-600">login not set on the server</span>
+                {l.login_set === false ? <span className="text-xs font-semibold text-rose-600">login not set on the server</span>
                   : l.used_now ? <span className="text-xs font-semibold text-emerald-600">used now</span>
                   : <span className="text-xs text-slate-500">not used: {l.why_not}</span>}
               </span>

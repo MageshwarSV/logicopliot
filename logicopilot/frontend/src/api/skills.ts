@@ -141,7 +141,8 @@ export interface LearningCustomerPlan { cadence: LearningCadence; weekday: numbe
 export interface LearningCustomer extends LearningCustomerPlan { id: string; name: string; since_days: number; tonight: boolean }
 /** One ERP login learning uses (a lane). Its login stays in the server's .env. */
 export interface LearningLane {
-  id: string; kind: "own" | "borrowed"; label: string; branch: string; login_set: boolean;
+  id: string; kind: "own" | "borrowed"; label: string; branch: string;
+  login_set: boolean | null;                 // null = not known on the website server (kept on the ERP server)
   hours: string; weekdays: number[];        // a borrowed lane's own hours and nights (empty = every night)
   used_now: boolean; why_not: string;       // e.g. "borrowing is off", "outside its hours", "... a branch login ..."
 }
