@@ -78,7 +78,7 @@ WINDOW_JOIN_S = 30 * 60          # the longest the main window waits for a helpe
 
 
 def start_windows(n: int, *, state: dict, list_url: str, mode: str, be_type: str, template_id, headless: bool,
-                  next_job, on_job_done, bind=None) -> list:
+                  next_job, on_job_done, bind=None, list_lock=None) -> list:
     """L3: start `n` helper windows on the main window's login. Each is its own browser started
     from the saved session (no login), in its own thread with its own database session, taking jobs
     from the same next_job until there are none. Returns [(thread, box)]; box["report"] when done."""
@@ -98,7 +98,7 @@ def start_windows(n: int, *, state: dict, list_url: str, mode: str, be_type: str
                 box["report"] = run_final_pull(db2, mode=mode, be_type=be_type, discover=False, accept_portal_prompt=False,
                                                headless=headless, template_id=template_id, next_job=next_job,
                                                on_job_done=on_job_done,
-                                               session={"state": state, "list_url": list_url, "window": i})
+                                               session={"state": state, "list_url": list_url, "window": i, "list_lock": list_lock})
             except Exception as exc:  # noqa: BLE001 - this window stops; the others go on
                 logger.warning("learning window %s failed", i, exc_info=True)
                 box["report"] = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "jobs": []}
@@ -614,6 +614,10 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     if session is None and not (url and user and password):
         raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
     shared = session is not None or (feeder and windows > 1)      # several windows on one login
+    import threading
+    from contextlib import nullcontext as _no_lock
+
+    list_lock = ((session or {}).get("list_lock") or threading.Lock()) if shared else _no_lock()
     if shared:
         accept_portal_prompt = False           # never answer "kill the other session?" with OK
 
@@ -719,20 +723,24 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     timing[step] = round(now - since[0], 1)
                     since[0] = now
                 try:
-                    if item.get("age_days") is not None:
-                        # By the job number too: the list shows one page of 25, newest first, so an
-                        # older job of a busy day is on a later page (seen on production, 4 Dec).
-                        listing = ex.pick_jobs(list_page, mode=mode, older_than_days=max(int(item["age_days"]) - 7, 0),
-                                               span_days=21, pick=5, be_type=be_type, job_no=jno, fast=fast)
-                        jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "job_no_search", "error",
-                                                                   "found_in_list")}
-                        _mark("list")
-                    if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(results) + 1 if feeder else len(todo)):
-                        raise TimeoutError("time limit reached")
-                    job = _open_job_window(list_page, ctx, jno)
-                    job.route("**/*", _route(report["_job_guard"].handle))
-                    jr["job"]["opened"] = True
-                    job.wait_for_load_state("domcontentloaded", timeout=30_000)
+                    # L3 (SIT, 4 Dec): Live IMPEX keeps ONE job list per login - two windows searching at
+                    # once got each other's results ("the job is not in the list"). So the windows search
+                    # and open their job one at a time; pop-up, download and close stay parallel.
+                    with list_lock:
+                        if item.get("age_days") is not None:
+                            # By the job number too: the list shows one page of 25, newest first, so an
+                            # older job of a busy day is on a later page (seen on production, 4 Dec).
+                            listing = ex.pick_jobs(list_page, mode=mode, older_than_days=max(int(item["age_days"]) - 7, 0),
+                                                   span_days=21, pick=5, be_type=be_type, job_no=jno, fast=fast)
+                            jr["list"] = {k: listing.get(k) for k in ("date_range", "rows_found", "job_no_search", "error",
+                                                                       "found_in_list")}
+                            _mark("list")
+                        if time.time() - started > PULL_TIME_LIMIT_S * max(1, len(results) + 1 if feeder else len(todo)):
+                            raise TimeoutError("time limit reached")
+                        job = _open_job_window(list_page, ctx, jno)
+                        job.route("**/*", _route(report["_job_guard"].handle))
+                        jr["job"]["opened"] = True
+                        job.wait_for_load_state("domcontentloaded", timeout=30_000)
                     if fast:
                         # ready = the Import/Export Data button is on a fully loaded page
                         sel = POPUP_OPENERS[0][0]
@@ -825,7 +833,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     report["list_url"] = urlparse(list_url).path
                     helpers = start_windows(windows - 1, state=ctx.storage_state(), list_url=list_url, mode=mode,
                                             be_type=be_type, template_id=template_id, headless=headless,
-                                            next_job=next_job, on_job_done=on_job_done, bind=db.get_bind())
+                                            next_job=next_job, on_job_done=on_job_done, bind=db.get_bind(), list_lock=list_lock)
                     report["windows"] = windows
                 if not batch:
                     listing = ex.pick_jobs(mod_page, mode=mode, older_than_days=older_than_days,

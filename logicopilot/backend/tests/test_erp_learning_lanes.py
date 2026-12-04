@@ -111,6 +111,7 @@ def test_two_lanes_at_once_each_with_its_own_login(db_session, monkeypatch):
     assert lq.counts(r, "run1")["done"] == 2
     own, borrowed = calls["BLR/AI/1/26-27"], calls["MAA/AI/2/26-27"]
     assert own["user"] is None and own["accept_portal_prompt"] is True and own["lock_key"] is None
+    assert own["end_other_session"] is True                                          # our own spare user: always
     assert borrowed["user"] == "someone" and borrowed["lock_key"] == "maa-night"
     assert borrowed["accept_portal_prompt"] is False and borrowed["end_other_session"] is False   # never ends a session
     assert own["windows"] == borrowed["windows"] == 1                                 # the windows are shared
