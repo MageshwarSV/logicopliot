@@ -785,7 +785,8 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     cur, last_shadow = sched.current_and_last(db)
     learning.update({"every_minutes": sch["every_minutes"], "current": cur, "last_learning_run": last_shadow,
                      "schedule": {**sch, "available_streams": _learning_streams(db, sch),
-                                  "available_branches": _learning_branches(db, sch), "waiting": _learning_waiting(db)}})
+                                  "available_branches": _learning_branches(db, sch), "waiting": _learning_waiting(db),
+                                  **_learning_customers(db, sch)}})
     return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
                       "min_accuracy": skill_apply.SKILL_MIN_ACCURACY}}
@@ -871,6 +872,22 @@ def _learning_branches(db: Session, sch: dict) -> list[dict]:
     return [{"branch": b, "jobs": counts[b], "on": b in sch["branches"]} for b in codes]
 
 
+def _learning_customers(db: Session, sch: dict) -> dict:
+    """L4: every active customer with its cadence, how far back its next run looks ("since the last
+    run"), and whether it is learned tonight; and the lanes (ERP logins) learning uses."""
+    from datetime import datetime, timezone
+
+    from app.core import erp_learning_queue as lq
+    from app.core.erp_learning import customer_plan, due_customers, since_last_run_days
+
+    now = datetime.now(timezone.utc)
+    tonight = set(due_customers(db, now))
+    rows = [{"id": tid, "name": c["name"], "cadence": c["cadence"], "weekday": c["weekday"],
+             "since_days": since_last_run_days(db, tid, now), "tonight": tid in tonight}
+            for tid, c in customer_plan(db, sch).items()]
+    return {"available_customers": rows, "lanes": lq.lanes()}
+
+
 def _learning_waiting(db: Session) -> dict:
     """How many jobs the schedule as saved would learn from (due, no final data yet), oldest first."""
     from app.core.erp_learning import shadow_candidates
@@ -893,6 +910,9 @@ class ScheduleIn(BaseModel):
     sent_to: str = ""                # ... up to and including this date; "" = up to now
     windows: int = 3                 # browser windows on the one ERP login (1-4)
     daytime_run_now: bool = True     # may a person press Run now outside the learning hours
+    # L4: tenant_id -> {"cadence": daily | weekly | off, "weekday": 0 (Mon) - 6 (Sun)};
+    # None = keep what was saved (a customer left out of a saved list is off)
+    customers: dict[str, dict] | None = None
 
 
 @router.put("/learning/schedule")
@@ -925,13 +945,32 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
         raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD") from None
     if len(days) == 2 and days[0] > days[1]:
         raise HTTPException(status_code=400, detail="'Jobs sent from' must be before 'to'")
+    from app.core.erp_learning import CADENCES
+
+    data = payload.model_dump()
     ss = get_system_settings(db)
-    ss.erp_learning_schedule = payload.model_dump()
+    if payload.customers is None:            # not sent: keep the saved customers
+        data.pop("customers")
+        old = ss.erp_learning_schedule if isinstance(ss.erp_learning_schedule, dict) else {}
+        if "customers" in old:
+            data["customers"] = old["customers"]
+    else:
+        known = {t.id for t in db.query(Tenant.id).all()}
+        clean = {}
+        for tid, c in payload.customers.items():
+            cad, wd = str((c or {}).get("cadence", "")), (c or {}).get("weekday", 6)
+            if tid not in known:
+                raise HTTPException(status_code=400, detail="No such customer")
+            if cad not in CADENCES or not isinstance(wd, int) or not 0 <= wd <= 6:
+                raise HTTPException(status_code=400, detail="Customers: daily, weekly or off; weekday 0 (Mon) to 6 (Sun)")
+            clean[tid] = {"cadence": cad, "weekday": wd}
+        data["customers"] = clean
+    ss.erp_learning_schedule = data
     db.commit()
     logging.getLogger(__name__).info("ERP learning schedule %s by %s", payload.model_dump(), user.email)
     sch = schedule(db)
     return {**sch, "available_streams": _learning_streams(db, sch), "available_branches": _learning_branches(db, sch),
-            "waiting": _learning_waiting(db)}
+            "waiting": _learning_waiting(db), **_learning_customers(db, sch)}
 
 
 class RunNowIn(BaseModel):

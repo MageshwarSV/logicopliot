@@ -43,6 +43,19 @@ TAKEOVER_S = 300                             # a session our run used this recen
 OWN_LANES = {DEFAULT_LANE}                   # lanes on our own spare ERP user; a borrowed lane never ends a session
 
 
+def lanes() -> list[dict]:
+    """The lanes - one ERP login each (L4: one, our own spare read-only user from .env). A later
+    lane may be "borrowed" (another person's login, inside its quiet hours only); its login stays in
+    the server's .env, never in the database or on a screen."""
+    from app.core.config import get_settings
+
+    st = get_settings()
+    return [{"id": DEFAULT_LANE, "kind": "own", "label": "Spare read-only ERP user",
+             "branch": (st.liveimpex_explorer_branch or "").strip(),
+             "login_set": bool(st.liveimpex_explorer_url and st.liveimpex_explorer_user and st.liveimpex_explorer_password),
+             "hours": "the learning hours"}]
+
+
 def enabled() -> bool:
     from app.core.config import get_settings
 

@@ -48,6 +48,11 @@ def _env_wait_days() -> dict[str, int]:
 DEFAULT_WINDOWS = 3          # browser windows per ERP login (L3)
 MAX_WINDOWS = 4              # learning windows on the ERP server at most (each ~300-400 MB)
 DAYTIME_WINDOWS = 2          # a Run now outside the learning hours uses at most this many
+# L4 (2026-12-04): per customer - learn every night, once a week on its own night, or not at all
+CADENCES = ("daily", "weekly", "off")
+DEFAULT_WEEKDAY = 6          # Sunday (Monday = 0): the night that starts on Sunday evening
+LOOKBACK_MIN = 14            # "since the last run": at least this many days back ...
+LOOKBACK_MAX = 45            # ... and never more (a long break does not flood the next run)
 
 
 def schedule(db: Session | None = None) -> dict:
@@ -65,7 +70,10 @@ def schedule(db: Session | None = None) -> dict:
            # L3: browser windows on the one ERP login (configurable, default 3), and whether a
            # person may press Run now outside the learning hours (on while developing; later off,
            # so learning runs only at night and early morning).
-           "windows": DEFAULT_WINDOWS, "daytime_run_now": True}
+           "windows": DEFAULT_WINDOWS, "daytime_run_now": True,
+           # L4: {tenant_id: {"cadence": daily|weekly|off, "weekday": 0-6}}; never saved = every
+           # customer daily (as before L4); once saved, a customer left out is off.
+           "customers": {}, "customers_saved": False}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -87,6 +95,13 @@ def schedule(db: Session | None = None) -> dict:
             out["windows"] = min(max(int(saved["windows"]), 1), MAX_WINDOWS)
         if "daytime_run_now" in saved:
             out["daytime_run_now"] = bool(saved["daytime_run_now"])
+        if isinstance(saved.get("customers"), dict):
+            out["customers_saved"] = True
+            for tid, c in saved["customers"].items():
+                c = c if isinstance(c, dict) else {}
+                cad = str(c.get("cadence") or "off")
+                out["customers"][str(tid)] = {"cadence": cad if cad in CADENCES else "off",
+                                              "weekday": min(max(int(c.get("weekday", DEFAULT_WEEKDAY)), 0), 6)}
         if isinstance(saved.get("branches"), list):
             out["branches"] = sorted({str(b).strip().upper() for b in saved["branches"] if str(b).strip()})
         out["saved"] = True
@@ -110,6 +125,59 @@ def sent_window(sch: dict, now: datetime, lookback_days: int = 14) -> tuple[date
 
 def hours_text(sch: dict) -> str:
     return f"{sch['from_hour']}-{sch['to_hour']}"
+
+
+def customer_plan(db: Session, sch: dict | None = None) -> dict[str, dict]:
+    """Every active customer -> {"name", "cadence", "weekday"} (L4). Until customers are saved in
+    the schedule, every customer is daily - learning works as it did before L4."""
+    from app.models.tenant import Tenant
+
+    sch = sch or schedule(db)
+    out = {}
+    for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all():
+        c = sch["customers"].get(t.id) if sch["customers_saved"] else {"cadence": "daily", "weekday": DEFAULT_WEEKDAY}
+        c = c or {"cadence": "off", "weekday": DEFAULT_WEEKDAY}
+        out[t.id] = {"name": t.name, **c}
+    return out
+
+
+def night_of(now: datetime, sch: dict) -> date:
+    """The evening a learning night belongs to (India time): with hours 20 -> 8, Monday 03:00 is
+    still Sunday's night - so a "Sunday" customer learns from Sunday 20:00 to Monday 08:00."""
+    from zoneinfo import ZoneInfo
+
+    local = now.astimezone(ZoneInfo("Asia/Kolkata"))
+    if sch["from_hour"] > sch["to_hour"] and local.hour < sch["to_hour"]:
+        return local.date() - timedelta(days=1)
+    return local.date()
+
+
+def due_customers(db: Session, now: datetime | None = None, *, manual: bool = False) -> list[str]:
+    """The customers to learn for now: a manual run (Run now) = every customer not off; a night run =
+    the daily ones, and the weekly ones whose night it is."""
+    now = now or datetime.now(timezone.utc)
+    sch = schedule(db)
+    plan = customer_plan(db, sch)
+    if manual:
+        return [t for t, c in plan.items() if c["cadence"] != "off"]
+    wd = night_of(now, sch).weekday()
+    return [t for t, c in plan.items() if c["cadence"] == "daily" or (c["cadence"] == "weekly" and c["weekday"] == wd)]
+
+
+def since_last_run_days(db: Session, tenant_id: str, now: datetime | None = None) -> int:
+    """"Since the last run": back to this customer's newest FINAL data, plus the longest wait and two
+    days; at least LOOKBACK_MIN, at most LOOKBACK_MAX (the first run: LOOKBACK_MIN)."""
+    from sqlalchemy import func
+
+    now = now or datetime.now(timezone.utc)
+    newest = (db.query(func.max(ErpJobSnapshot.created_at))
+              .filter(ErpJobSnapshot.tenant_id == tenant_id, ErpJobSnapshot.kind == "final").scalar())
+    if newest is None:
+        return LOOKBACK_MIN
+    if newest.tzinfo is None:
+        newest = newest.replace(tzinfo=timezone.utc)
+    days = (now - newest).days + max(wait_days(db).values() or [0]) + 2
+    return min(max(days, LOOKBACK_MIN), LOOKBACK_MAX)
 
 
 def wait_days(db: Session | None = None) -> dict[str, int]:
@@ -443,23 +511,36 @@ def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None
 PULL_CHUNK = 10        # jobs per ERP login in one run: a problem job stops only its own chunk
 
 
-def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int = 14,
-                      streams: dict[str, int] | None = None) -> list[dict]:
+def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int | None = None,
+                      streams: dict[str, int] | None = None, tenants: list[str] | None = None) -> list[dict]:
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
     sent to the ERP at least that many days ago (and within the schedule's "jobs sent from / to"
     dates, else within lookback_days), with an ERP job number,
     and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list).
     Only the branches ticked in the schedule (the code before the first "/" of the ERP job number,
     e.g. BLR) - none ticked = every branch. streams: {stream: days} instead of the schedule's (a
-    manual run of one stream, or counting a stream that is not ticked)."""
-    from app.models.job import Job
-    from app.models.template_group import TemplateGroup
-
+    manual run of one stream, or counting a stream that is not ticked).
+    tenants (L4): only these customers (None = every customer not off), each looking back "since its
+    last run" (since_last_run_days) unless lookback_days or the schedule's dates say otherwise."""
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
     sch = schedule(db)
     branches = set(sch["branches"])
-    sent_lo, sent_hi = sent_window(sch, now, lookback_days)
+    if tenants is None:
+        tenants = due_customers(db, now, manual=True)
+    out: list[dict] = []
+    for tid in tenants:
+        sent_lo, sent_hi = sent_window(sch, now, lookback_days if lookback_days is not None
+                                       else (LOOKBACK_MIN if sch["sent_from"] else since_last_run_days(db, tid, now)))
+        out += _candidates_of(db, tid, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams)
+    out.sort(key=lambda c: -c["age_days"])
+    return out[:limit]
+
+
+def _candidates_of(db, tenant_id, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams) -> list[dict]:
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
     out: list[dict] = []
     for stream, days in (streams if streams is not None else wait_days(db)).items():
         if not stream.lower().endswith("import"):
@@ -468,7 +549,7 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
                                                                TemplateGroup.entry_mode == "excel").all()]
         if not groups:
             continue
-        rows = (db.query(Job).filter(Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
+        rows = (db.query(Job).filter(Job.tenant_id == tenant_id, Job.group_id.in_(groups), Job.erp_submitted_at.isnot(None),
                                      Job.erp_submitted_at <= now - timedelta(days=days),
                                      Job.erp_submitted_at >= sent_lo,
                                      Job.erp_submitted_at < (sent_hi or now + timedelta(days=1)),
@@ -484,9 +565,8 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
             if first.tzinfo is None:
                 first = first.replace(tzinfo=timezone.utc)
             out.append({"job_id": j.id, "job_no": ref, "stream": stream, "mode": stream.split()[0],
-                        "age_days": max((now - first).days, 0)})
-    out.sort(key=lambda c: -c["age_days"])
-    return out[:limit]
+                        "age_days": max((now - first).days, 0), "tenant_id": tenant_id})
+    return out
 
 
 def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False, dry_run: bool = False,
@@ -528,9 +608,12 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     only = None
     if stream:                                   # a manual run of one stream (its days, or 2 if not ticked)
         only = {stream: wait_days(db).get(stream, 2)}
-    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only)
+    tenants = due_customers(db, now, manual=any_time)     # L4: a night run learns tonight's customers only
+    if not tenants:
+        return {"skipped": "no customer is due for learning now (Skill Studio > Switches > customers)"}
+    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only, tenants=tenants)
     if dry_run or not cands:
-        return {"due": cands, "dry_run": dry_run}
+        return {"due": cands, "dry_run": dry_run, "customers": tenants}
     sent = []
     tell({"step": "sent", "done": 0, "total": len(cands), "jobs": [c["job_no"] for c in cands]})
     for c in cands:

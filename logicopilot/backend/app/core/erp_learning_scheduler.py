@@ -187,7 +187,7 @@ def _execute(run_id: str, *, manual: bool, limit: int | None, stream: str = "") 
 
 def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
     """One look: start a requested run, or a night run when one is due. Returns what it did."""
-    from app.core.erp_learning import in_erp_visiting_hours, learning_enabled, schedule
+    from app.core.erp_learning import due_customers, in_erp_visiting_hours, learning_enabled, schedule
     from app.models.erp_learning import ErpLearningRun
 
     now = now or _now()
@@ -205,12 +205,15 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
         return "manual" if manual else "resumed"
     if not learning_enabled(db) or not in_erp_visiting_hours(now, db):
         return "idle"
+    tonight = due_customers(db, now)           # L4: daily customers, and the weekly ones on their night
+    if not tonight:
+        return "idle"
     last = next((r for r in q.order_by(ErpLearningRun.created_at.desc()).limit(50).all()
                  if (r.report or {}).get("trigger") == "night"), None)
     every = timedelta(minutes=schedule(db)["every_minutes"])
     if last is not None and _aware(last.started_at or last.created_at) > now - every:
         return "idle"
-    run = ErpLearningRun(kind=KIND, status="running", started_at=now, counts={}, report={"trigger": "night", "engine": _engine()})
+    run = ErpLearningRun(kind=KIND, status="running", started_at=now, counts={}, report={"trigger": "night", "engine": _engine(), "customers": tonight})
     db.add(run)
     db.commit()
     execute(run.id, manual=False, limit=None)

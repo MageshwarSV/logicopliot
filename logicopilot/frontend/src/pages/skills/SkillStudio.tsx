@@ -1805,7 +1805,8 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
   const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
     streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "",
-    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true });
+    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true,
+    customers: Object.fromEntries((sch.available_customers || []).map((c) => [c.id, { cadence: c.cadence, weekday: c.weekday }])) as Record<string, api.LearningCustomerPlan> });
   const [v, setV] = useState(init);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -1906,6 +1907,49 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
         </label>
         {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear (last 14 days)</button>}
       </div>
+      {(sch.available_customers || []).length > 0 && (
+        <div className={row}>
+          <span className={`${head} self-start pt-1.5`}>👥 Customers</span>
+          <div className="grid flex-1 gap-1.5">
+            {(sch.available_customers || []).map((c) => {
+              const p = v.customers[c.id] || { cadence: "off" as api.LearningCadence, weekday: 6 };
+              const set = (np: Partial<api.LearningCustomerPlan>) => setV({ ...v, customers: { ...v.customers, [c.id]: { ...p, ...np } } });
+              return (
+                <div key={c.id} className="flex flex-wrap items-center gap-2">
+                  <span className="w-48 truncate font-medium" title={c.name}>{c.name}</span>
+                  <select className={sel} value={p.cadence} onChange={(e) => set({ cadence: e.target.value as api.LearningCadence })}>
+                    <option value="daily">Every night</option>
+                    <option value="weekly">Once a week</option>
+                    <option value="off">Off</option>
+                  </select>
+                  {p.cadence === "weekly" && (
+                    <select className={sel} value={p.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>
+                      {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d} night</option>)}
+                    </select>
+                  )}
+                  {p.cadence !== "off" && <span className="text-xs text-slate-500">looks back {c.since_days} days (since its last run)</span>}
+                  {c.tonight && p.cadence !== "off" && <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200">tonight</span>}
+                </div>
+              );
+            })}
+            <span className="text-xs text-slate-500">A night counts by its evening: "Sunday night" runs Sunday {v.from_hour}:00 to Monday {v.to_hour}:00. Run now learns every customer that is not off.</span>
+          </div>
+        </div>
+      )}
+      {(sch.lanes || []).length > 0 && (
+        <div className={row}>
+          <span className={head}>🛣️ ERP logins</span>
+          {(sch.lanes || []).map((l) => (
+            <span key={l.id} className="inline-flex items-center gap-2">
+              <span className="font-medium">{l.label}</span>
+              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">{l.kind === "own" ? "own" : "borrowed"}</span>
+              {l.branch && <span className="text-xs text-slate-500">branch {l.branch}</span>}
+              {!l.login_set && <span className="text-xs font-semibold text-rose-600">login not set on the server</span>}
+            </span>
+          ))}
+          <span className="text-xs text-slate-500">One lane for now. The login is kept on the server, never here.</span>
+        </div>
+      )}
       <div className={row}>
         <span className={head}>🪟 Parallel windows</span>
         <label className="flex items-center gap-1.5">
@@ -1934,6 +1978,8 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
     </div>
   );
 }
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];   // 0 = Monday, as the server counts
 
 const RUN_LABEL = (r: api.LearningRun) => (r.trigger === "manual" ? "Manual run" : "Night run");
 

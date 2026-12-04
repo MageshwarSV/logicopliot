@@ -18,8 +18,11 @@ def _clear(db):
 
 def _learning(db, on):
     from app.core.system_settings import get_system_settings
+    from app.models.tenant import Tenant
 
     get_system_settings(db).erp_learning_on = on
+    if not db.query(Tenant).filter(Tenant.is_active.is_(True)).first():   # L4: a night learns for customers
+        db.add(Tenant(name="Night Co", is_active=True))
     db.commit()
 
 

@@ -126,11 +126,21 @@ export interface LearningSchedule {
   sent_from: string; sent_to: string;   // jobs sent to the ERP between these dates (YYYY-MM-DD); "" = the last 14 days
   windows: number;             // parallel ERP windows on the one login (1-4, default 3; daytime at most 2)
   daytime_run_now: boolean;    // Run now allowed outside the learning hours (testing); off = nights only
+  customers?: Record<string, LearningCustomerPlan>;   // L4: per customer; never saved = every customer daily
+  available_customers?: LearningCustomer[];
+  lanes?: LearningLane[];
   waiting?: { jobs: number | null; first: string[]; oldest_days: number | null };
   available_streams: { stream: string; on: boolean; wait_days: number; supported: boolean; note: string }[];
   available_branches: { branch: string; jobs: number; on: boolean }[];
 }
-export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "sent_from" | "sent_to" | "windows" | "daytime_run_now">) =>
+export type LearningCadence = "daily" | "weekly" | "off";
+export interface LearningCustomerPlan { cadence: LearningCadence; weekday: number }   // weekday 0 = Monday ... 6 = Sunday
+/** A customer on the learning schedule: how often it is learned, how far back its next run looks
+ *  ("since the last run", 14-45 days), and whether tonight is its night. */
+export interface LearningCustomer extends LearningCustomerPlan { id: string; name: string; since_days: number; tonight: boolean }
+/** One ERP login learning uses (a lane). Its login stays in the server's .env. */
+export interface LearningLane { id: string; kind: "own" | "borrowed"; label: string; branch: string; login_set: boolean; hours: string }
+export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "sent_from" | "sent_to" | "windows" | "daytime_run_now"> & { customers?: Record<string, LearningCustomerPlan> }) =>
   apiClient.put<LearningSchedule>("/skills/learning/schedule", s).then((r) => r.data);
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {
