@@ -155,3 +155,19 @@ class ErpWorkPath(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="suggested")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     set_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class ErpSkipField(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A field that is never a skill (2026-12-04): its value is a fact of each shipment that the team
+    fills later from tracking (IGM Date, IGM No, ...). Learning never suggests a skill for it again,
+    whatever the value. tenant_id / template_id "" = every customer / every template. Matched by
+    job_field (the template's field label) or standard_field, without case."""
+
+    __tablename__ = "erp_skip_fields"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, default="", index=True)
+    template_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    job_field: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    standard_field: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    set_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")

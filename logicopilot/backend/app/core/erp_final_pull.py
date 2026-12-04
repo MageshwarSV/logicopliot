@@ -126,9 +126,12 @@ def _safe(job_no: str) -> str:
     return _re.sub(r"[^A-Za-z0-9._-]+", "_", job_no).strip("_")[:80] or "job"
 
 
-def record_final(db: Session, path: str, job_no: str, *, template_id: str | None = None) -> dict:
+def record_final(db: Session, path: str, job_no: str, *, template_id: str | None = None,
+                 job_id: str | None = None) -> dict:
     """Read a pulled workbook through the learning map. When the Cargora job whose reference is this
     ERP job number exists, save it as that job's FINAL snapshot (kind "final", source "pulled").
+    job_id: the job the learning run planned (its ERP number may be only in the job's captured ERP
+    data, not its reference - 3 of 10 on production, 4 Dec); used first.
     template_id: read with this template's layout when no Cargora job is found (a trial)."""
     from app.core.erp_learning_map import read_as_fields
     from app.core.erp_rules import effective_config
@@ -136,7 +139,9 @@ def record_final(db: Session, path: str, job_no: str, *, template_id: str | None
     from app.models.job import Job
     from app.models.template_group import TemplateGroup
 
-    job = db.query(Job).filter(Job.reference == job_no).order_by(Job.created_at.desc()).first()
+    job = db.get(Job, job_id) if job_id else None
+    if job is None:
+        job = db.query(Job).filter(Job.reference == job_no).order_by(Job.created_at.desc()).first()
     grp = db.get(TemplateGroup, job.group_id if job else (template_id or ""))
     if grp is None or not grp.excel_config:
         return {"read": False, "why": "no Cargora job with this reference and no template given"}
@@ -707,7 +712,9 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
             def _one(item: dict, list_page) -> dict:
                 """One job's cycle. Always tries to close the job, even after an error."""
                 jno = item["job_no"]
-                jr: dict = {"job_no": jno, "job": {}, "popup": {}, "error": ""}
+                jr: dict = {"job_no": jno, "job": {}, "popup": {}, "error": "",
+                            "job_id": (item["_item"].get("job_id") if isinstance(item.get("_item"), dict) else None)
+                            or item.get("job_id")}
                 report["_portal_ok"] = False
                 jstamp = f"{stamp}-{len(results) + 1:02d}"
                 job = None
@@ -864,7 +871,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                         if (jr.get("download") or {}).get("saved") and not jr["error"]:
                             try:
                                 jr["final"] = record_final(db, jr["download"]["saved"], jr["job_no"],
-                                                           template_id=template_id)
+                                                           template_id=template_id, job_id=jr.get("job_id"))
                             except Exception as exc:  # noqa: BLE001
                                 db.rollback()
                                 jr["final"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
@@ -923,7 +930,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     for jr in results:
         if (jr.get("download") or {}).get("saved") and not jr["error"] and "final" not in jr:
             try:
-                jr["final"] = record_final(db, jr["download"]["saved"], jr["job_no"], template_id=template_id)
+                jr["final"] = record_final(db, jr["download"]["saved"], jr["job_no"], template_id=template_id,
+                                           job_id=jr.get("job_id"))
             except Exception as exc:  # noqa: BLE001 - the file is kept; reading can be run again
                 jr["final"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     if batch:

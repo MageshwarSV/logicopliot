@@ -140,6 +140,38 @@ def looks_like_invoice_number(text: str) -> bool:
     return not any(p.fullmatch(t) for p in _DATE_LIKE)
 
 
+# A number printed straight after ANOTHER identifier's own label is that identifier - never the
+# invoice number, however close it sits to an "Invoice" label or title. Found on JOB-639C32
+# (Auto CNC export invoice, 2026-12-04): page 1's "Invoice No :" has its number to the right,
+# and two rows under it "ACK No : 112633768760413" (the e-invoice acknowledgement) - looking
+# under the label took that; pages 2-5 carry no invoice number, and under their title "EXPORT
+# INVOICE" runs "... ARN No.AD2903260008246 ..." (the letter of undertaking) - the one-word rule
+# took that. Two different "numbers", so one 5-page invoice was cut in two.
+# Deliberately narrow: checked against 1,710 real invoice/packing-list pages, a broader rule
+# (skipping titles, or reading right before below) changed 137 of them - Avnet, Masimo, Krayden
+# and others print their real number right under "Tax Invoice" / "COMMERCIAL INVOICE".
+_OTHER_ID_LABELS = frozenset({"ack", "arn", "irn", "lut", "gstin", "pan", "iec", "eori"})
+_LABEL_FILLER = frozenset({"no", "nr", "num", "number", ""})
+
+
+def _labelled_as_other_id(c: dict, words: list[dict]) -> bool:
+    """Is this candidate printed right after one of _OTHER_ID_LABELS ("ACK No : 1126...",
+    "ARN No.AD29...")? Looks left along its own line, past "No" / ":" / ".", at the first real
+    word. Never raises - on any doubt it is NOT rejected, so a page reads as it always did."""
+    try:
+        left = [w for w in words if w is not c and abs(w["y0"] - c["y0"]) < 0.012
+                and w["x1"] <= c["x0"] + 0.002 and c["x0"] - w["x1"] < 0.12]
+        left.sort(key=lambda w: w["x1"], reverse=True)
+        for w in left:
+            word = _label_word(w.get("text"))
+            if word in _LABEL_FILLER:
+                continue
+            return word in _OTHER_ID_LABELS
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
 def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None) -> str | None:
     """The invoice number read off the page's LAYOUT: find the "Invoice No" label, then take
     the value printed directly under it (or immediately to its right).
@@ -219,7 +251,8 @@ def _value_under_label(words: list[dict], head: str, tails: frozenset) -> str | 
             for pick in (below, right):
                 hits = [c for c in words
                         if c is not tok and c is not nxt
-                        and looks_like_invoice_number(c.get("text", "")) and pick(c)]
+                        and looks_like_invoice_number(c.get("text", "")) and pick(c)
+                        and not _labelled_as_other_id(c, words)]
                 if hits:
                     hits.sort(key=lambda c: (round(c["y0"], 3), c["x0"]))
                     key = normalise_key(hits[0]["text"].strip().strip(":,;."))
@@ -312,7 +345,8 @@ def _value_under_short_invoice_label(words: list[dict]) -> str | None:
                     continue
                 hits = [c for c in words
                         if c is not a and c is not b
-                        and looks_like_invoice_number(c.get("text", "")) and below(c)]
+                        and looks_like_invoice_number(c.get("text", "")) and below(c)
+                        and not _labelled_as_other_id(c, words)]
                 if hits:
                     hits.sort(key=lambda c: (round(c["y0"], 3), c["x0"]))
                     key = normalise_key(hits[0]["text"].strip().strip(":,;."))
@@ -365,7 +399,8 @@ def _value_beside_bare_label(words: list[dict], head: str) -> str | None:
             for pick in (right, below):
                 hits = [c for c in words
                         if c is not tok
-                        and looks_like_invoice_number(c.get("text", "")) and pick(c)]
+                        and looks_like_invoice_number(c.get("text", "")) and pick(c)
+                        and not _labelled_as_other_id(c, words)]
                 if hits:
                     hits.sort(key=lambda c: (round(c["y0"], 3), c["x0"]))
                     key = normalise_key(hits[0]["text"].strip().strip(":,;."))

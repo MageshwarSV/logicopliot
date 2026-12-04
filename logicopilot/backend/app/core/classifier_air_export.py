@@ -20,7 +20,7 @@ import logging
 import re
 from pathlib import Path
 
-from app.core.classifier_common import AIServiceUnavailable
+from app.core.classifier_common import AIServiceUnavailable, headed_packing_list_only
 from app.core.config import get_settings
 from app.core.page_turn import TURN_QUESTION, image_for_ai, record as record_turn
 
@@ -883,6 +883,10 @@ def _page_signature_keys(text: str, candidates: list[dict]) -> list[str]:
     # on it never matches Freight here at all, so an ordinary tax invoice still goes to
     # Invoice exactly as before.
     if hits_by_type.get("Freight", 0) >= _FREIGHT_ONLY_MARKERS and "Invoice" in key_by_type:
+        out = [k for k in out if k != key_by_type["Invoice"]]
+    # A page HEADED "PACKING LIST" is a packing list, however many invoice words its header
+    # repeats - see classifier_common.headed_packing_list_only (JOB-639C32).
+    if "Invoice" in key_by_type and headed_packing_list_only(text):
         out = [k for k in out if k != key_by_type["Invoice"]]
     return out
 

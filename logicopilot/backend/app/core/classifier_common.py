@@ -37,6 +37,24 @@ class AIServiceUnavailable(Exception):
     """
 
 
+def headed_packing_list_only(text: str | None, lines: int = 3) -> bool:
+    """Is this page's own heading a PACKING LIST, and not an invoice too?
+
+    Its first few printed lines say "PACKING LIST" and none of them says "INVOICE". Used by
+    every classifier's page-signature step: a packing list's first page repeats the invoice's
+    header (invoice no, date, IRN, values), enough invoice words to carry the Invoice keyword
+    signature, so it was ALSO placed as an Invoice - a phantom extra invoice. JOB-639C32 (Auto
+    CNC, Sea Export, 2026-12-04). A "COMMERCIAL INVOICE CUM PACKING LIST" page says INVOICE in
+    its heading and keeps both."""
+    head = [ln.strip().upper() for ln in (text or "").splitlines() if ln.strip()][:lines]
+    for n, line in enumerate(head):
+        if "PACKING LIST" in line:
+            # Only the heading counts: the lines up to and including "PACKING LIST". A field
+            # label further down ("Invoice No : ...") is the header the page repeats, not a title.
+            return not any("INVOICE" in ln for ln in head[:n + 1])
+    return False
+
+
 def classifier_module(mode: str | None):
     """Picks the classifier module for this shipment's own shipping mode (see
     app/core/modes.py for the 4 valid values). Each mode has its own fully independent copy of
