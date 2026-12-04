@@ -1,39 +1,36 @@
-/** Sales portal (/sales) - Axiora's own pipeline of customs brokers. Mobile-first: Visha calls and taps
- * the outcome, Pandian and the founder book and run meetings. Its own shell (no Cargora menus): bottom
- * tabs on a phone, a side menu on a desktop. Backend: app/api/v1/sales.py. */
+/** Sales portal (/sales) - Axiora's own pipeline of customs brokers. Mobile-first: the telecaller calls
+ * and taps the outcome, Pandian and the founder book and run meetings, all from a phone. Its own shell
+ * (no Cargora menus): a bottom bar on a phone, a side menu on a desktop. Backend: app/api/v1/sales.py -
+ * every business rule (call outcomes, follow-ups, stages, duplicates, do-not-call, values) lives there. */
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import { apiError } from "../../api/onboardingTemplate";
 import * as S from "../../api/sales";
 import { formatDate, formatDateTime, formatTime } from "../../utils/dateTime";
+import {
+  AlarmIcon, ArrowLeft, BarsIcon, BoardIcon, BriefIcon, CalIcon, Card, ChartIcon, CheckIcon, ChevronRight, Chip, Empty,
+  ErrorLine, HomeIcon, ListIcon, Loading, Logo, LogoutIcon, MonitorIcon, PageTitle, PencilIcon, PersonIcon, PhoneIcon,
+  PinIcon, PlaneIcon, PlusIcon, SearchIcon, Sheet, StageBadge, TempBadge, TrophyIcon, UploadIcon, UsersIcon,
+  WalletIcon, WhatsAppIcon, btnBad, btnGood, btnOutline, btnPrimary, btnSoft, cx, inputCls, labelCls, money,
+} from "./salesUi";
 
-// ------------------------------------------------------------------ small pieces
+// ------------------------------------------------------------------ shared
 
-const STAGE_LABEL: Record<S.Stage, string> = {
-  new: "New", called: "Called", qualified: "Qualified", appointment: "Meeting booked",
-  demo: "Demo done", pilot: "Pilot", won: "Won", lost: "Lost",
-};
-const STAGE_CLS: Record<S.Stage, string> = {
-  new: "bg-slate-100 text-slate-700", called: "bg-sky-100 text-sky-800", qualified: "bg-indigo-100 text-indigo-800",
-  appointment: "bg-amber-100 text-amber-800", demo: "bg-violet-100 text-violet-800", pilot: "bg-teal-100 text-teal-800",
-  won: "bg-green-100 text-green-800", lost: "bg-rose-100 text-rose-700",
-};
 const OUTCOMES: { key: S.Outcome; label: string; cls: string }[] = [
-  { key: "no_answer", label: "No answer", cls: "bg-slate-100 text-slate-800" },
-  { key: "busy", label: "Busy", cls: "bg-slate-100 text-slate-800" },
-  { key: "call_back", label: "Call back", cls: "bg-sky-100 text-sky-900" },
-  { key: "interested", label: "Interested", cls: "bg-green-600 text-white" },
-  { key: "not_interested", label: "Not interested", cls: "bg-rose-100 text-rose-800" },
-  { key: "wrong_number", label: "Wrong number", cls: "bg-rose-100 text-rose-800" },
+  { key: "no_answer", label: "No answer", cls: btnSoft },
+  { key: "busy", label: "Busy", cls: btnSoft },
+  { key: "call_back", label: "Call back", cls: "inline-flex min-h-12 items-center justify-center rounded-xl bg-violet-50 px-4 text-[15px] font-semibold text-violet-700 hover:bg-violet-100" },
+  { key: "interested", label: "Interested", cls: "inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-600 px-4 text-[15px] font-semibold text-white hover:bg-emerald-700" },
+  { key: "not_interested", label: "Not interested", cls: btnBad },
+  { key: "wrong_number", label: "Wrong number", cls: btnBad },
 ];
 const LOST_REASONS = ["Not interested", "Too small", "Price", "Has another tool", "Does it in-house", "Closed / moved", "Other"];
-
-const rupees = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
-const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-[15px] focus:border-lime-600 focus:outline-none";
-const btn = "rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-50";
-const btnMain = `${btn} bg-lime-700 text-white hover:bg-lime-800`;
-const btnSoft = `${btn} border border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
+const OPEN: S.Stage[] = ["new", "called", "qualified", "appointment", "demo", "pilot"];
+const STAGE_NAMES: Record<S.Stage, string> = {
+  new: "New", called: "Called", qualified: "Qualified", appointment: "Meeting booked", demo: "Demo done", pilot: "Pilot", won: "Won", lost: "Lost",
+};
+const WEEKDAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
 /** "2026-12-05T11:00" for <input type="datetime-local"> in the phone's own time (IST here). */
 function localInput(d: Date): string {
@@ -47,29 +44,18 @@ function tomorrowAt(h: number): string {
   d.setHours(h, 0, 0, 0);
   return localInput(d);
 }
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+function dayLabel(iso: string): string {
+  const d = new Date(iso), now = new Date(), tm = new Date();
+  tm.setDate(now.getDate() + 1);
+  const base = WEEKDAY.format(d);
+  return sameDay(d, now) ? `${base} (Today)` : sameDay(d, tm) ? `${base} (Tomorrow)` : base;
+}
+const telOf = (phone: string) => phone.replace(/[^\d+]/g, "");
+const waOf = (phone: string) => { const d = phone.replace(/\D/g, "").slice(-10); return d.length === 10 ? `https://wa.me/91${d}` : ""; };
+const mapOf = (l: { company: string; address: string; area: string; city: string }) =>
+  (l.address || l.area) ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.company} ${l.address || l.area} ${l.city}`)}` : "";
 
-function StageChip({ stage }: { stage: S.Stage }) {
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STAGE_CLS[stage]}`}>{STAGE_LABEL[stage]}</span>;
-}
-function Card({ title, children, right }: { title?: string; children: ReactNode; right?: ReactNode }) {
-  return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      {(title || right) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          {title && <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">{title}</h2>}
-          {right}
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-function ErrorLine({ msg }: { msg: string | null }) {
-  return msg ? <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{msg}</p> : null;
-}
-function Loading() {
-  return <p className="py-10 text-center text-sm text-slate-500">Loading…</p>;
-}
 function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,61 +67,134 @@ function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   return { data, error, reload };
 }
 
-function LeadRow({ lead, hint }: { lead: S.Lead; hint?: string }) {
+function useDebounced(value: string, ms = 300): string {
+  const [v, setV] = useState(value);
+  useEffect(() => { const t = setTimeout(() => setV(value.trim()), ms); return () => clearTimeout(t); }, [value, ms]);
+  return v;
+}
+
+function CallButton({ phone }: { phone: string }) {
   return (
-    <Link to={`/sales/lead/${lead.id}`} className="flex items-center gap-3 border-b border-slate-100 py-3 last:border-0">
+    <a href={`tel:${telOf(phone)}`} onClick={(e) => e.stopPropagation()} aria-label="Call"
+       className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-600 hover:bg-emerald-100 active:bg-emerald-200">
+      <PhoneIcon className="h-5 w-5" />
+    </a>
+  );
+}
+
+/** One lead as a card: name, place, ERP, volume, temperature, owner - and a call button. */
+function LeadCard({ lead, hint }: { lead: S.Lead; hint?: string }) {
+  const nav = useNavigate();
+  const go = () => nav(`/sales/lead/${lead.id}`);
+  const meta = [lead.area || lead.city, lead.erp].filter(Boolean).join(" · ");
+  return (
+    <div role="link" tabIndex={0} onClick={go} onKeyDown={(e) => e.key === "Enter" && go()}
+         className="flex min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] transition hover:border-violet-200">
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-medium text-slate-900">{lead.company}</span>
-          <StageChip stage={lead.stage} />
-          {lead.interest === "hot" && <span className="text-xs font-semibold text-rose-600">HOT</span>}
-          {lead.do_not_call && <span className="text-xs font-semibold text-rose-600">Do not call</span>}
+        <div className="truncate text-[15px] font-semibold text-slate-900">{lead.company}</div>
+        <div className="mt-0.5 truncate text-sm text-slate-500">
+          {meta}{lead.jobs_total ? `${meta ? " · " : ""}${lead.jobs_total} jobs/month` : ""}
         </div>
-        <div className="mt-0.5 truncate text-xs text-slate-500">
-          {[lead.area || lead.city, lead.contact_name, lead.jobs_total ? `${lead.jobs_total} jobs/month` : "", lead.owner_name].filter(Boolean).join(" · ")}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <TempBadge temp={lead.interest} />
+          {lead.stage !== "new" && <StageBadge stage={lead.stage} />}
+          {lead.do_not_call && <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-600">Do not call</span>}
+          {lead.owner_name && <span className="truncate text-xs text-slate-400">{lead.owner_name}</span>}
         </div>
-        {(hint || lead.next_action_note) && (
-          <div className="mt-0.5 truncate text-xs text-lime-800">{hint || lead.next_action_note}</div>
-        )}
+        {hint && <div className="mt-1.5 truncate text-xs font-medium text-violet-700">{hint}</div>}
       </div>
-      {lead.phone && !lead.do_not_call && (
-        <a href={`tel:${lead.phone}`} onClick={(e) => e.stopPropagation()}
-           className="shrink-0 rounded-full bg-lime-700 px-3 py-2 text-xs font-semibold text-white">Call</a>
-      )}
+      {lead.phone && !lead.do_not_call && <CallButton phone={lead.phone} />}
+    </div>
+  );
+}
+
+function MeetingCard({ m }: { m: S.Appointment }) {
+  const status = m.status === "planned" ? null : m.status.replace("_", " ");
+  return (
+    <Link to={`/sales/lead/${m.lead_id}`}
+          className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-[0_1px_3px_rgba(15,23,42,0.06)] transition hover:border-violet-200">
+      <div className={cx("grid w-20 shrink-0 place-items-center self-stretch rounded-xl px-2 py-3 text-center text-sm font-bold",
+        m.status === "planned" ? "bg-violet-50 text-violet-700" : "bg-slate-50 text-slate-500")}>{formatTime(m.at)}</div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-semibold text-slate-900">{m.company}</div>
+        {(m.place || m.address) && <div className="mt-1 flex items-center gap-1.5 text-sm text-slate-500"><PinIcon className="h-4 w-4 shrink-0" /><span className="truncate">{m.place || m.address}</span></div>}
+        <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-500"><UsersIcon className="h-4 w-4 shrink-0" /><span className="truncate">{m.with_name || "Nobody yet"}</span>
+          {status && <span className="ml-1 shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium capitalize text-slate-600">{status}</span>}</div>
+      </div>
+      <ChevronRight className="h-5 w-5 shrink-0 text-slate-300" />
     </Link>
   );
 }
 
 // ------------------------------------------------------------------ Today
 
+type TodayKey = "meetings" | "late" | "due" | "new";
+
 function TodayView() {
   const { data, error } = useLoad(S.getToday);
+  const [open, setOpen] = useState<TodayKey | null>(null);
   if (error) return <ErrorLine msg={error} />;
   if (!data) return <Loading />;
-  const when = (l: S.Lead) => (l.next_action_at ? `${formatDateTime(l.next_action_at)} - ${l.next_action_note}` : "");
+  const when = (l: S.Lead) => (l.next_action_at ? `${formatDateTime(l.next_action_at)} · ${l.next_action_note}` : "");
+  const tiles: { key: TodayKey; title: string; count: number; unit: string; icon: ReactNode; tint: string; ic: string }[] = [
+    { key: "meetings", title: "Meetings today", count: data.meetings.length, unit: "meeting", icon: <CalIcon />, tint: "bg-violet-50/70", ic: "bg-violet-100 text-violet-600" },
+    { key: "late", title: "Late (follow-up)", count: data.late.length, unit: "lead", icon: <AlarmIcon />, tint: "bg-rose-50/70", ic: "bg-rose-100 text-rose-600" },
+    { key: "due", title: "Calls due today", count: data.due.length, unit: "lead", icon: <PhoneIcon />, tint: "bg-emerald-50/70", ic: "bg-emerald-100 text-emerald-600" },
+    { key: "new", title: "New leads to call", count: data.new.length, unit: "lead", icon: <UsersIcon />, tint: "bg-sky-50/70", ic: "bg-sky-100 text-sky-600" },
+  ];
+  const shown: TodayKey = open ?? (data.late.length ? "late" : data.due.length ? "due" : data.meetings.length ? "meetings" : "new");
+  const nextMeeting = data.meetings[0];
+  const nextCall = data.late[0] ?? data.due[0] ?? data.new[0];
   return (
-    <div className="space-y-4">
-      <Card title={`Meetings today (${data.meetings.length})`}>
-        {data.meetings.length === 0 ? <p className="text-sm text-slate-500">No meetings today.</p> : data.meetings.map((m) => (
-          <Link key={m.id} to={`/sales/lead/${m.lead_id}`} className="block border-b border-slate-100 py-2 last:border-0">
-            <div className="font-medium">{formatTime(m.at)} · {m.company}</div>
-            <div className="text-xs text-slate-500">{[m.with_name, m.place || m.address].filter(Boolean).join(" · ")}</div>
-          </Link>
+    <div>
+      <PageTitle title="Today" sub="Your calls, meetings and follow-ups."
+                 right={<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-violet-200 bg-white px-3 py-1.5 text-sm font-semibold text-violet-700"><CalIcon className="h-4 w-4" />{WEEKDAY.format(new Date())}</span>} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {tiles.map((t) => (
+          <button key={t.key} type="button" onClick={() => setOpen(t.key)}
+                  className={cx("flex items-center gap-3 rounded-2xl p-4 text-left transition", t.tint,
+                    shown === t.key ? "ring-2 ring-violet-500" : "ring-1 ring-transparent hover:ring-slate-200")}>
+            <span className={cx("grid h-11 w-11 shrink-0 place-items-center rounded-xl", t.ic)}>{t.icon}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-slate-900">{t.title}</span>
+              <span className="block text-sm text-slate-500">{t.count} {t.unit}{t.count === 1 ? "" : "s"}</span>
+            </span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+          </button>
         ))}
-      </Card>
-      {data.late.length > 0 && (
-        <Card title={`Late (${data.late.length})`}>
-          {data.late.map((l) => <LeadRow key={l.id} lead={l} hint={when(l)} />)}
-        </Card>
+      </div>
+
+      {(nextMeeting || nextCall) && (
+        <div className="mt-6">
+          <h2 className="mb-2 text-lg font-bold text-slate-900">Next up</h2>
+          {nextMeeting ? (
+            <Link to={`/sales/lead/${nextMeeting.lead_id}`} className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-sm font-bold text-slate-800">{formatTime(nextMeeting.at)}</span>
+                  <span className="rounded-lg bg-violet-50 px-2 py-0.5 text-sm font-semibold text-violet-700">Meeting</span>
+                </div>
+                <div className="mt-2 truncate text-[17px] font-semibold text-slate-900">{nextMeeting.company}</div>
+                {(nextMeeting.place || nextMeeting.address) && <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-500"><PinIcon className="h-4 w-4 shrink-0" /><span className="truncate">{nextMeeting.place || nextMeeting.address}</span></div>}
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </Link>
+          ) : nextCall && <LeadCard lead={nextCall} hint={when(nextCall) || "Call now"} />}
+        </div>
       )}
-      <Card title={`Calls due today (${data.due.length})`}>
-        {data.due.length === 0 ? <p className="text-sm text-slate-500">Nothing due. Call new leads below.</p>
-          : data.due.map((l) => <LeadRow key={l.id} lead={l} hint={when(l)} />)}
-      </Card>
-      <Card title={`New leads to call (${data.new.length})`} right={<Link to="/sales/new" className="text-sm font-semibold text-lime-700">+ Add</Link>}>
-        {data.new.length === 0 ? <p className="text-sm text-slate-500">No new leads. Add one or import a list.</p>
-          : data.new.map((l) => <LeadRow key={l.id} lead={l} />)}
-      </Card>
+
+      <div className="mt-6">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-lg font-bold text-slate-900">{tiles.find((t) => t.key === shown)?.title}</h2>
+          {shown === "new" && <Link to="/sales/new" className="text-sm font-semibold text-violet-700">+ Add lead</Link>}
+        </div>
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {shown === "meetings" && (data.meetings.length ? data.meetings.map((m) => <MeetingCard key={m.id} m={m} />) : <Empty>No meetings today.</Empty>)}
+          {shown === "late" && (data.late.length ? data.late.map((l) => <LeadCard key={l.id} lead={l} hint={when(l)} />) : <Empty>Nothing late. Well done.</Empty>)}
+          {shown === "due" && (data.due.length ? data.due.map((l) => <LeadCard key={l.id} lead={l} hint={when(l)} />) : <Empty>No calls due. Call new leads instead.</Empty>)}
+          {shown === "new" && (data.new.length ? data.new.map((l) => <LeadCard key={l.id} lead={l} />) : <Empty>No new leads. Add one or import a list.</Empty>)}
+        </div>
+      </div>
     </div>
   );
 }
@@ -143,42 +202,56 @@ function TodayView() {
 // ------------------------------------------------------------------ Leads
 
 function LeadsView() {
+  const { user } = useAuth();
   const [q, setQ] = useState("");
   const [stage, setStage] = useState("open");
   const [mine, setMine] = useState(false);
-  const { user } = useAuth();
-  const { data, error } = useLoad(() => S.listLeads({ q: q || undefined, stage, owner: mine ? user?.id : undefined }), [q, stage, mine]);
-  const chips: [string, string][] = [["open", "Open"], ["", "All"], ...S.STAGES.map((s) => [s, STAGE_LABEL[s]] as [string, string])];
+  const [temp, setTemp] = useState("");
+  const search = useDebounced(q);
+  const { data, error } = useLoad(() => S.listLeads({ q: search || undefined, stage, owner: mine ? user?.id : undefined }), [search, stage, mine]);
+  const openCount = data ? OPEN.reduce((n, s) => n + (data.stages[s] ?? 0), 0) : 0;
+  const allCount = data ? Object.values(data.stages).reduce((n, v) => n + v, 0) : 0;
+  const leads = (data?.leads ?? []).filter((l) => !temp || l.interest === temp);
   return (
-    <div className="space-y-3">
-      <div className="flex gap-2">
-        <input className={inputCls} placeholder="Search company, phone, area, person…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <Link to="/sales/new" className={`${btnMain} shrink-0`}>+ Lead</Link>
+    <div>
+      <PageTitle title="Leads" right={<span className="hidden sm:block"><Link to="/sales/new" className={btnPrimary}><PlusIcon className="h-5 w-5" />Add lead</Link></span>} />
+      <div className="relative">
+        <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+        <input className={cx(inputCls, "pl-11")} type="search" placeholder="Search company, phone, area, person" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div className="-mx-1 flex gap-1.5 overflow-x-auto pb-1">
-        {chips.map(([k, label]) => (
-          <button key={k || "all"} type="button" onClick={() => setStage(k)}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium ${stage === k ? "bg-lime-700 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}>
-            {label}{k && k !== "open" && data?.stages[k] ? ` ${data.stages[k]}` : ""}
-          </button>
+      <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
+        <Chip active={stage === "open"} onClick={() => setStage("open")}>Open{data ? ` (${openCount})` : ""}</Chip>
+        <Chip active={stage === ""} onClick={() => setStage("")}>All{data ? ` (${allCount})` : ""}</Chip>
+        <Chip active={mine} onClick={() => setMine(!mine)}>Mine</Chip>
+        {(["hot", "warm", "cold"] as const).map((t) => (
+          <Chip key={t} active={temp === t} onClick={() => setTemp(temp === t ? "" : t)}><span className="capitalize">{t}</span></Chip>
         ))}
-        <button type="button" onClick={() => setMine(!mine)}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium ${mine ? "bg-slate-800 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}>Mine</button>
       </div>
-      <div className="flex gap-4 text-sm font-medium text-lime-700 lg:hidden">
-        <Link to="/sales/pipeline">Pipeline board</Link><Link to="/sales/import">Import a list</Link>
+      <div className="no-scrollbar -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
+        {S.STAGES.map((s) => (
+          <Chip key={s} active={stage === s} onClick={() => setStage(stage === s ? "open" : s)}>
+            {STAGE_NAMES[s]}{data?.stages[s] ? ` ${data.stages[s]}` : ""}
+          </Chip>
+        ))}
       </div>
-      <ErrorLine msg={error} />
+      <div className="mt-4"><ErrorLine msg={error} /></div>
       {!data ? <Loading /> : (
-        <Card title={`${data.total} leads`}>
-          {data.leads.length === 0 ? <p className="text-sm text-slate-500">No leads here.</p> : data.leads.map((l) => <LeadRow key={l.id} lead={l} />)}
-        </Card>
+        <>
+          <p className="mb-2 text-sm text-slate-500">{leads.length} lead{leads.length === 1 ? "" : "s"}</p>
+          {leads.length === 0 ? <Empty>No leads here.</Empty> : (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">{leads.map((l) => <LeadCard key={l.id} lead={l} />)}</div>
+          )}
+        </>
       )}
     </div>
   );
 }
 
 // ------------------------------------------------------------------ New lead
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="block"><span className={labelCls}>{label}</span>{children}</label>;
+}
 
 function NewLeadView() {
   const nav = useNavigate();
@@ -194,200 +267,320 @@ function NewLeadView() {
       const lead = await S.addLead(f);
       nav(`/sales/lead/${lead.id}`);
     } catch (err) {
-      const d = (err as { response?: { status?: number; data?: { detail?: { message?: string; lead?: S.Lead } } } }).response;
+      const d = (err as { response?: { status?: number; data?: { detail?: { lead?: S.Lead } } } }).response;
       if (d?.status === 409 && d.data?.detail?.lead) setDup(d.data.detail.lead);
       else setError(apiError(err, "Could not save."));
     } finally { setBusy(false); }
   }
-  const field = (k: keyof typeof f, label: string, type = "text") => (
-    <label className="block text-sm"><span className="mb-1 block font-medium text-slate-700">{label}</span>
-      <input className={inputCls} type={type} value={f[k]} onChange={set(k)} /></label>
-  );
   return (
-    <form onSubmit={save} className="space-y-4">
-      <Card title="New lead">
-        <div className="space-y-3">
-          {field("company", "Company *")}
-          {field("phone", "Phone", "tel")}
-          <div className="grid grid-cols-2 gap-3">{field("contact_name", "Contact person")}{field("contact_role", "Role")}</div>
-          {field("area", "Area (e.g. Parrys, Meenambakkam)")}
-          {field("address", "Address")}
-          <div className="grid grid-cols-2 gap-3">{field("email", "Email", "email")}{field("website", "Website")}</div>
-          {field("cb_license", "Customs broker licence no.")}
-          <label className="block text-sm"><span className="mb-1 block font-medium text-slate-700">Notes</span>
-            <textarea className={inputCls} rows={3} value={f.notes} onChange={set("notes")} /></label>
-        </div>
-      </Card>
-      {dup && (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          We already have this lead: <Link className="font-semibold underline" to={`/sales/lead/${dup.id}`}>{dup.company}</Link>
-          {dup.owner_name ? ` (${dup.owner_name})` : ""}.
-        </p>
-      )}
-      <ErrorLine msg={error} />
-      <button className={`${btnMain} w-full`} disabled={busy || !f.company.trim()}>Save lead</button>
+    <form onSubmit={save} className="mx-auto max-w-2xl">
+      <PageTitle title="New lead" sub="Only the company name is needed. Add what you know." />
+      <div className="space-y-4">
+        <Card title="Company">
+          <div className="space-y-4">
+            <Field label="Company name *"><input className={inputCls} value={f.company} onChange={set("company")} /></Field>
+            <Field label="Phone"><input className={inputCls} type="tel" inputMode="tel" value={f.phone} onChange={set("phone")} /></Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Area"><input className={inputCls} placeholder="e.g. Parrys, Meenambakkam" value={f.area} onChange={set("area")} /></Field>
+              <Field label="Customs broker licence no."><input className={inputCls} value={f.cb_license} onChange={set("cb_license")} /></Field>
+            </div>
+            <Field label="Address"><input className={inputCls} value={f.address} onChange={set("address")} /></Field>
+          </div>
+        </Card>
+        <Card title="Contact">
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Contact person"><input className={inputCls} value={f.contact_name} onChange={set("contact_name")} /></Field>
+              <Field label="Their role"><input className={inputCls} value={f.contact_role} onChange={set("contact_role")} /></Field>
+              <Field label="Email"><input className={inputCls} type="email" inputMode="email" value={f.email} onChange={set("email")} /></Field>
+              <Field label="Website"><input className={inputCls} inputMode="url" value={f.website} onChange={set("website")} /></Field>
+            </div>
+            <Field label="Notes"><textarea className={inputCls} rows={3} value={f.notes} onChange={set("notes")} /></Field>
+          </div>
+        </Card>
+        {dup && (
+          <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            We already have this lead: <Link className="font-semibold underline" to={`/sales/lead/${dup.id}`}>{dup.company}</Link>
+            {dup.owner_name ? ` (${dup.owner_name})` : ""}.
+          </p>
+        )}
+        <ErrorLine msg={error} />
+        <button className={cx(btnPrimary, "w-full")} disabled={busy || !f.company.trim()}>{busy ? "Saving…" : "Save lead"}</button>
+      </div>
     </form>
   );
 }
 
 // ------------------------------------------------------------------ Lead page
 
+type SheetKind = "" | "call_back" | "qualify" | "book" | "lost" | "edit" | "done";
+
 function LeadView() {
   const { id = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const nav = useNavigate();
   const { data: lead, error, reload } = useLoad(() => S.getLead(id), [id]);
   const team = useLoad(S.getTeam);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [panel, setPanel] = useState<"" | "call_back" | "qualify" | "book" | "lost" | "edit">("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sheet, setSheet] = useState<SheetKind>(params.get("book") ? "book" : "");
+  const [doneId, setDoneId] = useState("");
+  const [tab, setTab] = useState<"details" | "activity" | "meetings">("details");
   const [note, setNote] = useState("");
   const [memo, setMemo] = useState("");
+  const close = useCallback(() => { setSheet(""); if (params.get("book")) setParams({}, { replace: true }); }, [params, setParams]);
 
   async function act(p: Promise<unknown>, done = "") {
     setMsg(null);
-    try { await p; setPanel(""); setNote(""); setMemo(""); reload(); if (done) setMsg(done); }
-    catch (e) { setMsg(apiError(e, "Could not save.")); }
+    try { await p; close(); setNote(""); setMemo(""); reload(); if (done) setMsg({ ok: true, text: done }); }
+    catch (e) { setMsg({ ok: false, text: apiError(e, "Could not save.") }); }
   }
   if (error) return <ErrorLine msg={error} />;
   if (!lead) return <Loading />;
   const closed = lead.stage === "won" || lead.stage === "lost";
-  const tel = lead.phone.replace(/\s/g, "");
-  const wa = tel.replace(/\D/g, "").slice(-10);
+  const wa = waOf(lead.phone), map = mapOf(lead);
+  const answered = lead.jobs_total > 0 && !!lead.erp && !!lead.decision_maker;
+  const planned = lead.appointments.find((a) => a.status === "planned");
+  const contact = [lead.contact_name && `${lead.contact_name}${lead.contact_role ? ` (${lead.contact_role})` : ""}`, lead.area || lead.city].filter(Boolean).join(" · ");
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold text-slate-900">{lead.company}</h1>
-          <StageChip stage={lead.stage} />
-          {lead.interest && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium uppercase">{lead.interest}</span>}
-        </div>
-        <div className="mt-1 text-sm text-slate-600">
-          {[lead.contact_name && `${lead.contact_name}${lead.contact_role ? ` (${lead.contact_role})` : ""}`, lead.area || lead.city].filter(Boolean).join(" · ")}
-        </div>
-        {lead.next_action_at && !closed && (
-          <div className="mt-1 text-sm text-lime-800">Next: {formatDateTime(lead.next_action_at)} - {lead.next_action_note}</div>
-        )}
-        {lead.lost_reason && <div className="mt-1 text-sm text-rose-700">Lost: {lead.lost_reason}</div>}
-        {lead.do_not_call && <div className="mt-1 text-sm font-semibold text-rose-700">Do not call</div>}
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {lead.phone && !lead.do_not_call ? <a href={`tel:${tel}`} className={`${btnMain} text-center`}>Call</a> : <span />}
-          {wa.length === 10 && !lead.do_not_call ? <a href={`https://wa.me/91${wa}`} target="_blank" rel="noreferrer" className={`${btnSoft} text-center`}>WhatsApp</a> : <span />}
-          {(lead.address || lead.area) ? (
-            <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lead.company} ${lead.address || lead.area} ${lead.city}`)}`}
-               target="_blank" rel="noreferrer" className={`${btnSoft} text-center`}>Map</a>) : <span />}
-        </div>
-        <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-500">
-          {lead.phone && <span>Phone: {lead.phone}</span>}
-          {lead.alt_phone && <span>Alt: {lead.alt_phone}</span>}
-          {lead.email && <span>Email: {lead.email}</span>}
-          {lead.website && <span>Web: {lead.website}</span>}
-          {lead.cb_license && <span>Licence: {lead.cb_license}</span>}
-          <span>Owner: {lead.owner_name || "nobody"}</span>
-          <span>Source: {lead.source}</span>
-          <span>Score: {lead.score}</span>
-        </div>
-      </Card>
+    <div className={cx("mx-auto max-w-3xl", !closed && "pb-20")}>
+      <div className="mb-3 flex items-center justify-between">
+        <button type="button" onClick={() => nav(-1)} className="grid h-10 w-10 place-items-center rounded-full text-slate-700 hover:bg-slate-100" aria-label="Back"><ArrowLeft /></button>
+        <button type="button" onClick={() => setSheet("edit")} className="inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-violet-700 hover:bg-violet-50"><PencilIcon className="h-4 w-4" />Edit</button>
+      </div>
 
-      <ErrorLine msg={msg} />
+      <h1 className="text-2xl font-bold leading-tight tracking-tight text-slate-900">{lead.company}</h1>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <StageBadge stage={lead.stage} />
+        <TempBadge temp={lead.interest} />
+        {lead.do_not_call && <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-600">Do not call</span>}
+      </div>
+      {contact && <p className="mt-2 text-sm text-slate-600">{contact}</p>}
+      {lead.lost_reason && <p className="mt-1 text-sm font-medium text-rose-600">Lost: {lead.lost_reason}</p>}
+
+      <div className="mt-5 grid grid-cols-3 gap-2">
+        <QuickAction label="Call" href={lead.phone && !lead.do_not_call ? `tel:${telOf(lead.phone)}` : ""} cls="bg-emerald-600 text-white" icon={<PhoneIcon className="h-6 w-6" />} />
+        <QuickAction label="WhatsApp" href={!lead.do_not_call ? wa : ""} cls="bg-emerald-50 text-emerald-600" icon={<WhatsAppIcon className="h-6 w-6" />} external />
+        <QuickAction label="Map" href={map} cls="bg-violet-50 text-violet-600" icon={<PinIcon className="h-6 w-6" />} external />
+      </div>
+
+      {msg && <p className={cx("mt-4 rounded-xl px-4 py-3 text-sm font-medium", msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-700")}>{msg.text}</p>}
 
       {!closed && !lead.do_not_call && (
-        <Card title="After the call - tap one">
+        <Card className="mt-4" title="After the call, tap one">
           <div className="grid grid-cols-2 gap-2">
             {OUTCOMES.map((o) => (
-              <button key={o.key} type="button" className={`${btn} ${o.cls}`}
-                      onClick={() => (o.key === "call_back" ? setPanel("call_back") : act(S.logCall(lead.id, { outcome: o.key, note }), `Saved: ${o.label}`))}>
+              <button key={o.key} type="button" className={o.cls}
+                      onClick={() => (o.key === "call_back" ? setSheet("call_back") : act(S.logCall(lead.id, { outcome: o.key, note }), `Saved: ${o.label}`))}>
                 {o.label}
               </button>
             ))}
           </div>
-          <input className={`${inputCls} mt-2`} placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-          {panel === "call_back" && <CallBack onSave={(at) => act(S.logCall(lead.id, { outcome: "call_back", call_back_at: at, note }), "Call back saved")} />}
+          <input className={cx(inputCls, "mt-3")} placeholder="Note about the call (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         </Card>
       )}
 
-      <Card title="The 5 questions" right={!closed && <button type="button" className="text-sm font-semibold text-lime-700" onClick={() => setPanel(panel === "qualify" ? "" : "qualify")}>{lead.jobs_total ? "Edit" : "Ask"}</button>}>
-        {panel === "qualify" ? <Qualify lead={lead} onSave={(b) => act(S.qualify(lead.id, b), "Answers saved")} /> : (
-          <dl className="grid grid-cols-2 gap-2 text-sm">
-            {S.STREAMS.map((s) => <div key={s}><dt className="text-xs text-slate-500">{s}</dt><dd className="font-medium">{lead.streams[s] ? `${lead.streams[s]} jobs/month` : "-"}</dd></div>)}
-            <div><dt className="text-xs text-slate-500">ERP</dt><dd className="font-medium">{lead.erp || "-"}</dd></div>
-            <div><dt className="text-xs text-slate-500">Data-entry staff</dt><dd className="font-medium">{lead.data_entry_staff ?? "-"}</dd></div>
-            <div className="col-span-2"><dt className="text-xs text-slate-500">Decision maker</dt><dd className="font-medium">{lead.decision_maker || "-"}</dd></div>
-            {lead.jobs_total > 0 && <div className="col-span-2 text-xs text-slate-500">{lead.jobs_total} jobs a month ≈ {rupees(lead.monthly_value)} a month</div>}
-          </dl>
-        )}
-      </Card>
-
-      <Card title="Meetings" right={!closed && <button type="button" className="text-sm font-semibold text-lime-700" onClick={() => setPanel(panel === "book" ? "" : "book")}>+ Book</button>}>
-        {panel === "book" && <Book lead={lead} team={team.data ?? []} onSave={(b) => act(S.book(lead.id, b), "Meeting booked")} />}
-        {lead.appointments.length === 0 && panel !== "book" && <p className="text-sm text-slate-500">No meetings yet.</p>}
-        {lead.appointments.map((a) => (
-          <div key={a.id} className="border-b border-slate-100 py-2 last:border-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium">{formatDateTime(a.at)}</span>
-              <span className="text-xs text-slate-500">{a.status.replace("_", " ")}</span>
-            </div>
-            <div className="text-xs text-slate-500">{[a.with_name, a.place, a.note].filter(Boolean).join(" · ")}</div>
-            {a.outcome_note && <div className="text-xs text-slate-700">Result: {a.outcome_note}</div>}
-            {a.status === "planned" && (
-              <div className="mt-2 flex gap-2">
-                <button type="button" className={`${btn} bg-green-600 py-1.5 text-white`} onClick={() => {
-                  const r = window.prompt("How did it go? (optional)") ?? "";
-                  void act(S.updateAppointment(a.id, { status: "done", outcome_note: r }), "Meeting done");
-                }}>Done</button>
-                <button type="button" className={`${btnSoft} py-1.5`} onClick={() => act(S.updateAppointment(a.id, { status: "no_show" }))}>No show</button>
-                <button type="button" className={`${btnSoft} py-1.5`} onClick={() => act(S.updateAppointment(a.id, { status: "cancelled" }))}>Cancel</button>
-              </div>
-            )}
-          </div>
+      <div className="mt-5 flex border-b border-slate-200">
+        {(["details", "activity", "meetings"] as const).map((t) => (
+          <button key={t} type="button" onClick={() => setTab(t)}
+                  className={cx("flex-1 border-b-2 py-3 text-sm font-semibold capitalize", tab === t ? "border-violet-600 text-violet-700" : "border-transparent text-slate-500")}>
+            {t}{t === "meetings" && lead.appointments.length ? ` (${lead.appointments.length})` : ""}
+          </button>
         ))}
-      </Card>
+      </div>
 
-      {!closed && (
-        <Card title="Move on">
-          <div className="grid grid-cols-3 gap-2">
-            <button type="button" className={`${btn} bg-teal-100 text-teal-900`} onClick={() => act(S.setStage(lead.id, { stage: "pilot" }), "Pilot")}>Pilot</button>
-            <button type="button" className={`${btn} bg-green-600 text-white`} onClick={() => window.confirm(`${lead.company} is won?`) && act(S.setStage(lead.id, { stage: "won" }), "Won!")}>Won</button>
-            <button type="button" className={`${btn} bg-rose-100 text-rose-800`} onClick={() => setPanel(panel === "lost" ? "" : "lost")}>Lost</button>
-          </div>
-          {panel === "lost" && (
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {LOST_REASONS.map((r) => (
-                <button key={r} type="button" className={`${btnSoft} py-2`} onClick={() => act(S.setStage(lead.id, { stage: "lost", lost_reason: r, note }), "Marked lost")}>{r}</button>
-              ))}
+      {tab === "details" && (
+        <div className="mt-4 space-y-4">
+          <Card title="The 5 questions"
+                action={answered ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700"><CheckIcon className="h-3.5 w-3.5" />Completed</span>
+                  : !closed && <button type="button" className="text-sm font-semibold text-violet-700" onClick={() => setSheet("qualify")}>Ask now</button>}>
+            <dl className="divide-y divide-slate-100 text-sm">
+              <QRow icon={<PlaneIcon className="h-4 w-4" />} label="Work streams" value={S.STREAMS.filter((s) => lead.streams[s]).join(", ")} />
+              <QRow icon={<BarsIcon className="h-4 w-4" />} label="Jobs per month" value={S.STREAMS.filter((s) => lead.streams[s]).map((s) => `${s}: ${lead.streams[s]}`).join(", ")} />
+              <QRow icon={<MonitorIcon className="h-4 w-4" />} label="ERP / software" value={lead.erp} />
+              <QRow icon={<UsersIcon className="h-4 w-4" />} label="Data-entry people" value={lead.data_entry_staff == null ? "" : String(lead.data_entry_staff)} />
+              <QRow icon={<PersonIcon className="h-4 w-4" />} label="Decision maker" value={lead.decision_maker} />
+            </dl>
+            {lead.jobs_total > 0 && <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">{lead.jobs_total} jobs a month ≈ <b className="text-slate-900">{money(lead.monthly_value)}</b> a month</p>}
+            {answered && !closed && <button type="button" className={cx(btnOutline, "mt-3 w-full")} onClick={() => setSheet("qualify")}>Edit answers</button>}
+          </Card>
+
+          {!closed && (
+            <div>
+              <h3 className="mb-2 text-sm font-semibold text-slate-900">Next step</h3>
+              {planned ? (
+                <button type="button" onClick={() => setTab("meetings")} className="flex w-full items-center gap-3 rounded-2xl bg-violet-50 p-4 text-left">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-violet-600"><CalIcon /></span>
+                  <span className="min-w-0 flex-1"><span className="block font-semibold text-violet-800">Meeting booked</span>
+                    <span className="block truncate text-sm text-slate-600">{formatDateTime(planned.at)}{planned.with_name ? ` · ${planned.with_name}` : ""}</span></span>
+                  <ChevronRight className="h-5 w-5 text-violet-400" />
+                </button>
+              ) : lead.next_action_at ? (
+                <div className="flex items-center gap-3 rounded-2xl bg-violet-50 p-4">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-violet-600"><AlarmIcon /></span>
+                  <span className="min-w-0"><span className="block font-semibold text-violet-800">{lead.next_action_note || "Follow up"}</span>
+                    <span className="block text-sm text-slate-600">{formatDateTime(lead.next_action_at)}</span></span>
+                </div>
+              ) : (
+                <button type="button" onClick={() => setSheet("book")} className={cx(btnOutline, "w-full")}><CalIcon className="h-5 w-5" />Book a meeting</button>
+              )}
             </div>
           )}
-        </Card>
+
+          <Card title="Contact details" action={<button type="button" className="text-sm font-semibold text-violet-700" onClick={() => setSheet("edit")}>Edit</button>}>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+              <Info label="Phone" value={lead.phone} />
+              <Info label="Other phone" value={lead.alt_phone} />
+              <Info label="Email" value={lead.email} />
+              <Info label="Website" value={lead.website} />
+              <Info label="Address" value={lead.address} />
+              <Info label="Licence no." value={lead.cb_license} />
+              <Info label="Owner" value={lead.owner_name || "Nobody yet"} />
+              <Info label="Source" value={`${lead.source} · score ${lead.score}`} />
+            </dl>
+            {lead.notes && <p className="mt-3 whitespace-pre-wrap rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700">{lead.notes}</p>}
+          </Card>
+        </div>
       )}
 
-      <Card title="Note">
-        <div className="flex gap-2">
-          <input className={inputCls} placeholder="Write a note…" value={memo} onChange={(e) => setMemo(e.target.value)} />
-          <button type="button" className={btnMain} disabled={!memo.trim()} onClick={() => act(S.addNote(lead.id, memo.trim()))}>Add</button>
-        </div>
-      </Card>
-
-      <Card title="Details" right={<button type="button" className="text-sm font-semibold text-lime-700" onClick={() => setPanel(panel === "edit" ? "" : "edit")}>{panel === "edit" ? "Close" : "Edit"}</button>}>
-        {panel === "edit" ? <EditLead lead={lead} team={team.data ?? []} onSave={(b) => act(S.patchLead(lead.id, b), "Saved")} />
-          : <p className="whitespace-pre-wrap text-sm text-slate-700">{lead.notes || lead.address || "Tap Edit to change the details, owner or do-not-call."}</p>}
-      </Card>
-
-      <Card title="History">
-        {lead.activities.map((a) => (
-          <div key={a.id} className="border-b border-slate-100 py-2 text-sm last:border-0">
-            <div className="text-slate-800">{a.note || a.outcome || a.kind}</div>
-            <div className="text-xs text-slate-500">{a.by} · {formatDateTime(a.at)}</div>
+      {tab === "activity" && (
+        <div className="mt-4 space-y-4">
+          <div className="flex gap-2">
+            <input className={inputCls} placeholder="Write a note" value={memo} onChange={(e) => setMemo(e.target.value)} />
+            <button type="button" className={cx(btnPrimary, "shrink-0")} disabled={!memo.trim()} onClick={() => act(S.addNote(lead.id, memo.trim()), "Note added")}>Add</button>
           </div>
-        ))}
-      </Card>
+          <ol className="relative ml-1.5 space-y-4 border-l-2 border-slate-100 pl-5">
+            {lead.activities.map((a) => (
+              <li key={a.id} className="relative">
+                <span className={cx("absolute -left-[27px] top-1 h-3 w-3 rounded-full ring-4 ring-white",
+                  a.kind === "call" ? "bg-emerald-500" : a.kind === "meeting" ? "bg-violet-500" : a.kind === "stage" ? "bg-amber-500" : "bg-slate-300")} />
+                <div className="text-sm text-slate-900">{a.note || a.outcome || a.kind}</div>
+                <div className="text-xs text-slate-500">{a.by} · {formatDateTime(a.at)}</div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {tab === "meetings" && (
+        <div className="mt-4 space-y-3">
+          {!closed && <button type="button" className={cx(btnPrimary, "w-full")} onClick={() => setSheet("book")}><PlusIcon className="h-5 w-5" />Book meeting</button>}
+          {lead.appointments.length === 0 && <Empty>No meetings yet.</Empty>}
+          {lead.appointments.map((a) => (
+            <Card key={a.id}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-900">{dayLabel(a.at)}, {formatTime(a.at)}</div>
+                  <div className="mt-1 text-sm text-slate-500">{[a.with_name, a.place].filter(Boolean).join(" · ")}</div>
+                  {a.note && <div className="mt-1 text-sm text-slate-600">{a.note}</div>}
+                  {a.outcome_note && <div className="mt-1 text-sm text-slate-800">Result: {a.outcome_note}</div>}
+                </div>
+                <span className={cx("shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize",
+                  a.status === "planned" ? "bg-violet-50 text-violet-700" : a.status === "done" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600")}>{a.status.replace("_", " ")}</span>
+              </div>
+              {a.status === "planned" && (
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <button type="button" className={btnGood} onClick={() => { setDoneId(a.id); setSheet("done"); }}>Done</button>
+                  <button type="button" className={btnSoft} onClick={() => act(S.updateAppointment(a.id, { status: "no_show" }), "Marked no show")}>No show</button>
+                  <button type="button" className={btnSoft} onClick={() => act(S.updateAppointment(a.id, { status: "cancelled" }), "Meeting cancelled")}>Cancel</button>
+                </div>
+              )}
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {!closed && (
+        <div className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 border-t border-slate-100 bg-white/95 px-4 py-3 backdrop-blur lg:bottom-0 lg:left-64">
+          <div className="mx-auto grid max-w-3xl grid-cols-3 gap-2">
+            <button type="button" className={cx(btnSoft, "bg-violet-50 text-violet-700 hover:bg-violet-100")} onClick={() => act(S.setStage(lead.id, { stage: "pilot" }), "Moved to Pilot")}>Pilot</button>
+            <button type="button" className={btnGood} onClick={() => window.confirm(`Mark ${lead.company} as won?`) && act(S.setStage(lead.id, { stage: "won" }), "Won!")}>Won</button>
+            <button type="button" className={btnBad} onClick={() => setSheet("lost")}>Lost</button>
+          </div>
+        </div>
+      )}
+
+      <Sheet open={sheet === "call_back"} onClose={close} title="When should we call back?">
+        <CallBack onSave={(at) => act(S.logCall(lead.id, { outcome: "call_back", call_back_at: at, note }), "Call back saved")} />
+      </Sheet>
+      <Sheet open={sheet === "qualify"} onClose={close} title="The 5 questions">
+        <Qualify lead={lead} onSave={(b) => act(S.qualify(lead.id, b), "Answers saved")} />
+      </Sheet>
+      <Sheet open={sheet === "book"} onClose={close} title="Book a meeting">
+        <Book lead={lead} team={team.data ?? []} onSave={(b) => act(S.book(lead.id, b), "Meeting booked")} />
+      </Sheet>
+      <Sheet open={sheet === "lost"} onClose={close} title="Why did we lose it?">
+        <div className="grid grid-cols-2 gap-2">
+          {LOST_REASONS.map((r) => <button key={r} type="button" className={btnOutline} onClick={() => act(S.setStage(lead.id, { stage: "lost", lost_reason: r, note }), "Marked lost")}>{r}</button>)}
+        </div>
+      </Sheet>
+      <Sheet open={sheet === "done"} onClose={close} title="How did the meeting go?">
+        <MeetingDone onSave={(outcome_note, interest) => act(S.updateAppointment(doneId, { status: "done", outcome_note, interest }), "Meeting done")} />
+      </Sheet>
+      <Sheet open={sheet === "edit"} onClose={close} title="Edit details">
+        <EditLead lead={lead} team={team.data ?? []} onSave={(b) => act(S.patchLead(lead.id, b), "Details saved")} />
+      </Sheet>
     </div>
   );
+}
+
+function QuickAction({ label, href, cls, icon, external }: { label: string; href: string; cls: string; icon: ReactNode; external?: boolean }) {
+  const inner = (
+    <>
+      <span className={cx("grid h-14 w-14 place-items-center rounded-full shadow-sm", href ? cls : "bg-slate-100 text-slate-300")}>{icon}</span>
+      <span className={cx("text-sm font-medium", href ? "text-slate-700" : "text-slate-300")}>{label}</span>
+    </>
+  );
+  return href
+    ? <a href={href} target={external ? "_blank" : undefined} rel={external ? "noreferrer" : undefined} className="flex flex-col items-center gap-1.5">{inner}</a>
+    : <span className="flex flex-col items-center gap-1.5" aria-disabled="true">{inner}</span>;
+}
+function QRow({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+  return (
+    <div className="flex items-start gap-3 py-2.5">
+      <span className="mt-0.5 text-slate-400">{icon}</span>
+      <dt className="w-28 shrink-0 text-slate-500 sm:w-36">{label}</dt>
+      <dd className={cx("min-w-0 flex-1 text-right font-medium", value ? "text-slate-900" : "text-slate-300")}>{value || "-"}</dd>
+    </div>
+  );
+}
+function Info({ label, value }: { label: string; value: string }) {
+  return <div className="min-w-0"><dt className="text-xs text-slate-500">{label}</dt><dd className={cx("truncate", value ? "text-slate-900" : "text-slate-300")}>{value || "-"}</dd></div>;
 }
 
 function CallBack({ onSave }: { onSave: (iso: string) => void }) {
   const [at, setAt] = useState(tomorrowAt(11));
   return (
-    <div className="mt-3 flex gap-2">
-      <input type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
-      <button type="button" className={btnMain} disabled={!at} onClick={() => onSave(toIso(at))}>Save</button>
+    <div className="space-y-4">
+      <Field label="Date and time they gave"><input type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} /></Field>
+      <button type="button" className={cx(btnPrimary, "w-full")} disabled={!at} onClick={() => onSave(toIso(at))}>Save call back</button>
+    </div>
+  );
+}
+
+function MeetingDone({ onSave }: { onSave: (note: string, interest: string) => void }) {
+  const [note, setNote] = useState("");
+  const [interest, setInterest] = useState("");
+  return (
+    <div className="space-y-4">
+      <Field label="What happened (optional)"><textarea className={inputCls} rows={3} placeholder="e.g. wants a pilot on Air Import" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      <TempPicker value={interest} onChange={setInterest} />
+      <button type="button" className={cx(btnPrimary, "w-full")} onClick={() => onSave(note, interest)}>Mark meeting done</button>
+    </div>
+  );
+}
+
+function TempPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const cls: Record<string, string> = { hot: "bg-rose-600 text-white", warm: "bg-amber-500 text-white", cold: "bg-sky-600 text-white" };
+  return (
+    <div>
+      <span className={labelCls}>How keen are they?</span>
+      <div className="grid grid-cols-3 gap-2">
+        {["hot", "warm", "cold"].map((i) => (
+          <button key={i} type="button" onClick={() => onChange(value === i ? "" : i)}
+                  className={cx("min-h-12 rounded-xl text-[15px] font-semibold capitalize", value === i ? cls[i] : "bg-slate-100 text-slate-700")}>{i}</button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -400,34 +593,29 @@ function Qualify({ lead, onSave }: { lead: S.LeadFull; onSave: (b: Parameters<ty
   const [contact, setContact] = useState(lead.contact_name);
   const [role, setRole] = useState(lead.contact_role);
   const [interest, setInterest] = useState<string>(lead.interest || "warm");
+  const num = (v: string) => v.replace(/\D/g, "");
   return (
-    <div className="space-y-3">
-      <p className="text-xs text-slate-500">1. Which work do you do, and 2. how many jobs a month in each?</p>
-      <div className="grid grid-cols-2 gap-2">
-        {S.STREAMS.map((s) => (
-          <label key={s} className="text-sm"><span className="mb-1 block text-slate-700">{s}</span>
-            <input className={inputCls} inputMode="numeric" placeholder="jobs/month" value={streams[s]}
-                   onChange={(e) => setStreams({ ...streams, [s]: e.target.value.replace(/\D/g, "") })} /></label>
-        ))}
+    <div className="space-y-5">
+      <div>
+        <p className="mb-2 text-sm font-semibold text-slate-900">1 & 2. Which work, and how many jobs a month in each?</p>
+        <div className="grid grid-cols-2 gap-3">
+          {S.STREAMS.map((s) => (
+            <Field key={s} label={s}><input className={inputCls} inputMode="numeric" placeholder="jobs / month" value={streams[s]} onChange={(e) => setStreams({ ...streams, [s]: num(e.target.value) })} /></Field>
+          ))}
+        </div>
       </div>
-      <label className="block text-sm"><span className="mb-1 block text-slate-700">3. Which ERP / software?</span>
+      <Field label="3. Which ERP or software?">
         <input className={inputCls} list="erp-list" value={erp} onChange={(e) => setErp(e.target.value)} />
-        <datalist id="erp-list"><option value="Live IMPEX (Softlink)" /><option value="ICEGATE only" /><option value="Excel" /><option value="Own software" /></datalist></label>
-      <label className="block text-sm"><span className="mb-1 block text-slate-700">4. How many people do data entry?</span>
-        <input className={inputCls} inputMode="numeric" value={staff} onChange={(e) => setStaff(e.target.value.replace(/\D/g, ""))} /></label>
-      <label className="block text-sm"><span className="mb-1 block text-slate-700">5. Who decides?</span>
-        <input className={inputCls} placeholder="e.g. Mr. Kumar (MD)" value={dm} onChange={(e) => setDm(e.target.value)} /></label>
-      <div className="grid grid-cols-2 gap-2">
-        <input className={inputCls} placeholder="Contact person" value={contact} onChange={(e) => setContact(e.target.value)} />
-        <input className={inputCls} placeholder="Their role" value={role} onChange={(e) => setRole(e.target.value)} />
+        <datalist id="erp-list"><option value="Live IMPEX (Softlink)" /><option value="ICEGATE only" /><option value="Excel" /><option value="Own software" /></datalist>
+      </Field>
+      <Field label="4. How many people do data entry?"><input className={inputCls} inputMode="numeric" value={staff} onChange={(e) => setStaff(num(e.target.value))} /></Field>
+      <Field label="5. Who decides?"><input className={inputCls} placeholder="e.g. Mr. Kumar (MD)" value={dm} onChange={(e) => setDm(e.target.value)} /></Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Contact person"><input className={inputCls} value={contact} onChange={(e) => setContact(e.target.value)} /></Field>
+        <Field label="Their role"><input className={inputCls} value={role} onChange={(e) => setRole(e.target.value)} /></Field>
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        {["hot", "warm", "cold"].map((i) => (
-          <button key={i} type="button" onClick={() => setInterest(i)}
-                  className={`${btn} uppercase ${interest === i ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-700"}`}>{i}</button>
-        ))}
-      </div>
-      <button type="button" className={`${btnMain} w-full`} onClick={() => onSave({
+      <TempPicker value={interest} onChange={setInterest} />
+      <button type="button" className={cx(btnPrimary, "w-full")} onClick={() => onSave({
         streams, erp, data_entry_staff: staff ? Number(staff) : null, decision_maker: dm, contact_name: contact, contact_role: role, interest,
       })}>Save answers</button>
     </div>
@@ -441,40 +629,50 @@ function Book({ lead, team, onSave }: { lead: S.LeadFull; team: S.Member[]; onSa
   const [place, setPlace] = useState(lead.address || lead.area || "");
   const [note, setNote] = useState("");
   return (
-    <div className="mb-3 space-y-2 rounded-lg bg-slate-50 p-3">
-      <input type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
-      <select className={inputCls} value={who} onChange={(e) => setWho(e.target.value)}>
-        {team.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-      </select>
-      <input className={inputCls} placeholder="Place (their office, online…)" value={place} onChange={(e) => setPlace(e.target.value)} />
-      <input className={inputCls} placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} />
-      <button type="button" className={`${btnMain} w-full`} disabled={!at} onClick={() => onSave({ at: toIso(at), with_id: who, place, note })}>Book meeting</button>
+    <div className="space-y-4">
+      <p className="text-sm text-slate-500">With <b className="text-slate-800">{lead.company}</b></p>
+      <Field label="Date and time"><input type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} /></Field>
+      <div>
+        <span className={labelCls}>Who goes</span>
+        <div className="flex flex-wrap gap-2">
+          {team.map((m) => <Chip key={m.id} active={who === m.id} onClick={() => setWho(m.id)}>{m.name}</Chip>)}
+        </div>
+      </div>
+      <Field label="Place"><input className={inputCls} placeholder="Their office, online…" value={place} onChange={(e) => setPlace(e.target.value)} /></Field>
+      <Field label="Note"><input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      <button type="button" className={cx(btnPrimary, "w-full")} disabled={!at} onClick={() => onSave({ at: toIso(at), with_id: who, place, note })}>Book meeting</button>
     </div>
   );
 }
 
+const EDIT_FIELDS: [keyof S.Lead, string][] = [
+  ["company", "Company"], ["phone", "Phone"], ["alt_phone", "Other phone"], ["contact_name", "Contact person"], ["contact_role", "Their role"],
+  ["area", "Area"], ["address", "Address"], ["email", "Email"], ["website", "Website"], ["cb_license", "Licence no."],
+];
 function EditLead({ lead, team, onSave }: { lead: S.LeadFull; team: S.Member[]; onSave: (b: Partial<S.Lead>) => void }) {
-  const keys = ["company", "phone", "alt_phone", "contact_name", "contact_role", "area", "address", "email", "website", "cb_license"] as const;
-  const [f, setF] = useState<Record<string, string>>(Object.fromEntries(keys.map((k) => [k, lead[k] ?? ""])));
+  const [f, setF] = useState<Record<string, string>>(Object.fromEntries(EDIT_FIELDS.map(([k]) => [k, String(lead[k] ?? "")])));
   const [notes, setNotes] = useState(lead.notes);
   const [owner, setOwner] = useState(lead.owner_id ?? "");
   const [dnc, setDnc] = useState(lead.do_not_call);
   return (
-    <div className="space-y-2">
-      {keys.map((k) => (
-        <label key={k} className="block text-sm"><span className="mb-0.5 block text-xs text-slate-500">{k.replace("_", " ")}</span>
-          <input className={inputCls} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
-      ))}
-      <label className="block text-sm"><span className="mb-0.5 block text-xs text-slate-500">notes</span>
-        <textarea className={inputCls} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-      <label className="block text-sm"><span className="mb-0.5 block text-xs text-slate-500">owner</span>
+    <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        {EDIT_FIELDS.map(([k, label]) => (
+          <Field key={k} label={label}><input className={inputCls} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>
+        ))}
+      </div>
+      <Field label="Notes"><textarea className={inputCls} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+      <Field label="Owner">
         <select className={inputCls} value={owner} onChange={(e) => setOwner(e.target.value)}>
           <option value="">Nobody</option>
           {team.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select></label>
-      <label className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={dnc} onChange={(e) => setDnc(e.target.checked)} />
-        Do not call (they asked us not to - DPDP Act)</label>
-      <button type="button" className={`${btnMain} w-full`} onClick={() => onSave({ ...f, notes, owner_id: owner || null, do_not_call: dnc })}>Save details</button>
+        </select>
+      </Field>
+      <label className="flex items-start gap-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-900">
+        <input type="checkbox" className="mt-0.5 h-5 w-5 accent-rose-600" checked={dnc} onChange={(e) => setDnc(e.target.checked)} />
+        <span><b>Do not call.</b> They asked us not to call again. The lead leaves every call list (DPDP Act).</span>
+      </label>
+      <button type="button" className={cx(btnPrimary, "w-full")} onClick={() => onSave({ ...f, notes, owner_id: owner || null, do_not_call: dnc })}>Save details</button>
     </div>
   );
 }
@@ -483,34 +681,66 @@ function EditLead({ lead, team, onSave }: { lead: S.LeadFull; team: S.Member[]; 
 
 function MeetingsView() {
   const [mine, setMine] = useState(false);
+  const [picker, setPicker] = useState(false);
   const { data, error } = useLoad(() => S.listAppointments(mine), [mine]);
   const days = useMemo(() => {
     const out: [string, S.Appointment[]][] = [];
     for (const a of data ?? []) {
       const d = formatDate(a.at, { year: true });
-      const last = out[out.length - 1];
+      const last = out.at(-1);
       if (last && last[0] === d) last[1].push(a); else out.push([d, [a]]);
     }
     return out;
   }, [data]);
   return (
-    <div className="space-y-3">
+    <div className="mx-auto max-w-3xl">
+      <PageTitle title="Meetings" sub="The last 7 days and the next 30." />
       <div className="flex gap-2">
-        <button type="button" onClick={() => setMine(false)} className={`rounded-full px-3 py-1.5 text-xs font-medium ${!mine ? "bg-lime-700 text-white" : "bg-white ring-1 ring-slate-200"}`}>Everyone</button>
-        <button type="button" onClick={() => setMine(true)} className={`rounded-full px-3 py-1.5 text-xs font-medium ${mine ? "bg-lime-700 text-white" : "bg-white ring-1 ring-slate-200"}`}>Mine</button>
+        <Chip active={!mine} onClick={() => setMine(false)}>All{!mine && data ? ` (${data.length})` : ""}</Chip>
+        <Chip active={mine} onClick={() => setMine(true)}>Mine{mine && data ? ` (${data.length})` : ""}</Chip>
       </div>
-      <ErrorLine msg={error} />
-      {!data ? <Loading /> : days.length === 0 ? <Card><p className="text-sm text-slate-500">No meetings in the next 30 days.</p></Card> : days.map(([d, list]) => (
-        <Card key={d} title={d}>
-          {list.map((a) => (
-            <Link key={a.id} to={`/sales/lead/${a.lead_id}`} className="block border-b border-slate-100 py-2 last:border-0">
-              <div className="flex justify-between gap-2"><span className="font-medium">{formatTime(a.at)} · {a.company}</span>
-                <span className="text-xs text-slate-500">{a.status.replace("_", " ")}</span></div>
-              <div className="text-xs text-slate-500">{[a.with_name, a.place || a.address, a.phone].filter(Boolean).join(" · ")}</div>
-            </Link>
+      <button type="button" className={cx(btnPrimary, "mt-4 w-full")} onClick={() => setPicker(true)}><PlusIcon className="h-5 w-5" />Book meeting</button>
+      <div className="mt-4"><ErrorLine msg={error} /></div>
+      {!data ? <Loading /> : days.length === 0 ? <Empty>No meetings yet.</Empty> : (
+        <div className="space-y-5">
+          {days.map(([d, list]) => (
+            <div key={d}>
+              <h2 className="mb-2 text-sm font-semibold text-slate-900">{dayLabel(list[0].at)}</h2>
+              <div className="space-y-2">{list.map((a) => <MeetingCard key={a.id} m={a} />)}</div>
+            </div>
           ))}
-        </Card>
-      ))}
+        </div>
+      )}
+      <Sheet open={picker} onClose={() => setPicker(false)} title="Book a meeting with…">
+        <LeadPicker />
+      </Sheet>
+    </div>
+  );
+}
+
+/** Book from the Meetings page: find the lead, then its own booking form opens. */
+function LeadPicker() {
+  const nav = useNavigate();
+  const [q, setQ] = useState("");
+  const search = useDebounced(q);
+  const { data } = useLoad(() => S.listLeads({ q: search || undefined, stage: "open" }), [search]);
+  return (
+    <div>
+      <div className="relative">
+        <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+        <input className={cx(inputCls, "pl-11")} type="search" placeholder="Search company" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="mt-3 max-h-[50dvh] space-y-1 overflow-y-auto">
+        {(data?.leads ?? []).slice(0, 30).map((l) => (
+          <button key={l.id} type="button" onClick={() => nav(`/sales/lead/${l.id}?book=1`)}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-slate-50">
+            <span className="min-w-0 flex-1"><span className="block truncate font-medium text-slate-900">{l.company}</span>
+              <span className="block truncate text-sm text-slate-500">{[l.area || l.city, l.contact_name].filter(Boolean).join(" · ")}</span></span>
+            <ChevronRight className="h-5 w-5 text-slate-300" />
+          </button>
+        ))}
+        {data && data.leads.length === 0 && <Empty>No open lead matches.</Empty>}
+      </div>
     </div>
   );
 }
@@ -522,80 +752,158 @@ function PipelineView() {
   if (error) return <ErrorLine msg={error} />;
   if (!data) return <Loading />;
   return (
-    <div className="flex gap-3 overflow-x-auto pb-2">
-      {S.STAGES.map((s) => {
-        const list = data.leads.filter((l) => l.stage === s);
-        const value = list.reduce((n, l) => n + l.monthly_value, 0);
-        return (
-          <div key={s} className="w-64 shrink-0 rounded-xl bg-slate-100 p-2">
-            <div className="mb-2 flex items-center justify-between px-1">
-              <StageChip stage={s} /><span className="text-xs text-slate-600">{list.length}{value ? ` · ${rupees(value)}/m` : ""}</span>
+    <div>
+      <PageTitle title="Pipeline" sub="Every lead by stage, with its value a month." />
+      <div className="space-y-4 lg:flex lg:gap-3 lg:space-y-0 lg:overflow-x-auto lg:pb-2">
+        {S.STAGES.map((s) => {
+          const list = data.leads.filter((l) => l.stage === s);
+          const value = list.reduce((n, l) => n + l.monthly_value, 0);
+          return (
+            <div key={s} className="rounded-2xl bg-slate-50 p-3 lg:w-72 lg:shrink-0">
+              <div className="mb-2 flex items-center justify-between px-1">
+                <StageBadge stage={s} />
+                <span className="text-xs font-medium text-slate-500">{list.length}{value ? ` · ${money(value)}/m` : ""}</span>
+              </div>
+              <div className="space-y-2">
+                {list.length === 0 && <p className="px-1 py-2 text-xs text-slate-400">None</p>}
+                {list.map((l) => (
+                  <Link key={l.id} to={`/sales/lead/${l.id}`} className="block rounded-xl bg-white p-3 text-sm shadow-sm ring-1 ring-slate-100 hover:ring-violet-200">
+                    <div className="truncate font-semibold text-slate-900">{l.company}</div>
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                      <TempBadge temp={l.interest} />
+                      <span className="truncate">{[l.jobs_total ? `${l.jobs_total} jobs` : "", l.owner_name].filter(Boolean).join(" · ")}</span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
             </div>
-            <div className="space-y-2">
-              {list.map((l) => (
-                <Link key={l.id} to={`/sales/lead/${l.id}`} className="block rounded-lg bg-white p-2 text-sm shadow-sm">
-                  <div className="font-medium">{l.company}</div>
-                  <div className="text-xs text-slate-500">{[l.jobs_total ? `${l.jobs_total} jobs` : "", l.owner_name].filter(Boolean).join(" · ")}</div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }
 
 // ------------------------------------------------------------------ Analysis
 
-function Bar({ label, value, max, right }: { label: string; value: number; max: number; right: string }) {
+function HBar({ label, value, max, right, color = "bg-violet-500" }: { label: string; value: number; max: number; right: string; color?: string }) {
   return (
-    <div className="py-1">
-      <div className="flex justify-between text-sm"><span>{label}</span><span className="text-slate-600">{right}</span></div>
-      <div className="mt-1 h-2 rounded bg-slate-100"><div className="h-2 rounded bg-lime-600" style={{ width: `${max ? Math.max(2, (value / max) * 100) : 0}%` }} /></div>
+    <div className="py-1.5">
+      <div className="flex items-baseline justify-between gap-3 text-sm"><span className="truncate text-slate-700">{label}</span><span className="shrink-0 font-semibold text-slate-900">{right}</span></div>
+      <div className="mt-1.5 h-2.5 rounded-full bg-slate-100">
+        <div className={cx("h-2.5 rounded-full", color)} style={{ width: `${max > 0 && value > 0 ? Math.max(3, (value / max) * 100) : 0}%` }} />
+      </div>
+    </div>
+  );
+}
+function Kpi({ icon, value, label, tint }: { icon: ReactNode; value: string; label: string; tint: string }) {
+  return (
+    <div className={cx("rounded-2xl p-4", tint)}>
+      <div className="mb-3">{icon}</div>
+      <div className="text-2xl font-bold tracking-tight text-slate-900">{value}</div>
+      <div className="text-sm leading-snug text-slate-600">{label}</div>
+    </div>
+  );
+}
+function Stat({ label, value, small }: { label: string; value: string; small?: boolean }) {
+  return (
+    <div className={cx("rounded-xl", small ? "bg-white p-2" : "bg-slate-50 p-3")}>
+      <div className={cx("font-bold text-slate-900", small ? "text-lg" : "text-xl")}>{value}</div>
+      <div className="text-xs text-slate-500">{label}</div>
     </div>
   );
 }
 
+const FUNNEL_COLORS = ["bg-violet-500", "bg-indigo-500", "bg-sky-500", "bg-teal-500", "bg-emerald-500", "bg-lime-500"];
+type ATab = "overview" | "market" | "funnel" | "team";
+
 function AnalysisView() {
   const { data, error } = useLoad(S.getAnalysis);
+  const [tab, setTab] = useState<ATab>("overview");
   if (error) return <ErrorLine msg={error} />;
   if (!data) return <Loading />;
   const f = data.funnel;
-  const funnel: [string, number][] = [["Leads", f.leads], ["Called", f.called], ["Qualified", f.qualified], ["Meetings", f.meetings], ["Demos", f.demos], ["Won", f.won]];
+  const funnel: [string, number][] = [["Leads", f.leads], ["Called", f.called], ["Qualified", f.qualified], ["Met", f.meetings], ["Demo", f.demos], ["Won", f.won]];
   const maxStream = Math.max(0, ...data.streams.map((s) => s.jobs));
-  const tile = (label: string, value: string, sub?: string) => (
-    <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs text-slate-500">{label}</div>
-      <div className="text-xl font-semibold text-slate-900">{value}</div>{sub && <div className="text-xs text-slate-500">{sub}</div>}</div>
-  );
+  const maxErp = Math.max(0, ...data.erps.map((e) => e.leads));
+  const maxLost = Math.max(0, ...data.lost_reasons.map((e) => e.leads));
+  /** On a phone one tab shows at a time; on a desktop every panel shows. */
+  const on = (...tabs: ATab[]) => (tabs.includes(tab) ? "" : "hidden lg:block");
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {tile("Leads", String(data.leads), `${data.qualified_leads} answered the 5 questions`)}
-        {tile("Open pipeline", `${rupees(data.open_pipeline_value)}/m`)}
-        {tile("Won", `${rupees(data.won_value)}/m`, `${f.won} customers`)}
-        {tile("Calls in 7 days", String(data.calls_last_7_days))}
+    <div>
+      <PageTitle title="Analysis" sub="Live from the leads and the answers to the 5 questions." />
+      <div className="no-scrollbar -mx-4 mb-4 flex overflow-x-auto border-b border-slate-200 px-4 lg:hidden">
+        {(["overview", "market", "funnel", "team"] as const).map((t) => (
+          <button key={t} type="button" onClick={() => setTab(t)}
+                  className={cx("shrink-0 border-b-2 px-4 py-3 text-sm font-semibold capitalize", tab === t ? "border-violet-600 text-violet-700" : "border-transparent text-slate-500")}>{t}</button>
+        ))}
       </div>
-      <Card title="Market (from the answers so far)">
-        <div className="grid grid-cols-2 gap-3 text-sm">
-          <div><div className="text-xs text-slate-500">Jobs a month we know of</div><div className="font-semibold">{data.market.jobs_per_month_known.toLocaleString("en-IN")}</div></div>
-          <div><div className="text-xs text-slate-500">Average per broker</div><div className="font-semibold">{data.market.avg_jobs_per_lead}</div></div>
-          <div><div className="text-xs text-slate-500">Worth (known)</div><div className="font-semibold">{rupees(data.market.monthly_value_known)}/m</div></div>
-          <div><div className="text-xs text-slate-500">If every lead is average</div><div className="font-semibold">{rupees(data.market.monthly_value_estimated_all)}/m</div></div>
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Assumes {data.assumptions.pages_per_job} pages a job × ₹{data.assumptions.price_per_page.toFixed(2)} a page. The pages per job is a guess until we see the customer's own documents.
-        </p>
-      </Card>
-      <Card title="Funnel">{funnel.map(([k, v]) => <Bar key={k} label={k} value={v} max={f.leads} right={String(v)} />)}</Card>
-      <Card title="Streams (jobs a month)">{data.streams.map((s) => <Bar key={s.stream} label={s.stream} value={s.jobs} max={maxStream} right={`${s.jobs} · ${s.leads} brokers`} />)}</Card>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card title="ERPs">{data.erps.length === 0 ? <p className="text-sm text-slate-500">None yet.</p> : data.erps.map((e) => <div key={e.erp} className="flex justify-between py-1 text-sm"><span>{e.erp}</span><span>{e.leads}</span></div>)}</Card>
-        <Card title="Lost reasons">{data.lost_reasons.length === 0 ? <p className="text-sm text-slate-500">None yet.</p> : data.lost_reasons.map((e) => <div key={e.reason} className="flex justify-between py-1 text-sm"><span>{e.reason}</span><span>{e.leads}</span></div>)}</Card>
-        <Card title="People">
-          {data.people.length === 0 ? <p className="text-sm text-slate-500">No calls yet.</p> : (
-            <table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th>Name</th><th>Calls</th><th>Interested</th><th>Meetings</th></tr></thead>
-              <tbody>{data.people.map((p) => <tr key={p.name}><td>{p.name}</td><td>{p.calls}</td><td>{p.interested}</td><td>{p.meetings_booked}</td></tr>)}</tbody></table>
+
+      <div className={cx("grid grid-cols-2 gap-3 xl:grid-cols-4", tab === "overview" ? "" : "hidden lg:grid")}>
+        <Kpi tint="bg-violet-50/70" icon={<UsersIcon className="h-6 w-6 text-violet-600" />} value={String(data.leads)} label="Total leads" />
+        <Kpi tint="bg-emerald-50/70" icon={<WalletIcon className="h-6 w-6 text-emerald-600" />} value={money(data.open_pipeline_value)} label="Open pipeline (per month)" />
+        <Kpi tint="bg-amber-50/70" icon={<TrophyIcon className="h-6 w-6 text-amber-500" />} value={money(data.won_value)} label={`Won (per month) · ${f.won} customer${f.won === 1 ? "" : "s"}`} />
+        <Kpi tint="bg-sky-50/70" icon={<PhoneIcon className="h-6 w-6 text-sky-600" />} value={String(data.calls_last_7_days)} label="Calls (last 7 days)" />
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card title="Sales funnel" className={on("overview", "funnel")}>
+          <div className="space-y-1.5">
+            {funnel.map(([k, v], i) => {
+              const prev = i > 0 ? funnel[i - 1][1] : 0;
+              return (
+                <div key={k} className="flex items-center gap-3">
+                  <span className="w-16 shrink-0 text-sm text-slate-600">{k}</span>
+                  <div className="flex h-8 min-w-0 flex-1 justify-center">
+                    <div className={cx("h-8 rounded-lg", FUNNEL_COLORS[i])} style={{ width: `${f.leads ? Math.max(4, (v / f.leads) * 100) : 4}%` }} />
+                  </div>
+                  <span className="w-12 shrink-0 text-right text-sm font-semibold text-slate-900">{v}
+                    {i > 0 && prev > 0 && <span className="block text-[11px] font-normal text-slate-400">{Math.round((v / prev) * 100)}%</span>}</span>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+
+        <Card title="Market size" className={on("market")}>
+          <div className="grid grid-cols-2 gap-3">
+            <Stat label="Jobs a month we know of" value={data.market.jobs_per_month_known.toLocaleString("en-IN")} />
+            <Stat label="Average per broker" value={String(data.market.avg_jobs_per_lead)} />
+            <Stat label="Worth (known)" value={`${money(data.market.monthly_value_known)}/m`} />
+            <Stat label="If every lead is average" value={`${money(data.market.monthly_value_estimated_all)}/m`} />
+          </div>
+          <p className="mt-3 text-xs leading-relaxed text-slate-500">
+            {data.qualified_leads} of {data.leads} leads have answered the 5 questions. Value = jobs × {data.assumptions.pages_per_job} pages a job
+            × ₹{data.assumptions.price_per_page.toFixed(2)} a page; the pages a job is a guess until we see a customer's own documents.
+          </p>
+        </Card>
+
+        <Card title="Jobs a month by stream" className={on("overview", "market")}>
+          {data.streams.map((s) => <HBar key={s.stream} label={`${s.stream} · ${s.leads} broker${s.leads === 1 ? "" : "s"}`} value={s.jobs} max={maxStream} right={s.jobs.toLocaleString("en-IN")} />)}
+        </Card>
+
+        <Card title="ERP / software used" className={on("market")}>
+          {data.erps.length === 0 ? <Empty>None yet.</Empty> : data.erps.map((e) => <HBar key={e.erp} label={e.erp} value={e.leads} max={maxErp} right={String(e.leads)} color="bg-sky-500" />)}
+        </Card>
+
+        <Card title="Why we lose" className={on("funnel")}>
+          {data.lost_reasons.length === 0 ? <Empty>No lost leads yet.</Empty> : data.lost_reasons.map((e) => <HBar key={e.reason} label={e.reason} value={e.leads} max={maxLost} right={String(e.leads)} color="bg-rose-400" />)}
+        </Card>
+
+        <Card title="Team" className={on("team")}>
+          {data.people.length === 0 ? <Empty>No calls yet.</Empty> : (
+            <div className="space-y-2">
+              {data.people.map((p) => (
+                <div key={p.name} className="rounded-xl bg-slate-50 p-3">
+                  <div className="font-semibold text-slate-900">{p.name}</div>
+                  <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                    <Stat label="Calls" value={String(p.calls)} small />
+                    <Stat label="Interested" value={String(p.interested)} small />
+                    <Stat label="Meetings" value={String(p.meetings_booked)} small />
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </Card>
       </div>
@@ -636,23 +944,24 @@ function ImportView() {
     finally { setBusy(false); }
   }
   return (
-    <div className="space-y-4">
-      <Card title="Import a list">
-        <p className="mb-2 text-sm text-slate-600">
-          Paste from Excel or a CSV, one company a line. Columns: <code className="text-xs">{IMPORT_COLS.join(", ")}</code>.
-          A first line with these names is used as the header. Companies or phones we already have are skipped.
+    <div className="mx-auto max-w-3xl space-y-4">
+      <PageTitle title="Import a list" sub="Paste from Excel or a CSV, one company a line." />
+      <Card>
+        <p className="mb-3 text-sm text-slate-600">
+          Columns, in this order or named in a first header line: <span className="break-words font-mono text-xs text-slate-800">{IMPORT_COLS.join(", ")}</span>.
+          Companies or phone numbers we already have are skipped.
         </p>
-        <textarea className={`${inputCls} font-mono text-xs`} rows={10} value={text} onChange={(e) => setText(e.target.value)}
+        <textarea className={cx(inputCls, "font-mono text-sm")} rows={10} value={text} onChange={(e) => setText(e.target.value)}
                   placeholder={"company,phone,contact_name,area\nSri Murugan Logistics,9840012345,Mr. Kumar,Parrys"} />
-        <button type="button" className={`${btnMain} mt-3 w-full`} disabled={busy || rows.length === 0} onClick={go}>
-          Import {rows.length} lead{rows.length === 1 ? "" : "s"}
+        <button type="button" className={cx(btnPrimary, "mt-3 w-full")} disabled={busy || rows.length === 0} onClick={go}>
+          <UploadIcon className="h-5 w-5" />Import {rows.length} lead{rows.length === 1 ? "" : "s"}
         </button>
       </Card>
       <ErrorLine msg={error} />
       {result && (
         <Card title="Done">
-          <p className="text-sm">{result.added} added, {result.skipped} skipped as already there.</p>
-          {result.skipped_list.slice(0, 20).map((s, i) => <div key={i} className="text-xs text-slate-500">{s.company} = {s.same_as}</div>)}
+          <p className="text-sm text-slate-700"><b>{result.added}</b> added, <b>{result.skipped}</b> skipped as already there.</p>
+          {result.skipped_list.slice(0, 20).map((s, i) => <div key={i} className="mt-1 text-xs text-slate-500">{s.company} = {s.same_as}</div>)}
         </Card>
       )}
     </div>
@@ -661,37 +970,54 @@ function ImportView() {
 
 // ------------------------------------------------------------------ shell
 
-const NAV: { to: string; label: string; icon: string; desktopOnly?: boolean }[] = [
-  { to: "/sales", label: "Today", icon: "☀" },
-  { to: "/sales/leads", label: "Leads", icon: "☰" },
-  { to: "/sales/new", label: "Add", icon: "+" },
-  { to: "/sales/meetings", label: "Meetings", icon: "◷" },
-  { to: "/sales/analysis", label: "Analysis", icon: "▤" },
-  { to: "/sales/pipeline", label: "Pipeline", icon: "▥", desktopOnly: true },
-  { to: "/sales/import", label: "Import", icon: "⇪", desktopOnly: true },
+const NAV: { to: string; label: string; icon: (p: { className?: string }) => ReactNode; desktopOnly?: boolean }[] = [
+  { to: "/sales", label: "Today", icon: HomeIcon },
+  { to: "/sales/leads", label: "Leads", icon: ListIcon },
+  { to: "/sales/new", label: "Add", icon: PlusIcon },
+  { to: "/sales/meetings", label: "Meetings", icon: CalIcon },
+  { to: "/sales/analysis", label: "Analysis", icon: ChartIcon },
+  { to: "/sales/pipeline", label: "Pipeline", icon: BoardIcon, desktopOnly: true },
+  { to: "/sales/import", label: "Import", icon: UploadIcon, desktopOnly: true },
 ];
 
 export function SalesPortal() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
-  const navCls = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium ${isActive ? "bg-lime-700 text-white" : "text-slate-700 hover:bg-slate-100"}`;
+  const [menu, setMenu] = useState(false);
+  const name = user?.full_name || user?.email || "";
+  const signOut = async () => { await logout(); nav("/login"); };
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 lg:pl-60">
-        <Link to="/sales" className="font-semibold text-lime-800">Axiora Sales</Link>
-        <div className="flex items-center gap-3 text-sm">
-          {user?.role === "super_admin" && <Link to="/super-admin" className="text-slate-500">Super Admin</Link>}
-          <span className="hidden text-slate-500 sm:inline">{user?.full_name || user?.email}</span>
-          <button type="button" className="text-slate-500" onClick={async () => { await logout(); nav("/login"); }}>Sign out</button>
-        </div>
+    <div className="min-h-dvh overflow-x-hidden bg-white text-slate-900 lg:bg-slate-50">
+      {/* phone / tablet header */}
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
+        <Link to="/sales" className="flex items-center gap-2"><Logo className="h-7 w-7" /><span className="text-[17px] font-bold text-slate-900">Axiora Sales</span></Link>
+        <button type="button" onClick={() => setMenu(true)} aria-label="Menu"
+                className="grid h-10 w-10 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1) || "?"}</button>
       </header>
-      <aside className="fixed inset-y-0 left-0 z-10 hidden w-56 border-r border-slate-200 bg-white px-3 pt-16 lg:block">
+
+      {/* desktop side menu */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white px-4 py-5 lg:flex">
+        <Link to="/sales" className="mb-6 flex items-center gap-2.5 px-2"><Logo /><span className="text-lg font-bold text-slate-900">Axiora Sales</span></Link>
         <nav className="space-y-1">
-          {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.to === "/sales"} className={navCls}><span className="w-4 text-center">{n.icon}</span>{n.label}</NavLink>)}
+          {NAV.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.to === "/sales"}
+                     className={({ isActive }) => cx("flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition",
+                       isActive ? "bg-violet-50 text-violet-700" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900")}>
+              <n.icon className="h-5 w-5" />{n.label}
+            </NavLink>
+          ))}
         </nav>
+        <div className="mt-auto border-t border-slate-100 pt-4">
+          {user?.role === "super_admin" && <Link to="/super-admin" className="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"><BriefIcon className="h-5 w-5" />Super Admin</Link>}
+          <div className="flex items-center gap-3 px-3 py-2">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1)}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{name}</span>
+            <button type="button" onClick={signOut} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100" aria-label="Sign out"><LogoutIcon className="h-5 w-5" /></button>
+          </div>
+        </div>
       </aside>
-      <main className="mx-auto max-w-3xl px-3 pb-24 pt-4 lg:ml-56 lg:max-w-none lg:px-8 lg:pb-8">
+
+      <main className="mx-auto w-full max-w-6xl px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-5 lg:pb-10 lg:pl-72 lg:pr-8 lg:pt-8 xl:max-w-7xl">
         <Routes>
           <Route index element={<TodayView />} />
           <Route path="leads" element={<LeadsView />} />
@@ -704,16 +1030,37 @@ export function SalesPortal() {
           <Route path="*" element={<TodayView />} />
         </Routes>
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200 bg-white lg:hidden">
-        {NAV.filter((n) => !n.desktopOnly).map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.to === "/sales"}
-                   className={({ isActive }) => `flex flex-col items-center py-2 text-[11px] ${isActive ? "text-lime-700" : "text-slate-500"}`}>
-            <span className="text-lg leading-5">{n.icon}</span>{n.label}
-          </NavLink>
-        ))}
+
+      {/* phone / tablet bottom bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
+        <div className="mx-auto grid h-[4.5rem] max-w-lg grid-cols-5">
+          {NAV.filter((n) => !n.desktopOnly).map((n) => n.to === "/sales/new" ? (
+            <NavLink key={n.to} to={n.to} className="flex flex-col items-center justify-center text-[11px] font-medium text-slate-500">
+              <span className="grid h-12 w-12 -translate-y-2 place-items-center rounded-full bg-violet-600 text-white shadow-lg shadow-violet-600/30"><PlusIcon className="h-6 w-6" /></span>
+              <span className="-mt-1.5">Add</span>
+            </NavLink>
+          ) : (
+            <NavLink key={n.to} to={n.to} end={n.to === "/sales"}
+                     className={({ isActive }) => cx("flex flex-col items-center justify-center gap-1 text-[11px] font-medium", isActive ? "text-violet-700" : "text-slate-500")}>
+              <n.icon className="h-6 w-6" />{n.label}
+            </NavLink>
+          ))}
+        </div>
       </nav>
+
+      <Sheet open={menu} onClose={() => setMenu(false)} title={name}>
+        <div className="space-y-1" onClick={() => setMenu(false)}>
+          <MenuLink to="/sales/pipeline" icon={<BoardIcon />}>Pipeline board</MenuLink>
+          <MenuLink to="/sales/import" icon={<UploadIcon />}>Import a list</MenuLink>
+          {user?.role === "super_admin" && <MenuLink to="/super-admin" icon={<BriefIcon />}>Super Admin</MenuLink>}
+          <button type="button" onClick={signOut} className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left text-[15px] font-medium text-rose-600 hover:bg-rose-50"><LogoutIcon />Sign out</button>
+        </div>
+      </Sheet>
     </div>
   );
+}
+function MenuLink({ to, icon, children }: { to: string; icon: ReactNode; children: ReactNode }) {
+  return <Link to={to} className="flex items-center gap-3 rounded-xl px-3 py-3.5 text-[15px] font-medium text-slate-800 hover:bg-slate-50"><span className="text-slate-500">{icon}</span>{children}</Link>;
 }
 
 export default SalesPortal;
