@@ -17,7 +17,8 @@ Only the `sales` role and the Super Admin (app/models/sales.py). Mobile-first: e
   GET  /sales/team                        who can own a lead / go to a meeting
   GET  /sales/analysis                    market size, pipeline value, conversion, lost reasons
   GET  /sales/collect                     the collecting agent: is it set up, its last runs
-  POST /sales/collect                     start a run (Super Admin) - Google Maps listings + websites"""
+  POST /sales/collect                     start a run (Super Admin) - Google Maps (free cap) / OpenStreetMap + websites
+  POST /sales/leads/parse-pdf             read the Customs licensed-broker list PDF into rows (then import)"""
 from __future__ import annotations
 
 import re
@@ -25,7 +26,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, sessionmaker
@@ -657,17 +658,22 @@ def analysis(db: Session = Depends(get_db), _u: User = Depends(_team)) -> dict:
 
 def _run_out(r: SalesCollectRun) -> dict:
     return {"id": r.id, "status": r.status, "started_by": r.started_by_name, "started_at": _iso(r.created_at),
-            "finished_at": _iso(r.finished_at), "areas": r.areas, "terms": r.terms, "max_searches": r.max_searches,
+            "finished_at": _iso(r.finished_at), "areas": r.areas, "terms": r.terms, "sources": r.sources or [], "max_searches": r.max_searches,
             "searches": r.searches, "found": r.found, "websites_checked": r.websites_checked, "added": r.added,
             "updated": r.updated, "skipped": r.skipped, "error": r.error, "log": r.log or []}
 
 
 @router.get("/collect")
 def collect_status(db: Session = Depends(get_db), _u: User = Depends(_team)) -> dict:
-    """Whether the Google key is set (never the key itself), the default areas / terms, the last runs."""
+    """Whether the Google key is set (never the key itself), this month's free Google searches left,
+    the default areas / terms, the last runs."""
     sales_collector.mark_stale(db)
+    st = get_settings()
+    used = sales_collector.month_searches(db)
     runs = db.query(SalesCollectRun).order_by(SalesCollectRun.created_at.desc()).limit(10).all()
-    return {"configured": bool(get_settings().google_places_api_key), "max_searches": get_settings().sales_collect_max_searches,
+    return {"configured": bool(st.google_places_api_key), "max_searches": st.sales_collect_max_searches,
+            "monthly_limit": st.sales_collect_monthly_searches, "used_this_month": used,
+            "left_this_month": max(0, st.sales_collect_monthly_searches - used),
             "areas": sales_collector.CHENNAI_AREAS, "terms": sales_collector.SEARCH_TERMS, "runs": [_run_out(r) for r in runs]}
 
 
@@ -675,26 +681,53 @@ class CollectIn(BaseModel):
     areas: list[str] | None = None
     terms: list[str] | None = None
     max_searches: int | None = None
+    sources: list[str] | None = None
 
 
 @router.post("/collect")
 def collect_start(payload: CollectIn, background: BackgroundTasks, db: Session = Depends(get_db),
                   user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    """Start one run in the background. Super Admin only - it spends Google credit; capped at
-    SALES_COLLECT_MAX_SEARCHES searches. One run at a time."""
-    if not get_settings().google_places_api_key:
-        raise HTTPException(status_code=400, detail="The Google Places key is not set on this server (GOOGLE_PLACES_API_KEY).")
+    """Start one run in the background (Super Admin). Google is used only with a key and only inside
+    this month's free searches (SALES_COLLECT_MONTHLY_SEARCHES); OpenStreetMap is always free.
+    One run at a time."""
+    st = get_settings()
     sales_collector.mark_stale(db)
     if db.query(SalesCollectRun).filter(SalesCollectRun.status == "running").first():
         raise HTTPException(status_code=409, detail="A run is already going. Wait for it to finish.")
+    sources = [s for s in (payload.sources or ["google", "osm"]) if s in ("google", "osm")]
+    left = max(0, st.sales_collect_monthly_searches - sales_collector.month_searches(db))
+    if "google" in sources and (not st.google_places_api_key or left == 0):
+        if sources == ["google"]:
+            raise HTTPException(status_code=400, detail=(
+                "The Google Places key is not set on this server (GOOGLE_PLACES_API_KEY)." if not st.google_places_api_key
+                else "This month's free Google searches are used up. Use OpenStreetMap, or wait for the 1st."))
+        sources.remove("google")
+    if not sources:
+        raise HTTPException(status_code=400, detail="Choose Google Maps or OpenStreetMap.")
     areas = [a.strip() for a in (payload.areas or sales_collector.CHENNAI_AREAS) if a.strip()][:40]
     terms = [t.strip() for t in (payload.terms or sales_collector.SEARCH_TERMS) if t.strip()][:6]
-    if not areas or not terms:
-        raise HTTPException(status_code=400, detail="Choose at least one area and one search term.")
-    cap = get_settings().sales_collect_max_searches
-    run = SalesCollectRun(started_by_id=user.id, started_by_name=_name(user), areas=areas, terms=terms,
-                          max_searches=max(1, min(payload.max_searches or cap, cap)), log=[])
+    if "google" in sources and (not areas or not terms):
+        raise HTTPException(status_code=400, detail="Choose at least one area for Google Maps.")
+    cap = min(st.sales_collect_max_searches, left)
+    run = SalesCollectRun(started_by_id=user.id, started_by_name=_name(user), areas=areas, terms=terms, sources=sources,
+                          max_searches=max(0, min(payload.max_searches or cap, cap)) if "google" in sources else 0, log=[])
     db.add(run)
     db.commit()
     background.add_task(sales_collector.run_collection, run.id, sessionmaker(bind=db.get_bind(), autoflush=False))
     return _run_out(run)
+
+
+@router.post("/leads/parse-pdf")
+async def parse_pdf(file: UploadFile = File(...), _u: User = Depends(_team)) -> dict:
+    """The Chennai Customs licensed-broker list (PDF) -> rows to check, then send to /leads/import.
+    Nothing is saved here."""
+    data = await file.read()
+    if len(data) > 20_000_000:
+        raise HTTPException(status_code=400, detail="The PDF is over 20 MB.")
+    try:
+        rows = sales_collector.parse_licence_pdf(data)
+    except Exception as e:  # noqa: BLE001 - a broken or scanned PDF: say so
+        raise HTTPException(status_code=400, detail=f"Could not read this PDF ({type(e).__name__}).") from e
+    if not rows:
+        raise HTTPException(status_code=400, detail="No table with a Name column was found in this PDF. If it is a scan, paste the list instead.")
+    return {"rows": rows[:5000], "count": len(rows)}

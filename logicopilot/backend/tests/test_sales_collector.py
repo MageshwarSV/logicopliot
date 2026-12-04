@@ -32,9 +32,18 @@ CONTACT = """<p>Mail: <a href="mailto:ops@baycustoms.example">ops@baycustoms.exa
 <p>Call 044-2522-1234 or +91 98400 22222. CB Licence No: 11/2019</p>"""
 
 
+OSM = [{"type": "node", "id": 101, "tags": {"name": "Harbour Cargo Movers", "phone": "+91 44 2590 1111", "addr:street": "Rajaji Salai",
+                                            "addr:suburb": "Parrys", "addr:city": "Chennai", "website": "https://harbour.example"}},
+       {"type": "way", "id": 202, "center": {}, "tags": {"name": "Bay Customs Brokers Pvt Ltd"}},           # also on Google
+       {"type": "node", "id": 303, "tags": {"name": "Saravana Bhavan"}}]                                    # not the trade
+
+
 def _internet(calls):
     def handler(req: httpx.Request) -> httpx.Response:
         calls.append(str(req.url))
+        if req.url.host == "overpass-api.de":
+            assert b"out%3Ajson" in req.content or b"out:json" in req.content
+            return httpx.Response(200, json={"elements": OSM})
         if req.url.host == "places.googleapis.com":
             body = json.loads(req.content)
             assert req.headers["X-Goog-Api-Key"] == "test-key"
@@ -71,7 +80,7 @@ def test_a_run_adds_the_trade_and_fills_blanks_on_known_leads(client, db_session
     login(client, "sa-collect@x.com")
     # Already known (from a call list) with no website / licence yet - must not be added twice.
     assert client.post("/api/v1/sales/leads", json={"company": "Sri Murugan Clearing Agency Pvt Ltd", "phone": "9840011111"}).status_code == 200
-    r = client.post("/api/v1/sales/collect", json={"areas": ["Parrys"], "terms": ["customs broker"]})
+    r = client.post("/api/v1/sales/collect", json={"areas": ["Parrys"], "terms": ["customs broker"], "sources": ["google"]})
     assert r.status_code == 200, r.text
     run = client.get("/api/v1/sales/collect").json()["runs"][0]
     assert run["status"] == "done", run
@@ -90,7 +99,7 @@ def test_a_run_adds_the_trade_and_fills_blanks_on_known_leads(client, db_session
 def test_the_run_stops_at_the_search_limit(client, db_session, internet):
     make_user(db_session, role=SUPER_ADMIN, email="sa-cap@x.com")
     login(client, "sa-cap@x.com")
-    client.post("/api/v1/sales/collect", json={"areas": ["Parrys", "Guindy"], "terms": ["customs broker", "cha"], "max_searches": 1})
+    client.post("/api/v1/sales/collect", json={"areas": ["Parrys", "Guindy"], "terms": ["customs broker", "cha"], "max_searches": 1, "sources": ["google"]})
     run = client.get("/api/v1/sales/collect").json()["runs"][0]
     assert run["searches"] == 1 and run["status"] == "done" and "limit" in " ".join(run["log"])
 
@@ -105,7 +114,65 @@ def test_only_a_super_admin_starts_it_and_only_with_a_key(client, db_session, mo
     client.post("/api/v1/auth/logout")
     make_user(db_session, role=SUPER_ADMIN, email="sa-nokey@x.com")
     login(client, "sa-nokey@x.com")
-    assert client.post("/api/v1/sales/collect", json={}).status_code == 400
+    assert client.post("/api/v1/sales/collect", json={"sources": ["google"]}).status_code == 400   # no key
+
+
+def test_openstreetmap_needs_no_key_and_google_stops_at_the_free_month(client, db_session, internet, monkeypatch):
+    from app.models.sales import SalesCollectRun
+
+    make_user(db_session, role=SUPER_ADMIN, email="sa-osm@x.com")
+    login(client, "sa-osm@x.com")
+    monkeypatch.setattr(get_settings(), "google_places_api_key", "")
+    assert client.post("/api/v1/sales/collect", json={}).status_code == 200          # google dropped, OSM runs
+    run = client.get("/api/v1/sales/collect").json()["runs"][0]
+    assert run["status"] == "done" and run["sources"] == ["osm"] and run["searches"] == 0 and run["added"] == 2, run
+    harbour = client.get("/api/v1/sales/leads?q=harbour").json()["leads"][0]
+    assert harbour["area"] == "Parrys" and harbour["source_ref"].startswith("https://www.openstreetmap.org/node/101")
+    assert not any("places.googleapis.com" in c for c in internet)
+    # The month's free Google searches are used up -> Google alone is refused, never paid for.
+    monkeypatch.setattr(get_settings(), "google_places_api_key", "test-key")
+    monkeypatch.setattr(get_settings(), "sales_collect_monthly_searches", 5)
+    db_session.add(SalesCollectRun(status="done", started_by_name="x", areas=[], terms=[], sources=["google"], searches=5, log=[]))
+    db_session.commit()
+    status = client.get("/api/v1/sales/collect").json()
+    assert status["used_this_month"] == 5 and status["left_this_month"] == 0
+    r = client.post("/api/v1/sales/collect", json={"sources": ["google"]})
+    assert r.status_code == 400 and "used up" in r.json()["detail"]
+
+
+def _licence_pdf() -> bytes:
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    rows = [["S.No", "Name of the Customs Broker", "CB Licence No", "Address"],
+            ["1", "Bay Customs Brokers Pvt Ltd", "R-11/2019", "12 Armenian St, Chennai"],
+            ["2", "Delta Clearing Agency", "R-07/2004", "Mannady, Chennai"]]
+    x0, y0, widths, h = 40, 60, [40, 200, 100, 180], 24
+    for r, cells in enumerate(rows):
+        x = x0
+        for c, w in zip(cells, widths):
+            page.draw_rect(pymupdf.Rect(x, y0 + r * h, x + w, y0 + (r + 1) * h), color=(0, 0, 0), width=0.8)
+            page.insert_text((x + 3, y0 + r * h + 16), c, fontsize=8)
+            x += w
+    return doc.tobytes()
+
+
+def test_the_customs_licence_list_pdf_becomes_rows_and_fills_licences(client, db_session):
+    make_user(db_session, role=SALES, email="visha-pdf@axiora-sales.com")
+    login(client, "visha-pdf@axiora-sales.com")
+    client.post("/api/v1/sales/leads", json={"company": "Bay Customs Brokers", "phone": "9444000009"})
+    r = client.post("/api/v1/sales/leads/parse-pdf", files={"file": ("cb-list.pdf", _licence_pdf(), "application/pdf")})
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    assert [x["company"] for x in rows] == ["Bay Customs Brokers Pvt Ltd", "Delta Clearing Agency"]
+    assert rows[0]["cb_license"] == "R-11/2019" and rows[1]["address"] == "Mannady, Chennai"
+    out = client.post("/api/v1/sales/leads/import", json={"source": "import", "leads": rows}).json()
+    assert out == {**out, "added": 1, "updated": 1}
+    bay = client.get("/api/v1/sales/leads?q=bay").json()["leads"][0]
+    assert bay["cb_license"] == "R-11/2019" and bay["phone"] == "9444000009"
+    bad = client.post("/api/v1/sales/leads/parse-pdf", files={"file": ("x.pdf", b"not a pdf", "application/pdf")})
+    assert bad.status_code == 400
 
 
 def test_import_fills_blanks_never_overwrites(client, db_session):

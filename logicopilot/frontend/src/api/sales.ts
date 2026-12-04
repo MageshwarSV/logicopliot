@@ -63,10 +63,19 @@ export const getAnalysis = () => apiClient.get<Analysis>(`${base}/analysis`).the
 
 export interface CollectRun {
   id: string; status: "running" | "done" | "failed"; started_by: string; started_at: string | null; finished_at: string | null;
-  areas: string[]; terms: string[]; max_searches: number; searches: number; found: number; websites_checked: number;
+  areas: string[]; terms: string[]; sources: ("google" | "osm")[]; max_searches: number; searches: number; found: number; websites_checked: number;
   added: number; updated: number; skipped: number; error: string; log: string[];
 }
-export interface CollectStatus { configured: boolean; max_searches: number; areas: string[]; terms: string[]; runs: CollectRun[] }
+export interface CollectStatus {
+  configured: boolean; max_searches: number; monthly_limit: number; used_this_month: number; left_this_month: number;
+  areas: string[]; terms: string[]; runs: CollectRun[];
+}
 export const getCollect = () => apiClient.get<CollectStatus>(`${base}/collect`).then((r) => r.data);
-export const startCollect = (b: { areas: string[]; terms: string[]; max_searches: number }) =>
+export const startCollect = (b: { areas: string[]; terms: string[]; max_searches: number; sources: string[] }) =>
   apiClient.post<CollectRun>(`${base}/collect`, b).then((r) => r.data);
+/** The Chennai Customs licensed-broker list PDF -> rows to check (nothing saved until importLeads). */
+export const parseLicencePdf = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return apiClient.post<{ rows: LeadIn[]; count: number }>(`${base}/leads/parse-pdf`, form).then((r) => r.data);
+};

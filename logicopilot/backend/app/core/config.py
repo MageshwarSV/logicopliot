@@ -176,6 +176,9 @@ class Settings(BaseSettings):
     # empty = the Google part is off. Each run stops after this many Google searches (cost cap).
     google_places_api_key: str = ""
     sales_collect_max_searches: int = 80
+    # ... and all runs together stop at this many Google searches a calendar month (IST), under the
+    # 1,000 free Text Search requests Google gives each month - so the agent never costs money.
+    sales_collect_monthly_searches: int = 900
 
     # Outbound email for Production Support alerts (app/core/support_alerts.py). Empty host =
     # alerts are still raised and shown on the support screen, just not emailed. Port 465 =

@@ -90,6 +90,7 @@ class SalesAppointment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 class SalesCollectRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """One run of the collecting agent (app/core/sales_collector.py). status: running | done | failed.
+    sources: which of "google" (Google Maps listings, free monthly cap) / "osm" (OpenStreetMap) it used.
     searches = Google searches made (the cost); found = businesses kept; added / updated / skipped =
     what the import did with them. log: a few lines for the screen."""
 
@@ -100,6 +101,7 @@ class SalesCollectRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     started_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     areas: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     terms: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    sources: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     max_searches: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     searches: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     found: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -2,13 +2,15 @@
 the sales portal as leads (source "agent"), through the same import as the Import page - so a company
 we already have is never added twice, only its blank details are filled.
 
-Legal sources only:
+Legal, free sources only:
   1. Google Maps business listings - the Google Places API (New), Text Search. Needs
-     GOOGLE_PLACES_API_KEY in the server .env; each run stops after `max_searches` Google requests.
-  2. The company's own website - home page + its contact page, only where robots.txt allows us:
+     GOOGLE_PLACES_API_KEY in the server .env. Kept inside Google's free 1,000 requests a month:
+     each run stops after `max_searches`, all runs of a month after SALES_COLLECT_MONTHLY_SEARCHES.
+  2. OpenStreetMap - one Overpass API query over Chennai (open data, ODbL; free, fair use).
+  3. The company's own website - home page + its contact page, only where robots.txt allows us:
      email, extra phones, the services it mentions, a CB licence number if printed.
-  (The Chennai Customs licensed-broker list is pasted on the Import page: company + cb_license.)
-Never JustDial / IndiaMART / LinkedIn - their terms forbid it.
+  (The Chennai Customs licensed-broker list is read from its PDF on the Import page: parse_licence_pdf.)
+Never scraped: Google Maps pages, JustDial, IndiaMART, LinkedIn - their terms forbid it.
 
 A run is started from the Import page (Super Admin) and runs in the background; its progress and
 counts live in SalesCollectRun."""
@@ -105,6 +107,74 @@ def place_to_row(place: dict, area: str) -> dict | None:
             "source_ref": place.get("googleMapsUri") or f"google:{place.get('id', '')}"}
 
 
+# ------------------------------------------------------------------ OpenStreetMap
+
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Greater Chennai incl. the airport belt, Ennore and Sriperumbudur: south, west, north, east.
+CHENNAI_BBOX = (12.80, 79.90, 13.35, 80.35)
+OSM_NAME_RX = "custom|clearing|freight|forward|shipping|logistic|cargo|impex"
+
+
+def osm_query() -> str:
+    b = ",".join(str(x) for x in CHENNAI_BBOX)
+    return (f'[out:json][timeout:90];(nwr["name"~"{OSM_NAME_RX}",i]({b});nwr["office"="logistics"]({b}););'
+            "out center tags;")
+
+
+def fetch_osm(client: httpx.Client) -> list[dict]:
+    r = client.post(OVERPASS_URL, data={"data": osm_query()}, timeout=120)
+    if r.status_code != 200:
+        raise RuntimeError(f"OpenStreetMap (Overpass) {r.status_code}: {r.text[:200]}")
+    return r.json().get("elements") or []
+
+
+def osm_to_row(el: dict) -> dict | None:
+    """An OpenStreetMap shop / office -> an import row, or None when it is not in the trade."""
+    t = el.get("tags") or {}
+    name = (t.get("name:en") or t.get("name") or "").strip()
+    if not name or not (TRADE_WORDS.search(name) or t.get("office") == "logistics"):
+        return None
+    parts = [t.get(k, "") for k in ("addr:housenumber", "addr:street", "addr:suburb", "addr:city", "addr:postcode")]
+    return {"company": name, "phone": t.get("phone") or t.get("contact:phone") or "",
+            "email": t.get("email") or t.get("contact:email") or "", "website": t.get("website") or t.get("contact:website") or "",
+            "address": ", ".join(x for x in parts if x), "area": t.get("addr:suburb") or t.get("addr:district") or "",
+            "city": "Chennai", "source_ref": f"https://www.openstreetmap.org/{el.get('type', 'node')}/{el.get('id', '')}"}
+
+
+# ------------------------------------------------------------------ Chennai Customs licence list (PDF)
+
+_COLS = {"company": r"name", "cb_license": r"licen|cb\s*no|registration", "address": r"address",
+         "phone": r"phone|mobile|tel|contact\s*no", "email": r"e-?mail"}
+
+
+def parse_licence_pdf(data: bytes) -> list[dict]:
+    """The Customs licensed-broker list (a PDF of tables) -> rows {company, cb_license, address, phone,
+    email}. Finds each table's header by its words (Name / Licence No / Address ...)."""
+    import pymupdf
+
+    rows: list[dict] = []
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        cols: dict[str, int] | None = None
+        for page in doc:
+            for table in page.find_tables().tables:
+                for trow in table.rows:
+                    # Each cell's own text box keeps the spaces between words (table.extract() can drop them).
+                    cells = [re.sub(r"\s+", " ", page.get_textbox(c) if c else "").strip() for c in trow.cells]
+                    head = {k: i for k, rx in _COLS.items() for i, c in enumerate(cells) if re.search(rx, c, re.I) and len(c) < 60}
+                    if "company" in head and len(head) >= 2:
+                        cols = head                # a header row (repeated on later pages too)
+                        continue
+                    if not cols or len(cells) <= cols["company"]:
+                        continue
+                    row = {k: cells[i] for k, i in cols.items() if i < len(cells) and cells[i]}
+                    name = row.get("company", "")
+                    if len(name) < 3 or re.fullmatch(r"[\d.\s]+", name):
+                        continue
+                    row["city"] = "Chennai"
+                    rows.append(row)
+    return rows
+
+
 # ------------------------------------------------------------------ company websites
 
 def _text(html: str) -> str:
@@ -194,6 +264,19 @@ def queries_for(areas: list[str], terms: list[str]) -> list[tuple[str, str]]:
     return [(f"{t} in {a}, Chennai", a) for a in areas for t in terms]
 
 
+def month_searches(db: Session) -> int:
+    """Google searches made by all runs since the 1st of this month (IST)."""
+    from zoneinfo import ZoneInfo
+
+    from sqlalchemy import func
+
+    from app.models.sales import SalesCollectRun
+
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return int(db.query(func.coalesce(func.sum(SalesCollectRun.searches), 0)).filter(SalesCollectRun.created_at >= start).scalar() or 0)
+
+
 def mark_stale(db: Session) -> None:
     """A run still 'running' long after it started died with a restart."""
     from app.models.sales import SalesCollectRun
@@ -228,26 +311,35 @@ def run_collection(run_id: str, session_factory: sessionmaker, client: httpx.Cli
     try:
         key = get_settings().google_places_api_key
         rows: dict[str, dict] = {}
-        for query, area in queries_for(run.areas, run.terms):
-            if run.searches >= run.max_searches:
-                note(f"Stopped at the limit of {run.max_searches} Google searches.")
-                break
-            token = ""
-            for _ in range(MAX_PAGES_PER_QUERY):
+        if "google" in (run.sources or []):
+            for query, area in queries_for(run.areas, run.terms):
                 if run.searches >= run.max_searches:
+                    note(f"Stopped at the limit of {run.max_searches} Google searches.")
                     break
-                data = search_places(client, key, query, token)
-                run.searches += 1
-                for place in data.get("places") or []:
-                    row = place_to_row(place, area)
-                    if row and place.get("id") not in rows:
-                        rows[place["id"]] = row
-                token = data.get("nextPageToken") or ""
-                if not token:
-                    break
+                token = ""
+                for _ in range(MAX_PAGES_PER_QUERY):
+                    if run.searches >= run.max_searches:
+                        break
+                    data = search_places(client, key, query, token)
+                    run.searches += 1
+                    for place in data.get("places") or []:
+                        row = place_to_row(place, area)
+                        if row and place.get("id") not in rows:
+                            rows[place["id"]] = row
+                    token = data.get("nextPageToken") or ""
+                    if not token:
+                        break
+                run.found = len(rows)
+                db.commit()
+            note(f"Google Maps: {run.searches} searches, {len(rows)} customs / logistics businesses in Chennai.")
+        if "osm" in (run.sources or []):
+            before = len(rows)
+            for el in fetch_osm(client):
+                row = osm_to_row(el)
+                if row:
+                    rows.setdefault(f"osm:{el.get('type')}/{el.get('id')}", row)
             run.found = len(rows)
-            db.commit()
-        note(f"{run.searches} Google searches, {run.found} customs / logistics businesses in Chennai.")
+            note(f"OpenStreetMap: {len(rows) - before} businesses.")
 
         with_site = [r for r in rows.values() if r.get("website")][:MAX_WEBSITES]
         robots: dict = {}

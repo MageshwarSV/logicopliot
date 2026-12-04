@@ -253,9 +253,25 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block"><span className={labelCls}>{label}</span>{children}</label>;
 }
 
+/** A Google Maps "Share" text -> name, address, area, phone, map link. Typed by a person in the app;
+ * nothing is fetched from Google. Lines: name, address, link (the order varies a little by phone). */
+function parseMapsShare(text: string): Partial<Record<"company" | "address" | "area" | "phone" | "source_ref", string>> {
+  const url = text.match(/https?:\/\/\S+/)?.[0] ?? "";
+  const lines = text.replace(url, "").split(/\r?\n/).map((l) => l.trim().replace(/^["“]|["”]$/g, "")).filter(Boolean);
+  if (!lines.length) return url ? { source_ref: url } : {};
+  const phone = text.match(/(?:\+91[\s-]?|\b0)?(?:[6-9]\d{4}[\s-]?\d{5}|44[\s-]?\d{4}[\s-]?\d{4})\b/)?.[0] ?? "";
+  const [company, ...rest] = lines.filter((l) => l !== phone);
+  const address = rest.join(", ");
+  const parts = address.split(",").map((p) => p.trim());
+  const at = parts.findIndex((p) => /chennai/i.test(p));
+  const area = at > 0 ? parts[at - 1] : "";
+  return { company, address, area, ...(phone ? { phone } : {}), ...(url ? { source_ref: url } : {}) };
+}
+
 function NewLeadView() {
   const nav = useNavigate();
-  const [f, setF] = useState({ company: "", phone: "", contact_name: "", contact_role: "", area: "", address: "", email: "", website: "", cb_license: "", notes: "" });
+  const [f, setF] = useState({ company: "", phone: "", contact_name: "", contact_role: "", area: "", address: "", email: "", website: "", cb_license: "", notes: "", source_ref: "" });
+  const [share, setShare] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [dup, setDup] = useState<S.Lead | null>(null);
   const [busy, setBusy] = useState(false);
@@ -276,6 +292,12 @@ function NewLeadView() {
     <form onSubmit={save} className="mx-auto max-w-2xl">
       <PageTitle title="New lead" sub="Only the company name is needed. Add what you know." />
       <div className="space-y-4">
+        <Card title="Paste from Google Maps">
+          <p className="mb-2 text-sm text-slate-500">In the Google Maps app open the broker, tap Share, Copy, then paste here.</p>
+          <textarea className={inputCls} rows={3} value={share} placeholder="Name, address and the maps link"
+                    onChange={(e) => { setShare(e.target.value); const m = parseMapsShare(e.target.value); setF((old) => ({ ...old, ...m })); }} />
+          {f.source_ref && <p className="mt-2 text-xs text-emerald-700">Filled from Google Maps. Check the details below.</p>}
+        </Card>
         <Card title="Company">
           <div className="space-y-4">
             <Field label="Company name *"><input className={inputCls} value={f.company} onChange={set("company")} /></Field>
@@ -931,6 +953,61 @@ function parseList(text: string): S.LeadIn[] {
   }).filter((r) => r.company);
 }
 
+/** The Chennai Customs licensed-broker list (PDF): read it, check the rows, import them. */
+function LicencePdfCard() {
+  const [rows, setRows] = useState<S.LeadIn[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  async function read(file: File | undefined) {
+    if (!file) return;
+    setBusy(true); setError(null); setDone(null); setRows(null);
+    try { setRows((await S.parseLicencePdf(file)).rows); }
+    catch (e) { setError(apiError(e, "Could not read the PDF.")); }
+    finally { setBusy(false); }
+  }
+  async function save() {
+    if (!rows) return;
+    setBusy(true); setError(null);
+    try {
+      const out = await S.importLeads(rows, "import");
+      setDone(`${out.added} added, ${out.updated} filled in (licence numbers), ${out.skipped} already there.`);
+      setRows(null);
+    } catch (e) { setError(apiError(e, "Import failed.")); }
+    finally { setBusy(false); }
+  }
+  return (
+    <Card title="Customs licence list (PDF)">
+      <p className="text-sm text-slate-600">
+        Upload the Chennai Customs list of licensed customs brokers. Every broker on it becomes a lead with its licence
+        number; brokers we already have get the licence number added.
+      </p>
+      <label className={cx(btnOutline, "mt-3 w-full cursor-pointer")}>
+        <UploadIcon className="h-5 w-5" />{busy ? "Reading…" : "Choose the PDF"}
+        <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={busy} onChange={(e) => { void read(e.target.files?.[0]); e.target.value = ""; }} />
+      </label>
+      <div className="mt-3 space-y-3">
+        <ErrorLine msg={error} />
+        {done && <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{done}</p>}
+        {rows && (
+          <>
+            <p className="text-sm text-slate-700">Found <b>{rows.length}</b> brokers. Check the first few:</p>
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+              {rows.slice(0, 8).map((r, i) => (
+                <div key={i} className="px-3 py-2 text-sm">
+                  <div className="font-medium text-slate-900">{r.company}</div>
+                  <div className="truncate text-xs text-slate-500">{[r.cb_license, r.address, r.phone].filter(Boolean).join(" · ")}</div>
+                </div>
+              ))}
+            </div>
+            <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy} onClick={save}>Import {rows.length} brokers</button>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function ImportView() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -945,8 +1022,9 @@ function ImportView() {
   }
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <PageTitle title="Import" sub="Collect brokers from Google Maps, or paste a list." />
+      <PageTitle title="Import" sub="Collect brokers automatically, upload the Customs licence list, or paste a list." />
       <CollectCard />
+      <LicencePdfCard />
       <Card title="Paste a list">
         <p className="mb-3 text-sm text-slate-600">
           Columns, in this order or named in a first header line: <span className="break-words font-mono text-xs text-slate-800">{IMPORT_COLS.join(", ")}</span>.
@@ -970,6 +1048,19 @@ function ImportView() {
   );
 }
 
+function SourceToggle({ on, disabled, onClick, title, sub }: { on: boolean; disabled?: boolean; onClick: () => void; title: string; sub: string }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled}
+            className={cx("flex w-full items-start gap-3 rounded-xl border p-3 text-left disabled:opacity-60",
+              on ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white")}>
+      <span className={cx("mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border",
+        on ? "border-violet-600 bg-violet-600 text-white" : "border-slate-300 bg-white")}>{on && <CheckIcon className="h-3.5 w-3.5" />}</span>
+      <span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{title}</span>
+        <span className="block text-xs text-slate-500">{sub}</span></span>
+    </button>
+  );
+}
+
 /** The collecting agent: Google Maps listings of Chennai customs brokers + their websites -> leads.
  * Everyone sees the runs; only the Super Admin starts one (it spends Google credit). */
 function CollectCard() {
@@ -977,6 +1068,8 @@ function CollectCard() {
   const { data, error, reload } = useLoad(S.getCollect);
   const [areas, setAreas] = useState<string[] | null>(null);
   const [cap, setCap] = useState(0);
+  const [useGoogle, setUseGoogle] = useState(true);
+  const [useOsm, setUseOsm] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const running = data?.runs.some((r) => r.status === "running");
@@ -988,49 +1081,60 @@ function CollectCard() {
   if (error) return <ErrorLine msg={error} />;
   if (!data) return <Loading />;
   const chosen = areas ?? data.areas;
-  const max = cap || data.max_searches;
+  const googleOk = data.configured && data.left_this_month > 0;
+  const perRun = Math.min(data.max_searches, data.left_this_month);
+  const max = Math.min(cap || perRun, perRun);
   const isAdmin = user?.role === "super_admin";
+  const google = useGoogle && googleOk;
+  const sources = [google && "google", useOsm && "osm"].filter(Boolean) as string[];
   async function start() {
     setBusy(true); setMsg(null);
-    try { await S.startCollect({ areas: chosen, terms: data!.terms, max_searches: max }); reload(); }
+    try { await S.startCollect({ areas: chosen, terms: data!.terms, max_searches: max, sources }); reload(); }
     catch (e) { setMsg(apiError(e, "Could not start.")); }
     finally { setBusy(false); }
   }
   return (
-    <Card title="Collect from Google Maps">
+    <Card title="Collect brokers automatically">
       <p className="text-sm text-slate-600">
-        Finds customs brokers and CHAs in the areas below on Google Maps, reads their own websites for email,
-        phone, services and licence number, and adds them to Leads as New (marked agent).
-        Firms we already have only get their missing details. JustDial, IndiaMART and LinkedIn are never used.
+        Finds customs brokers and CHAs in Chennai, reads their own websites for email, phone, services and licence
+        number, and adds them to Leads as New (marked agent). Firms we already have only get their missing details.
+        Free sources only.
       </p>
-      {!data.configured && (
-        <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Not switched on yet: the Google Places key is not set on this server (GOOGLE_PLACES_API_KEY in the server .env).
-        </p>
-      )}
-      {isAdmin && data.configured && (
+      {isAdmin && (
         <div className="mt-4 space-y-4">
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className={labelCls}>Areas ({chosen.length})</span>
-              <button type="button" className="text-sm font-semibold text-violet-700"
-                      onClick={() => setAreas(chosen.length === data.areas.length ? [] : data.areas)}>
-                {chosen.length === data.areas.length ? "Clear" : "All"}
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {data.areas.map((a) => (
-                <Chip key={a} active={chosen.includes(a)} onClick={() => setAreas(chosen.includes(a) ? chosen.filter((x) => x !== a) : [...chosen, a])}>{a}</Chip>
-              ))}
-            </div>
+          <div className="space-y-2">
+            <SourceToggle on={google} disabled={!googleOk} onClick={() => setUseGoogle(!useGoogle)} title="Google Maps listings"
+              sub={!data.configured ? "Off: the Google key is not set on this server (GOOGLE_PLACES_API_KEY)."
+                : `${data.left_this_month} of ${data.monthly_limit} free searches left this month. Never goes past the free amount.`} />
+            <SourceToggle on={useOsm} onClick={() => setUseOsm(!useOsm)} title="OpenStreetMap"
+              sub="Free open map data for all of Chennai. Fewer brokers than Google. © OpenStreetMap contributors." />
           </div>
-          <Field label={`Stop after this many Google searches (most ${data.max_searches})`}>
-            <input className={inputCls} inputMode="numeric" value={String(max)}
-                   onChange={(e) => setCap(Math.min(data.max_searches, Number(e.target.value.replace(/\D/g, "")) || 0))} />
-          </Field>
-          <p className="text-xs text-slate-500">Searches: {data.terms.join(", ")}. Each search returns up to 20 businesses.</p>
+          {google && (
+            <>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className={labelCls}>Google Maps areas ({chosen.length})</span>
+                  <button type="button" className="text-sm font-semibold text-violet-700"
+                          onClick={() => setAreas(chosen.length === data.areas.length ? [] : data.areas)}>
+                    {chosen.length === data.areas.length ? "Clear" : "All"}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {data.areas.map((a) => (
+                    <Chip key={a} active={chosen.includes(a)} onClick={() => setAreas(chosen.includes(a) ? chosen.filter((x) => x !== a) : [...chosen, a])}>{a}</Chip>
+                  ))}
+                </div>
+              </div>
+              <Field label={`Stop after this many Google searches (most ${perRun})`}>
+                <input className={inputCls} inputMode="numeric" value={String(max)}
+                       onChange={(e) => setCap(Math.min(perRun, Number(e.target.value.replace(/\D/g, "")) || 0))} />
+              </Field>
+              <p className="text-xs text-slate-500">Searches: {data.terms.join(", ")}. Each search returns up to 20 businesses.</p>
+            </>
+          )}
           <ErrorLine msg={msg} />
-          <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy || running || chosen.length === 0 || max < 1} onClick={start}>
+          <button type="button" className={cx(btnPrimary, "w-full")}
+                  disabled={busy || running || sources.length === 0 || (google && (chosen.length === 0 || max < 1))} onClick={start}>
             <SearchIcon className="h-5 w-5" />{running ? "Collecting…" : "Collect now"}
           </button>
         </div>
@@ -1046,7 +1150,7 @@ function CollectCard() {
                   r.status === "done" ? "bg-emerald-100 text-emerald-700" : r.status === "failed" ? "bg-rose-100 text-rose-700" : "bg-violet-100 text-violet-700")}>{r.status}</span>
               </div>
               <div className="mt-1 text-slate-600">
-                {r.searches} searches · {r.found} found · {r.websites_checked} websites · <b>{r.added} added</b> · {r.updated} filled in · {r.skipped} already there
+                {(r.sources ?? []).map((x) => (x === "osm" ? "OpenStreetMap" : "Google")).join(" + ")} · {r.searches} searches · {r.found} found · {r.websites_checked} websites · <b>{r.added} added</b> · {r.updated} filled in · {r.skipped} already there
               </div>
               {r.error && <div className="mt-1 text-rose-700">{r.error}</div>}
               {r.status === "running" && r.log.length > 0 && <div className="mt-1 text-xs text-slate-500">{r.log.at(-1)}</div>}
