@@ -13,6 +13,7 @@ import { ErpScreenMapView } from "../super-admin/ErpScreenMapPage";
 import * as api from "../../api/skills";
 import * as myApi from "../../api/mySkills";
 import { CustomerRequests } from "./CustomerRequests";
+import { ProposalBox } from "./ProposalBox";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
@@ -1288,6 +1289,22 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       onChanged();
     } catch (e) { setError(apiError(e, "Could not change the skill.")); }
   };
+  const [proposing, setProposing] = useState<string | null>(null);
+  const proposal = async (r: SkillRule, use: boolean) => {
+    if (use && !window.confirm(r.proposal?.action === "retire" ? `Retire "${r.title}"?`
+      : `Use Cargora's fix for "${r.title}"?\n\nThe skill changes and goes back to draft: test it on jobs and approve it again.`)) return;
+    setProposing(r.id); setError("");
+    try { replace({ ...(await api.decideProposal(r.id, use)) }); onChanged(); }
+    catch (e) { setError(apiError(e, "Could not save the decision.")); } finally { setProposing(null); }
+  };
+  const propose = async (r: SkillRule) => {
+    setProposing(r.id); setError("");
+    try {
+      const out = await api.proposeFix(r.id);
+      replace(out);
+      if (!out.proposal) setError(`No fix found for "${r.title}": the checked jobs show no clear value.`);
+    } catch (e) { setError(apiError(e, "Could not work out a fix.")); } finally { setProposing(null); }
+  };
   const toggle = async (r: SkillRule) => {
     if (r.active && r.status === "approved" && r.customer_applying
         && !window.confirm(`Switch off "${r.title}"?\n\nIt stops setting values on new jobs and is no longer checked against the ERP. Its status and history stay; switch it on again any time.`)) return;
@@ -1315,7 +1332,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     setSkipFor(null);
     onChanged();
   };
-  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove, notForSkills };
+  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove, notForSkills, proposal, propose, proposing };
 
   const primary = (r: SkillRule) => {
     const st = shownStatus(r);
@@ -1513,6 +1530,7 @@ type CardActions = {
   shown: string | null; setShown: (id: string | null) => void; said: string | null; setSaid: (id: string | null) => void;
   speaking: string | null; listen: (r: SkillRule) => void; supported: boolean;
   toggle: (r: SkillRule) => void; remove: (r: SkillRule) => void; notForSkills: (r: SkillRule) => void;
+  proposal: (r: SkillRule, use: boolean) => void; propose: (r: SkillRule) => void; proposing: string | null;
 };
 
 /** A learned skill's field can be marked "Not for skills" (its values are facts of one shipment). */
@@ -1648,11 +1666,15 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
           {r.status === "approved" && <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Back to draft</button>}
           {r.status !== "retired" ? <button type="button" className={btn} onClick={() => a.change(r, "retired")}>Retire</button>
             : <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Restore</button>}
+          {r.status === "paused" && !r.proposal && <button type="button" className={btn} disabled={a.proposing === r.id}
+            title="Cargora looks at what the ERP finally held on this skill's jobs and proposes a corrected skill" onClick={() => a.propose(r)}>
+            {a.proposing === r.id ? "Working it out…" : "Work out a fix"}</button>}
           {canSkip(r) && <button type="button" className={btn} title="This field's values are facts of each shipment (e.g. filled from tracking): never suggest a skill for it"
             onClick={() => a.notForSkills(r)}>Not for skills</button>}
           <button type="button" className={`${btn} !text-rose-600`} onClick={() => a.remove(r)}>Delete</button>
         </span>
       </div>
+      {r.proposal && <ProposalBox p={r.proposal} busy={a.proposing === r.id} canDecide onUse={() => a.proposal(r, true)} onDismiss={() => a.proposal(r, false)} />}
       {r.status !== "retired" && <Lifecycle r={r} />}
       </>}
       {r.test_result && a.shown === r.id && <TestPanel res={r.test_result} />}
@@ -1735,12 +1757,76 @@ function inActionNote(r: SkillRule) {
 /** One switch per customer: off = approved skills are only checked against the ERP's final values;
  *  on = they set values in that customer's ERP Excel (the job keeps what was read; a value the
  *  operator corrected by hand wins). Skills that are often wrong pause themselves. */
-type SwitchTab = "learn" | "run" | "history";
+type SwitchTab = "learn" | "run" | "history" | "mail";
 const SWITCH_TABS: { key: SwitchTab; label: string; icon: string }[] = [
   { key: "learn", label: "1. Learn from ERP", icon: "🗄" },
   { key: "run", label: "2. Eligibility & Run now", icon: "▶" },
   { key: "history", label: "3. History & Logs", icon: "🕘" },
+  { key: "mail", label: "4. Mail", icon: "✉" },
 ];
+
+/** Switches > Mail: the mailbox skill-request emails go out from (app/core/skill_notify.py). The
+ *  password is stored encrypted and never shown; leave it blank to keep the saved one. */
+function SkillsMailPanel() {
+  const [m, setM] = useState<api.SkillsMail | null>(null);
+  const [f, setF] = useState({ on: false, host: "", port: 465, user: "", from_addr: "", password: "" });
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState<"save" | "test" | null>(null);
+  const take = (x: api.SkillsMail) => { setM(x); setF({ on: x.on, host: x.host, port: x.port || 465, user: x.user, from_addr: x.from_addr, password: "" }); };
+  useEffect(() => { api.getSkillsMail().then(take).catch((e) => setMsg({ ok: false, text: apiError(e, "Could not load the mailbox.") })); }, []);
+  const save = async () => {
+    setBusy("save"); setMsg(null);
+    try {
+      take(await api.setSkillsMail({ on: f.on, host: f.host.trim(), port: Number(f.port) || 465, user: f.user.trim(), from_addr: f.from_addr.trim(),
+        ...(f.password ? { password: f.password } : {}) }));
+      setMsg({ ok: true, text: "Saved." });
+    } catch (e) { setMsg({ ok: false, text: apiError(e, "Could not save the mailbox.") }); } finally { setBusy(null); }
+  };
+  const test = async () => {
+    setBusy("test"); setMsg(null);
+    try { const out = await api.testSkillsMail(); setMsg({ ok: true, text: `A test mail went to ${out.sent_to} (${out.via}).` }); }
+    catch (e) { setMsg({ ok: false, text: apiError(e, "The test mail did not go out.") }); } finally { setBusy(null); }
+  };
+  const input = "mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950";
+  if (!m) return msg ? <p className="text-sm text-rose-600">{msg.text}</p> : <p className="text-sm text-slate-400">Loading…</p>;
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-start gap-4">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-xl dark:bg-violet-500/15">✉</span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skills mailbox</h3>
+          <p className="text-sm text-slate-500">Emails about skill requests go out from this mailbox: a request waiting for the Cargora team, a skill waiting for a
+            customer's Tenant Admin, and every yes / no. The counts in the menu work without it.</p>
+          <p className="mt-1 text-xs text-slate-400">
+            {m.changed_by ? <>Saved by {m.changed_by}{m.changed_at ? ` · ${formatDateTime(m.changed_at)}` : ""}. </> : "Not set yet. "}
+            {m.server_fallback ? "When this is off, the server's own mail settings are used." : "When this is off, no email goes out (the server has no mail settings)."}
+          </p>
+        </div>
+        <Switch on={f.on} busy={false} onClick={() => setF({ ...f, on: !f.on })} label={f.on ? "On" : "Off"} />
+      </div>
+      <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Mail server (SMTP host)
+          <input className={input} value={f.host} placeholder="smtp.example.com" onChange={(e) => setF({ ...f, host: e.target.value })} /></label>
+        <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Port
+          <input className={input} type="number" value={f.port} onChange={(e) => setF({ ...f, port: Number(e.target.value) })} />
+          <span className="text-xs font-normal text-slate-400">465 = SSL, 587 = STARTTLS</span></label>
+        <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Login (mailbox address)
+          <input className={input} value={f.user} autoComplete="off" onChange={(e) => setF({ ...f, user: e.target.value })} /></label>
+        <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Password
+          <input className={input} type="password" value={f.password} autoComplete="new-password"
+            placeholder={m.password_saved ? "Saved - leave blank to keep it" : "Not saved yet"} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
+        <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">From (shown to people)
+          <input className={input} value={f.from_addr} placeholder="Same as the login" onChange={(e) => setF({ ...f, from_addr: e.target.value })} /></label>
+      </div>
+      {msg && <p className={`mt-3 text-sm ${msg.ok ? "text-emerald-700" : "text-rose-600"}`}>{msg.text}</p>}
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" className={btn} disabled={busy !== null || !m.password_saved} title={!m.password_saved ? "Save the mailbox first" : undefined} onClick={test}>
+          {busy === "test" ? "Sending…" : "Send a test mail to me"}</button>
+        <button type="button" className={btnPrimary} disabled={busy !== null} onClick={save}>{busy === "save" ? "Saving…" : "Save"}</button>
+      </div>
+    </div>
+  );
+}
 
 /** Settings > Switches: every switch of self-learning, in four tabs - learning from the ERP (switch +
  *  schedule), applying skills per customer, the jobs eligible now with Run now, and the run history. */
@@ -1813,6 +1899,7 @@ function ApplyPanel() {
 
           {tab === "run" && <EligibleRunNow data={data} onStarted={() => void reload()} onEditSchedule={() => setTab("learn")} />}
           {tab === "history" && <NightRuns />}
+          {tab === "mail" && <SkillsMailPanel />}
         </>
       )}
     </section>

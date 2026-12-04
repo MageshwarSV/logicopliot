@@ -4,6 +4,7 @@ import { AppShell } from "../../components/AppShell";
 import * as api from "../../api/mySkills";
 import type { MySkill, MySkills, SkillCardDraft, SkillForm, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
+import { ProposalBox } from "../skills/ProposalBox";
 import { TestPanel } from "../skills/SkillStudio";
 import { formatDateTime } from "../../utils/dateTime";
 
@@ -38,6 +39,25 @@ function Switch({ on, label }: { on: boolean; label: string }) {
 
 const ask = (q: string) => window.prompt(q, "");   // null = cancelled
 
+/** Read a skill aloud (the browser's own voice, Indian English). */
+function useListen() {
+  const [speaking, setSpeaking] = useState<string | null>(null);
+  useEffect(() => () => { window.speechSynthesis?.cancel(); }, []);
+  const listen = (r: MySkill) => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.cancel();
+    if (speaking === r.id) { setSpeaking(null); return; }
+    const u = new SpeechSynthesisUtterance([r.title, r.plain !== r.title ? r.plain : ""].filter(Boolean).join(". "));
+    u.lang = "en-IN";
+    u.rate = 0.95;
+    u.onend = u.onerror = () => setSpeaking((x) => (x === r.id ? null : x));
+    setSpeaking(r.id);
+    synth.speak(u);
+  };
+  return { speaking, listen, supported: typeof window !== "undefined" && "speechSynthesis" in window };
+}
+
 export function MySkillsPage() {
   const [data, setData] = useState<MySkills | null>(null);
   const [error, setError] = useState("");
@@ -45,6 +65,7 @@ export function MySkillsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [editing, setEditing] = useState<MySkill | "new" | null>(null);
+  const { speaking, listen, supported } = useListen();
 
   const load = () => api.getMySkills().then(setData).catch((e) => setError(apiError(e, "Could not load the skills.")));
   useEffect(() => { void load(); }, []);
@@ -194,6 +215,12 @@ export function MySkillsPage() {
                 const myTeamReq = teamWaiting.find((q) => q.rule_id === r.id);
                 return (
                   <SkillCard key={r.id} n={i + 1} r={r} head={head} busy={busy} shown={shown === r.id} onShow={() => setShown(shown === r.id ? null : r.id)}
+                    onListen={supported ? () => listen(r) : undefined} speaking={speaking === r.id}
+                    onProposal={(use) => {
+                      if (use && !window.confirm(r.proposal?.action === "retire" ? `Retire "${r.title}"?`
+                        : `Use Cargora's fix for "${r.title}"?\n\nThe skill changes and goes back to draft: test it again and send it for approval.`)) return;
+                      void run(`proposal:${r.id}`, () => api.decideMyProposal(r.id, use), "Could not save the decision.");
+                    }}
                     onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => setEditing(r)} onRetire={() => retire(r)}
                     onStop={() => stop(r)} onResume={() => resume(r)} onNever={() => never(r)}
                     onWithdraw={r.waiting && r.waiting.kind !== "stop" && (head || r.mine) ? () => withdraw(r.waiting as { id: string }) : undefined}
@@ -240,8 +267,9 @@ function Summary({ rules }: { rules: MySkill[] }) {
   );
 }
 
-function SkillCard({ n, r, head, busy, shown, onShow, onTest, onSubmit, onChange, onRetire, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
+function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
   n: number; r: MySkill; head: boolean; busy: string | null; shown: boolean; onShow: () => void; onTest: () => void; onSubmit: () => void;
+  onListen?: () => void; speaking?: boolean; onProposal: (use: boolean) => void;
   onChange: () => void; onRetire: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
   onWithdraw?: () => void; onForward?: () => void; onSendBack?: () => void;
 }) {
@@ -262,6 +290,8 @@ function SkillCard({ n, r, head, busy, shown, onShow, onTest, onSubmit, onChange
         {r.status === "approved" && !r.active && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">Stopped</span>}
         {r.status === "approved" && r.active && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{r.customer_applying ? "Live - filling jobs" : "Approved - checked only"}</span>}
         <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
+        {onListen && <button type="button" className="ml-auto rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+          onClick={onListen}>{speaking ? "■ Stop" : "▶ Listen"}</button>}
       </div>
       {r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
@@ -308,6 +338,8 @@ function SkillCard({ n, r, head, busy, shown, onShow, onTest, onSubmit, onChange
           </span>
         </div>
       )}
+      {r.own && r.proposal && <ProposalBox p={r.proposal} busy={busy === `proposal:${r.id}`} canDecide={r.can_work && free}
+        onUse={() => onProposal(true)} onDismiss={() => onProposal(false)} />}
       {!r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
       {shown && r.test_result && <TestPanel res={r.test_result} />}
       {shown && r.note && (

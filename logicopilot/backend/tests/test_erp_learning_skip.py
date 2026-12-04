@@ -120,3 +120,41 @@ def test_what_changed_greys_a_marked_field_and_leaves_it_out_of_the_totals(clien
     finally:
         db_session.delete(m)
         db_session.commit()
+
+
+def test_not_sure_differences_wait_for_a_person(client, db_session):
+    """2026-12-05: a difference that may be the ERP's spelling ("3" -> "3 (3)", "NOS" -> "NUMBERS") is
+    "Not sure": nothing is learned from it until a person sorts it; "format" can remember the pair."""
+    from app.core import erp_learning as el
+    from app.models.erp_learning import ErpCorrection, ErpValueMap
+    from app.models.user import SUPER_ADMIN
+    from tests.conftest import login, make_user
+
+    kw = {"erp_name": "Live IMPEX Pro", "tenant_id": "tX"}
+    assert el.sort_difference(db_session, {"sent": "3", "final": "3 (3)", "kind": "changed"}, **kw) == "unsure"
+    assert el.sort_difference(db_session, {"sent": "NOS", "final": "NUMBERS", "kind": "changed"}, **kw) == "unsure"
+    assert el.sort_difference(db_session, {"sent": "12", "final": "15", "kind": "changed"}, **kw) == "business"
+    assert el.sort_difference(db_session, {"sent": "CIF", "final": "FOB", "kind": "changed"}, **kw) == "business"
+
+    t, g = _template(db_session)
+    jobs = [_job(db_session, t, g, f"BLR/AI/{i}", NOKIA, "0.018") for i in range(3)]
+    for j in jobs:
+        db_session.add(ErpCorrection(tenant_id=t.id, job_id=j.id, job_reference=j.reference, template_id=g.id, importer=NOKIA,
+                                     stream="Air Import", erp_name="Live IMPEX Pro", job_field="unit", sent_value="NOS",
+                                     final_value="NUMBERS", kind="changed", nature="unsure"))
+    db_session.commit()
+    assert sg.find_patterns(db_session, tenant_id=t.id) == []                     # never learned while unsure
+    make_user(db_session, role=SUPER_ADMIN, email="sa-unsure@x.com")
+    login(client, "sa-unsure@x.com")
+    assert client.get("/api/v1/erp-learning/summary", params={"template_id": g.id}).json()["unsure"] == 3
+    pile = client.get("/api/v1/erp-learning/unsure", params={"template_id": g.id}).json()
+    assert len(pile) == 1 and pile[0]["jobs"] == 3 and pile[0]["customer"] == t.name
+    out = client.post("/api/v1/erp-learning/unsure/decide", json={"correction_id": pile[0]["id"], "nature": "format"}).json()
+    assert out == {"sorted": 3, "nature": "format", "map_saved": True}
+    m = db_session.query(ErpValueMap).filter(ErpValueMap.tenant_id == t.id, ErpValueMap.cargora_value == "NOS").one()
+    assert m.status == "confirmed" and m.erp_value == "NUMBERS"
+    assert el.sort_difference(db_session, {"sent": "NOS", "final": "NUMBERS", "kind": "changed"},
+                              erp_name="Live IMPEX Pro", tenant_id=t.id) == "format"     # sorts itself next time
+    assert client.get("/api/v1/erp-learning/unsure", params={"template_id": g.id}).json() == []
+    db_session.delete(m)
+    db_session.commit()

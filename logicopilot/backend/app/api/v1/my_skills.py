@@ -24,6 +24,7 @@ Studio > Apply to jobs). Everything here is limited to the user's own company. W
   POST /my-skills/{id}/test               run it on the company's recent jobs (changes nothing)
   POST /my-skills/{id}/submit             send it for approval (to the Tenant Admin, or to Cargora)
   POST /my-skills/{id}/retire             a draft that is not right (it never ran on a job)
+  POST /my-skills/{id}/proposal           a paused skill's proposed fix: use it / dismiss it
   POST /my-skills/{id}/stop               Tenant Admin: stop a live skill now (Cargora reviews)
   POST /my-skills/{id}/resume             Tenant Admin: ask to switch a stopped skill on again
   POST /my-skills/{id}/not-for-skills     Tenant Admin: ask that this field is never a skill
@@ -498,6 +499,26 @@ def my_retire(rule_id: str, payload: NoteIn, db: Session = Depends(get_db), user
     r.status = "retired"
     db.commit()
     logger.info("my skills: %s set %s aside (%s) %s", user.email, r.id, t.name, payload.note[:200])
+    return _one(db, r, t, user)
+
+
+class UseIn(BaseModel):
+    use: bool
+
+
+@router.post("/{rule_id}/proposal")
+def my_proposal(rule_id: str, payload: UseIn, db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """A paused skill's proposed fix: use it (the skill changes and goes back to draft - test it and
+    send it for approval again) or dismiss it."""
+    from app.core import skill_fix
+
+    t = _allowed(db, user)
+    r = _own(db, t, rule_id)
+    _mine_to_work_on(r, user)
+    try:
+        (skill_fix.use if payload.use else skill_fix.dismiss)(db, r, by=_name(user))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return _one(db, r, t, user)
 
 

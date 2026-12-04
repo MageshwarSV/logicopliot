@@ -31,6 +31,10 @@ See app/core/skill_library.py.
   DELETE /skills/not-for-skills/{id}    learning may suggest that field again
   GET   /skills/requests?status=        customers' requests (My Skills) waiting for the SaaS Admin
   POST  /skills/requests/{id}/decide    the SaaS Admin's final yes / no on one
+  POST  /skills/rules/{id}/proposal     a paused skill's proposed fix: use it / dismiss it
+  POST  /skills/rules/{id}/propose      work out a fix for a paused skill now
+  GET/PUT /skills/mail                  the mailbox Skills notices are sent from (password never shown)
+  POST  /skills/mail/test               send a test mail to yourself
 """
 from __future__ import annotations
 
@@ -84,6 +88,7 @@ def _rule_out(r: SkillRule, skills: dict[str, Skill], tenants: dict[str, str],
         "tested_at": r.tested_at.isoformat() if r.tested_at else None, "test_result": r.test_result,
         "testable": sl.testable(r) == "", "untestable_reason": sl.testable(r),
         "applies_to": r.applies_to, "priority": r.priority, "status": r.status, "active": bool(r.active),
+        "proposal": r.proposal if (r.proposal or {}).get("status") == "open" else None,
         "taught_by_name": r.taught_by_name, "approved_by_name": r.approved_by_name,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "updated_at": r.updated_at.isoformat() if r.updated_at else None,
@@ -1252,3 +1257,116 @@ def decide_request(request_id: str, payload: DecideIn, db: Session = Depends(get
     logging.getLogger(__name__).warning("skill request %s (%s, %s) %s by %s", x.id, x.kind, t.name if t else x.tenant_id,
                                         x.status.upper(), user.email)
     return request_out(x, {r.id: r} if r else {}, {t.id: t.name} if t else {})
+
+
+# ------------------------------------------------------------------------------ paused skill: proposed fix
+
+class ProposalIn(BaseModel):
+    use: bool
+
+
+@router.post("/rules/{rule_id}/proposal")
+def rule_proposal(rule_id: str, payload: ProposalIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Use the proposed fix (the skill changes and goes back to draft - test and approve it again) or
+    dismiss it (the skill stays paused; no more proposals for it)."""
+    from app.core import skill_fix
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    try:
+        (skill_fix.use if payload.use else skill_fix.dismiss)(db, r, by=user.full_name or user.email or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return _rule_out(r, {s.id: s for s in db.query(Skill).all()}, {t.id: t.name for t in db.query(Tenant).all()}, _template_names(db))
+
+
+@router.post("/rules/{rule_id}/propose")
+def rule_propose(rule_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Work out a fix for a paused skill now (the learning run does it by itself at its end)."""
+    from app.core import skill_fix
+
+    r = db.get(SkillRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    if r.status != "paused":
+        raise HTTPException(status_code=400, detail="Only a paused skill gets a proposed fix.")
+    fix = skill_fix.propose(db, r)
+    if fix is None:
+        raise HTTPException(status_code=422, detail="No fix found: the checked jobs show no clear pattern (or too few jobs yet).")
+    return _rule_out(r, {s.id: s for s in db.query(Skill).all()}, {t.id: t.name for t in db.query(Tenant).all()}, _template_names(db))
+
+
+# ------------------------------------------------------------------------------ Skills mailbox
+
+class MailIn(BaseModel):
+    on: bool = True
+    host: str = Field(default="", max_length=255)
+    port: int = 465
+    user: str = Field(default="", max_length=255)
+    from_addr: str = Field(default="", max_length=255)
+    password: str | None = Field(default=None, max_length=500)    # None / "" = keep the saved one
+
+
+def _mail_out(db: Session) -> dict:
+    from app.core import support_alerts
+    from app.core.system_settings import get_system_settings
+
+    ss = get_system_settings(db)
+    c = ss.notify_smtp or {}
+    return {"on": bool(c.get("on")), "host": c.get("host", ""), "port": int(c.get("port") or 465), "user": c.get("user", ""),
+            "from_addr": c.get("from", ""), "password_saved": bool(ss.notify_smtp_password_encrypted),
+            "changed_by": c.get("changed_by", ""), "changed_at": c.get("changed_at"),
+            "server_fallback": support_alerts.email_configured()}
+
+
+@router.get("/mail")
+def skills_mail(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """The mailbox Skills notices go out from. The password is never sent back - only whether one is saved."""
+    return _mail_out(db)
+
+
+@router.put("/mail")
+def set_skills_mail(payload: MailIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    import logging
+    from datetime import datetime, timezone
+
+    from app.core.mail_crypto import encrypt_secret
+    from app.core.system_settings import get_system_settings
+
+    if payload.port not in (465, 587, 25, 2525):
+        raise HTTPException(status_code=400, detail="Port: 465 (SSL) or 587 (STARTTLS).")
+    if payload.on and not payload.host.strip():
+        raise HTTPException(status_code=400, detail="The mail server (host) is needed.")
+    ss = get_system_settings(db)
+    ss.notify_smtp = {"on": payload.on, "host": payload.host.strip(), "port": payload.port, "user": payload.user.strip(),
+                      "from": payload.from_addr.strip() or payload.user.strip(), "changed_by": user.full_name or user.email or "",
+                      "changed_at": datetime.now(timezone.utc).isoformat()}
+    if payload.password:
+        ss.notify_smtp_password_encrypted = encrypt_secret(payload.password)
+    db.commit()
+    logging.getLogger(__name__).info("Skills mailbox saved by %s (%s, on=%s)", user.email, payload.host, payload.on)
+    return _mail_out(db)
+
+
+@router.post("/mail/test")
+def test_skills_mail(db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Send a test mail to the signed-in Super Admin through the saved mailbox (or the server's)."""
+    from app.core import skill_notify, support_alerts
+
+    cfg = skill_notify.mail_config(db)
+    subject, body = "[Cargora Skills] Test mail", "This is a test. Skills notices will come from this mailbox."
+    try:
+        if cfg is not None:
+            skill_notify.send_with(cfg, [user.email], subject, body)
+            via = cfg["from"]
+        elif support_alerts.email_configured():
+            support_alerts.send_email([user.email], subject, body)
+            via = "the server's SMTP settings"
+        else:
+            raise HTTPException(status_code=400, detail="No mailbox saved yet (and none on the server).")
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - show the mail server's own answer
+        raise HTTPException(status_code=502, detail=f"The mail server said: {type(exc).__name__}: {str(exc)[:200]}")
+    return {"sent_to": user.email, "via": via}

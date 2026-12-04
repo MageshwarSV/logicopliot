@@ -111,3 +111,8 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # "every_minutes": 60, "batch": 5, "streams": {"Air Import": 2}} (stream -> days after sending;
     # a stream left out is not learned). NULL = the .env defaults (app/core/erp_learning.schedule).
     erp_learning_schedule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The mailbox Skills notices are sent from (Skill Studio > Switches > Mail; app/core/skill_notify.py):
+    # {"host", "port", "user", "from", "on"}. The password is kept encrypted (mail_crypto) on its own
+    # column. NULL = the server's SMTP_* settings.
+    notify_smtp: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    notify_smtp_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)

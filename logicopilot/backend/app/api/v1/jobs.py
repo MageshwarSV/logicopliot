@@ -14266,3 +14266,28 @@ def dedupe_field_values(
             removed += 1
     db.commit()
     return {"ok": True, "removed": removed}
+
+
+@router.get("/jobs/{job_id}/skill-marks")
+def job_skill_marks(
+    job_id: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN, GK2, MANAGER)),
+) -> dict:
+    """"Set by skill" on the job screen (2026-12-05): the fields approved skills set in this job's ERP
+    Excel (app/core/skill_apply.py - the job itself keeps what was read), with the skill that set each
+    one and why, and - once the ERP's final data is in - whether the ERP kept it. Empty when no skill
+    set anything (the customer is not switched on, or no skill matched)."""
+    from app.api.v1.skills import _origin
+    from app.models.skill import SkillJobCheck, SkillRule
+
+    job = _load_job(db, job_id, scope, user)
+    rows = (db.query(SkillJobCheck, SkillRule).join(SkillRule, SkillRule.id == SkillJobCheck.rule_id)
+            .filter(SkillJobCheck.job_id == job.id, SkillJobCheck.applied.is_(True)).all())
+    return {"marks": [{
+        "field": c.job_field, "field_display": r.job_field_display or c.job_field,
+        "before": c.before_value, "value": c.skill_value, "rule_id": r.id,
+        "title": r.title, "plain": r.plain, "origin": _origin(r), "party_name": r.party_name or "",
+        "verdict": c.verdict, "final": c.final_value if c.verdict else "",
+    } for c, r in sorted(rows, key=lambda x: (x[1].job_field_display or x[0].job_field).casefold())]}

@@ -63,3 +63,4 @@ export const getSkillRequests = (status: "pending" | "all" = "pending") =>
   apiClient.get<{ requests: SkillRequest[]; waiting: number }>("/skills/requests", { params: { status } }).then((r) => r.data);
 export const decideSkillRequest = (id: string, approve: boolean, answer = "") =>
   apiClient.post<SkillRequest>(`/skills/requests/${id}/decide`, { approve, answer }).then((r) => r.data);
+export const decideMyProposal = (id: string, use: boolean) => apiClient.post<MySkill>(`/my-skills/${id}/proposal`, { use }).then((r) => r.data);

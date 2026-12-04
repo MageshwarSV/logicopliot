@@ -18,7 +18,8 @@ ErpValueMap     the ERP map's value formats: Cargora's value -> how this ERP wri
 
 A difference between SENT and FINAL is sorted (ErpCorrection.nature): "format" = same meaning,
 written the ERP's way (belongs in ErpValueMap); "business" = the value itself changed (a skill
-may be learned from it); "" = not sorted yet.
+may be learned from it); "unsure" = may be the ERP's way, the code cannot tell - a person sorts it
+(What changed > Not sure); "" = not sorted yet.
 
 Nothing in the job pipeline or the ERP robot reads or writes these tables. Rows older than the
 retention (default 6 months, ERP_LEARNING_RETENTION_DAYS) are removed by
@@ -77,7 +78,7 @@ class ErpCorrection(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     sent_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
     final_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
     kind: Mapped[str] = mapped_column(String(10), nullable=False, default="changed")
-    nature: Mapped[str] = mapped_column(String(10), nullable=False, default="")   # business | format | ""
+    nature: Mapped[str] = mapped_column(String(10), nullable=False, default="")   # business | format | unsure | ""
     run_id: Mapped[str] = mapped_column(String(36), nullable=False, default="", index=True)
 
 
