@@ -7,24 +7,27 @@ Vishay invoices of MAA/AI/36014 (production, 3 Dec 2026) gave the right invoice 
 in 24 as scanned and 24 in 24 turned upright - same AI, same prompt. No prompt wording fixes a
 sideways read (tested 0/16 on MAA/AI/35896's invoices); turning the page does.
 
-How - no new AI call, no OCR:
-  1. Classification already shows every page of a mail or Smart Upload to the AI on its own
-     (classify_page_image). That same call is also asked how many degrees the page must turn
-     clockwise to read normally (TURN_QUESTION) - a few words more in an answer it gives anyway.
-  2. A free check on our own server guards that answer (lines_run): printed lines make the ink
-     measured ACROSS them jump line by line and stay smooth ALONG them, so plain pixel counting
-     tells "lines run across the page" (upright or upside down) from "lines run up and down"
-     (sideways). A turn is kept only when the two agree; anything else - no answer, 0, the two
-     disagree, a page with too little print to tell - leaves the page exactly as before.
-  3. The agreed turn is written beside that page's picture (record). When the page is saved into
-     the job's own document PDF, the matching PDF page is turned (turn_document) - a page
-     setting, not a re-drawn picture - so every picture made from it afterwards is upright: the
-     field reading, the Document Preview, Print pages, re-extraction. The mail's original
-     attachment is never touched.
-
-Tested before building: the AI named the turn right 48/48 and the pixel check 48/48 (12 real
-invoices, each shown upright, upside down and sideways both ways), with no case near the line
-(sideways at most 0.72, upright at least 1.39).
+How - no new AI call, no OCR. Each of the two checks only answers the question it never gets wrong:
+  1. A free check on our own server (lines_run): printed lines make the ink measured ACROSS
+     them jump line by line and stay smooth ALONG them, so plain pixel counting tells "lines run
+     across the page" (upright or upside down) from "lines run up and down" (sideways). 48/48
+     on real invoices, no case near the line (sideways at most 0.72, upright at least 1.39).
+  2. Classification already shows every page of a mail or Smart Upload to the AI on its own
+     (classify_page_image). A page the pixel check finds sideways is shown to it already turned
+     a quarter (image_for_ai), so it is then either upright or upside down. The same call is
+     also asked how many degrees the page must turn (TURN_QUESTION) - a few words more in an
+     answer it gives anyway - and between upright and upside down it was right every time.
+     Left against right is exactly what the AI could NOT be trusted with on its own: inside the
+     classification call it called a page needing 270 degrees "90" 7 times in 27, and once
+     turned an MAA/AI/36014 invoice the wrong way, upside down (SIT, 2026-12-04).
+  3. record keeps a turn only when the answers fit together: a sideways page is turned a quarter
+     (plus a half if the AI says the quarter-turned page is upside down); a page whose lines run
+     across is turned only when the AI says it is upside down. Anything else - no answer, an
+     answer that does not fit, a page with too little print to tell - leaves it exactly as it is.
+  4. When the page is saved into the job's own document PDF, the matching PDF page is turned
+     (turn_document) - a page setting, not a re-drawn picture - so every picture made from it
+     afterwards is upright: the field reading, the Document Preview, Print pages, re-extraction.
+     The mail's original attachment is never touched.
 """
 from __future__ import annotations
 
@@ -85,21 +88,48 @@ def lines_run(image_path: Path) -> str | None:
     return None
 
 
-def agreed_turn(answer, image_path: Path) -> int:
-    """The AI's turn for this page if the pixel check agrees with it, else 0."""
+def image_for_ai(image_path: Path) -> tuple[bytes, int, str | None]:
+    """(picture bytes to show the classification AI, the turn already given to them, lines_run).
+    A page whose lines run up and down is shown turned a quarter clockwise, so the AI only has to
+    tell upright from upside down; every other page is shown exactly as it is. Never raises - on
+    any trouble the picture goes as it is, with nothing turned."""
+    raw = Path(image_path).read_bytes()
     try:
-        turn = int(float(answer)) % 360
+        lines = lines_run(image_path)
+        if lines != "updown":
+            return raw, 0, lines
+        import io
+
+        from PIL import Image
+
+        with Image.open(image_path) as im:
+            turned = im.rotate(-90, expand=True)          # a quarter turn clockwise
+        out = io.BytesIO()
+        turned.save(out, format="PNG")
+        return out.getvalue(), 90, lines
+    except Exception:  # noqa: BLE001
+        logger.exception("page turn: could not prepare %s for the AI - shown as it is", image_path)
+        return raw, 0, None
+
+
+def agreed_turn(answer, pre_turn: int = 0, lines: str | None = None) -> int:
+    """The turn this page gets, from the AI's "turn" answer about the picture it was shown
+    (already turned `pre_turn` by image_for_ai) and the pixel check's `lines`. The AI is trusted
+    only on upright (0) against upside down (180):
+      - a sideways page (pre_turn 90): 0 -> 90, 180 -> 270; any other answer -> 0 (left alone);
+      - lines running across (pre_turn 0): 180 -> 180, anything else -> 0;
+      - lines unclear: 0, whatever the AI says."""
+    try:
+        said = int(float(answer)) % 360
     except (TypeError, ValueError):
         return 0
-    if turn not in TURNS:
+    if pre_turn == 90 and lines == "updown":
+        if said in (0, 180):
+            return (90 + said) % 360
+        logger.info("page turn: a sideways page still looked sideways to the AI (%s) - left as it is", said)
         return 0
-    lines = lines_run(image_path)
-    if turn in (90, 270) and lines == "updown":
-        return turn
-    if turn == 180 and lines == "across":
-        return turn
-    logger.info("page turn: AI said %s for %s but the page's lines run %s - left as it is",
-                turn, image_path.name, lines or "unclear")
+    if pre_turn == 0 and lines == "across" and said == 180:
+        return 180
     return 0
 
 
@@ -107,11 +137,12 @@ def _sidecar(image_path: Path) -> Path:
     return image_path.with_name(image_path.name + SIDECAR_SUFFIX)
 
 
-def record(image_path: Path, answer) -> int:
-    """Called by classification with the AI's "turn" answer for this page picture. Writes the
-    agreed turn beside the picture (or clears an old one) and returns it. Never raises."""
+def record(image_path: Path, answer, pre_turn: int = 0, lines: str | None = None) -> int:
+    """Called by classification with the AI's "turn" answer for this page picture (shown to it
+    already turned `pre_turn` - see image_for_ai). Writes the agreed turn beside the picture (or
+    clears an old one) and returns it. Never raises."""
     try:
-        turn = agreed_turn(answer, image_path)
+        turn = agreed_turn(answer, pre_turn, lines)
         side = _sidecar(image_path)
         if turn:
             side.write_text(str(turn), encoding="utf-8")
