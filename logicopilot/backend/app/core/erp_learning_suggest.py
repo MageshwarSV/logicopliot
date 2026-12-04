@@ -24,7 +24,9 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models.erp_learning import ErpCorrection, ErpJobSnapshot, ErpLearningRun
+import re
+
+from app.models.erp_learning import ErpCorrection, ErpJobSnapshot, ErpLearningRun, ErpSkipField
 
 LEARNED_SKILL_KEY = "learned_from_erp"
 LEARNED_BY = "Cargora ERP learning"
@@ -156,6 +158,46 @@ def _learned_skill(db: Session):
     return db.query(Skill).filter(Skill.key == LEARNED_SKILL_KEY).first()
 
 
+# ---- fields that are never a skill (2026-12-04)
+
+_DATE = re.compile(r"^\s*(\d{1,2}[-/. ](\d{1,2}|[A-Za-z]{3,9})[-/. ]\d{2,4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(\s+\d{1,2}:\d{2}(:\d{2})?)?\s*$")
+ONE_SHIPMENT_DAYS = 2      # agreeing jobs all sent within this many days = most likely one flight / vessel
+
+
+def looks_like_date(value: str) -> bool:
+    """A fixed date is never a skill - a date is a fact of one shipment (20-Nov-2026, 2026-11-20 ...)."""
+    return bool(_DATE.match(str(value or "")))
+
+
+def skip_marks(db: Session) -> list[ErpSkipField]:
+    return db.query(ErpSkipField).all()
+
+
+def skipped_by(marks: list[ErpSkipField], *, tenant_id: str, template_id: str, job_field: str,
+               standard_field: str = "") -> ErpSkipField | None:
+    """The "Not for skills" mark that covers this field here, if any."""
+    jf, sf = (job_field or "").strip().casefold(), (standard_field or "").strip().casefold()
+    for m in marks:
+        if m.tenant_id and m.tenant_id != tenant_id:
+            continue
+        if m.template_id and m.template_id != template_id:
+            continue
+        if (m.job_field and m.job_field.strip().casefold() == jf) or (m.standard_field and sf and m.standard_field.strip().casefold() == sf):
+            return m
+    return None
+
+
+def one_shipment(db: Session, job_ids: set[str]) -> bool:
+    """Did every agreeing job go to the ERP within ONE_SHIPMENT_DAYS? Then they most likely share one
+    flight / vessel, and a shared value is a coincidence, not a pattern - wait for jobs of other days."""
+    from app.models.job import Job
+
+    when = [w for (w,) in db.query(Job.erp_submitted_at).filter(Job.id.in_(list(job_ids))).all() if w]
+    if len(when) < 2:
+        return False
+    return (max(when) - min(when)).total_seconds() < ONE_SHIPMENT_DAYS * 86400
+
+
 def suggest_skills(db: Session, *, tenant_id: str | None = None, dry_run: bool = False,
                    min_jobs: int | None = None, min_share: float | None = None) -> dict:
     """6.2 - every pattern not suggested before becomes a draft skill. dry_run: list only."""
@@ -164,7 +206,8 @@ def suggest_skills(db: Session, *, tenant_id: str | None = None, dry_run: bool =
 
     patterns = find_patterns(db, tenant_id=tenant_id, min_jobs=min_jobs, min_share=min_share)
     out = {"patterns": len(patterns), "created": [], "updated": [], "already": 0, "rejected_before": 0,
-           "dry_run": dry_run}
+           "not_for_skills": 0, "fixed_date": 0, "one_shipment": 0, "dry_run": dry_run}
+    marks = skip_marks(db)
     if not patterns:
         return out
     run = None
@@ -175,6 +218,16 @@ def suggest_skills(db: Session, *, tenant_id: str | None = None, dry_run: bool =
     skill = None if dry_run else _learned_skill(db)
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     for p in patterns:
+        if skipped_by(marks, tenant_id=p["tenant_id"], template_id=p["template_id"], job_field=p["job_field"],
+                      standard_field=p.get("standard_field", "")):
+            out["not_for_skills"] += 1                # marked "Not for skills": never, whatever the value
+            continue
+        if looks_like_date(p["value"]):
+            out["fixed_date"] += 1                    # a fixed date is a shipment fact, never a skill
+            continue
+        if one_shipment(db, {c.job_id for c in p["corrected"]}):
+            out["one_shipment"] += 1                  # one flight / vessel: wait for jobs of other days
+            continue
         same_scope = (db.query(SkillRule).filter(SkillRule.tenant_id == p["tenant_id"], SkillRule.template_id == p["template_id"],
                                                  SkillRule.job_field == p["job_field"],
                                                  SkillRule.party_name == p["importer"]).all())
@@ -229,7 +282,9 @@ def suggest_skills(db: Session, *, tenant_id: str | None = None, dry_run: bool =
     if run is not None:
         run.status, run.finished_at = "done", datetime.now(timezone.utc)
         run.counts = {"patterns": out["patterns"], "created": len(out["created"]), "updated": len(out["updated"]),
-                      "already": out["already"], "rejected_before": out["rejected_before"]}
+                      "already": out["already"], "rejected_before": out["rejected_before"],
+                      "not_for_skills": out["not_for_skills"], "fixed_date": out["fixed_date"],
+                      "one_shipment": out["one_shipment"]}
         run.report = {"created": out["created"][:100], "updated": out["updated"][:100]}
         db.commit()
     return out

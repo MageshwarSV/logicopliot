@@ -25,6 +25,9 @@ See app/core/skill_library.py.
   PUT   /skills/rules/{id}/active       one skill's own Active / Off switch
   DELETE /skills/rules/{id}             delete a skill (and its per-job checks)
   PUT   /skills/learning/schedule       hours, how often, jobs per run, streams (+ days after sending)
+  GET   /skills/not-for-skills          fields learning never makes a skill of (IGM Date, ...)
+  POST  /skills/not-for-skills          mark one (from a skill card); its waiting learned drafts retire
+  DELETE /skills/not-for-skills/{id}    learning may suggest that field again
 """
 from __future__ import annotations
 
@@ -1056,3 +1059,89 @@ def apply_all_off(db: Session = Depends(get_db), user: User = Depends(_admin)) -
     db.commit()
     logging.getLogger(__name__).info("skills apply OFF for all (%d customers) by %s", n, user.email)
     return {"switched_off": n}
+
+
+# ---------------------------------------------------------------- fields that are never a skill
+
+class SkipFieldIn(BaseModel):
+    rule_id: str = ""                # mark the field of this skill (its customer / template come with it)
+    job_field: str = ""              # or name the field directly
+    scope: str = "all"               # all = every customer | customer = this skill's customer | template
+    reason: str = ""
+
+
+def _skip_out(db: Session, m) -> dict:
+    from app.models.template_group import TemplateGroup
+
+    t = db.get(Tenant, m.tenant_id) if m.tenant_id else None
+    g = db.get(TemplateGroup, m.template_id) if m.template_id else None
+    return {"id": m.id, "job_field": m.job_field, "standard_field": m.standard_field,
+            "customer": t.name if t else "", "template": g.name if g else "",
+            "scope": "template" if m.template_id else "customer" if m.tenant_id else "all",
+            "reason": m.reason, "set_by": m.set_by_name, "at": m.created_at.isoformat() if m.created_at else None}
+
+
+@router.get("/not-for-skills")
+def not_for_skills(db: Session = Depends(get_db), _u: User = Depends(_admin)) -> list[dict]:
+    """Fields learning never makes a skill of - their values are facts of each shipment that the team
+    fills later from tracking (e.g. IGM Date, IGM No)."""
+    from app.models.erp_learning import ErpSkipField
+
+    return [_skip_out(db, m) for m in db.query(ErpSkipField).order_by(ErpSkipField.created_at.desc()).all()]
+
+
+@router.post("/not-for-skills")
+def mark_not_for_skills(payload: SkipFieldIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Mark a field "Not for skills": from now on learning never suggests a skill for it, whatever the
+    value; the Cargora-learned drafts (and paused ones) already waiting for it are retired now.
+    Approved skills stay as they are - a person decided those."""
+    import logging
+
+    from app.core.erp_learning_suggest import LEARNED_BY, skipped_by
+    from app.models.erp_learning import ErpFieldLink, ErpSkipField
+
+    rule = db.get(SkillRule, payload.rule_id) if payload.rule_id else None
+    if payload.rule_id and rule is None:
+        raise HTTPException(status_code=404, detail="No such skill")
+    field = (rule.job_field if rule else payload.job_field).strip()
+    if not field:
+        raise HTTPException(status_code=400, detail="Which field?")
+    if payload.scope not in ("all", "customer", "template"):
+        raise HTTPException(status_code=400, detail="Scope: all, customer or template")
+    if payload.scope != "all" and rule is None:
+        raise HTTPException(status_code=400, detail="One customer / template: mark it from one of its skills")
+    template_id = (rule.template_id or "") if rule else ""
+    std = ""
+    if template_id:
+        link = db.query(ErpFieldLink).filter(ErpFieldLink.template_id == template_id, ErpFieldLink.job_field == field,
+                                             ErpFieldLink.status.in_(["confirmed", "suggested"])).first()
+        std = link.standard_field if link else ""
+    m = ErpSkipField(tenant_id=(rule.tenant_id or "") if rule and payload.scope != "all" else "",
+                     template_id=template_id if payload.scope == "template" else "",
+                     job_field=field[:255], standard_field=std[:100], reason=payload.reason[:500],
+                     set_by_name=(user.full_name or user.email or "")[:255])
+    db.add(m)
+    db.flush()
+    retired = 0
+    for r in db.query(SkillRule).filter(SkillRule.taught_by_name == LEARNED_BY, SkillRule.status.in_(["draft", "paused"])).all():
+        if skipped_by([m], tenant_id=r.tenant_id or "", template_id=r.template_id or "", job_field=r.job_field):
+            r.status = "retired"
+            retired += 1
+    approved = sum(1 for r in db.query(SkillRule).filter(SkillRule.taught_by_name == LEARNED_BY, SkillRule.status == "approved").all()
+                   if skipped_by([m], tenant_id=r.tenant_id or "", template_id=r.template_id or "", job_field=r.job_field))
+    db.commit()
+    logging.getLogger(__name__).info("Not for skills: %s (%s) by %s - %d drafts retired", field, payload.scope, user.email, retired)
+    return {**_skip_out(db, m), "retired": retired, "approved_left": approved}
+
+
+@router.delete("/not-for-skills/{mark_id}")
+def unmark_not_for_skills(mark_id: str, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Learning may suggest skills for that field again (retired drafts stay retired)."""
+    from app.models.erp_learning import ErpSkipField
+
+    m = db.get(ErpSkipField, mark_id)
+    if m is None:
+        raise HTTPException(status_code=404, detail="No such mark")
+    db.delete(m)
+    db.commit()
+    return {"deleted": mark_id}

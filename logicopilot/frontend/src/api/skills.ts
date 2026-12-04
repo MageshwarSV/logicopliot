@@ -172,3 +172,12 @@ export const setLearning = (on: boolean) =>
 export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);
 export const setApply = (tenantId: string, kind: SkillOrigin, enabled: boolean) =>
   apiClient.put<{ id: string; kind: SkillOrigin; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled, kind }).then((r) => r.data);
+/** A field learning never makes a skill of (e.g. IGM Date, filled later from tracking) - GET/POST/DELETE /skills/not-for-skills. */
+export interface SkipField {
+  id: string; job_field: string; standard_field: string; customer: string; template: string;
+  scope: "all" | "customer" | "template"; reason: string; set_by: string; at: string | null;
+}
+export const getSkipFields = () => apiClient.get<SkipField[]>("/skills/not-for-skills").then((r) => r.data);
+export const markNotForSkills = (b: { rule_id?: string; job_field?: string; scope: SkipField["scope"]; reason?: string }) =>
+  apiClient.post<SkipField & { retired: number; approved_left: number }>("/skills/not-for-skills", b).then((r) => r.data);
+export const unmarkNotForSkills = (id: string) => apiClient.delete<{ deleted: string }>(`/skills/not-for-skills/${id}`).then((r) => r.data);

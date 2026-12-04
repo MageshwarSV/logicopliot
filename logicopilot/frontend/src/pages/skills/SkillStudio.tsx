@@ -1300,7 +1300,16 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     try { await api.deleteRule(r.id); setRules((rs) => (rs || []).filter((x) => x.id !== r.id)); setMenu(null); onChanged(); }
     catch (e) { setError(apiError(e, "Could not delete the skill.")); }
   };
-  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove };
+  const [skipFor, setSkipFor] = useState<SkillRule | null>(null);   // the skill whose field is being marked "Not for skills"
+  const notForSkills = (r: SkillRule) => { setMenu(null); setSkipFor(r); };
+  const skipDone = (r: SkillRule, scope: "all" | "customer") => {
+    // the server retired the learned drafts / paused skills of that field: show the same here
+    setRules((rs) => (rs || []).map((x) => x.origin === "learned" && (x.status === "draft" || x.status === "paused")
+      && x.job_field === r.job_field && (scope === "all" || x.tenant_id === r.tenant_id) ? { ...x, status: "retired" } : x));
+    setSkipFor(null);
+    onChanged();
+  };
+  const actions = { runTest, change, testing, shown, setShown, said, setSaid, speaking, listen, supported, toggle, remove, notForSkills };
 
   const primary = (r: SkillRule) => {
     const st = shownStatus(r);
@@ -1316,6 +1325,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
 
   return (
     <section className="grid gap-4">
+      {skipFor && <NotForSkillsDialog r={skipFor} onClose={() => setSkipFor(null)} onDone={skipDone} />}
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">{title}</h2>
         <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
@@ -1453,6 +1463,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                                 {r.status !== "retired" && <MenuItem onClick={() => toggle(r)}>{r.active ? "Switch off" : "Switch on"}</MenuItem>}
                                 {r.status !== "retired" ? <MenuItem onClick={() => change(r, "retired")}>Retire</MenuItem>
                                   : <MenuItem onClick={() => change(r, "draft")}>Restore</MenuItem>}
+                                {canSkip(r) && <MenuItem onClick={() => notForSkills(r)}>Not for skills…</MenuItem>}
                                 <MenuItem onClick={() => remove(r)}><span className="text-rose-600">Delete…</span></MenuItem>
                                 </>}
                               </div>
@@ -1495,8 +1506,66 @@ type CardActions = {
   runTest: (r: SkillRule) => void; change: (r: SkillRule, next: RuleStatus) => void; testing: string | null;
   shown: string | null; setShown: (id: string | null) => void; said: string | null; setSaid: (id: string | null) => void;
   speaking: string | null; listen: (r: SkillRule) => void; supported: boolean;
-  toggle: (r: SkillRule) => void; remove: (r: SkillRule) => void;
+  toggle: (r: SkillRule) => void; remove: (r: SkillRule) => void; notForSkills: (r: SkillRule) => void;
 };
+
+/** A learned skill's field can be marked "Not for skills" (its values are facts of one shipment). */
+const canSkip = (r: SkillRule) => r.origin === "learned" && !!r.job_field;
+
+/** Mark a learned skill's field "Not for skills": every customer, or only this skill's customer. */
+function NotForSkillsDialog({ r, onClose, onDone }: { r: SkillRule; onClose: () => void; onDone: (r: SkillRule, scope: "all" | "customer") => void }) {
+  const [scope, setScope] = useState<"all" | "customer">("all");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState<{ retired: number; approved_left: number } | null>(null);
+  const field = r.job_field_display || r.job_field;
+  const save = async () => {
+    setBusy(true); setError("");
+    try {
+      const out = await api.markNotForSkills({ rule_id: r.id, scope, reason: reason.trim() });
+      setDone({ retired: out.retired, approved_left: out.approved_left });
+    } catch (e) { setError(apiError(e, "Could not mark the field.")); } finally { setBusy(false); }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
+        <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">"{field}" - not for skills</h3>
+        {done ? (
+          <>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Done. Cargora will not suggest a skill for <b>{field}</b> again.
+              {done.retired > 0 && <> {done.retired} learned skill{done.retired === 1 ? "" : "s"} waiting for review {done.retired === 1 ? "was" : "were"} retired.</>}
+              {done.approved_left > 0 && <> {done.approved_left} approved skill{done.approved_left === 1 ? "" : "s"} for this field {done.approved_left === 1 ? "stays" : "stay"} as {done.approved_left === 1 ? "it is" : "they are"} - retire {done.approved_left === 1 ? "it" : "them"} yourself if needed.</>}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">The list is in Settings → Switches → Learn from the ERP; remove a field there to allow it again.</p>
+            <div className="mt-4 flex justify-end"><button type="button" className={btnPrimary} onClick={() => onDone(r, scope)}>Close</button></div>
+          </>
+        ) : (
+          <>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Use this for a field whose value belongs to one shipment and is filled later (for example IGM Date or IGM No from tracking).
+              Cargora will never suggest a skill for it again, whatever the value, and its learned skills waiting for review are retired now.
+            </p>
+            <div className="mt-3 grid gap-2 text-sm">
+              <label className="flex items-start gap-2"><input type="radio" className="mt-1" checked={scope === "all"} onChange={() => setScope("all")} />
+                <span><b>Every customer</b><span className="block text-xs text-slate-500">The field is never a skill, for anyone.</span></span></label>
+              <label className="flex items-start gap-2"><input type="radio" className="mt-1" checked={scope === "customer"} disabled={!r.tenant_id} onChange={() => setScope("customer")} />
+                <span><b>Only {r.tenant_name || "this customer"}</b><span className="block text-xs text-slate-500">Other customers may still get skills for it.</span></span></label>
+            </div>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Why (optional), e.g. filled from tracking"
+              className="mt-3 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800" />
+            {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className={btn} onClick={onClose}>Cancel</button>
+              <button type="button" className={btnPrimary} disabled={busy} onClick={save}>{busy ? "Saving…" : "Not for skills"}</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** The skill's own switch: Active, or Off (neither applied nor checked on jobs). */
 function ActiveSwitch({ r, onClick }: { r: SkillRule; onClick: () => void }) {
@@ -1573,6 +1642,8 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
           {r.status === "approved" && <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Back to draft</button>}
           {r.status !== "retired" ? <button type="button" className={btn} onClick={() => a.change(r, "retired")}>Retire</button>
             : <button type="button" className={btn} onClick={() => a.change(r, "draft")}>Restore</button>}
+          {canSkip(r) && <button type="button" className={btn} title="This field's values are facts of each shipment (e.g. filled from tracking): never suggest a skill for it"
+            onClick={() => a.notForSkills(r)}>Not for skills</button>}
           <button type="button" className={`${btn} !text-rose-600`} onClick={() => a.remove(r)}>Delete</button>
         </span>
       </div>
@@ -1592,6 +1663,43 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
         </div>
       )}
     </article>
+  );
+}
+
+/** Fields marked "Not for skills": learning never suggests them. Remove one to allow it again. */
+function SkipFieldsList() {
+  const [marks, setMarks] = useState<api.SkipField[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api.getSkipFields().then(setMarks).catch((e) => setError(apiError(e, "Could not load the fields."))); }, []);
+  const remove = async (m: api.SkipField) => {
+    if (!window.confirm(`Allow skills for "${m.job_field}" again?\n\nCargora may suggest skills for it from the next learning run. Skills already retired stay retired.`)) return;
+    setError("");
+    try { await api.unmarkNotForSkills(m.id); setMarks((ms) => (ms || []).filter((x) => x.id !== m.id)); }
+    catch (e) { setError(apiError(e, "Could not remove the field.")); }
+  };
+  return (
+    <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
+      <h4 className="text-sm font-bold text-slate-900 dark:text-slate-50">Not for skills</h4>
+      <p className="text-xs text-slate-500">Fields whose values belong to one shipment (e.g. IGM Date, IGM No from tracking). Cargora never suggests a skill for them. Mark one from a Cargora-learned skill (button "Not for skills"). Fixed dates and jobs of a single shipment are never suggested anyway.</p>
+      {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
+      {marks === null ? <p className="mt-2 text-sm text-slate-400">Loading…</p> : marks.length === 0 ? <p className="mt-2 text-sm text-slate-400">No field marked yet.</p> : (
+        <table className="mt-2 w-full text-sm">
+          <thead><tr className="text-left text-xs text-slate-400"><th className="py-1 pr-3">#</th><th className="pr-3">Field</th><th className="pr-3">For</th><th className="pr-3">Why</th><th className="pr-3">Marked by</th><th /></tr></thead>
+          <tbody>
+            {marks.map((m, i) => (
+              <tr key={m.id} className="border-t border-slate-100 dark:border-slate-800">
+                <td className="py-1.5 pr-3 text-slate-400">{i + 1}</td>
+                <td className="pr-3 font-semibold text-slate-800 dark:text-slate-100">{m.job_field || m.standard_field}</td>
+                <td className="pr-3 text-slate-600 dark:text-slate-300">{m.scope === "all" ? "Every customer" : m.scope === "customer" ? m.customer : `${m.customer} · ${m.template}`}</td>
+                <td className="pr-3 text-slate-500">{m.reason || "—"}</td>
+                <td className="pr-3 text-xs text-slate-500">{m.set_by}{m.at ? ` · ${formatDateTime(m.at)}` : ""}</td>
+                <td className="text-right"><button type="button" className={btn} onClick={() => remove(m)}>Remove</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 
@@ -1693,6 +1801,7 @@ function ApplyPanel() {
               </div>
               <ScheduleEditor sch={data.learning.schedule}
                 onSaved={(sch) => setData((d) => d && { ...d, learning: { ...d.learning, schedule: sch, every_minutes: sch.every_minutes, batch: sch.batch, hours: `${sch.from_hour}-${sch.to_hour}` } })} />
+              <SkipFieldsList />
             </div>
           )}
 
