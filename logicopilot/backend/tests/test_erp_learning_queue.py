@@ -82,8 +82,15 @@ class FakeRedis:
         return out if withscores else [v for v, _ in out]
 
     # strings / keys
-    def set(self, k, v):
+    def set(self, k, v, ex=None):
         self.strings[k] = v
+
+    def delete(self, *ks):
+        n = 0
+        for k in ks:
+            for store in (self.strings, self.lists, self.hashes, self.zsets):
+                n += store.pop(k, None) is not None
+        return n
 
     def get(self, k):
         return self.strings.get(k)
@@ -145,7 +152,7 @@ def test_the_end_of_a_run_drops_what_is_left():
 
 def _fake_pull(results_by_job, calls):
     """An ERP visit: takes jobs from next_job until it says no more, reports each one."""
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False):
         calls.append(mode)
         out = []
         while (job := next_job()) is not None:
@@ -186,6 +193,36 @@ def test_a_failed_login_leaves_the_job_and_stops_after_two_tries():
     assert r.llen("learn:processing:default") == 0
 
 
+def test_after_a_restart_only_our_own_recent_session_is_ended():
+    r = FakeRedis()
+    lq.plan(r, "run1", _cands("A"))
+    seen = []
+
+    def pull(db, **kw):
+        seen.append(kw["end_other_session"])
+        while (job := kw["next_job"]()) is not None:
+            kw["on_job_done"](job, {"job_no": job["job_no"], "error": "", "download": {"saved": "f"}, "final": {}})
+        return {"run_id": "p", "error": "", "jobs": [], "session_ended": "kill the other session?"}
+    # a fresh run: never
+    lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None)
+    assert seen == [False] and r.get(lq.LOGIN_KEY.format(lane="default")) is None   # logged out = mark gone
+    # the restart killed our browser while logged in for run1, a minute ago
+    now = __import__("time").time()
+    r.set(lq.LOGIN_KEY.format(lane="default"), json.dumps({"run": "run1", "at": now - 60}))
+    assert lq.own_dead_session(r, "default", "run1") is True
+    assert lq.own_dead_session(r, "default", "run2") is False                      # another run's session
+    assert lq.own_dead_session(r, "default", "run1", now=now + lq.TAKEOVER_S) is False   # too long ago
+    assert lq.own_dead_session(r, "borrowed-maa", "run1") is False                  # never on a borrowed lane
+    lq.plan(r, "run1", _cands("B"))
+    out = lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None, resumed=True)
+    assert seen[-1] is True and out[0]["ended_own_dead_session"] is True
+    # ... and only for that first login
+    r.set(lq.LOGIN_KEY.format(lane="default"), json.dumps({"run": "run1", "at": now}))
+    lq.plan(r, "run1", _cands("C"))
+    lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None)
+    assert seen[-1] is False
+
+
 def _setup_run(db, tmp_path, monkeypatch, session_factory):
     _learning_on(db)
     monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
@@ -196,7 +233,7 @@ def _setup_run(db, tmp_path, monkeypatch, session_factory):
 
 
 def _queue_pull(job):
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False):
         out = []
         while (j := next_job()) is not None:
             snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
@@ -326,7 +363,7 @@ def test_never_more_windows_than_jobs():
     lq.plan(r, "run1", _cands("A", "B"))
     seen = []
 
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False):
         seen.append(windows)
         while (j := next_job()) is not None:
             on_job_done(j, {"job_no": j["job_no"], "error": "", "download": {"saved": "f"}, "final": {}, "timing": {}})

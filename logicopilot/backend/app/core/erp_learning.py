@@ -576,7 +576,7 @@ def _run_queue(db: Session, r, run_id: str, cands: list[dict], *, tell, pull=Non
     if not resumed:
         lq.plan(r, run_id, sent if sent is not None else cands)
     windows, why = lq.lane_windows(db)
-    pulls = lq.run_lane(db, r, run_id, pull=pull, tell=tell, windows=windows)
+    pulls = lq.run_lane(db, r, run_id, pull=pull, tell=tell, windows=windows, resumed=resumed)
     dropped = lq.clear_run(r, run_id)
     out = {"due": cands, "pulls": pulls, "engine": "queue", "windows": {"count": windows, "why": why},
            "queue": {**lq.counts(r, run_id), "dropped": dropped, "resumed": resumed}}
