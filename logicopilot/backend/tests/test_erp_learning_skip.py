@@ -94,3 +94,29 @@ def test_marking_from_a_skill_card_retires_the_waiting_drafts(client, db_session
         assert client.delete(f"/api/v1/skills/not-for-skills/{out['id']}").status_code == 200
     assert client.delete(f"/api/v1/skills/not-for-skills/{out['id']}").status_code == 404
     assert all(m["id"] != out["id"] for m in client.get("/api/v1/skills/not-for-skills").json())
+
+
+def test_what_changed_greys_a_marked_field_and_leaves_it_out_of_the_totals(client, db_session):
+    from app.models.user import SUPER_ADMIN
+    from tests.conftest import login, make_user
+
+    t, g = _template(db_session)
+    for i in range(3):
+        _job(db_session, t, g, f"BLR/AI/{i}", NOKIA, "0.018", sent="1.125")
+    make_user(db_session, role=SUPER_ADMIN, email="sa-whatchanged@x.com")
+    login(client, "sa-whatchanged@x.com")
+    before = client.get("/api/v1/erp-learning/summary", params={"template_id": g.id}).json()
+    assert before["business"] == 3 and before["not_for_skills"] == 0
+    m = ErpSkipField(tenant_id=t.id, template_id="", job_field="insurance_percentage")
+    db_session.add(m)
+    db_session.commit()
+    try:
+        after = client.get("/api/v1/erp-learning/summary", params={"template_id": g.id}).json()
+        assert after["business"] == 0 and after["corrections"] == 0 and after["not_for_skills"] == 3
+        row = next(f for f in after["fields"] if f["job_field"] == "insurance_percentage")
+        assert row["not_for_skills"] is True
+        rows = client.get("/api/v1/erp-learning/corrections", params={"template_id": g.id}).json()
+        assert rows and all(r["not_for_skills"] for r in rows)
+    finally:
+        db_session.delete(m)
+        db_session.commit()

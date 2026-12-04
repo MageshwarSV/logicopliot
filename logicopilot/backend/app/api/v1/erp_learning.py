@@ -34,9 +34,33 @@ def _filtered(q, template_id: str, nature: str, job_field: str = ""):
     return q
 
 
+def _skipped_fields(db: Session, template_id: str) -> tuple[set[str], dict[str, int]]:
+    """Fields marked "Not for skills" (IGM Date ...): their corrections are facts of one shipment,
+    not mistakes - shown greyed and left out of the totals. Returns the job fields whose every
+    correction (here) is covered by a mark, and the corrections left out per nature."""
+    from app.core.erp_learning_suggest import skip_marks, skipped_by
+
+    marks = skip_marks(db)
+    if not marks:
+        return set(), {}
+    rows = (_filtered(db.query(ErpCorrection.tenant_id, ErpCorrection.template_id, ErpCorrection.job_field,
+                               ErpCorrection.standard_field, ErpCorrection.nature, func.count()), template_id, "")
+            .group_by(ErpCorrection.tenant_id, ErpCorrection.template_id, ErpCorrection.job_field,
+                      ErpCorrection.standard_field, ErpCorrection.nature).all())
+    out: dict[str, int] = {}
+    seen: dict[str, bool] = {}
+    for tid, gid, field, std, nature, n in rows:
+        hit = skipped_by(marks, tenant_id=tid or "", template_id=gid or "", job_field=field or "", standard_field=std or "") is not None
+        seen[field] = seen.get(field, True) and hit
+        if hit:
+            out[nature] = out.get(nature, 0) + n
+    return {f for f, all_hit in seen.items() if all_hit}, out
+
+
 @router.get("/summary")
 def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depends(_admin)) -> dict:
-    """Totals, the most-corrected fields (with one example each) and the last runs."""
+    """Totals, the most-corrected fields (with one example each) and the last runs. Fields marked
+    "Not for skills" are listed last, greyed, and left out of the totals."""
     cq = _filtered(db.query(ErpCorrection), template_id, "")
     by_nature = dict(_filtered(db.query(ErpCorrection.nature, func.count()), template_id, "")
                      .group_by(ErpCorrection.nature).all())
@@ -55,6 +79,10 @@ def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depe
         fields.append({"job_field": field, "sheet": sheet, "column": column, "nature": nature, "corrections": n,
                        "jobs": jobs, "example": {"sent": ex.sent_value[:120], "final": ex.final_value[:120],
                                                  "job_reference": ex.job_reference, "importer": ex.importer} if ex else None})
+    skipped, left_out = _skipped_fields(db, template_id)
+    for f in fields:
+        f["not_for_skills"] = f["job_field"] in skipped
+    fields.sort(key=lambda f: f["not_for_skills"])          # stable: the order above stays within each part
     runs = db.query(ErpLearningRun).order_by(ErpLearningRun.created_at.desc()).limit(10).all()
     templates = (db.query(TemplateGroup.id, TemplateGroup.name, Tenant.name)
                  .join(Tenant, Tenant.id == TemplateGroup.tenant_id)
@@ -67,8 +95,10 @@ def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depe
     return {
         "suggested_skills": suggested,
         "jobs_compared": cq.with_entities(func.count(func.distinct(ErpCorrection.job_id))).scalar() or 0,
-        "corrections": sum(by_nature.values()),
-        "business": by_nature.get("business", 0), "format": by_nature.get("format", 0),
+        "corrections": sum(by_nature.values()) - sum(left_out.values()),
+        "business": by_nature.get("business", 0) - left_out.get("business", 0),
+        "format": by_nature.get("format", 0) - left_out.get("format", 0),
+        "not_for_skills": sum(left_out.values()),
         "snapshots": dict(snaps.all()),
         "fields": fields,
         "runs": [{"id": r.id, "kind": r.kind, "status": r.status, "started_at": _iso(r.started_at),
@@ -81,8 +111,13 @@ def summary(template_id: str = "", db: Session = Depends(get_db), _: User = Depe
 def corrections(template_id: str = "", nature: str = "", job_field: str = "", limit: int = 200,
                 db: Session = Depends(get_db), _: User = Depends(_admin)) -> list[dict]:
     """The latest corrections, newest first (at most 500)."""
+    from app.core.erp_learning_suggest import skip_marks, skipped_by
+
+    marks = skip_marks(db)
     q = _filtered(db.query(ErpCorrection), template_id, nature, job_field).order_by(ErpCorrection.created_at.desc())
-    return [{"id": c.id, "job_id": c.job_id, "job_reference": c.job_reference, "importer": c.importer,
+    return [{"not_for_skills": bool(marks) and skipped_by(marks, tenant_id=c.tenant_id or "", template_id=c.template_id or "",
+                                                          job_field=c.job_field or "", standard_field=c.standard_field or "") is not None,
+             "id": c.id, "job_id": c.job_id, "job_reference": c.job_reference, "importer": c.importer,
              "stream": c.stream, "office": c.office, "job_field": c.job_field, "standard_field": c.standard_field,
              "sheet": c.sheet, "column": c.column, "line_key": c.line_key, "sent": c.sent_value, "final": c.final_value,
              "kind": c.kind, "nature": c.nature, "created_at": _iso(c.created_at)}

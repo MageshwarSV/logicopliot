@@ -180,3 +180,7 @@ class SkillRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     decided_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     answer: Mapped[str] = mapped_column(Text, nullable=False, default="")        # the decision's note
+    # The decision was seen (the Skills menu counts unseen decisions): by whoever asked, and by the
+    # company's Tenant Admins (one mark for them all).
+    seen_by_requester_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    seen_by_company_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

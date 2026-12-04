@@ -1246,6 +1246,9 @@ def decide_request(request_id: str, payload: DecideIn, db: Session = Depends(get
     x.decided_by_name, x.decided_at = user.full_name or user.email or "", datetime.now(timezone.utc)
     x.answer = payload.answer.strip()[:2000]
     db.commit()
+    from app.api.v1.my_skills import _told_decided
+
+    _told_decided(db, x, r)
     logging.getLogger(__name__).warning("skill request %s (%s, %s) %s by %s", x.id, x.kind, t.name if t else x.tenant_id,
                                         x.status.upper(), user.email)
     return request_out(x, {r.id: r} if r else {}, {t.id: t.name} if t else {})

@@ -10,6 +10,8 @@ export interface LearningField {
   corrections: number;
   jobs: number;
   example: { sent: string; final: string; job_reference: string; importer: string } | null;
+  /** Marked "Not for skills" (e.g. IGM Date): a fact of one shipment - greyed, left out of the totals. */
+  not_for_skills?: boolean;
 }
 
 export interface LearningRun {
@@ -28,6 +30,7 @@ export interface LearningSummary {
   corrections: number;
   business: number;
   format: number;
+  not_for_skills?: number;      // differences on "Not for skills" fields, left out of the totals above
   snapshots: Record<string, number>;
   fields: LearningField[];
   runs: LearningRun[];
@@ -51,6 +54,7 @@ export interface Correction {
   kind: string;
   nature: string;
   created_at: string | null;
+  not_for_skills?: boolean;
 }
 
 const base = "/erp-learning";

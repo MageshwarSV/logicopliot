@@ -89,7 +89,7 @@ export function LearningChanges() {
 
   const tiles = summary ? [
     { k: "Jobs compared", v: summary.jobs_compared, sub: `${summary.snapshots.sent ?? 0} sent · ${summary.snapshots.final ?? 0} final saved` },
-    { k: "Differences", v: summary.corrections, sub: "between SENT and FINAL" },
+    { k: "Differences", v: summary.corrections, sub: summary.not_for_skills ? `between SENT and FINAL · ${summary.not_for_skills} on "Not for skills" fields left out` : "between SENT and FINAL" },
     { k: "Business", v: summary.business, sub: "value changed - may become a skill" },
     { k: "Format", v: summary.format, sub: "ERP's way of writing - ERP map" },
     { k: "Suggested skills", v: (summary.suggested_skills.draft ?? 0) + (summary.suggested_skills.approved ?? 0),
@@ -153,9 +153,11 @@ export function LearningChanges() {
                 <thead><tr><th className={th}>Field</th><th className={th}>Kind</th><th className={th}>Jobs</th><th className={th}>Example: sent → final</th></tr></thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {summary?.fields.filter((f) => !nature || f.nature === nature).map((f) => (
-                    <tr key={`${f.job_field}|${f.nature}`} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    <tr key={`${f.job_field}|${f.nature}`} className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 ${f.not_for_skills ? "opacity-50" : ""}`}
+                        title={f.not_for_skills ? "Not for skills: a fact of one shipment (e.g. filled from tracking) - left out of the totals" : undefined}
                         onClick={() => setField(f.job_field)}>
-                      <td className={td}><FieldName field={f.job_field} sheet={f.sheet} column={f.column} /></td>
+                      <td className={td}><FieldName field={f.job_field} sheet={f.sheet} column={f.column} />
+                        {f.not_for_skills && <span className="mt-0.5 inline-block rounded bg-slate-200 px-1.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">Not for skills</span>}</td>
                       <td className={td}><Chip nature={f.nature} /></td>
                       <td className={td}>{f.jobs}</td>
                       <td className={td}>
@@ -179,7 +181,7 @@ export function LearningChanges() {
                 <thead><tr><th className={th}>Job</th><th className={th}>Field</th><th className={th}>Sent</th><th className={th}>Final in ERP</th><th className={th}>Kind</th></tr></thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {rows.map((r) => (
-                    <tr key={r.id}>
+                    <tr key={r.id} className={r.not_for_skills ? "opacity-50" : ""} title={r.not_for_skills ? "Not for skills - left out of the totals" : undefined}>
                       <td className={td}>
                         <div className="font-medium">{r.job_reference}</div>
                         <div className="text-xs text-slate-500">{[r.importer, r.stream].filter(Boolean).join(" · ")}</div>

@@ -21,19 +21,26 @@ export interface MySkills {
   apply?: { created: boolean; learned: boolean }; apply_asked?: { created: boolean; learned: boolean };
   watch?: { last: number; min_accuracy: number };
   rules?: MySkill[]; requests?: SkillRequest[];
+  news?: number;              // decisions this person has not seen yet
 }
 export interface SkillCardDraft { skill_id: string | null; skill_name: string; rule_type: string; title: string; plain: string;
   then: { field?: string; value?: unknown }; party_name: string; stream: string }
 export interface SkillForm { note_id?: string | null; skill_id?: string | null; title: string; plain: string; template_id: string;
   job_field: string; job_field_display: string; value: string; party_name: string }
 
-export const getMySkillsAllowed = () => apiClient.get<{ allowed: boolean; to_check: number }>("/my-skills/allowed").then((r) => r.data);
+export const getMySkillsAllowed = () => apiClient.get<{ allowed: boolean; to_check: number; news: number }>("/my-skills/allowed").then((r) => r.data);
+export const markRequestsSeen = () => apiClient.post<{ seen: number }>("/my-skills/requests/seen").then((r) => r.data);
+export const sayMySkill = (audio: Blob, name: string) => {
+  const form = new FormData();
+  form.append("file", audio, name);
+  return apiClient.post<{ note_id: string; text: string }>("/my-skills/teach/voice", form, { timeout: 180000 }).then((r) => r.data);
+};
 export const getMySkills = () => apiClient.get<MySkills>("/my-skills").then((r) => r.data);
 export const getMyTemplates = () => apiClient.get<{ templates: { id: string; name: string; stream: string }[] }>("/my-skills/templates").then((r) => r.data.templates);
 export const getMyJobFields = (templateId: string) =>
   apiClient.get<{ fields: { label: string; display: string }[] }>("/my-skills/job-fields", { params: { template_id: templateId } }).then((r) => r.data.fields);
-export const teachMySkill = (text: string) =>
-  apiClient.post<{ note_id: string; english: string; cards: SkillCardDraft[]; questions: string[] }>("/my-skills/teach", { text }, { timeout: 90000 }).then((r) => r.data);
+export const teachMySkill = (text: string, noteId: string | null = null) =>
+  apiClient.post<{ note_id: string; english: string; cards: SkillCardDraft[]; questions: string[] }>("/my-skills/teach", { text, note_id: noteId }, { timeout: 90000 }).then((r) => r.data);
 export const saveMySkill = (f: SkillForm) => apiClient.post<MySkill>("/my-skills/rules", f).then((r) => r.data);
 export const changeMySkill = (id: string, f: SkillForm) => apiClient.patch<MySkill>(`/my-skills/${id}`, f).then((r) => r.data);
 export const testMySkill = (id: string) =>
