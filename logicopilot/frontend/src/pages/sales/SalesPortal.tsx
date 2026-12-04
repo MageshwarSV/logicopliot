@@ -2,7 +2,7 @@
  * and taps the outcome, Pandian and the founder book and run meetings, all from a phone. Its own shell
  * (no Cargora menus): a bottom bar on a phone, a side menu on a desktop. Backend: app/api/v1/sales.py -
  * every business rule (call outcomes, follow-ups, stages, duplicates, do-not-call, values) lives there. */
-import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import { apiError } from "../../api/onboardingTemplate";
@@ -1243,6 +1243,11 @@ function FocusView() {
   const [at, setAt] = useState(tomorrowAt(11));
   const [place, setPlace] = useState("");
   useEffect(() => { sessionStorage.setItem("sales-skip", JSON.stringify(skipped)); }, [skipped]);
+  // swipe the card: left = next lead (same as Not now), right = back to the lead before. Never a stage change.
+  const [dx, setDx] = useState(0);
+  const [leaving, setLeaving] = useState<0 | 1 | -1>(0);
+  const drag = useRef<{ x: number; y: number; on: boolean } | null>(null);
+  const swiped = useRef(false);
 
   const ordered = useMemo(() => {
     if (!data) return [];
@@ -1266,6 +1271,47 @@ function FocusView() {
     setBusy(false);
   };
   const notNow = () => { clearPin(); setSkipped((s) => [...s.filter((x) => x !== lead.id), lead.id]); };
+  const back = () => {
+    const last = skipped[skipped.length - 1];
+    if (!last) { toast("This is the first lead."); return; }
+    setSkipped((s) => s.slice(0, -1));
+    setParams({ lead: last }, { replace: true });
+  };
+  const swipe = {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      drag.current = { x: e.clientX, y: e.clientY, on: false };
+      swiped.current = false;
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      const d = drag.current;
+      if (!d) return;
+      const mx = e.clientX - d.x, my = e.clientY - d.y;
+      if (!d.on) {
+        if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)) { d.on = true; swiped.current = true; e.currentTarget.setPointerCapture(e.pointerId); }
+        else if (Math.abs(my) > 10) { drag.current = null; return; }     // scrolling the page
+      }
+      if (d.on) setDx(mx);
+    },
+    onPointerUp: () => {
+      const d = drag.current;
+      drag.current = null;
+      if (!d?.on) return;
+      if (Math.abs(dx) < 90) { setDx(0); return; }
+      const dir = dx < 0 ? -1 : 1;
+      if (dir === 1 && !skipped.length) { setDx(0); toast("This is the first lead."); return; }
+      setLeaving(dir);
+      setTimeout(() => { if (dir < 0) notNow(); else back(); setLeaving(0); setDx(0); }, 170);
+    },
+    onPointerCancel: () => { drag.current = null; setDx(0); },
+    onClickCapture: (e: React.MouseEvent) => { if (swiped.current) { e.preventDefault(); e.stopPropagation(); swiped.current = false; } },
+  };
+  const cardStyle = {
+    transform: `translateX(${leaving ? leaving * 480 : dx}px) rotate(${(leaving ? leaving * 480 : dx) / 28}deg)`,
+    transition: drag.current?.on ? "none" : "transform 170ms ease-out",
+    opacity: leaving ? 0 : 1 - Math.min(0.4, Math.abs(dx) / 600),
+    touchAction: "pan-y" as const,
+  };
 
   if (!lead) {
     return (
@@ -1287,7 +1333,8 @@ function FocusView() {
     <div className="space-y-4">
       <GetAppBanner />
       <GoalBar goal={goal.data} />
-      <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-[0_2px_8px_rgba(15,23,42,0.06)]">
+      <div key={lead.id} {...swipe} style={cardStyle}
+           className="select-none rounded-3xl border border-slate-100 bg-white p-5 shadow-[0_2px_8px_rgba(15,23,42,0.06)] animate-[fadein_160ms_ease-out]">
         <div className="mb-4 flex items-center justify-between text-xs font-medium text-slate-400">
           <span>Lead 1 of {ordered.length}</span>
           <button type="button" className="font-semibold text-slate-500 hover:text-rose-600"
@@ -1338,6 +1385,7 @@ function FocusView() {
           <button type="button" onClick={() => setSheet("lost")} className="min-h-11 rounded-xl font-semibold text-rose-600 hover:bg-rose-50">Lost</button>
         </div>
       </div>
+      {ordered.length > 1 && <p className="text-center text-xs text-slate-400">Swipe the card ← next lead · → back</p>}
 
       <Sheet open={sheet === "demo"} onClose={close} title="Book the demo">
         <div className="space-y-4">
@@ -1701,14 +1749,18 @@ export function SalesPortal() {
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
         <div className="mx-auto grid h-[4.5rem] max-w-md grid-cols-3">
           {PHONE_NAV.map((n) => n.to === "/sales/add" ? (
-            <NavLink key={n.to} to={n.to} className="flex flex-col items-center justify-center text-[11px] font-medium text-slate-500">
+            <NavLink key={n.to} to={n.to} className="flex select-none flex-col items-center justify-center text-[11px] font-semibold text-slate-500 transition active:scale-95 [-webkit-tap-highlight-color:transparent]">
               <span className="grid h-12 w-12 -translate-y-2 place-items-center rounded-full bg-violet-600 text-white shadow-lg shadow-violet-600/30"><PlusIcon className="h-6 w-6" /></span>
               <span className="-mt-1.5">Add</span>
             </NavLink>
           ) : (
             <NavLink key={n.to} to={n.to} end={n.to === "/sales"}
-                     className={({ isActive }) => cx("flex flex-col items-center justify-center gap-1 text-[11px] font-medium", isActive ? "text-violet-700" : "text-slate-500")}>
-              <n.icon className="h-6 w-6" />{n.label}
+                     className={({ isActive }) => cx("flex select-none flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition active:scale-95 [-webkit-tap-highlight-color:transparent]",
+                       isActive ? "text-violet-700" : "text-slate-500")}>
+              {({ isActive }) => (<>
+                <span className={cx("grid h-8 w-14 place-items-center rounded-full transition-colors duration-200", isActive && "bg-violet-100")}><n.icon className="h-6 w-6" /></span>
+                {n.label}
+              </>)}
             </NavLink>
           ))}
         </div>
