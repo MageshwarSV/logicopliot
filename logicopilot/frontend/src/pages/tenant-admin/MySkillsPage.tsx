@@ -8,6 +8,7 @@ import { apiError } from "../../api/onboardingTemplate";
 import { ProposalBox } from "../skills/ProposalBox";
 import { MicGlyph, TestPanel } from "../skills/SkillStudio";
 import { formatDateTime } from "../../utils/dateTime";
+import { indianUtterance } from "../../utils/indianVoice";
 
 /** Skills (My Skills): the company's own skills. Operators / GK2 create and send to the Tenant Admin;
  *  the Tenant Admin sends on to Cargora; the Cargora team gives every final approval. A Manager reads.
@@ -109,9 +110,7 @@ function useListen() {
     synth.cancel();
     if (speaking === r.id) { setSpeaking(null); return; }
     const said = r.simple ? [r.simple.title, r.simple.what, r.simple.why, r.simple.evidence] : [r.title, r.plain !== r.title ? r.plain : ""];
-    const u = new SpeechSynthesisUtterance(said.filter(Boolean).join(". "));
-    u.lang = "en-IN";
-    u.rate = 0.95;
+    const u = indianUtterance(said.filter(Boolean).join(". "));     // an Indian English woman's voice
     u.onend = u.onerror = () => setSpeaking((x) => (x === r.id ? null : x));
     setSpeaking(r.id);
     synth.speak(u);

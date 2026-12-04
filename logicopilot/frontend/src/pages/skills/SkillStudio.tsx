@@ -17,6 +17,7 @@ import { ProposalBox } from "./ProposalBox";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
+import { indianUtterance } from "../../utils/indianVoice";
 
 const TYPE_LABEL: Record<string, string> = {
   match_preference: "Match preference", default_value: "Default value", field_source: "Field source",
@@ -1181,9 +1182,7 @@ function useListen() {
     synth.cancel();
     if (speaking === r.id) { setSpeaking(null); return; }
     const said = r.simple ? [r.simple.title, r.simple.what, r.simple.why, r.simple.evidence] : [r.title, r.plain];
-    const u = new SpeechSynthesisUtterance(said.filter(Boolean).join(". "));
-    u.lang = "en-IN";
-    u.rate = 0.95;
+    const u = indianUtterance(said.filter(Boolean).join(". "));     // an Indian English woman's voice
     u.onend = u.onerror = () => setSpeaking((s) => (s === r.id ? null : s));
     setSpeaking(r.id);
     synth.speak(u);
