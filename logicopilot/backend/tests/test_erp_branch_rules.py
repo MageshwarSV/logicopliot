@@ -35,8 +35,8 @@ def field(options=OPTIONS):
 # --------------------------------------------------------------- the two marks
 
 def test_the_free_trade_zone_address_is_enough():
-    assert rules.ftwz_reason("ADD:J.MATADEE FREE TRADE ZONE, UNIT NO SG12") == \
-        "the consignee address names a free trade zone"
+    text = "Consignee's Name and Address\nWIDGET INDIA PVT LTD\nADD:J.MATADEE FREE TRADE ZONE"
+    assert rules.ftwz_reason(text) == "the consignee address names a free trade zone"
 
 
 def test_the_forwarder_account_line_is_enough():
@@ -46,11 +46,12 @@ def test_the_forwarder_account_line_is_enough():
 
 
 def test_free_trade_warehousing_zone_spelt_out():
-    assert rules.ftwz_reason("UNIT 5, FREE TRADE WAREHOUSING ZONE, SRIPERUMBUDUR")
+    assert rules.ftwz_reason(
+        "CONSIGNEE:\nWIDGET INDIA\nUNIT 5, FREE TRADE WAREHOUSING ZONE, SRIPERUMBUDUR")
 
 
 def test_odd_ocr_spacing_still_reads():
-    assert rules.ftwz_reason("J. MATADEE  FREE  TRADE   ZONE")
+    assert rules.ftwz_reason("Consignee Name and Address\nJ. MATADEE  FREE  TRADE   ZONE")
     assert rules.ftwz_reason("4 S  LOGISTIC SOLUTIONS PVT LTD A / C ASCENTRADE")
 
 
@@ -111,3 +112,53 @@ def test_a_free_trade_zone_without_the_forwarder_still_fires():
     text = "CONSIGNEE: WIDGET INDIA PVT LTD\nUNIT 9, ARSHIYA FREE TRADE ZONE, PANVEL"
     assert rules.branch_for(field(), text) == (
         "Chennai FTWZ", "the consignee address names a free trade zone")
+
+
+# ------------------------------------------- rule 1 reads the consignee block and nowhere else
+
+# MAA/AI/36162/26-27's packing list, which the whole-page version wrongly called FTWZ.
+CARE_OF_TEXT = """Consignee's Name and Address
+BUCCI INDUSTRIES INDIA PRIVATE LIMITED
+PLOT NO 34, SIPCOT INDUSTRIAL PARK
+IRUNGATTUKOTTAI, KANCHEEPURAM 602117
+
+Care Of
+Schenker India Private Limited
+J Matadee Free Trade Zone Pvt.
+SG-30, Survey No. 19/4, 19/5A,
+Mannur Village, Sriperumbudur
+"""
+
+# Every one of these documents carries this sentence.
+BOILERPLATE = ("These commodities are licensed for export only to the country of ultimate "
+               "destination for use by the ultimate consignee or end-user(s) herein "
+               "identified, and may not be resold to any person other than the authorized "
+               "ultimate consignee, nor to a free trade zone.")
+
+
+def test_a_care_of_line_naming_the_ftwz_is_not_the_consignee():
+    """The real false positive this rule was narrowed for - the consignee is somebody else."""
+    assert rules.ftwz_reason(CARE_OF_TEXT) is None
+    assert rules.branch_for(field(), CARE_OF_TEXT) is None
+
+
+def test_export_boilerplate_mentioning_a_consignee_does_not_open_a_block():
+    """"...the authorized ultimate consignee..." is prose, not a field label."""
+    assert rules.ftwz_reason(BOILERPLATE) is None
+
+
+def test_the_consignee_block_stops_before_the_next_party():
+    """A free trade zone far below the consignee label belongs to some other party."""
+    text = ("Consignee's Name and Address\nWIDGET INDIA PVT LTD\nPLOT 9, HOSUR\n"
+            + "x" * rules.CONSIGNEE_WINDOW + "\nDELIVER TO: ARSHIYA FREE TRADE ZONE")
+    assert rules.ftwz_reason(text) is None
+
+
+def test_the_forwarder_rule_still_reads_the_whole_page():
+    """Rule 2 anchors on the forwarder's own name, so it needs no label above it."""
+    assert rules.ftwz_reason("4S LOGISTIC SOLUTIONS PVT LTD\nA/C WIDGET INDIA") is not None
+
+
+def test_the_real_job_still_fires_with_its_own_label():
+    assert rules.branch_for(field(), AWB_TEXT) == (
+        "Chennai FTWZ", "the consignee is a 4S Logistics A/C line")
