@@ -7,7 +7,7 @@ from sqlalchemy.orm import Query, Session
 
 from app.core.security import TokenType, decode_token
 from app.db.session import SessionLocal
-from app.models.user import ADMIN, GK2, OPERATOR, SAAS_FINANCE, SUPER_ADMIN, SUPPORT, User
+from app.models.user import ADMIN, GK2, OPERATOR, SALES, SAAS_FINANCE, SUPER_ADMIN, SUPPORT, User
 
 ACCESS_TOKEN_COOKIE = "access_token"
 REFRESH_TOKEN_COOKIE = "refresh_token"
@@ -149,6 +149,10 @@ def get_tenant_scope(
     require_role(...), same as any other role. See app/models/user.py for why these roles
     have no tenant_id to fall back on.
     """
+    if user.role == SALES:
+        # A sales login has no tenant - an unscoped query would show EVERY customer's rows.
+        # Sales sees the sales portal only (app/api/v1/sales.py never asks for a scope).
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
     if user.role in (SUPER_ADMIN, ADMIN, SAAS_FINANCE, SUPPORT):
         return TenantScope(tenant_id=tenant_id, is_super_admin=True)
     return TenantScope(tenant_id=user.tenant_id, is_super_admin=False)

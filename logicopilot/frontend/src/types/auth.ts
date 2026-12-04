@@ -11,7 +11,9 @@ export type Role =
   | "app_manager"
   // Production Support: Axiora's support desk - every customer's jobs, read-only, plus Retry
   // on a failed job. Lands on /support.
-  | "support";
+  | "support"
+  // Sales: Axiora's own sales team - the sales portal (/sales) only, no customer data.
+  | "sales";
 
 export interface User {
   id: string;

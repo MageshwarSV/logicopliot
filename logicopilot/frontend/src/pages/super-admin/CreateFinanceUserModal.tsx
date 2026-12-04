@@ -22,9 +22,9 @@ export function CreateFinanceUserModal({
   onCreated: () => void;
   editUser?: User | null;
   /** The same cross-tenant form serves Production Support logins too. */
-  role?: "saas_finance" | "support";
+  role?: "saas_finance" | "support" | "sales";
 }) {
-  const noun = role === "support" ? "Support User" : "Finance User";
+  const noun = role === "support" ? "Support User" : role === "sales" ? "Sales User" : "Finance User";
   const isEdit = !!editUser;
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -76,7 +76,7 @@ export function CreateFinanceUserModal({
     <Modal open={open} onClose={onClose} title={isEdit ? `Edit ${noun}` : `New ${noun}`}>
       <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
         <Input label="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Doe" required />
-        <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={role === "support" ? "support@axioralabs.ai" : "finance@company.com"} required />
+        <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={role === "support" ? "support@axioralabs.ai" : role === "sales" ? "sales@axioralabs.ai" : "finance@company.com"} required />
         <Input
           label={isEdit ? "New password (leave blank to keep current)" : "Temporary password"}
           type="text"

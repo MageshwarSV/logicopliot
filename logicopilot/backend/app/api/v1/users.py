@@ -10,7 +10,7 @@ from app.core.mail_crypto import encrypt_secret
 from app.core.security import hash_password
 from app.models.tenant import Tenant
 from app.models.user import (
-    ADMIN, APP_MANAGER, GK2, MANAGER, OPERATOR, SAAS_FINANCE, SUPER_ADMIN, SUPPORT, TENANT_ADMIN, User,
+    ADMIN, APP_MANAGER, GK2, MANAGER, OPERATOR, SALES, SAAS_FINANCE, SUPER_ADMIN, SUPPORT, TENANT_ADMIN, User,
 )
 from app.models.user_type import UserType
 from app.schemas.user import UserCreate, UserOut, UserUpdate
@@ -127,7 +127,7 @@ def create_user(
     Operator. Operators are blocked from this endpoint entirely by require_role above."""
     effective_role = payload.role
     user_type: UserType | None = None
-    if creator.role == SUPER_ADMIN and payload.role in (ADMIN, SAAS_FINANCE, SUPPORT):
+    if creator.role == SUPER_ADMIN and payload.role in (ADMIN, SAAS_FINANCE, SUPPORT, SALES):
         # Cross-tenant, like Super Admin itself — no tenant to belong to, and none is
         # accepted even if one was sent (the check constraint would reject it anyway).
         tenant_id = None
@@ -136,7 +136,7 @@ def create_user(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Super admins may only create tenant_admin, app_manager, admin, "
-                       "saas_finance or support accounts here",
+                       "saas_finance, support or sales accounts here",
             )
         # The mobile app's logins are issued per customer company by us, not by the customer
         # to their own staff - which is why this one sits with the Super Admin alongside
@@ -340,7 +340,7 @@ def update_user(
     if user.id == actor.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot change your own account")
 
-    if actor.role == SUPER_ADMIN and user.role not in (TENANT_ADMIN, ADMIN, SAAS_FINANCE, SUPPORT):
+    if actor.role == SUPER_ADMIN and user.role not in (TENANT_ADMIN, ADMIN, SAAS_FINANCE, SUPPORT, SALES):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Super admins may only manage tenant_admin, admin, or saas_finance accounts here",
@@ -485,7 +485,7 @@ def delete_user(
     if user.id == actor.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot delete your own account")
     if actor.role == SUPER_ADMIN and user.role not in (
-        TENANT_ADMIN, OPERATOR, ADMIN, GK2, MANAGER, SAAS_FINANCE, APP_MANAGER, SUPPORT,
+        TENANT_ADMIN, OPERATOR, ADMIN, GK2, MANAGER, SAAS_FINANCE, APP_MANAGER, SUPPORT, SALES,
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot delete this account")
     if actor.role == TENANT_ADMIN and user.role not in (OPERATOR, GK2, MANAGER):

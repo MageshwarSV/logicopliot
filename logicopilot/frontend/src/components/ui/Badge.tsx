@@ -10,6 +10,7 @@ const ROLE_CLASSES: Record<Role, string> = {
   saas_finance: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300",
   app_manager: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
   support: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
+  sales: "bg-lime-50 text-lime-700 dark:bg-lime-500/10 dark:text-lime-300",
 };
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -24,6 +25,7 @@ const ROLE_LABELS: Record<Role, string> = {
   // never appear in the web portal, so "Manager" alone would read as the web role.
   app_manager: "Mobile App Login",
   support: "Production Support",
+  sales: "Sales",
 };
 
 export function RoleBadge({ role }: { role: Role }) {
