@@ -1708,14 +1708,14 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
           </div>
         </div>
         {!built && (why || s?.evidence) && (
-          <div className={`${box} flex flex-wrap gap-3 bg-sky-50/70 dark:bg-sky-500/10`}>
+          <div className={`${box} flex gap-3 bg-sky-50/70 dark:bg-sky-500/10`}>
             <span className="text-xl text-sky-600" aria-hidden>ⓘ</span>
             <div className="min-w-0 flex-1">
               <p className="font-bold text-slate-900 dark:text-slate-50">Why is this suggested?</p>
-              <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{why || "—"}</p>
+              {why && <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{why}</p>}
+              {s?.evidence && <p className="mt-2 flex items-center gap-2 text-base font-bold text-emerald-700 dark:text-emerald-300">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-xs text-white">✓</span>{s.evidence}</p>}
             </div>
-            {s?.evidence && <p className="flex items-center gap-2 border-l border-sky-200 pl-3 text-lg font-bold text-emerald-700 dark:border-sky-500/30 dark:text-emerald-300">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-sm text-white">✓</span>{s.evidence}</p>}
           </div>
         )}
       </div>
