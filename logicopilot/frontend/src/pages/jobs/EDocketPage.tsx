@@ -26,11 +26,14 @@ const FCL_OPTIONS = ["FCL", "LCL", "B.B"] as const;
 // drift apart. Its value ends with the job's own FCL / LCL (Consignment Type).
 const CONTAINER_ROW = "No. of Container 20” & 40” / FCL / LCL";
 // Page 2 (the back of the paper docket): its two tables, ten rows each, as printed.
-// ADVANCE DETAILS' own rows: three pre-printed scope rows and six blank ones. It was ten
-// until 4 Dec 2026, when a REMARKS box was added underneath and the sheet no longer closed -
-// measured at 276.8mm against the 273.1mm the page has. The blank line given up here is the
-// last of seven; every pre-printed row is untouched.
-const PAGE2_ROWS = 9;
+// ADVANCE DETAILS' own rows: three pre-printed scope rows and seven blank ones.
+//
+// It briefly went to nine, on a measurement taken with BOTH scopes showing on every preset
+// row - which is the SCREEN. On paper the unticked one is hidden, so those rows are a line
+// shorter and the tenth row fits. Measured as printed, with all three rows on the longer
+// "Forwarder's Scope" label (the worst case, since that one wraps): 269.9mm against the
+// 273.1mm the sheet has.
+const PAGE2_ROWS = 10;
 // FEEDBACK STATUS prints THREE rows, not ten (client, 2026-12-04): the GATE - I / GATE - II
 // and REMARKS blocks now sit above it and need the room. ADVANCE DETAILS keeps its ten.
 const FEEDBACK_ROWS = 3;
@@ -1108,7 +1111,7 @@ export function EDocketPage() {
             as on the paper they sent. GATE - I fills itself from Cargora; GATE - II is written
             at the gate by hand, so every box in it starts and stays empty. */}
         <h2 className="mb-1 text-base font-bold underline">GATE - I</h2>
-        <table className="mb-3 w-full table-fixed border-collapse text-sm">
+        <table className="mb-2 w-full table-fixed border-collapse text-sm">
           <tbody>
             <tr>
               {GATE1_HEADINGS.map((heading, j) => (
@@ -1132,7 +1135,7 @@ export function EDocketPage() {
         </table>
 
         <h2 className="mb-1 text-base font-bold underline">GATE - II</h2>
-        <table className="mb-3 w-full table-fixed border-collapse text-sm">
+        <table className="mb-2 w-full table-fixed border-collapse text-sm">
           <tbody>
             <tr>
               <th
@@ -1288,11 +1291,11 @@ export function EDocketPage() {
           </tbody>
         </table>
 
-        <h2 className="mb-1 mt-3 text-base font-bold underline">REMARKS:</h2>
+        <h2 className="mb-1 mt-2 text-base font-bold underline">REMARKS:</h2>
         <textarea
           value={gate.advance_remarks ?? ""}
           onChange={(e) => setGate((g) => ({ ...g, advance_remarks: e.target.value }))}
-          rows={2}
+          rows={3}
           className="w-full resize-none border border-black bg-transparent px-2 py-1 font-mono text-xs"
         />
       </div>
