@@ -26,6 +26,7 @@ from app.api.v1.support import router as support_router
 from app.api.v1.support_app import router as support_app_router
 from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.skills import router as skills_router
+from app.api.v1.my_skills import router as my_skills_router
 from app.api.v1.erp_screen_map import router as erp_screen_map_router
 from app.api.v1.erp_learning import router as erp_learning_router
 from app.api.v1.system_info import router as system_info_router
@@ -80,6 +81,7 @@ api_router.include_router(support_router)
 api_router.include_router(support_app_router)
 api_router.include_router(knowledge_router)
 api_router.include_router(skills_router)
+api_router.include_router(my_skills_router)
 api_router.include_router(erp_screen_map_router)
 api_router.include_router(erp_learning_router)
 api_router.include_router(system_info_router)

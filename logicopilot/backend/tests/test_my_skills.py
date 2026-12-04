@@ -1,0 +1,158 @@
+"""My Skills (2026-12-04, approval flow 2026-12-05): a customer works on its OWN skills - operators
+create and send to their Tenant Admin, the Tenant Admin sends on to Cargora - and the SaaS Admin
+gives every final approval. A stop takes effect at once and is reviewed. Never another company's
+skills or jobs."""
+import uuid
+
+from app.core import erp_learning_suggest as sg
+from app.models.skill import SkillRequest, SkillRule
+from app.models.tenant import Tenant
+from app.models.user import MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN
+from tests.conftest import login, make_user
+from tests.test_erp_learning_suggest import NOKIA, _job, _template
+
+
+def _email(p):
+    return f"{p}-{uuid.uuid4().hex[:6]}@x.com"
+
+
+def _setup(db, *, on=True):
+    t, g = _template(db)
+    for i in range(3):
+        _job(db, t, g, f"BLR/AI/{i}", NOKIA, "0.018", sent="1.125")
+    rid = sg.suggest_skills(db, tenant_id=t.id)["created"][0]["rule_id"]
+    users = {}
+    for role in (TENANT_ADMIN, OPERATOR, MANAGER):
+        users[role] = _email(role)
+        make_user(db, role=role, tenant=t, email=users[role])
+    users[SUPER_ADMIN] = _email("sa")
+    make_user(db, role=SUPER_ADMIN, email=users[SUPER_ADMIN])
+    db.get(Tenant, t.id).skills_customer_access = on
+    db.commit()
+    return t, g, rid, users
+
+
+def _decide(client, users, rule_id, *, kind=None, approve=True):
+    login(client, users[SUPER_ADMIN])
+    reqs = client.get("/api/v1/skills/requests").json()["requests"]
+    req = next(x for x in reqs if (x["kind"] == kind if kind else x["rule_id"] == rule_id))
+    return client.post(f"/api/v1/skills/requests/{req['id']}/decide", json={"approve": approve, "answer": "ok"}).json()
+
+
+def test_nothing_until_the_saas_admin_switches_it_on(client, db_session):
+    t, _g, rid, users = _setup(db_session, on=False)
+    login(client, users[TENANT_ADMIN])
+    assert client.get("/api/v1/my-skills").json() == {"allowed": False}
+    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": False, "to_check": 0}
+    assert client.post(f"/api/v1/my-skills/{rid}/test").status_code == 403
+    assert client.get("/api/v1/skills/rules").status_code == 403                 # Skill Studio stays Cargora's
+    login(client, users[SUPER_ADMIN])
+    assert client.put(f"/api/v1/skills/apply/{t.id}", json={"kind": "customer", "enabled": True}).json()["enabled"] is True
+    login(client, users[TENANT_ADMIN])
+    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": True, "to_check": 1}   # the learned draft
+
+
+def test_tenant_admin_tests_and_sends_cargora_approves(client, db_session):
+    t, _g, rid, users = _setup(db_session)
+    login(client, users[TENANT_ADMIN])
+    assert client.post(f"/api/v1/my-skills/{rid}/submit", json={}).status_code == 400            # test first
+    assert client.post(f"/api/v1/my-skills/{rid}/test").json()["result"]["testable"]
+    out = client.post(f"/api/v1/my-skills/{rid}/submit", json={"note": "seen on every Nokia job"}).json()
+    assert out["status"] == "draft" and out["waiting"]["kind"] == "approve" and out["waiting"]["stage"] == "cargora"
+    assert client.post(f"/api/v1/my-skills/{rid}/submit", json={}).status_code == 400            # already waiting
+    # asking to apply changes nothing until Cargora says yes
+    assert client.put("/api/v1/my-skills/apply", json={"kind": "learned", "enabled": True}).json() == {"created": False, "learned": False}
+    assert _decide(client, users, rid)["status"] == "approved"
+    db_session.expire_all()
+    assert db_session.get(SkillRule, rid).status == "approved"
+    assert _decide(client, users, None, kind="apply")["status"] == "approved"
+    db_session.expire_all()
+    assert db_session.get(Tenant, t.id).skills_apply_learned_enabled is True
+
+
+def test_operator_sends_to_the_tenant_admin_first(client, db_session):
+    t, g, rid, users = _setup(db_session)
+    login(client, users[OPERATOR])
+    fields = client.get(f"/api/v1/my-skills/job-fields?template_id={g.id}").json()["fields"]
+    assert any(f["label"] == "insurance_percentage" for f in fields)
+    mine = client.post("/api/v1/my-skills/rules", json={"title": "Nokia insurance", "template_id": g.id,
+                                                         "job_field": "insurance_percentage", "value": "0.018",
+                                                         "party_name": NOKIA}).json()
+    assert mine["status"] == "draft" and mine["mine"] and mine["tenant_id"] == t.id
+    assert client.post(f"/api/v1/my-skills/{mine['id']}/test").json()["result"]["testable"]
+    out = client.post(f"/api/v1/my-skills/{mine['id']}/submit", json={}).json()
+    assert out["waiting"]["stage"] == "company"
+    login(client, users[SUPER_ADMIN])
+    assert all(x["rule_id"] != mine["id"] for x in client.get("/api/v1/skills/requests").json()["requests"])  # not yet
+    login(client, users[TENANT_ADMIN])
+    assert client.get("/api/v1/my-skills/allowed").json()["to_check"] == 2       # the team's + the learned draft
+    req = out["waiting"]["id"]
+    assert client.post(f"/api/v1/my-skills/requests/{req}/forward", json={"note": "agreed"}).json()["stage"] == "cargora"
+    assert _decide(client, users, mine["id"], approve=False)["status"] == "rejected"
+    db_session.expire_all()
+    assert db_session.get(SkillRule, mine["id"]).status == "draft"
+    # the operator cannot stop, switch apply, or work on another person's skill
+    login(client, users[OPERATOR])
+    assert client.post(f"/api/v1/my-skills/{mine['id']}/stop", json={}).status_code == 403
+    assert client.put("/api/v1/my-skills/apply", json={"kind": "created", "enabled": True}).status_code == 403
+    assert client.post(f"/api/v1/my-skills/{rid}/test").status_code == 403
+    # the manager only reads
+    login(client, users[MANAGER])
+    assert client.get("/api/v1/my-skills").json()["allowed"] is True
+    assert client.post(f"/api/v1/my-skills/{mine['id']}/test").status_code == 403
+
+
+def test_a_stop_is_immediate_and_reviewed(client, db_session):
+    from app.models.erp_learning import ErpSkipField
+
+    t, _g, rid, users = _setup(db_session)
+    r = db_session.get(SkillRule, rid)
+    r.status, r.active = "approved", True
+    db_session.get(Tenant, t.id).skills_apply_learned_enabled = True
+    db_session.commit()
+    login(client, users[TENANT_ADMIN])
+    out = client.post(f"/api/v1/my-skills/{rid}/stop", json={"note": "wrong on Juniper"}).json()
+    assert out["active"] is False and out["waiting"]["kind"] == "stop"
+    assert client.put("/api/v1/my-skills/apply", json={"kind": "learned", "enabled": False}).json()["learned"] is False
+    assert client.post(f"/api/v1/my-skills/requests/{out['waiting']['id']}/withdraw").status_code == 400
+    # Cargora: the stop is undone (no) - the applying OFF is kept (yes)
+    assert _decide(client, users, rid, approve=False)["status"] == "rejected"
+    assert _decide(client, users, None, kind="apply")["status"] == "approved"
+    db_session.expire_all()
+    assert db_session.get(SkillRule, rid).active is True
+    assert db_session.get(Tenant, t.id).skills_apply_learned_enabled is False
+    # never a skill: only after Cargora's yes
+    login(client, users[TENANT_ADMIN])
+    client.post(f"/api/v1/my-skills/{rid}/not-for-skills", json={"note": "from tracking"})
+    assert db_session.query(ErpSkipField).filter(ErpSkipField.tenant_id == t.id).count() == 0
+    _decide(client, users, rid)
+    assert db_session.query(ErpSkipField).filter(ErpSkipField.tenant_id == t.id).count() == 1
+    db_session.query(ErpSkipField).filter(ErpSkipField.tenant_id == t.id).delete()
+    db_session.query(SkillRequest).filter(SkillRequest.tenant_id == t.id).delete()
+    db_session.commit()
+
+
+def test_never_another_companys_skills(client, db_session):
+    t, _g, rid, users = _setup(db_session)
+    other, og = _template(db_session)
+    for i in range(3):
+        _job(db_session, other, og, f"MAA/AI/{i}", NOKIA, "0.5", sent="1.125")
+    other_rid = sg.suggest_skills(db_session, tenant_id=other.id)["created"][0]["rule_id"]
+    trade = SkillRule(skill_id=db_session.get(SkillRule, rid).skill_id, rule_type="default_value", title="everyone",
+                      plain="x", when=[], then={"value": "1"}, applies_in="cargora", status="approved",
+                      test_result={"lines": [{"reference": "SECRET/1"}]})
+    db_session.add(trade)
+    db_session.commit()
+    login(client, users[TENANT_ADMIN])
+    try:
+        rules = {r["id"]: r for r in client.get("/api/v1/my-skills").json()["rules"]}
+        assert rid in rules and trade.id in rules and other_rid not in rules
+        assert rules[trade.id]["own"] is False and rules[trade.id]["test_result"] is None
+        assert client.post(f"/api/v1/my-skills/{other_rid}/test").status_code == 404
+        assert client.post(f"/api/v1/my-skills/{trade.id}/stop", json={}).status_code == 404
+        assert client.get(f"/api/v1/my-skills/job-fields?template_id={og.id}").status_code == 404
+        bad = {"title": "x", "template_id": og.id, "job_field": "insurance_percentage", "value": "1"}
+        assert client.post("/api/v1/my-skills/rules", json=bad).status_code == 400
+    finally:
+        db_session.delete(trade)
+        db_session.commit()

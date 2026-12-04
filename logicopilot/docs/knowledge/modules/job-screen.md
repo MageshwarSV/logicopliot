@@ -176,11 +176,34 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   empty - Cargora does not know when a checklist was received or verified, and a date printed
   there that nobody checked is worse than a blank line. Every box, GATE - I's included, stays
   typeable, and what the operator types wins over what was filled in.
+- **ADVANCE DETAILS' first three rows are pre-printed** (4 Dec 2026): *BO Charges*, *CFS
+  Charges* and *Transport*, each with **4S Scope** and **Forwarder's Scope** to tick. On screen
+  both show so one can be picked; **on paper and in the downloaded PDF only the ticked one is
+  there** - a docket that went out showing both would say nothing about who pays. All three
+  are **required**: until each has a tick, this page's Print and Download buttons are disabled
+  and Print pages refuses the docket, naming the rows still waiting. They replace the old
+  *Free Do* / *CFS Charges On Forwarders Scope* Yes-No rows, whose saved answers are
+  deliberately not carried over - a stale "Yes" must never come back as a ticked scope.
+- **A REMARKS box sits under ADVANCE DETAILS** as well as under GATE - II.
+- A docket **saved before 4 Dec 2026** numbered only the two preset rows it had, so the third
+  scope row came back with a blank Sl.No. The number belongs to the form, not the operator, so
+  it is rewritten on load. Those dockets also carried ten rows: the empty tail is dropped, but
+  a row somebody typed in is kept even though it makes the table one line longer (270.4mm,
+  still inside the sheet) - losing a cheque beats a tidy page.
 - **FEEDBACK STATUS prints three rows**, down from ten, to leave the gate blocks their room.
   A docket saved before 4 Dec 2026 keeps every row somebody had typed in; only the empty tail
   is dropped. ADVANCE DETAILS is unchanged at ten.
+- The sea docket's front page shows **Invoice Value** with **Duty** beside it, and
+  **SIMS/PIMS/NFMIMS** on the line Duty used to have (4 Dec 2026). Assessable value was
+  dropped: the row used to print the assessable value, a `/`, then the invoice value, and the
+  assessable value was almost always blank, so it read " / USD 19446.24". Dockets saved before
+  that keep their figure (the stray leading `/` is stripped) and a Duty somebody typed moves
+  into its new box, because the saved docket is keyed by row LABEL.
 - The back page is one A4 sheet and is printed `overflow: hidden`, so anything past 273mm is
-  cut silently. Measure after changing it - with the gate blocks in, the content is 254mm.
+  cut silently. **Measure after changing it.** Adding the ADVANCE DETAILS remarks box took it
+  to 276.8mm - over, and it would have been cut without a word. ADVANCE DETAILS gave up one of
+  its seven blank lines (ten rows to nine) and the gate REMARKS box one of its four, which
+  brings it to 262.5mm with 10.6mm to spare.
 
 ## Business rules
 - **A product line's boxes follow the order extraction wrote the fields in** - the template's

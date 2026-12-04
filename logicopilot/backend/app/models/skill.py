@@ -146,3 +146,37 @@ class SkillJobCheck(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     applied: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     verdict: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SkillRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A customer's request that the Cargora team (SaaS Admin) decides (2026-12-05). Nothing a
+    customer does goes live without it: app/api/v1/my_skills.py asks, app/api/v1/skills.py decides.
+
+    kind: approve    - a skill should go live (rule_id; on yes the skill is approved)
+          apply      - use approved skills on new jobs (detail {"kind": created|learned, "enabled": bool};
+                       an OFF takes effect at once - see stop)
+          stop       - a skill was stopped by the customer; it is OFF already (a stop never waits), the
+                       SaaS Admin keeps it stopped (yes) or switches it back on (no)
+          resume     - switch a stopped skill on again
+          skip_field - this field is never a skill for the company (detail {"reason"})
+    stage: company   - an operator / GK2 asked; waits for the company's Tenant Admin
+           cargora   - waits for the SaaS Admin
+    status: pending | approved | rejected | withdrawn"""
+
+    __tablename__ = "skill_requests"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    rule_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    stage: Mapped[str] = mapped_column(String(20), nullable=False, default="cargora")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", index=True)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")          # why, from the customer
+    requested_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    requested_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    requested_role: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    company_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")   # Tenant Admin who sent it on
+    company_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")        # the decision's note

@@ -208,7 +208,16 @@ export function PrintPagesModal({
               unclassified_pages: unclassifiedPages, unclassified_files: unclassifiedFiles })
           : Promise.resolve(null),
         docketPages.length
-          ? renderEDocket(jobId, docketPages).catch(() => { throw new Error("Could not draw the e-docket."); })
+          ? renderEDocket(jobId, docketPages).catch((err) => {
+              // The e-docket refuses to draw when something on it is still unanswered, and
+              // marks that refusal "E-Docket:". Show what it said - telling an operator the
+              // docket "could not be drawn" when the real answer is "tick a scope" sends
+              // them looking for a fault that is not there.
+              const said = err instanceof Error ? err.message : "";
+              throw new Error(said.startsWith("E-Docket:")
+                ? said.slice("E-Docket:".length).trim()
+                : "Could not draw the e-docket.");
+            })
           : Promise.resolve([] as string[]),
       ]);
       const pdfBytes: BlobPart = docketPngs.length || crossSheet

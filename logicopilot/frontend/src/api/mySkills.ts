@@ -1,0 +1,58 @@
+/** My Skills - a customer's own skills; the Cargora team (SaaS Admin) gives every final approval.
+ *  Backend: app/api/v1/my_skills.py (customer side), app/api/v1/skills.py /skills/requests (SaaS Admin). */
+import { apiClient } from "./client";
+import type { SkillRule, TestResult } from "./skills";
+
+export type RequestKind = "approve" | "apply" | "stop" | "resume" | "skip_field";
+export interface SkillRequest {
+  id: string; kind: RequestKind; kind_text: string; detail: { kind?: "created" | "learned"; enabled?: boolean; field?: string };
+  stage: "company" | "cargora"; status: "pending" | "approved" | "rejected" | "withdrawn"; note: string; answer: string;
+  tenant_id: string; customer: string; rule_id: string | null; rule_title: string;
+  requested_by: string; requested_role: string; company_by: string; company_at: string | null;
+  decided_by: string; decided_at: string | null; at: string | null;
+  rule?: (SkillRule & { use?: SkillRule["use"] }) | null;          // SaaS Admin list only
+}
+export type MySkill = SkillRule & {
+  own: boolean; mine: boolean; can_work: boolean;
+  waiting: { id: string; kind: RequestKind; stage: "company" | "cargora"; by: string; at: string | null } | null;
+};
+export interface MySkills {
+  allowed: boolean; company?: string; role?: string;
+  apply?: { created: boolean; learned: boolean }; apply_asked?: { created: boolean; learned: boolean };
+  watch?: { last: number; min_accuracy: number };
+  rules?: MySkill[]; requests?: SkillRequest[];
+}
+export interface SkillCardDraft { skill_id: string | null; skill_name: string; rule_type: string; title: string; plain: string;
+  then: { field?: string; value?: unknown }; party_name: string; stream: string }
+export interface SkillForm { note_id?: string | null; skill_id?: string | null; title: string; plain: string; template_id: string;
+  job_field: string; job_field_display: string; value: string; party_name: string }
+
+export const getMySkillsAllowed = () => apiClient.get<{ allowed: boolean; to_check: number }>("/my-skills/allowed").then((r) => r.data);
+export const getMySkills = () => apiClient.get<MySkills>("/my-skills").then((r) => r.data);
+export const getMyTemplates = () => apiClient.get<{ templates: { id: string; name: string; stream: string }[] }>("/my-skills/templates").then((r) => r.data.templates);
+export const getMyJobFields = (templateId: string) =>
+  apiClient.get<{ fields: { label: string; display: string }[] }>("/my-skills/job-fields", { params: { template_id: templateId } }).then((r) => r.data.fields);
+export const teachMySkill = (text: string) =>
+  apiClient.post<{ note_id: string; english: string; cards: SkillCardDraft[]; questions: string[] }>("/my-skills/teach", { text }, { timeout: 90000 }).then((r) => r.data);
+export const saveMySkill = (f: SkillForm) => apiClient.post<MySkill>("/my-skills/rules", f).then((r) => r.data);
+export const changeMySkill = (id: string, f: SkillForm) => apiClient.patch<MySkill>(`/my-skills/${id}`, f).then((r) => r.data);
+export const testMySkill = (id: string) =>
+  apiClient.post<{ result: TestResult; rule: MySkill }>(`/my-skills/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
+const act = (id: string, what: "submit" | "retire" | "stop" | "resume" | "not-for-skills", note = "") =>
+  apiClient.post<MySkill>(`/my-skills/${id}/${what}`, { note }).then((r) => r.data);
+export const submitMySkill = (id: string, note = "") => act(id, "submit", note);
+export const retireMySkill = (id: string, note = "") => act(id, "retire", note);
+export const stopMySkill = (id: string, note = "") => act(id, "stop", note);
+export const resumeMySkill = (id: string, note = "") => act(id, "resume", note);
+export const neverASkill = (id: string, note = "") => act(id, "not-for-skills", note);
+export const setMyApply = (kind: "created" | "learned", enabled: boolean, note = "") =>
+  apiClient.put<{ created: boolean; learned: boolean }>("/my-skills/apply", { kind, enabled, note }).then((r) => r.data);
+export const forwardRequest = (id: string, note = "") => apiClient.post<SkillRequest>(`/my-skills/requests/${id}/forward`, { note }).then((r) => r.data);
+export const sendBackRequest = (id: string, note = "") => apiClient.post<SkillRequest>(`/my-skills/requests/${id}/send-back`, { note }).then((r) => r.data);
+export const withdrawRequest = (id: string) => apiClient.post<SkillRequest>(`/my-skills/requests/${id}/withdraw`).then((r) => r.data);
+
+/** SaaS Admin (Skill Studio > Requests). */
+export const getSkillRequests = (status: "pending" | "all" = "pending") =>
+  apiClient.get<{ requests: SkillRequest[]; waiting: number }>("/skills/requests", { params: { status } }).then((r) => r.data);
+export const decideSkillRequest = (id: string, approve: boolean, answer = "") =>
+  apiClient.post<SkillRequest>(`/skills/requests/${id}/decide`, { approve, answer }).then((r) => r.data);

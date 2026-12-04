@@ -62,6 +62,10 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
                                                        server_default="false")
     skills_apply_learned_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
                                                                server_default="false")
+    # My Skills (app/api/v1/my_skills.py): on = this customer's Tenant Admin sees its own skills and
+    # tests, approves and switches applying on / off itself. Allowed by the Cargora team; off by default.
+    skills_customer_access: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                                         server_default="false")
     # The one key that gets this tenant's IRN Pending link working (see
     # app/api/v1/public_irn.py) - generated once from the Super Admin dashboard's "Generate
     # Link" button and never rotated automatically, so a link already handed out keeps

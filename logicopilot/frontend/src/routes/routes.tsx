@@ -38,6 +38,7 @@ import { IrnPendingDetailPage } from "../pages/irn/IrnPendingDetailPage";
 import { CustomerListPage } from "../pages/tenant-admin/CustomerListPage";
 import { ZipPasswordsPage } from "../pages/tenant-admin/ZipPasswordsPage";
 import { PrintersPage } from "../pages/tenant-admin/PrintersPage";
+import { MySkillsPage } from "../pages/tenant-admin/MySkillsPage";
 import { DataTransformationPage } from "../pages/super-admin/DataTransformationPage";
 import { DataTransformationDetailPage } from "../pages/super-admin/DataTransformationDetailPage";
 import { PendingMailPage } from "../pages/super-admin/PendingMailPage";
@@ -467,6 +468,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>
             <BondedWarehousesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/my-skills"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin", "operator", "gk2", "manager"]}>
+            <MySkillsPage />
           </ProtectedRoute>
         }
       />
