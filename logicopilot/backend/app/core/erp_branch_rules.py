@@ -38,6 +38,48 @@ FTWZ_MARK = "ftwz"
 #: "FREE TRADE ZONE", "FREE TRADE WAREHOUSING ZONE", and the same with odd OCR spacing.
 _FREE_TRADE_ZONE = re.compile(r"free\s*trade\s*(?:ware\s*housing\s*)?zone", re.I)
 
+#: A "Consignee's Name and Address" style LABEL, at the start of its own line. Rule 1 reads
+#: only what follows one of these.
+#:
+#: Searching the whole page instead was wrong, and MAA/AI/36162/26-27 is why: its packing list
+#: carries "Care Of: Schenker India Private Limited / J Matadee Free Trade Zone Pvt." - a
+#: care-of address, and the FTWZ operator's COMPANY NAME at that. The consignee was somebody
+#: else and the operator rightly filed it under Chennai. Every document also carries export
+#: boilerplate about "the authorized ultimate consignee or end-user(s)", which is why the
+#: label has to begin a line rather than merely appear on one.
+_CONSIGNEE_HEADING = re.compile(
+    r"^[ \t]*consignee(?:'s|s')?[ \t]*"
+    r"(?:name[ \t]*(?:and|&)[ \t]*address|name|address|and[ \t]*address)?[ \t]*[:.\-]?",
+    re.I | re.M)
+
+#: The label that ENDS the consignee's block - the next party or box on the form. This, not
+#: the character cap, is what keeps MAA/AI/36162/26-27's "Care Of ... J Matadee Free Trade
+#: Zone Pvt." out: that line sits about 120 characters below the consignee label, well inside
+#: any sane cap, and only a terminator can tell it apart from the consignee's own address.
+#: A blank line is deliberately NOT a terminator - real OCR drops them inside a block and
+#: invents them between wrapped lines.
+_BLOCK_END = re.compile(
+    r"^[ \t]*(?:care[ \t]*of|c\s*/\s*o|also[ \t]*notify|notify|shipper|consignor|"
+    r"issuing[ \t]*carrier|accounting[ \t]*information|agent|airport[ \t]*of|"
+    r"deliver(?:y|[ \t]*to)|bill[ \t]*to|ship[ \t]*to|buyer|declared[ \t]*value|"
+    r"handling[ \t]*information|nature[ \t]*and[ \t]*quantity)\b",
+    re.I | re.M)
+
+#: A backstop for a form with no terminator at all - long enough for a name, an A/C line and
+#: five address lines.
+CONSIGNEE_WINDOW = 400
+
+
+def consignee_blocks(text: str) -> list[str]:
+    """Just the consignee blocks of a page - what follows each "Consignee ..." label, cut off
+    where the next party begins."""
+    blocks = []
+    for match in _CONSIGNEE_HEADING.finditer(text):
+        block = text[match.end():match.end() + CONSIGNEE_WINDOW]
+        end = _BLOCK_END.search(block)
+        blocks.append(block[:end.start()] if end else block)
+    return blocks
+
 #: "4S LOGISTIC SOLUTIONS PVT LTD ... A/C <customer>". The name is printed "4S LOGISTIC
 #: SOLUTIONS" and "4S Logistic solutions Pvt Ltd" on the two documents of one job, and the
 #: A/C can sit on the next line, so the gap is allowed to span a newline but is kept short
@@ -55,9 +97,13 @@ def ftwz_reason(doc_text: str | None) -> str | None:
     text = doc_text or ""
     if not text.strip():
         return None
+    # Self-anchoring: the forwarder's name and the A/C have to sit together, so this one is
+    # safe to read anywhere on the page.
     if _FORWARDER_ACCOUNT.search(text):
         return "the consignee is a 4S Logistics A/C line"
-    if _FREE_TRADE_ZONE.search(text):
+    # Read ONLY inside a consignee block - see _CONSIGNEE_HEADING for what went wrong without
+    # that, and why a care-of line naming the same FTWZ must not count.
+    if any(_FREE_TRADE_ZONE.search(block) for block in consignee_blocks(text)):
         return "the consignee address names a free trade zone"
     return None
 
