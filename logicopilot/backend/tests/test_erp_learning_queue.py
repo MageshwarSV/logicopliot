@@ -15,7 +15,7 @@ from tests.test_erp_learning import _due_job, _learning_on
 
 class FakeRedis:
     def __init__(self):
-        self.lists, self.hashes, self.zsets, self.strings = {}, {}, {}, {}
+        self.lists, self.hashes, self.zsets, self.strings, self.sets = {}, {}, {}, {}, {}
 
     # lists
     def lpush(self, k, v):
@@ -56,6 +56,25 @@ class FakeRedis:
     def hset(self, h, k, v):
         self.hashes.setdefault(h, {})[k] = str(v)
 
+    def hget(self, h, k):
+        return self.hashes.get(h, {}).get(k)
+
+    # sets
+    def sadd(self, k, *vs):
+        st = self.sets.setdefault(k, set())
+        n = len(st)
+        st.update(vs)
+        return len(st) - n
+
+    def srem(self, k, *vs):
+        st = self.sets.get(k, set())
+        n = len(st)
+        st.difference_update(vs)
+        return n - len(st)
+
+    def smembers(self, k):
+        return set(self.sets.get(k, set()))
+
     def hgetall(self, h):
         return dict(self.hashes.get(h, {}))
 
@@ -88,7 +107,7 @@ class FakeRedis:
     def delete(self, *ks):
         n = 0
         for k in ks:
-            for store in (self.strings, self.lists, self.hashes, self.zsets):
+            for store in (self.strings, self.lists, self.hashes, self.zsets, self.sets):
                 n += store.pop(k, None) is not None
         return n
 

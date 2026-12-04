@@ -564,7 +564,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    dry_close: bool = False, end_other_session: bool = False, headless: bool = True,
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, show_me=None, progress=None,
-                   next_job=None, on_job_done=None, windows: int = 1, session: dict | None = None) -> dict:
+                   next_job=None, on_job_done=None, windows: int = 1, session: dict | None = None,
+                   lock_key: str = "") -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -593,7 +594,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     from this window's saved session (start_windows), take jobs from the same next_job, and never
     log in or out; only this window logs out, after all of them have finished.
     session: such a helper window - {"state": storage state, "list_url": the job list} - no login,
-    no logout, no run lock; a sign-out request is blocked so it can never end the shared login."""
+    no logout, no run lock; a sign-out request is blocked so it can never end the shared login.
+    lock_key (L5): a borrowed lane's own run lock (another ERP user); "" = the spare user's."""
     feeder = next_job is not None
     if feeder:
         jobs = jobs or []
@@ -654,7 +656,10 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
             return handler(route)
         return handle
 
-    lock = ex._run_lock(Path(st.uploads_dir) / "erp_screen_map") if session is None else nullcontext()
+    # one run at a time per ERP login: the spare user's lock is shared with the screen-map explorer;
+    # a borrowed lane (L5, lock_key) has its own
+    lock_dir = Path(st.uploads_dir) / ("erp_screen_map" if not lock_key else f"erp_learning/lanes/{lock_key}")
+    lock = ex._run_lock(lock_dir) if session is None else nullcontext()
     with lock:                                 # one run at a time on the spare login (helpers share it)
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])

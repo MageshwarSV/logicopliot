@@ -885,7 +885,7 @@ def _learning_customers(db: Session, sch: dict) -> dict:
     rows = [{"id": tid, "name": c["name"], "cadence": c["cadence"], "weekday": c["weekday"],
              "since_days": since_last_run_days(db, tid, now), "tonight": tid in tonight}
             for tid, c in customer_plan(db, sch).items()]
-    return {"available_customers": rows, "lanes": lq.lanes()}
+    return {"available_customers": rows, "lanes": lq.lanes(db, now)}
 
 
 def _learning_waiting(db: Session) -> dict:
@@ -913,6 +913,7 @@ class ScheduleIn(BaseModel):
     # L4: tenant_id -> {"cadence": daily | weekly | off, "weekday": 0 (Mon) - 6 (Sun)};
     # None = keep what was saved (a customer left out of a saved list is off)
     customers: dict[str, dict] | None = None
+    borrowed_lanes: bool = False     # L5: may learning borrow other ERP logins (ERP_LEARNING_LANES) in their hours
 
 
 @router.put("/learning/schedule")

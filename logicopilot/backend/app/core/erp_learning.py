@@ -73,7 +73,9 @@ def schedule(db: Session | None = None) -> dict:
            "windows": DEFAULT_WINDOWS, "daytime_run_now": True,
            # L4: {tenant_id: {"cadence": daily|weekly|off, "weekday": 0-6}}; never saved = every
            # customer daily (as before L4); once saved, a customer left out is off.
-           "customers": {}, "customers_saved": False}
+           "customers": {}, "customers_saved": False,
+           # L5: may the run borrow other people's ERP logins (ERP_LEARNING_LANES) in their quiet hours
+           "borrowed_lanes": False}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -95,6 +97,8 @@ def schedule(db: Session | None = None) -> dict:
             out["windows"] = min(max(int(saved["windows"]), 1), MAX_WINDOWS)
         if "daytime_run_now" in saved:
             out["daytime_run_now"] = bool(saved["daytime_run_now"])
+        if "borrowed_lanes" in saved:
+            out["borrowed_lanes"] = bool(saved["borrowed_lanes"])
         if isinstance(saved.get("customers"), dict):
             out["customers_saved"] = True
             for tid, c in saved["customers"].items():
@@ -533,8 +537,22 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
         sent_lo, sent_hi = sent_window(sch, now, lookback_days if lookback_days is not None
                                        else (LOOKBACK_MIN if sch["sent_from"] else since_last_run_days(db, tid, now)))
         out += _candidates_of(db, tid, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams)
-    out.sort(key=lambda c: -c["age_days"])
-    return out[:limit]
+    return fair_share(out)[:limit]
+
+
+def fair_share(cands: list[dict]) -> list[dict]:
+    """L5: the customers take turns - each one's oldest job, then each one's next - so one busy
+    customer never fills a run (a customer with the oldest waiting job goes first)."""
+    by: dict[str, list[dict]] = {}
+    for c in sorted(cands, key=lambda c: -c["age_days"]):
+        by.setdefault(c.get("tenant_id") or "", []).append(c)
+    out: list[dict] = []
+    while by:
+        for tid in list(by):
+            out.append(by[tid].pop(0))
+            if not by[tid]:
+                del by[tid]
+    return out
 
 
 def _candidates_of(db, tenant_id, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams) -> list[dict]:
@@ -612,6 +630,8 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     if not tenants:
         return {"skipped": "no customer is due for learning now (Skill Studio > Switches > customers)"}
     cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only, tenants=tenants)
+    if use_queue and not dry_run and not cands and lq.pending_compare(queue_client):
+        return {"due": [], "engine": "queue", **learn_stage(db, queue_client, [], tell)}   # L6: leftovers only
     if dry_run or not cands:
         return {"due": cands, "dry_run": dry_run, "customers": tenants}
     sent = []
@@ -656,14 +676,35 @@ def _run_queue(db: Session, r, run_id: str, cands: list[dict], *, tell, pull=Non
     """The queue engine: queue the run's jobs (once), download them through the lane, compare, suggest."""
     from app.core import erp_learning_queue as lq
 
+    use = lq.active_lanes(db)                    # L5: our own lane + borrowed ones allowed now
+    no_lane: list[str] = []
     if not resumed:
-        lq.plan(r, run_id, sent if sent is not None else cands)
+        routed, no_lane = lq.route(sent if sent is not None else cands, use)
+        lq.plan(r, run_id, routed)
     windows, why = lq.lane_windows(db)
-    pulls = lq.run_lane(db, r, run_id, pull=pull, tell=tell, windows=windows, resumed=resumed)
+    pulls = lq.run_lanes(db, r, run_id, use, pull=pull, tell=tell, windows=windows, resumed=resumed)
     dropped = lq.clear_run(r, run_id)
     out = {"due": cands, "pulls": pulls, "engine": "queue", "windows": {"count": windows, "why": why},
+           "lanes": [ln["id"] for ln in use], "no_lane": no_lane,
            "queue": {**lq.counts(r, run_id), "dropped": dropped, "resumed": resumed}}
-    return {**out, **_compare_and_suggest(db, [c["job_id"] for c in cands], tell)}
+    return {**out, **learn_stage(db, r, [c["job_id"] for c in cands], tell)}
+
+
+def learn_stage(db: Session, r, job_ids: list[str], tell=lambda _p: None) -> dict:
+    """L6: the learn stage, after the ERP logins are closed. Compares every job that has its FINAL
+    data - this run's, and any an interrupted run downloaded but never compared (Redis learn:compare)
+    - then suggests skills once. A job still without FINAL data stays marked while it is queued;
+    otherwise it is dropped (the planner picks it again: it has no FINAL yet)."""
+    from app.core import erp_learning_queue as lq
+
+    marked = set(lq.pending_compare(r))
+    todo = sorted(set(job_ids) | marked)
+    have_final = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
+        ErpJobSnapshot.kind == "final", ErpJobSnapshot.job_id.in_(todo))} if todo else set()
+    out = _compare_and_suggest(db, todo, tell)
+    lq.compare_done(r, [j for j in marked if j in have_final or not lq.still_queued(r, j)])
+    out["learn_stage"] = {"compared": len(have_final), "from_earlier_runs": len(have_final & (marked - set(job_ids)))}
+    return out
 
 
 def _compare_and_suggest(db: Session, job_ids: list[str], tell) -> dict:
