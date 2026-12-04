@@ -11,6 +11,8 @@ import { useAuth } from "../../auth/useAuth";
 import { LearningChanges, NightRuns, ScreenWork } from "../super-admin/ErpLearningPage";
 import { ErpScreenMapView } from "../super-admin/ErpScreenMapPage";
 import * as api from "../../api/skills";
+import * as myApi from "../../api/mySkills";
+import { CustomerRequests } from "./CustomerRequests";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
@@ -50,7 +52,7 @@ function condText(c: Condition) {
 
 /** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
  *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
-type View = "overview" | "teach" | "review" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches";
+type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches";
 /** All skills, one page per level (2026-12-04) - the same five levels as the tiles; inside a page,
  *  the kind (created / Cargora-learned / built-in) and the status are filters. */
 type Category = SkillLevel;
@@ -67,6 +69,7 @@ const NAV: { group: string; items: { view: View; label: string; icon: string; su
   { group: "Skills", items: [
     { view: "teach", label: "Teach a skill", icon: "🎙" },
     { view: "review", label: "To review", icon: "📝" },
+    { view: "requests", label: "Customer requests", icon: "📨" },
     { view: "all", label: "All skills", icon: "📚", sub: true },
     { view: "library", label: "Skill library", icon: "🗂" },
     { view: "apply", label: "Apply to jobs", icon: "🧩" },
@@ -110,7 +113,9 @@ export function SkillStudioPage() {
   const totals = useMemo(() => allSkills.reduce((a, k) => ({
     draft: a.draft + (k.rules.draft || 0), approved: a.approved + (k.rules.approved || 0), paused: a.paused + (k.rules.paused || 0),
   }), { draft: 0, approved: 0, paused: 0 }), [allSkills]);
-  const badge: Partial<Record<View, number>> = { review: totals.draft + totals.paused };
+  const [requestsWaiting, setRequestsWaiting] = useState(0);
+  useEffect(() => { myApi.getSkillRequests("pending").then((x) => setRequestsWaiting(x.waiting)).catch(() => undefined); }, [reload]);
+  const badge: Partial<Record<View, number>> = { review: totals.draft + totals.paused, requests: requestsWaiting };
   const changed = () => setReload((n) => n + 1);
 
   return (
@@ -144,7 +149,7 @@ export function SkillStudioPage() {
                   <span className="w-5 text-center" aria-hidden>{it.icon}</span>
                   <span className="flex-1">{it.label}</span>
                   {!!badge[it.view] && (
-                    <span className={`rounded-full px-1.5 text-xs tabular-nums ${it.view === "review" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{badge[it.view]}</span>
+                    <span className={`rounded-full px-1.5 text-xs tabular-nums ${it.view === "review" || it.view === "requests" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{badge[it.view]}</span>
                   )}
                 </button>
               ))}
@@ -177,6 +182,7 @@ export function SkillStudioPage() {
             description={selected?.description || (category ? LEVEL_HELP[category] : undefined)} onChanged={changed} onTeach={() => go("teach")} />}
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
           {view === "apply" && <ApplyToJobs />}
+          {view === "requests" && <CustomerRequests onChanged={changed} />}
           {view === "changes" && <LearningChanges />}
           {view === "screen-work" && <ScreenWork />}
           {view === "screen-map" && <ErpScreenMapView />}
@@ -1840,7 +1846,7 @@ function ApplyToJobs() {
   };
   const flipCustomer = async (c: api.ApplyCustomer) => {
     const now = c.customer_access;
-    if (!now && !window.confirm(`Let ${c.name} manage its own skills?\n\nIts Tenant Admin gets a "Skills" page: it sees its own skills (and the general ones), tests them on its jobs, approves them and switches applying on or off itself. Teaching, editing and deleting stay here.`)) return;
+    if (!now && !window.confirm(`Let ${c.name} manage its own skills?\n\nIts users get a "Skills" page: operators and GK2 create and test skills and send them to their Tenant Admin; the Tenant Admin sends them on to you. Every approval, applying on and switching on again comes to Customer requests for your yes. A stop by the customer takes effect at once and comes to you for review.`)) return;
     setBusy(`${c.id}-customer`); setError("");
     try {
       const out = await api.setApply(c.id, "customer", !now);
@@ -1901,7 +1907,7 @@ function ApplyToJobs() {
                         <td className="px-3 py-3">
                           <div className="flex items-start gap-3">
                             <Switch on={c.customer_access} busy={busy === `${c.id}-customer`} onClick={() => flipCustomer(c)} />
-                            <span className="text-xs text-slate-500">{c.customer_access ? "sees, tests, approves, applies" : "Cargora team only"}</span>
+                            <span className="text-xs text-slate-500">{c.customer_access ? "creates, tests, asks - you approve" : "Cargora team only"}</span>
                           </div>
                         </td>
                       </tr>

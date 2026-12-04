@@ -29,6 +29,8 @@ See app/core/skill_library.py.
   GET   /skills/not-for-skills          fields learning never makes a skill of (IGM Date, ...)
   POST  /skills/not-for-skills          mark one (from a skill card); its waiting learned drafts retire
   DELETE /skills/not-for-skills/{id}    learning may suggest that field again
+  GET   /skills/requests?status=        customers' requests (My Skills) waiting for the SaaS Admin
+  POST  /skills/requests/{id}/decide    the SaaS Admin's final yes / no on one
 """
 from __future__ import annotations
 
@@ -506,6 +508,14 @@ def patch_rule(rule_id: str, payload: RulePatch, db: Session = Depends(get_db), 
         r.status = data.pop("status")
         if r.status == "approved":
             r.approved_by_name = user.full_name
+            from datetime import datetime, timezone
+
+            from app.models.skill import SkillRequest
+
+            for x in db.query(SkillRequest).filter(SkillRequest.rule_id == r.id, SkillRequest.kind == "approve",
+                                                   SkillRequest.status == "pending").all():
+                x.status, x.decided_by_name, x.decided_at = "approved", user.full_name or "", datetime.now(timezone.utc)
+                x.answer = "Approved in Skill Studio."
     if "skill_id" in data:
         if db.get(Skill, data["skill_id"]) is None:
             raise HTTPException(status_code=400, detail="No such skill")
@@ -1149,3 +1159,93 @@ def unmark_not_for_skills(mark_id: str, db: Session = Depends(get_db), user: Use
     db.delete(m)
     db.commit()
     return {"deleted": mark_id}
+
+
+# ------------------------------------------------------------------------------ customer requests
+
+@router.get("/requests")
+def skill_requests(status: str = "pending", db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Customers' requests (My Skills) for the SaaS Admin: approve a skill, apply on / off, a stop to
+    review, switch on again, never a skill. status=pending (with Cargora) | all (the last 200)."""
+    from app.api.v1.my_skills import request_out
+    from app.models.skill import SkillRequest
+
+    q = db.query(SkillRequest)
+    q = q.filter(SkillRequest.status == "pending", SkillRequest.stage == "cargora") if status == "pending" else q
+    reqs = q.order_by(SkillRequest.created_at.desc()).limit(200).all()
+    ids = {x.rule_id for x in reqs if x.rule_id}
+    rows = db.query(SkillRule).filter(SkillRule.id.in_(ids)).all() if ids else []
+    rules = {r.id: r for r in rows}
+    tenants = {t.id: t.name for t in db.query(Tenant).all()}
+    skills = {s.id: s for s in db.query(Skill).all()}
+    templates = _template_names(db)
+    from app.core import skill_apply
+
+    use = skill_apply.stats(db, list(rules))
+    out = []
+    for x in reqs:
+        item = request_out(x, rules, tenants)
+        r = rules.get(x.rule_id or "")
+        item["rule"] = {**_rule_out(r, skills, tenants, templates), "use": use.get(r.id, {})} if r else None
+        out.append(item)
+    waiting = db.query(SkillRequest).filter(SkillRequest.status == "pending", SkillRequest.stage == "cargora").count()
+    return {"requests": out, "waiting": waiting}
+
+
+class DecideIn(BaseModel):
+    approve: bool
+    answer: str = ""
+
+
+@router.post("/requests/{request_id}/decide")
+def decide_request(request_id: str, payload: DecideIn, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """The SaaS Admin's final word on a customer's request.
+    approve -> yes: the skill is approved (live where applying is on) / no: it goes back as a draft.
+    apply   -> on asked, yes: switched on / off (already off), yes: stays off, no: switched on again.
+    stop    -> (already off) yes: stays stopped / no: switched on again.
+    resume  -> yes: switched on.        skip_field -> yes: the field is never a skill for that company."""
+    import logging
+    from datetime import datetime, timezone
+
+    from app.api.v1.my_skills import request_out
+    from app.models.skill import SkillRequest
+
+    x = db.get(SkillRequest, request_id)
+    if x is None:
+        raise HTTPException(status_code=404, detail="No such request")
+    if x.status != "pending" or x.stage != "cargora":
+        raise HTTPException(status_code=400, detail="It is not waiting for the Cargora team.")
+    t = db.get(Tenant, x.tenant_id)
+    r = db.get(SkillRule, x.rule_id) if x.rule_id else None
+    if x.kind != "apply" and r is None:
+        raise HTTPException(status_code=400, detail="The skill no longer exists - reject the request.")
+    yes = payload.approve
+    if x.kind == "approve":
+        if yes:
+            r.status, r.approved_by_name = "approved", user.full_name or user.email
+            r.active = True
+    elif x.kind == "apply":
+        d = x.detail or {}
+        col = "skills_apply_enabled" if d.get("kind") == "created" else "skills_apply_learned_enabled"
+        asked_on = bool(d.get("enabled"))
+        if t is not None and asked_on == yes:
+            # on asked + yes = switch on; off (already done) + no = the customer's off is undone.
+            # on asked + no = stays off; off + yes = stays off.
+            setattr(t, col, True)
+    elif x.kind == "stop":
+        if not yes:
+            r.active = True
+    elif x.kind == "resume":
+        if yes:
+            r.active = True
+    elif x.kind == "skip_field":
+        if yes:
+            mark_not_for_skills(SkipFieldIn(rule_id=r.id, scope="customer", reason=x.note or "asked by the customer"),
+                                db=db, user=user)
+    x.status = "approved" if yes else "rejected"
+    x.decided_by_name, x.decided_at = user.full_name or user.email or "", datetime.now(timezone.utc)
+    x.answer = payload.answer.strip()[:2000]
+    db.commit()
+    logging.getLogger(__name__).warning("skill request %s (%s, %s) %s by %s", x.id, x.kind, t.name if t else x.tenant_id,
+                                        x.status.upper(), user.email)
+    return request_out(x, {r.id: r} if r else {}, {t.id: t.name} if t else {})

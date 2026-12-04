@@ -2,73 +2,119 @@ import { useEffect, useMemo, useState } from "react";
 
 import { AppShell } from "../../components/AppShell";
 import * as api from "../../api/mySkills";
-import type { MySkill, MySkills } from "../../api/mySkills";
+import type { MySkill, MySkills, SkillCardDraft, SkillForm, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
 import { TestPanel } from "../skills/SkillStudio";
 import { formatDateTime } from "../../utils/dateTime";
 
-/** Tenant Admin > Skills: the customer checks, tests, approves and switches on its own skills.
- *  Shown only once the Cargora team has allowed it (backend app/api/v1/my_skills.py). */
+/** Skills (My Skills): the company's own skills. Operators / GK2 create and send to the Tenant Admin;
+ *  the Tenant Admin sends on to Cargora; the Cargora team gives every final approval. A Manager reads.
+ *  Shown only once the Cargora team has switched it on (backend app/api/v1/my_skills.py). */
 
 const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
 const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
+const btnDanger = "rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300";
 const box = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900";
+const input = "w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800";
 
-type Tab = "check" | "working" | "retired";
-const TABS: { key: Tab; label: string; help: string }[] = [
-  { key: "check", label: "To check", help: "New skills, and skills that paused themselves. Test each one on your jobs, then approve it or say it is not right." },
-  { key: "working", label: "Approved", help: "Approved skills. While \"Use approved skills\" is on, they set their value in the ERP Excel of new jobs." },
-  { key: "retired", label: "Not used", help: "Skills you said are not right. Restore one to check it again." },
-];
-const tabOf = (r: MySkill): Tab => (r.status === "approved" ? "working" : r.status === "retired" ? "retired" : "check");
+type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
+const tabOf = (r: MySkill): Exclude<Tab, "requests"> =>
+  r.status === "approved" ? "live" : r.status === "retired" ? "retired" : r.waiting?.kind === "approve" ? "waiting" : "todo";
+const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
+  pending: ["Waiting", "bg-amber-100 text-amber-800"], approved: ["Yes", "bg-emerald-100 text-emerald-800"],
+  rejected: ["No", "bg-rose-100 text-rose-800"], withdrawn: ["Taken back", "bg-slate-100 text-slate-600"],
+};
 
-function Switch({ on, busy, onClick, label }: { on: boolean; busy?: boolean; onClick: () => void; label: string }) {
+function Switch({ on, label }: { on: boolean; label: string }) {
   return (
-    <button type="button" disabled={busy} onClick={onClick} className="flex items-center gap-2 text-sm font-semibold disabled:opacity-50">
-      <span className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition ${on ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}>
-        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${on ? "left-5" : "left-0.5"}`} />
+    <span className="flex items-center gap-2 text-sm font-semibold">
+      <span className={`relative inline-flex h-6 w-11 shrink-0 rounded-full ${on ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}>
+        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow ${on ? "left-5" : "left-0.5"}`} />
       </span>
       <span className={on ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500"}>{label}</span>
-    </button>
+    </span>
   );
 }
+
+const ask = (q: string) => window.prompt(q, "");   // null = cancelled
 
 export function MySkillsPage() {
   const [data, setData] = useState<MySkills | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<Tab>("check");
+  const [tab, setTab] = useState<Tab>("todo");
   const [busy, setBusy] = useState<string | null>(null);
-  const [shown, setShown] = useState<string | null>(null);      // the skill showing its test result / evidence
+  const [shown, setShown] = useState<string | null>(null);
+  const [editing, setEditing] = useState<MySkill | "new" | null>(null);
 
   const load = () => api.getMySkills().then(setData).catch((e) => setError(apiError(e, "Could not load the skills.")));
   useEffect(() => { void load(); }, []);
 
+  const role = data?.role || "";
+  const head = role === "tenant_admin";
+  const maker = head || role === "operator" || role === "gk2";
   const rules = useMemo(() => data?.rules || [], [data]);
-  const count = (t: Tab) => rules.filter((r) => tabOf(r) === t).length;
-  const list = rules.filter((r) => tabOf(r) === tab);
-  const replace = (r: MySkill) => setData((d) => d && { ...d, rules: (d.rules || []).map((x) => (x.id === r.id ? r : x)) });
+  const requests = useMemo(() => data?.requests || [], [data]);
+  const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
+  const list = tab === "requests" ? [] : rules.filter((r) => tabOf(r) === tab);
+  const count = (t: Tab) => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
 
-  const act = async (key: string, fn: () => Promise<void>, fail: string) => {
+  const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
     setBusy(key); setError("");
-    try { await fn(); } catch (e) { setError(apiError(e, fail)); } finally { setBusy(null); }
+    try { await fn(); await load(); } catch (e) { setError(apiError(e, fail)); } finally { setBusy(null); }
   };
-  const test = (r: MySkill) => act(`test:${r.id}`, async () => { const out = await api.testMySkill(r.id); replace(out.rule); setShown(r.id); }, "Could not test the skill.");
-  const status = (r: MySkill, s: "approved" | "draft" | "retired") => act(`status:${r.id}`, async () => replace(await api.setMySkillStatus(r.id, s)), "Could not change the skill.");
-  const active = (r: MySkill) => act(`active:${r.id}`, async () => { const out = await api.setMySkillActive(r.id, !r.active); replace({ ...r, active: out.active }); }, "Could not switch the skill.");
-  const notForSkills = (r: MySkill) => {
+  const test = (r: MySkill) => run(`test:${r.id}`, async () => { await api.testMySkill(r.id); setShown(r.id); }, "Could not test the skill.");
+  const submit = (r: MySkill) => {
+    const note = ask(head ? "Send this skill to the Cargora team for approval.\n\nWhy is it right? (optional)" : "Send this skill to your Tenant Admin.\n\nWhy is it right? (optional)");
+    if (note !== null) void run(`submit:${r.id}`, () => api.submitMySkill(r.id, note), "Could not send the skill.");
+  };
+  const retire = (r: MySkill) => {
+    if (window.confirm(`Set "${r.title}" aside as not right?\n\nIt never ran on a job, so nothing changes on your jobs.`))
+      void run(`retire:${r.id}`, () => api.retireMySkill(r.id), "Could not set the skill aside.");
+  };
+  const stop = (r: MySkill) => {
+    const note = ask(`Stop "${r.title}" now?\n\nIt stops filling new jobs at once. The Cargora team reviews the stop.\n\nWhat is wrong? (optional)`);
+    if (note !== null) void run(`stop:${r.id}`, () => api.stopMySkill(r.id, note), "Could not stop the skill.");
+  };
+  const resume = (r: MySkill) => {
+    const note = ask(`Ask the Cargora team to switch "${r.title}" on again?\n\nWhy? (optional)`);
+    if (note !== null) void run(`resume:${r.id}`, () => api.resumeMySkill(r.id, note), "Could not send the request.");
+  };
+  const never = (r: MySkill) => {
     const field = r.job_field_display || r.job_field;
-    if (!window.confirm(`"${field}" is never a skill?\n\nUse this for a value that belongs to one shipment and is filled later (for example IGM Date or IGM No from tracking). Cargora will not suggest a skill for "${field}" again, and its skills waiting to be checked are set aside.`)) return;
-    void act(`skip:${r.id}`, async () => { await api.myNotForSkills(r.id, "marked by the customer"); await load(); }, "Could not mark the field.");
+    const note = ask(`Ask that "${field}" is never a skill?\n\nFor a value that belongs to one shipment and is filled later (e.g. IGM Date / IGM No from tracking). The Cargora team decides.\n\nWhy? (optional)`);
+    if (note !== null) void run(`never:${r.id}`, () => api.neverASkill(r.id, note), "Could not send the request.");
   };
   const apply = (kind: "created" | "learned") => {
-    const on = !data?.apply?.[kind];
+    const on = !!data?.apply?.[kind];
     const what = kind === "learned" ? "skills Cargora learned" : "skills your team taught";
-    if (on && !window.confirm(`Use approved ${what} on new jobs?\n\nThey set their value in the ERP Excel when it is made. The job itself keeps what was read, and a value your operator corrected always wins. A skill that keeps disagreeing with your final ERP data stops itself.`)) return;
-    void act(`apply:${kind}`, async () => { const out = await api.setMyApply(kind, on); setData((d) => d && { ...d, apply: out }); }, "Could not change the switch.");
+    if (on) {
+      const note = ask(`Stop using ${what} on new jobs?\n\nThis takes effect now. The Cargora team reviews it.\n\nWhy? (optional)`);
+      if (note !== null) void run(`apply:${kind}`, () => api.setMyApply(kind, false, note), "Could not change it.");
+    } else {
+      const note = ask(`Ask the Cargora team to use approved ${what} on new jobs?\n\nThey set their value in the ERP Excel. The job keeps what was read, and a value your operator corrected always wins.\n\nAnything to add? (optional)`);
+      if (note !== null) void run(`apply:${kind}`, () => api.setMyApply(kind, true, note), "Could not send the request.");
+    }
+  };
+  const forward = (q: SkillRequest) => {
+    const note = ask(`Send "${q.rule_title}" from ${q.requested_by} on to the Cargora team?\n\nA note for them? (optional)`);
+    if (note !== null) void run(`fwd:${q.id}`, () => api.forwardRequest(q.id, note), "Could not send it on.");
+  };
+  const sendBack = (q: SkillRequest) => {
+    const note = ask(`Send "${q.rule_title}" back to ${q.requested_by}?\n\nWhat should change?`);
+    if (note !== null) void run(`back:${q.id}`, () => api.sendBackRequest(q.id, note), "Could not send it back.");
+  };
+  const withdraw = (q: { id: string }) => {
+    if (window.confirm("Take this request back?")) void run(`wd:${q.id}`, () => api.withdrawRequest(q.id), "Could not take it back.");
   };
 
+  const steps = head
+    ? [["1", "Create or check", "Write a skill in your words, or check one Cargora learned or your team sent."], ["2", "Test", "Run it on your recent jobs. Nothing is changed."],
+       ["3", "Send to Cargora", "The Cargora team approves it. Only then does it go live."], ["4", "Watch", "See how often it is right. Stop it at once if it goes wrong."]]
+    : [["1", "Create", "Write a skill in your own words (English or Tamil)."], ["2", "Test", "Run it on your recent jobs. Nothing is changed."],
+       ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
+
   return (
-    <AppShell title="Skills" subtitle="What Cargora has learned about how your team works. Check each skill, test it on your own jobs, approve it, and switch it on.">
+    <AppShell title="Skills" subtitle="How your team works, as skills Cargora uses on your jobs. Every skill is tested and approved by the Cargora team before it is used.">
       <div className="grid max-w-5xl gap-4">
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {data === null ? <p className="text-sm text-slate-400">Loading…</p> : !data.allowed ? (
@@ -77,8 +123,7 @@ export function MySkillsPage() {
           <>
             <div className={box}>
               <ol className="grid gap-2 text-sm sm:grid-cols-4">
-                {[["1", "See", "Read the skill in plain words, and the jobs it was learned from."], ["2", "Test", "Run it on your recent jobs. Nothing is changed."],
-                  ["3", "Approve", "If it is right, approve it. If not, say so."], ["4", "Switch on", "Approved skills fill new jobs. Cargora keeps checking them."]].map(([n, h, t]) => (
+                {(maker ? steps : [["1", "Skills", "What Cargora uses on your jobs."], ["2", "Numbers", "How often each skill was right."], ["3", "Requests", "What your team asked and what Cargora decided."], ["4", "Read-only", "Your Tenant Admin makes changes."]]).map(([n, h, t]) => (
                   <li key={n} className="flex gap-2"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">{n}</span>
                     <span><b className="text-slate-800 dark:text-slate-100">{h}</b><span className="block text-xs text-slate-500">{t}</span></span></li>
                 ))}
@@ -86,32 +131,67 @@ export function MySkillsPage() {
             </div>
 
             <div className={`${box} grid gap-3 sm:grid-cols-2`}>
-              {(["learned", "created"] as const).map((k) => (
-                <div key={k} className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-semibold text-slate-900 dark:text-slate-50">Use approved {k === "learned" ? "skills Cargora learned" : "skills your team taught"}</p>
-                    <p className="text-xs text-slate-500">{data.apply?.[k] ? "On: they fill new jobs' ERP Excel." : "Off: they are only checked against your final ERP data."}</p>
+              {(["learned", "created"] as const).map((k) => {
+                const on = !!data.apply?.[k];
+                const asked = !!data.apply_asked?.[k];
+                return (
+                  <div key={k} className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-50">Use approved {k === "learned" ? "skills Cargora learned" : "skills your team taught"}</p>
+                      <p className="text-xs text-slate-500">{on ? "On: they fill new jobs' ERP Excel." : asked ? "Asked - waiting for the Cargora team." : "Off: they are only checked against your final ERP data."}</p>
+                      {head && <button type="button" className="mt-1 text-xs font-semibold text-violet-600 hover:underline disabled:opacity-50" disabled={busy === `apply:${k}` || (!on && asked)}
+                        onClick={() => apply(k)}>{on ? "Stop using them" : asked ? "Asked" : "Ask Cargora to switch on"}</button>}
+                    </div>
+                    <Switch on={on} label={on ? "On" : asked ? "Asked" : "Off"} />
                   </div>
-                  <Switch on={!!data.apply?.[k]} busy={busy === `apply:${k}`} onClick={() => apply(k)} label={data.apply?.[k] ? "On" : "Off"} />
-                </div>
-              ))}
-              <p className="text-xs text-slate-400 sm:col-span-2">A skill right on fewer than {Math.round((data.watch?.min_accuracy || 0.8) * 100)}% of its last {data.watch?.last || 10} jobs stops itself and comes back to "To check".</p>
+                );
+              })}
+              <p className="text-xs text-slate-400 sm:col-span-2">A skill right on fewer than {Math.round((data.watch?.min_accuracy || 0.8) * 100)}% of its last {data.watch?.last || 10} jobs stops itself and comes back to "To do".</p>
             </div>
 
-            <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800">
-              {TABS.map((t) => (
-                <button key={t.key} type="button" onClick={() => setTab(t.key)}
-                  className={`-mb-px rounded-t-lg border px-4 py-2 text-sm font-semibold ${tab === t.key ? "border-slate-200 border-b-white bg-white text-violet-700 dark:border-slate-800 dark:border-b-slate-900 dark:bg-slate-900 dark:text-violet-300" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
-                  {t.label} <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{count(t.key)}</span>
+            {head && teamWaiting.length > 0 && (
+              <div className={`${box} border-violet-200 dark:border-violet-500/30`}>
+                <h3 className="font-semibold text-slate-900 dark:text-slate-50">From your team ({teamWaiting.length})</h3>
+                <div className="mt-2 grid gap-2">
+                  {teamWaiting.map((q) => (
+                    <div key={q.id} className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">{q.rule_title}</span>
+                      <span className="text-xs text-slate-500">by {q.requested_by}{q.at ? ` · ${formatDateTime(q.at)}` : ""}{q.note ? ` · "${q.note}"` : ""}</span>
+                      <span className="ml-auto flex gap-2">
+                        <button type="button" className={btn} onClick={() => { setTab("waiting"); setShown(q.rule_id); }}>See</button>
+                        <button type="button" className={btnPrimary} disabled={busy === `fwd:${q.id}`} onClick={() => forward(q)}>Send to Cargora</button>
+                        <button type="button" className={btn} disabled={busy === `back:${q.id}`} onClick={() => sendBack(q)}>Send back</button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-end gap-2 border-b border-slate-200 dark:border-slate-800">
+              {([["todo", "To do"], ["waiting", "Waiting for approval"], ["live", "Live"], ["retired", "Not used"], ["requests", "Requests"]] as [Tab, string][]).map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setTab(k)}
+                  className={`-mb-px rounded-t-lg border px-4 py-2 text-sm font-semibold ${tab === k ? "border-slate-200 border-b-white bg-white text-violet-700 dark:border-slate-800 dark:border-b-slate-900 dark:bg-slate-900 dark:text-violet-300" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+                  {label} <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{count(k)}</span>
                 </button>
               ))}
+              {maker && <button type="button" className={`${btnPrimary} mb-1 ml-auto`} onClick={() => setEditing("new")}>+ New skill</button>}
             </div>
-            <p className="-mt-2 text-xs text-slate-500">{TABS.find((t) => t.key === tab)?.help}</p>
 
-            {list.length === 0 ? <p className="text-sm text-slate-400">{tab === "check" ? "Nothing to check right now." : "None yet."}</p> : list.map((r, i) => (
-              <SkillCard key={r.id} n={i + 1} r={r} busy={busy} shown={shown === r.id} onShow={() => setShown(shown === r.id ? null : r.id)}
-                onTest={() => test(r)} onStatus={(s) => status(r, s)} onActive={() => active(r)} onNotForSkills={() => notForSkills(r)} />
-            ))}
+            {editing && <SkillEditor skill={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setTab("todo"); void load(); }} />}
+
+            {tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
+              : list.length === 0 ? <p className="text-sm text-slate-400">{tab === "todo" ? "Nothing to do right now." : "None."}</p>
+              : list.map((r, i) => {
+                const myTeamReq = teamWaiting.find((q) => q.rule_id === r.id);
+                return (
+                  <SkillCard key={r.id} n={i + 1} r={r} head={head} busy={busy} shown={shown === r.id} onShow={() => setShown(shown === r.id ? null : r.id)}
+                    onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => setEditing(r)} onRetire={() => retire(r)}
+                    onStop={() => stop(r)} onResume={() => resume(r)} onNever={() => never(r)}
+                    onWithdraw={r.waiting && r.waiting.kind !== "stop" && (head || r.mine) ? () => withdraw(r.waiting as { id: string }) : undefined}
+                    onForward={myTeamReq ? () => forward(myTeamReq) : undefined} onSendBack={myTeamReq ? () => sendBack(myTeamReq) : undefined} />
+                );
+              })}
           </>
         )}
       </div>
@@ -119,67 +199,212 @@ export function MySkillsPage() {
   );
 }
 
-function SkillCard({ n, r, busy, shown, onShow, onTest, onStatus, onActive, onNotForSkills }: {
-  n: number; r: MySkill; busy: string | null; shown: boolean; onShow: () => void; onTest: () => void;
-  onStatus: (s: "approved" | "draft" | "retired") => void; onActive: () => void; onNotForSkills: () => void;
+function SkillCard({ n, r, head, busy, shown, onShow, onTest, onSubmit, onChange, onRetire, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
+  n: number; r: MySkill; head: boolean; busy: string | null; shown: boolean; onShow: () => void; onTest: () => void; onSubmit: () => void;
+  onChange: () => void; onRetire: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
+  onWithdraw?: () => void; onForward?: () => void; onSendBack?: () => void;
 }) {
   const learned = r.origin === "learned";
   const u = r.use;
   const checked = (u?.right || 0) + (u?.wrong || 0);
   const tested = !!r.tested_at;
+  const free = !r.waiting;                         // nothing waits for a decision on it
+  const draft = r.status === "draft" || r.status === "paused";
+  const w = r.waiting;
   return (
     <article className={`${box} border-l-4 ${learned ? "border-l-fuchsia-400" : "border-l-violet-400"}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-slate-400">#{n}</span>
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${learned ? "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-500/15 dark:text-fuchsia-200" : "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200"}`}>
-          {!r.own ? "Cargora - every customer" : learned ? "Cargora learned" : "Taught by your team"}</span>
+          {!r.own ? "Cargora - every customer" : learned ? "Cargora learned" : `Taught by ${r.taught_by_name || "your team"}`}</span>
         {r.status === "paused" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Paused itself</span>}
+        {r.status === "approved" && !r.active && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">Stopped</span>}
+        {r.status === "approved" && r.active && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{r.customer_applying ? "Live - filling jobs" : "Approved - checked only"}</span>}
         <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.title || r.plain.slice(0, 80)}</h3>
-        {r.status === "approved" && r.own && (
-          <span className="ml-auto"><Switch on={r.active} busy={busy === `active:${r.id}`} onClick={onActive} label={r.active ? "Active" : "Off"} /></span>
-        )}
       </div>
-      {r.plain && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
+      {r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+        {r.template_name && <span>Template: <b>{r.template_name}</b></span>}
         {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}
         {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b></span>}
-        {r.party_name && <span>Importer: <b>{r.party_name}</b></span>}
-        {r.stream && <span>Stream: <b>{r.stream}</b></span>}
+        <span>Importer: <b>{r.party_name || "all"}</b></span>
         {checked > 0 && <span>Your final ERP data: <b className="text-emerald-700 dark:text-emerald-300">right {u?.right}</b> · <b className="text-rose-700 dark:text-rose-300">wrong {u?.wrong}</b>{u?.applied ? ` · filled ${u.applied} job${u.applied === 1 ? "" : "s"}` : ""}</span>}
-        {r.approved_by_name && r.status === "approved" && <span className="text-slate-400">Approved by {r.approved_by_name}</span>}
+        {r.approved_by_name && r.status === "approved" && <span className="text-slate-400">Approved by {r.approved_by_name} (Cargora)</span>}
         {r.tested_at && <span className="text-slate-400">Tested {formatDateTime(r.tested_at)}</span>}
       </p>
+      {w && (
+        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+          {w.kind === "approve" ? (w.stage === "company" ? "Waiting for your Tenant Admin" : "Waiting for the Cargora team's approval")
+            : w.kind === "stop" ? "Stopped - the Cargora team is reviewing the stop" : w.kind === "resume" ? "Asked to switch on again - waiting for the Cargora team"
+            : "Asked: never a skill - waiting for the Cargora team"}
+          {` · asked by ${w.by}${w.at ? `, ${formatDateTime(w.at)}` : ""}`}
+        </p>
+      )}
 
       {r.own && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {(r.note || r.test_result) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={onShow}>
-            {shown ? "Hide details" : r.test_result ? "Show the test and where it was learned" : "Where it was learned"}</button>}
+            {shown ? "Hide details" : r.test_result ? "Show the test and where it came from" : "Where it came from"}</button>}
           <span className="ml-auto flex flex-wrap gap-2">
-            {r.status !== "retired" && r.testable && (
+            {onForward && <button type="button" className={btnPrimary} onClick={onForward}>Send to Cargora</button>}
+            {onSendBack && <button type="button" className={btn} onClick={onSendBack}>Send back</button>}
+            {r.can_work && draft && (free || (head && w?.stage === "company")) && r.testable && (
               <button type="button" className={tested ? btn : btnPrimary} disabled={busy === `test:${r.id}`} onClick={onTest}>
                 {busy === `test:${r.id}` ? "Testing…" : tested ? "Test again" : "Test on my jobs"}</button>
             )}
-            {r.status !== "approved" && r.status !== "retired" && (
-              <button type="button" className={tested || !r.testable ? btnPrimary : btn} disabled={(r.testable && !tested) || busy === `status:${r.id}`}
-                title={r.testable && !tested ? "Test it first" : undefined} onClick={() => onStatus("approved")}>Approve</button>
+            {r.can_work && draft && free && (
+              <button type="button" className={tested || !r.testable ? btnPrimary : btn} disabled={(r.testable && !tested) || busy === `submit:${r.id}`}
+                title={r.testable && !tested ? "Test it first" : undefined} onClick={onSubmit}>{head ? "Send to Cargora" : "Send to my admin"}</button>
             )}
-            {r.status === "approved" && <button type="button" className={btn} onClick={() => onStatus("draft")}>Check again</button>}
-            {r.status !== "retired" ? <button type="button" className={btn} onClick={() => onStatus("retired")}>Not right</button>
-              : <button type="button" className={btn} onClick={() => onStatus("draft")}>Restore</button>}
-            {learned && r.job_field && r.status !== "retired" && (
-              <button type="button" className={btn} title="This field's value belongs to one shipment (e.g. filled from tracking): never a skill" onClick={onNotForSkills}>Never a skill</button>
+            {r.can_work && r.status === "draft" && free && !learned && <button type="button" className={btn} onClick={onChange}>Change</button>}
+            {r.can_work && draft && free && <button type="button" className={btn} onClick={onRetire}>Not right</button>}
+            {onWithdraw && <button type="button" className={btn} onClick={onWithdraw}>Take back</button>}
+            {head && r.status === "approved" && r.active && <button type="button" className={btnDanger} disabled={busy === `stop:${r.id}`} onClick={onStop}>Stop now</button>}
+            {head && r.status === "approved" && !r.active && free && <button type="button" className={btn} onClick={onResume}>Ask to switch on</button>}
+            {head && learned && r.job_field && r.status !== "retired" && free && (
+              <button type="button" className={btn} title="Its value belongs to one shipment (e.g. filled from tracking)" onClick={onNever}>Never a skill</button>
             )}
           </span>
         </div>
       )}
-      {!r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers above are from your jobs.</p>}
+      {!r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
       {shown && r.test_result && <TestPanel res={r.test_result} />}
       {shown && r.note && (
         <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
-          <p className="mb-1 text-xs font-semibold text-slate-500">{r.note.source === "erp" ? "Learned from these changes in your ERP" : "What was said"}</p>
+          <p className="mb-1 text-xs font-semibold text-slate-500">{r.note.source === "erp" ? "Learned from these changes in your ERP" : "What was written"}</p>
           <p className="whitespace-pre-line text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
         </div>
       )}
     </article>
+  );
+}
+
+function RequestList({ requests, head, onWithdraw }: { requests: SkillRequest[]; head: boolean; onWithdraw: (q: SkillRequest) => void }) {
+  if (requests.length === 0) return <p className="text-sm text-slate-400">No requests yet.</p>;
+  return (
+    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <table className="w-full text-sm">
+        <thead><tr className="border-b border-slate-100 text-left text-xs text-slate-500 dark:border-slate-800">
+          <th className="px-3 py-2">#</th><th className="py-2 pr-3">What</th><th className="py-2 pr-3">Skill</th><th className="py-2 pr-3">Asked by</th>
+          <th className="py-2 pr-3">Decision</th><th className="py-2 pr-3">Note</th><th /></tr></thead>
+        <tbody>
+          {requests.map((q, i) => (
+            <tr key={q.id} className="border-b border-slate-50 align-top last:border-0 dark:border-slate-800">
+              <td className="px-3 py-2 text-slate-400">{i + 1}</td>
+              <td className="py-2 pr-3">{q.kind === "apply" ? `${q.detail.enabled ? "Switch on" : "Switch off"}: ${q.detail.kind === "learned" ? "Cargora-learned" : "taught"} skills` : q.kind_text}
+                {q.stage === "company" && q.status === "pending" && <span className="block text-xs text-slate-400">with your Tenant Admin</span>}</td>
+              <td className="py-2 pr-3">{q.rule_title || "—"}</td>
+              <td className="py-2 pr-3 text-xs text-slate-500">{q.requested_by}{q.at ? <span className="block">{formatDateTime(q.at)}</span> : null}
+                {q.company_by && q.company_by !== q.requested_by && <span className="block">sent on by {q.company_by}</span>}</td>
+              <td className="py-2 pr-3"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_TEXT[q.status][1]}`}>{STATUS_TEXT[q.status][0]}</span>
+                {q.decided_by && <span className="block text-xs text-slate-500">{q.decided_by}{q.decided_at ? `, ${formatDateTime(q.decided_at)}` : ""}</span>}</td>
+              <td className="max-w-xs py-2 pr-3 text-xs text-slate-600 dark:text-slate-300">{q.note && <span className="block">“{q.note}”</span>}{q.answer && <span className="block font-semibold">Answer: {q.answer}</span>}</td>
+              <td className="py-2 pr-3 text-right">{q.status === "pending" && head && q.kind !== "stop" && !(q.kind === "apply" && !q.detail.enabled) &&
+                <button type="button" className={btn} onClick={() => onWithdraw(q)}>Take back</button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** New skill: write it in your words (the AI reads it), or fill it in; or change a draft. */
+function SkillEditor({ skill, onClose, onSaved }: { skill: MySkill | null; onClose: () => void; onSaved: () => void }) {
+  const [text, setText] = useState("");
+  const [reading, setReading] = useState(false);
+  const [cards, setCards] = useState<SkillCardDraft[] | null>(null);
+  const [questions, setQuestions] = useState<string[]>([]);
+  const [templates, setTemplates] = useState<{ id: string; name: string; stream: string }[]>([]);
+  const [fields, setFields] = useState<{ label: string; display: string }[]>([]);
+  const [f, setF] = useState<SkillForm>(() => ({
+    note_id: skill?.note_id ?? null, skill_id: skill?.skill_id ?? null, title: skill?.title || "", plain: skill?.plain || "",
+    template_id: skill?.template_id || "", job_field: skill?.job_field || "", job_field_display: skill?.job_field_display || "",
+    value: skill?.then?.value != null ? String(skill.then.value) : "", party_name: skill?.party_name || "" }));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => { api.getMyTemplates().then(setTemplates).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!f.template_id) { setFields([]); return; }
+    api.getMyJobFields(f.template_id).then(setFields).catch(() => setFields([]));
+  }, [f.template_id]);
+
+  const read = async () => {
+    setReading(true); setError("");
+    try {
+      const out = await api.teachMySkill(text.trim());
+      setCards(out.cards); setQuestions(out.questions || []);
+      setF((x) => ({ ...x, note_id: out.note_id }));
+      if (out.cards.length === 1) pick(out.cards[0]);
+    } catch (e) { setError(apiError(e, "Cargora could not read it. Fill the skill in yourself below.")); } finally { setReading(false); }
+  };
+  const pick = (c: SkillCardDraft) => {
+    const wanted = String(c.then?.field || "").toLowerCase();
+    const match = fields.find((x) => x.label.toLowerCase() === wanted || x.display.toLowerCase() === wanted);
+    const tpl = templates.find((t) => c.stream && t.stream === c.stream);
+    setF((x) => ({ ...x, skill_id: c.skill_id, title: c.title || x.title, plain: c.plain || x.plain,
+      value: c.then?.value != null ? String(c.then.value) : x.value, party_name: c.party_name || x.party_name,
+      template_id: x.template_id || tpl?.id || "", ...(match ? { job_field: match.label, job_field_display: match.display } : {}) }));
+  };
+  const save = async () => {
+    setSaving(true); setError("");
+    try { if (skill) await api.changeMySkill(skill.id, f); else await api.saveMySkill(f); onSaved(); }
+    catch (e) { setError(apiError(e, "Could not save the skill.")); } finally { setSaving(false); }
+  };
+  const ready = f.title.trim() && f.template_id && f.job_field && f.value.trim();
+
+  return (
+    <div className={`${box} border-violet-300 dark:border-violet-500/40`}>
+      <div className="flex items-center justify-between">
+        <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">{skill ? "Change the skill" : "New skill"}</h3>
+        <button type="button" className={btn} onClick={onClose}>Close</button>
+      </div>
+      {!skill && (
+        <div className="mt-3">
+          <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Say it in your own words (English or Tamil)</label>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={5000} className={`${input} mt-1`}
+            placeholder='e.g. "For Nokia air imports the insurance rate is always 0.018"' />
+          <div className="mt-2 flex gap-2">
+            <button type="button" className={btnPrimary} disabled={!text.trim() || reading} onClick={read}>{reading ? "Reading…" : "Let Cargora read it"}</button>
+            <span className="self-center text-xs text-slate-500">or fill in the skill below yourself</span>
+          </div>
+          {cards && cards.length > 1 && (
+            <div className="mt-3 grid gap-2">
+              <p className="text-xs text-slate-500">Cargora found {cards.length} skills - pick one to fill in (save, then add the next):</p>
+              {cards.map((c, i) => (
+                <button key={i} type="button" className="rounded-lg border border-slate-200 p-2 text-left text-sm hover:border-violet-400 dark:border-slate-700" onClick={() => pick(c)}>
+                  <b>{c.title}</b><span className="block text-xs text-slate-500">{c.plain}</span></button>
+              ))}
+            </div>
+          )}
+          {cards && cards.length === 0 && <p className="mt-2 text-xs text-amber-700">Cargora found no skill with a fixed value in it - fill it in below.</p>}
+          {questions.length > 0 && <ul className="mt-2 list-disc pl-5 text-xs text-slate-500">{questions.map((q) => <li key={q}>{q}</li>)}</ul>}
+        </div>
+      )}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className="text-sm sm:col-span-2"><span className="font-semibold text-slate-700 dark:text-slate-200">Name</span>
+          <input className={`${input} mt-1`} value={f.title} maxLength={255} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Nokia insurance rate" /></label>
+        <label className="text-sm sm:col-span-2"><span className="font-semibold text-slate-700 dark:text-slate-200">In plain words</span>
+          <input className={`${input} mt-1`} value={f.plain} onChange={(e) => setF({ ...f, plain: e.target.value })} placeholder="For Nokia, the insurance rate is 0.018" /></label>
+        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Template</span>
+          <select className={`${input} mt-1`} value={f.template_id} onChange={(e) => setF({ ...f, template_id: e.target.value, job_field: "", job_field_display: "" })}>
+            <option value="">Pick…</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.stream ? ` (${t.stream})` : ""}</option>)}</select></label>
+        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Field on the job screen</span>
+          <select className={`${input} mt-1`} value={f.job_field} disabled={!f.template_id}
+            onChange={(e) => { const x = fields.find((y) => y.label === e.target.value); setF({ ...f, job_field: e.target.value, job_field_display: x?.display || e.target.value }); }}>
+            <option value="">Pick…</option>{fields.map((x) => <option key={x.label} value={x.label}>{x.display}</option>)}</select></label>
+        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Value</span>
+          <input className={`${input} mt-1 font-mono`} value={f.value} maxLength={500} onChange={(e) => setF({ ...f, value: e.target.value })} /></label>
+        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Importer (empty = every importer)</span>
+          <input className={`${input} mt-1`} value={f.party_name} maxLength={255} onChange={(e) => setF({ ...f, party_name: e.target.value })} /></label>
+      </div>
+      {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" className={btn} onClick={onClose}>Cancel</button>
+        <button type="button" className={btnPrimary} disabled={!ready || saving} onClick={save}>{saving ? "Saving…" : skill ? "Save the change" : "Save as draft"}</button>
+      </div>
+      <p className="mt-1 text-right text-xs text-slate-400">A saved skill is a draft: test it, then send it for approval.</p>
+    </div>
   );
 }

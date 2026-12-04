@@ -250,7 +250,7 @@ export function AppShell({
   // Skills: the Tenant Admin's "Skills" link only once the Cargora team has allowed it (My Skills).
   const [mySkills, setMySkills] = useState<{ allowed: boolean; to_check: number }>({ allowed: false, to_check: 0 });
   useEffect(() => {
-    if (user?.role !== "tenant_admin") return;
+    if (!["tenant_admin", "operator", "gk2", "manager"].includes(user?.role || "")) return;
     let alive = true;
     mySkillsApi.getMySkillsAllowed().then((s) => alive && setMySkills(s)).catch(() => {});
     return () => { alive = false; };
@@ -263,6 +263,19 @@ export function AppShell({
   const totalJobsCount = categoryCounts
     ? Object.values(categoryCounts).reduce((a, b) => a + b, 0)
     : null;
+
+  // Skills (My Skills): shown once the Cargora team has switched it on for the company.
+  function skillsLink() {
+    if (!mySkills.allowed) return null;
+    return (
+      <Link to="/my-skills" className={navClass("/my-skills")}>
+        <CheckBadgeIcon /> <span className="min-w-0 flex-1 truncate">Skills</span>
+        {mySkills.to_check > 0 && (
+          <span title="Skills waiting for you" className="rounded-full bg-violet-600 px-1.5 text-[10px] font-bold text-white">{mySkills.to_check}</span>
+        )}
+      </Link>
+    );
+  }
 
   function jobCategoryLinks() {
     const links = JOB_CATEGORIES.map(({ key, label, icon: Icon, badgeCls }) => (
@@ -395,14 +408,7 @@ export function AppShell({
                   <Link to="/tenant-admin/users" className={navClass("/tenant-admin/users")}>
                     <UsersIcon /> Users &amp; Access
                   </Link>
-                  {mySkills.allowed && (
-                    <Link to="/tenant-admin/skills" className={navClass("/tenant-admin/skills")}>
-                      <CheckBadgeIcon /> <span className="min-w-0 flex-1 truncate">Skills</span>
-                      {mySkills.to_check > 0 && (
-                        <span title="Skills waiting to be checked" className="rounded-full bg-violet-600 px-1.5 text-[10px] font-bold text-white">{mySkills.to_check}</span>
-                      )}
-                    </Link>
-                  )}
+                  {skillsLink()}
                   {printingAllowed && (
                     <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>
                       <PrinterIcon /> <span className="min-w-0 flex-1 truncate">Printers</span>
@@ -517,6 +523,7 @@ export function AppShell({
               <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
+                {skillsLink()}
               </div>
             </div>
           )}
@@ -535,6 +542,7 @@ export function AppShell({
               <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
+                {skillsLink()}
               </div>
             </div>
           )}
@@ -544,6 +552,7 @@ export function AppShell({
               <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
+                {skillsLink()}
               </div>
             </div>
           )}

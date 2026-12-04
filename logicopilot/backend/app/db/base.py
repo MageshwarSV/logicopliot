@@ -49,7 +49,7 @@ from app.models.invoice_settings import InvoiceSettings  # noqa: F401
 from app.models.invoice_payment import InvoicePayment  # noqa: F401
 from app.models.screen_layout import ScreenLayout, ScreenLayoutHistory  # noqa: F401
 from app.models.erp_mapping import ErpDocSample, ErpField, ErpFieldMark, ErpMappingHistory, ErpWorkbook  # noqa: F401
-from app.models.skill import Skill, SkillJobCheck, SkillNote, SkillRule, SkillSet  # noqa: F401
+from app.models.skill import Skill, SkillJobCheck, SkillNote, SkillRequest, SkillRule, SkillSet  # noqa: F401
 from app.models.returnable_default import ReturnableRowDefault  # noqa: F401
 from app.models.bond_profile import BondProfile  # noqa: F401
 from app.models.erp_screen_map import ErpMapElement, ErpMapLink, ErpMapRun, ErpMapScreen, ErpScreenMap  # noqa: F401
