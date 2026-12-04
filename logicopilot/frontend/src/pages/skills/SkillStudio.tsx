@@ -53,7 +53,7 @@ function condText(c: Condition) {
 
 /** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
  *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
-type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches" | "skill";
+type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches" | "skill" | "customers";
 /** All skills, one page per level (2026-12-04) - the same five levels as the tiles; inside a page,
  *  the kind (created / Cargora-learned / built-in) and the status are filters. */
 type Category = SkillLevel;
@@ -81,7 +81,7 @@ const NAV: { group: string; items: { view: View; label: string; icon: string; su
     { view: "screen-map", label: "ERP screen map", icon: "🗺" },
     { view: "runs", label: "Night runs", icon: "🌙" },
   ] },
-  { group: "Settings", items: [{ view: "switches", label: "Switches", icon: "⚙️" }] },
+  { group: "Settings", items: [{ view: "customers", label: "Customer access", icon: "🏢" }, { view: "switches", label: "Switches", icon: "⚙️" }] },
 ];
 const VIEWS = new Set<string>([...NAV.flatMap((g) => g.items.map((i) => i.view)), "skill"]);
 /** A skill's own page: /skills/skill/<id> (opened in a new tab from a list). */
@@ -192,6 +192,7 @@ export function SkillStudioPage() {
           {view === "screen-map" && <ErpScreenMapView />}
           {view === "runs" && <NightRuns />}
           {view === "switches" && <ApplyPanel />}
+          {view === "customers" && <CustomerAccess />}
         </main>
       </div>
     </div>
@@ -2023,6 +2024,81 @@ function ApplyPanel() {
 
 /** Skills > Apply to jobs (moved out of Settings, 2026-12-04): the last step of a skill's life -
  *  per customer, do approved skills set their values in the ERP Excel, with how often they were right. */
+/** Settings > Customer access (2026-12-05): per customer, the SaaS Admin's three switches - its own
+ *  Skills page (customer manages its skills), and applying created / Cargora-learned skills on its jobs.
+ *  The same switches as Apply to jobs, one card per customer. */
+function CustomerAccess() {
+  const [data, setData] = useState<api.ApplyOverview | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  useEffect(() => { api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the customers."))); }, []);
+  const set = async (c: api.ApplyCustomer, kind: "customer" | api.SkillOrigin) => {
+    const now = kind === "customer" ? c.customer_access : c[kind].enabled;
+    if (!now) {
+      const msg = kind === "customer"
+        ? `Let ${c.name} manage its own skills?\n\nIts users get a "Skills" page in Cargora: operators and GK2 create and test skills and send them to their Tenant Admin; the Tenant Admin sends them on to you. Every approval comes to Customer requests for your yes. A stop by the customer works at once and comes to you for review.`
+        : `Switch on ${ORIGIN_LABEL[kind].toLowerCase()} for ${c.name}?\n\nTheir approved ${ORIGIN_LABEL[kind].toLowerCase()} will set values in the ERP Excel of every new job. The job screen keeps what was read, and a value corrected by hand is never changed.`;
+      if (!window.confirm(msg)) return;
+    }
+    setBusy(`${c.id}-${kind}`); setError("");
+    try {
+      const out = await api.setApply(c.id, kind, !now);
+      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id !== c.id ? x : kind === "customer"
+        ? { ...x, customer_access: out.enabled } : { ...x, [kind]: { ...x[kind], enabled: out.enabled } })) });
+    } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
+  };
+  const list = (data?.customers || []).filter((c) => !q.trim() || c.name.toLowerCase().includes(q.toLowerCase()));
+  const row = (c: api.ApplyCustomer, kind: "customer" | api.SkillOrigin, title: string, on: string, off: string) => {
+    const enabled = kind === "customer" ? c.customer_access : c[kind].enabled;
+    return (
+      <div className="flex items-start gap-3 rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-slate-800/50">
+        <Switch on={enabled} busy={busy === `${c.id}-${kind}`} onClick={() => set(c, kind)} />
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">{title}</p>
+          <p className="text-xs text-slate-500">{enabled ? on : off}</p>
+        </div>
+      </div>
+    );
+  };
+  return (
+    <section className="grid gap-4">
+      <div>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Customer access</h2>
+        <p className="mt-1 max-w-3xl text-sm text-slate-500">What each customer may do with skills. Only you (SaaS Admin) change these.
+          Whatever a customer does on its Skills page, nothing goes live without your yes in Customer requests.</p>
+      </div>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer…" className={`${field} max-w-sm`} />
+      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {data === null ? <p className="text-sm text-slate-400">Loading…</p> : list.length === 0 ? <p className="text-sm text-slate-400">No customer found.</p> : (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {list.map((c) => (
+            <article key={c.id} className={`rounded-xl border bg-white p-4 dark:bg-slate-900 ${c.customer_access ? "border-violet-300 dark:border-violet-500/40" : "border-slate-200 dark:border-slate-800"}`}>
+              <div className="flex items-center gap-2">
+                <span className="text-lg" aria-hidden>🏢</span>
+                <h3 className="font-bold text-slate-900 dark:text-slate-50">{c.name}</h3>
+                <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold ${c.customer_access ? "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" : "bg-slate-100 text-slate-500 dark:bg-slate-800"}`}>
+                  {c.customer_access ? "Manages its skills" : "Cargora team only"}</span>
+              </div>
+              <div className="mt-3 grid gap-2">
+                {row(c, "customer", "Skills page for the customer",
+                  "On - Tenant Admin reviews and sends to you, operators and GK2 teach and test, Manager reads. Menu: Skills.",
+                  "Off - the customer does not see skills; only the Cargora team works on them.")}
+                {row(c, "created", "Apply created skills on its jobs",
+                  `On - ${c.created.approved} approved skills taught by a person set values in its ERP Excel.`,
+                  `Off - ${c.created.approved} approved skills are only checked against the ERP (preview).`)}
+                {row(c, "learned", "Apply Cargora-learned skills on its jobs",
+                  `On - ${c.learned.approved} approved skills learned from ERP corrections set values in its ERP Excel.`,
+                  `Off - ${c.learned.approved} approved skills are only checked against the ERP (preview).`)}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ApplyToJobs() {
   const [data, setData] = useState<api.ApplyOverview | null>(null);
   const [error, setError] = useState("");
