@@ -1818,7 +1818,7 @@ function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOv
     if (!pick.limit) { setError("No job to run."); return; }
     const what = pick.stream ? `${pick.limit} ${pick.stream} job${pick.limit === 1 ? "" : "s"}` : `${pick.limit} job${pick.limit === 1 ? "" : "s"}`;
     const mins = Math.max(2, Math.round(pick.limit * 1.1));
-    if (!window.confirm(`Manual run: learn now from ${what}?\n\nThe ERP server logs in to the ERP with the spare read-only login (10 jobs per login), downloads each job's final data, closes each job with its own Close, compares and suggests skills. About ${mins} minutes. Nothing in the jobs or the ERP is changed.\n\nIn the daytime someone may be using that login: then the run stops with "already logged in".`)) return;
+    if (!window.confirm(`Manual run: learn now from ${what}?\n\nThe ERP server logs in to the ERP with the spare read-only login (10 jobs per login), downloads each job's final data, closes each job with its own Close, compares and suggests skills. About ${mins} minutes. Nothing in the jobs or the ERP is changed.\n\nThe spare login is used by Cargora alone: if it is still open from an earlier run, that old session is ended at login.`)) return;
     setBusy(true); setError("");
     try { await api.runLearningNow(pick.limit, pick.stream); onStarted(); }
     catch (e) { setError(apiError(e, "Could not start the run.")); } finally { setBusy(false); }

@@ -212,7 +212,8 @@ def test_a_failed_login_leaves_the_job_and_stops_after_two_tries():
     assert r.llen("learn:processing:default") == 0
 
 
-def test_after_a_restart_only_our_own_recent_session_is_ended():
+def test_our_own_lane_always_ends_its_dead_session_at_login():
+    """The spare user is ours alone: "kill the other session?" is always OK on our lane (2026-12-04)."""
     r = FakeRedis()
     lq.plan(r, "run1", _cands("A"))
     seen = []
@@ -222,24 +223,8 @@ def test_after_a_restart_only_our_own_recent_session_is_ended():
         while (job := kw["next_job"]()) is not None:
             kw["on_job_done"](job, {"job_no": job["job_no"], "error": "", "download": {"saved": "f"}, "final": {}})
         return {"run_id": "p", "error": "", "jobs": [], "session_ended": "kill the other session?"}
-    # a fresh run: never
-    lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None)
-    assert seen == [False] and r.get(lq.LOGIN_KEY.format(lane="default")) is None   # logged out = mark gone
-    # the restart killed our browser while logged in for run1, a minute ago
-    now = __import__("time").time()
-    r.set(lq.LOGIN_KEY.format(lane="default"), json.dumps({"run": "run1", "at": now - 60}))
-    assert lq.own_dead_session(r, "default", "run1") is True
-    assert lq.own_dead_session(r, "default", "run2") is False                      # another run's session
-    assert lq.own_dead_session(r, "default", "run1", now=now + lq.TAKEOVER_S) is False   # too long ago
-    assert lq.own_dead_session(r, "borrowed-maa", "run1") is False                  # never on a borrowed lane
-    lq.plan(r, "run1", _cands("B"))
-    out = lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None, resumed=True)
-    assert seen[-1] is True and out[0]["ended_own_dead_session"] is True
-    # ... and only for that first login
-    r.set(lq.LOGIN_KEY.format(lane="default"), json.dumps({"run": "run1", "at": now}))
-    lq.plan(r, "run1", _cands("C"))
-    lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None)
-    assert seen[-1] is False
+    out = lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None)            # a fresh run too
+    assert seen == [True] and out[0]["ended_other_session"] is True
 
 
 def _setup_run(db, tmp_path, monkeypatch, session_factory):

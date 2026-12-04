@@ -38,10 +38,7 @@ MAX_TRIES = 3
 RETRY_AFTER = (30, 120)                      # seconds before the 2nd and 3rd try
 LOGIN_MAX_JOBS = 50                          # a fresh login after this many jobs in one session
 LATER_WAIT_MAX = 150                         # the longest a lane waits for a retry that is due soon
-LOGIN_KEY = "learn:lane:{lane}:login"        # {"run", "at"}: this lane is (or was) logged in; gone after logout
-TAKEOVER_S = 300                             # a session our run used this recently is our own dead browser
 COMPARE_KEY = "learn:compare"                # L6: job ids handed out for download, waiting for the learn stage
-OWN_LANES = {DEFAULT_LANE}                   # lanes on our own spare ERP user; a borrowed lane never ends a session
 
 
 def _lane_config() -> list[dict]:
@@ -412,47 +409,17 @@ def lane_windows(db, now=None) -> tuple[int, str]:
     return max(1, n), why
 
 
-def _mark_login(r, lane: str, run_id: str) -> None:
-    """The lane is logged in for this run, now (refreshed as jobs go): survives a restart in Redis."""
-    try:
-        r.set(LOGIN_KEY.format(lane=lane), json.dumps({"run": run_id, "at": time.time()}), ex=3600)
-    except Exception:  # noqa: BLE001 - only the takeover check needs it
-        pass
-
-
-def _clear_login(r, lane: str) -> None:
-    try:
-        r.delete(LOGIN_KEY.format(lane=lane))
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def own_dead_session(r, lane: str, run_id: str, now: float | None = None) -> bool:
-    """After a restart: was this lane logged in for THIS run within TAKEOVER_S, and never logged out?
-    Then the ERP's "logged in from another web portal - kill it?" is our own dead browser, and the
-    resumed run may answer OK - only on our own lane, never on a borrowed one (user decision 2026-12-04)."""
-    if lane not in OWN_LANES:
-        return False
-    try:
-        raw = r.get(LOGIN_KEY.format(lane=lane))
-        info = json.loads(raw) if raw else None
-    except Exception:  # noqa: BLE001
-        return False
-    if not info or info.get("run") != run_id:
-        return False
-    return (now if now is not None else time.time()) - float(info.get("at") or 0) <= TAKEOVER_S
-
-
 def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=lambda _p: None,
              sleep=time.sleep, windows: int = 1, resumed: bool = False, lane_cfg: dict | None = None) -> list[dict]:
     """Download this lane's items: one login per session, `windows` browser windows on it (L3).
     Ends when the lane's list is empty and no retry of this run is due soon, or the ERP visit has to
     stop. Returns one entry per login session, in the shape the run report always used ("pulls").
-    resumed: after a restart, the first login may end the run's own dead session (own_dead_session).
-    lane_cfg (L5): the lane with its login; a BORROWED lane logs in with its own user, never answers
-    "kill the other session?" with OK, and stops taking jobs when its hours end."""
+    Our OWN lane (the spare user, used by nobody else) always answers "logged in from another web
+    portal - kill the other session?" with OK at login: that session is our own dead browser (user
+    decision 2026-12-04 - a dead session stayed alive for hours and blocked every login).
+    lane_cfg (L5): the lane with its login; a BORROWED lane logs in with its own user, NEVER answers
+    that question with OK, and stops taking jobs when its hours end."""
     borrowed = bool(lane_cfg) and lane_cfg.get("kind") == "borrowed"
-    take_over = resumed and not borrowed and own_dead_session(r, lane, run_id)
     login = ({"url": lane_cfg["url"], "user": lane_cfg["user"], "password": lane_cfg["password"],
               "branch": lane_cfg["branch"], "lock_key": lane} if borrowed else {})
 
@@ -499,7 +466,6 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
                     return None
             served[0] += 1
             handed.append(it)
-            _mark_login(r, lane, run_id)
             mark_compare(r, it["job_id"])
             c = counts(r, run_id)
             tell({"step": "download", "job": it["job_no"], "done": c["done"] + c["failed"], "total": c["total"]})
@@ -511,7 +477,6 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
 
         def _done_one(job: dict, jr: dict) -> None:
             it = job["_item"]
-            _mark_login(r, lane, run_id)
             ok = bool((jr.get("download") or {}).get("saved")) and not jr.get("error")
             outcome = {"ok": ok, "error": (jr.get("error") or "")[:300],
                        "snapshot": (jr.get("final") or {}).get("snapshot_id", ""), "timing": jr.get("timing") or {}}
@@ -527,19 +492,15 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
 
         n = max(1, min(windows, r.llen(QUEUE_KEY.format(lane=lane)) + 1))   # never more windows than jobs
         tell({"step": "login", "windows": n, **{k: v for k, v in counts(r, run_id).items() if k == "total"}})
-        _mark_login(r, lane, run_id)               # set before the login: a restart during it counts too
-        end_own = take_over
-        take_over = False                          # only the first login after the restart
         try:
             rep = pull(db, mode=mode, discover=False, accept_portal_prompt=not borrowed, next_job=next_job,
-                       on_job_done=on_job_done, windows=n, end_other_session=end_own, **login)
+                       on_job_done=on_job_done, windows=n, end_other_session=not borrowed, **login)
         except Exception as exc:  # noqa: BLE001 - e.g. no login set: the run reports it
             rep = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "jobs": []}
-        _clear_login(r, lane)                      # logged out (or never got in)
         for it in held:                            # the session ended before its first job ran
             unreserve(r, it)
         sessions.append({"lane": lane, "mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""), "windows": n,
-                         **({"ended_own_dead_session": bool(rep.get("session_ended"))} if end_own else {}),
+                         **({"ended_other_session": True} if rep.get("session_ended") else {}),
                          "window_errors": [w["error"] for w in rep.get("window_reports") or [] if w.get("error")],
                          "jobs": [{"job_no": j["job_no"], "error": j.get("error", ""),
                                    "snapshot": (j.get("final") or {}).get("snapshot_id", ""),
