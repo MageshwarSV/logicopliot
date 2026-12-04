@@ -1169,7 +1169,8 @@ export function JobsPage() {
         } as Column<Job>]
       : []),
     {
-      // The consignee on this job's own documents, and ONLY that — blank rather than the
+      // The importer (an import job's consignee) or, on an export job, the exporter - read
+      // off this job's own documents (see _customer_name in jobs.py), and ONLY that — blank rather than the
       // template's name before extraction has run or found one, so an empty cell reads as
       // "not known yet" instead of quietly answering with a different thing (the template).
       header: "Importer/Exporter",
