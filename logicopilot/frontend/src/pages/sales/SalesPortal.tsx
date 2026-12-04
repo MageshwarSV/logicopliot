@@ -945,11 +945,13 @@ function ImportView() {
   }
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <PageTitle title="Import a list" sub="Paste from Excel or a CSV, one company a line." />
-      <Card>
+      <PageTitle title="Import" sub="Collect brokers from Google Maps, or paste a list." />
+      <CollectCard />
+      <Card title="Paste a list">
         <p className="mb-3 text-sm text-slate-600">
           Columns, in this order or named in a first header line: <span className="break-words font-mono text-xs text-slate-800">{IMPORT_COLS.join(", ")}</span>.
-          Companies or phone numbers we already have are skipped.
+          A company or phone we already have is not added again; it only gets the details it was missing
+          (for example, paste the Chennai Customs licence list as <span className="font-mono text-xs">company, cb_license</span>).
         </p>
         <textarea className={cx(inputCls, "font-mono text-sm")} rows={10} value={text} onChange={(e) => setText(e.target.value)}
                   placeholder={"company,phone,contact_name,area\nSri Murugan Logistics,9840012345,Mr. Kumar,Parrys"} />
@@ -960,11 +962,99 @@ function ImportView() {
       <ErrorLine msg={error} />
       {result && (
         <Card title="Done">
-          <p className="text-sm text-slate-700"><b>{result.added}</b> added, <b>{result.skipped}</b> skipped as already there.</p>
+          <p className="text-sm text-slate-700"><b>{result.added}</b> added, <b>{result.updated}</b> filled in, <b>{result.skipped}</b> already there.</p>
           {result.skipped_list.slice(0, 20).map((s, i) => <div key={i} className="mt-1 text-xs text-slate-500">{s.company} = {s.same_as}</div>)}
         </Card>
       )}
     </div>
+  );
+}
+
+/** The collecting agent: Google Maps listings of Chennai customs brokers + their websites -> leads.
+ * Everyone sees the runs; only the Super Admin starts one (it spends Google credit). */
+function CollectCard() {
+  const { user } = useAuth();
+  const { data, error, reload } = useLoad(S.getCollect);
+  const [areas, setAreas] = useState<string[] | null>(null);
+  const [cap, setCap] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const running = data?.runs.some((r) => r.status === "running");
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(reload, 4000);
+    return () => clearInterval(t);
+  }, [running, reload]);
+  if (error) return <ErrorLine msg={error} />;
+  if (!data) return <Loading />;
+  const chosen = areas ?? data.areas;
+  const max = cap || data.max_searches;
+  const isAdmin = user?.role === "super_admin";
+  async function start() {
+    setBusy(true); setMsg(null);
+    try { await S.startCollect({ areas: chosen, terms: data!.terms, max_searches: max }); reload(); }
+    catch (e) { setMsg(apiError(e, "Could not start.")); }
+    finally { setBusy(false); }
+  }
+  return (
+    <Card title="Collect from Google Maps">
+      <p className="text-sm text-slate-600">
+        Finds customs brokers and CHAs in the areas below on Google Maps, reads their own websites for email,
+        phone, services and licence number, and adds them to Leads as New (marked agent).
+        Firms we already have only get their missing details. JustDial, IndiaMART and LinkedIn are never used.
+      </p>
+      {!data.configured && (
+        <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Not switched on yet: the Google Places key is not set on this server (GOOGLE_PLACES_API_KEY in the server .env).
+        </p>
+      )}
+      {isAdmin && data.configured && (
+        <div className="mt-4 space-y-4">
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className={labelCls}>Areas ({chosen.length})</span>
+              <button type="button" className="text-sm font-semibold text-violet-700"
+                      onClick={() => setAreas(chosen.length === data.areas.length ? [] : data.areas)}>
+                {chosen.length === data.areas.length ? "Clear" : "All"}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {data.areas.map((a) => (
+                <Chip key={a} active={chosen.includes(a)} onClick={() => setAreas(chosen.includes(a) ? chosen.filter((x) => x !== a) : [...chosen, a])}>{a}</Chip>
+              ))}
+            </div>
+          </div>
+          <Field label={`Stop after this many Google searches (most ${data.max_searches})`}>
+            <input className={inputCls} inputMode="numeric" value={String(max)}
+                   onChange={(e) => setCap(Math.min(data.max_searches, Number(e.target.value.replace(/\D/g, "")) || 0))} />
+          </Field>
+          <p className="text-xs text-slate-500">Searches: {data.terms.join(", ")}. Each search returns up to 20 businesses.</p>
+          <ErrorLine msg={msg} />
+          <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy || running || chosen.length === 0 || max < 1} onClick={start}>
+            <SearchIcon className="h-5 w-5" />{running ? "Collecting…" : "Collect now"}
+          </button>
+        </div>
+      )}
+      {data.runs.length > 0 && (
+        <div className="mt-5 space-y-2">
+          <h3 className="text-sm font-semibold text-slate-900">Runs</h3>
+          {data.runs.map((r) => (
+            <div key={r.id} className="rounded-xl bg-slate-50 p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-900">{formatDateTime(r.started_at)} · {r.started_by}</span>
+                <span className={cx("rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize",
+                  r.status === "done" ? "bg-emerald-100 text-emerald-700" : r.status === "failed" ? "bg-rose-100 text-rose-700" : "bg-violet-100 text-violet-700")}>{r.status}</span>
+              </div>
+              <div className="mt-1 text-slate-600">
+                {r.searches} searches · {r.found} found · {r.websites_checked} websites · <b>{r.added} added</b> · {r.updated} filled in · {r.skipped} already there
+              </div>
+              {r.error && <div className="mt-1 text-rose-700">{r.error}</div>}
+              {r.status === "running" && r.log.length > 0 && <div className="mt-1 text-xs text-slate-500">{r.log.at(-1)}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }
 

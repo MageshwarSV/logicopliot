@@ -15,7 +15,9 @@ Only the `sales` role and the Super Admin (app/models/sales.py). Mobile-first: e
   POST /sales/leads/{id}/note             a note
   GET  /sales/appointments                the calendar
   GET  /sales/team                        who can own a lead / go to a meeting
-  GET  /sales/analysis                    market size, pipeline value, conversion, lost reasons"""
+  GET  /sales/analysis                    market size, pipeline value, conversion, lost reasons
+  GET  /sales/collect                     the collecting agent: is it set up, its last runs
+  POST /sales/collect                     start a run (Super Admin) - Google Maps listings + websites"""
 from __future__ import annotations
 
 import re
@@ -23,13 +25,15 @@ from collections import Counter, defaultdict
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
-from app.models.sales import STAGES, STREAMS, SalesActivity, SalesAppointment, SalesLead
+from app.core import sales_collector
+from app.core.config import get_settings
+from app.models.sales import STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesLead
 from app.models.user import SALES, SUPER_ADMIN, User
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -233,24 +237,61 @@ class ImportIn(BaseModel):
     source: str = "agent"
 
 
-@router.post("/leads/import")
-def import_leads(payload: ImportIn, db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
-    """Many leads at once - from the collecting agent or a list. A duplicate (same company or phone,
-    already here or earlier in the same list) is skipped, never merged over what we already learned."""
-    source = payload.source if payload.source in ("agent", "import") else "import"
-    added, skipped = 0, []
-    for item in payload.leads:
+# What a later source may fill in on a lead we already have - only where it is still blank.
+_FILLABLE = ("cb_license", "email", "website", "address", "area", "alt_phone", "contact_name", "contact_role")
+
+
+def _fill_blanks(db: Session, lead: SalesLead, item: LeadIn, user: User, source: str) -> list[str]:
+    """A duplicate from the agent or a list adds what we did not know (a licence number from the
+    Customs list, an email from the website) - never overwrites, never touches a do-not-call lead."""
+    if lead.do_not_call:
+        return []
+    filled = []
+    if not lead.phone and item.phone.strip():
+        lead.phone, lead.phone_key = item.phone.strip()[:50], phone_key(item.phone)
+        filled.append("phone")
+    for k in _FILLABLE:
+        new = (getattr(item, k) or "").strip()
+        if new and not getattr(lead, k) and not (k == "alt_phone" and phone_key(new) == lead.phone_key):
+            setattr(lead, k, new)
+            filled.append(k)
+    if item.notes.strip() and item.notes.strip() not in (lead.notes or ""):
+        lead.notes = f"{lead.notes}\n{item.notes.strip()}".strip()
+        filled.append("notes")
+    if filled:
+        lead.score = score(lead)
+        _log(db, lead, user, "note", f"Details added ({source}): {', '.join(filled)}")
+    return filled
+
+
+def import_rows(db: Session, items: list[LeadIn], user: User, source: str) -> dict:
+    """The one import path (Import page, collecting agent): a new company is added; a duplicate
+    (same company or phone, here already or earlier in the same list) only fills blank details."""
+    added, updated, skipped = 0, 0, []
+    for item in items:
         if not item.company.strip():
             continue
         dup = _duplicate(db, item.company, item.phone)
         if dup is not None:
-            skipped.append({"company": item.company, "same_as": dup.company})
+            if _fill_blanks(db, dup, item, user, source):
+                updated += 1
+            else:
+                skipped.append({"company": item.company, "same_as": dup.company})
+            db.flush()
             continue
         _new_lead(db, item, user, source)
         added += 1
         db.flush()
     db.commit()
-    return {"added": added, "skipped": len(skipped), "skipped_list": skipped[:200]}
+    return {"added": added, "updated": updated, "skipped": len(skipped), "skipped_list": skipped[:200]}
+
+
+@router.post("/leads/import")
+def import_leads(payload: ImportIn, db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
+    """Many leads at once - from the collecting agent or a list (e.g. the Customs licence list:
+    company + cb_license). A duplicate is never added twice; it only fills details still blank."""
+    source = payload.source if payload.source in ("agent", "import") else "import"
+    return import_rows(db, payload.leads, user, source)
 
 
 @router.get("/leads")
@@ -610,3 +651,50 @@ def analysis(db: Session = Depends(get_db), _u: User = Depends(_team)) -> dict:
                    "demos": demos, "won": won},
         "calls_last_7_days": calls_week,
     }
+
+
+# ------------------------------------------------------------------ collecting agent
+
+def _run_out(r: SalesCollectRun) -> dict:
+    return {"id": r.id, "status": r.status, "started_by": r.started_by_name, "started_at": _iso(r.created_at),
+            "finished_at": _iso(r.finished_at), "areas": r.areas, "terms": r.terms, "max_searches": r.max_searches,
+            "searches": r.searches, "found": r.found, "websites_checked": r.websites_checked, "added": r.added,
+            "updated": r.updated, "skipped": r.skipped, "error": r.error, "log": r.log or []}
+
+
+@router.get("/collect")
+def collect_status(db: Session = Depends(get_db), _u: User = Depends(_team)) -> dict:
+    """Whether the Google key is set (never the key itself), the default areas / terms, the last runs."""
+    sales_collector.mark_stale(db)
+    runs = db.query(SalesCollectRun).order_by(SalesCollectRun.created_at.desc()).limit(10).all()
+    return {"configured": bool(get_settings().google_places_api_key), "max_searches": get_settings().sales_collect_max_searches,
+            "areas": sales_collector.CHENNAI_AREAS, "terms": sales_collector.SEARCH_TERMS, "runs": [_run_out(r) for r in runs]}
+
+
+class CollectIn(BaseModel):
+    areas: list[str] | None = None
+    terms: list[str] | None = None
+    max_searches: int | None = None
+
+
+@router.post("/collect")
+def collect_start(payload: CollectIn, background: BackgroundTasks, db: Session = Depends(get_db),
+                  user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Start one run in the background. Super Admin only - it spends Google credit; capped at
+    SALES_COLLECT_MAX_SEARCHES searches. One run at a time."""
+    if not get_settings().google_places_api_key:
+        raise HTTPException(status_code=400, detail="The Google Places key is not set on this server (GOOGLE_PLACES_API_KEY).")
+    sales_collector.mark_stale(db)
+    if db.query(SalesCollectRun).filter(SalesCollectRun.status == "running").first():
+        raise HTTPException(status_code=409, detail="A run is already going. Wait for it to finish.")
+    areas = [a.strip() for a in (payload.areas or sales_collector.CHENNAI_AREAS) if a.strip()][:40]
+    terms = [t.strip() for t in (payload.terms or sales_collector.SEARCH_TERMS) if t.strip()][:6]
+    if not areas or not terms:
+        raise HTTPException(status_code=400, detail="Choose at least one area and one search term.")
+    cap = get_settings().sales_collect_max_searches
+    run = SalesCollectRun(started_by_id=user.id, started_by_name=_name(user), areas=areas, terms=terms,
+                          max_searches=max(1, min(payload.max_searches or cap, cap)), log=[])
+    db.add(run)
+    db.commit()
+    background.add_task(sales_collector.run_collection, run.id, sessionmaker(bind=db.get_bind(), autoflush=False))
+    return _run_out(run)

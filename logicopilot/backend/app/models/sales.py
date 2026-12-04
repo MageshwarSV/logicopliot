@@ -3,7 +3,8 @@ Not customer data: no tenant. Only the `sales` role and the Super Admin reach it
 
 SalesLead      one company (a customs broker / forwarder), its stage and what we learned on calls
 SalesActivity  what happened: a call and its outcome, a note, a stage change, a meeting
-SalesAppointment  a meeting Visha (or anyone) booked for the person who will go"""
+SalesAppointment  a meeting Visha (or anyone) booked for the person who will go
+SalesCollectRun   one run of the collecting agent (Google Maps listings + company websites)"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -85,3 +86,27 @@ class SalesAppointment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="planned")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     outcome_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class SalesCollectRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One run of the collecting agent (app/core/sales_collector.py). status: running | done | failed.
+    searches = Google searches made (the cost); found = businesses kept; added / updated / skipped =
+    what the import did with them. log: a few lines for the screen."""
+
+    __tablename__ = "sales_collect_runs"
+
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="running", index=True)
+    started_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    started_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    areas: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    terms: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    max_searches: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    searches: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    found: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    websites_checked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    added: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    log: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

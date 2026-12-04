@@ -41,7 +41,7 @@ export const listLeads = (p: { q?: string; stage?: string; owner?: string } = {}
 export const getLead = (id: string) => apiClient.get<LeadFull>(`${base}/leads/${id}`).then((r) => r.data);
 export const addLead = (b: LeadIn) => apiClient.post<Lead>(`${base}/leads`, b).then((r) => r.data);
 export const importLeads = (leads: LeadIn[], source: "agent" | "import" = "import") =>
-  apiClient.post<{ added: number; skipped: number; skipped_list: { company: string; same_as: string }[] }>(`${base}/leads/import`, { leads, source }).then((r) => r.data);
+  apiClient.post<{ added: number; updated: number; skipped: number; skipped_list: { company: string; same_as: string }[] }>(`${base}/leads/import`, { leads, source }).then((r) => r.data);
 export const patchLead = (id: string, b: Partial<Lead>) => apiClient.patch<Lead>(`${base}/leads/${id}`, b).then((r) => r.data);
 export const logCall = (id: string, b: { outcome: Outcome; note?: string; call_back_at?: string }) =>
   apiClient.post<Lead>(`${base}/leads/${id}/call`, b).then((r) => r.data);
@@ -58,3 +58,15 @@ export const listAppointments = (mine = false) =>
   apiClient.get<{ appointments: Appointment[] }>(`${base}/appointments`, { params: { mine } }).then((r) => r.data.appointments);
 export const getTeam = () => apiClient.get<{ team: Member[] }>(`${base}/team`).then((r) => r.data.team);
 export const getAnalysis = () => apiClient.get<Analysis>(`${base}/analysis`).then((r) => r.data);
+
+// ------------------------------------------------------------------ collecting agent (app/core/sales_collector.py)
+
+export interface CollectRun {
+  id: string; status: "running" | "done" | "failed"; started_by: string; started_at: string | null; finished_at: string | null;
+  areas: string[]; terms: string[]; max_searches: number; searches: number; found: number; websites_checked: number;
+  added: number; updated: number; skipped: number; error: string; log: string[];
+}
+export interface CollectStatus { configured: boolean; max_searches: number; areas: string[]; terms: string[]; runs: CollectRun[] }
+export const getCollect = () => apiClient.get<CollectStatus>(`${base}/collect`).then((r) => r.data);
+export const startCollect = (b: { areas: string[]; terms: string[]; max_searches: number }) =>
+  apiClient.post<CollectRun>(`${base}/collect`, b).then((r) => r.data);

@@ -28,7 +28,7 @@ from app.models.duplicate_email import DuplicateEmail  # noqa: F401
 from app.models.email_seen import EmailSeen  # noqa: F401
 from app.models.job_event import JobEvent  # noqa: F401
 from app.models.support_activity import SupportActivity  # noqa: F401
-from app.models.sales import SalesActivity, SalesAppointment, SalesLead  # noqa: F401
+from app.models.sales import SalesActivity, SalesAppointment, SalesCollectRun, SalesLead  # noqa: F401
 from app.models.support_app import SupportDevice, SupportKnownIssue  # noqa: F401
 from app.models.print_agent import PrintAgent, Printer, PrintJob, PrintProfile  # noqa: F401
 from app.models.manual_invoice import ManualInvoice  # noqa: F401

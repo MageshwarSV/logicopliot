@@ -172,6 +172,11 @@ class Settings(BaseSettings):
     #   REDIS_URL=redis://127.0.0.1:6379/3
     redis_url: str = ""
 
+    # Sales portal collecting agent (app/core/sales_collector.py): Google Places API (New) key -
+    # empty = the Google part is off. Each run stops after this many Google searches (cost cap).
+    google_places_api_key: str = ""
+    sales_collect_max_searches: int = 80
+
     # Outbound email for Production Support alerts (app/core/support_alerts.py). Empty host =
     # alerts are still raised and shown on the support screen, just not emailed. Port 465 =
     # SSL, 587 = STARTTLS. A Gmail / Zoho app password works here. Never commit these.
