@@ -196,6 +196,8 @@ export const PlaneIcon = (p: P) => <I {...p}><path d="M10.5 13.5L3 11l1.5-1.5 8 
 export const BarsIcon = (p: P) => <I {...p}><path d="M5 20v-6M10 20V9M15 20v-9M20 20V5" /></I>;
 export const MonitorIcon = (p: P) => <I {...p}><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></I>;
 export const BellIcon = (p: P) => <I {...p}><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></I>;
+export const StarIcon = (p: P) => <I {...p}><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" /></I>;
+export const TargetIcon = (p: P) => <I {...p}><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.5" /></I>;
 export const PersonIcon = (p: P) => <I {...p}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></I>;
 
 export function Logo({ className = "h-8 w-8" }: { className?: string }) {

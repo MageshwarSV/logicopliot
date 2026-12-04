@@ -19,6 +19,10 @@ Only the `sales` role and the Super Admin (app/models/sales.py). Mobile-first: e
   GET  /sales/collect                     the collecting agent: is it set up, its last runs
   POST /sales/collect                     start a run (Super Admin) - Google Maps (free cap) / OpenStreetMap + websites
   POST /sales/leads/parse-pdf             read the Customs licensed-broker list PDF into rows (then import)
+  GET  /sales/focus                       the phone: Focus leads in the order to work them (app/core/sales_goal.py)
+  POST /sales/leads/{id}/next             the phone's one big button: book demo / owner said yes / won
+  GET  /sales/goal                        the scoreboard (won / target, steps, demos this week, referrers)
+  PUT  /sales/goal                        change the target, dates, who may mark Won (Super Admin)
   GET  /sales/push                        phone notifications: are they set up, the server's public key, mine on?
   POST /sales/push                        turn this phone's notifications on / off, or send it a test"""
 from __future__ import annotations
@@ -34,7 +38,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
-from app.core import sales_collector, sales_push
+from app.core import sales_collector, sales_goal, sales_push
 from app.core.config import get_settings
 from app.models.sales import STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesLead, SalesPushSubscription
 from app.models.user import SALES, SUPER_ADMIN, User
@@ -98,6 +102,12 @@ def score(lead: SalesLead) -> int:
     return s
 
 
+def _hot_focus(lead: SalesLead, old_interest: str) -> None:
+    """A lead that just became hot goes into the phone's Focus (anyone can take it out again)."""
+    if lead.interest == "hot" and old_interest != "hot" and lead.stage not in ("won", "lost"):
+        lead.focus = True
+
+
 def _log(db: Session, lead: SalesLead, user: User, kind: str, note: str = "", outcome: str = "") -> None:
     db.add(SalesActivity(lead_id=lead.id, kind=kind, outcome=outcome, note=note, by_id=user.id, by_name=_name(user)))
 
@@ -129,7 +139,8 @@ def lead_out(lead: SalesLead) -> dict:
         "address": lead.address, "phone": lead.phone, "alt_phone": lead.alt_phone, "email": lead.email,
         "website": lead.website, "contact_name": lead.contact_name, "contact_role": lead.contact_role,
         "source": lead.source, "source_ref": lead.source_ref, "stage": lead.stage, "owner_id": lead.owner_id,
-        "owner_name": lead.owner_name, "streams": lead.streams or {}, "jobs_month": lead.jobs_month, "jobs_total": jobs_total(lead), "erp": lead.erp,
+        "owner_name": lead.owner_name, "streams": lead.streams or {}, "jobs_month": lead.jobs_month, "focus": bool(lead.focus),
+        "referred_by": lead.referred_by or "", "won_at": _iso(lead.won_at), "step": sales_goal.step_of(lead.stage), "jobs_total": jobs_total(lead), "erp": lead.erp,
         "data_entry_staff": lead.data_entry_staff, "decision_maker": lead.decision_maker, "interest": lead.interest,
         "next_action_at": _iso(lead.next_action_at), "next_action_note": lead.next_action_note,
         "lost_reason": lead.lost_reason, "do_not_call": lead.do_not_call, "notes": lead.notes, "score": lead.score,
@@ -210,6 +221,9 @@ class LeadIn(BaseModel):
     streams: dict | None = None
     jobs_month: int | None = None
     erp: str = ""
+    referred_by: str = ""
+    focus: bool | None = None          # not given: on for a hot or referred lead
+    interest: str = ""
 
 
 _SIMPLE = ("cb_license", "city", "area", "address", "alt_phone", "email", "website", "contact_name", "contact_role",
@@ -224,6 +238,12 @@ def _new_lead(db: Session, data: LeadIn, user: User, source: str) -> SalesLead:
     lead.city = lead.city or "Chennai"
     lead.streams = _clean_streams(data.streams)
     lead.jobs_month = data.jobs_month if data.jobs_month and data.jobs_month > 0 else None
+    lead.referred_by = (data.referred_by or "").strip()[:255]
+    if lead.referred_by and source == "manual":
+        lead.source = "referral"
+    if data.interest in ("hot", "warm", "cold"):
+        lead.interest = data.interest
+    lead.focus = data.focus if data.focus is not None else (lead.interest == "hot" or bool(lead.referred_by))
     owner = db.get(User, data.owner_id) if data.owner_id else (user if user.role == SALES else None)
     if owner is not None and owner.role in (SALES, SUPER_ADMIN):
         lead.owner_id, lead.owner_name = owner.id, _name(owner)
@@ -361,13 +381,15 @@ class LeadPatch(BaseModel):
     interest: str | None = None
     next_action_at: datetime | None = None
     next_action_note: str | None = None
+    focus: bool | None = None
+    referred_by: str | None = None
 
 
 @router.patch("/leads/{lead_id}")
 def patch_lead(lead_id: str, payload: LeadPatch, background: BackgroundTasks, db: Session = Depends(get_db),
                user: User = Depends(_team)) -> dict:
     lead = _lead(db, lead_id)
-    old_owner = lead.owner_id
+    old_owner, old_interest = lead.owner_id, lead.interest
     data = payload.model_dump(exclude_unset=True)
     if "company" in data or "phone" in data:
         dup = _duplicate(db, data.get("company", lead.company), data.get("phone", lead.phone), exclude=lead.id)
@@ -385,6 +407,10 @@ def patch_lead(lead_id: str, payload: LeadPatch, background: BackgroundTasks, db
     lead.company_key, lead.phone_key = company_key(lead.company), phone_key(lead.phone)
     if data.get("do_not_call"):
         _log(db, lead, user, "note", "Marked: do not call")
+    if "focus" not in data:
+        _hot_focus(lead, old_interest)
+    elif data["focus"] is not None:
+        _log(db, lead, user, "note", "Added to Focus" if data["focus"] else "Taken out of Focus")
     lead.score = score(lead)
     db.commit()
     if lead.owner_id and lead.owner_id != old_owner and lead.owner_id != user.id:
@@ -467,8 +493,10 @@ def qualify(lead_id: str, payload: QualifyIn, db: Session = Depends(get_db), use
     for k in ("contact_name", "contact_role"):
         if getattr(payload, k) is not None:
             setattr(lead, k, getattr(payload, k).strip())
+    old_interest = lead.interest
     if payload.interest in ("hot", "warm", "cold"):
         lead.interest = payload.interest
+    _hot_focus(lead, old_interest)
     summary = ", ".join(lead.streams) + f" - {jobs_total(lead)} jobs/month"
     _log(db, lead, user, "note", f"Qualified: {summary}; ERP {lead.erp or '?'}; {lead.data_entry_staff or '?'} data-entry staff"
          + (f"; {payload.note.strip()}" if payload.note.strip() else ""))
@@ -531,8 +559,10 @@ def appointment_done(appt_id: str, payload: AppointmentPatch, db: Session = Depe
         lead.next_action_at = payload.at
         _log(db, lead, user, "meeting", f"Meeting moved to {payload.at.astimezone(IST).strftime('%d %b %I:%M %p')}")
     elif payload.status == "done":
+        old_interest = lead.interest
         if payload.interest in ("hot", "warm", "cold"):
             lead.interest = payload.interest
+        _hot_focus(lead, old_interest)
         _log(db, lead, user, "meeting", "Meeting done" + (f": {a.outcome_note}" if a.outcome_note else ""))
         _move(db, lead, user, "demo")
         lead.next_action_at, lead.next_action_note = datetime.now(timezone.utc) + timedelta(days=2), "Follow up after the meeting"
@@ -559,8 +589,16 @@ def set_stage(lead_id: str, payload: StageIn, db: Session = Depends(get_db), use
     lead = _lead(db, lead_id)
     if payload.stage == "lost" and not payload.lost_reason.strip():
         raise HTTPException(status_code=400, detail="Why was it lost?")
+    if payload.stage == "won" and lead.stage != "won" and not sales_goal.can_mark_won(sales_goal.get_goal(db), user):
+        raise HTTPException(status_code=403, detail=f"Only {_won_by_names(db)} can mark a lead Won.")
     old = lead.stage
     lead.stage = payload.stage
+    if payload.stage == "won" and old != "won":
+        lead.won_at, lead.focus = datetime.now(timezone.utc), False
+    elif payload.stage != "won":
+        lead.won_at = None
+    if payload.stage == "lost":
+        lead.focus = False
     lead.lost_reason = payload.lost_reason.strip() if payload.stage == "lost" else ""
     _log(db, lead, user, "stage", f"{old} -> {payload.stage}" + (f" ({lead.lost_reason})" if lead.lost_reason else "")
          + (f": {payload.note.strip()}" if payload.note.strip() else ""))
@@ -836,3 +874,146 @@ def push_action(payload: PushIn, db: Session = Depends(get_db), user: User = Dep
             raise HTTPException(status_code=502, detail="The phone's push service did not accept it. Turn notifications off and on again.")
         return {"ok": True, "sent": sent}
     raise HTTPException(status_code=400, detail="Action is subscribe, unsubscribe or test.")
+
+
+# ---------------------------------------------------------------- phone: Focus and the goal
+
+def _team_ids(db: Session) -> list[str]:
+    return [u.id for u in db.query(User).filter(User.role.in_((SALES, SUPER_ADMIN)), User.is_active.is_(True)).all()]
+
+
+def _won_by_ids(db: Session) -> list[str]:
+    goal = sales_goal.get_goal(db)
+    if goal.won_by:
+        return list(goal.won_by)
+    return [u.id for u in db.query(User).filter(User.role == SUPER_ADMIN, User.is_active.is_(True)).all()]
+
+
+def _won_by_names(db: Session) -> str:
+    goal = sales_goal.get_goal(db)
+    if not goal.won_by:
+        return "the Super Admin"
+    names = [_name(u) for u in db.query(User).filter(User.id.in_(goal.won_by)).all()]
+    return ", ".join(names) or "the Super Admin"
+
+
+@router.get("/focus")
+def focus_queue(db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
+    """The phone's Focus: hot / referred leads (and every lead at Confirm), in the order to work them."""
+    items = []
+    for lead, appt in sales_goal.queue(db):
+        items.append({**lead_out(lead), "demo": appt_out(appt) if appt else None})
+    return {"leads": items, "can_mark_won": sales_goal.can_mark_won(sales_goal.get_goal(db), user),
+            "won_by_names": _won_by_names(db)}
+
+
+class NextIn(BaseModel):
+    action: str                          # demo | confirm | won
+    at: datetime | None = None           # demo: when
+    with_id: str | None = None           # demo: who goes (default: me)
+    place: str = ""
+    note: str = ""
+
+
+@router.post("/leads/{lead_id}/next")
+def next_step(lead_id: str, payload: NextIn, background: BackgroundTasks, db: Session = Depends(get_db),
+              user: User = Depends(_team)) -> dict:
+    """The phone's one big button, one step forward:
+    demo     book the demo (a date is needed)                  -> step Demo
+    confirm  the owner said yes (planned demos marked done)    -> step Confirm (the Won people are told)
+    won      signed - only the people allowed (SalesGoal)      -> Won, counts toward the goal (everyone is told)"""
+    lead = _lead(db, lead_id)
+    step = sales_goal.step_of(lead.stage)
+    if step in ("won", "lost"):
+        raise HTTPException(status_code=400, detail=f"This lead is already {step}.")
+    note = payload.note.strip()
+    if payload.action == "demo":
+        if payload.at is None:
+            raise HTTPException(status_code=400, detail="When is the demo?")
+        who = db.get(User, payload.with_id) if payload.with_id else user
+        if who is None or who.role not in (SALES, SUPER_ADMIN):
+            raise HTTPException(status_code=400, detail="Pick who goes to the demo.")
+        a = SalesAppointment(lead_id=lead.id, at=payload.at, place=(payload.place or lead.address).strip()[:500],
+                             with_id=who.id, with_name=_name(who), booked_by_name=_name(user), note=note)
+        db.add(a)
+        when = payload.at.astimezone(IST).strftime("%d %b %I:%M %p")
+        _log(db, lead, user, "meeting", f"Demo booked for {_name(who)} on {when}" + (f" - {note}" if note else ""))
+        _move(db, lead, user, "appointment")
+        lead.next_action_at, lead.next_action_note = payload.at, f"Demo ({_name(who)})"
+        lead.focus = True
+        db.commit()
+        if who.id != user.id:
+            background.add_task(sales_push.notify_later, _sessions(db), [who.id], "Demo booked for you",
+                                f"{lead.company}, {when}", f"/sales/lead/{lead.id}", f"meet-{a.id}")
+    elif payload.action == "confirm":
+        if step == "confirm":
+            raise HTTPException(status_code=400, detail="Already at Confirm.")
+        for a in db.query(SalesAppointment).filter(SalesAppointment.lead_id == lead.id, SalesAppointment.status == "planned").all():
+            a.status, a.outcome_note = "done", note or "Owner said yes"
+        _log(db, lead, user, "note", "Owner said yes - Confirm" + (f": {note}" if note else ""))
+        _move(db, lead, user, "pilot")
+        lead.interest, lead.focus = "hot", True
+        lead.next_action_at, lead.next_action_note = datetime.now(timezone.utc) + timedelta(days=1), "Mark Won when signed"
+        db.commit()
+        tell = [i for i in _won_by_ids(db) if i != user.id]
+        if tell:
+            background.add_task(sales_push.notify_later, _sessions(db), tell, "Owner said yes",
+                                f"{lead.company} is ready - mark Won when signed.", "/sales/", f"confirm-{lead.id}")
+    elif payload.action == "won":
+        if not sales_goal.can_mark_won(sales_goal.get_goal(db), user):
+            raise HTTPException(status_code=403, detail=f"Only {_won_by_names(db)} can mark a lead Won.")
+        old = lead.stage
+        lead.stage, lead.lost_reason = "won", ""
+        lead.won_at, lead.focus = datetime.now(timezone.utc), False
+        lead.next_action_at, lead.next_action_note = None, ""
+        _log(db, lead, user, "stage", f"{old} -> won" + (f": {note}" if note else ""))
+        db.commit()
+        goal = sales_goal.get_goal(db)
+        won = sales_goal.won_in_goal(db, goal)
+        tell = [i for i in _team_ids(db) if i != user.id]
+        if tell:
+            background.add_task(sales_push.notify_later, _sessions(db), tell, "New customer!",
+                                f"{lead.company} signed - {won} of {goal.target}.", "/sales/goal", f"won-{lead.id}")
+    else:
+        raise HTTPException(status_code=400, detail="Action is demo, confirm or won.")
+    lead.score = score(lead)
+    db.commit()
+    return lead_out(lead)
+
+
+@router.get("/goal")
+def goal_status(db: Session = Depends(get_db), user: User = Depends(_team)) -> dict:
+    out = sales_goal.status(db)
+    out["can_mark_won"] = sales_goal.can_mark_won(sales_goal.get_goal(db), user)
+    out["won_by_names"] = _won_by_names(db)
+    out["can_edit"] = user.role == SUPER_ADMIN
+    return out
+
+
+class GoalIn(BaseModel):
+    target: int
+    start_date: str
+    end_date: str
+    won_by: list[str] = []
+
+
+@router.put("/goal")
+def goal_save(payload: GoalIn, db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """The Super Admin sets the target, the dates and who may mark Won (nobody picked = Super Admin)."""
+    from datetime import date as _date
+
+    try:
+        start, end = _date.fromisoformat(payload.start_date), _date.fromisoformat(payload.end_date)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Dates are YYYY-MM-DD.")
+    if payload.target < 1:
+        raise HTTPException(status_code=400, detail="The target must be at least 1.")
+    if end < start:
+        raise HTTPException(status_code=400, detail="The end date is before the start date.")
+    team = set(_team_ids(db))
+    if any(i not in team for i in payload.won_by):
+        raise HTTPException(status_code=400, detail="Only sales team members can mark Won.")
+    goal = sales_goal.get_goal(db)
+    goal.target, goal.start_date, goal.end_date, goal.won_by = payload.target, start, end, list(dict.fromkeys(payload.won_by))
+    db.commit()
+    return goal_status(db, user)

@@ -55,13 +55,18 @@ def test_call_qualify_meeting_won(client, db_session):
     client.patch(f"/api/v1/sales/appointments/{appt['id']}", json={"status": "done", "outcome_note": "wants pilot", "interest": "hot"})
     assert client.get(f"/api/v1/sales/leads/{lid}").json()["stage"] == "demo"
     assert client.post(f"/api/v1/sales/leads/{lid}/stage", json={"stage": "lost"}).status_code == 400   # needs a reason
+    assert client.post(f"/api/v1/sales/leads/{lid}/stage", json={"stage": "won"}).status_code == 403   # only the Won people
+    make_user(db_session, role=SUPER_ADMIN, email="sa-won@x.com")
+    client.post("/api/v1/auth/logout")
+    login(client, "sa-won@x.com")
     out = client.post(f"/api/v1/sales/leads/{lid}/stage", json={"stage": "won"}).json()
-    assert out["stage"] == "won" and out["next_action_at"] is None
+    assert out["stage"] == "won" and out["next_action_at"] is None and out["won_at"]
     full = client.get(f"/api/v1/sales/leads/{lid}").json()
     kinds = [a["kind"] for a in full["activities"]]
     assert kinds.count("call") == 2 and "meeting" in kinds and kinds[-1] == "added"
     an = client.get("/api/v1/sales/analysis").json()
     assert an["won_value"] == 11250 and an["funnel"]["won"] == 1 and an["people"][0]["calls"] == 2
+    assert client.get("/api/v1/sales/goal").json()["won"] == 1
     assert {"stream": "Air Import", "jobs": 300, "leads": 1} in an["streams"]
 
 

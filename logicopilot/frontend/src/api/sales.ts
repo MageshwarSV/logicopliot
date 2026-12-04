@@ -3,6 +3,8 @@ import { apiClient } from "./client";
 
 export const STAGES = ["new", "called", "qualified", "appointment", "demo", "pilot", "won", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
+/** The phone's four steps (backend app/core/sales_goal.py). */
+export type Step = "hot" | "demo" | "confirm" | "won" | "lost";
 export const STREAMS = ["Air Import", "Air Export", "Sea Import", "Sea Export"] as const;
 export type Outcome = "no_answer" | "busy" | "call_back" | "interested" | "not_interested" | "wrong_number";
 
@@ -13,6 +15,7 @@ export interface Lead {
   data_entry_staff: number | null; decision_maker: string; interest: "" | "hot" | "warm" | "cold"; next_action_at: string | null;
   next_action_note: string; lost_reason: string; do_not_call: boolean; notes: string; score: number; monthly_value: number;
   created_by_name: string; created_at: string | null; updated_at: string | null;
+  focus: boolean; referred_by: string; won_at: string | null; step: Step;
 }
 export interface Appointment {
   id: string; lead_id: string; at: string; place: string; with_id: string | null; with_name: string; booked_by_name: string;
@@ -21,7 +24,7 @@ export interface Appointment {
 }
 export interface Activity { id: string; kind: string; outcome: string; note: string; by: string; at: string | null }
 export type LeadFull = Lead & { activities: Activity[]; appointments: Appointment[] };
-export type LeadIn = Partial<Omit<Lead, "id" | "streams">> & { company: string; streams?: Record<string, number | string | boolean> };
+export type LeadIn = Partial<Omit<Lead, "id" | "streams" | "step">> & { company: string; streams?: Record<string, number | string | boolean> };
 export interface Today { due: Lead[]; late: Lead[]; new: Lead[]; meetings: Appointment[]; me: string }
 export interface Member { id: string; name: string; role: string }
 export interface Analysis {
@@ -86,3 +89,19 @@ export interface PushSub { endpoint: string; keys: { p256dh: string; auth: strin
 export const getPush = (endpoint = "") => apiClient.get<PushStatus>(`${base}/push`, { params: { endpoint } }).then((r) => r.data);
 export const pushAction = (action: "subscribe" | "unsubscribe" | "test", subscription: PushSub) =>
   apiClient.post<{ ok: boolean }>(`${base}/push`, { action, subscription, user_agent: navigator.userAgent.slice(0, 255) }).then((r) => r.data);
+
+/** The phone: Focus queue, one-button next step, the goal (backend /sales/focus, /next, /goal). */
+export type FocusLead = Lead & { demo: Appointment | null };
+export interface FocusQueue { leads: FocusLead[]; can_mark_won: boolean; won_by_names: string }
+export interface Goal {
+  target: number; start_date: string; end_date: string; days_left: number; started: boolean; won: number;
+  steps: { hot: number; demo: number; confirm: number; won: number }; demos_this_week: number; demos_week_target: number;
+  won_by: string[]; won_by_names: string; can_mark_won: boolean; can_edit: boolean;
+  referrers: { name: string; referred: number; won: number }[];
+}
+export const getFocus = () => apiClient.get<FocusQueue>(`${base}/focus`).then((r) => r.data);
+export const nextStep = (id: string, b: { action: "demo" | "confirm" | "won"; at?: string; with_id?: string; place?: string; note?: string }) =>
+  apiClient.post<Lead>(`${base}/leads/${id}/next`, b).then((r) => r.data);
+export const getGoal = () => apiClient.get<Goal>(`${base}/goal`).then((r) => r.data);
+export const saveGoal = (b: { target: number; start_date: string; end_date: string; won_by: string[] }) =>
+  apiClient.put<Goal>(`${base}/goal`, b).then((r) => r.data);

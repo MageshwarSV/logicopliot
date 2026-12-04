@@ -185,7 +185,14 @@ def check_once(db: Session, now: datetime | None = None, client: httpx.Client | 
                 parts.append(f"{meets} meeting{'s' if meets != 1 else ''}")
             if due:
                 parts.append(f"{due} call{'s' if due != 1 else ''} to make" + (f" ({late} late)" if late else ""))
-            sent += notify(db, [uid], "Good morning - your day", ", ".join(parts) + ".", "/sales/", "digest", client, now)
+            try:
+                from app.core import sales_goal
+
+                g = sales_goal.get_goal(db)
+                goal_line = f" Goal: {sales_goal.won_in_goal(db, g)} of {g.target} customers."
+            except Exception:  # noqa: BLE001
+                goal_line = ""
+            sent += notify(db, [uid], "Good morning - your day", ", ".join(parts) + "." + goal_line, "/sales/", "digest", client, now)
 
     # 2. 30 minutes before a meeting you go to
     soon = db.query(SalesAppointment).filter(SalesAppointment.with_id.in_(users), SalesAppointment.status == "planned",

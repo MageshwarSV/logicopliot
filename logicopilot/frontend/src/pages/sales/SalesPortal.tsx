@@ -13,7 +13,7 @@ import { formatDate, formatDateTime, formatTime } from "../../utils/dateTime";
 import {
   AlarmIcon, ArrowLeft, BarsIcon, BoardIcon, BriefIcon, CalIcon, Card, ChartIcon, CheckIcon, ChevronRight, Chip, Empty,
   ErrorLine, HomeIcon, ListIcon, Loading, Logo, LogoutIcon, MonitorIcon, PageTitle, PencilIcon, PersonIcon, PhoneIcon,
-  BellIcon, PinIcon, PlaneIcon, XIcon, PlusIcon, SearchIcon, Sheet, StageBadge, TempBadge, TrophyIcon, UploadIcon, UsersIcon,
+  BellIcon, PinIcon, PlaneIcon, XIcon, TargetIcon, StarIcon, PlusIcon, SearchIcon, Sheet, StageBadge, TempBadge, TrophyIcon, UploadIcon, UsersIcon,
   WalletIcon, WhatsAppIcon, btnBad, btnGood, btnOutline, btnPrimary, btnSoft, cx, inputCls, labelCls, money,
 } from "./salesUi";
 
@@ -377,6 +377,13 @@ function LeadView() {
         <StageBadge stage={lead.stage} />
         <TempBadge temp={lead.interest} />
         {lead.do_not_call && <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-600">Do not call</span>}
+        {lead.referred_by && <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Referred by {lead.referred_by}</span>}
+        {!closed && (
+          <button type="button" onClick={() => act(S.patchLead(lead.id, { focus: !lead.focus }), lead.focus ? "Taken out of Focus" : "Added to Focus")}
+                  className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold", lead.focus ? "bg-violet-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-violet-50")}>
+            <StarIcon className="h-3.5 w-3.5" />{lead.focus ? "In Focus" : "Add to Focus"}
+          </button>
+        )}
       </div>
       {contact && <p className="mt-2 text-sm text-slate-600">{contact}</p>}
       {lead.lost_reason && <p className="mt-1 text-sm font-medium text-rose-600">Lost: {lead.lost_reason}</p>}
@@ -1174,6 +1181,345 @@ function CollectCard() {
   );
 }
 
+// ------------------------------------------------------------------ phone: Focus, quick add, goal
+
+const STEP_LABEL: Record<"hot" | "demo" | "confirm" | "won", string> = { hot: "Hot / Referral", demo: "Demo", confirm: "Confirm", won: "Won" };
+const STEPS4 = ["hot", "demo", "confirm", "won"] as const;
+type AxiosLike = { response?: { status?: number; data?: { detail?: { lead?: S.Lead } } } };
+
+function useIsWide(): boolean {
+  const q = "(min-width: 1024px)";
+  const [wide, setWide] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const f = () => setWide(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return wide;
+}
+
+/** /sales: the full Today on a laptop, the one-lead Focus on a phone. */
+function HomeView() {
+  return useIsWide() ? <TodayView /> : <FocusView />;
+}
+
+function GoalBar({ goal }: { goal: S.Goal | null }) {
+  if (!goal) return <div className="h-[104px] animate-pulse rounded-2xl bg-violet-100" />;
+  const pct = Math.min(100, Math.round((goal.won / Math.max(1, goal.target)) * 100));
+  return (
+    <Link to="/sales/goal" className="block rounded-2xl bg-violet-600 p-4 text-white shadow-sm shadow-violet-600/30">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-2xl font-bold">{goal.won} / {goal.target} <span className="text-base font-medium opacity-90">customers</span></span>
+        <span className="shrink-0 text-sm opacity-90">{goal.started ? `${goal.days_left} days left` : `starts ${formatDate(goal.start_date)}`}</span>
+      </div>
+      <div className="mt-3 h-2 rounded-full bg-white/25"><div className="h-2 rounded-full bg-white" style={{ width: `${pct}%` }} /></div>
+    </Link>
+  );
+}
+
+function StepStrip({ step }: { step: S.Step }) {
+  const at = STEPS4.indexOf(step as (typeof STEPS4)[number]);
+  return (
+    <div className="grid grid-cols-4 gap-1.5">
+      {STEPS4.map((s, i) => (
+        <div key={s} className="min-w-0">
+          <div className={cx("h-1.5 rounded-full", i < at ? "bg-emerald-500" : i === at ? "bg-violet-600" : "bg-slate-200")} />
+          <div className={cx("mt-1 truncate text-[11px] font-semibold", i === at ? "text-violet-700" : i < at ? "text-emerald-700" : "text-slate-400")}>{STEP_LABEL[s]}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FocusView() {
+  const [params, setParams] = useSearchParams();
+  const { data, error, reload } = useLoad(S.getFocus);
+  const goal = useLoad(S.getGoal);
+  const [skipped, setSkipped] = useState<string[]>(() => { try { return JSON.parse(sessionStorage.getItem("sales-skip") || "[]"); } catch { return []; } });
+  const [sheet, setSheet] = useState<"" | "demo" | "confirm" | "won" | "lost">("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [at, setAt] = useState(tomorrowAt(11));
+  const [place, setPlace] = useState("");
+  useEffect(() => { sessionStorage.setItem("sales-skip", JSON.stringify(skipped)); }, [skipped]);
+
+  const ordered = useMemo(() => {
+    if (!data) return [];
+    const pin = params.get("lead");
+    const fresh = data.leads.filter((l) => !skipped.includes(l.id));
+    const later = skipped.map((id) => data.leads.find((l) => l.id === id)).filter(Boolean) as S.FocusLead[];
+    const all = [...fresh, ...later];
+    const p = all.find((l) => l.id === pin);
+    return p ? [p, ...all.filter((l) => l !== p)] : all;
+  }, [data, skipped, params]);
+
+  if (error) return <ErrorLine msg={error} />;
+  if (!data) return <Loading />;
+  const lead = ordered[0];
+  const close = () => { setSheet(""); setNote(""); };
+  const clearPin = () => { if (params.get("lead")) setParams({}, { replace: true }); };
+  const run = async (p: Promise<unknown>, msg: string) => {
+    setBusy(true);
+    try { await p; toast.success(msg); close(); clearPin(); reload(); goal.reload(); }
+    catch (e) { toast.error(apiError(e, "Could not save.")); }
+    setBusy(false);
+  };
+  const notNow = () => { clearPin(); setSkipped((s) => [...s.filter((x) => x !== lead.id), lead.id]); };
+
+  if (!lead) {
+    return (
+      <div className="space-y-4">
+        <GetAppBanner />
+        <GoalBar goal={goal.data} />
+        <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center">
+          <p className="font-semibold text-slate-900">Nothing in Focus</p>
+          <p className="mt-1 text-sm text-slate-500">Add a referral, or mark a lead Hot - it comes here.</p>
+          <Link to="/sales/add" className={cx(btnPrimary, "mt-4 w-full")}><PlusIcon className="h-5 w-5" />Add a lead</Link>
+        </div>
+      </div>
+    );
+  }
+  const step = lead.step;
+  const meta = [lead.jobs_total ? `${lead.jobs_total} jobs/month` : "", lead.erp, lead.area].filter(Boolean).join(" · ");
+  const wa = waOf(lead.phone);
+  return (
+    <div className="space-y-4">
+      <GetAppBanner />
+      <GoalBar goal={goal.data} />
+      <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-[0_2px_8px_rgba(15,23,42,0.06)]">
+        <div className="mb-4 flex items-center justify-between text-xs font-medium text-slate-400">
+          <span>Lead 1 of {ordered.length}</span>
+          <button type="button" className="font-semibold text-slate-500 hover:text-rose-600"
+                  onClick={() => run(S.patchLead(lead.id, { focus: false }), "Taken out of Focus")}>Take out of Focus</button>
+        </div>
+        <StepStrip step={step} />
+        <h1 className="mt-5 text-2xl font-bold leading-tight tracking-tight text-slate-900">{lead.company}</h1>
+        {lead.contact_name && <p className="mt-1 text-[15px] text-slate-700">{lead.contact_name}{lead.contact_role ? ` (${lead.contact_role})` : ""}</p>}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {lead.referred_by && <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Referred by {lead.referred_by}</span>}
+          <TempBadge temp={lead.interest} />
+        </div>
+        {meta && <p className="mt-2 text-sm text-slate-500">{meta}</p>}
+        {lead.demo && (
+          <p className="mt-3 flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm font-medium text-violet-800">
+            <CalIcon className="h-4 w-4 shrink-0" />Demo {dayLabel(lead.demo.at)} {formatTime(lead.demo.at)}{lead.demo.place ? ` · ${lead.demo.place}` : ""}
+          </p>
+        )}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {lead.phone ? <a href={`tel:${telOf(lead.phone)}`} className={cx(btnGood, "w-full")}><PhoneIcon className="h-5 w-5" />Call</a>
+            : <span className={cx(btnSoft, "w-full opacity-50")}>No phone</span>}
+          {wa ? <a href={wa} target="_blank" rel="noreferrer" className={cx(btnSoft, "w-full")}><WhatsAppIcon className="h-5 w-5" />WhatsApp</a>
+            : <Link to={`/sales/lead/${lead.id}`} className={cx(btnSoft, "w-full")}>Details</Link>}
+        </div>
+
+        <div className="mt-5">
+          {step === "hot" && (
+            <button type="button" className={cx(btnPrimary, "min-h-14 w-full text-base")} onClick={() => { setPlace(lead.address || lead.area || ""); setSheet("demo"); }}>
+              Book demo <ChevronRight className="h-5 w-5" />
+            </button>
+          )}
+          {step === "demo" && (
+            <button type="button" className={cx(btnPrimary, "min-h-14 w-full text-base")} onClick={() => setSheet("confirm")}>
+              Owner said yes - Confirm <ChevronRight className="h-5 w-5" />
+            </button>
+          )}
+          {step === "confirm" && (data.can_mark_won ? (
+            <button type="button" className={cx(btnPrimary, "min-h-14 w-full bg-emerald-600 text-base hover:bg-emerald-700")} onClick={() => setSheet("won")}>
+              <TrophyIcon className="h-5 w-5" />Mark Won
+            </button>
+          ) : (
+            <p className="rounded-xl bg-emerald-50 px-4 py-3 text-center text-sm font-medium text-emerald-800">Owner said yes. Waiting for {data.won_by_names} to mark Won.</p>
+          ))}
+        </div>
+        <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
+          <button type="button" onClick={notNow} className="min-h-11 rounded-xl font-semibold text-slate-600 hover:bg-slate-50">Not now</button>
+          <Link to={`/sales/lead/${lead.id}`} className="grid min-h-11 place-items-center rounded-xl font-semibold text-slate-600 hover:bg-slate-50">Details</Link>
+          <button type="button" onClick={() => setSheet("lost")} className="min-h-11 rounded-xl font-semibold text-rose-600 hover:bg-rose-50">Lost</button>
+        </div>
+      </div>
+
+      <Sheet open={sheet === "demo"} onClose={close} title="Book the demo">
+        <div className="space-y-4">
+          <p className="text-sm text-slate-500">With <b className="text-slate-800">{lead.company}</b></p>
+          <Field label="Date and time"><input type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} /></Field>
+          <Field label="Where"><input className={inputCls} value={place} onChange={(e) => setPlace(e.target.value)} placeholder="Office address or Google Meet" /></Field>
+          <Field label="Note (optional)"><input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+          <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy || !at}
+                  onClick={() => run(S.nextStep(lead.id, { action: "demo", at: toIso(at), place, note }), "Demo booked")}>Book demo</button>
+        </div>
+      </Sheet>
+      <Sheet open={sheet === "confirm"} onClose={close} title="Did the owner say yes?">
+        <div className="space-y-4">
+          <Field label="What did they agree to? (optional)"><input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Air Import first, price OK" /></Field>
+          <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy}
+                  onClick={() => run(S.nextStep(lead.id, { action: "confirm", note }), "Moved to Confirm")}>Yes - move to Confirm</button>
+          <button type="button" className={cx(btnOutline, "w-full")} onClick={close}>Not yet</button>
+        </div>
+      </Sheet>
+      <Sheet open={sheet === "won"} onClose={close} title="Mark Won">
+        <div className="space-y-4">
+          <p className="text-sm text-slate-500"><b className="text-slate-800">{lead.company}</b> signed. Everyone on the team gets told.</p>
+          <Field label="Plan / start date (optional)"><input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. starts 15 Dec, Air Import" /></Field>
+          <button type="button" className={cx(btnPrimary, "w-full bg-emerald-600 hover:bg-emerald-700")} disabled={busy}
+                  onClick={() => run(S.nextStep(lead.id, { action: "won", note }), "Won! One more customer")}><TrophyIcon className="h-5 w-5" />Won</button>
+        </div>
+      </Sheet>
+      <Sheet open={sheet === "lost"} onClose={close} title="Why did we lose it?">
+        <div className="grid grid-cols-2 gap-2">
+          {LOST_REASONS.map((r) => <button key={r} type="button" className={btnOutline} disabled={busy}
+                                           onClick={() => run(S.setStage(lead.id, { stage: "lost", lost_reason: r }), "Marked lost")}>{r}</button>)}
+        </div>
+      </Sheet>
+    </div>
+  );
+}
+
+/** The smallest add: company, owner, phone, referral / hot. Goes straight into Focus. */
+function QuickAddView() {
+  const { user } = useAuth();
+  const nav = useNavigate();
+  const me = user?.full_name || user?.email || "";
+  const [company, setCompany] = useState("");
+  const [owner, setOwner] = useState("");
+  const [phone, setPhone] = useState("");
+  const [referral, setReferral] = useState(true);
+  const [hot, setHot] = useState(false);
+  const [refBy, setRefBy] = useState(me);
+  const [busy, setBusy] = useState(false);
+  const [dup, setDup] = useState<S.Lead | null>(null);
+  const save = async () => {
+    setBusy(true); setDup(null);
+    try {
+      const l = await S.addLead({ company, phone, contact_name: owner, referred_by: referral ? refBy.trim() || me : "", interest: hot ? "hot" : "", focus: true });
+      toast.success("Added to Focus");
+      nav(`/sales/focus?lead=${l.id}`);
+    } catch (e) {
+      const d = (e as AxiosLike).response?.data?.detail;
+      if (d && typeof d === "object" && d.lead) setDup(d.lead);
+      else toast.error(apiError(e, "Could not add."));
+    }
+    setBusy(false);
+  };
+  const focusDup = async () => {
+    if (!dup) return;
+    try { await S.patchLead(dup.id, { focus: true }); nav(`/sales/focus?lead=${dup.id}`); } catch (e) { toast.error(apiError(e, "Could not save.")); }
+  };
+  return (
+    <div className="mx-auto max-w-lg space-y-4">
+      <PageTitle title="Add a lead" sub="Just enough to start. Details later on the web." />
+      <Field label="Company"><input className={inputCls} value={company} onChange={(e) => setCompany(e.target.value)} placeholder="e.g. Bay Customs Brokers" autoFocus /></Field>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Owner name"><input className={inputCls} value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Mr. Kumar" /></Field>
+        <Field label="Phone"><input className={inputCls} inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98400 12345" /></Field>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => setReferral(!referral)} className={cx("min-h-12 rounded-xl text-[15px] font-semibold", referral ? "bg-amber-500 text-white" : "bg-slate-100 text-slate-700")}>{referral ? "✓ " : ""}Referral</button>
+        <button type="button" onClick={() => setHot(!hot)} className={cx("min-h-12 rounded-xl text-[15px] font-semibold", hot ? "bg-rose-500 text-white" : "bg-slate-100 text-slate-700")}>{hot ? "✓ " : ""}Hot</button>
+      </div>
+      {referral && <Field label="Referred by"><input className={inputCls} value={refBy} onChange={(e) => setRefBy(e.target.value)} /></Field>}
+      {dup && (
+        <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          Already a lead: <b>{dup.company}</b>{dup.owner_name ? ` (${dup.owner_name})` : ""}.
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button type="button" className={btnPrimary} onClick={focusDup}>Put it in Focus</button>
+            <Link to={`/sales/lead/${dup.id}`} className={btnOutline}>Open it</Link>
+          </div>
+        </div>
+      )}
+      <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy || !company.trim()} onClick={save}><PlusIcon className="h-5 w-5" />Add & focus</button>
+      <Link to="/sales/new" className="block text-center text-sm font-semibold text-violet-700">Full form (address, email, Google Maps paste)</Link>
+    </div>
+  );
+}
+
+function GoalView() {
+  const { data: goal, error, reload } = useLoad(S.getGoal);
+  const [edit, setEdit] = useState(false);
+  if (error) return <ErrorLine msg={error} />;
+  if (!goal) return <Loading />;
+  const tiles: { key: keyof S.Goal["steps"]; tint: string }[] = [
+    { key: "hot", tint: "bg-amber-50 text-amber-800" }, { key: "demo", tint: "bg-violet-50 text-violet-800" },
+    { key: "confirm", tint: "bg-sky-50 text-sky-800" }, { key: "won", tint: "bg-emerald-50 text-emerald-800" },
+  ];
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <PageTitle title="Goal" sub={`${formatDate(goal.start_date)} – ${formatDate(goal.end_date)}`}
+                 right={goal.can_edit ? <button type="button" className={cx(btnOutline, "min-h-10")} onClick={() => setEdit(true)}><PencilIcon className="h-4 w-4" />Change</button> : undefined} />
+      <GoalBar goal={goal} />
+      <div className="grid grid-cols-4 gap-2">
+        {tiles.map((t, i) => (
+          <div key={t.key} className={cx("relative rounded-2xl p-3 text-center", t.tint)}>
+            <div className="text-2xl font-bold">{goal.steps[t.key]}</div>
+            <div className="text-[11px] font-semibold leading-tight">{STEP_LABEL[t.key]}</div>
+            {i < 3 && <ChevronRight className="absolute -right-2.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-300" />}
+          </div>
+        ))}
+      </div>
+      <Card title="This week">
+        <div className="flex items-baseline justify-between">
+          <span className="text-slate-600">Demos done</span>
+          <span className="text-lg font-bold text-slate-900">{goal.demos_this_week} <span className="text-sm font-medium text-slate-500">/ {goal.demos_week_target}</span></span>
+        </div>
+        <div className="mt-2 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-violet-600" style={{ width: `${Math.min(100, (goal.demos_this_week / Math.max(1, goal.demos_week_target)) * 100)}%` }} /></div>
+        <p className="mt-2 text-xs text-slate-500">About 2 demos for every customer won.</p>
+      </Card>
+      <Card title="Referrals">
+        {goal.referrers.length === 0 ? <p className="text-sm text-slate-500">No referrals yet.</p> : (
+          <div className="divide-y divide-slate-100">
+            {goal.referrers.map((r) => (
+              <div key={r.name} className="flex items-center justify-between py-2.5 text-[15px]">
+                <span className="font-medium text-slate-800">{r.name}</span>
+                <span className="text-slate-600">{r.referred} referred · <b className="text-emerald-700">{r.won} won</b></span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <p className="text-center text-xs text-slate-400">Marks Won: {goal.won_by_names}</p>
+      {goal.can_edit && (
+        <Sheet open={edit} onClose={() => setEdit(false)} title="Change the goal">
+          {edit && <GoalForm goal={goal} onSaved={() => { setEdit(false); reload(); }} />}
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+function GoalForm({ goal, onSaved }: { goal: S.Goal; onSaved: () => void }) {
+  const team = useLoad(S.getTeam);
+  const [target, setTarget] = useState(String(goal.target));
+  const [start, setStart] = useState(goal.start_date);
+  const [end, setEnd] = useState(goal.end_date);
+  const [wonBy, setWonBy] = useState<string[]>(goal.won_by);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try { await S.saveGoal({ target: Number(target), start_date: start, end_date: end, won_by: wonBy }); toast.success("Goal saved"); onSaved(); }
+    catch (e) { toast.error(apiError(e, "Could not save.")); }
+    setBusy(false);
+  };
+  return (
+    <div className="space-y-4">
+      <Field label="Customers to win"><input className={inputCls} inputMode="numeric" value={target} onChange={(e) => setTarget(e.target.value.replace(/\D/g, ""))} /></Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="From"><input type="date" className={inputCls} value={start} onChange={(e) => setStart(e.target.value)} /></Field>
+        <Field label="To"><input type="date" className={inputCls} value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
+      </div>
+      <div>
+        <span className={labelCls}>Who can mark Won</span>
+        <div className="flex flex-wrap gap-2">
+          {(team.data ?? []).map((m) => (
+            <Chip key={m.id} active={wonBy.includes(m.id)} onClick={() => setWonBy(wonBy.includes(m.id) ? wonBy.filter((x) => x !== m.id) : [...wonBy, m.id])}>{m.name}</Chip>
+          ))}
+        </div>
+        <p className="mt-1.5 text-xs text-slate-500">Nobody picked = the Super Admin.</p>
+      </div>
+      <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy || !target || !start || !end} onClick={save}>Save</button>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ phone app & notifications
 
 const openAppSheet = () => window.dispatchEvent(new Event("sales:app-sheet"));
@@ -1269,14 +1615,22 @@ function AppSheetBody() {
 
 // ------------------------------------------------------------------ shell
 
-const NAV: { to: string; label: string; icon: (p: { className?: string }) => ReactNode; desktopOnly?: boolean }[] = [
+const NAV: { to: string; label: string; icon: (p: { className?: string }) => ReactNode }[] = [
   { to: "/sales", label: "Today", icon: HomeIcon },
+  { to: "/sales/focus", label: "Focus", icon: StarIcon },
+  { to: "/sales/goal", label: "Goal", icon: TargetIcon },
   { to: "/sales/leads", label: "Leads", icon: ListIcon },
   { to: "/sales/new", label: "Add", icon: PlusIcon },
   { to: "/sales/meetings", label: "Meetings", icon: CalIcon },
   { to: "/sales/analysis", label: "Analysis", icon: ChartIcon },
-  { to: "/sales/pipeline", label: "Pipeline", icon: BoardIcon, desktopOnly: true },
-  { to: "/sales/import", label: "Import", icon: UploadIcon, desktopOnly: true },
+  { to: "/sales/pipeline", label: "Pipeline", icon: BoardIcon },
+  { to: "/sales/import", label: "Import", icon: UploadIcon },
+];
+/** The phone is for closing: Focus, a quick add, the goal. Everything else is in the menu. */
+const PHONE_NAV = [
+  { to: "/sales", label: "Focus", icon: StarIcon },
+  { to: "/sales/add", label: "Add", icon: PlusIcon },
+  { to: "/sales/goal", label: "Goal", icon: TargetIcon },
 ];
 
 export function SalesPortal() {
@@ -1327,7 +1681,11 @@ export function SalesPortal() {
 
       <main className="mx-auto w-full max-w-6xl px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-5 lg:pb-10 lg:pl-72 lg:pr-8 lg:pt-8 xl:max-w-7xl">
         <Routes>
-          <Route index element={<TodayView />} />
+          <Route index element={<HomeView />} />
+          <Route path="today" element={<TodayView />} />
+          <Route path="focus" element={<FocusView />} />
+          <Route path="add" element={<QuickAddView />} />
+          <Route path="goal" element={<GoalView />} />
           <Route path="leads" element={<LeadsView />} />
           <Route path="new" element={<NewLeadView />} />
           <Route path="lead/:id" element={<LeadView />} />
@@ -1341,8 +1699,8 @@ export function SalesPortal() {
 
       {/* phone / tablet bottom bar */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
-        <div className="mx-auto grid h-[4.5rem] max-w-lg grid-cols-5">
-          {NAV.filter((n) => !n.desktopOnly).map((n) => n.to === "/sales/new" ? (
+        <div className="mx-auto grid h-[4.5rem] max-w-md grid-cols-3">
+          {PHONE_NAV.map((n) => n.to === "/sales/add" ? (
             <NavLink key={n.to} to={n.to} className="flex flex-col items-center justify-center text-[11px] font-medium text-slate-500">
               <span className="grid h-12 w-12 -translate-y-2 place-items-center rounded-full bg-violet-600 text-white shadow-lg shadow-violet-600/30"><PlusIcon className="h-6 w-6" /></span>
               <span className="-mt-1.5">Add</span>
@@ -1358,6 +1716,11 @@ export function SalesPortal() {
 
       <Sheet open={menu} onClose={() => setMenu(false)} title={name}>
         <div className="space-y-1" onClick={() => setMenu(false)}>
+          <p className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Full portal</p>
+          <MenuLink to="/sales/today" icon={<HomeIcon />}>Today (calls and follow-ups)</MenuLink>
+          <MenuLink to="/sales/leads" icon={<ListIcon />}>All leads</MenuLink>
+          <MenuLink to="/sales/meetings" icon={<CalIcon />}>Meetings</MenuLink>
+          <MenuLink to="/sales/analysis" icon={<ChartIcon />}>Analysis</MenuLink>
           <MenuLink to="/sales/pipeline" icon={<BoardIcon />}>Pipeline board</MenuLink>
           <MenuLink to="/sales/import" icon={<UploadIcon />}>Import a list</MenuLink>
           <button type="button" onClick={() => setAppSheet(true)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left text-[15px] font-medium text-slate-800 hover:bg-slate-50"><span className="text-slate-500"><BellIcon /></span>App &amp; notifications</button>

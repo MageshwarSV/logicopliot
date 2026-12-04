@@ -6,12 +6,13 @@ SalesActivity  what happened: a call and its outcome, a note, a stage change, a 
 SalesAppointment  a meeting Visha (or anyone) booked for the person who will go
 SalesCollectRun   one run of the collecting agent (Google Maps listings + company websites)
 SalesPushSubscription  a phone / browser that allowed sales notifications (app/core/sales_push.py)
-SalesPushLog      "already sent" marks for scheduled notifications"""
+SalesPushLog      "already sent" marks for scheduled notifications
+SalesGoal         the team's target (e.g. 10 customers between two dates) and who may mark a lead Won"""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -59,6 +60,11 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # 2026-12-05 phone "Focus": the few leads being closed now (on by itself for hot / referral; anyone
+    # can switch it), who referred the lead, and when it was won (counts toward the goal)
+    focus: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    referred_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    won_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SalesActivity(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -143,3 +149,15 @@ class SalesPushLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __table_args__ = (UniqueConstraint("ref_key", name="uq_sales_push_log_ref"),)
 
     ref_key: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class SalesGoal(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One row: the team's target. Changed by the Super Admin on the web Goal page.
+    won_by = the user ids allowed to mark a lead Won (empty = the Super Admin only)."""
+
+    __tablename__ = "sales_goals"
+
+    target: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    won_by: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
