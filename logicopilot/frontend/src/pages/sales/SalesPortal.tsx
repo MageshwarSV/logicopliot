@@ -954,13 +954,16 @@ function AnalysisView() {
 
 // ------------------------------------------------------------------ Import
 
-const IMPORT_COLS = ["company", "phone", "contact_name", "area", "address", "email", "website", "cb_license"] as const;
+const IMPORT_COLS = ["company", "phone", "contact_name", "area", "address", "email", "website", "cb_license",
+  "contact_role", "city", "erp", "jobs_month", "interest", "referred_by", "notes"] as const;
 
 /** One line a lead: comma or tab separated (paste from Excel). A first line that names the columns is used as the header. */
 function parseList(text: string): S.LeadIn[] {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return [];
-  const split = (l: string) => (l.includes("\t") ? l.split("\t") : l.split(",")).map((c) => c.trim().replace(/^"|"$/g, ""));
+  // a row is split on tabs (from Excel), else on | (notes may have commas), else on commas
+  const sep = lines[0].includes("\t") ? "\t" : lines[0].includes("|") ? "|" : ",";
+  const split = (l: string) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, ""));
   let cols: string[] = [...IMPORT_COLS];
   const first = split(lines[0]).map((c) => c.toLowerCase().replace(/\s+/g, "_"));
   if (first.includes("company")) { cols = first; lines.shift(); }
@@ -968,7 +971,11 @@ function parseList(text: string): S.LeadIn[] {
     const cells = split(l);
     const row: Record<string, string> = {};
     cols.forEach((c, i) => { if ((IMPORT_COLS as readonly string[]).includes(c) && cells[i]) row[c] = cells[i]; });
-    return { ...row, company: row.company ?? "" };
+    const jobs = Number((row.jobs_month ?? "").replace(/\D/g, ""));
+    const interest = (row.interest ?? "").toLowerCase();
+    const { jobs_month: _j, interest: _i, ...rest } = row;
+    return { ...rest, company: row.company ?? "", ...(jobs ? { jobs_month: jobs } : {}),
+             ...(["hot", "warm", "cold"].includes(interest) ? { interest: interest as S.Lead["interest"] } : {}) };
   }).filter((r) => r.company);
 }
 
@@ -1051,7 +1058,7 @@ function ImportView() {
           (for example, paste the Chennai Customs licence list as <span className="font-mono text-xs">company, cb_license</span>).
         </p>
         <textarea className={cx(inputCls, "font-mono text-sm")} rows={10} value={text} onChange={(e) => setText(e.target.value)}
-                  placeholder={"company,phone,contact_name,area\nSri Murugan Logistics,9840012345,Mr. Kumar,Parrys"} />
+                  placeholder={"company | phone | contact_name | area | notes\nSri Murugan Logistics | 9840012345 | Mr. Kumar | Parrys | asked to call Tuesday"} />
         <button type="button" className={cx(btnPrimary, "mt-3 w-full")} disabled={busy || rows.length === 0} onClick={go}>
           <UploadIcon className="h-5 w-5" />Import {rows.length} lead{rows.length === 1 ? "" : "s"}
         </button>

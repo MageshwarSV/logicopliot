@@ -184,3 +184,16 @@ def test_import_fills_blanks_never_overwrites(client, db_session):
     assert out["updated"] == 1 and out["added"] == 0
     lead = client.get("/api/v1/sales/leads?q=alpha").json()["leads"][0]
     assert lead["cb_license"] == "22/2010" and lead["email"] == "boss@alpha.example"
+
+
+def test_a_pasted_list_fills_erp_jobs_interest_on_a_known_lead(client, db_session):
+    make_user(db_session, role=SALES, email="paste-more@x.com")
+    login(client, "paste-more@x.com")
+    client.post("/api/v1/sales/leads/import", json={"leads": [{"company": "Babuji Jet Sea Freights Pvt Ltd", "area": "Teynampet"}]})
+    out = client.post("/api/v1/sales/leads/import", json={"leads": [{
+        "company": "BABUJI JET SEA FREIGHTS PVT LTD", "phone": "9840098432", "contact_name": "Mr. Shakthivel", "contact_role": "MD/CEO",
+        "erp": "", "jobs_month": 100, "interest": "hot", "notes": "20-30 pages a job, up to 100"}]}).json()
+    assert out["updated"] == 1
+    lead = client.get("/api/v1/sales/leads", params={"q": "babuji"}).json()["leads"][0]
+    assert lead["jobs_total"] == 100 and lead["interest"] == "hot" and lead["focus"] and lead["contact_role"] == "MD/CEO"
+    assert "20-30 pages" in lead["notes"] and lead["phone"] == "9840098432"

@@ -276,7 +276,8 @@ class ImportIn(BaseModel):
 
 
 # What a later source may fill in on a lead we already have - only where it is still blank.
-_FILLABLE = ("cb_license", "email", "website", "address", "area", "alt_phone", "contact_name", "contact_role")
+_FILLABLE = ("cb_license", "email", "website", "address", "area", "alt_phone", "contact_name", "contact_role", "erp",
+             "referred_by")
 
 
 def _fill_blanks(db: Session, lead: SalesLead, item: LeadIn, user: User, source: str) -> list[str]:
@@ -293,6 +294,13 @@ def _fill_blanks(db: Session, lead: SalesLead, item: LeadIn, user: User, source:
         if new and not getattr(lead, k) and not (k == "alt_phone" and phone_key(new) == lead.phone_key):
             setattr(lead, k, new)
             filled.append(k)
+    if item.jobs_month and item.jobs_month > 0 and jobs_total(lead) == 0:
+        lead.jobs_month = item.jobs_month
+        filled.append("jobs a month")
+    if item.interest in ("hot", "warm", "cold") and not lead.interest:
+        lead.interest = item.interest
+        _hot_focus(lead, "")
+        filled.append("interest")
     if item.notes.strip() and item.notes.strip() not in (lead.notes or ""):
         lead.notes = f"{lead.notes}\n{item.notes.strip()}".strip()
         filled.append("notes")
