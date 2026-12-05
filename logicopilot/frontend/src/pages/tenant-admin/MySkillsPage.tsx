@@ -31,10 +31,17 @@ const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live
 type Cat = "trade" | "company" | "stream" | "client";
 const CATS: { key: Cat; label: string; icon: string; sub: string }[] = [
   { key: "trade", label: "Trade-wide", icon: "🌐", sub: "Every Cargora customer - set by the Cargora team, read-only here." },
-  { key: "company", label: "Whole company", icon: "🏢", sub: "All of your company's jobs." },
-  { key: "stream", label: "By shipment type", icon: "✈️", sub: "All jobs of one shipment type, e.g. Air Import." },
-  { key: "client", label: "By client", icon: "👤", sub: "Only one client's jobs (the importer, or an export job's exporter)." },
+  { key: "company", label: "Whole Company", icon: "🏢", sub: "All of your company's jobs." },
+  { key: "stream", label: "By Shipment Type", icon: "✈️", sub: "All jobs of one shipment type, e.g. Air Import." },
+  { key: "client", label: "By Client", icon: "👤", sub: "Only one client's jobs (the importer, or an export job's exporter)." },
 ];
+/** Skill Review is split by who made the skill: Cargora (learned from your ERP) or your team. */
+type Rev = "learned" | "team";
+const REVS: { key: Rev; label: string; icon: string; sub: string }[] = [
+  { key: "learned", label: "Learned by Cargora", icon: "🧠", sub: "Skills Cargora learned from your ERP data - check each one and send it for approval." },
+  { key: "team", label: "Created by Your Team", icon: "✍️", sub: "Skills your team taught - test them and send them for approval." },
+];
+const revOf = (r: MySkill): Rev => (r.origin === "learned" ? "learned" : "team");
 const catOf = (r: MySkill): Cat => (!r.own && (r.origin !== "builtin" || !r.tenant_id) ? "trade" : r.party_name ? "client" : r.stream ? "stream" : "company");
 const tabOf = (r: MySkill): Exclude<Tab, "requests"> =>
   r.status === "approved" ? "live" : r.status === "retired" ? "retired" : r.waiting?.kind === "approve" ? "waiting" : "todo";
@@ -44,10 +51,11 @@ const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
 };
 
 /** The customer's Skills studio frame: its own tab, a menu like Skill Studio's, and a way back to Cargora. */
-type MenuItem = [View, string, string, Cat?];
+/** [view, label, icon, sub] - sub = a Live skills category (Cat) or a Skill Review pile (Rev). */
+type MenuItem = [View, string, string, string?];
 function SkillsShell({ view, cat, onGo, menu, title, subtitle, role, badge, news, children }: {
-  view: View; cat: Cat | null; onGo: (v: View, cat?: Cat) => void; menu: { group: string; items: MenuItem[] }[]; title: string; subtitle: string;
-  role: string; badge: (v: View, cat?: Cat) => number; news: number; children: ReactNode;
+  view: View; cat: string | null; onGo: (v: View, sub?: string) => void; menu: { group: string; items: MenuItem[] }[]; title: string; subtitle: string;
+  role: string; badge: (v: View, sub?: string) => number; news: number; children: ReactNode;
 }) {
   const { user } = useAuth();
   return (
@@ -64,10 +72,11 @@ function SkillsShell({ view, cat, onGo, menu, title, subtitle, role, badge, news
               {g.items.map(([v, label, icon, c]) => {
                 const n = badge(v, c);
                 const on = view === v && (c ? cat === c : !cat);
+                const sub = !!c && v === "live";          // Live skills categories sit indented under All Live Skills
                 return (
                   <button key={`${v}-${c || ""}`} type="button" onClick={() => onGo(v, c)}
-                    className={`flex items-center gap-2.5 rounded-lg text-left ${c ? "ml-7 w-[calc(100%-1.75rem)] px-3 py-1.5 text-[13px]" : "w-full px-3 py-2 text-sm font-medium"} ${on ? "bg-violet-600 font-semibold text-white" : view === v && !c ? "text-white" : c ? "text-violet-200/90 hover:bg-white/5" : "text-violet-100 hover:bg-white/5"}`}>
-                    <span className={`${c ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{icon}</span>
+                    className={`flex items-center gap-2.5 rounded-lg text-left ${sub ? "ml-7 w-[calc(100%-1.75rem)] px-3 py-1.5 text-[13px]" : "w-full px-3 py-2 text-sm font-medium"} ${on ? "bg-violet-600 font-semibold text-white" : view === v && !c ? "text-white" : sub ? "text-violet-200/90 hover:bg-white/5" : "text-violet-100 hover:bg-white/5"}`}>
+                    <span className={`${sub ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{icon}</span>
                     <span className="flex-1">{label}</span>
                     {v === "requests" && news > 0 && <span className="rounded-full bg-fuchsia-500 px-1.5 text-xs font-semibold" title="New decisions">{news} new</span>}
                     {n > 0 && <span className={`rounded-full px-1.5 text-xs tabular-nums ${v === "todo" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{n}</span>}
@@ -136,7 +145,8 @@ export function MySkillsPage() {
   const view: View = VIEW_KEYS.has(seg) ? (seg as View) : "overview";
   const seg2 = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[1] || "";
   const cat: Cat | null = view === "live" && CATS.some((c) => c.key === seg2) ? (seg2 as Cat) : null;
-  const setTab = (v: View, c?: Cat) => navigate(`/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
+  const rev: Rev | null = view === "todo" && REVS.some((r) => r.key === seg2) ? (seg2 as Rev) : null;
+  const setTab = (v: View, c?: string) => navigate(`/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
   // Built-in skills (what Cargora already does) - hidden until "Show built-in skills" is ticked (?builtin=1).
   const showBuiltin = new URLSearchParams(location.search).get("builtin") === "1";
   const [builtin, setBuiltin] = useState<MySkill[] | null>(null);
@@ -173,12 +183,19 @@ export function MySkillsPage() {
     if (!seg && data?.allowed) navigate(maker ? "/my-skills/teach" : "/my-skills/overview", { replace: true });
   }, [seg, data?.allowed, maker, navigate]);
   const rules = useMemo(() => data?.rules || [], [data]);
+  // /my-skills/todo (old links, the To check count) opens a Skill Review pile: Cargora's if it has any, else the team's.
+  useEffect(() => {
+    if (view !== "todo" || rev || !data) return;
+    const learnedWaiting = (data.rules || []).some((r) => tabOf(r) === "todo" && revOf(r) === "learned");
+    navigate(`/my-skills/todo/${learnedWaiting ? "learned" : "team"}`, { replace: true });
+  }, [view, rev, data, navigate]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
   const liveAll = rules.filter((r) => tabOf(r) === "live");
   const liveShown = [...liveAll, ...(showBuiltin ? builtin || [] : [])];
   const list = tab === "requests" || tab === "overview" || tab === "use" || tab === "teach" ? []
-    : tab === "live" ? liveShown.filter((r) => !cat || catOf(r) === cat) : rules.filter((r) => tabOf(r) === tab);
+    : tab === "live" ? liveShown.filter((r) => !cat || catOf(r) === cat)
+    : rules.filter((r) => tabOf(r) === tab && (!rev || revOf(r) === rev));
   const count = (t: Tab): number => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
 
   const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
@@ -242,27 +259,30 @@ export function MySkillsPage() {
        ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
 
   const menu: { group: string; items: MenuItem[] }[] = [
-    { group: "", items: [["overview", "Overview", "🏠"]] },
-    ...(maker ? [{ group: "Teach", items: [["teach", "Teach a skill", "🎙"] as MenuItem] }] : []),
-    { group: "In review", items: [["todo", "To check", "📝"], ["waiting", "Waiting for approval", "⏳"]] },
-    { group: "Live skills", items: [["live", "All live skills", "✅"], ...CATS.map((c) => ["live", c.label, c.icon, c.key] as MenuItem)] },
-    { group: "More", items: [["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
-    { group: "Settings", items: [["use", "Use on new jobs", "⚙️"]] },
+    ...(maker ? [{ group: "Teach", items: [["teach", "Teach Cargora", "🎙"] as MenuItem] }] : [{ group: "", items: [["overview", "Overview", "🏠"] as MenuItem] }]),
+    { group: "Skill Review", items: REVS.map((r) => ["todo", r.label, r.icon, r.key] as MenuItem) },
+    { group: "Waiting for Approval", items: [["waiting", "Waiting for Approval", "⏳"]] },
+    { group: "Live Skills", items: [["live", "All Live Skills", "✅"], ...CATS.map((c) => ["live", c.label, c.icon, c.key] as MenuItem)] },
+    { group: "More", items: [["retired", "Unused Skills", "🗃"], ["requests", "Requests", "📨"]] },
+    { group: "Settings", items: [["use", "Apply Skills to New Jobs", "⚙️"]] },
   ];
   const titles: Record<View, [string, string]> = {
     overview: ["Overview", "How your team works, as skills Cargora uses on your jobs. Every skill is tested and approved by the Cargora team before it is used."],
-    teach: ["Teach a skill", "Tell Cargora how your team works - one question at a time. It is tested on your jobs before anyone approves it."],
-    todo: ["To check", "Check these and send them for approval: skills Cargora learned from your ERP, your team's drafts, and skills that stopped themselves."],
-    waiting: ["Waiting for approval", "Sent on - with your Tenant Admin or the Cargora team."],
-    live: ["All live skills", "Approved skills Cargora uses on your jobs. A skill that goes wrong too often stops itself."],
-    retired: ["Not used", "Skills set aside. Nothing here runs on your jobs."],
+    teach: ["Teach Cargora", "Tell Cargora how your team works - one question at a time. It is tested on your jobs before anyone approves it."],
+    todo: ["Skill Review", "Check these and send them for approval: skills Cargora learned from your ERP, your team's drafts, and skills that stopped themselves."],
+    waiting: ["Waiting for Approval", "Sent on - with your Tenant Admin or the Cargora team."],
+    live: ["All Live Skills", "Approved skills Cargora uses on your jobs. A skill that goes wrong too often stops itself."],
+    retired: ["Unused Skills", "Skills set aside. Nothing here runs on your jobs."],
     requests: ["Requests", "What your team asked and what the Cargora team decided."],
-    use: ["Use on new jobs", "Whether approved skills fill your new jobs' ERP Excel."],
+    use: ["Apply Skills to New Jobs", "Whether approved skills fill your new jobs' ERP Excel."],
   };
   return (
-    <SkillsShell view={view} cat={cat} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
-      title={cat ? CATS.find((c) => c.key === cat)!.label : titles[view][0]} subtitle={cat ? CATS.find((c) => c.key === cat)!.sub : titles[view][1]} role={role}
-      badge={(v, c) => (v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0 : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
+    <SkillsShell view={view} cat={cat || rev} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
+      title={cat ? CATS.find((c) => c.key === cat)!.label : rev ? REVS.find((r) => r.key === rev)!.label : titles[view][0]}
+      subtitle={cat ? CATS.find((c) => c.key === cat)!.sub : rev ? REVS.find((r) => r.key === rev)!.sub : titles[view][1]} role={role}
+      badge={(v, c) => (v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
+        : c && v === "todo" ? rules.filter((r) => tabOf(r) === "todo" && revOf(r) === c).length
+        : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
       <div className="grid gap-4">
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {data === null ? <p className="text-sm text-slate-400">Loading…</p> : !data.allowed ? (
@@ -319,8 +339,8 @@ export function MySkillsPage() {
             )}
 
             {view === "teach" && (maker ? <TeachSkillFlow key={editing && editing !== "new" ? editing.id : "new"} skill={editing && editing !== "new" ? editing : null} head={head}
-              onClose={() => { setEditing(null); setTab("todo"); void load(); }}
-              onDone={(sent) => { setEditing(null); setTab(sent ? "waiting" : "todo"); void load(); }} />
+              onClose={() => { setEditing(null); setTab("todo", "team"); void load(); }}
+              onDone={(sent) => { setEditing(null); if (sent) setTab("waiting"); else setTab("todo", "team"); void load(); }} />
               : <p className="text-sm text-slate-400">Your Tenant Admin and operators teach skills.</p>)}
 
             {view === "live" && (
