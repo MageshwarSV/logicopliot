@@ -277,5 +277,7 @@ def latest_day(db: Session, tenant_id: str) -> date | None:
 
 
 def default_range(db: Session, tenant_id: str) -> tuple[date, date]:
-    d = latest_day(db, tenant_id) or (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+    """The newest day in the register; with nothing yet, yesterday (India time) - today has barely
+    begun when the page is opened, and is often a Sunday with no jobs at all."""
+    d = latest_day(db, tenant_id) or (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date() - timedelta(days=1)
     return d, d
