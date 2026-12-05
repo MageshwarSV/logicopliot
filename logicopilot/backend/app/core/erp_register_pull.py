@@ -34,6 +34,7 @@ KIND = "register"
 REPORTS = {"pending": "Pending Jobs", "completed": "Completed Jobs"}
 DATE_BOX = re.compile(r"^\s*\d{2}\.\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}\.\d{2}\s*$")
 STEP_WAIT_S = 30
+CAP = 200                  # Live IMPEX shows at most this many rows in one report
 
 
 @dataclass
@@ -70,9 +71,14 @@ def _js_click_text(target, text: str, *, exact: bool = True) -> bool:
     try:
         return bool(target.evaluate(
             """([t, exact]) => {
-                const els = [...document.querySelectorAll('a,span,div,li,td,button,input[type=button],input[type=submit],label')];
-                const txt = e => (e.tagName === 'INPUT' ? e.value : e.innerText || '').trim();
-                const hit = els.find(e => exact ? txt(e) === t : txt(e).includes(t));
+                // the real control first (a link or button), never the table cell around it (seen 6 Dec 2026:
+                // a click on the <td> around "Check All" did not run the link's own action)
+                const txt = e => (e.tagName === 'INPUT' ? e.value : e.innerText || '').replace(/\u00a0/g, ' ').trim();
+                let hit = null;
+                for (const sel of ['a', 'input[type=button],input[type=submit],button', 'span', 'li', 'label', 'div', 'td']) {
+                    hit = [...document.querySelectorAll(sel)].find(e => exact ? txt(e) === t : txt(e).includes(t));
+                    if (hit) break;
+                }
                 if (!hit) return false;
                 hit.scrollIntoView({block: 'center'}); hit.click(); return true;
             }""", [text, exact]))
@@ -149,9 +155,11 @@ def _wait_rows(fr, page, timeout_s: float = 60) -> None:
         ex._settle(page, 1000)
 
 
-def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path) -> list[dict]:
-    """Open one report, set the days and every branch, Generate, Show All, and read its rows."""
-    from app.core.erp_job_register import read_report
+def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path,
+                    warnings: list[str] | None = None) -> list[dict]:
+    """Open one report and read every job of the days: one day and one branch at a time (the ERP shows
+    at most CAP rows per report). Reads that reach CAP are noted in `warnings`."""
+    warnings = warnings if warnings is not None else []
 
     title = REPORTS[kind]
     opened = _click_anywhere(page, title)          # the menu may already be open
@@ -177,69 +185,133 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
         except Exception:  # noqa: BLE001
             pass
         raise RuntimeError(f'the "{title}" screen did not show its Generate button')
-    lo, hi = f"{date_from:%d.%m.%y}", f"{date_to:%d.%m.%y}"
-    span = f"{lo} - {hi}"
-    # The Date box is READ-ONLY (Live IMPEX: <input id="dtDocDate_dtrange" readonly>, seen 6 Dec 2026):
-    # it is set through its calendar pop-up - the "from" (<prefix>_minDt) and "to" (<prefix>_maxDt)
-    # boxes and its OK (<prefix>custom) - exactly as a person does. The first range box on the screen
-    # is the job date (Completed Jobs has a Milestone Date after it).
-    got = fr.evaluate(
-        """([lo, hi]) => {
-            const box = [...document.querySelectorAll('input[id$="_dtrange"]')][0];
-            if (!box) return {err: 'no date range box'};
-            const p = box.id.replace(/_dtrange$/, '');
-            const a = document.getElementById(p + '_minDt'), b = document.getElementById(p + '_maxDt');
-            const ok = document.getElementById(p + 'custom');
-            if (!a || !b || !ok) return {err: 'no calendar from/to/OK for ' + p, before: box.value};
-            const before = box.value;
-            try { a.value = lo; if (a.onblur) a.onblur(); b.value = hi; if (b.onblur) b.onblur(); ok.click(); } catch (e) {}
-            if (box.value.replace(/ /g, '') !== (lo + '-' + hi)) {
-                // the calendar did not take (seen 6 Dec 2026: it needs its pop-up open): a read-only box
-                // is still posted with the form (name dtDocDate$dtrange), so its value carries the range
-                box.value = lo + ' - ' + hi; box.title = box.value;
-                box.dispatchEvent(new Event('change', {bubbles: true}));
-            }
-            return {id: box.id, before, after: box.value};
-        }""", [lo, hi])
-    if not isinstance(got, dict) or got.get("err") or (got.get("after") or "").replace(" ", "") != span.replace(" ", ""):
-        _evidence(fr.page, folder, f"{kind}-date")
-        raise RuntimeError(f"the report's Date could not be set to {span}: {got}")
-    # every branch: tick each branch box (the list's own Check All link when there is one)
-    _js_click_text(fr, "Check All")
-    ticked = fr.evaluate(
-        """() => {
-            const boxes = [...document.querySelectorAll('input[type=checkbox][name*="chkLstBranch"]')];
-            boxes.forEach(c => { if (!c.checked) { c.click(); } });
-            return {all: boxes.length, ticked: boxes.filter(c => c.checked).length};
-        }""")
-    if not ticked or not ticked.get("all") or ticked.get("ticked") != ticked.get("all"):
+    branches = fr.evaluate("() => [...document.querySelectorAll('input[type=checkbox][name*=\"chkLstBranch\"]')].map(c => c.value)") or []
+    if not branches:
         _evidence(fr.page, folder, f"{kind}-branch")
-        raise RuntimeError(f"not every branch could be ticked: {ticked}")
-    ex._settle(page, 500)
-    guard.on_report = True
-    try:
-        if not _js_click_text(fr, "Generate"):
-            raise RuntimeError("the Generate button could not be pressed")
-        _wait_rows(fr, page)
-        if _js_click_text(fr, "All"):               # "Show: All" - every row on one page
-            ex._settle(page, 1500)
-            _wait_rows(fr, page)
-    finally:
-        guard.on_report = False
-    html = fr.content()
-    (folder / f"{kind}.html").write_text(html, encoding="utf-8")
+        raise RuntimeError("the report shows no branch list")
+    # Live IMPEX shows at most CAP rows per report (seen 6 Dec 2026: 5 Dec alone, every branch, stopped at
+    # 200) - so one day and one branch at a time, each well under it; a read that still reaches CAP is flagged
+    out: list[dict] = []
+    seen: set[str] = set()
+    day = date_from
+    while day <= date_to:
+        for b in branches:
+            _set_date(fr, day, day, folder, kind)
+            _only_branch(fr, b, folder, kind)
+            rows = _generate_and_read(fr, page, guard, folder, f"{kind}-{day:%Y%m%d}-{b.replace(' ', '_')}")
+            if len(rows) >= CAP:
+                warnings.append(f"{title} {day:%d %b} {b}: {len(rows)} rows - the ERP's limit, some may be missing")
+            for r in rows:
+                if r["erp_job_no"] not in seen and (r["job_date"] is None or date_from <= r["job_date"] <= date_to):
+                    seen.add(r["erp_job_no"])
+                    out.append(r)
+        day += timedelta(days=1)
     try:                                            # a report in its own window: close it, so the next
         for other in list(page.context.pages):      # report is never read from this one
             if other is not page and not other.is_closed():
                 other.close(run_before_unload=False)
     except Exception:  # noqa: BLE001
         pass
+    return out
+
+
+def _set_date(fr, date_from: date, date_to: date, folder: Path, kind: str) -> None:
+    """The report's job date. The Date box is READ-ONLY (<input id="dtDocDate_dtrange" readonly>): the
+    range is posted as the box AND hidden fields that must agree with it (start / end "Y,M,D,0,0,0", the
+    text "01-Dec-2026 to 05-Dec-2026", the range type) - the box alone made the ERP fail (6 Dec 2026)."""
+    lo, hi = f"{date_from:%d.%m.%y}", f"{date_to:%d.%m.%y}"
+    hidden = {"start": f"{date_from.year},{date_from.month},{date_from.day},0,0,0",
+              "end": f"{date_to.year},{date_to.month},{date_to.day},0,0,0",
+              "text": f"{date_from:%d-%b-%Y} to {date_to:%d-%b-%Y}"}
+    got = fr.evaluate(
+        """([lo, hi, hid]) => {
+            const box = [...document.querySelectorAll('input[id$="_dtrange"]')][0];   // the job date (first range box)
+            if (!box) return {err: 'no date range box'};
+            const p = box.id.replace(/_dtrange$/, '');
+            box.value = lo + ' - ' + hi; box.title = box.value;
+            const set = (n, v) => { const e = document.getElementById(p + '_' + n); if (e) e.value = v; };
+            set('hdnStartDate', hid.start); set('hdnEndDate', hid.end);
+            set('hdnDateRangeString', hid.text); set('hdnRangeType', 'Custom');
+            return {after: box.value};
+        }""", [lo, hi, hidden])
+    if not isinstance(got, dict) or got.get("err") or (got.get("after") or "").replace(" ", "") != f"{lo}-{hi}":
+        _evidence(fr.page, folder, f"{kind}-date")
+        raise RuntimeError(f"the report's Date could not be set to {lo} - {hi}: {got}")
+
+
+def _only_branch(fr, branch: str, folder: Path, kind: str) -> None:
+    """Exactly one branch ticked: the list's UnCheck All link, then that branch's box (their own actions fill
+    the hidden list of branch ids the server reads); the branch box's own hidden value is set to match."""
+    got = fr.evaluate(
+        """(name) => {
+            const un = document.getElementById('CustomBranch_UnchkAll');
+            if (un) un.click();
+            const boxes = [...document.querySelectorAll('input[type=checkbox][name*="chkLstBranch"]')];
+            boxes.forEach(c => { if (c.checked && c.value !== name) c.click(); });
+            const mine = boxes.find(c => c.value === name);
+            if (mine && !mine.checked) mine.click();
+            const ids = (document.getElementById('MultiBranchSelector_hdnSelectedID') || {}).value || '';
+            const text = (document.getElementById('MultiBranchSelector_hdnSelectedText') || {}).value || '';
+            const cbHidden = document.getElementById('ob_CbBranchLstHidden');
+            const cbText = document.getElementById('ob_CbBranchLstTextbox');
+            if (cbHidden && ids) cbHidden.value = ids;
+            if (cbText && text) cbText.value = text;
+            return {ticked: boxes.filter(c => c.checked).map(c => c.value), ids, text};
+        }""", branch)
+    if not got or got.get("ticked") != [branch] or "," in (got.get("ids") or ""):
+        _evidence(fr.page, folder, f"{kind}-branch")
+        raise RuntimeError(f"branch {branch} alone could not be chosen: {got}")
+
+
+def _generate_and_read(fr, page, guard: ReportGuard, folder: Path, name: str) -> list[dict]:
+    """Press Generate, wait until the page has really reloaded (a marker set before is gone), switch the
+    list to every row if it is in pages, and read it."""
+    from app.core.erp_job_register import read_report
+
+    guard.on_report = True
     try:
-        rows = read_report(html.encode("utf-8"), f"{kind}.html")
-    except ValueError:
-        _evidence(fr.page, folder, f"{kind}-table")
-        raise RuntimeError(f'the "{title}" result had no Job No table') from None
-    return [r for r in rows if r["job_date"] is None or date_from <= r["job_date"] <= date_to]
+        fr.evaluate("""() => {
+            window.__cargoraBefore = 1; window.__cargoraDone = false;
+            try {                                   // an ASP.NET partial update (UpdatePanel) tells when it ends
+                const prm = Sys.WebForms.PageRequestManager.getInstance();
+                if (!window.__cargoraHooked) { prm.add_endRequest(() => { window.__cargoraDone = true; }); window.__cargoraHooked = true; }
+            } catch (e) {}
+        }""")
+        if not _js_click_text(fr, "Generate"):
+            raise RuntimeError("the Generate button could not be pressed")
+        _wait_reload(fr, page)
+        mode = (fr.evaluate("() => ((document.getElementById('dblistReport_lnkbtnListMode') || {}).innerText || '').trim()") or "")
+        if mode == "All":                          # "Show:" offers the other mode: "All" = the list is in pages
+            fr.evaluate("""() => {
+            window.__cargoraBefore = 1; window.__cargoraDone = false;
+            try {                                   // an ASP.NET partial update (UpdatePanel) tells when it ends
+                const prm = Sys.WebForms.PageRequestManager.getInstance();
+                if (!window.__cargoraHooked) { prm.add_endRequest(() => { window.__cargoraDone = true; }); window.__cargoraHooked = true; }
+            } catch (e) {}
+        }""")
+            _js_click_text(fr, "All")
+            _wait_reload(fr, page)
+    finally:
+        guard.on_report = False
+    html = fr.content()
+    try:
+        return read_report(html.encode("utf-8"), f"{name}.html")
+    except ValueError:                             # no job table at all: keep the page to see why
+        (folder / f"{name}.html").write_text(html, encoding="utf-8")
+        return []
+
+
+def _wait_reload(fr, page, timeout_s: float = 120) -> None:
+    end = time.time() + timeout_s
+    while time.time() < end:
+        try:
+            if fr.evaluate("() => (!window.__cargoraBefore || window.__cargoraDone === true) && document.readyState === 'complete'"):
+                ex._settle(page, 500)
+                return
+        except Exception:  # noqa: BLE001 - the page is reloading
+            pass
+        ex._settle(page, 700)
+    raise RuntimeError("the report did not answer within two minutes")
 
 
 def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True) -> dict:
@@ -282,8 +354,9 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
                 if not ok:
                     raise RuntimeError(f"Login failed: {why}")
                 page = ex.pick_home_page(ctx, page)
+                out["report"]["warnings"] = []
                 for kind in REPORTS:
-                    out[kind] = read_one_report(page, guard, kind, date_from, date_to, folder)
+                    out[kind] = read_one_report(page, guard, kind, date_from, date_to, folder, out["report"]["warnings"])
                     out["report"]["steps"].append(f"{kind}: {len(out[kind])} rows")
             finally:
                 out["report"]["blocked"] = guard.blocked[:50]
