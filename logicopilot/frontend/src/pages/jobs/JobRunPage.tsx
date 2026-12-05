@@ -900,8 +900,9 @@ export function JobRunPage() {
   // Excel by sheet: Excel files not placed in a slot, and the Excel document being viewed.
   const [unclassifiedFiles, setUnclassifiedFiles] = useState<jobsApi.UnclassifiedFile[]>([]);
   const [viewingExcelDoc, setViewingExcelDoc] = useState<{ id: string; title: string } | null>(null);
-  // Document Capture -> Print pages (PrintPagesModal).
-  const [printPagesOpen, setPrintPagesOpen] = useState(false);
+  // Document Capture -> Print pages (PrintPagesModal). ?print=1 opens it at once: the
+  // E-Docket's "Save & back to Print pages" comes back here that way.
+  const [printPagesOpen, setPrintPagesOpen] = useState(() => searchParams.get("print") === "1");
   // The job's ERP Excel, opened and edited in the app (ErpExcelEditor).
   const [excelEditorOpen, setExcelEditorOpen] = useState(false);
   const [draggedPageId, setDraggedPageId] = useState<string | null>(null);
