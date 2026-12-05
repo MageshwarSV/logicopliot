@@ -200,7 +200,8 @@ def watch(db: Session, rule_ids: list[str]) -> list[str]:
 
 
 def stats(db: Session, rule_ids: list[str] | None = None) -> dict[str, dict]:
-    """rule_id -> {"right", "wrong", "waiting", "applied"} for Skill Studio."""
+    """rule_id -> {"right", "wrong", "waiting", "applied", "jobs", "last_at"} for Skill Studio and the
+    customer's Live Skills: jobs = jobs the skill was checked / used on, last_at = the latest one (ISO)."""
     from sqlalchemy import func
 
     from app.models.skill import SkillJobCheck
@@ -214,4 +215,11 @@ def stats(db: Session, rule_ids: list[str] | None = None) -> dict[str, dict]:
         s[verdict if verdict in ("right", "wrong") else "waiting"] += n
         if applied:
             s["applied"] += n
+        s["jobs"] = s.get("jobs", 0) + n
+    last = db.query(SkillJobCheck.rule_id, func.max(SkillJobCheck.created_at))
+    if rule_ids is not None:
+        last = last.filter(SkillJobCheck.rule_id.in_(rule_ids))
+    for rid, at in last.group_by(SkillJobCheck.rule_id).all():
+        if rid in out:
+            out[rid]["last_at"] = at.isoformat() if at else None
     return out
