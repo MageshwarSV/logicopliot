@@ -1,0 +1,46 @@
+"""The ERP job register: every job the customer's ERP (Live IMPEX) has, one row each, read from the
+ERP's own Pending Jobs / Completed Jobs reports - and whether Cargora created it.
+
+Filled from the report's Excel export today (Skill Studio > ERP job register > Upload); the learning
+robot will fill it the same way later. Read by the "Live IMPEX jobs vs Cargora" page: jobs in the
+ERP, created by Cargora, the gap (made by hand), by shipment type and branch.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import Date, DateTime, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base_class import Base
+from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class ErpJobRegister(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One ERP job. erp_job_no as the ERP prints it (MAA/SI/04157/26-27); branch = its first part.
+    stream = "Air Import" etc. from the report's Type and Mode. report: pending | completed (the
+    report it was last seen in). cargora_job_id: the Cargora job that created it, if any
+    (matched_by: job_no). source: excel | robot."""
+
+    __tablename__ = "erp_job_register"
+    __table_args__ = (UniqueConstraint("tenant_id", "erp_job_no", name="uq_erp_job_register_job"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    erp_job_no: Mapped[str] = mapped_column(String(100), nullable=False)
+    job_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    branch: Mapped[str] = mapped_column(String(20), nullable=False, default="", index=True)
+    job_type: Mapped[str] = mapped_column(String(20), nullable=False, default="")       # Import | Export
+    trans_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="")     # Air | Sea
+    stream: Mapped[str] = mapped_column(String(40), nullable=False, default="", index=True)
+    party_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    be_sb_no: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    be_sb_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    invoice_no: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    load_port: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    dest_port: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    report: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="excel")
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cargora_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    matched_by: Mapped[str] = mapped_column(String(20), nullable=False, default="")

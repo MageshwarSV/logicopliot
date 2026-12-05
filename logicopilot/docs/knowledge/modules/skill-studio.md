@@ -133,6 +133,19 @@ login), never on a login with one tab, and stops taking jobs the moment an ERP s
 dropped session is handed back to its keeper. Jobs go to the branch whose code starts their ERP job
 number (Chennai MAA, Bangalore BLR, Mumbai MUM; others added in the schedule's branch codes).
 
+## ERP job register (Skill Studio > ERP job register)
+Every job in the customer's ERP against the jobs Cargora created: the **gap** is work still made by
+hand in the ERP. Filled from Live IMPEX's own reports - *Reports > Custom Clearing > Pending Jobs* and
+*Completed Jobs*, job date range, Branch: Check All, Show All, exported to Excel - uploaded on the page
+(several files at once; xls, xlsx, csv or the ERP's HTML export). A job created on a day is in one of
+the two reports, so both together are every job of that day. One row per ERP job number (uploading
+again updates it, never duplicates); a row is matched to the Cargora job whose ERP job number (read
+back after entry) is the same. The page shows, for any job-date range (it opens on the newest day):
+jobs in the ERP, created by Cargora, made by hand, Cargora's share; by shipment type (from the
+report's Type and Mode) and by branch (the start of the job number); and the list of hand-made jobs.
+Nothing here reaches the ERP. Later the learning robot will read the two reports itself each morning
+and at midday.
+
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.
 - Understanding uses the main AI model (`OPENAI_MODEL`). With Practice AI in replay mode (SIT
