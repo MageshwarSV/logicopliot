@@ -112,6 +112,9 @@ be ticked - import jobs are read from the ERP's *Customs - IMP* job list, export
 yet"). Each ticked type has its own **days after sending** and its own **branches** (the code before
 the first "/" of the ERP job number, e.g. BLR; none = every branch), with each branch's sent jobs for
 that type. One login handles one job list: import and export jobs log in separately.
+A job that cannot be downloaded **rests for 24 hours** before a run picks it again, so the other jobs
+get their turn: a job the ERP's job list does not show fails at once (no second try in that run), and
+any other job rests after its third failed try.
 
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.

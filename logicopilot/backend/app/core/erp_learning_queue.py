@@ -38,6 +38,9 @@ MAX_TRIES = 3
 RETRY_AFTER = (30, 120)                      # seconds before the 2nd and 3rd try
 LOGIN_MAX_JOBS = 50                          # a fresh login after this many jobs in one session
 LATER_WAIT_MAX = 150                         # the longest a lane waits for a retry that is due soon
+REST_KEY = "learn:rest"                      # sorted set: job_id -> until when it is left out of new runs
+REST_SECONDS = 24 * 3600                     # a job that finally failed rests a day, so other jobs get their turn
+NOT_FOUND = "not in the list"                # the ERP's job list does not show it: trying again in this run cannot help
 COMPARE_KEY = "learn:compare"                # L6: job ids handed out for download, waiting for the learn stage
 
 
@@ -289,11 +292,24 @@ def finish(r, item: dict, outcome: dict) -> None:
     _done(r, item, outcome, "done")
 
 
+def rest(r, job_id: str, seconds: int = REST_SECONDS, now: float | None = None) -> None:
+    """Leave this job out of new runs for a while (found live 5 Dec 2026: 20 Sea Import jobs the
+    ERP list did not show were picked again every 15 minutes all night, and no other job got a turn)."""
+    r.zadd(REST_KEY, {job_id: (now or time.time()) + seconds})
+
+
+def resting(r, now: float | None = None) -> set[str]:
+    """The jobs resting now (their rest has not ended)."""
+    return set(r.zrangebyscore(REST_KEY, now or time.time(), "+inf"))
+
+
 def retry(r, item: dict, outcome: dict) -> bool:
-    """The job failed: wait and go again, or - after MAX_TRIES - count it as failed. True = it goes again."""
+    """The job failed: wait and go again, or - after MAX_TRIES - count it as failed. True = it goes again.
+    A job the ERP's list does not show fails at once. A job that finally failed rests (REST_SECONDS)."""
     attempt = int(item.get("attempt") or 1)
-    if attempt >= MAX_TRIES:
+    if attempt >= MAX_TRIES or NOT_FOUND in str(outcome.get("error") or ""):
         _done(r, item, outcome, "failed")
+        rest(r, item["job_id"])
         return False
     lane = item.get("lane") or DEFAULT_LANE
     r.lrem(PROCESSING_KEY.format(lane=lane), 1, item["_raw"])
