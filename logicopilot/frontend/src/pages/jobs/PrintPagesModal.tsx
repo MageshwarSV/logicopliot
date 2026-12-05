@@ -157,6 +157,8 @@ export function PrintPagesModal({
   }, [jobId]);
   const showOffice = !!office?.allowed && office.can_send && office.printers.length > 0;
   const [error, setError] = useState<string | null>(null);
+  // The error came from the E-Docket refusing to draw - show a link to the E-Docket page.
+  const [docketError, setDocketError] = useState(false);
   const [big, setBig] = useState<string | null>(null);
   // Document Cross-Verification: one sheet after the E-Docket, ticked to start when the job has
   // checks - what needs checking first, then what matched (crossVerificationPdf.ts).
@@ -188,6 +190,7 @@ export function PrintPagesModal({
     }
     setBusy(kind);
     setError(null);
+    setDocketError(false);
     setSent(null);
     try {
       const documentPages: Record<string, number[]> = {};
@@ -260,6 +263,7 @@ export function PrintPagesModal({
         try { msg = JSON.parse(await err.response.data.text()).detail ?? msg; } catch { /* keep default */ }
       }
       setError(msg);
+      setDocketError(!!(err as { fromDocket?: boolean })?.fromDocket);
     } finally {
       setBusy(null);
     }
@@ -395,7 +399,19 @@ export function PrintPagesModal({
           )}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700">
-          {error && <p className="mr-auto text-xs text-rose-600">{error}</p>}
+          {error && (
+            <p className="mr-auto text-xs text-rose-600">
+              {error}
+              {/* Same tab: the E-Docket's "Save & back to Print pages" returns here with this
+                  dialog open again (?print=1 on the job page). */}
+              {docketError && (
+                <a href={`/jobs/${jobId}/e-docket?back=print`}
+                  className="ml-2 font-medium text-indigo-600 underline hover:text-indigo-800">
+                  Open E-Docket
+                </a>
+              )}
+            </p>
+          )}
           {!error && sent && <p className="mr-auto text-xs font-medium text-emerald-700 dark:text-emerald-300">✓ {sent}</p>}
           {!error && !sent && office?.auto_print && (
             <p className={`mr-auto text-xs ${office.auto_print.status === "failed" ? "text-rose-600" : "text-slate-600 dark:text-slate-300"}`}

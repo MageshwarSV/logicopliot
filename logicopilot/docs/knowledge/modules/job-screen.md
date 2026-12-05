@@ -190,7 +190,9 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   both show so one can be picked; **on paper and in the downloaded PDF only the ticked one is
   there** - a docket that went out showing both would say nothing about who pays. All three
   are **required**: until each has a tick, this page's Print and Download buttons are disabled
-  and Print pages refuses the docket, naming the rows still waiting. They replace the old
+  and Print pages refuses the docket, naming the rows still waiting, with an **Open E-Docket**
+  link; there **Save & back to Print pages** saves at once and returns to the job with Print
+  pages open again (`?back=print` / `?print=1`). They replace the old
   *Free Do* / *CFS Charges On Forwarders Scope* Yes-No rows, whose saved answers are
   deliberately not carried over - a stale "Yes" must never come back as a ticked scope.
 - **A REMARKS box sits under ADVANCE DETAILS** as well as under GATE - II.

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toPng } from "html-to-image";
 import * as jobsApi from "../../api/jobs";
 import * as edocketApi from "../../api/edocket";
@@ -391,6 +391,11 @@ export function EDocketPage() {
   // (window.renderEDocketPages below) - no toolbar, no saving, sheets laid out as A4.
   const [searchParams] = useSearchParams();
   const embed = searchParams.get("embed") === "1";
+  // ?back=print: opened from Print pages' "Open E-Docket" link - offer Save & back, which
+  // returns to the job with Print pages open again.
+  const backToPrint = searchParams.get("back") === "print";
+  const navigate = useNavigate();
+  const [goingBack, setGoingBack] = useState(false);
   const [job, setJob] = useState<JobDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   // What was saved for this job (Job.edocket_state), applied over the automatic values.
@@ -884,6 +889,23 @@ export function EDocketPage() {
           <span className="mr-auto text-xs font-medium text-rose-700">{blockedReason}</span>
         )}
         {saveNote && <span className="mr-2 text-xs text-black/60">{saveNote}</span>}
+        {backToPrint && (
+          <button
+            type="button"
+            disabled={blockedReason !== null || goingBack}
+            title={blockedReason ?? "Saves the docket now and opens Print pages on the job again"}
+            onClick={() => {
+              // Saved now, not left to the 1.2 s autosave - leaving the page would cancel it.
+              setGoingBack(true);
+              edocketApi.saveEDocket(jobId, JSON.parse(snapshot))
+                .then(() => navigate(`/jobs/${jobId}?print=1`))
+                .catch(() => { setSaveNote("Not saved - check your connection"); setGoingBack(false); });
+            }}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {goingBack ? "Saving…" : "Save & back to Print pages"}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => window.print()}
