@@ -22,9 +22,11 @@ const box = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-8
 
 type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
 /** The customer's Skills studio (2026-12-05): its own tab and its own menu, like Skill Studio -
- *  /my-skills/<view>. "overview" = how it works + numbers; "use" = applying skills on new jobs. */
-type View = "overview" | Tab | "use";
-const VIEW_KEYS = new Set<string>(["overview", "todo", "waiting", "live", "retired", "requests", "use"]);
+ *  /my-skills/<view>. "overview" = how it works + numbers; "teach" = Teach a skill on its own page;
+ *  "todo" (menu: To review) = skills to check and send - Cargora-learned ones first; "use" = applying
+ *  skills on new jobs. */
+type View = "overview" | "teach" | Tab | "use";
+const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live", "retired", "requests", "use"]);
 const tabOf = (r: MySkill): Exclude<Tab, "requests"> =>
   r.status === "approved" ? "live" : r.status === "retired" ? "retired" : r.waiting?.kind === "approve" ? "waiting" : "todo";
 const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
@@ -146,8 +148,8 @@ export function MySkillsPage() {
   const rules = useMemo(() => data?.rules || [], [data]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
-  const list = tab === "requests" || tab === "overview" || tab === "use" ? [] : rules.filter((r) => tabOf(r) === tab);
-  const count = (t: Tab) => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
+  const list = tab === "requests" || tab === "overview" || tab === "use" || tab === "teach" ? [] : rules.filter((r) => tabOf(r) === tab);
+  const count = (t: Tab): number => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
 
   const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
     setBusy(key); setError("");
@@ -206,12 +208,14 @@ export function MySkillsPage() {
 
   const menu: { group: string; items: [View, string, string][] }[] = [
     { group: "", items: [["overview", "Overview", "🏠"]] },
-    { group: "Skills", items: [["todo", "To do", "📝"], ["waiting", "Waiting for approval", "⏳"], ["live", "Live", "✅"], ["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
+    { group: "Skills", items: [...(maker ? [["teach", "Teach a skill", "🎙"] as [View, string, string]] : []),
+      ["todo", "To review", "📝"], ["waiting", "Waiting for approval", "⏳"], ["live", "Live", "✅"], ["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
     { group: "Settings", items: [["use", "Use on new jobs", "⚙️"]] },
   ];
   const titles: Record<View, [string, string]> = {
     overview: ["Overview", "How your team works, as skills Cargora uses on your jobs. Every skill is tested and approved by the Cargora team before it is used."],
-    todo: ["To do", "Skills to test and send: new ones, ones Cargora learned from your ERP, and ones that stopped themselves."],
+    teach: ["Teach a skill", "Tell Cargora how your team works - one question at a time. It is tested on your jobs before anyone approves it."],
+    todo: ["To review", "Check these and send them for approval: skills Cargora learned from your ERP, your team's drafts, and skills that stopped themselves."],
     waiting: ["Waiting for approval", "Sent on - with your Tenant Admin or the Cargora team."],
     live: ["Live", "Approved skills. A skill that goes wrong too often stops itself."],
     retired: ["Not used", "Skills set aside. Nothing here runs on your jobs."],
@@ -219,9 +223,8 @@ export function MySkillsPage() {
     use: ["Use on new jobs", "Whether approved skills fill your new jobs' ERP Excel."],
   };
   return (
-    <SkillsShell view={view} onGo={setTab} menu={menu} title={titles[view][0]} subtitle={titles[view][1]} role={role}
-      badge={(v) => (v === "overview" || v === "use" ? 0 : data?.allowed ? count(v) : 0)} news={data?.news || 0}
-      onNew={maker && data?.allowed ? () => { setEditing("new"); if (view !== "todo") setTab("todo"); } : undefined}>
+    <SkillsShell view={view} onGo={(v) => { if (v === "teach") setEditing(null); setTab(v); }} menu={menu} title={titles[view][0]} subtitle={titles[view][1]} role={role}
+      badge={(v) => (v === "overview" || v === "use" || v === "teach" ? 0 : data?.allowed ? count(v) : 0)} news={data?.news || 0}>
       <div className="grid gap-4">
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {data === null ? <p className="text-sm text-slate-400">Loading…</p> : !data.allowed ? (
@@ -277,13 +280,18 @@ export function MySkillsPage() {
               </div>
             )}
 
-            {editing && <TeachSkillFlow key={editing === "new" ? "new" : editing.id} skill={editing === "new" ? null : editing} head={head}
-              onClose={() => { setEditing(null); void load(); }} onDone={() => { setEditing(null); setTab("todo"); void load(); }} />}
+            {view === "teach" && (maker ? <TeachSkillFlow key={editing && editing !== "new" ? editing.id : "new"} skill={editing && editing !== "new" ? editing : null} head={head}
+              onClose={() => { setEditing(null); setTab("todo"); void load(); }}
+              onDone={(sent) => { setEditing(null); setTab(sent ? "waiting" : "todo"); void load(); }} />
+              : <p className="text-sm text-slate-400">Your Tenant Admin and operators teach skills.</p>)}
 
-            {view === "overview" || view === "use" ? null
+            {view === "overview" || view === "use" || view === "teach" ? null
               : tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
-              : list.length === 0 ? <p className="text-sm text-slate-400">{tab === "todo" ? "Nothing to do right now." : "None."}</p>
-              : list.map((r, i) => {
+              : list.length === 0 ? <p className="text-sm text-slate-400">{tab === "todo" ? "Nothing to review right now." : "None."}</p>
+              : (tab === "todo" ? reviewGroups(list) : [{ key: "all", head: "", rows: list }]).map((grp) => (
+                <div key={grp.key} className="grid gap-3">
+                  {grp.head && <h3 className="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">{grp.head} <span className="font-normal text-slate-400">({grp.rows.length})</span></h3>}
+                  {grp.rows.map((r, i) => {
                 const myTeamReq = teamWaiting.find((q) => q.rule_id === r.id);
                 return (
                   <SkillCard key={r.id} n={i + 1} r={r} head={head} busy={busy} shown={shown === r.id} onShow={() => setShown(shown === r.id ? null : r.id)}
@@ -293,17 +301,32 @@ export function MySkillsPage() {
                         : `Use Cargora's fix for "${r.title}"?\n\nThe skill changes and goes back to draft: test it again and send it for approval.`)) return;
                       void run(`proposal:${r.id}`, () => api.decideMyProposal(r.id, use), "Could not save the decision.");
                     }}
-                    onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => setEditing(r)} onRetire={() => retire(r)}
+                    onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => { setEditing(r); setTab("teach"); }} onRetire={() => retire(r)}
                     onStop={() => stop(r)} onResume={() => resume(r)} onNever={() => never(r)}
                     onWithdraw={r.waiting && r.waiting.kind !== "stop" && (head || r.mine) ? () => withdraw(r.waiting as { id: string }) : undefined}
                     onForward={myTeamReq ? () => forward(myTeamReq) : undefined} onSendBack={myTeamReq ? () => sendBack(myTeamReq) : undefined} />
                 );
               })}
+                </div>
+              ))}
           </>
         )}
       </div>
     </SkillsShell>
   );
+}
+
+/** To review, in three piles: what Cargora learned from the ERP (check it, then send it), the team's
+ *  own drafts, and skills that stopped themselves because they were often wrong. */
+function reviewGroups(list: MySkill[]): { key: string; head: string; rows: MySkill[] }[] {
+  const paused = list.filter((r) => r.status === "paused");
+  const learned = list.filter((r) => r.status !== "paused" && r.origin === "learned");
+  const taught = list.filter((r) => r.status !== "paused" && r.origin !== "learned");
+  return [
+    { key: "learned", head: "Cargora learned from your ERP - check and send for approval", rows: learned },
+    { key: "taught", head: "Taught by your team - test and send", rows: taught },
+    { key: "paused", head: "Stopped themselves - often wrong; check the fix or set aside", rows: paused },
+  ].filter((g) => g.rows.length);
 }
 
 /** The numbers at a glance: what is live, how often it was right against the final ERP data,

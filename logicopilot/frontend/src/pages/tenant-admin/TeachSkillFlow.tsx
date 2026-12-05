@@ -126,7 +126,7 @@ function bestFields(fields: Field[], sentence: string, wanted: string): Field[] 
 }
 
 export function TeachSkillFlow({ skill, head, onClose, onDone }: {
-  skill: MySkill | null; head: boolean; onClose: () => void; onDone: () => void;
+  skill: MySkill | null; head: boolean; onClose: () => void; onDone: (sent: boolean) => void;
 }) {
   const editing = !!skill;
   const [streams, setStreams] = useState<StreamCount[] | null>(null);
@@ -263,16 +263,16 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
     try {
       if (!saved.tested_at && saved.testable) { const t = await api.testMySkill(saved.id); setTest(t.result); }
       await api.submitMySkill(saved.id, sendNote.trim());
-      onDone();
+      onDone(true);
     } catch (e) { setError(apiError(e, "Could not send the skill.")); } finally { setWorking(""); }
   };
   const drop = async () => {
     if (saved && !editing) {
       if (!window.confirm("Throw this skill away? It never ran on a job.")) return;
       setWorking("drop");
-      try { await api.retireMySkill(saved.id, "thrown away while teaching"); } catch { /* the draft stays in To do */ }
+      try { await api.retireMySkill(saved.id, "thrown away while teaching"); } catch { /* the draft stays in To review */ }
       setWorking("");
-      onDone();
+      onDone(false);
       return;
     }
     onClose();
@@ -427,7 +427,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
               <input className={`${input} max-w-md`} value={sendNote} onChange={(e) => setSendNote(e.target.value)} placeholder="Why is it right? (optional)" />
               <button type="button" className={btnPrimary} disabled={!saved || !!working || sig !== savedSig} onClick={() => void send()}>
                 {working === "send" ? "Sending…" : head ? "Send for approval" : "Send to my admin"}</button>
-              <button type="button" className={btn} disabled={!!working} onClick={onDone}>Save for later</button>
+              <button type="button" className={btn} disabled={!!working} onClick={() => onDone(false)}>Save for later</button>
               <button type="button" className="ml-auto text-xs font-semibold text-slate-500 hover:text-rose-600" disabled={!!working} onClick={() => void drop()}>
                 {saved && !editing ? "Throw away" : "Cancel"}</button>
             </div>
