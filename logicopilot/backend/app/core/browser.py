@@ -4435,6 +4435,13 @@ class RecorderSession:
             if hasattr(log, "step_begins"):
                 log.step_begins(i)
             st = steps[i]
+            # Switched off in the script editor (eye closed - `disabled`): skipped in the
+            # recorder's replay too, the same as a real job run and the Entry Browser's Next.
+            # Before, only those two skipped it, so a replay ran steps the script no longer does.
+            if st.get("disabled"):
+                log.append(f"{i + 1}. skipped - switched off in the script (eye closed)")
+                i += 1
+                continue
             act = st.get("action") or ""
             frames = st.get("frames") or []
             try:
