@@ -155,8 +155,13 @@ def _wait_rows(fr, page, timeout_s: float = 60) -> None:
         ex._settle(page, 1000)
 
 
+class StopRequested(Exception):
+    """A person pressed Stop on the run: the robot ends at the next branch (it still logs out)."""
+
+
 def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path,
-                    warnings: list[str] | None = None, on_rows=None) -> list[dict]:
+                    warnings: list[str] | None = None, on_rows=None, should_stop=None, skip_days=(),
+                    on_day=None) -> list[dict]:
     """Open one report and read every job of the days: one day and one branch at a time (the ERP shows
     at most CAP rows per report). Reads that reach CAP are noted in `warnings`."""
     warnings = warnings if warnings is not None else []
@@ -195,8 +200,15 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
     seen: set[str] = set()
     day = date_from
     while day <= date_to:
+        if day in skip_days:                       # read fully before: never again (6 Dec 2026)
+            day += timedelta(days=1)
+            continue
         day_rows: list[dict] = []
         for b in branches:
+            if should_stop is not None and should_stop():
+                if on_rows is not None and day_rows:
+                    on_rows(kind, day_rows)        # the part of the day already read is kept
+                raise StopRequested()
             _set_date(fr, day, day, folder, kind)
             _only_branch(fr, b, folder, kind)
             rows = _generate_and_read(fr, page, guard, folder, f"{kind}-{day:%Y%m%d}-{b.replace(' ', '_')}")
@@ -209,6 +221,8 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
                     day_rows.append(r)
         if on_rows is not None and day_rows:
             on_rows(kind, day_rows)                # saved now: a long run stopped later keeps every day read
+        if on_day is not None:
+            on_day(kind, day)                      # this report has every branch of the day
         day += timedelta(days=1)
     try:                                            # a report in its own window: close it, so the next
         for other in list(page.context.pages):      # report is never read from this one
@@ -318,7 +332,8 @@ def _wait_reload(fr, page, timeout_s: float = 120) -> None:
     raise RuntimeError("the report did not answer within two minutes")
 
 
-def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True, on_rows=None) -> dict:
+def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True, on_rows=None,
+                          should_stop=None, skip_days=(), on_day=None) -> dict:
     """Log in with the spare user, read both reports, log out. {"pending": rows, "completed": rows, "report": {...}}."""
     from playwright.sync_api import sync_playwright
 
@@ -361,7 +376,8 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
                 out["report"]["warnings"] = []
                 for kind in REPORTS:
                     out[kind] = read_one_report(page, guard, kind, date_from, date_to, folder, out["report"]["warnings"],
-                                                on_rows=on_rows)
+                                                on_rows=on_rows, should_stop=should_stop, skip_days=skip_days,
+                                                on_day=on_day)
                     out["report"]["steps"].append(f"{kind}: {len(out[kind])} rows")
             finally:
                 out["report"]["blocked"] = guard.blocked[:50]
@@ -378,7 +394,8 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
     return out
 
 
-def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: date, *, read=None) -> dict:
+def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: date, *, read=None,
+                      should_stop=None, skip_days=(), on_day=None) -> dict:
     """Read both reports for the days and save them to the register. `read` replaces the ERP visit (tests)."""
     from app.core.config import get_settings
     from app.core.erp_job_register import save_rows
@@ -393,32 +410,141 @@ def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: dat
         s = saved[kind]
         s["read"] += r["read"]; s["added"] += r["added"]; s["updated"] += r["updated"]; s["matched"] = r["matched"]
     reader = read or read_reports_from_erp
+    stopped = False
+    skip_days = set(skip_days or ())
+    todo = [date_from + timedelta(days=i) for i in range((date_to - date_from).days + 1)]
+    if all(d in skip_days for d in todo):                 # every day read before: no ERP visit at all
+        return {"from": date_from.isoformat(), "to": date_to.isoformat(), "saved": saved, "folder": str(folder),
+                "erp": {}, "stopped": False, "skipped": len(todo)}
     try:
-        got = reader(date_from, date_to, folder=folder, on_rows=on_rows)
-    except TypeError:                                      # a reader without on_rows (tests): save at the end
-        got = reader(date_from, date_to, folder=folder)
-        for kind in REPORTS:
-            if got.get(kind):
-                on_rows(kind, got[kind])
+        try:
+            got = reader(date_from, date_to, folder=folder, on_rows=on_rows, should_stop=should_stop,
+                         skip_days=skip_days, on_day=on_day)
+        except TypeError:                                  # a reader without on_rows (tests): save at the end
+            got = reader(date_from, date_to, folder=folder)
+            for kind in REPORTS:
+                if got.get(kind):
+                    on_rows(kind, got[kind])
+    except StopRequested:
+        stopped, got = True, {}
     return {"from": date_from.isoformat(), "to": date_to.isoformat(), "saved": saved, "folder": str(folder),
-            "erp": got.get("report", {})}
+            "erp": got.get("report", {}), "stopped": stopped, "skipped": sum(1 for d in todo if d in skip_days)}
+
+
+def _ist_today() -> date:
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Kolkata")).date()
+
+
+def mark_day_read(run_id: str, kind: str, day: date) -> None:
+    """The robot finished one report for one day (every branch). Only a day that had ENDED when it was read
+    counts - today's midday read never stops tomorrow's morning read of it."""
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    if day >= _ist_today():
+        return
+    db = SessionLocal()
+    try:
+        run = db.get(ErpLearningRun, run_id)
+        if run is None:
+            return
+        rep = dict(run.report or {})
+        done = {k: list(v) for k, v in (rep.get("days_done") or {}).items()}
+        if day.isoformat() not in done.setdefault(kind, []):
+            done[kind].append(day.isoformat())
+        rep["days_done"] = done
+        run.report = rep
+        db.commit()
+    finally:
+        db.close()
+
+
+def days_read(db: Session, tenant_id: str) -> set[date]:
+    """Days already read fully (both reports, every branch, after the day ended) for this customer."""
+    from app.models.erp_learning import ErpLearningRun
+
+    out: set[date] = set()
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tenant_id).all():
+        rep = r.report or {}
+        dd = rep.get("days_done")
+        if dd is not None:
+            both = set(dd.get("pending") or []) & set(dd.get("completed") or [])
+            out |= {date.fromisoformat(d) for d in both}
+        elif r.status == "done" and rep.get("from") and rep.get("to") and r.finished_at:
+            # a run from before days were recorded (1-5 Dec 2026): every day of it that had ended
+            from zoneinfo import ZoneInfo
+
+            read_on = r.finished_at.replace(tzinfo=r.finished_at.tzinfo or timezone.utc).astimezone(ZoneInfo("Asia/Kolkata")).date()
+            d, hi = date.fromisoformat(rep["from"]), date.fromisoformat(rep["to"])
+            while d <= hi:
+                if d < read_on:
+                    out.add(d)
+                d += timedelta(days=1)
+    return out
+
+
+def days_to_skip(db: Session, tenant_id: str, date_from: date, date_to: date) -> list[str]:
+    read = days_read(db, tenant_id)
+    n = (date_to - date_from).days + 1
+    return [(date_from + timedelta(days=i)).isoformat() for i in range(n) if date_from + timedelta(days=i) in read]
 
 
 # ------------------------------------------------------------------------------- when it runs
 
-def request(db: Session, *, tenant_id: str, date_from: date, date_to: date, by: str, trigger: str = "manual") -> dict:
-    """Website side of "Read from Live IMPEX": a requested run for the ERP server's scheduler."""
+def request(db: Session, *, tenant_id: str, date_from: date, date_to: date, by: str, trigger: str = "manual",
+            again: bool = False) -> dict:
+    """Website side of "Read from Live IMPEX": a requested run for the ERP server's scheduler. Days read
+    fully before are skipped (all of them: nothing is asked), unless `again`."""
     from app.models.erp_learning import ErpLearningRun
 
     busy = db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND,
                                            ErpLearningRun.status.in_(("requested", "running"))).first()
     if busy is not None:
         return {"error": f"a register run is already {busy.status}"}
+    skip = [] if again else days_to_skip(db, tenant_id, date_from, date_to)
+    if len(skip) == (date_to - date_from).days + 1:
+        return {"error": "These days are already read from Live IMPEX - nothing to read. Tick \"Read again\" to read them once more.",
+                "already": True}
     run = ErpLearningRun(kind=KIND, tenant_id=tenant_id, status="requested", counts={},
-                         report={"trigger": trigger, "by": by, "from": date_from.isoformat(), "to": date_to.isoformat()})
+                         report={"trigger": trigger, "by": by, "from": date_from.isoformat(), "to": date_to.isoformat(),
+                                 "skip": skip})
     db.add(run)
     db.commit()
-    return {"run": {"id": run.id, "status": run.status}}
+    return {"run": {"id": run.id, "status": run.status}, "skipped": skip}
+
+
+def stop(db: Session, run_id: str, *, by: str) -> dict:
+    """Stop button: a run still waiting is cancelled at once; a running one is asked to stop - the robot
+    ends at the next branch (within a minute or two), keeps every day read and logs out."""
+    from app.models.erp_learning import ErpLearningRun
+
+    run = db.get(ErpLearningRun, run_id)
+    if run is None or run.kind != KIND:
+        return {"error": "no such run"}
+    if run.status == "requested":
+        run.status, run.finished_at = "stopped", datetime.now(timezone.utc)
+        run.error = f"stopped by {by} before it began"
+    elif run.status == "running":
+        run.report = {**(run.report or {}), "stop_requested": True, "stop_by": by}
+    else:
+        return {"error": f"the run is already {run.status}"}
+    db.commit()
+    return {"run": {"id": run.id, "status": run.status, "stopping": run.status == "running"}}
+
+
+def stop_requested(run_id: str) -> bool:
+    """Has someone pressed Stop on this run? (A fresh look each time; the robot asks before each branch.)"""
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    db = SessionLocal()
+    try:
+        run = db.get(ErpLearningRun, run_id)
+        return run is None or run.status != "running" or bool((run.report or {}).get("stop_requested"))
+    finally:
+        db.close()
 
 
 def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
@@ -427,6 +553,8 @@ def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
     q = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tenant_id)
          .order_by(ErpLearningRun.created_at.desc()).limit(limit))
     return [{"id": r.id, "status": r.status, "error": r.error, "trigger": (r.report or {}).get("trigger", ""),
+             "stopping": r.status == "running" and bool((r.report or {}).get("stop_requested")),
+             "skipped": len((r.report or {}).get("skip") or []),
              "from": (r.report or {}).get("from"), "to": (r.report or {}).get("to"), "counts": r.counts or {},
              "created_at": r.created_at.isoformat() if r.created_at else None,
              "finished_at": r.finished_at.isoformat() if r.finished_at else None} for r in q]

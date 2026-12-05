@@ -223,16 +223,41 @@ def _execute_register(run_id: str) -> None:
             db0.close()
     except Exception:  # noqa: BLE001
         pass
+    from app.core.erp_register_pull import stop_requested
+
+    killed = ""
     try:
-        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=timeout, env={**os.environ})
-        out = (p.stdout or "").strip()
+        import tempfile
+        import time as _t
+
+        with tempfile.TemporaryFile("w+") as fo, tempfile.TemporaryFile("w+") as fe:
+            p = subprocess.Popen(cmd, cwd=str(BACKEND_DIR), stdout=fo, stderr=fe, text=True, env={**os.environ})
+            began, asked = _t.monotonic(), None
+            while p.poll() is None:
+                _t.sleep(5)
+                waited = _t.monotonic() - began
+                if waited > timeout:
+                    killed = f"stopped after {timeout // 60} minutes - the days read before that are saved"
+                elif asked is None and stop_requested(run_id):
+                    asked = _t.monotonic()                    # Stop pressed: the robot ends at its next branch
+                elif asked is not None and _t.monotonic() - asked > 5 * 60:
+                    killed = "stopped (the robot did not end by itself within 5 minutes) - the days read before are saved"
+                if killed:
+                    p.kill()
+                    p.wait()
+                    break
+            fo.seek(0); fe.seek(0)
+            out, err = fo.read().strip(), fe.read()
         result = _last_json(out)
-        if p.returncode != 0 or result is None:
-            error = ((p.stderr or "") + "\n" + out).strip()[-600:] or f"exit code {p.returncode}"
+        if killed:
+            error = killed
+            status = "stopped" if asked is not None else "failed"
+        elif p.returncode != 0 or result is None:
+            error = (err + "\n" + out).strip()[-600:] or f"exit code {p.returncode}"
+        elif result.get("stopped"):
+            status, error = "stopped", "stopped by a person - the days read before are saved"
         else:
             status = "done"
-    except subprocess.TimeoutExpired:
-        error = f"stopped after {timeout // 60} minutes - the days read before that are saved"
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {str(exc)[:300]}"
     db = SessionLocal()
@@ -240,6 +265,8 @@ def _execute_register(run_id: str) -> None:
         run = db.get(ErpLearningRun, run_id)
         if run is not None:
             saved = (result or {}).get("saved") or {}
+            if status == "stopped" and (run.report or {}).get("stop_by"):
+                error = error.replace("a person", run.report["stop_by"])
             run.status, run.error, run.finished_at = status, error, _now()
             run.counts = {**{k: (v or {}).get("read", 0) for k, v in saved.items()},
                           "matched": max([(v or {}).get("matched", 0) for v in saved.values()] or [0])}
@@ -257,6 +284,12 @@ def register_tick(db, *, now: datetime | None = None, execute=_execute_register)
     from app.models.erp_learning import ErpLearningRun
 
     now = now or _now()
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == reg.KIND, ErpLearningRun.status == "running").all():
+        began = _aware(r.started_at or r.created_at)
+        if began and now - began > timedelta(hours=6):        # far past any time limit: its process is gone
+            r.status, r.finished_at = "failed", now
+            r.error = "no answer for 6 hours - closed; the days read before are saved"
+    db.commit()
     if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND)),
                                        ErpLearningRun.status == "running").first() is not None:
         return "busy"
@@ -267,10 +300,16 @@ def register_tick(db, *, now: datetime | None = None, execute=_execute_register)
         if not due:
             return "idle"
         d = due[0]
+        skip = reg.days_to_skip(db, d["tenant_id"], d["from"], d["to"])      # days read before: never again
         req = ErpLearningRun(kind=reg.KIND, tenant_id=d["tenant_id"], status="requested", counts={},
                              report={"trigger": "schedule", "slot": d["slot"], "from": d["from"].isoformat(),
-                                     "to": d["to"].isoformat()})
+                                     "to": d["to"].isoformat(), "skip": skip})
         db.add(req)
+        if len(skip) == (d["to"] - d["from"]).days + 1:
+            req.status, req.started_at, req.finished_at = "done", now, now
+            req.error = "every day was already read - nothing to do"
+            db.commit()
+            return "register"
     req.status, req.started_at = "running", now
     db.commit()
     execute(req.id)
@@ -331,6 +370,11 @@ def _fail_interrupted(db) -> None:
         r.status, r.error, r.finished_at = "failed", "interrupted by a restart of the server", _now()
     for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "pull", ErpLearningRun.status == "running").all():
         r.status, r.error, r.finished_at = "failed", "interrupted by a restart of the server", _now()
+    # an ERP job register run, too (6 Dec 2026: one left "running" by a deploy blocked every later robot
+    # run and the night learning); the days it had read are already saved
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "register", ErpLearningRun.status == "running").all():
+        r.status, r.finished_at = "failed", _now()
+        r.error = "stopped by a restart of the server - the days read before it are saved; press Read again for the rest"
     db.commit()
     try:
         from app.core import erp_learning_queue as lq

@@ -341,14 +341,17 @@ def erp_register_pull(run_id: str = typer.Option(..., help="The requested regist
     import json
     from datetime import date
 
-    from app.core.erp_register_pull import run_register_pull
+    from app.core.erp_register_pull import mark_day_read, run_register_pull, stop_requested
     from app.models.erp_learning import ErpLearningRun
 
     db = SessionLocal()
     try:
         run = db.get(ErpLearningRun, run_id)
         rep = (run.report or {}) if run else {}
-        out = run_register_pull(db, run.tenant_id, date.fromisoformat(rep["from"]), date.fromisoformat(rep["to"]))
+        out = run_register_pull(db, run.tenant_id, date.fromisoformat(rep["from"]), date.fromisoformat(rep["to"]),
+                                should_stop=lambda: stop_requested(run_id),
+                                skip_days={date.fromisoformat(d) for d in rep.get("skip") or []},
+                                on_day=lambda kind, day: mark_day_read(run_id, kind, day))
         typer.echo(json.dumps(out, indent=2, default=str))
     finally:
         db.close()
