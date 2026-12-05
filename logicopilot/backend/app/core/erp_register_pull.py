@@ -156,7 +156,7 @@ def _wait_rows(fr, page, timeout_s: float = 60) -> None:
 
 
 def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path,
-                    warnings: list[str] | None = None) -> list[dict]:
+                    warnings: list[str] | None = None, on_rows=None) -> list[dict]:
     """Open one report and read every job of the days: one day and one branch at a time (the ERP shows
     at most CAP rows per report). Reads that reach CAP are noted in `warnings`."""
     warnings = warnings if warnings is not None else []
@@ -195,6 +195,7 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
     seen: set[str] = set()
     day = date_from
     while day <= date_to:
+        day_rows: list[dict] = []
         for b in branches:
             _set_date(fr, day, day, folder, kind)
             _only_branch(fr, b, folder, kind)
@@ -205,6 +206,9 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
                 if r["erp_job_no"] not in seen and (r["job_date"] is None or date_from <= r["job_date"] <= date_to):
                     seen.add(r["erp_job_no"])
                     out.append(r)
+                    day_rows.append(r)
+        if on_rows is not None and day_rows:
+            on_rows(kind, day_rows)                # saved now: a long run stopped later keeps every day read
         day += timedelta(days=1)
     try:                                            # a report in its own window: close it, so the next
         for other in list(page.context.pages):      # report is never read from this one
@@ -314,7 +318,7 @@ def _wait_reload(fr, page, timeout_s: float = 120) -> None:
     raise RuntimeError("the report did not answer within two minutes")
 
 
-def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True) -> dict:
+def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True, on_rows=None) -> dict:
     """Log in with the spare user, read both reports, log out. {"pending": rows, "completed": rows, "report": {...}}."""
     from playwright.sync_api import sync_playwright
 
@@ -356,7 +360,8 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
                 page = ex.pick_home_page(ctx, page)
                 out["report"]["warnings"] = []
                 for kind in REPORTS:
-                    out[kind] = read_one_report(page, guard, kind, date_from, date_to, folder, out["report"]["warnings"])
+                    out[kind] = read_one_report(page, guard, kind, date_from, date_to, folder, out["report"]["warnings"],
+                                                on_rows=on_rows)
                     out["report"]["steps"].append(f"{kind}: {len(out[kind])} rows")
             finally:
                 out["report"]["blocked"] = guard.blocked[:50]
@@ -381,11 +386,20 @@ def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: dat
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(get_settings().uploads_dir) / "erp_learning" / "register" / stamp
     folder.mkdir(parents=True, exist_ok=True)
-    got = (read or read_reports_from_erp)(date_from, date_to, folder=folder)
-    saved = {}
-    for kind in REPORTS:
-        saved[kind] = save_rows(db, tenant_id, got.get(kind) or [], report=kind, source="robot") if got.get(kind) else \
-            {"read": 0, "added": 0, "updated": 0, "matched": 0}
+    saved = {k: {"read": 0, "added": 0, "updated": 0, "matched": 0} for k in REPORTS}
+
+    def on_rows(kind: str, rows: list[dict]) -> None:     # each day as it is read
+        r = save_rows(db, tenant_id, rows, report=kind, source="robot")
+        s = saved[kind]
+        s["read"] += r["read"]; s["added"] += r["added"]; s["updated"] += r["updated"]; s["matched"] = r["matched"]
+    reader = read or read_reports_from_erp
+    try:
+        got = reader(date_from, date_to, folder=folder, on_rows=on_rows)
+    except TypeError:                                      # a reader without on_rows (tests): save at the end
+        got = reader(date_from, date_to, folder=folder)
+        for kind in REPORTS:
+            if got.get(kind):
+                on_rows(kind, got[kind])
     return {"from": date_from.isoformat(), "to": date_to.isoformat(), "saved": saved, "folder": str(folder),
             "erp": got.get("report", {})}
 
