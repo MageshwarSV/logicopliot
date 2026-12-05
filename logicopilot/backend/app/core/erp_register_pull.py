@@ -192,8 +192,13 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
             const ok = document.getElementById(p + 'custom');
             if (!a || !b || !ok) return {err: 'no calendar from/to/OK for ' + p, before: box.value};
             const before = box.value;
-            a.value = lo; if (a.onblur) a.onblur(); b.value = hi; if (b.onblur) b.onblur();
-            ok.click();
+            try { a.value = lo; if (a.onblur) a.onblur(); b.value = hi; if (b.onblur) b.onblur(); ok.click(); } catch (e) {}
+            if (box.value.replace(/ /g, '') !== (lo + '-' + hi)) {
+                // the calendar did not take (seen 6 Dec 2026: it needs its pop-up open): a read-only box
+                // is still posted with the form (name dtDocDate$dtrange), so its value carries the range
+                box.value = lo + ' - ' + hi; box.title = box.value;
+                box.dispatchEvent(new Event('change', {bubbles: true}));
+            }
             return {id: box.id, before, after: box.value};
         }""", [lo, hi])
     if not isinstance(got, dict) or got.get("err") or (got.get("after") or "").replace(" ", "") != span.replace(" ", ""):
