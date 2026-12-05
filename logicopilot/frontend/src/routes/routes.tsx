@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ProtectedRoute } from "../auth/ProtectedRoute";
 import { LivePage } from "../pages/live/LivePage";
+import { SupportCoveragePage, TenantCoveragePage } from "../pages/coverage/CoveragePages";
 import { TvPage } from "../pages/live/TvPage";
 import { LoginPage } from "../pages/LoginPage";
 import { NotAuthorizedPage } from "../pages/NotAuthorizedPage";
@@ -763,6 +764,8 @@ export function AppRoutes() {
       <Route path="/case-studies/:name" element={<CaseStudyRedirect />} />
       {/* The live dashboard on an office TV: a screen link, no login, counts only. */}
       <Route path="/tv/:token" element={<TvPage />} />
+      <Route path="/support/coverage" element={<ProtectedRoute allowedRoles={["support"]}><SupportCoveragePage /></ProtectedRoute>} />
+      <Route path="/tenant-admin/coverage" element={<ProtectedRoute allowedRoles={["tenant_admin"]}><TenantCoveragePage /></ProtectedRoute>} />
       <Route
         path="/tenant-admin/live"
         element={

@@ -379,6 +379,12 @@ export function AppShell({
               Live
             </Link>
           )}
+          {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
+            <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
+              <ChartBarIcon className="h-4 w-4 shrink-0" />
+              ERP Coverage
+            </Link>
+          )}
 
           {user?.role === "super_admin" && <SuperAdminNav pathname={location.pathname} dark={saDark} />}
 
@@ -579,6 +585,7 @@ export function AppShell({
                   { to: "/support/performance", label: "Processing Performance", Icon: ClockIcon },
                   { to: "/support/customers", label: "Customer View", Icon: BuildingIcon },
                   { to: "/support/user-summary", label: "User Job Summary", Icon: ChartBarIcon },
+                  { to: "/support/coverage", label: "ERP Coverage", Icon: ChartBarIcon },
                   { to: "/support/activity", label: "Issues & Resolution", Icon: CheckBadgeIcon },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>
