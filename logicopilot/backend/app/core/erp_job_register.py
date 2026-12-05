@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 COLUMNS = {
     "job no": "erp_job_no", "job number": "erp_job_no",
     "job date": "job_date", "date": "job_date",
-    "type": "job_type", "job type": "job_type",
+    "type": "job_type", "job type": "job_type", "typetext": "job_type",
     "mode": "trans_mode", "trans mode": "trans_mode",
     "party name": "party_name", "party": "party_name",
     "be sb no": "be_sb_no", "be no": "be_sb_no", "sb no": "be_sb_no",
@@ -139,24 +139,53 @@ def read_report(data: bytes, filename: str = "") -> list[dict]:
     grid = _grid(data, filename)
     cols: dict[int, str] = {}
     start = None
-    for i, row in enumerate(grid[:50]):
+    # the heading row with the MOST known columns (Live IMPEX's grid has a narrow fixed part -
+    # Job No, Job Date - before the full table; found on the robot's first real read, 6 Dec 2026)
+    for i, row in enumerate(grid[:3000]):
         found = {j: COLUMNS[_norm(h)] for j, h in enumerate(row) if _norm(h) in COLUMNS}
-        if "erp_job_no" in found.values():
+        if "erp_job_no" in found.values() and len(set(found.values())) > len(set(cols.values())):
             cols, start = found, i + 1
-            break
     if start is None:
         raise ValueError('No "Job No" heading found - export the Pending Jobs or Completed Jobs report.')
     out = []
-    for row in grid[start:]:
+    need = max(cols) + 1
+    jcol = next(j for j, f in cols.items() if f == "erp_job_no")
+    dcol = next((j for j, f in cols.items() if f == "job_date"), None)
+    full = [row for row in grid if len(row) >= need]
+    # Live IMPEX draws its grid as TWO tables in the same row order (seen 6 Dec 2026): a narrow fixed one
+    # with Job No and Job Date, and the full one with those two cells blank. Pair them by position -
+    # only when both have the same number of rows, so a row is never matched to another job's.
+    fixed = [row for row in grid if len(row) < need and row and JOB_NO.match(job_key(row[0]))]
+    def _filled(c) -> bool:
+        return str(c or "").replace("\xa0", "").replace("&nbsp;", "").strip() != ""
+    # the full table's job rows: job-number cell empty, but data in its other cells (not a heading row,
+    # not an empty template row)
+    blank = [row for row in full if not _filled(row[jcol] if jcol < len(row) else "")
+             and sum(1 for c in row if _filled(c)) >= 2]
+    if fixed and len(blank) == len(fixed) and not any(JOB_NO.match(job_key(r[jcol])) for r in full if jcol < len(r)):
+        full = []
+        for fr_, bl in zip(fixed, blank):
+            merged = list(bl)
+            merged[jcol] = fr_[0]
+            if dcol is not None and len(fr_) > 1:
+                merged[dcol] = fr_[1]
+            full.append(merged)
+    seen: set[str] = set()
+    for row in full:
         rec = {}
         for j, field in cols.items():
             if j < len(row) and field not in rec:
                 rec[field] = row[j]
         no = job_key(rec.get("erp_job_no"))
-        if not JOB_NO.match(no):
+        if not JOB_NO.match(no) or no in seen:
             continue
+        seen.add(no)
         typ = str(rec.get("job_type") or "").strip().title()
         mode = str(rec.get("trans_mode") or "").strip().title()
+        code = no.split("/")[1] if no.count("/") >= 2 else ""          # MAA/SI/... = Sea Import
+        if not (typ and mode) and len(code) == 2 and code[0] in "AS" and code[1] in "IE":
+            mode = mode or ("Air" if code[0] == "A" else "Sea")
+            typ = typ or ("Import" if code[1] == "I" else "Export")
         out.append({
             "erp_job_no": no, "job_date": _date(rec.get("job_date")), "branch": branch_of(no),
             "job_type": typ[:20], "trans_mode": mode[:20],
