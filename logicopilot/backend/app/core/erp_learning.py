@@ -586,7 +586,8 @@ PULL_CHUNK = 10        # jobs per ERP login in one run: a problem job stops only
 
 
 def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int | None = None,
-                      streams: dict[str, int] | None = None, tenants: list[str] | None = None) -> list[dict]:
+                      streams: dict[str, int] | None = None, tenants: list[str] | None = None,
+                      exclude: set[str] | None = None) -> list[dict]:
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
     sent to the ERP at least that many days ago (and within the schedule's "jobs sent from / to"
     dates, else within lookback_days), with an ERP job number,
@@ -596,7 +597,8 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
     the ERP job number, e.g. BLR) - none ticked = every branch. streams: {stream: days} instead of the schedule's (a
     manual run of one stream, or counting a stream that is not ticked).
     tenants (L4): only these customers (None = every customer not off), each looking back "since its
-    last run" (since_last_run_days) unless lookback_days or the schedule's dates say otherwise."""
+    last run" (since_last_run_days) unless lookback_days or the schedule's dates say otherwise.
+    exclude: job ids left out (jobs resting after they failed - erp_learning_queue.resting)."""
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
     sch = schedule(db)
@@ -606,7 +608,7 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
     for tid in tenants:
         sent_lo, sent_hi = sent_window(sch, now, lookback_days if lookback_days is not None
                                        else (LOOKBACK_MIN if sch["sent_from"] else since_last_run_days(db, tid, now)))
-        out += _candidates_of(db, tid, sch, sent_lo, sent_hi, now, limit, have_final, streams)
+        out += _candidates_of(db, tid, sch, sent_lo, sent_hi, now, limit, have_final, streams, exclude or set())
     return fair_share(out)[:limit]
 
 
@@ -625,7 +627,7 @@ def fair_share(cands: list[dict]) -> list[dict]:
     return out
 
 
-def _candidates_of(db, tenant_id, sch, sent_lo, sent_hi, now, limit, have_final, streams) -> list[dict]:
+def _candidates_of(db, tenant_id, sch, sent_lo, sent_hi, now, limit, have_final, streams, exclude=frozenset()) -> list[dict]:
     from app.models.job import Job
     from app.models.template_group import TemplateGroup
 
@@ -640,7 +642,7 @@ def _candidates_of(db, tenant_id, sch, sent_lo, sent_hi, now, limit, have_final,
                                      Job.erp_submitted_at <= now - timedelta(days=days),
                                      Job.erp_submitted_at >= sent_lo,
                                      Job.erp_submitted_at < (sent_hi or now + timedelta(days=1)),
-                                     ~Job.id.in_(have_final))
+                                     ~Job.id.in_(have_final), ~Job.id.in_(list(exclude) or [""]))
                 .order_by(Job.erp_submitted_at).limit(limit * (30 if branches else 3)).all())
         for j in rows:
             ref = erp_job_ref(j)
@@ -698,7 +700,9 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     tenants = due_customers(db, now, manual=any_time)     # L4: a night run learns tonight's customers only
     if not tenants:
         return {"skipped": "no customer is due for learning now (Skill Studio > Switches > customers)"}
-    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only, tenants=tenants)
+    rest = lq.resting(queue_client) if use_queue else set()    # failed jobs rest, so others get their turn
+    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only, tenants=tenants,
+                              exclude=rest)
     if use_queue and not dry_run and not cands and lq.pending_compare(queue_client):
         return {"due": [], "engine": "queue", **learn_stage(db, queue_client, [], tell)}   # L6: leftovers only
     if dry_run or not cands:

@@ -143,10 +143,10 @@ def test_a_failed_job_goes_again_then_counts_as_failed(monkeypatch):
     r = FakeRedis()
     lq.plan(r, "run1", _cands("A"))
     it = lq.reserve(r)
-    assert lq.retry(r, it, {"error": "not in the list"}) is True
+    assert lq.retry(r, it, {"error": "timeout"}) is True
     assert lq.next_retry_at(r, "run1") is not None
     again = lq.reserve(r)                                                     # due at once: taken next
-    assert again["job_no"] == "A" and again["attempt"] == 2 and again["last_error"] == "not in the list"
+    assert again["job_no"] == "A" and again["attempt"] == 2 and again["last_error"] == "timeout"
     assert lq.retry(r, again, {"error": "x"}) is True
     third = lq.reserve(r)
     assert lq.retry(r, third, {"error": "x"}) is False                       # MAX_TRIES
@@ -176,7 +176,7 @@ def _fake_pull(results_by_job, calls):
         out = []
         while (job := next_job()) is not None:
             ok = results_by_job[job["job_no"]].pop(0)
-            jr = {"job_no": job["job_no"], "error": "" if ok else "the job is not in the list",
+            jr = {"job_no": job["job_no"], "error": "" if ok else "Timeout 30000ms exceeded",
                   "download": {"saved": "f.xlsx"} if ok else {}, "final": {"snapshot_id": "s"} if ok else {},
                   "timing": {"total": 12.0}}
             out.append(jr)
@@ -401,3 +401,24 @@ def test_windows_and_daytime_switch_in_the_schedule(client, db_session, monkeypa
     r = client.post("/api/v1/skills/learning/run-now", json={"limit": 1})
     assert r.status_code == 409 and "switched off" in r.json()["detail"]
     _sched(db_session, None)
+
+
+def test_a_job_not_in_the_erp_list_fails_at_once_and_rests():
+    """Found live 5 Dec 2026: Sea Import jobs the ERP list did not show were tried again every run."""
+    r = FakeRedis()
+    lq.plan(r, "run1", _cands("A", "B"))
+    it = lq.reserve(r)
+    assert lq.retry(r, it, {"error": "LookupError: the job is not in the list"}) is False   # no second try
+    assert lq.counts(r, "run1")["failed"] == 1
+    assert lq.resting(r) == {it["job_id"]}
+    assert lq.resting(r, now=lq.time.time() + lq.REST_SECONDS + 1) == set()                # a day later it may go again
+
+
+def test_a_job_that_failed_three_times_rests_too(monkeypatch):
+    monkeypatch.setattr(lq, "RETRY_AFTER", (0, 0))
+    r = FakeRedis()
+    lq.plan(r, "run1", _cands("A"))
+    for _ in range(3):
+        it = lq.reserve(r)
+        lq.retry(r, it, {"error": "timeout"})
+    assert lq.resting(r) == {it["job_id"]}

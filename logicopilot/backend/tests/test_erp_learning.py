@@ -510,3 +510,20 @@ def test_each_shipment_type_keeps_its_own_branches_and_export_reads_the_export_l
     assert got["BLR/AI/7001/26-27"]["module"] == "Customs - IMP"
     get_system_settings(db_session).erp_learning_schedule = None
     db_session.commit()
+
+
+def test_a_resting_job_is_left_out_so_the_next_jobs_get_their_turn(db_session):
+    """A job that failed rests (erp_learning_queue.resting): the next due job takes its place."""
+    from app.core.system_settings import get_system_settings
+
+    a = _due_job(db_session, days_ago=9, ref="MAA/AI/8001/26-27")
+    b = _due_job(db_session, days_ago=3, ref="MAA/AI/8002/26-27")
+    get_system_settings(db_session).erp_learning_schedule = {"streams": {"Air Import": 2}}
+    db_session.commit()
+    first = el.shadow_candidates(db_session, limit=1)
+    assert [c["job_no"] for c in first] == ["MAA/AI/8001/26-27"]                     # oldest first
+    nxt = el.shadow_candidates(db_session, limit=1, exclude={a.id})
+    assert [c["job_no"] for c in nxt] == ["MAA/AI/8002/26-27"]                       # the resting one is skipped
+    assert b.id == nxt[0]["job_id"]
+    get_system_settings(db_session).erp_learning_schedule = None
+    db_session.commit()
