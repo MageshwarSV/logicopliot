@@ -7,7 +7,7 @@ import type { MySkill, MySkills, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
 import { ProposalBox } from "../skills/ProposalBox";
 import { MicGlyph, TestPanel } from "../skills/SkillStudio";
-import { TeachSkillFlow } from "./TeachSkillFlow";
+import { Icon, TeachSkillFlow } from "./TeachSkillFlow";
 import { formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
 
@@ -17,7 +17,6 @@ import { indianUtterance } from "../../utils/indianVoice";
 
 const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
 const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
-const btnDanger = "rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300";
 const box = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900";
 
 type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
@@ -37,9 +36,9 @@ const CATS: { key: Cat; label: string; icon: string; sub: string }[] = [
 ];
 /** Skill Review is split by who made the skill: Cargora (learned from your ERP) or your team. */
 type Rev = "learned" | "team";
-const REVS: { key: Rev; label: string; icon: string; sub: string }[] = [
-  { key: "learned", label: "Learned by Cargora", icon: "🧠", sub: "Skills Cargora learned from your ERP data - check each one and send it for approval." },
-  { key: "team", label: "Created by Your Team", icon: "✍️", sub: "Skills your team taught - test them and send them for approval." },
+const REVS: { key: Rev; label: string; icon: string; title: string; glyph: string; sub: string }[] = [
+  { key: "learned", label: "Learned by Cargora", icon: "🧠", title: "Learned by Cargora – To Check", glyph: "sparkles", sub: "Skills Cargora learned from your ERP data. Check each one and send it for approval." },
+  { key: "team", label: "Created by Your Team", icon: "✍️", title: "Team Skills – Drafts", glyph: "pencil", sub: "Skills your team has created. Test and send for approval." },
 ];
 const revOf = (r: MySkill): Rev => (r.origin === "learned" ? "learned" : "team");
 const catOf = (r: MySkill): Cat => (!r.own && (r.origin !== "builtin" || !r.tenant_id) ? "trade" : r.party_name ? "client" : r.stream ? "stream" : "company");
@@ -53,14 +52,15 @@ const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
 /** The customer's Skills studio frame: its own tab, a menu like Skill Studio's, and a way back to Cargora. */
 /** [view, label, icon, sub] - sub = a Live skills category (Cat) or a Skill Review pile (Rev). */
 type MenuItem = [View, string, string, string?];
-function SkillsShell({ view, cat, onGo, menu, title, subtitle, role, badge, news, children }: {
+function SkillsShell({ view, cat, onGo, menu, title, subtitle, icon, action, role, badge, news, children }: {
   view: View; cat: string | null; onGo: (v: View, sub?: string) => void; menu: { group: string; items: MenuItem[] }[]; title: string; subtitle: string;
+  icon?: string; action?: ReactNode;
   role: string; badge: (v: View, sub?: string) => number; news: number; children: ReactNode;
 }) {
   const { user } = useAuth();
   return (
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex w-64 shrink-0 flex-col bg-[#1d1433] text-white">
+      <aside className="flex w-[17rem] shrink-0 flex-col bg-[#1d1433] text-white">
         <button type="button" onClick={() => onGo("overview")} className="flex items-center gap-3 px-5 py-5 text-left">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skills</span></span>
@@ -94,14 +94,18 @@ function SkillsShell({ view, cat, onGo, menu, title, subtitle, role, badge, news
       </aside>
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-          <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />
+          {icon ? <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"><Icon name={icon} className="h-6 w-6" /></span>
+            : <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />}
           <div className="min-w-0">
-            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">{title}</h1>
-            <p className="text-xs text-slate-500">{subtitle}</p>
+            <h1 className={`${icon ? "text-2xl" : "text-lg"} font-bold text-slate-900 dark:text-slate-50`}>{title}</h1>
+            <p className={`${icon ? "text-sm" : "text-xs"} text-slate-500`}>{subtitle}</p>
           </div>
-          <a href="/" className="ml-auto hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
+          <span className="ml-auto flex items-center gap-4">
+            {action}
+            <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
+          </span>
         </header>
-        <main className="mx-auto w-full max-w-6xl p-8">{children}</main>
+        <main className="mx-auto w-full max-w-7xl p-8">{children}</main>
       </div>
     </div>
   );
@@ -193,9 +197,23 @@ export function MySkillsPage() {
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
   const liveAll = rules.filter((r) => tabOf(r) === "live");
   const liveShown = [...liveAll, ...(showBuiltin ? builtin || [] : [])];
-  const list = tab === "requests" || tab === "overview" || tab === "use" || tab === "teach" ? []
+  const listView = !(tab === "requests" || tab === "overview" || tab === "use" || tab === "teach");
+  const baseList = !listView ? []
     : tab === "live" ? liveShown.filter((r) => !cat || catOf(r) === cat)
     : rules.filter((r) => tabOf(r) === tab && (!rev || revOf(r) === rev));
+  // Search by name, Shipment Type and Client filters over the list on screen (cleared on another page).
+  const [fq, setFq] = useState("");
+  const [fType, setFType] = useState("");
+  const [fClient, setFClient] = useState("");
+  useEffect(() => { setFq(""); setFType(""); setFClient(""); }, [location.pathname]);
+  const typeOptions = [...new Set(baseList.map((r) => r.stream).filter(Boolean))].sort();
+  const clientOptions = [...new Set(baseList.map((r) => r.party_name).filter(Boolean))].sort();
+  const list = baseList.filter((r) => {
+    const words = fq.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = `${r.simple?.title || ""} ${r.title} ${r.plain} ${r.job_field_display || ""}`.toLowerCase();
+    return words.every((w) => hay.includes(w)) && (!fType || (fType === "-" ? !r.stream : r.stream === fType))
+      && (!fClient || (fClient === "-" ? !r.party_name : r.party_name === fClient));
+  });
   const count = (t: Tab): number => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
 
   const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
@@ -278,7 +296,10 @@ export function MySkillsPage() {
   };
   return (
     <SkillsShell view={view} cat={cat || rev} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
-      title={cat ? CATS.find((c) => c.key === cat)!.label : rev ? REVS.find((r) => r.key === rev)!.label : titles[view][0]}
+      title={cat ? CATS.find((c) => c.key === cat)!.label : rev ? REVS.find((r) => r.key === rev)!.title : titles[view][0]}
+      icon={rev ? REVS.find((r) => r.key === rev)!.glyph : ({ waiting: "send", live: "shield", retired: "layers", requests: "chat", use: "refresh" } as Partial<Record<View, string>>)[view]}
+      action={maker && listView ? <button type="button" className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-700"
+        onClick={() => { setEditing(null); setTab("teach"); }}><Icon name="plus" className="h-5 w-5" />Create a New Skill</button> : undefined}
       subtitle={cat ? CATS.find((c) => c.key === cat)!.sub : rev ? REVS.find((r) => r.key === rev)!.sub : titles[view][1]} role={role}
       badge={(v, c) => (v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
         : c && v === "todo" ? rules.filter((r) => tabOf(r) === "todo" && revOf(r) === c).length
@@ -354,7 +375,10 @@ export function MySkillsPage() {
 
             {view === "overview" || view === "use" || view === "teach" ? null
               : tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
-              : list.length === 0 ? <p className="text-sm text-slate-400">{tab === "todo" ? "Nothing to review right now." : "None."}</p>
+              : <>
+              {baseList.length > 0 && <FilterBar q={fq} setQ={setFq} type={fType} setType={setFType} client={fClient} setClient={setFClient} types={typeOptions} clients={clientOptions}
+                anyNoType={baseList.some((r) => !r.stream)} anyNoClient={baseList.some((r) => !r.party_name)} />}
+              {list.length === 0 ? <p className="text-sm text-slate-400">{baseList.length ? "No skill matches the search." : tab === "todo" ? "Nothing to review right now." : "None."}</p>
               : (tab === "todo" ? reviewGroups(list) : [{ key: "all", head: "", rows: list }]).map((grp) => (
                 <div key={grp.key} className="grid gap-3">
                   {grp.head && <h3 className="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">{grp.head} <span className="font-normal text-slate-400">({grp.rows.length})</span></h3>}
@@ -376,6 +400,7 @@ export function MySkillsPage() {
               })}
                 </div>
               ))}
+              </>}
           </>
         )}
       </div>
@@ -390,8 +415,8 @@ function reviewGroups(list: MySkill[]): { key: string; head: string; rows: MySki
   const learned = list.filter((r) => r.status !== "paused" && r.origin === "learned");
   const taught = list.filter((r) => r.status !== "paused" && r.origin !== "learned");
   return [
-    { key: "learned", head: "Cargora learned from your ERP - check and send for approval", rows: learned },
-    { key: "taught", head: "Taught by your team - test and send", rows: taught },
+    { key: "learned", head: "", rows: learned },              // the page title already says whose they are
+    { key: "taught", head: "", rows: taught },
     { key: "paused", head: "Stopped themselves - often wrong; check the fix or set aside", rows: paused },
   ].filter((g) => g.rows.length);
 }
@@ -429,12 +454,81 @@ function Summary({ rules }: { rules: MySkill[] }) {
   );
 }
 
-function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onDelete, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
+/** Search by skill name + All Shipment Types + All Clients, over the list on screen. */
+function FilterBar({ q, setQ, type, setType, client, setClient, types, clients, anyNoType, anyNoClient }: {
+  q: string; setQ: (v: string) => void; type: string; setType: (v: string) => void; client: string; setClient: (v: string) => void;
+  types: string[]; clients: string[]; anyNoType: boolean; anyNoClient: boolean;
+}) {
+  const sel = "h-12 appearance-none rounded-xl border border-slate-200 bg-white pl-11 pr-10 text-sm font-semibold text-slate-800 shadow-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
+  return (
+    <div className="flex flex-wrap gap-3">
+      <label className="relative min-w-[16rem] flex-1 sm:max-w-md">
+        <Icon name="search" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by skill name…"
+          className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm shadow-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-900" />
+      </label>
+      <label className="relative">
+        <Icon name="flight" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-600 dark:text-slate-300" />
+        <select className={sel} value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="">All Shipment Types</option>
+          {types.map((t) => <option key={t} value={t}>{t}</option>)}
+          {anyNoType && <option value="-">Every shipment type</option>}
+        </select>
+        <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+      </label>
+      <label className="relative">
+        <Icon name="users" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-600 dark:text-slate-300" />
+        <select className={`${sel} max-w-[18rem]`} value={client} onChange={(e) => setClient(e.target.value)}>
+          <option value="">All Clients</option>
+          {clients.map((c) => <option key={c} value={c}>{c}</option>)}
+          {anyNoClient && <option value="-">Every client (not one client)</option>}
+        </select>
+        <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+      </label>
+    </div>
+  );
+}
+
+/** The picture for a skill, from its field: insurance = shield, an amount / rate / currency = coins. */
+function fieldGlyph(r: MySkill): string {
+  const f = (r.job_field_display || r.job_field || "").toLowerCase();
+  if (/insur/.test(f)) return "shield";
+  if (/amount|value|freight|rate|charge|currency|price|duty/.test(f)) return "coins";
+  if (/branch|address|port/.test(f)) return "building";
+  if (/name|importer|exporter|consignee|quotation|party/.test(f)) return "users";
+  return "grid";
+}
+
+function statusBadge(r: MySkill): [string, string] {
+  if (r.origin === "builtin") return ["Built-in", "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"];
+  if (r.status === "paused") return ["Paused itself", "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"];
+  if (r.status === "retired") return ["Unused", "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"];
+  if (r.status === "approved") return !r.active ? ["Stopped", "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200"]
+    : r.customer_applying ? ["Live", "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200"]
+    : ["Approved – checked only", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-200"];
+  if (r.waiting?.kind === "approve") return ["Waiting", "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"];
+  return ["Draft", "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"];
+}
+
+const cardBtn = "inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:border-violet-300 hover:bg-violet-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
+const cardBtnPrimary = "inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-50";
+
+function Meta({ icon, label, value }: { icon: string; label: string; value: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <Icon name={icon} className="h-6 w-6 shrink-0 text-slate-500 dark:text-slate-400" />
+      <div className="min-w-0"><p className="text-xs text-slate-500">{label}</p><p className="max-w-[14rem] text-sm font-semibold text-slate-900 dark:text-slate-50">{value}</p></div>
+    </div>
+  );
+}
+
+function SkillCard({ r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onDelete, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
   n: number; r: MySkill; head: boolean; busy: string | null; shown: boolean; onShow: () => void; onTest: () => void; onSubmit: () => void;
   onListen?: () => void; speaking?: boolean; onProposal: (use: boolean) => void;
   onChange: () => void; onRetire: () => void; onDelete: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
   onWithdraw?: () => void; onForward?: () => void; onSendBack?: () => void;
 }) {
+  const [menu, setMenu] = useState(false);
   const learned = r.origin === "learned";
   const u = r.use;
   const checked = (u?.right || 0) + (u?.wrong || 0);
@@ -442,83 +536,92 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
   const free = !r.waiting;                         // nothing waits for a decision on it
   const draft = r.status === "draft" || r.status === "paused";
   const w = r.waiting;
+  const [badge, badgeTone] = statusBadge(r);
+  const canTest = r.own && r.can_work && draft && (free || (head && w?.stage === "company")) && r.testable;
+  const canSend = r.own && r.can_work && draft && free;
+  // The less-used actions live in the ⋮ menu.
+  const more: { label: string; on: () => void; danger?: boolean; busy?: boolean; title?: string }[] = r.own ? [
+    ...((r.note || r.test_result) ? [{ label: shown ? "Hide details" : r.test_result ? "Show the test and where it came from" : "Where it came from", on: onShow }] : []),
+    ...(r.can_work && r.status === "draft" && free && !learned ? [{ label: "Change", on: onChange }] : []),
+    ...(r.can_work && draft && free ? [{ label: "Not right (set aside)", on: onRetire }] : []),
+    ...(onWithdraw ? [{ label: "Take back", on: onWithdraw }] : []),
+    ...(head && r.status === "approved" && !r.active && free ? [{ label: "Ask to switch on", on: onResume }] : []),
+    ...(head && learned && r.job_field && r.status !== "retired" && free ? [{ label: "Never a skill", on: onNever, title: "Its value belongs to one shipment (e.g. filled from tracking)" }] : []),
+    ...(r.can_work && r.status !== "approved" && free ? [{ label: busy === `delete:${r.id}` ? "Deleting…" : "Delete", on: onDelete, danger: true }] : []),
+  ] : [];
+  const what = r.simple?.what || (r.plain && r.plain !== r.title ? r.plain : "");
   return (
-    <article className={`${box} border-l-4 ${r.origin === "builtin" ? "border-l-slate-300" : learned ? "border-l-fuchsia-400" : "border-l-violet-400"}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-slate-400">#{n}</span>
-        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.origin === "builtin" ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : learned ? "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-500/15 dark:text-fuchsia-200" : "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200"}`}>
-          {r.origin === "builtin" ? "Built-in" : !r.own ? "Cargora - every customer" : learned ? "Cargora learned" : `Taught by ${r.taught_by_name || "your team"}`}</span>
-        {r.status === "paused" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Paused itself</span>}
-        {r.status === "approved" && !r.active && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">Stopped</span>}
-        {r.status === "approved" && r.active && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{r.customer_applying ? "Live - filling jobs" : "Approved - checked only"}</span>}
-        <h3 className="font-semibold text-slate-900 dark:text-slate-50">{r.simple?.title || r.title || r.plain.slice(0, 80)}</h3>
-        {onListen && <button type="button" className="ml-auto rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-          onClick={onListen}>{speaking ? "■ Stop" : "▶ Listen"}</button>}
+    <article className="rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-start gap-4 px-6 pb-4 pt-5">
+        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"><Icon name={fieldGlyph(r)} className="h-7 w-7" /></span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">{r.simple?.title || r.title || r.plain.slice(0, 80)}</h3>
+          {what && <p className="mt-1 text-slate-700 dark:text-slate-200">{what}</p>}
+          {r.simple?.why && <p className="mt-1 text-sm text-slate-500">Why: {r.simple.why}{r.simple.evidence && <b className="ml-1 text-emerald-700 dark:text-emerald-300">✓ {r.simple.evidence}</b>}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          <span className={`rounded-lg px-3 py-1 text-sm font-semibold ${badgeTone}`}>{badge}</span>
+          {onListen && <button type="button" className={cardBtn} onClick={onListen}>{speaking ? <><Icon name="x" className="h-4 w-4" />Stop</> : <><Icon name="play" className="h-4 w-4" />Listen</>}</button>}
+          {more.length > 0 && (
+            <span className="relative">
+              <button type="button" aria-label="More actions" className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" onClick={() => setMenu(!menu)}><Icon name="dots" className="h-6 w-6" /></button>
+              {menu && <>
+                <button type="button" aria-label="Close menu" className="fixed inset-0 z-30 cursor-default" onClick={() => setMenu(false)} />
+                <span className="absolute right-0 z-40 mt-1 grid w-60 rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                  {more.map((m) => <button key={m.label} type="button" title={m.title} onClick={() => { setMenu(false); m.on(); }}
+                    className={`rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 ${m.danger ? "text-rose-700 dark:text-rose-300" : "text-slate-700 dark:text-slate-200"}`}>{m.label}</button>)}
+                </span>
+              </>}
+            </span>
+          )}
+        </div>
       </div>
-      {r.simple ? (
-        <div className="mt-2 grid gap-2 text-sm md:grid-cols-2">
-          <p className="rounded-lg bg-violet-50/70 px-3 py-2 text-slate-700 dark:bg-violet-500/10 dark:text-slate-200"><b className="block text-violet-900 dark:text-violet-200">What Cargora should do</b>{r.simple.what || r.plain}</p>
-          {(r.simple.why || r.simple.evidence) && <p className="rounded-lg bg-sky-50/70 px-3 py-2 text-slate-700 dark:bg-sky-500/10 dark:text-slate-200"><b className="block text-slate-900 dark:text-slate-50">Why is this suggested?</b>
-            {r.simple.why}{r.simple.evidence && <b className="ml-1 text-emerald-700 dark:text-emerald-300">✓ {r.simple.evidence}</b>}</p>}
-        </div>
-      ) : r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
-      <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-        {r.template_name ? <span>Template: <b>{r.template_name}</b></span> : r.stream && <span>Shipment Type: <b>{r.stream}</b></span>}
-        {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}
-        {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b>
-          {r.origin !== "builtin" && <span className="text-slate-400"> · {r.then.only_if_empty ? "only when the documents leave it empty" : "always"}</span>}</span>}
-        <span>Client: <b>{r.party_name || "every client"}</b></span>
-        {checked > 0 && <span>Your final ERP data: <b className="text-emerald-700 dark:text-emerald-300">right {u?.right}</b> · <b className="text-rose-700 dark:text-rose-300">wrong {u?.wrong}</b>{u?.applied ? ` · filled ${u.applied} job${u.applied === 1 ? "" : "s"}` : ""}</span>}
-        {r.approved_by_name && r.status === "approved" && <span className="text-slate-400">Approved by {r.approved_by_name} (Cargora)</span>}
-        {r.tested_at && <span className="text-slate-400">Tested {formatDateTime(r.tested_at)}</span>}
-      </p>
-      {w && (
-        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
-          {w.kind === "approve" ? (w.stage === "company" ? "Waiting for your Tenant Admin" : "Waiting for the Cargora team's approval")
-            : w.kind === "stop" ? "Stopped - the Cargora team is reviewing the stop" : w.kind === "resume" ? "Asked to switch on again - waiting for the Cargora team"
-            : "Asked: never a skill - waiting for the Cargora team"}
-          {` · asked by ${w.by}${w.at ? `, ${formatDateTime(w.at)}` : ""}`}
-        </p>
-      )}
 
-      {r.own && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {(r.note || r.test_result) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={onShow}>
-            {shown ? "Hide details" : r.test_result ? "Show the test and where it came from" : "Where it came from"}</button>}
-          <span className="ml-auto flex flex-wrap gap-2">
-            {onForward && <button type="button" className={btnPrimary} onClick={onForward}>Send to Cargora</button>}
-            {onSendBack && <button type="button" className={btn} onClick={onSendBack}>Send back</button>}
-            {r.can_work && draft && (free || (head && w?.stage === "company")) && r.testable && (
-              <button type="button" className={tested ? btn : btnPrimary} disabled={busy === `test:${r.id}`} onClick={onTest}>
-                {busy === `test:${r.id}` ? "Testing…" : tested ? "Test again" : "Test on my jobs"}</button>
-            )}
-            {r.can_work && draft && free && (
-              <button type="button" className={tested || !r.testable ? btnPrimary : btn} disabled={(r.testable && !tested) || busy === `submit:${r.id}`}
-                title={r.testable && !tested ? "Test it first" : undefined} onClick={onSubmit}>{head ? "Send to Cargora" : "Send to my admin"}</button>
-            )}
-            {r.can_work && r.status === "draft" && free && !learned && <button type="button" className={btn} onClick={onChange}>Change</button>}
-            {r.can_work && draft && free && <button type="button" className={btn} onClick={onRetire}>Not right</button>}
-            {onWithdraw && <button type="button" className={btn} onClick={onWithdraw}>Take back</button>}
-            {r.can_work && r.status !== "approved" && free && (
-              <button type="button" className={btnDanger} disabled={busy === `delete:${r.id}`} onClick={onDelete}>{busy === `delete:${r.id}` ? "Deleting…" : "Delete"}</button>
-            )}
-            {head && r.status === "approved" && r.active && <button type="button" className={btnDanger} disabled={busy === `stop:${r.id}`} onClick={onStop}>Stop now</button>}
-            {head && r.status === "approved" && !r.active && free && <button type="button" className={btn} onClick={onResume}>Ask to switch on</button>}
-            {head && learned && r.job_field && r.status !== "retired" && free && (
-              <button type="button" className={btn} title="Its value belongs to one shipment (e.g. filled from tracking)" onClick={onNever}>Never a skill</button>
-            )}
-          </span>
-        </div>
-      )}
-      {r.own && r.proposal && <ProposalBox p={r.proposal} busy={busy === `proposal:${r.id}`} canDecide={r.can_work && free}
-        onUse={() => onProposal(true)} onDismiss={() => onProposal(false)} />}
-      {r.origin === "builtin" ? <p className="mt-2 text-xs text-slate-400">Built in: Cargora already does this{r.builtin?.source === "template" ? ", from a setting on your template" : ""}. Read-only.</p>
-        : !r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
-      {shown && r.test_result && <TestPanel res={r.test_result} />}
-      {shown && r.note && (
-        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
-          <p className="mb-1 text-xs font-semibold text-slate-500">{r.note.source === "erp" ? "Learned from these changes in your ERP" : "What was written"}</p>
-          <p className="whitespace-pre-line text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
+      <div className="mx-6 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-slate-100 py-4 dark:border-slate-800">
+        <Meta icon="flight" label="Shipment Type" value={r.stream || (r.template_name ? r.template_name : "Every shipment type")} />
+        <span className="hidden h-10 w-px bg-slate-200 md:block dark:bg-slate-700" />
+        <Meta icon="users" label="Client" value={r.party_name || "Every client"} />
+        <span className="hidden h-10 w-px bg-slate-200 md:block dark:bg-slate-700" />
+        <Meta icon="calendar" label="Last Updated" value={r.updated_at ? formatDateTime(r.updated_at) : "—"} />
+        <span className="ml-auto flex flex-wrap gap-3">
+          {onForward && <button type="button" className={cardBtnPrimary} onClick={onForward}><Icon name="send" className="h-5 w-5" />Send to Cargora</button>}
+          {onSendBack && <button type="button" className={cardBtn} onClick={onSendBack}>Send back</button>}
+          {canTest && <button type="button" className={cardBtn} disabled={busy === `test:${r.id}`} onClick={onTest}>
+            <Icon name="beaker" className="h-5 w-5" />{busy === `test:${r.id}` ? "Testing…" : tested ? "Test Again" : "Test on Jobs"}</button>}
+          {canSend && <button type="button" className={cardBtnPrimary} disabled={(r.testable && !tested) || busy === `submit:${r.id}`}
+            title={r.testable && !tested ? "Test it on your jobs first" : undefined} onClick={onSubmit}><Icon name="send" className="h-5 w-5" />{head ? "Send for Approval" : "Send to My Admin"}</button>}
+          {r.own && head && r.status === "approved" && r.active && <button type="button" className={`${cardBtn} border-rose-200 text-rose-700 hover:bg-rose-50`} disabled={busy === `stop:${r.id}`} onClick={onStop}>Stop now</button>}
+        </span>
+      </div>
+
+      {(w || checked > 0 || r.proposal || r.origin === "builtin" || !r.own || shown || (r.job_field_display && r.then?.value != null)) && (
+        <div className="grid gap-2 px-6 pb-5 text-sm">
+          {r.job_field_display && r.then?.value != null && r.then.value !== "" && (
+            <p className="text-xs text-slate-500">Field: <b className="text-slate-700 dark:text-slate-200">{r.job_field_display}</b> · Value: <b className="font-mono text-slate-700 dark:text-slate-200">{String(r.then.value)}</b>
+              {r.origin !== "builtin" && <> · {r.then.only_if_empty ? "only when the documents leave it empty" : "always"}</>}
+              {r.origin !== "builtin" && <> · {!r.own ? "Cargora - every customer" : learned ? "Learned by Cargora" : `Taught by ${r.taught_by_name || "your team"}`}</>}
+              {r.approved_by_name && r.status === "approved" && <> · Approved by {r.approved_by_name} (Cargora)</>}</p>
+          )}
+          {checked > 0 && <p className="text-xs text-slate-600 dark:text-slate-300">Your final ERP data: <b className="text-emerald-700 dark:text-emerald-300">right {u?.right}</b> · <b className="text-rose-700 dark:text-rose-300">wrong {u?.wrong}</b>{u?.applied ? ` · filled ${u.applied} job${u.applied === 1 ? "" : "s"}` : ""}</p>}
+          {w && (
+            <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+              {w.kind === "approve" ? (w.stage === "company" ? "Waiting for your Tenant Admin" : "Waiting for the Cargora team's approval")
+                : w.kind === "stop" ? "Stopped - the Cargora team is reviewing the stop" : w.kind === "resume" ? "Asked to switch on again - waiting for the Cargora team"
+                : "Asked: never a skill - waiting for the Cargora team"}
+              {` · asked by ${w.by}${w.at ? `, ${formatDateTime(w.at)}` : ""}`}
+            </p>
+          )}
+          {r.own && r.proposal && <ProposalBox p={r.proposal} busy={busy === `proposal:${r.id}`} canDecide={r.can_work && free}
+            onUse={() => onProposal(true)} onDismiss={() => onProposal(false)} />}
+          {r.origin === "builtin" ? <p className="text-xs text-slate-400">Built in: Cargora already does this{r.builtin?.source === "template" ? ", from a setting on your template" : ""}. Read-only.</p>
+            : !r.own && <p className="text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
+          {shown && r.test_result && <TestPanel res={r.test_result} />}
+          {shown && r.note && (
+            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
+              <p className="mb-1 text-xs font-semibold text-slate-500">{r.note.source === "erp" ? "Learned from these changes in your ERP" : "What was written"}</p>
+              <p className="whitespace-pre-line text-slate-700 dark:text-slate-200">{r.note.transcript}</p>
+            </div>
+          )}
         </div>
       )}
     </article>
