@@ -145,7 +145,8 @@ hand in the ERP. Filled from Live IMPEX's own reports - *Reports > Custom Cleari
 (several files at once; xls, xlsx, csv or the ERP's HTML export). A job created on a day is in one of
 the two reports, so both together are every job of that day. One row per ERP job number (uploading
 again updates it, never duplicates); a row is matched to the Cargora job whose ERP job number (read
-back after entry) is the same. The page shows, for any job-date range (it opens on the newest day):
+back after entry) is the same. The page shows, for any job-date range (quick picks Today, Yesterday, This week, Last week, This month,
+Last month - weeks start on Monday - or a custom range; it opens on the newest day):
 jobs in the ERP, created by Cargora, made by hand, Cargora's share; by shipment type (from the
 report's Type and Mode) and by branch (the start of the job number); and the list of hand-made jobs.
 Nothing in the upload reaches the ERP. **Robot:** *Read from Live IMPEX* asks the ERP server to read

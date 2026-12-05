@@ -11,11 +11,31 @@ const pctTone = (p: number) => (p >= 70 ? "bg-emerald-50 text-emerald-700 dark:b
 const pct = (c: number, t: number) => (t ? Math.round((c * 100) / t) : 0);
 const hatch = "repeating-linear-gradient(135deg, #e8590c 0 3px, #fff1e8 3px 7px)";
 
+/** Quick job-date ranges, in the browser's local (India) dates; weeks start on Monday. */
+const PRESETS = [["today", "Today"], ["yesterday", "Yesterday"], ["this_week", "This week"], ["last_week", "Last week"],
+  ["this_month", "This month"], ["last_month", "Last month"], ["custom", "Custom range"]] as const;
+function presetRange(key: string): [string, string] | null {
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const add = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const monday = add(t, -((t.getDay() + 6) % 7));
+  switch (key) {
+    case "today": return [iso(t), iso(t)];
+    case "yesterday": return [iso(add(t, -1)), iso(add(t, -1))];
+    case "this_week": return [iso(monday), iso(t)];
+    case "last_week": return [iso(add(monday, -7)), iso(add(monday, -1))];
+    case "this_month": return [iso(new Date(t.getFullYear(), t.getMonth(), 1)), iso(t)];
+    case "last_month": return [iso(new Date(t.getFullYear(), t.getMonth() - 1, 1)), iso(new Date(t.getFullYear(), t.getMonth(), 0))];
+    default: return null;
+  }
+}
+
 export function ErpRegister() {
   const [tenants, setTenants] = useState<{ id: string; name: string; rows: number }[]>([]);
   const [tenant, setTenant] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [preset, setPreset] = useState("custom");
   const [data, setData] = useState<api.RegisterSummary | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -139,11 +159,15 @@ export function ErpRegister() {
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
             <span className="font-semibold">Job date</span>
-            <input type="date" className={field} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <select className={field} value={preset} aria-label="Date range"
+              onChange={(e) => { setPreset(e.target.value); const r = presetRange(e.target.value); if (r) load(r[0], r[1]); }}>
+              {PRESETS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+            <input type="date" className={field} value={from} onChange={(e) => { setFrom(e.target.value); setPreset("custom"); }} />
             <span>to</span>
-            <input type="date" className={field} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+            <input type="date" className={field} value={to} min={from} onChange={(e) => { setTo(e.target.value); setPreset("custom"); }} />
             <button type="button" className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold hover:bg-slate-50 dark:border-slate-700" onClick={() => load()}>Show</button>
-            <button type="button" className="text-violet-600 hover:underline" onClick={() => load(data.latest, data.latest)}>Latest day ({data.latest})</button>
+            <button type="button" className="text-violet-600 hover:underline" onClick={() => { setPreset("custom"); load(data.latest, data.latest); }}>Latest day ({data.latest})</button>
           </div>
 
           {data.total === 0 ? (
