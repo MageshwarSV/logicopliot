@@ -27,6 +27,15 @@ type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
  *  skills on new jobs. */
 type View = "overview" | "teach" | Tab | "use";
 const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live", "retired", "requests", "use"]);
+/** Live skills, by who they cover - the narrowest wins on a job: client > stream > whole company > Cargora-wide. */
+type Cat = "trade" | "company" | "stream" | "client";
+const CATS: { key: Cat; label: string; icon: string; sub: string }[] = [
+  { key: "trade", label: "Cargora-wide", icon: "🌐", sub: "Every Cargora customer - set by the Cargora team, read-only here." },
+  { key: "company", label: "Whole company", icon: "🏢", sub: "All of your company's jobs." },
+  { key: "stream", label: "By stream", icon: "✈️", sub: "All jobs of one stream, e.g. Air Import." },
+  { key: "client", label: "By client", icon: "👤", sub: "Only one client's jobs (the importer, or an export job's exporter)." },
+];
+const catOf = (r: MySkill): Cat => (!r.own && (r.origin !== "builtin" || !r.tenant_id) ? "trade" : r.party_name ? "client" : r.stream ? "stream" : "company");
 const tabOf = (r: MySkill): Exclude<Tab, "requests"> =>
   r.status === "approved" ? "live" : r.status === "retired" ? "retired" : r.waiting?.kind === "approve" ? "waiting" : "todo";
 const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
@@ -35,9 +44,10 @@ const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
 };
 
 /** The customer's Skills studio frame: its own tab, a menu like Skill Studio's, and a way back to Cargora. */
-function SkillsShell({ view, onGo, menu, title, subtitle, role, badge, news, onNew, children }: {
-  view: View; onGo: (v: View) => void; menu: { group: string; items: [View, string, string][] }[]; title: string; subtitle: string;
-  role: string; badge: (v: View) => number; news: number; onNew?: () => void; children: ReactNode;
+type MenuItem = [View, string, string, Cat?];
+function SkillsShell({ view, cat, onGo, menu, title, subtitle, role, badge, news, children }: {
+  view: View; cat: Cat | null; onGo: (v: View, cat?: Cat) => void; menu: { group: string; items: MenuItem[] }[]; title: string; subtitle: string;
+  role: string; badge: (v: View, cat?: Cat) => number; news: number; children: ReactNode;
 }) {
   const { user } = useAuth();
   return (
@@ -48,17 +58,16 @@ function SkillsShell({ view, onGo, menu, title, subtitle, role, badge, news, onN
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skills</span></span>
         </button>
         <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
-          {onNew && <button type="button" onClick={onNew} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold hover:bg-violet-500">
-            <MicGlyph className="h-4 w-4" />Teach a skill</button>}
           {menu.map((g) => (
             <div key={g.group || "top"} className="space-y-1">
               {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
-              {g.items.map(([v, label, icon]) => {
-                const n = badge(v);
+              {g.items.map(([v, label, icon, c]) => {
+                const n = badge(v, c);
+                const on = view === v && (c ? cat === c : !cat);
                 return (
-                  <button key={v} type="button" onClick={() => onGo(v)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === v ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-                    <span className="w-5 text-center" aria-hidden>{icon}</span>
+                  <button key={`${v}-${c || ""}`} type="button" onClick={() => onGo(v, c)}
+                    className={`flex items-center gap-2.5 rounded-lg text-left ${c ? "ml-7 w-[calc(100%-1.75rem)] px-3 py-1.5 text-[13px]" : "w-full px-3 py-2 text-sm font-medium"} ${on ? "bg-violet-600 font-semibold text-white" : view === v && !c ? "text-white" : c ? "text-violet-200/90 hover:bg-white/5" : "text-violet-100 hover:bg-white/5"}`}>
+                    <span className={`${c ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{icon}</span>
                     <span className="flex-1">{label}</span>
                     {v === "requests" && news > 0 && <span className="rounded-full bg-fuchsia-500 px-1.5 text-xs font-semibold" title="New decisions">{news} new</span>}
                     {n > 0 && <span className={`rounded-full px-1.5 text-xs tabular-nums ${v === "todo" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{n}</span>}
@@ -125,7 +134,21 @@ export function MySkillsPage() {
   const navigate = useNavigate();
   const seg = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[0];
   const view: View = VIEW_KEYS.has(seg) ? (seg as View) : "overview";
-  const setTab = (v: View) => navigate(v === "overview" ? "/my-skills" : `/my-skills/${v}`);
+  const seg2 = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[1] || "";
+  const cat: Cat | null = view === "live" && CATS.some((c) => c.key === seg2) ? (seg2 as Cat) : null;
+  const setTab = (v: View, c?: Cat) => navigate(v === "overview" ? "/my-skills" : `/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
+  // Built-in skills (what Cargora already does) - hidden until "Show built-in skills" is ticked (?builtin=1).
+  const showBuiltin = new URLSearchParams(location.search).get("builtin") === "1";
+  const [builtin, setBuiltin] = useState<MySkill[] | null>(null);
+  useEffect(() => {
+    if (!showBuiltin || builtin !== null) return;
+    api.getMyBuiltin().then(setBuiltin).catch(() => setBuiltin([]));
+  }, [showBuiltin, builtin]);
+  const toggleBuiltin = () => {
+    const q = new URLSearchParams(location.search);
+    if (showBuiltin) q.delete("builtin"); else q.set("builtin", "1");
+    navigate(`${location.pathname}${q.toString() ? `?${q}` : ""}`, { replace: true });
+  };
   const tab = view;
   const [data, setData] = useState<MySkills | null>(null);
   const [error, setError] = useState("");
@@ -148,7 +171,10 @@ export function MySkillsPage() {
   const rules = useMemo(() => data?.rules || [], [data]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
-  const list = tab === "requests" || tab === "overview" || tab === "use" || tab === "teach" ? [] : rules.filter((r) => tabOf(r) === tab);
+  const liveAll = rules.filter((r) => tabOf(r) === "live");
+  const liveShown = [...liveAll, ...(showBuiltin ? builtin || [] : [])];
+  const list = tab === "requests" || tab === "overview" || tab === "use" || tab === "teach" ? []
+    : tab === "live" ? liveShown.filter((r) => !cat || catOf(r) === cat) : rules.filter((r) => tabOf(r) === tab);
   const count = (t: Tab): number => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
 
   const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
@@ -206,25 +232,28 @@ export function MySkillsPage() {
     : [["1", "Create", "Write a skill in your own words (English or Tamil)."], ["2", "Test", "Run it on your recent jobs. Nothing is changed."],
        ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
 
-  const menu: { group: string; items: [View, string, string][] }[] = [
+  const menu: { group: string; items: MenuItem[] }[] = [
     { group: "", items: [["overview", "Overview", "🏠"]] },
-    { group: "Skills", items: [...(maker ? [["teach", "Teach a skill", "🎙"] as [View, string, string]] : []),
-      ["todo", "To review", "📝"], ["waiting", "Waiting for approval", "⏳"], ["live", "Live", "✅"], ["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
+    ...(maker ? [{ group: "Teach", items: [["teach", "Teach a skill", "🎙"] as MenuItem] }] : []),
+    { group: "In review", items: [["todo", "To check", "📝"], ["waiting", "Waiting for approval", "⏳"]] },
+    { group: "Live skills", items: [["live", "All live skills", "✅"], ...CATS.map((c) => ["live", c.label, c.icon, c.key] as MenuItem)] },
+    { group: "More", items: [["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
     { group: "Settings", items: [["use", "Use on new jobs", "⚙️"]] },
   ];
   const titles: Record<View, [string, string]> = {
     overview: ["Overview", "How your team works, as skills Cargora uses on your jobs. Every skill is tested and approved by the Cargora team before it is used."],
     teach: ["Teach a skill", "Tell Cargora how your team works - one question at a time. It is tested on your jobs before anyone approves it."],
-    todo: ["To review", "Check these and send them for approval: skills Cargora learned from your ERP, your team's drafts, and skills that stopped themselves."],
+    todo: ["To check", "Check these and send them for approval: skills Cargora learned from your ERP, your team's drafts, and skills that stopped themselves."],
     waiting: ["Waiting for approval", "Sent on - with your Tenant Admin or the Cargora team."],
-    live: ["Live", "Approved skills. A skill that goes wrong too often stops itself."],
+    live: ["All live skills", "Approved skills Cargora uses on your jobs. A skill that goes wrong too often stops itself."],
     retired: ["Not used", "Skills set aside. Nothing here runs on your jobs."],
     requests: ["Requests", "What your team asked and what the Cargora team decided."],
     use: ["Use on new jobs", "Whether approved skills fill your new jobs' ERP Excel."],
   };
   return (
-    <SkillsShell view={view} onGo={(v) => { if (v === "teach") setEditing(null); setTab(v); }} menu={menu} title={titles[view][0]} subtitle={titles[view][1]} role={role}
-      badge={(v) => (v === "overview" || v === "use" || v === "teach" ? 0 : data?.allowed ? count(v) : 0)} news={data?.news || 0}>
+    <SkillsShell view={view} cat={cat} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
+      title={cat ? CATS.find((c) => c.key === cat)!.label : titles[view][0]} subtitle={cat ? CATS.find((c) => c.key === cat)!.sub : titles[view][1]} role={role}
+      badge={(v, c) => (v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0 : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
       <div className="grid gap-4">
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {data === null ? <p className="text-sm text-slate-400">Loading…</p> : !data.allowed ? (
@@ -284,6 +313,15 @@ export function MySkillsPage() {
               onClose={() => { setEditing(null); setTab("todo"); void load(); }}
               onDone={(sent) => { setEditing(null); setTab(sent ? "waiting" : "todo"); void load(); }} />
               : <p className="text-sm text-slate-400">Your Tenant Admin and operators teach skills.</p>)}
+
+            {view === "live" && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-100/70 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                <span>When two skills disagree on a job, the narrowest wins: <b>client</b> › <b>stream</b> › <b>whole company</b> › <b>Cargora-wide</b>.</span>
+                <label className="ml-auto flex cursor-pointer items-center gap-1.5 font-semibold">
+                  <input type="checkbox" checked={showBuiltin} onChange={toggleBuiltin} />
+                  Show built-in skills{showBuiltin && builtin ? ` (${builtin.filter((r) => !cat || catOf(r) === cat).length})` : ""}</label>
+              </div>
+            )}
 
             {view === "overview" || view === "use" || view === "teach" ? null
               : tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
@@ -376,11 +414,11 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
   const draft = r.status === "draft" || r.status === "paused";
   const w = r.waiting;
   return (
-    <article className={`${box} border-l-4 ${learned ? "border-l-fuchsia-400" : "border-l-violet-400"}`}>
+    <article className={`${box} border-l-4 ${r.origin === "builtin" ? "border-l-slate-300" : learned ? "border-l-fuchsia-400" : "border-l-violet-400"}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-slate-400">#{n}</span>
-        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${learned ? "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-500/15 dark:text-fuchsia-200" : "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200"}`}>
-          {!r.own ? "Cargora - every customer" : learned ? "Cargora learned" : `Taught by ${r.taught_by_name || "your team"}`}</span>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.origin === "builtin" ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : learned ? "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-500/15 dark:text-fuchsia-200" : "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200"}`}>
+          {r.origin === "builtin" ? "Built-in" : !r.own ? "Cargora - every customer" : learned ? "Cargora learned" : `Taught by ${r.taught_by_name || "your team"}`}</span>
         {r.status === "paused" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Paused itself</span>}
         {r.status === "approved" && !r.active && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">Stopped</span>}
         {r.status === "approved" && r.active && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{r.customer_applying ? "Live - filling jobs" : "Approved - checked only"}</span>}
@@ -399,7 +437,7 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
         {r.template_name ? <span>Template: <b>{r.template_name}</b></span> : r.stream && <span>Work: <b>{r.stream}</b></span>}
         {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}
         {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b>
-          <span className="text-slate-400"> · {r.then.only_if_empty ? "only when the documents leave it empty" : "always"}</span></span>}
+          {r.origin !== "builtin" && <span className="text-slate-400"> · {r.then.only_if_empty ? "only when the documents leave it empty" : "always"}</span>}</span>}
         <span>Client: <b>{r.party_name || "every client"}</b></span>
         {checked > 0 && <span>Your final ERP data: <b className="text-emerald-700 dark:text-emerald-300">right {u?.right}</b> · <b className="text-rose-700 dark:text-rose-300">wrong {u?.wrong}</b>{u?.applied ? ` · filled ${u.applied} job${u.applied === 1 ? "" : "s"}` : ""}</span>}
         {r.approved_by_name && r.status === "approved" && <span className="text-slate-400">Approved by {r.approved_by_name} (Cargora)</span>}
@@ -442,7 +480,8 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
       )}
       {r.own && r.proposal && <ProposalBox p={r.proposal} busy={busy === `proposal:${r.id}`} canDecide={r.can_work && free}
         onUse={() => onProposal(true)} onDismiss={() => onProposal(false)} />}
-      {!r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
+      {r.origin === "builtin" ? <p className="mt-2 text-xs text-slate-400">Built in: Cargora already does this{r.builtin?.source === "template" ? ", from a setting on your template" : ""}. Read-only.</p>
+        : !r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
       {shown && r.test_result && <TestPanel res={r.test_result} />}
       {shown && r.note && (
         <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">

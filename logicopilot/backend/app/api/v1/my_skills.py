@@ -15,6 +15,8 @@ Studio > Apply to jobs). Everything here is limited to the user's own company. W
 
   GET  /my-skills/allowed                 for the menu: on? skills / requests waiting for me
   GET  /my-skills                         skills (+ general Cargora ones, read-only), switches, requests
+  GET  /my-skills/builtin                 built-in skills (what Cargora already does): Cargora's own
+                                          (every customer) + this company's template settings; read-only
   GET  /my-skills/templates               the company's templates
   GET  /my-skills/streams                 the company's streams (Air Import ...), busiest first
   GET  /my-skills/clients?stream=&q=      the clients on that stream's jobs (importer / exporter), with counts
@@ -262,6 +264,31 @@ def my_skills(db: Session = Depends(get_db), user: User = Depends(_reader)) -> d
             "rules": _views(db, rows, t, user),
             "requests": [request_out(q, rules, {t.id: t.name}) for q in reqs],
             "news": _unseen(db, t, user).count()}
+
+
+@router.get("/builtin")
+def my_builtin(db: Session = Depends(get_db), user: User = Depends(_reader)) -> dict:
+    """Built-in skills - the rules Cargora already follows - for this company only: Cargora's own
+    (every customer) and the settings on this company's own templates. Read-only, never stored
+    (app/core/builtin_skills.py). Where a rule lives in the code is not shown to customers."""
+    from app.core import builtin_skills, skill_text
+
+    t = _allowed(db, user)
+    try:
+        rules = [b for b in builtin_skills.all_builtin(db) if not b.get("tenant_id") or b.get("tenant_id") == t.id]
+        texts = skill_text.builtin_texts(db)
+    except Exception:  # noqa: BLE001 - a read-only list never breaks the page
+        logger.exception("my skills: built-in skills")
+        return {"rules": []}
+    out = []
+    for b in rules:
+        st = texts.get(b["id"])
+        b["simple"] = {k: v for k, v in st.items() if k != "src"} if st else None
+        b["builtin"] = {"source": (b.get("builtin") or {}).get("source", ""), "where": ""}
+        b.update({"own": False, "mine": False, "can_work": False, "waiting": None, "note": None, "example": None,
+                  "use": {"right": 0, "wrong": 0, "waiting": 0, "applied": 0}, "customer_applying": False})
+        out.append(b)
+    return {"rules": out}
 
 
 # ------------------------------------------------------------------------------ create

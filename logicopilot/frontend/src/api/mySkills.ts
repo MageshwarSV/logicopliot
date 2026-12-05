@@ -39,6 +39,8 @@ export const sayMySkill = (audio: Blob, name: string) => {
   form.append("file", audio, name);
   return apiClient.post<{ note_id: string; text: string }>("/my-skills/teach/voice", form, { timeout: 180000 }).then((r) => r.data);
 };
+/** Built-in skills (what Cargora already does): Cargora's own + this company's template settings; read-only. */
+export const getMyBuiltin = () => apiClient.get<{ rules: MySkill[] }>("/my-skills/builtin").then((r) => r.data.rules);
 export const getMySkills = () => apiClient.get<MySkills>("/my-skills").then((r) => r.data);
 export const getMyTemplates = () => apiClient.get<{ templates: { id: string; name: string; stream: string }[] }>("/my-skills/templates").then((r) => r.data.templates);
 export const getMyJobFields = (templateId: string, stream = "") =>

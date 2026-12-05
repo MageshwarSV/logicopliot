@@ -269,3 +269,17 @@ def test_teach_by_stream_then_client(client, db_session, monkeypatch):
     assert r2["then"] == {"field": "insurance_percentage", "value": "0.018"}
     res = client.post(f"/api/v1/my-skills/{r['id']}/test").json()["result"]
     assert res["differs"] == 1 and res["keeps"] == 0
+
+
+def test_built_in_skills_only_cargoras_and_this_companys(client, db_session, monkeypatch):
+    from app.core import builtin_skills
+
+    t, _g, _rid, users = _setup(db_session)
+    fake = [{"id": "builtin:code1", "tenant_id": None, "title": "FOB default", "builtin": {"source": "code", "where": "backend/x.py:12"}},
+            {"id": "builtin:tpl-mine", "tenant_id": t.id, "title": "Mine", "builtin": {"source": "template", "where": "Air import > Invoice"}},
+            {"id": "builtin:tpl-other", "tenant_id": "someone-else", "title": "Other", "builtin": {"source": "template", "where": "x"}}]
+    monkeypatch.setattr(builtin_skills, "all_builtin", lambda db: [dict(x) for x in fake])
+    login(client, users[MANAGER])
+    got = client.get("/api/v1/my-skills/builtin").json()["rules"]
+    assert [r["id"] for r in got] == ["builtin:code1", "builtin:tpl-mine"]                 # never another company's
+    assert all(r["builtin"]["where"] == "" and r["own"] is False and r["can_work"] is False for r in got)
