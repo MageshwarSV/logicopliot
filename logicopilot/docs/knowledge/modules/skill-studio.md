@@ -113,7 +113,10 @@ be ticked - import jobs are read from the ERP's *Customs - IMP* job list, export
 *Customs - EXP* (only Air Import has been run on the ERP so far; the others show "not tried on the ERP
 yet"). Each ticked type has its own **days after sending** and its own **branches** (the code before
 the first "/" of the ERP job number, e.g. BLR; none = every branch), with each branch's sent jobs for
-that type. One login handles one job list: import and export jobs log in separately.
+that type. One login handles one job list: import and export jobs log in separately. **The branch
+belongs to the login** and Live IMPEX's job list shows only that branch's jobs, so each branch logs in
+to itself (the branch is the start of the job number: MAA = Chennai, BLR = Bangalore, MUM = Mumbai);
+the queue is grouped by branch, then job list, then mode.
 A job that cannot be downloaded **rests for 24 hours** before a run picks it again, so the other jobs
 get their turn: a job the ERP's job list does not show fails at once (no second try in that run), and
 any other job rests after its third failed try.
@@ -145,8 +148,13 @@ again updates it, never duplicates); a row is matched to the Cargora job whose E
 back after entry) is the same. The page shows, for any job-date range (it opens on the newest day):
 jobs in the ERP, created by Cargora, made by hand, Cargora's share; by shipment type (from the
 report's Type and Mode) and by branch (the start of the job number); and the list of hand-made jobs.
-Nothing here reaches the ERP. Later the learning robot will read the two reports itself each morning
-and at midday.
+Nothing in the upload reaches the ERP. **Robot:** *Read from Live IMPEX* asks the ERP server to read
+both reports for the dates shown, with the spare read-only login (never beside a learning run), and
+*Every day at 06:00 and 13:00* (off by default) does it by itself - the first slot reads yesterday and
+the 7 days before it again (the very first run 30 days), the later slot today so far. The robot sends
+nothing that changes data: the report's Generate button is allowed only while it stands on a report
+screen it opened itself. A run that cannot find a step keeps a screenshot and the page in its folder
+(uploads/erp_learning/register/). The page lists the robot's last runs.
 
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.

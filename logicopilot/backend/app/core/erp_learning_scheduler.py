@@ -200,6 +200,69 @@ def _night_timeout() -> int:
     return int((end - _now()).total_seconds()) + 30 * 60 if end else 0
 
 
+def _execute_register(run_id: str) -> None:
+    """One register run (app/core/erp_register_pull.py) in its own process; the outcome on its row."""
+    import os
+
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    cmd = [sys.executable, "-m", "app.cli", "erp-register-pull", "--run-id", run_id]
+    status, error, result = "failed", "", None
+    try:
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=30 * 60, env={**os.environ})
+        out = (p.stdout or "").strip()
+        result = _last_json(out)
+        if p.returncode != 0 or result is None:
+            error = ((p.stderr or "") + "\n" + out).strip()[-600:] or f"exit code {p.returncode}"
+        else:
+            status = "done"
+    except subprocess.TimeoutExpired:
+        error = "stopped after 30 minutes"
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {str(exc)[:300]}"
+    db = SessionLocal()
+    try:
+        run = db.get(ErpLearningRun, run_id)
+        if run is not None:
+            saved = (result or {}).get("saved") or {}
+            run.status, run.error, run.finished_at = status, error, _now()
+            run.counts = {**{k: (v or {}).get("read", 0) for k, v in saved.items()},
+                          "matched": max([(v or {}).get("matched", 0) for v in saved.values()] or [0])}
+            run.report = {**(run.report or {}), "result": result}
+            db.commit()
+    finally:
+        db.close()
+    logger.info("ERP register run %s: %s %s", run_id, status, error[:120])
+
+
+def register_tick(db, *, now: datetime | None = None, execute=_execute_register) -> str:
+    """The register's turn (never beside a learning run - they share the spare login): a requested
+    run first, else a scheduled one that is due. Returns what it did."""
+    from app.core import erp_register_pull as reg
+    from app.models.erp_learning import ErpLearningRun
+
+    now = now or _now()
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND)),
+                                       ErpLearningRun.status == "running").first() is not None:
+        return "busy"
+    req = db.query(ErpLearningRun).filter(ErpLearningRun.kind == reg.KIND, ErpLearningRun.status == "requested") \
+        .order_by(ErpLearningRun.created_at).first()
+    if req is None:
+        due = reg.due_scheduled(db, now)
+        if not due:
+            return "idle"
+        d = due[0]
+        req = ErpLearningRun(kind=reg.KIND, tenant_id=d["tenant_id"], status="requested", counts={},
+                             report={"trigger": "schedule", "slot": d["slot"], "from": d["from"].isoformat(),
+                                     "to": d["to"].isoformat()})
+        db.add(req)
+    req.status, req.started_at = "running", now
+    db.commit()
+    execute(req.id)
+    return "register"
+
+
 def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
     """One look: start a requested run, or a night run when one is due. Returns what it did."""
     from app.core.erp_learning import due_customers, in_erp_visiting_hours, learning_enabled, schedule
@@ -285,7 +348,8 @@ def start() -> None:
         while True:
             db = SessionLocal()
             try:
-                tick(db)
+                if register_tick(db) == "idle":    # the register's turn first; learning when it has nothing
+                    tick(db)
             except Exception:  # noqa: BLE001 - the loop must keep going
                 db.rollback()
                 logger.exception("ERP learning scheduler tick failed")

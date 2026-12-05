@@ -1,0 +1,293 @@
+"""The ERP job register's robot: reads Live IMPEX's Pending Jobs and Completed Jobs reports itself.
+
+With the spare read-only login (the learning lane's user, and the same run lock, so it never runs at
+the same time as a learning run): Reports > Custom Clearing > Pending Jobs, date = the days asked,
+Branch = Check All, Generate, Show: All - the result table is read with the register's own reader
+(erp_job_register.read_report), then Completed Jobs the same way, then log out. Rows go to
+erp_job_register.save_rows (source "robot").
+
+Read only. The request guard blocks every data-changing post as always; the one exception is the
+report's own Generate button (its post names "generate"), allowed ONLY while the robot stands on a
+report screen it opened itself. Built 6 Dec 2026 from screenshots of the screens - the Reports screens
+are not in the ERP screen map yet - so a run that cannot find a step saves a screenshot and the page's
+HTML in its folder (uploads/erp_learning/register/<stamp>/) to finish the step from evidence.
+
+Started from Skill Studio > ERP job register ("Read from Live IMPEX") or by the schedule (off by
+default): the website writes a "requested" run, the ERP server's learning scheduler runs it.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from app.core import erp_explorer as ex
+
+logger = logging.getLogger(__name__)
+
+KIND = "register"
+REPORTS = {"pending": "Pending Jobs", "completed": "Completed Jobs"}
+DATE_BOX = re.compile(r"^\s*\d{2}\.\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}\.\d{2}\s*$")
+STEP_WAIT_S = 30
+
+
+@dataclass
+class ReportGuard(ex.RequestGuard):
+    """The usual guard, plus: while on_report is set, a post blocked ONLY for naming "generate" (the
+    report's Generate button) goes through. Everything else stays blocked."""
+
+    on_report: bool = False
+
+    def handle(self, route) -> None:
+        req = route.request
+        if self.on_report and req.method.upper() == "POST":
+            allowed, _ = ex.request_verdict(req.method, req.url, self.logged_in)
+            try:
+                body = req.post_data or ""
+            except Exception:  # noqa: BLE001
+                body = ""
+            ok, why = ex.postback_verdict(body)
+            if allowed and not ok and why.replace("form post names ", "").strip() == "generate":
+                if len(self.posts) < 300:
+                    self.posts.append({"method": req.method, "url": ex._short_url(req.url), "allowed": True,
+                                       "why": "the report's Generate (read only)"})
+                route.continue_()
+                return
+        super().handle(route)
+
+
+def _frames(page):
+    return [page] + [f for f in page.frames if f is not page.main_frame]
+
+
+def _js_click_text(target, text: str, *, exact: bool = True) -> bool:
+    """Click the first element whose own text is `text` (links, menu items, buttons; hidden lists too)."""
+    try:
+        return bool(target.evaluate(
+            """([t, exact]) => {
+                const els = [...document.querySelectorAll('a,span,div,li,td,button,input[type=button],input[type=submit],label')];
+                const txt = e => (e.tagName === 'INPUT' ? e.value : e.innerText || '').trim();
+                const hit = els.find(e => exact ? txt(e) === t : txt(e).includes(t));
+                if (!hit) return false;
+                hit.scrollIntoView({block: 'center'}); hit.click(); return true;
+            }""", [text, exact]))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _click_anywhere(page, text: str) -> bool:
+    for fr in page.frames:
+        if _js_click_text(fr, text):
+            return True
+    return False
+
+
+def _report_frame(page):
+    """The frame holding the report's filters (it has a Generate button)."""
+    for fr in page.frames:
+        try:
+            if fr.evaluate("() => [...document.querySelectorAll('input,button,a')].some(e => "
+                           "((e.value || e.innerText || '').trim()) === 'Generate')"):
+                return fr
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _evidence(page, folder: Path, name: str) -> None:
+    try:
+        page.screenshot(path=str(folder / f"{name}.png"), full_page=True)
+    except Exception:  # noqa: BLE001
+        pass
+    for i, fr in enumerate(page.frames):
+        try:
+            (folder / f"{name}-frame{i}.html").write_text(fr.content(), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            continue
+
+
+def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path) -> list[dict]:
+    """Open one report, set the days and every branch, Generate, Show All, and read its rows."""
+    from app.core.erp_job_register import read_report
+
+    title = REPORTS[kind]
+    opened = _click_anywhere(page, title)          # the menu may already be open
+    for step in ("Reports", "Custom Clearing", "Custom Clearing"):   # open (or re-open a toggled) menu, then try again
+        if opened:
+            break
+        _click_anywhere(page, step)
+        ex._settle(page, 800)
+        opened = _click_anywhere(page, title)
+    if not opened:
+        _evidence(page, folder, f"{kind}-menu")
+        raise RuntimeError(f'"{title}" was not found under Reports > Custom Clearing')
+    fr = None
+    deadline = time.time() + STEP_WAIT_S
+    while fr is None and time.time() < deadline:
+        ex._settle(page, 700)
+        fr = _report_frame(page)
+    if fr is None:
+        _evidence(page, folder, f"{kind}-screen")
+        raise RuntimeError(f'the "{title}" screen did not show its Generate button')
+    span = f"{date_from:%d.%m.%y} - {date_to:%d.%m.%y}"
+    boxes = fr.locator("input[type=text], input:not([type])")
+    filled = False
+    for i in range(min(boxes.count(), 40)):
+        b = boxes.nth(i)
+        try:
+            if DATE_BOX.match(b.input_value() or ""):
+                b.fill(span)
+                b.press("Tab")
+                filled = True
+                break
+        except Exception:  # noqa: BLE001
+            continue
+    if not filled:
+        _evidence(page, folder, f"{kind}-date")
+        raise RuntimeError("the report's Date box (dd.mm.yy - dd.mm.yy) was not found")
+    _js_click_text(fr, "Check All")                 # every branch (the list may be closed: a JS click still ticks)
+    ex._settle(page, 500)
+    guard.on_report = True
+    try:
+        if not _js_click_text(fr, "Generate"):
+            raise RuntimeError("the Generate button could not be pressed")
+        ex._settle(page, 3000)
+        _js_click_text(fr, "All")                   # "Show: All" - every row on one page
+        ex._settle(page, 3000)
+    finally:
+        guard.on_report = False
+    html = fr.content()
+    (folder / f"{kind}.html").write_text(html, encoding="utf-8")
+    try:
+        rows = read_report(html.encode("utf-8"), f"{kind}.html")
+    except ValueError:
+        _evidence(page, folder, f"{kind}-table")
+        raise RuntimeError(f'the "{title}" result had no Job No table') from None
+    return [r for r in rows if r["job_date"] is None or date_from <= r["job_date"] <= date_to]
+
+
+def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True) -> dict:
+    """Log in with the spare user, read both reports, log out. {"pending": rows, "completed": rows, "report": {...}}."""
+    from playwright.sync_api import sync_playwright
+
+    from app.core.config import get_settings
+
+    st = get_settings()
+    if not (st.liveimpex_explorer_url and st.liveimpex_explorer_user and st.liveimpex_explorer_password):
+        raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+    guard = ReportGuard()
+    out: dict = {"report": {"login": "", "blocked": [], "steps": []}}
+    with ex._run_lock(Path(st.uploads_dir) / "erp_screen_map"):     # never beside a learning run
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
+            ctx = browser.new_context(viewport=ex.VIEWPORT, user_agent=ex.USER_AGENT, ignore_https_errors=True,
+                                      accept_downloads=False)
+            ctx.set_default_timeout(15_000)
+            ctx.route("**/*", guard.handle)
+            page = ctx.new_page()
+            page.on("dialog", lambda d: d.dismiss())   # never answer OK to anything
+            try:
+                ok, why = ex.do_login(page, st.liveimpex_explorer_url, st.liveimpex_explorer_user,
+                                      st.liveimpex_explorer_password, guard,
+                                      branch=(st.liveimpex_explorer_branch or "").strip())
+                out["report"]["login"] = "ok" if ok else why
+                if not ok:
+                    raise RuntimeError(f"Login failed: {why}")
+                page = ex.pick_home_page(ctx, page)
+                for kind in REPORTS:
+                    out[kind] = read_one_report(page, guard, kind, date_from, date_to, folder)
+                    out["report"]["steps"].append(f"{kind}: {len(out[kind])} rows")
+            finally:
+                out["report"]["blocked"] = guard.blocked[:50]
+                try:
+                    if guard.logged_in:
+                        ex.do_logout(page)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    ctx.close()
+                    browser.close()
+                except Exception:  # noqa: BLE001
+                    pass
+    return out
+
+
+def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: date, *, read=None) -> dict:
+    """Read both reports for the days and save them to the register. `read` replaces the ERP visit (tests)."""
+    from app.core.config import get_settings
+    from app.core.erp_job_register import save_rows
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    folder = Path(get_settings().uploads_dir) / "erp_learning" / "register" / stamp
+    folder.mkdir(parents=True, exist_ok=True)
+    got = (read or read_reports_from_erp)(date_from, date_to, folder=folder)
+    saved = {}
+    for kind in REPORTS:
+        saved[kind] = save_rows(db, tenant_id, got.get(kind) or [], report=kind, source="robot") if got.get(kind) else \
+            {"read": 0, "added": 0, "updated": 0, "matched": 0}
+    return {"from": date_from.isoformat(), "to": date_to.isoformat(), "saved": saved, "folder": str(folder),
+            "erp": got.get("report", {})}
+
+
+# ------------------------------------------------------------------------------- when it runs
+
+def request(db: Session, *, tenant_id: str, date_from: date, date_to: date, by: str, trigger: str = "manual") -> dict:
+    """Website side of "Read from Live IMPEX": a requested run for the ERP server's scheduler."""
+    from app.models.erp_learning import ErpLearningRun
+
+    busy = db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND,
+                                           ErpLearningRun.status.in_(("requested", "running"))).first()
+    if busy is not None:
+        return {"error": f"a register run is already {busy.status}"}
+    run = ErpLearningRun(kind=KIND, tenant_id=tenant_id, status="requested", counts={},
+                         report={"trigger": trigger, "by": by, "from": date_from.isoformat(), "to": date_to.isoformat()})
+    db.add(run)
+    db.commit()
+    return {"run": {"id": run.id, "status": run.status}}
+
+
+def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
+    from app.models.erp_learning import ErpLearningRun
+
+    q = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tenant_id)
+         .order_by(ErpLearningRun.created_at.desc()).limit(limit))
+    return [{"id": r.id, "status": r.status, "error": r.error, "trigger": (r.report or {}).get("trigger", ""),
+             "from": (r.report or {}).get("from"), "to": (r.report or {}).get("to"), "counts": r.counts or {},
+             "created_at": r.created_at.isoformat() if r.created_at else None,
+             "finished_at": r.finished_at.isoformat() if r.finished_at else None} for r in q]
+
+
+def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
+    """The schedule's register runs due now (Skill Studio > Switches: register_on, register_hours, India
+    time): one per customer per hour slot per day - the morning slot reads yesterday and the 7 days
+    before it again, a later slot reads today so far."""
+    from zoneinfo import ZoneInfo
+
+    from app.core.erp_learning import schedule
+    from app.models.erp_learning import ErpLearningRun
+
+    sch = schedule(db)
+    if not sch.get("register_on"):
+        return []
+    ist = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
+    hours = sorted(sch.get("register_hours") or [6, 13])
+    if ist.hour not in hours:
+        return []
+    slot = f"{ist.date().isoformat()}T{ist.hour:02d}"
+    tenants = sch.get("register_tenants") or []
+    out = []
+    for tid in tenants:
+        done = db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tid).order_by(
+            ErpLearningRun.created_at.desc()).limit(20).all()
+        if any((r.report or {}).get("slot") == slot for r in done):
+            continue
+        first = ist.hour == hours[0]
+        lo = ist.date() - timedelta(days=(30 if not done else 8) if first else 0)   # the very first run reads 30 days
+        hi = ist.date() - timedelta(days=1) if first else ist.date()
+        out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot})
+    return out

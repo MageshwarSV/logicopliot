@@ -82,3 +82,67 @@ def test_a_file_without_the_job_list_is_refused(client, db_session):
     r = client.post("/api/v1/erp-register/upload", data={"tenant_id": t.id},
                     files={"file": ("x.csv", b"name,city\nA,B\n", "text/csv")})
     assert r.status_code == 400 and "Job No" in r.json()["detail"]
+
+
+def test_the_report_guard_lets_generate_through_only_on_a_report_screen():
+    from app.core.erp_register_pull import ReportGuard
+
+    class Req:
+        method = "POST"
+        url = "https://erp.example/Reports/PendingJobs.aspx"
+        post_data = "__EVENTTARGET=ctl00%24btnGenerate&__EVENTARGUMENT="
+
+    class Route:
+        request = Req()
+        done = ""
+
+        def continue_(self):
+            self.done = "sent"
+
+        def abort(self):
+            self.done = "blocked"
+    g = ReportGuard(logged_in=True)
+    r = Route()
+    g.handle(r)
+    assert r.done == "blocked"                                          # not on a report screen: blocked as always
+    g.on_report = True
+    r = Route()
+    g.handle(r)
+    assert r.done == "sent"                                             # the report's Generate
+    Req.post_data = "__EVENTTARGET=ctl00%24btnSave&__EVENTARGUMENT="
+    r = Route()
+    g.handle(r)
+    assert r.done == "blocked"                                          # anything else stays blocked
+
+
+def test_a_robot_run_saves_both_reports_and_the_schedule_is_off_by_default(client, db_session, tmp_path, monkeypatch):
+    from app.core import erp_register_pull as pull
+    from app.core.config import get_settings
+    from app.core.erp_learning_scheduler import register_tick
+    from app.core.system_settings import get_system_settings
+    from app.models.erp_learning import ErpLearningRun
+
+    monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
+    t = make_tenant(db_session)
+    rows = reg.read_report(_html(), "x.xls")
+    out = pull.run_register_pull(db_session, t.id, date(2026, 12, 5), date(2026, 12, 5),
+                                 read=lambda a, b, folder: {"pending": rows[:2], "completed": rows[2:], "report": {}})
+    assert out["saved"]["pending"]["read"] == 2 and out["saved"]["completed"]["read"] == 1
+    assert {r.report for r in db_session.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == t.id)} == {"pending", "completed"}
+
+    assert pull.due_scheduled(db_session) == []                         # off by default
+    admin = make_user(db_session, role=SUPER_ADMIN)
+    login(client, admin.email)
+    r = client.post("/api/v1/erp-register/read", json={"tenant_id": t.id, "date_from": "2026-12-05"})
+    assert r.status_code == 200
+    assert client.post("/api/v1/erp-register/read", json={"tenant_id": t.id, "date_from": "2026-12-05"}).status_code == 409
+    ran = []
+    assert register_tick(db_session, execute=ran.append) == "register" and len(ran) == 1
+    assert db_session.get(ErpLearningRun, ran[0]).status == "running"
+
+    assert client.put("/api/v1/erp-register/schedule", json={"tenant_id": t.id, "on": True}).json()["scheduled"] is True
+    body = {"from_hour": 22, "to_hour": 6, "every_minutes": 15, "batch": 20, "streams": {"Air Import": 2}}
+    assert client.put("/api/v1/skills/learning/schedule", json=body).status_code == 200      # saving the learning schedule...
+    assert client.get("/api/v1/erp-register/runs", params={"tenant_id": t.id}).json()["scheduled"] is True   # ...keeps the register's
+    get_system_settings(db_session).erp_learning_schedule = None
+    db_session.commit()

@@ -1116,6 +1116,10 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
 
     data = payload.model_dump()
     ss = get_system_settings(db)
+    old_saved = ss.erp_learning_schedule if isinstance(ss.erp_learning_schedule, dict) else {}
+    for k in ("register_on", "register_hours", "register_tenants"):   # the register page's own settings
+        if k in old_saved:
+            data[k] = old_saved[k]
     if payload.customers is None:            # not sent: keep the saved customers
         data.pop("customers")
         old = ss.erp_learning_schedule if isinstance(ss.erp_learning_schedule, dict) else {}

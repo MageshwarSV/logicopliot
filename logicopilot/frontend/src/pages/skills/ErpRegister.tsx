@@ -20,6 +20,26 @@ export function ErpRegister() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [robot, setRobot] = useState<{ runs: api.RegisterRun[]; scheduled: boolean; hours: number[] } | null>(null);
+  const loadRuns = () => { if (tenant) api.getRegisterRuns(tenant).then(setRobot).catch(() => setRobot(null)); };
+  useEffect(() => { loadRuns(); }, [tenant]);                           // eslint-disable-line react-hooks/exhaustive-deps
+  const going = robot?.runs.find((r) => r.status === "requested" || r.status === "running");
+  useEffect(() => {                                                     // follow a robot run until it ends
+    if (!going) return;
+    const t = window.setInterval(() => { loadRuns(); load(); }, 10000);
+    return () => window.clearInterval(t);
+  }, [going?.id, going?.status]);                                       // eslint-disable-line react-hooks/exhaustive-deps
+  const readNow = async () => {
+    const f = from || data?.latest || "";
+    if (!tenant || !f) return;
+    setError("");
+    try { await api.readFromErp(tenant, f, to || f); setNote(`Asked the robot to read ${f}${to && to !== f ? ` to ${to}` : ""} from Live IMPEX - it starts within a minute.`); loadRuns(); }
+    catch (e) { setError(apiError(e, "Could not start the robot.")); }
+  };
+  const flipSchedule = async (on: boolean) => {
+    try { const r = await api.setRegisterSchedule(tenant, on); setRobot((x) => x && { ...x, scheduled: r.scheduled, hours: r.hours }); }
+    catch (e) { setError(apiError(e, "Could not change the schedule.")); }
+  };
 
   useEffect(() => {
     api.getRegisterTenants().then((ts) => {
@@ -69,6 +89,25 @@ export function ErpRegister() {
               onChange={(e) => { void upload(e.target.files); e.target.value = ""; }} />
           </label>
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900">
+        <span className="font-semibold">🤖 Robot</span>
+        <button type="button" disabled={!!going || !tenant} onClick={readNow}
+          className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200">
+          {going ? `Reading… (${going.status})` : "Read from Live IMPEX"}
+        </button>
+        <span className="text-xs text-slate-500">reads Pending + Completed Jobs for the dates below (spare read-only login; never beside a learning run)</span>
+        <label className="ml-auto flex items-center gap-2">
+          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={!!robot?.scheduled}
+            onChange={(e) => void flipSchedule(e.target.checked)} />
+          Every day at {(robot?.hours || [6, 13]).map((h) => `${String(h).padStart(2, "0")}:00`).join(" and ")}
+        </label>
+        {robot && robot.runs.length > 0 && (
+          <span className="w-full text-xs text-slate-500">Last runs: {robot.runs.slice(0, 3).map((r) => (
+            <span key={r.id} className={`mr-3 ${r.status === "failed" ? "text-rose-600" : ""}`} title={r.error || ""}>
+              {r.from}{r.to !== r.from ? `–${r.to}` : ""} {r.status}{r.status === "done" ? ` (${(r.counts.pending ?? 0) + (r.counts.completed ?? 0)} jobs)` : ""}{r.status === "failed" && r.error ? `: ${r.error.slice(0, 80)}` : ""}
+            </span>))}</span>
+        )}
       </div>
       {note && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">{note}</p>}
       {error && <p className="text-sm text-rose-600">{error}</p>}

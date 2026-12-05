@@ -334,6 +334,26 @@ def erp_learn_compare(
         db.close()
 
 
+@cli.command("erp-register-pull")
+def erp_register_pull(run_id: str = typer.Option(..., help="The requested register run (Skill Studio or the schedule)")) -> None:
+    """ERP job register: read Live IMPEX's Pending Jobs and Completed Jobs reports for the run's days
+    with the spare read-only login and save them to the register. Read only."""
+    import json
+    from datetime import date
+
+    from app.core.erp_register_pull import run_register_pull
+    from app.models.erp_learning import ErpLearningRun
+
+    db = SessionLocal()
+    try:
+        run = db.get(ErpLearningRun, run_id)
+        rep = (run.report or {}) if run else {}
+        out = run_register_pull(db, run.tenant_id, date.fromisoformat(rep["from"]), date.fromisoformat(rep["to"]))
+        typer.echo(json.dumps(out, indent=2, default=str))
+    finally:
+        db.close()
+
+
 @cli.command("erp-learn-shadow")
 def erp_learn_shadow(
     limit: int = typer.Option(0, help="Jobs this run (0 = ERP_LEARNING_BATCH)"),

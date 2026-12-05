@@ -23,3 +23,13 @@ export const uploadRegister = (tenantId: string, file: File, report = "") => {
   fd.append("file", file);
   return apiClient.post<RegisterUpload>("/erp-register/upload", fd).then((r) => r.data);
 };
+
+/** The register robot's runs (it reads the two reports in Live IMPEX itself; the ERP server runs it). */
+export interface RegisterRun { id: string; status: string; error: string; trigger: string; from: string | null; to: string | null;
+  counts: { pending?: number; completed?: number; matched?: number }; created_at: string | null; finished_at: string | null }
+export const getRegisterRuns = (tenantId: string) =>
+  apiClient.get<{ runs: RegisterRun[]; scheduled: boolean; hours: number[] }>("/erp-register/runs", { params: { tenant_id: tenantId } }).then((r) => r.data);
+export const readFromErp = (tenantId: string, from: string, to: string) =>
+  apiClient.post("/erp-register/read", { tenant_id: tenantId, date_from: from, date_to: to }).then((r) => r.data);
+export const setRegisterSchedule = (tenantId: string, on: boolean) =>
+  apiClient.put<{ scheduled: boolean; hours: number[] }>("/erp-register/schedule", { tenant_id: tenantId, on }).then((r) => r.data);
