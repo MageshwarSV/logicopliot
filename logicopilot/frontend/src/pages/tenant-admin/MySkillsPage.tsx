@@ -41,6 +41,20 @@ const REVS: { key: Rev; label: string; icon: string; title: string; glyph: strin
   { key: "team", label: "Created by Your Team", icon: "✍️", title: "Team Skills – Drafts", glyph: "pencil", sub: "Skills your team has created. Test and send for approval." },
 ];
 const revOf = (r: MySkill): Rev => (r.origin === "learned" ? "learned" : "team");
+/** Who made a skill, shown in its own colour on Live Skills: built into Cargora, learned by Cargora from
+ *  the ERP, created by the customer's team, or set by the Cargora team for every customer. */
+type Kind = "builtin" | "learned" | "team" | "cargora";
+const KINDS: { key: Kind; label: string; tone: string }[] = [
+  { key: "builtin", label: "Built-in", tone: "bg-slate-100 text-slate-700 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700" },
+  { key: "learned", label: "Learned by Cargora", tone: "bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200 dark:bg-fuchsia-500/10 dark:text-fuchsia-300 dark:ring-fuchsia-500/30" },
+  { key: "team", label: "Created by Your Team", tone: "bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/30" },
+  { key: "cargora", label: "Cargora team", tone: "bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-500/30" },
+];
+const kindOf = (r: MySkill): Kind => (r.origin === "builtin" ? "builtin" : !r.own ? "cargora" : r.origin === "learned" ? "learned" : "team");
+function KindChip({ r }: { r: MySkill }) {
+  const k = KINDS.find((x) => x.key === kindOf(r))!;
+  return <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${k.tone}`}>{k.label}</span>;
+}
 const catOf = (r: MySkill): Cat => (!r.own && (r.origin !== "builtin" || !r.tenant_id) ? "trade" : r.party_name ? "client" : r.stream ? "stream" : "company");
 const tabOf = (r: MySkill): Exclude<Tab, "requests"> =>
   r.status === "approved" ? "live" : r.status === "retired" ? "retired" : r.waiting?.kind === "approve" ? "waiting" : "todo";
@@ -197,13 +211,15 @@ export function MySkillsPage() {
   const [fType, setFType] = useState("");
   const [fClient, setFClient] = useState("");
   const [fStatus, setFStatus] = useState<"active" | "stopped" | "all">("active");      // Live Skills only
-  useEffect(() => { setFq(""); setFType(""); setFClient(""); }, [location.pathname]);
+  const [fKind, setFKind] = useState<"" | Kind>("");                                     // Live Skills only
+  useEffect(() => { setFq(""); setFType(""); setFClient(""); setFKind(""); }, [location.pathname]);
   const typeOptions = [...new Set(baseList.map((r) => r.stream).filter(Boolean))].sort();
   const clientOptions = [...new Set(baseList.map((r) => r.party_name).filter(Boolean))].sort();
   const list = baseList.filter((r) => {
     const words = fq.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const hay = `${r.simple?.title || ""} ${r.title} ${r.plain} ${r.job_field_display || ""} ${r.party_name || ""}`.toLowerCase();
     if (tab === "live" && fStatus !== "all" && (fStatus === "active") !== (r.origin === "builtin" || r.active)) return false;
+    if (tab === "live" && fKind && kindOf(r) !== fKind) return false;
     return words.every((w) => hay.includes(w)) && (!fType || (fType === "-" ? !r.stream : r.stream === fType))
       && (!fClient || (fClient === "-" ? !r.party_name : r.party_name === fClient));
   });
@@ -369,17 +385,26 @@ export function MySkillsPage() {
               : <>
               {(baseList.length > 0 || tab === "live") && <FilterBar q={fq} setQ={setFq} type={fType} setType={setFType} client={fClient} setClient={setFClient} types={typeOptions} clients={clientOptions}
                 anyNoType={baseList.some((r) => !r.stream)} anyNoClient={baseList.some((r) => !r.party_name)} wide={tab === "live"}
-                extra={tab === "live" ? <select className="h-12 appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-10 text-sm font-semibold text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  value={fStatus} onChange={(e) => setFStatus(e.target.value as "active" | "stopped" | "all")}>
-                  <option value="active">Status: Active</option><option value="stopped">Status: Stopped</option><option value="all">Status: All</option></select> : undefined} />}
+                extra={tab === "live" ? <>
+                  <label className="relative">
+                    <select className="h-12 appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-10 text-sm font-semibold text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      value={fKind} onChange={(e) => { const k = e.target.value as "" | Kind; setFKind(k); if (k === "builtin" && !showBuiltin) toggleBuiltin(); }}>
+                      <option value="">Type: All</option>{KINDS.map((k) => <option key={k.key} value={k.key}>Type: {k.label}</option>)}</select>
+                    <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  </label>
+                  <label className="relative">
+                    <select className="h-12 appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-10 text-sm font-semibold text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      value={fStatus} onChange={(e) => setFStatus(e.target.value as "active" | "stopped" | "all")}>
+                      <option value="active">Status: Active</option><option value="stopped">Status: Stopped</option><option value="all">Status: All</option></select>
+                    <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  </label>
+                  <label className={`flex h-12 cursor-pointer items-center gap-2 rounded-xl border px-4 text-sm font-semibold shadow-sm ${showBuiltin ? "border-violet-400 bg-violet-50 text-violet-800 dark:bg-violet-500/10 dark:text-violet-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
+                    <input type="checkbox" className="h-4 w-4 accent-violet-600" checked={showBuiltin} onChange={() => { if (showBuiltin && fKind === "builtin") setFKind(""); toggleBuiltin(); }} />
+                    Show built-in skills{showBuiltin && builtin ? ` (${builtin.filter((r) => !cat || catOf(r) === cat).length})` : ""}</label>
+                </> : undefined} />}
               {tab === "live" ? <>
                 <LiveTable rows={list} card={(r, i) => cardFor(r, i)} speaking={speaking} onListen={supported ? listen : undefined} head={head} busy={busy} onStop={stop} onResume={resume} />
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                  <span>When two skills disagree on a job, the narrowest wins: <b>one client</b> › <b>shipment type</b> › <b>your company</b> › <b>all companies</b>.</span>
-                  <label className="ml-auto flex cursor-pointer items-center gap-1.5 font-semibold">
-                    <input type="checkbox" checked={showBuiltin} onChange={toggleBuiltin} />
-                    Show built-in skills{showBuiltin && builtin ? ` (${builtin.filter((r) => !cat || catOf(r) === cat).length})` : ""}</label>
-                </div>
+                <p className="text-xs text-slate-500">When two skills disagree on a job, the narrowest wins: <b>one client</b> › <b>shipment type</b> › <b>your company</b> › <b>all companies</b>.</p>
               </>
               : list.length === 0 ? <p className="text-sm text-slate-400">{baseList.length ? "No skill matches the search." : tab === "todo" ? "Nothing to review right now." : "None."}</p>
               : (tab === "todo" ? reviewGroups(list) : [{ key: "all", head: "", rows: list }]).map((grp) => (
@@ -473,7 +498,7 @@ function FilterBar({ q, setQ, type, setType, client, setClient, types, clients, 
         </select>
         <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
       </label>
-      {extra && <label className="relative">{extra}<Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /></label>}
+      {extra}
     </div>
   );
 }
@@ -657,7 +682,8 @@ function LiveTable({ rows, card, speaking, onListen, head, busy, onStop, onResum
                 <tr key={r.id} className="border-b border-slate-100 align-middle last:border-0 hover:bg-violet-50/40 dark:border-slate-800 dark:hover:bg-violet-500/5">
                   <td className="px-5 py-4 font-semibold text-slate-700 dark:text-slate-200">{n}</td>
                   <td className="max-w-sm py-4 pr-4">
-                    <button type="button" className="text-left text-base font-bold text-slate-900 hover:text-violet-700 dark:text-slate-50" onClick={() => setOpen(open === r.id ? null : r.id)}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
+                    <KindChip r={r} />
+                    <button type="button" className="mt-1 block text-left text-base font-bold text-slate-900 hover:text-violet-700 dark:text-slate-50" onClick={() => setOpen(open === r.id ? null : r.id)}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
                     {what && <p className="text-slate-600 dark:text-slate-300">{what}</p>}
                   </td>
                   <td className="py-4 pr-4">
@@ -674,9 +700,8 @@ function LiveTable({ rows, card, speaking, onListen, head, busy, onStop, onResum
                     {r.use?.last_at ? <span className="flex items-center gap-2"><Icon name="calendar" className="h-5 w-5 text-slate-500" />{formatDateTime(r.use.last_at)}</span> : <span className="text-slate-400">Not used yet</span>}</td>
                   <td className="py-4 pr-4 text-right text-base font-semibold tabular-nums text-slate-800 dark:text-slate-100">{(r.use?.jobs || 0).toLocaleString()}</td>
                   <td className="py-4 pr-4">
-                    <span className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold ${r.origin === "builtin" ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                      : active ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"}`}>
-                      {r.origin === "builtin" ? "Built-in" : active ? <><Icon name="check" className="h-4 w-4" />Active</> : <><Icon name="x" className="h-4 w-4" />Stopped</>}</span>
+                    <span className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold ${active ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"}`}>
+                      {active ? <><Icon name="check" className="h-4 w-4" />Active</> : <><Icon name="x" className="h-4 w-4" />Stopped</>}</span>
                   </td>
                   <td className="relative py-4 pr-4 text-right">
                     <button type="button" aria-label="More actions" className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" onClick={() => setMenu(menu === r.id ? null : r.id)}><Icon name="dots" className="h-6 w-6" /></button>
