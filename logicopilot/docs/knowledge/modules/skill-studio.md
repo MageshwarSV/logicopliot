@@ -145,8 +145,8 @@ hand in the ERP. Filled from Live IMPEX's own reports - *Reports > Custom Cleari
 (several files at once; xls, xlsx, csv or the ERP's HTML export). A job created on a day is in one of
 the two reports, so both together are every job of that day. One row per ERP job number (uploading
 again updates it, never duplicates); a row is matched to the Cargora job whose ERP job number (read
-back after entry) is the same. The page shows, for any job-date range (quick picks Today, Yesterday, This week, Last week, This month,
-Last month - weeks start on Monday - or a custom range; it opens on the newest day):
+back after entry) is the same. The page shows, for any job-date range (quick picks Today, Yesterday, This Week, Last Week, This Month,
+Last Month - weeks start on Monday - or Custom dates; it opens on the newest day):
 jobs in the ERP, created by Cargora, made by hand, Cargora's share; by shipment type (from the
 report's Type and Mode) and by branch (the start of the job number); and the list of hand-made jobs.
 Nothing in the upload reaches the ERP. **Robot:** *Read from Live IMPEX* asks the ERP server to read
@@ -171,7 +171,8 @@ own) show the ERP job register as a report: jobs in the ERP, created by Cargora,
 share; by branch and by shipment type (bars), by branch × shipment type, by client (most typed by hand
 first, and how many clients sent nothing through Cargora), day by day, how many jobs reached Cargora and
 went into the ERP, the ERP jobs typed by hand although Cargora had the same invoice number, and the list
-of hand-made jobs. It opens on the last 7 days with data (any range up to 3 months) and shows when the
+of hand-made jobs. It opens on the last 7 days with data; the Job date drop-down gives Today, Yesterday, This Week,
+Last Week, This Month, Last Month (weeks start on Monday) or Custom dates (any range up to 3 months) and shows when the
 ERP was last read - every morning and midday once the register's daily schedule is on.
 
 ## Settings
