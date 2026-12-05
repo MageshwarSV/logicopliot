@@ -90,7 +90,9 @@ shows the original words, the English and plays the recording.
 A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a 4-step wizard:
 1. **Shipment Type** - Air Import, Sea Export…, busiest first, with their job counts.
 2. **Customer** - one client from their own jobs (the importer on import jobs, the exporter on
-   export jobs), searched and sorted by jobs; or every customer of that shipment type.
+   export jobs), searched and sorted by jobs; or every customer of that shipment type. Spellings of
+   one client count as one ("(I) PVT LTD", "(INDIA) PRIVATE LIMITED", "INDIA PRIV LIMITED"), and a
+   skill for that client applies to every spelling of it on the jobs.
 3. **Skill Details** - say or type what to do (English or Tamil), pick the job-screen field, the
    value, and whether it is used **always** or **only when the documents leave it empty**.
 4. **Review & Apply** - the skill is saved and tested on the recent jobs at once; then *Send for

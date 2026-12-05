@@ -283,3 +283,17 @@ def test_built_in_skills_only_cargoras_and_this_companys(client, db_session, mon
     got = client.get("/api/v1/my-skills/builtin").json()["rules"]
     assert [r["id"] for r in got] == ["builtin:code1", "builtin:tpl-mine"]                 # never another company's
     assert all(r["builtin"]["where"] == "" and r["own"] is False and r["can_work"] is False for r in got)
+
+
+def test_every_spelling_of_a_client_is_one_client_and_a_client_skill_follows_them_all():
+    """6 Dec 2026: FLEXTRONICS ... (INDIA) PRIVATELIMITED, (I) PVT LTD. and INDIA PRIV LIMITED were three clients."""
+    from app.core.skill_apply import _importer_matches
+    from app.core.skill_party import client_key
+
+    forms = ["FLEXTRONICS TECHNOLOGIES (INDIA) PRIVATELIMITED", "FLEXTRONICS TECHNOLOGIES (I) PVT LTD.",
+             "FLEXTRONICS TECHNOLOGIES INDIA PRIV LIMITED"]
+    assert len({client_key(f) for f in forms}) == 1
+    assert client_key("JUNIPER NETWORKS SOLUTION INDIA PVT. LTD.") == client_key("JUNIPER NETWORKS SOLUTION INDIA PVT")
+    assert _importer_matches(forms[0], forms[1]) and _importer_matches(forms[2], forms[0])
+    assert not _importer_matches("JUNIPER NETWORKS SOLUTION INDIA PVT LTD", "FLEXTRONICS TECHNOLOGIES (I) PVT LTD.")
+    assert client_key("NOKIA SOLUTIONS & NETWORKS INDIA PVT LTD") == client_key("NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED")

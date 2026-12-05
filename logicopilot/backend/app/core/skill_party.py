@@ -79,10 +79,25 @@ def streams(db: Session, tenant_id: str) -> list[dict]:
     return sorted(out.values(), key=lambda x: (-x["jobs"], x["stream"]))
 
 
+_LEGAL = {"PRIVATE", "LIMITED", "LLP", "COMPANY", "INCORPORATED", "CORPORATION", "PLC", "GMBH", "AND"}
+
+
+def client_key(name: str | None) -> str:
+    """One key for every spelling of a client (6 Dec 2026: FLEXTRONICS ... (INDIA) PRIVATELIMITED,
+    (I) PVT LTD. and INDIA PRIV LIMITED were three clients): norm_company, then "(I)" = INDIA, glued
+    PRIVATELIMITED split, and the legal words (Private, Limited, LLP, Company...) left out. For
+    grouping clients and matching a client skill only - ERP name matching keeps norm_company."""
+    from app.core.auto_erp_match import norm_company
+
+    s = norm_company(name).replace("PRIVATELIMITED", "PRIVATE LIMITED").replace("PVTLTD", "PRIVATE LIMITED")
+    words = ["INDIA" if w == "I" else w for w in s.split()]
+    return " ".join(w for w in words if w not in _LEGAL)
+
+
 def clients(db: Session, tenant_id: str, stream: str, q: str = "", limit: int = 30) -> list[dict]:
     """The clients on the company's jobs of one stream, most jobs first: [{name, jobs}]. Names that
-    differ only in spelling (Pvt / Private, dots) count as one, shown in their most common form."""
-    from app.core.auto_erp_match import norm_company
+    differ only in spelling (Pvt / Private, (I) / India, dots) count as one (client_key), shown in
+    their most common form."""
     from app.models.job import Job
 
     gids = [g.id for g in stream_groups(db, tenant_id, stream)]
@@ -94,13 +109,13 @@ def clients(db: Session, tenant_id: str, stream: str, q: str = "", limit: int = 
     seen: dict[str, dict] = {}
     for jid in ids:
         name = party_from(vals.get(jid, {}), stream)
-        key = norm_company(name)
+        key = client_key(name)
         if not key:
             continue
         x = seen.setdefault(key, {"jobs": 0, "forms": {}})
         x["jobs"] += 1
         x["forms"][name] = x["forms"].get(name, 0) + 1
-    words = [w for w in norm_company(q).split() if w]
+    words = [w for w in client_key(q).split() if w]
     rows = []
     for key, x in seen.items():
         if words and not all(w in key for w in words):
