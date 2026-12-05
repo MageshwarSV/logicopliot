@@ -53,7 +53,8 @@ sortable table with **Created At**, and **+ New Tenant Admin**. The **⋯** menu
 
 ## 2. How to manage templates (All Templates)
 1. Open **Templates → All Templates**. Search, filter by **Tenant**, sort the columns; each name
-   shows **Created: dd-Mon-yyyy**.
+   shows **Created: dd-Mon-yyyy**. The **Jobs** column shows how many jobs have run on each template
+   (every status); click its heading to sort busiest first.
 2. The **⋯** menu on a row: **View / Edit**, **Document Processing** (that template's processing
    settings - section 4), **Rename**, **Duplicate** (to the same or another tenant) and **Delete**.
 3. **New Template** opens template creation in a new browser tab.
