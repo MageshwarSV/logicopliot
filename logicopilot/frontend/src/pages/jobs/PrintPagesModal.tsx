@@ -218,9 +218,9 @@ export function PrintPagesModal({
               // every refusal read "Could not draw the e-docket." (5 Dec 2026).
               const said = typeof (err as { message?: unknown })?.message === "string"
                 ? (err as { message: string }).message : "";
-              throw new Error(said.startsWith("E-Docket:")
+              throw Object.assign(new Error(said.startsWith("E-Docket:")
                 ? said.slice("E-Docket:".length).trim()
-                : "Could not draw the e-docket.");
+                : "Could not draw the e-docket."), { fromDocket: true });
             })
           : Promise.resolve([] as string[]),
       ]);
@@ -253,7 +253,9 @@ export function PrintPagesModal({
         setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 5 * 60 * 1000);
       }
     } catch (err) {
-      let msg = err instanceof Error && err.message.includes("e-docket") ? err.message : "Could not build the PDF.";
+      // The docket's own reason ("Tick a scope for ...") is shown as it is - it was matched on
+      // the word "e-docket", which the real reason does not contain.
+      let msg = (err as { fromDocket?: boolean })?.fromDocket ? (err as Error).message : "Could not build the PDF.";
       if (axios.isAxiosError(err) && err.response?.data instanceof Blob) {
         try { msg = JSON.parse(await err.response.data.text()).detail ?? msg; } catch { /* keep default */ }
       }
