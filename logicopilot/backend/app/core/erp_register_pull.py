@@ -135,6 +135,20 @@ def _evidence(page, folder: Path, name: str) -> None:
             continue
 
 
+def _wait_rows(fr, page, timeout_s: float = 60) -> None:
+    """Until the report shows job rows (a cell with an ERP job number) or says it has none."""
+    end = time.time() + timeout_s
+    while time.time() < end:
+        try:
+            if fr.evaluate("""() => [...document.querySelectorAll('td,a')].some(e =>
+                    /^[A-Z]{2,5}\\/[A-Z]{1,4}\\/\\w+\\/\\d{2}-\\d{2}$/.test((e.innerText || '').trim()))
+                || /no record|no data/i.test(document.body.innerText || '')"""):
+                return
+        except Exception:  # noqa: BLE001 - the page is reloading after the post
+            pass
+        ex._settle(page, 1000)
+
+
 def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path) -> list[dict]:
     """Open one report, set the days and every branch, Generate, Show All, and read its rows."""
     from app.core.erp_job_register import read_report
@@ -163,31 +177,48 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
         except Exception:  # noqa: BLE001
             pass
         raise RuntimeError(f'the "{title}" screen did not show its Generate button')
-    span = f"{date_from:%d.%m.%y} - {date_to:%d.%m.%y}"
-    boxes = fr.locator("input[type=text], input:not([type])")
-    filled = False
-    for i in range(min(boxes.count(), 40)):
-        b = boxes.nth(i)
-        try:
-            if DATE_BOX.match(b.input_value() or ""):
-                b.fill(span)
-                b.press("Tab")
-                filled = True
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    if not filled:
-        _evidence(page, folder, f"{kind}-date")
-        raise RuntimeError("the report's Date box (dd.mm.yy - dd.mm.yy) was not found")
-    _js_click_text(fr, "Check All")                 # every branch (the list may be closed: a JS click still ticks)
+    lo, hi = f"{date_from:%d.%m.%y}", f"{date_to:%d.%m.%y}"
+    span = f"{lo} - {hi}"
+    # The Date box is READ-ONLY (Live IMPEX: <input id="dtDocDate_dtrange" readonly>, seen 6 Dec 2026):
+    # it is set through its calendar pop-up - the "from" (<prefix>_minDt) and "to" (<prefix>_maxDt)
+    # boxes and its OK (<prefix>custom) - exactly as a person does. The first range box on the screen
+    # is the job date (Completed Jobs has a Milestone Date after it).
+    got = fr.evaluate(
+        """([lo, hi]) => {
+            const box = [...document.querySelectorAll('input[id$="_dtrange"]')][0];
+            if (!box) return {err: 'no date range box'};
+            const p = box.id.replace(/_dtrange$/, '');
+            const a = document.getElementById(p + '_minDt'), b = document.getElementById(p + '_maxDt');
+            const ok = document.getElementById(p + 'custom');
+            if (!a || !b || !ok) return {err: 'no calendar from/to/OK for ' + p, before: box.value};
+            const before = box.value;
+            a.value = lo; if (a.onblur) a.onblur(); b.value = hi; if (b.onblur) b.onblur();
+            ok.click();
+            return {id: box.id, before, after: box.value};
+        }""", [lo, hi])
+    if not isinstance(got, dict) or got.get("err") or (got.get("after") or "").replace(" ", "") != span.replace(" ", ""):
+        _evidence(fr.page, folder, f"{kind}-date")
+        raise RuntimeError(f"the report's Date could not be set to {span}: {got}")
+    # every branch: tick each branch box (the list's own Check All link when there is one)
+    _js_click_text(fr, "Check All")
+    ticked = fr.evaluate(
+        """() => {
+            const boxes = [...document.querySelectorAll('input[type=checkbox][name*="chkLstBranch"]')];
+            boxes.forEach(c => { if (!c.checked) { c.click(); } });
+            return {all: boxes.length, ticked: boxes.filter(c => c.checked).length};
+        }""")
+    if not ticked or not ticked.get("all") or ticked.get("ticked") != ticked.get("all"):
+        _evidence(fr.page, folder, f"{kind}-branch")
+        raise RuntimeError(f"not every branch could be ticked: {ticked}")
     ex._settle(page, 500)
     guard.on_report = True
     try:
         if not _js_click_text(fr, "Generate"):
             raise RuntimeError("the Generate button could not be pressed")
-        ex._settle(page, 3000)
-        _js_click_text(fr, "All")                   # "Show: All" - every row on one page
-        ex._settle(page, 3000)
+        _wait_rows(fr, page)
+        if _js_click_text(fr, "All"):               # "Show: All" - every row on one page
+            ex._settle(page, 1500)
+            _wait_rows(fr, page)
     finally:
         guard.on_report = False
     html = fr.content()
@@ -201,7 +232,7 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
     try:
         rows = read_report(html.encode("utf-8"), f"{kind}.html")
     except ValueError:
-        _evidence(page, folder, f"{kind}-table")
+        _evidence(fr.page, folder, f"{kind}-table")
         raise RuntimeError(f'the "{title}" result had no Job No table') from None
     return [r for r in rows if r["job_date"] is None or date_from <= r["job_date"] <= date_to]
 
