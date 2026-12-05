@@ -331,6 +331,8 @@ export function ErpScreenMapView() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const importRef = useRef<HTMLInputElement>(null);
+  const [moving, setMoving] = useState("");
 
   useEffect(() => {
     Promise.all([mapApi.getMeta(), mapApi.listMaps()])
@@ -364,6 +366,44 @@ export function ErpScreenMapView() {
     }
     return [...out.entries()];
   }, [detail, q]);
+
+  async function onExport() {
+    if (!mapId) return;
+    setError(""); setNotice(""); setMoving("export");
+    try {
+      const { blob, filename } = await mapApi.exportMap(mapId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      setNotice(`Downloaded ${filename}. On the other server open ERP screen map > Import a map and choose this file.`);
+    } catch (err) {
+      setError(errText(err, "Could not export the map"));
+    } finally {
+      setMoving("");
+    }
+  }
+
+  async function onImport(file: File | undefined) {
+    if (importRef.current) importRef.current.value = "";
+    if (!file) return;
+    if (!window.confirm("Load this map? If this server already has a map for the same ERP, site and customer, its screens, fields, meanings and work paths are replaced by the file's.")) return;
+    setError(""); setNotice(""); setMoving("import");
+    try {
+      const r = await mapApi.importMap(file);
+      const c = r.counts;
+      setNotice(`${r.replaced ? "Map replaced" : "Map added"}: ${c.screens} screens, ${c.elements} fields / buttons, ${c.links} links, ${c.work_paths} work paths, ${c.screenshots} screenshots.`
+        + (r.customer_missing ? " The customer in the file is not on this server, so the map is not tied to a customer." : r.customer ? ` Customer: ${r.customer}.` : ""));
+      const list = await mapApi.listMaps();
+      setMaps(list);
+      setMapId(r.map_id);
+      if (r.map_id === mapId) loadDetail();
+    } catch (err) {
+      setError(errText(err, "Could not import the map"));
+    } finally {
+      setMoving("");
+    }
+  }
 
   async function onFile(file: File | undefined) {
     if (!file || !mapId) return;
@@ -414,6 +454,17 @@ export function ErpScreenMapView() {
               </select>
             </label>
             <button type="button" className={btnGhost} onClick={() => setShowNew((v) => !v)}><PlusIcon className="h-4 w-4" />Start a map</button>
+            <button type="button" className={btnGhost} disabled={!!moving} onClick={() => importRef.current?.click()}
+                    title="Load a map exported from another Cargora server (e.g. SIT)">
+              <UploadIcon className="h-4 w-4" />{moving === "import" ? "Importing…" : "Import a map"}
+            </button>
+            <input ref={importRef} type="file" accept=".zip,application/zip" className="hidden" onChange={(e) => onImport(e.target.files?.[0])} />
+            {mapId && (
+              <button type="button" className={btnGhost} disabled={!!moving} onClick={onExport}
+                      title="Download this map (screens, fields, meanings, screenshots) to load on another Cargora server">
+                <LayersIcon className="h-4 w-4" />{moving === "export" ? "Exporting…" : "Export"}
+              </button>
+            )}
             {mapId && (
               <>
                 <button type="button" className={btnGhost} onClick={() => fileRef.current?.click()} title="Load a snapshot JSON file (the explorer's output format)">

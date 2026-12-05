@@ -12,17 +12,20 @@ Nothing here connects to any ERP: it reads and writes the map's own tables only.
   PATCH /erp-screen-map/screens/{id}           a person's review: meaning, note, reviewed
   PATCH /erp-screen-map/elements/{id}          a person's review: meaning, standard field, safe / blocked
   GET   /erp-screen-map/screens/{id}/screenshot  the explorer's screenshot of the screen
+  GET   /erp-screen-map/maps/{id}/export       the whole map as one .zip (any ERP) - to copy it to another server
+  POST  /erp-screen-map/import                 load such a .zip (same ERP + site + customer = replaced)
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core import erp_map_transfer
 from app.core import erp_screen_map as esm
 from app.core.deps import get_db, require_role
 from app.core.skill_library import STANDARD_FIELDS
@@ -286,3 +289,24 @@ def patch_element(element_id: str, payload: ElementPatch, db: Session = Depends(
     db.commit()
     db.refresh(e)
     return _element_out(e)
+
+
+@router.get("/maps/{map_id}/export")
+def export_map(map_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> Response:
+    """The whole map (screens, fields, meanings, links, work paths, screenshots) as one .zip."""
+    m = _get_map(db, map_id)
+    data, _counts = erp_map_transfer.export_map(db, m)
+    safe = "".join(ch if ch.isalnum() else "-" for ch in f"{m.erp_name} {m.site_label}").strip("-").lower() or "erp-map"
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="erp-map-{safe}.zip"'})
+
+
+@router.post("/import")
+async def import_map(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Load a map exported from another server. The customer is matched by name; a map for the same
+    ERP + site + customer is replaced (keeps its id), otherwise a new map is made."""
+    data = await file.read(erp_map_transfer.MAX_ZIP + 1)
+    try:
+        return erp_map_transfer.import_map(db, data, started_by_name=user.full_name or user.email)
+    except erp_map_transfer.TransferError as e:
+        raise HTTPException(status_code=400, detail=str(e))
