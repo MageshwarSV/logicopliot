@@ -209,8 +209,22 @@ def _execute_register(run_id: str) -> None:
 
     cmd = [sys.executable, "-m", "app.cli", "erp-register-pull", "--run-id", run_id]
     status, error, result = "failed", "", None
+    timeout = 30 * 60
+    try:                                       # about 5 minutes a day (7 branches x 2 reports), 30 minutes at least
+        from datetime import date as _d
+
+        db0 = SessionLocal()
+        try:
+            r0 = db0.get(ErpLearningRun, run_id)
+            rep0 = (r0.report or {}) if r0 else {}
+            days = (_d.fromisoformat(rep0["to"]) - _d.fromisoformat(rep0["from"])).days + 1
+            timeout = max(timeout, days * 5 * 60 + 10 * 60)
+        finally:
+            db0.close()
+    except Exception:  # noqa: BLE001
+        pass
     try:
-        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=30 * 60, env={**os.environ})
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=timeout, env={**os.environ})
         out = (p.stdout or "").strip()
         result = _last_json(out)
         if p.returncode != 0 or result is None:
@@ -218,7 +232,7 @@ def _execute_register(run_id: str) -> None:
         else:
             status = "done"
     except subprocess.TimeoutExpired:
-        error = "stopped after 30 minutes"
+        error = f"stopped after {timeout // 60} minutes - the days read before that are saved"
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {str(exc)[:300]}"
     db = SessionLocal()
