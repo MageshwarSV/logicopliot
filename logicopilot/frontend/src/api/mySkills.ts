@@ -57,6 +57,7 @@ export const testMySkill = (id: string) =>
   apiClient.post<{ result: TestResult; rule: MySkill }>(`/my-skills/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
 const act = (id: string, what: "submit" | "retire" | "stop" | "resume" | "not-for-skills", note = "") =>
   apiClient.post<MySkill>(`/my-skills/${id}/${what}`, { note }).then((r) => r.data);
+export const deleteMySkill = (id: string) => apiClient.delete<{ deleted: string }>(`/my-skills/${id}`).then((r) => r.data);
 export const submitMySkill = (id: string, note = "") => act(id, "submit", note);
 export const retireMySkill = (id: string, note = "") => act(id, "retire", note);
 export const stopMySkill = (id: string, note = "") => act(id, "stop", note);

@@ -27,12 +27,12 @@ type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
  *  skills on new jobs. */
 type View = "overview" | "teach" | Tab | "use";
 const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live", "retired", "requests", "use"]);
-/** Live skills, by who they cover - the narrowest wins on a job: client > stream > whole company > Cargora-wide. */
+/** Live skills, by who they cover - the narrowest wins on a job: client > stream > whole company > Trade-wide. */
 type Cat = "trade" | "company" | "stream" | "client";
 const CATS: { key: Cat; label: string; icon: string; sub: string }[] = [
-  { key: "trade", label: "Cargora-wide", icon: "🌐", sub: "Every Cargora customer - set by the Cargora team, read-only here." },
+  { key: "trade", label: "Trade-wide", icon: "🌐", sub: "Every Cargora customer - set by the Cargora team, read-only here." },
   { key: "company", label: "Whole company", icon: "🏢", sub: "All of your company's jobs." },
-  { key: "stream", label: "By stream", icon: "✈️", sub: "All jobs of one stream, e.g. Air Import." },
+  { key: "stream", label: "By shipment type", icon: "✈️", sub: "All jobs of one shipment type, e.g. Air Import." },
   { key: "client", label: "By client", icon: "👤", sub: "Only one client's jobs (the importer, or an export job's exporter)." },
 ];
 const catOf = (r: MySkill): Cat => (!r.own && (r.origin !== "builtin" || !r.tenant_id) ? "trade" : r.party_name ? "client" : r.stream ? "stream" : "company");
@@ -190,6 +190,11 @@ export function MySkillsPage() {
     if (window.confirm(`Set "${r.title}" aside as not right?\n\nIt never ran on a job, so nothing changes on your jobs.`))
       void run(`retire:${r.id}`, () => api.retireMySkill(r.id), "Could not set the skill aside.");
   };
+  const remove = (r: MySkill) => {
+    const learnedNote = r.origin === "learned" ? "\n\nCargora may suggest it again if your ERP keeps showing the same change - use \"Not right\" to keep it out." : "";
+    if (window.confirm(`Delete "${r.title}"?\n\nIt is not live, so no job changes.${learnedNote}`))
+      void run(`delete:${r.id}`, () => api.deleteMySkill(r.id), "Could not delete the skill.");
+  };
   const stop = (r: MySkill) => {
     const note = ask(`Stop "${r.title}" now?\n\nIt stops filling new jobs at once. The Cargora team reviews the stop.\n\nWhat is wrong? (optional)`);
     if (note !== null) void run(`stop:${r.id}`, () => api.stopMySkill(r.id, note), "Could not stop the skill.");
@@ -316,7 +321,7 @@ export function MySkillsPage() {
 
             {view === "live" && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-100/70 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-                <span>When two skills disagree on a job, the narrowest wins: <b>client</b> › <b>stream</b> › <b>whole company</b> › <b>Cargora-wide</b>.</span>
+                <span>When two skills disagree on a job, the narrowest wins: <b>client</b> › <b>shipment type</b> › <b>whole company</b> › <b>Trade-wide</b>.</span>
                 <label className="ml-auto flex cursor-pointer items-center gap-1.5 font-semibold">
                   <input type="checkbox" checked={showBuiltin} onChange={toggleBuiltin} />
                   Show built-in skills{showBuiltin && builtin ? ` (${builtin.filter((r) => !cat || catOf(r) === cat).length})` : ""}</label>
@@ -339,7 +344,7 @@ export function MySkillsPage() {
                         : `Use Cargora's fix for "${r.title}"?\n\nThe skill changes and goes back to draft: test it again and send it for approval.`)) return;
                       void run(`proposal:${r.id}`, () => api.decideMyProposal(r.id, use), "Could not save the decision.");
                     }}
-                    onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => { setEditing(r); setTab("teach"); }} onRetire={() => retire(r)}
+                    onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => { setEditing(r); setTab("teach"); }} onRetire={() => retire(r)} onDelete={() => remove(r)}
                     onStop={() => stop(r)} onResume={() => resume(r)} onNever={() => never(r)}
                     onWithdraw={r.waiting && r.waiting.kind !== "stop" && (head || r.mine) ? () => withdraw(r.waiting as { id: string }) : undefined}
                     onForward={myTeamReq ? () => forward(myTeamReq) : undefined} onSendBack={myTeamReq ? () => sendBack(myTeamReq) : undefined} />
@@ -400,10 +405,10 @@ function Summary({ rules }: { rules: MySkill[] }) {
   );
 }
 
-function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
+function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onDelete, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
   n: number; r: MySkill; head: boolean; busy: string | null; shown: boolean; onShow: () => void; onTest: () => void; onSubmit: () => void;
   onListen?: () => void; speaking?: boolean; onProposal: (use: boolean) => void;
-  onChange: () => void; onRetire: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
+  onChange: () => void; onRetire: () => void; onDelete: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
   onWithdraw?: () => void; onForward?: () => void; onSendBack?: () => void;
 }) {
   const learned = r.origin === "learned";
@@ -434,7 +439,7 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
         </div>
       ) : r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-        {r.template_name ? <span>Template: <b>{r.template_name}</b></span> : r.stream && <span>Work: <b>{r.stream}</b></span>}
+        {r.template_name ? <span>Template: <b>{r.template_name}</b></span> : r.stream && <span>Shipment Type: <b>{r.stream}</b></span>}
         {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}
         {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b>
           {r.origin !== "builtin" && <span className="text-slate-400"> · {r.then.only_if_empty ? "only when the documents leave it empty" : "always"}</span>}</span>}
@@ -470,6 +475,9 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
             {r.can_work && r.status === "draft" && free && !learned && <button type="button" className={btn} onClick={onChange}>Change</button>}
             {r.can_work && draft && free && <button type="button" className={btn} onClick={onRetire}>Not right</button>}
             {onWithdraw && <button type="button" className={btn} onClick={onWithdraw}>Take back</button>}
+            {r.can_work && r.status !== "approved" && free && (
+              <button type="button" className={btnDanger} disabled={busy === `delete:${r.id}`} onClick={onDelete}>{busy === `delete:${r.id}` ? "Deleting…" : "Delete"}</button>
+            )}
             {head && r.status === "approved" && r.active && <button type="button" className={btnDanger} disabled={busy === `stop:${r.id}`} onClick={onStop}>Stop now</button>}
             {head && r.status === "approved" && !r.active && free && <button type="button" className={btn} onClick={onResume}>Ask to switch on</button>}
             {head && learned && r.job_field && r.status !== "retired" && free && (

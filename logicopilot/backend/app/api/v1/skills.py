@@ -289,7 +289,7 @@ def _scope(db: Session, scope_kind: str, tenant_id: str | None, applies_in: str,
         raise HTTPException(status_code=400, detail="Applies in must be Cargora or the ERP.")
     stream = (stream or "").strip()
     if stream and stream not in MODES:
-        raise HTTPException(status_code=400, detail=f"Unknown stream: {stream}")
+        raise HTTPException(status_code=400, detail=f"Unknown shipment type: {stream}")
     customer = scope_kind == "customer"
     return {"scope_kind": "customer" if customer else "universal",
             "tenant_id": tenant_id if customer else None, "applies_in": applies_in,
@@ -1118,7 +1118,7 @@ def learning_run_now(payload: RunNowIn, db: Session = Depends(get_db), user: Use
     if not 1 <= payload.limit <= 500:
         raise HTTPException(status_code=400, detail="limit must be 1 to 500 jobs")
     if payload.stream and not payload.stream.lower().endswith("import"):
-        raise HTTPException(status_code=400, detail="Only import streams can be learned for now")
+        raise HTTPException(status_code=400, detail="Only import shipment types can be learned for now")
     from app.core.erp_learning import in_erp_visiting_hours, schedule
     if not in_erp_visiting_hours(None, db) and not schedule(db)["daytime_run_now"]:
         raise HTTPException(status_code=409, detail="Run now outside the learning hours is switched off "

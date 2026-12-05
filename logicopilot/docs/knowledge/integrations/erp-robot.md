@@ -20,7 +20,7 @@ header values, uploads the ERP import Excel and presses Save. It then reads back
 number (e.g. `BLR/AI/4070/26-27`) and writes the result on the job.
 
 What the robot clicks is not hard-coded. A Super Admin **records** an ERP script once per
-customer/stream in the ERP Script Recorder, and the robot replays it for every job.
+customer/shipment type in the ERP Script Recorder, and the robot replays it for every job.
 
 ## How it works
 1. **Recording a script** (Super Admin → ERP Scripts → Recorder). The recorder runs a live

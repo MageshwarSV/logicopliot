@@ -311,7 +311,7 @@ export function BranchLoginsCard({ tenantId, scripts }: { tenantId: string; scri
               </div>
             )}
             <p className="mt-1 text-xs text-slate-400">
-              Which stream scripts (Air Import, Sea Import…) may run their jobs on this login. Leave on
+              Which shipment type scripts (Air Import, Sea Import…) may run their jobs on this login. Leave on
               All scripts to share it. Two logins of the same branch must tick different scripts.
             </p>
           </div>

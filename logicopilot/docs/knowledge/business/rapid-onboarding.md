@@ -1,16 +1,16 @@
 ---
-title: Rapid onboarding - one workflow stream in 2 hours
+title: Rapid onboarding - one shipment type in 2 hours
 category: business
 module: onboarding
 owner: Senthil
 status: ready
-summary: The north-star goal that makes Cargora scale - onboard a new customer stream by configuration, not code.
+summary: The north-star goal that makes Cargora scale - onboard a new customer shipment type by configuration, not code.
 ---
 # Rapid onboarding - the 2-hour goal
 
 ## The goal
 Given a customer's **ERP Excel template** and **access to their ERP screens**, configure one
-workflow stream (Sea Import, Sea Export, Air Import or Air Export) in **about 2 hours**, ready for
+shipment type (Sea Import, Sea Export, Air Import or Air Export) in **about 2 hours**, ready for
 a pilot, with minimal developer involvement.
 
 This is our main competitive advantage: every new customer should be faster than the last, and
@@ -25,7 +25,7 @@ growth should not need more developers.
 ## The configuration steps
 | Step | What is configured |
 |---|---|
-| 0 Choose template | Start from an existing stream or a blank one |
+| 0 Choose template | Start from an existing shipment type or a blank one |
 | 1 ERP field mapping | Upload the ERP Excel; classify every column (from a document, reference data, fixed, operator input, calculated by AI or by rule) |
 | 2 Document mapping | Upload sample documents and show where each field sits |
 | 3 Screen design | The operator's screen: labels, sections, order |
@@ -36,8 +36,8 @@ The detailed, current flow is in [Customer onboarding](/knowledge/p/workflows/on
 
 ## How we measure it
 - Time from kick-off to first real job processed.
-- Developer hours spent per new stream (target: close to zero).
-- Share of a new stream's settings that came from reuse rather than new work.
+- Developer hours spent per new shipment type (target: close to zero).
+- Share of a new shipment type's settings that came from reuse rather than new work.
 
 ## What it means for the team
 When you design a feature, ask: **can this be a setting instead of code?** If a customer needs

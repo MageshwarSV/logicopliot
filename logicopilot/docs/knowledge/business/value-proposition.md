@@ -50,7 +50,7 @@ legal & real estate, manufacturing & procurement - see [Product vision](/knowled
 1. **It executes, not just extracts.** Most document-AI tools stop at "here is the data". Cargora
    finishes the transaction in the customer's system and reports the outcome.
 2. **Configured, not coded.** One engine; each customer, document type, rule set and target ERP is
-   configuration. Goal: **one workflow stream onboarded in about 2 hours** from the customer's ERP
+   configuration. Goal: **one shipment type onboarded in about 2 hours** from the customer's ERP
    Excel and ERP access - see [Onboarding](/knowledge/p/workflows/onboarding).
 3. **Validation that knows the target system.** ERP column rules, allowed values and the official
    customs tariff are checked before submission, so rejections are prevented rather than fixed.

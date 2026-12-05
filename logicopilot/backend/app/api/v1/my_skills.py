@@ -29,6 +29,7 @@ Studio > Apply to jobs). Everything here is limited to the user's own company. W
   POST /my-skills/{id}/test               run it on the company's recent jobs (changes nothing)
   POST /my-skills/{id}/submit             send it for approval (to the Tenant Admin, or to Cargora)
   POST /my-skills/{id}/retire             a draft that is not right (it never ran on a job)
+  DELETE /my-skills/{id}                  delete a skill that is not live (draft, stopped itself, not used)
   POST /my-skills/{id}/proposal           a paused skill's proposed fix: use it / dismiss it
   POST /my-skills/{id}/stop               Tenant Admin: stop a live skill now (Cargora reviews)
   POST /my-skills/{id}/resume             Tenant Admin: ask to switch a stopped skill on again
@@ -341,7 +342,7 @@ def my_job_fields(template_id: str = "", stream: str = "", db: Session = Depends
     elif stream:
         groups = skill_party.stream_groups(db, t.id, stream)
     else:
-        raise HTTPException(status_code=400, detail="Give a template or a stream.")
+        raise HTTPException(status_code=400, detail="Give a template or a shipment type.")
     gids = [g.id for g in groups]
     seen: dict[str, dict] = {}
     docs = [d.id for d in db.query(TemplateDocument.id).filter(TemplateDocument.group_id.in_(gids or [""]))]
@@ -468,7 +469,7 @@ def _fill(db: Session, t: Tenant, r: SkillRule, p: SkillIn) -> None:
     else:
         groups = skill_party.stream_groups(db, t.id, p.stream) if p.stream.strip() else []
         if not groups:
-            raise HTTPException(status_code=400, detail="Pick the work it is for (one of your streams).")
+            raise HTTPException(status_code=400, detail="Pick the shipment type it is for (one of yours).")
         template_id, stream = None, (groups[0].mode or "").strip()
     skill = db.get(Skill, p.skill_id) if p.skill_id else None
     r.skill_id = (skill or db.get(Skill, r.skill_id or "") or _fallback_skill(db)).id
@@ -590,6 +591,29 @@ def my_retire(rule_id: str, payload: NoteIn, db: Session = Depends(get_db), user
 
 class UseIn(BaseModel):
     use: bool
+
+
+@router.delete("/{rule_id}")
+def my_delete(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """Delete one of the company's skills that is not live - a draft, one that stopped itself, or
+    one set aside. A live (approved) skill is stopped instead, never deleted here. Not while it
+    waits for a decision. The person who taught it, or the Tenant Admin. Requests already decided
+    stay in the history."""
+    from app.models.skill import SkillJobCheck
+
+    t = _allowed(db, user)
+    r = _own(db, t, rule_id)
+    _mine_to_work_on(r, user)
+    if r.status == "approved":
+        raise HTTPException(status_code=400, detail="A live skill cannot be deleted - stop it instead.")
+    if _pending(db, r.id):
+        raise HTTPException(status_code=400, detail="It waits for a decision - take the request back first.")
+    db.query(SkillJobCheck).filter(SkillJobCheck.rule_id == r.id).delete(synchronize_session=False)
+    title = r.title
+    db.delete(r)
+    db.commit()
+    logger.info("my skills: %s deleted %s (%s) - %s", user.email, rule_id, title, t.name)
+    return {"deleted": rule_id}
 
 
 @router.post("/{rule_id}/proposal")

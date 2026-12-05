@@ -424,7 +424,7 @@ function LeadView() {
                 action={answered ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700"><CheckIcon className="h-3.5 w-3.5" />Completed</span>
                   : !closed && <button type="button" className="text-sm font-semibold text-violet-700" onClick={() => setSheet("qualify")}>Ask now</button>}>
             <dl className="divide-y divide-slate-100 text-sm">
-              <QRow icon={<PlaneIcon className="h-4 w-4" />} label="Work streams" value={S.STREAMS.filter((s) => lead.streams[s]).join(", ")} />
+              <QRow icon={<PlaneIcon className="h-4 w-4" />} label="Shipment types" value={S.STREAMS.filter((s) => lead.streams[s]).join(", ")} />
               <QRow icon={<BarsIcon className="h-4 w-4" />} label="Jobs per month" value={lead.jobs_total ? String(lead.jobs_total) : ""} />
               <QRow icon={<MonitorIcon className="h-4 w-4" />} label="ERP / software" value={lead.erp} />
               <QRow icon={<UsersIcon className="h-4 w-4" />} label="Data-entry people" value={lead.data_entry_staff == null ? "" : String(lead.data_entry_staff)} />
@@ -627,7 +627,7 @@ function Qualify({ lead, onSave }: { lead: S.LeadFull; onSave: (b: Parameters<ty
   return (
     <div className="space-y-5">
       <div>
-        <p className="mb-2 text-sm font-semibold text-slate-900">1. Which work do they do?</p>
+        <p className="mb-2 text-sm font-semibold text-slate-900">1. Which shipment types do they handle?</p>
         <div className="space-y-2">
           {S.STREAMS.map((s) => (
             <div key={s} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2">
@@ -919,7 +919,7 @@ function AnalysisView() {
           </p>
         </Card>
 
-        <Card title="Brokers by stream" className={on("overview", "market")}>
+        <Card title="Brokers by shipment type" className={on("overview", "market")}>
           {data.streams.map((s) => <HBar key={s.stream} label={s.stream} value={s.leads} max={maxStream} right={`${s.leads} broker${s.leads === 1 ? "" : "s"}`} />)}
         </Card>
 
