@@ -150,3 +150,21 @@ export async function patchElement(id: string, body: {
 }): Promise<MapElement> {
   return (await apiClient.patch(`${base}/elements/${id}`, body)).data;
 }
+
+/** Copy a map to another Cargora server (SIT -> production): the whole map as one .zip. */
+export async function exportMap(mapId: string): Promise<{ blob: Blob; filename: string }> {
+  const r = await apiClient.get(`${base}/maps/${mapId}/export`, { responseType: "blob" });
+  const cd = String(r.headers["content-disposition"] ?? "");
+  const m = /filename="([^"]+)"/.exec(cd);
+  return { blob: r.data as Blob, filename: m ? m[1] : "erp-map.zip" };
+}
+export interface ImportResult {
+  map_id: string; replaced: boolean; customer: string; customer_missing: boolean;
+  counts: { screens: number; elements: number; links: number; work_paths: number; screenshots: number };
+}
+/** Load a map exported from another server. Same ERP + site + customer here = its contents are replaced. */
+export async function importMap(file: File): Promise<ImportResult> {
+  const form = new FormData();
+  form.append("file", file);
+  return (await apiClient.post(`${base}/import`, form, { timeout: 300000 })).data;
+}
