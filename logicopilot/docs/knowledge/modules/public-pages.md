@@ -1,0 +1,41 @@
+---
+title: Public pages and Book a demo
+category: modules
+module: public-pages
+owner: Senthil
+status: draft
+summary: Customer case studies on Cargora's own site, open without a login, with a Book a demo form that drops a hot lead into the Sales portal.
+---
+# Public pages and Book a demo
+
+## What it does
+Case studies are plain web pages anyone can open without logging in, on phones too, so the sales
+team can send them on WhatsApp or email. The first one is **4S Logistics**:
+`/case-studies/4s.html` (the short address `/case-studies/4s` forwards there).
+
+Each page ends with **Book a demo**: name, company and phone (required), city and jobs a month.
+
+## What happens to a demo request
+- A new company becomes a lead in the **Sales portal** with source *website*, marked **hot**, in
+  the phone's **Focus**, and "call today" as its next step. The request is in its history.
+- A company or phone we already have gets a note on that lead instead, and is made hot again
+  (never a second lead). The visitor is not told either way.
+- The lead's owner - or, with no owner, every sales user and Super Admin - gets a phone
+  notification (when phone notifications are set up on the server).
+
+## Business rules
+- Numbers on a case study come from that customer's production records, with the dates in the
+  page's small print, and the customer's permission is needed before it is shared.
+- Spam guards: a hidden field that only bots fill (their request is thanked and dropped), at most
+  5 requests an hour from one address and 30 an hour in all.
+
+## Adding a case study
+Put the page in `frontend/public/case-studies/<name>.html` and send its form to the same endpoint
+with `page: "case-studies/<name>"`; the short address `/case-studies/<name>` works by itself.
+
+## Where in the code
+| What | Where |
+|---|---|
+| Demo request endpoint | `backend/app/api/v1/public_site.py` |
+| Pages | `frontend/public/case-studies/` |
+| Short address | `frontend/src/routes/routes.tsx` (`CaseStudyRedirect`) |
