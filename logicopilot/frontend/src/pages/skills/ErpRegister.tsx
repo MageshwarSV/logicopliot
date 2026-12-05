@@ -29,12 +29,23 @@ export function ErpRegister() {
     const t = window.setInterval(() => { loadRuns(); load(); }, 10000);
     return () => window.clearInterval(t);
   }, [going?.id, going?.status]);                                       // eslint-disable-line react-hooks/exhaustive-deps
+  const [again, setAgain] = useState(false);
   const readNow = async () => {
     const f = from || data?.latest || "";
     if (!tenant || !f) return;
-    setError("");
-    try { await api.readFromErp(tenant, f, to || f); setNote(`Asked the robot to read ${f}${to && to !== f ? ` to ${to}` : ""} from Live IMPEX - it starts within a minute.`); loadRuns(); }
+    setError(""); setNote("");
+    try {
+      const r = await api.readFromErp(tenant, f, to || f, again);
+      const skip = r.skipped?.length ? ` ${r.skipped.length} day(s) already read are skipped.` : "";
+      setNote(`Asked the robot to read ${f}${to && to !== f ? ` to ${to}` : ""} from Live IMPEX - it starts within a minute.${skip}`);
+      setAgain(false); loadRuns();
+    }
     catch (e) { setError(apiError(e, "Could not start the robot.")); }
+  };
+  const stopNow = async () => {
+    if (!going || !window.confirm("Stop the robot? The days it has read so far are kept.")) return;
+    try { await api.stopRegisterRun(going.id); setNote("Stopping - the robot ends at its next branch (within a minute or two) and logs out. Days read so far are kept; Read again later reads only the rest."); loadRuns(); }
+    catch (e) { setError(apiError(e, "Could not stop the robot.")); }
   };
   const flipSchedule = async (on: boolean) => {
     try { const r = await api.setRegisterSchedule(tenant, on); setRobot((x) => x && { ...x, scheduled: r.scheduled, hours: r.hours }); }
@@ -94,9 +105,21 @@ export function ErpRegister() {
         <span className="font-semibold">🤖 Robot</span>
         <button type="button" disabled={!!going || !tenant} onClick={readNow}
           className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200">
-          {going ? `Reading… (${going.status})` : "Read from Live IMPEX"}
+          {going ? (going.stopping ? "Stopping…" : `Reading… (${going.status})`) : "Read from Live IMPEX"}
         </button>
-        <span className="text-xs text-slate-500">reads Pending + Completed Jobs for the dates below (spare read-only login; never beside a learning run)</span>
+        {going && !going.stopping && (
+          <button type="button" onClick={stopNow}
+            className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+            ■ Stop
+          </button>
+        )}
+        {!going && (
+          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300" title="Days already read are skipped. Tick to read them once more.">
+            <input type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300 text-violet-600" checked={again} onChange={(e) => setAgain(e.target.checked)} />
+            Read again
+          </label>
+        )}
+        <span className="text-xs text-slate-500">reads Pending + Completed Jobs for the dates below; days already read are skipped (spare read-only login; never beside a learning run)</span>
         <label className="ml-auto flex items-center gap-2">
           <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={!!robot?.scheduled}
             onChange={(e) => void flipSchedule(e.target.checked)} />
@@ -104,8 +127,8 @@ export function ErpRegister() {
         </label>
         {robot && robot.runs.length > 0 && (
           <span className="w-full text-xs text-slate-500">Last runs: {robot.runs.slice(0, 3).map((r) => (
-            <span key={r.id} className={`mr-3 ${r.status === "failed" ? "text-rose-600" : ""}`} title={r.error || ""}>
-              {r.from}{r.to !== r.from ? `–${r.to}` : ""} {r.status}{r.status === "done" ? ` (${(r.counts.pending ?? 0) + (r.counts.completed ?? 0)} jobs)` : ""}{r.status === "failed" && r.error ? `: ${r.error.slice(0, 80)}` : ""}
+            <span key={r.id} className={`mr-3 ${r.status === "failed" ? "text-rose-600" : r.status === "stopped" ? "text-amber-600" : ""}`} title={r.error || ""}>
+              {r.from}{r.to !== r.from ? `–${r.to}` : ""} {r.stopping ? "stopping" : r.status}{r.status === "done" || r.status === "stopped" ? ` (${(r.counts.pending ?? 0) + (r.counts.completed ?? 0)} jobs${r.skipped ? `, ${r.skipped} day(s) skipped - read before` : ""})` : ""}{(r.status === "failed" || r.status === "stopped") && r.error ? `: ${r.error.slice(0, 80)}` : ""}
             </span>))}</span>
         )}
       </div>

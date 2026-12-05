@@ -156,6 +156,14 @@ nothing that changes data: the report's Generate button is allowed only while it
 screen it opened itself. A run that cannot find a step keeps a screenshot and the page in its folder
 (uploads/erp_learning/register/). The page lists the robot's last runs.
 
+**No reading twice.** A day the robot has read fully (both reports, every branch, after the day ended)
+is never read again: a manual read skips it, and a range that is all read before is refused with
+"already read". Tick **Read again** to read such days once more. Today's midday read never counts, so the
+next morning still reads the whole day. **Stop:** while a run waits or reads, **■ Stop** cancels it; a
+running robot ends at its next branch (a minute or two), keeps every day read and logs out - a later
+read picks up only the days still missing. A run left "running" by a server restart is closed when the
+ERP server starts again (and any run still "running" after 6 hours is closed).
+
 ## ERP Coverage report (Production Support and Tenant Admin)
 **Production Support > ERP Coverage** (any customer) and **Tenant Admin > ERP Coverage** (the customer's
 own) show the ERP job register as a report: jobs in the ERP, created by Cargora, typed by hand and the

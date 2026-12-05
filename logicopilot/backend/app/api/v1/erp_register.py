@@ -86,7 +86,19 @@ def read_from_erp(payload: dict, db: Session = Depends(get_db), user: User = Dep
         raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD") from None
     if hi < lo or (hi - lo).days > 31:
         raise HTTPException(status_code=400, detail="Give a range of at most 31 days, 'from' before 'to'.")
-    out = pull.request(db, tenant_id=tid, date_from=lo, date_to=hi, by=user.full_name or user.email)
+    out = pull.request(db, tenant_id=tid, date_from=lo, date_to=hi, by=user.full_name or user.email,
+                       again=bool(payload.get("again")))
+    if out.get("error"):
+        raise HTTPException(status_code=409, detail=out["error"])
+    return out
+
+
+@router.post("/runs/{run_id}/stop")
+def stop_run(run_id: str, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Stop button: cancel a waiting run, or ask a running one to end at its next branch (days read are kept)."""
+    from app.core import erp_register_pull as pull
+
+    out = pull.stop(db, run_id, by=user.full_name or user.email)
     if out.get("error"):
         raise HTTPException(status_code=409, detail=out["error"])
     return out

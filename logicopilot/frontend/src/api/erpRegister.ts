@@ -26,10 +26,15 @@ export const uploadRegister = (tenantId: string, file: File, report = "") => {
 
 /** The register robot's runs (it reads the two reports in Live IMPEX itself; the ERP server runs it). */
 export interface RegisterRun { id: string; status: string; error: string; trigger: string; from: string | null; to: string | null;
+  stopping?: boolean; skipped?: number;
   counts: { pending?: number; completed?: number; matched?: number }; created_at: string | null; finished_at: string | null }
 export const getRegisterRuns = (tenantId: string) =>
   apiClient.get<{ runs: RegisterRun[]; scheduled: boolean; hours: number[] }>("/erp-register/runs", { params: { tenant_id: tenantId } }).then((r) => r.data);
-export const readFromErp = (tenantId: string, from: string, to: string) =>
-  apiClient.post("/erp-register/read", { tenant_id: tenantId, date_from: from, date_to: to }).then((r) => r.data);
+export const readFromErp = (tenantId: string, from: string, to: string, again = false) =>
+  apiClient.post<{ run: { id: string; status: string }; skipped: string[] }>("/erp-register/read",
+    { tenant_id: tenantId, date_from: from, date_to: to, again }).then((r) => r.data);
+/** Stop: a waiting run is cancelled; a running one ends at its next branch (days read are kept). */
+export const stopRegisterRun = (runId: string) =>
+  apiClient.post<{ run: { id: string; status: string; stopping: boolean } }>(`/erp-register/runs/${runId}/stop`).then((r) => r.data);
 export const setRegisterSchedule = (tenantId: string, on: boolean) =>
   apiClient.put<{ scheduled: boolean; hours: number[] }>("/erp-register/schedule", { tenant_id: tenantId, on }).then((r) => r.data);

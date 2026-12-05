@@ -177,3 +177,85 @@ def test_coverage_report_for_the_tenant_admin_and_production_support(client, db_
     login(client, sup.email)
     assert [x["id"] for x in client.get("/api/v1/coverage/tenants").json()["tenants"]] == [t.id]
     assert client.get("/api/v1/coverage", params={"tenant_id": t.id}).json()["gap"] == 2
+
+
+def test_a_register_run_left_running_by_a_restart_is_closed(db_session):
+    """6 Dec 2026: a run left "running" by a deploy blocked every later robot run and the night learning."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.core import erp_learning_scheduler as sched
+    from app.models.erp_learning import ErpLearningRun
+
+    a = ErpLearningRun(kind="register", status="running", counts={}, report={"from": "2026-11-01", "to": "2026-11-30"},
+                       started_at=datetime.now(timezone.utc))
+    db_session.add(a)
+    db_session.commit()
+    sched._fail_interrupted(db_session)
+    db_session.refresh(a)
+    assert a.status == "failed" and "restart" in a.error
+    b = ErpLearningRun(kind="register", status="running", counts={}, report={"from": "2026-11-01", "to": "2026-11-30"},
+                       started_at=datetime.now(timezone.utc) - timedelta(hours=7))
+    db_session.add(b)
+    db_session.commit()
+    assert sched.register_tick(db_session, execute=lambda _id: None) in ("idle", "register")
+    db_session.refresh(b)
+    assert b.status == "failed"
+
+
+def test_days_read_before_are_skipped_and_a_full_repeat_is_refused(db_session, monkeypatch):
+    """6 Dec 2026: a date or range already downloaded is never read again (unless "Read again")."""
+    from datetime import date, datetime, timezone
+
+    from app.core import erp_register_pull as pull
+    from app.models.erp_learning import ErpLearningRun
+    from app.models.tenant import Tenant
+
+    t = Tenant(name="Skip Co")
+    db_session.add(t)
+    db_session.commit()
+    old = ErpLearningRun(kind="register", tenant_id=t.id, status="done", counts={},
+                         report={"from": "2026-12-01", "to": "2026-12-05"}, finished_at=datetime(2026, 12, 6, 3, tzinfo=timezone.utc))
+    db_session.add(old)
+    db_session.commit()
+    out = pull.request(db_session, tenant_id=t.id, date_from=date(2026, 12, 2), date_to=date(2026, 12, 4), by="x")
+    assert out.get("already")
+    out = pull.request(db_session, tenant_id=t.id, date_from=date(2026, 12, 4), date_to=date(2026, 12, 7), by="x")
+    assert out["skipped"] == ["2026-12-04", "2026-12-05"]
+    db_session.query(ErpLearningRun).filter(ErpLearningRun.id == out["run"]["id"]).delete()
+    db_session.commit()
+    out = pull.request(db_session, tenant_id=t.id, date_from=date(2026, 12, 2), date_to=date(2026, 12, 4), by="x", again=True)
+    assert out["skipped"] == []
+
+    seen = {}
+
+    def reader(lo, hi, *, folder, on_rows=None, should_stop=None, skip_days=(), on_day=None):
+        seen["skip"] = set(skip_days)
+        return {"pending": [], "completed": [], "report": {}}
+    r = pull.run_register_pull(db_session, t.id, date(2026, 12, 4), date(2026, 12, 7), read=reader,
+                               skip_days={date(2026, 12, 4), date(2026, 12, 5)})
+    assert seen["skip"] == {date(2026, 12, 4), date(2026, 12, 5)} and r["skipped"] == 2
+    seen.clear()
+    r = pull.run_register_pull(db_session, t.id, date(2026, 12, 4), date(2026, 12, 5), read=reader,
+                               skip_days={date(2026, 12, 4), date(2026, 12, 5)})
+    assert "skip" not in seen and r["skipped"] == 2                  # no ERP visit at all
+
+
+def test_stop_button(db_session):
+    from app.core import erp_register_pull as pull
+    from app.models.erp_learning import ErpLearningRun
+
+    a = ErpLearningRun(kind="register", status="requested", counts={}, report={"from": "2026-11-01", "to": "2026-11-30"})
+    b = ErpLearningRun(kind="register", status="running", counts={}, report={"from": "2026-11-01", "to": "2026-11-30"})
+    db_session.add_all([a, b])
+    db_session.commit()
+    assert pull.stop(db_session, a.id, by="Ashraf")["run"]["status"] == "stopped"
+    out = pull.stop(db_session, b.id, by="Ashraf")
+    assert out["run"]["stopping"] and b.report["stop_requested"]
+    assert pull.stop(db_session, a.id, by="Ashraf").get("error")
+
+    def reader(lo, hi, *, folder, on_rows=None, should_stop=None, skip_days=(), on_day=None):
+        if should_stop():
+            raise pull.StopRequested()
+    from datetime import date
+    r = pull.run_register_pull(db_session, None, date(2026, 11, 1), date(2026, 11, 2), read=reader, should_stop=lambda: True)
+    assert r["stopped"]
