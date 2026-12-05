@@ -5,19 +5,19 @@ import type { ClientCount, MySkill, SkillCardDraft, SkillForm, StreamCount } fro
 import type { TestResult } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
 import { TestPanel } from "../skills/SkillStudio";
+import teachHero from "../../assets/skills/teach-hero.jpg";
 
 /** Teach a skill (2026-12-05, redesigned to the "Teach Cargora" mock-ups) - a 4-step wizard:
  *    1 Shipment Type (cards, busiest first)   2 Customer (one client from your own jobs, or every client)
  *    3 Skill Details: say or type it -> which field -> (value) -> always, or only when the documents leave it empty
  *    4 Review & Apply: what Cargora will do, tested on your recent jobs, "Send for approval".
- *  A short intro ("Teach Cargora - how it works") shows the first time; "How it works" opens it again.
+ *  The intro ("Teach Cargora - how it works") is always the first page; "How it works" on step 1 opens it again.
  *  A skill made here covers every template of the shipment type (backend app/api/v1/my_skills.py _fill). */
 
 type Key = "stream" | "client" | "say" | "card" | "field" | "value" | "keep";
 type Field = { label: string; display: string };
 const ORDER: Key[] = ["stream", "client", "say", "card", "field", "value", "keep"];
 const EVERY = "__every__";
-const INTRO_SEEN = "cargora.teach-intro-seen";
 const MAX_SAY = 500;
 
 const card = "rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900";
@@ -157,77 +157,69 @@ const HOW = [
 ];
 const HOW_TONES = ["bg-fuchsia-50/70", "bg-sky-50/70", "bg-amber-50/70", "bg-emerald-50/70", "bg-violet-50/70"];
 
+/** Always the first page of Teach a skill. Sized to fit the browser window at 100% (no scrolling on a laptop). */
 function Intro({ head, onStart, onClose }: { head: boolean; onStart: () => void; onClose: () => void }) {
   const [slide, setSlide] = useState(0);
-  const quotes = ["For Masimo, set Amount = 2,500 for Air Import jobs.", "Use INR as the currency for every Sea Import job.", "For Nokia, the branch is always Chennai."];
   return (
-    <div className={`${card} overflow-hidden`}>
-      <div className="flex justify-end p-4 pb-0"><button type="button" className={btn} onClick={onClose}><Icon name="x" className="h-4 w-4" />Close</button></div>
-      <div className="grid gap-6 px-6 pb-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]">
-        <div className="relative hidden min-h-[320px] items-center justify-center rounded-3xl bg-gradient-to-br from-violet-100 via-fuchsia-50 to-white lg:flex dark:from-violet-500/20 dark:via-slate-900 dark:to-slate-900">
-          <div className="absolute left-6 top-8 max-w-[220px] rounded-2xl bg-white p-4 text-base font-medium text-slate-800 shadow-lg dark:bg-slate-800 dark:text-slate-100">
-            <span className="mb-2 flex w-fit items-center gap-1 rounded-full bg-violet-100 px-3 py-1 text-violet-600 dark:bg-violet-500/20"><Icon name="mic" className="h-4 w-4" /><span className="text-xs font-bold tracking-widest">ılıl</span></span>
-            “{quotes[slide]}”
-          </div>
-          <span className="mt-28 text-[96px] leading-none" aria-hidden>🤖</span>
-        </div>
-        <div className="grid content-start gap-5">
+    <div className={`${card} grid overflow-hidden lg:max-h-[calc(100svh-9.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.9fr)]`}>
+      <div className="relative hidden bg-[#f8f5fe] lg:block dark:bg-violet-500/10">
+        <img src={teachHero} alt="Teaching Cargora by voice: “For Masimo, set Amount = 2,500 for Air Import jobs.”" className="absolute inset-0 h-full w-full object-cover object-[70%_50%]" />
+      </div>
+      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-6 xl:p-8 [@media(max-height:820px)]:gap-3 [@media(max-height:820px)]:py-5">
+        <div className="flex items-start gap-3">
           <span className="flex w-fit items-center gap-2 rounded-full bg-violet-100 px-3 py-1 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
             <span className="rounded-full bg-violet-600 px-2 text-xs text-white">New</span><Icon name="mic" className="h-4 w-4" />Teach by Voice</span>
-          <div>
-            <h2 className="text-4xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50">Teach Cargora</h2>
-            <p className="mt-2 text-lg text-slate-600 dark:text-slate-300">Tell Cargora how your team works. It learns from your instructions, tests them on real jobs, and uses them in future jobs as a <span className="rounded-lg bg-violet-100 px-1.5 font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">skill</span>.</p>
+          <button type="button" className={`${btn} ml-auto py-2`} onClick={onClose}><Icon name="x" className="h-4 w-4" />Close</button>
+        </div>
+        <div>
+          <h2 className="text-4xl font-extrabold tracking-tight text-slate-900 xl:text-5xl dark:text-slate-50 [@media(max-height:820px)]:text-3xl">Teach Cargora</h2>
+          <p className="mt-2 text-base text-slate-600 xl:text-lg dark:text-slate-300">Tell Cargora how your team works. It learns from your instructions, tests them on real jobs, and uses them in future jobs as a <span className="rounded-lg bg-violet-100 px-1.5 font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">skill</span>.</p>
+        </div>
+        <div className={`${card} p-4 xl:p-5`}>
+          {slide === 0 && <>
+            <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">How it works</h3>
+            <div className="mt-3 grid gap-2 sm:grid-cols-5">
+              {HOW.map((h, i) => (
+                <div key={h.title} className={`rounded-2xl p-3 text-center dark:bg-slate-800/60 ${HOW_TONES[i]}`}>
+                  <span className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold text-white ${i === 1 ? "bg-blue-600" : i === 3 ? "bg-emerald-600" : "bg-violet-600"}`}>{i + 1}</span>
+                  <span className={`mt-2 flex justify-center ${i === 3 ? "text-emerald-600" : "text-violet-600"}`}><Icon name={h.icon} className="h-8 w-8" /></span>
+                  <p className="mt-1 font-bold text-slate-900 dark:text-slate-50">{h.title}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">{h.text}</p>
+                </div>
+              ))}
+            </div>
+          </>}
+          {slide === 1 && <>
+            <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">What you can teach</h3>
+            <ul className="mt-3 grid gap-2 text-slate-700 dark:text-slate-200">
+              <li>• A value a field always gets for one customer - <i>"For Masimo, Amount is 2,500"</i>.</li>
+              <li>• A value for every job of a shipment type - <i>"Sea Import currency is INR"</i>.</li>
+              <li>• Only when the documents leave it empty - or always, even when they show another value.</li>
+            </ul>
+            <p className="mt-3 text-sm text-slate-500">You pick the shipment type and the customer first; Cargora asks the rest one question at a time.</p>
+          </>}
+          {slide === 2 && <>
+            <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">Nothing changes until it is approved</h3>
+            <ul className="mt-3 grid gap-2 text-slate-700 dark:text-slate-200">
+              <li>• Cargora tests the skill on your recent jobs and shows what would change - nothing is changed then.</li>
+              <li>• {head ? "You send it" : "Your Tenant Admin sends it"} to the Cargora team, who give the final approval.</li>
+              <li>• A skill that goes wrong on new jobs stops itself and comes back to you to check.</li>
+            </ul>
+          </>}
+        </div>
+        <div className={`${card} flex items-center gap-3 px-5 py-3`}>
+          <p className="shrink-0 font-bold leading-tight text-slate-900 dark:text-slate-50">Benefits<br />for your team</p>
+          {[["bolt", "Faster job handling"], ["target", "Fewer errors"], ["stack", "Reusable skills across jobs"]].map(([i, t]) => (
+            <span key={t} className="flex min-w-0 flex-1 items-center gap-2 border-l border-slate-200 pl-3 text-sm font-medium leading-tight text-slate-700 dark:border-slate-700 dark:text-slate-200">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-violet-50 text-violet-600 dark:bg-violet-500/15"><Icon name={i} /></span>{t}</span>
+          ))}
+        </div>
+        <div className="mt-auto flex items-center">
+          <div className="mx-auto flex gap-2">
+            {[0, 1, 2].map((i) => <button key={i} type="button" aria-label={`Slide ${i + 1}`} onClick={() => setSlide(i)}
+              className={`h-3 w-3 rounded-full ${slide === i ? "bg-violet-600 ring-4 ring-violet-200 dark:ring-violet-500/30" : "bg-slate-300 dark:bg-slate-600"}`} />)}
           </div>
-          {slide === 0 && (
-            <div className={`${card} p-5`}>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">How it works</h3>
-              <div className="mt-4 grid gap-3 sm:grid-cols-5">
-                {HOW.map((h, i) => (
-                  <div key={h.title} className={`rounded-2xl p-3 text-center dark:bg-slate-800/60 ${HOW_TONES[i]}`}>
-                    <span className="mx-auto flex h-7 w-7 items-center justify-center rounded-full bg-violet-600 text-sm font-bold text-white">{i + 1}</span>
-                    <span className="mt-2 flex justify-center text-violet-600"><Icon name={h.icon} className="h-8 w-8" /></span>
-                    <p className="mt-1 font-bold text-slate-900 dark:text-slate-50">{h.title}</p>
-                    <p className="text-xs text-slate-600 dark:text-slate-300">{h.text}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {slide === 1 && (
-            <div className={`${card} p-5`}>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">What you can teach</h3>
-              <ul className="mt-3 grid gap-2 text-slate-700 dark:text-slate-200">
-                <li>• A value a field always gets for one customer - <i>"For Masimo, Amount is 2,500"</i>.</li>
-                <li>• A value for every job of a shipment type - <i>"Sea Import currency is INR"</i>.</li>
-                <li>• Only when the documents leave it empty - or always, even when they show another value.</li>
-              </ul>
-              <p className="mt-3 text-sm text-slate-500">You pick the shipment type and the customer first; Cargora asks the rest one question at a time.</p>
-            </div>
-          )}
-          {slide === 2 && (
-            <div className={`${card} p-5`}>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">Nothing changes until it is approved</h3>
-              <ul className="mt-3 grid gap-2 text-slate-700 dark:text-slate-200">
-                <li>• Cargora tests the skill on your recent jobs and shows what would change - nothing is changed then.</li>
-                <li>• {head ? "You send it" : "Your Tenant Admin sends it"} to the Cargora team, who give the final approval.</li>
-                <li>• A skill that goes wrong on new jobs stops itself and comes back to you to check.</li>
-              </ul>
-            </div>
-          )}
-          <div className={`${card} flex flex-wrap items-center gap-4 px-5 py-4`}>
-            <p className="text-lg font-bold leading-tight text-slate-900 dark:text-slate-50">Benefits<br />for your team</p>
-            {[["bolt", "Faster job handling"], ["target", "Fewer errors"], ["stack", "Reusable skills across jobs"]].map(([i, t]) => (
-              <span key={t} className="flex items-center gap-2 border-l border-slate-200 pl-4 text-sm font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-50 text-violet-600 dark:bg-violet-500/15"><Icon name={i} /></span>{t}</span>
-            ))}
-          </div>
-          <div className="flex items-center">
-            <div className="mx-auto flex gap-2">
-              {[0, 1, 2].map((i) => <button key={i} type="button" aria-label={`Slide ${i + 1}`} onClick={() => setSlide(i)}
-                className={`h-3 w-3 rounded-full ${slide === i ? "bg-violet-600 ring-4 ring-violet-200 dark:ring-violet-500/30" : "bg-slate-300 dark:bg-slate-600"}`} />)}
-            </div>
-            <button type="button" className={`${btnPrimary} px-6 py-3 text-base`} onClick={onStart}>Let's Teach a Skill <Icon name="right" /></button>
-          </div>
+          <button type="button" autoFocus className={`${btnPrimary} px-6 py-3 text-base`} onClick={onStart}>Let's Teach a Skill <Icon name="right" /></button>
         </div>
       </div>
     </div>
@@ -322,7 +314,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
   skill: MySkill | null; head: boolean; onClose: () => void; onDone: (sent: boolean) => void;
 }) {
   const editing = !!skill;
-  const [intro, setIntro] = useState(() => !skill && !localStorage.getItem(INTRO_SEEN));
+  const [intro, setIntro] = useState(!skill);             // the intro is always the first page of a new skill
   const [streams, setStreams] = useState<StreamCount[] | null>(null);
   const [stream, setStream] = useState(skill?.stream || "");
   const [who, setWho] = useState<"" | "one" | "every">(skill ? (skill.party_name ? "one" : "every") : "");
@@ -548,8 +540,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
   const noop = () => undefined;
   useKeys(intro ? [] : keysFor[next] || [], setPick, intro ? noop : enterFor[next] || noop);
 
-  if (intro) return <Intro head={head} onClose={() => { localStorage.setItem(INTRO_SEEN, "1"); setIntro(false); onClose(); }}
-    onStart={() => { localStorage.setItem(INTRO_SEEN, "1"); setIntro(false); }} />;
+  if (intro) return <Intro head={head} onClose={onClose} onStart={() => setIntro(false)} />;
 
   const at = next === "review" ? 4 : next === "stream" ? 1 : next === "client" ? 2 : 3;
   const step3Label = next === "field" ? "Map Field" : next === "value" ? "Value" : next === "keep" ? "Keep or replace" : "Skill Details";

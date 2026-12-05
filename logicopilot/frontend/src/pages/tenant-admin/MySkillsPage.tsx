@@ -136,7 +136,7 @@ export function MySkillsPage() {
   const view: View = VIEW_KEYS.has(seg) ? (seg as View) : "overview";
   const seg2 = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[1] || "";
   const cat: Cat | null = view === "live" && CATS.some((c) => c.key === seg2) ? (seg2 as Cat) : null;
-  const setTab = (v: View, c?: Cat) => navigate(v === "overview" ? "/my-skills" : `/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
+  const setTab = (v: View, c?: Cat) => navigate(`/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
   // Built-in skills (what Cargora already does) - hidden until "Show built-in skills" is ticked (?builtin=1).
   const showBuiltin = new URLSearchParams(location.search).get("builtin") === "1";
   const [builtin, setBuiltin] = useState<MySkill[] | null>(null);
@@ -168,6 +168,10 @@ export function MySkillsPage() {
   const role = data?.role || "";
   const head = role === "tenant_admin";
   const maker = head || role === "operator" || role === "gk2";
+  // Opening Skills (/my-skills, from the Cargora app) lands on Teach a skill for those who teach; Overview is /my-skills/overview.
+  useEffect(() => {
+    if (!seg && data?.allowed) navigate(maker ? "/my-skills/teach" : "/my-skills/overview", { replace: true });
+  }, [seg, data?.allowed, maker, navigate]);
   const rules = useMemo(() => data?.rules || [], [data]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");

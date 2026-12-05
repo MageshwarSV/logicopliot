@@ -95,7 +95,8 @@ A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a
    value, and whether it is used **always** or **only when the documents leave it empty**.
 4. **Review & Apply** - the skill is saved and tested on the recent jobs at once; then *Send for
    approval* (Tenant Admin) or *Send to my admin* (operator). The Cargora team approves last.
-A short "Teach Cargora - how it works" intro shows the first time. Live skills are listed by
+Opening Skills lands on Teach a skill (Overview is in the menu); its first page is always the
+"Teach Cargora - how it works" intro, then *Let's Teach a Skill* starts the wizard. Live skills are listed by
 who they cover: Trade-wide, Whole company, By shipment type, By client (narrowest wins).
 
 ## Settings
