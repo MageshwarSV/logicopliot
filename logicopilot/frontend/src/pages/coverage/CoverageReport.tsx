@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState } from "react";
 import * as api from "../../api/coverage";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
+import { DATE_PRESETS, presetRange } from "../../utils/dateRanges";
 
 const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900";
 const card = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900";
@@ -36,21 +37,26 @@ export function CoverageReport({ tenantId }: { tenantId?: string }) {
   const [d, setD] = useState<api.Coverage | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [preset, setPreset] = useState("custom");
   const [error, setError] = useState("");
   const load = (f = from, t = to) => api.getCoverage(tenantId, f, t)
     .then((x) => { setD(x); setFrom(x.from); setTo(x.to); setError(""); })
     .catch((e) => setError(apiError(e, "Could not load the coverage report.")));
-  useEffect(() => { setD(null); void load("", ""); }, [tenantId]);          // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setD(null); setPreset("custom"); void load("", ""); }, [tenantId]);          // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
         <span className="font-semibold">Job date</span>
-        <input type="date" className={field} value={from} onChange={(e) => setFrom(e.target.value)} />
+        <select className={field} value={preset} aria-label="Date range"
+          onChange={(e) => { setPreset(e.target.value); const r = presetRange(e.target.value); if (r) void load(r[0], r[1]); }}>
+          {DATE_PRESETS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <input type="date" className={field} value={from} onChange={(e) => { setFrom(e.target.value); setPreset("custom"); }} />
         <span>to</span>
-        <input type="date" className={field} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+        <input type="date" className={field} value={to} min={from} onChange={(e) => { setTo(e.target.value); setPreset("custom"); }} />
         <button type="button" className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold hover:bg-slate-50 dark:border-slate-700" onClick={() => load()}>Show</button>
-        {d?.latest && <button type="button" className="text-violet-600 hover:underline" onClick={() => load(d.latest!, d.latest!)}>Latest day ({d.latest})</button>}
+        {d?.latest && <button type="button" className="text-violet-600 hover:underline" onClick={() => { setPreset("custom"); void load(d.latest!, d.latest!); }}>Latest day ({d.latest})</button>}
         {d && <span className="ml-auto text-xs text-slate-500">Read from the ERP {d.last_read ? formatDateTime(d.last_read) : "not yet"} · updates every morning and midday</span>}
       </div>
       {error && <p className="text-sm text-rose-600">{error}</p>}
