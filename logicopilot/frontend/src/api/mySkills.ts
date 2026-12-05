@@ -25,8 +25,12 @@ export interface MySkills {
 }
 export interface SkillCardDraft { skill_id: string | null; skill_name: string; rule_type: string; title: string; plain: string;
   then: { field?: string; value?: unknown }; party_name: string; stream: string }
+/** template_id empty + stream = the skill covers every template of that stream (the teach flow's way).
+ *  only_if_empty: true = only when the documents leave the field empty; false = always. */
 export interface SkillForm { note_id?: string | null; skill_id?: string | null; title: string; plain: string; template_id: string;
-  job_field: string; job_field_display: string; value: string; party_name: string }
+  stream?: string; job_field: string; job_field_display: string; value: string; party_name: string; only_if_empty?: boolean }
+export interface StreamCount { stream: string; jobs: number; templates: number }
+export interface ClientCount { name: string; jobs: number }
 
 export const getMySkillsAllowed = () => apiClient.get<{ allowed: boolean; to_check: number; news: number }>("/my-skills/allowed").then((r) => r.data);
 export const markRequestsSeen = () => apiClient.post<{ seen: number }>("/my-skills/requests/seen").then((r) => r.data);
@@ -35,18 +39,25 @@ export const sayMySkill = (audio: Blob, name: string) => {
   form.append("file", audio, name);
   return apiClient.post<{ note_id: string; text: string }>("/my-skills/teach/voice", form, { timeout: 180000 }).then((r) => r.data);
 };
+/** Built-in skills (what Cargora already does): Cargora's own + this company's template settings; read-only. */
+export const getMyBuiltin = () => apiClient.get<{ rules: MySkill[] }>("/my-skills/builtin").then((r) => r.data.rules);
 export const getMySkills = () => apiClient.get<MySkills>("/my-skills").then((r) => r.data);
 export const getMyTemplates = () => apiClient.get<{ templates: { id: string; name: string; stream: string }[] }>("/my-skills/templates").then((r) => r.data.templates);
-export const getMyJobFields = (templateId: string) =>
-  apiClient.get<{ fields: { label: string; display: string }[] }>("/my-skills/job-fields", { params: { template_id: templateId } }).then((r) => r.data.fields);
-export const teachMySkill = (text: string, noteId: string | null = null) =>
-  apiClient.post<{ note_id: string; english: string; cards: SkillCardDraft[]; questions: string[] }>("/my-skills/teach", { text, note_id: noteId }, { timeout: 90000 }).then((r) => r.data);
+export const getMyJobFields = (templateId: string, stream = "") =>
+  apiClient.get<{ fields: { label: string; display: string }[] }>("/my-skills/job-fields", { params: templateId ? { template_id: templateId } : { stream } }).then((r) => r.data.fields);
+export const getMyStreams = () => apiClient.get<{ streams: StreamCount[] }>("/my-skills/streams").then((r) => r.data.streams);
+export const getMyClients = (stream: string, q = "") =>
+  apiClient.get<{ clients: ClientCount[]; party: "importer" | "exporter" }>("/my-skills/clients", { params: { stream, q } }).then((r) => r.data);
+export const teachMySkill = (text: string, noteId: string | null = null, context: { stream?: string; party_name?: string } = {}) =>
+  apiClient.post<{ note_id: string; english: string; cards: SkillCardDraft[]; questions: string[]; said_always?: boolean }>(
+    "/my-skills/teach", { text, note_id: noteId, ...context }, { timeout: 90000 }).then((r) => r.data);
 export const saveMySkill = (f: SkillForm) => apiClient.post<MySkill>("/my-skills/rules", f).then((r) => r.data);
 export const changeMySkill = (id: string, f: SkillForm) => apiClient.patch<MySkill>(`/my-skills/${id}`, f).then((r) => r.data);
 export const testMySkill = (id: string) =>
   apiClient.post<{ result: TestResult; rule: MySkill }>(`/my-skills/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
 const act = (id: string, what: "submit" | "retire" | "stop" | "resume" | "not-for-skills", note = "") =>
   apiClient.post<MySkill>(`/my-skills/${id}/${what}`, { note }).then((r) => r.data);
+export const deleteMySkill = (id: string) => apiClient.delete<{ deleted: string }>(`/my-skills/${id}`).then((r) => r.data);
 export const submitMySkill = (id: string, note = "") => act(id, "submit", note);
 export const retireMySkill = (id: string, note = "") => act(id, "retire", note);
 export const stopMySkill = (id: string, note = "") => act(id, "stop", note);

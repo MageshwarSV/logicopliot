@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/mySkills";
-import type { MySkill, MySkills, SkillCardDraft, SkillForm, SkillRequest } from "../../api/mySkills";
+import type { MySkill, MySkills, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
 import { ProposalBox } from "../skills/ProposalBox";
 import { MicGlyph, TestPanel } from "../skills/SkillStudio";
+import { TeachSkillFlow } from "./TeachSkillFlow";
 import { formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
 
@@ -18,13 +19,23 @@ const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm fon
 const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
 const btnDanger = "rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300";
 const box = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900";
-const input = "w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800";
 
 type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
 /** The customer's Skills studio (2026-12-05): its own tab and its own menu, like Skill Studio -
- *  /my-skills/<view>. "overview" = how it works + numbers; "use" = applying skills on new jobs. */
-type View = "overview" | Tab | "use";
-const VIEW_KEYS = new Set<string>(["overview", "todo", "waiting", "live", "retired", "requests", "use"]);
+ *  /my-skills/<view>. "overview" = how it works + numbers; "teach" = Teach a skill on its own page;
+ *  "todo" (menu: To review) = skills to check and send - Cargora-learned ones first; "use" = applying
+ *  skills on new jobs. */
+type View = "overview" | "teach" | Tab | "use";
+const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live", "retired", "requests", "use"]);
+/** Live skills, by who they cover - the narrowest wins on a job: client > stream > whole company > Trade-wide. */
+type Cat = "trade" | "company" | "stream" | "client";
+const CATS: { key: Cat; label: string; icon: string; sub: string }[] = [
+  { key: "trade", label: "Trade-wide", icon: "🌐", sub: "Every Cargora customer - set by the Cargora team, read-only here." },
+  { key: "company", label: "Whole company", icon: "🏢", sub: "All of your company's jobs." },
+  { key: "stream", label: "By shipment type", icon: "✈️", sub: "All jobs of one shipment type, e.g. Air Import." },
+  { key: "client", label: "By client", icon: "👤", sub: "Only one client's jobs (the importer, or an export job's exporter)." },
+];
+const catOf = (r: MySkill): Cat => (!r.own && (r.origin !== "builtin" || !r.tenant_id) ? "trade" : r.party_name ? "client" : r.stream ? "stream" : "company");
 const tabOf = (r: MySkill): Exclude<Tab, "requests"> =>
   r.status === "approved" ? "live" : r.status === "retired" ? "retired" : r.waiting?.kind === "approve" ? "waiting" : "todo";
 const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
@@ -33,9 +44,10 @@ const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
 };
 
 /** The customer's Skills studio frame: its own tab, a menu like Skill Studio's, and a way back to Cargora. */
-function SkillsShell({ view, onGo, menu, title, subtitle, role, badge, news, onNew, children }: {
-  view: View; onGo: (v: View) => void; menu: { group: string; items: [View, string, string][] }[]; title: string; subtitle: string;
-  role: string; badge: (v: View) => number; news: number; onNew?: () => void; children: ReactNode;
+type MenuItem = [View, string, string, Cat?];
+function SkillsShell({ view, cat, onGo, menu, title, subtitle, role, badge, news, children }: {
+  view: View; cat: Cat | null; onGo: (v: View, cat?: Cat) => void; menu: { group: string; items: MenuItem[] }[]; title: string; subtitle: string;
+  role: string; badge: (v: View, cat?: Cat) => number; news: number; children: ReactNode;
 }) {
   const { user } = useAuth();
   return (
@@ -46,17 +58,16 @@ function SkillsShell({ view, onGo, menu, title, subtitle, role, badge, news, onN
           <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skills</span></span>
         </button>
         <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
-          {onNew && <button type="button" onClick={onNew} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold hover:bg-violet-500">
-            <MicGlyph className="h-4 w-4" />New skill</button>}
           {menu.map((g) => (
             <div key={g.group || "top"} className="space-y-1">
               {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
-              {g.items.map(([v, label, icon]) => {
-                const n = badge(v);
+              {g.items.map(([v, label, icon, c]) => {
+                const n = badge(v, c);
+                const on = view === v && (c ? cat === c : !cat);
                 return (
-                  <button key={v} type="button" onClick={() => onGo(v)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === v ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
-                    <span className="w-5 text-center" aria-hidden>{icon}</span>
+                  <button key={`${v}-${c || ""}`} type="button" onClick={() => onGo(v, c)}
+                    className={`flex items-center gap-2.5 rounded-lg text-left ${c ? "ml-7 w-[calc(100%-1.75rem)] px-3 py-1.5 text-[13px]" : "w-full px-3 py-2 text-sm font-medium"} ${on ? "bg-violet-600 font-semibold text-white" : view === v && !c ? "text-white" : c ? "text-violet-200/90 hover:bg-white/5" : "text-violet-100 hover:bg-white/5"}`}>
+                    <span className={`${c ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{icon}</span>
                     <span className="flex-1">{label}</span>
                     {v === "requests" && news > 0 && <span className="rounded-full bg-fuchsia-500 px-1.5 text-xs font-semibold" title="New decisions">{news} new</span>}
                     {n > 0 && <span className={`rounded-full px-1.5 text-xs tabular-nums ${v === "todo" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{n}</span>}
@@ -123,7 +134,21 @@ export function MySkillsPage() {
   const navigate = useNavigate();
   const seg = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[0];
   const view: View = VIEW_KEYS.has(seg) ? (seg as View) : "overview";
-  const setTab = (v: View) => navigate(v === "overview" ? "/my-skills" : `/my-skills/${v}`);
+  const seg2 = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[1] || "";
+  const cat: Cat | null = view === "live" && CATS.some((c) => c.key === seg2) ? (seg2 as Cat) : null;
+  const setTab = (v: View, c?: Cat) => navigate(`/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
+  // Built-in skills (what Cargora already does) - hidden until "Show built-in skills" is ticked (?builtin=1).
+  const showBuiltin = new URLSearchParams(location.search).get("builtin") === "1";
+  const [builtin, setBuiltin] = useState<MySkill[] | null>(null);
+  useEffect(() => {
+    if (!showBuiltin || builtin !== null) return;
+    api.getMyBuiltin().then(setBuiltin).catch(() => setBuiltin([]));
+  }, [showBuiltin, builtin]);
+  const toggleBuiltin = () => {
+    const q = new URLSearchParams(location.search);
+    if (showBuiltin) q.delete("builtin"); else q.set("builtin", "1");
+    navigate(`${location.pathname}${q.toString() ? `?${q}` : ""}`, { replace: true });
+  };
   const tab = view;
   const [data, setData] = useState<MySkills | null>(null);
   const [error, setError] = useState("");
@@ -143,11 +168,18 @@ export function MySkillsPage() {
   const role = data?.role || "";
   const head = role === "tenant_admin";
   const maker = head || role === "operator" || role === "gk2";
+  // Opening Skills (/my-skills, from the Cargora app) lands on Teach a skill for those who teach; Overview is /my-skills/overview.
+  useEffect(() => {
+    if (!seg && data?.allowed) navigate(maker ? "/my-skills/teach" : "/my-skills/overview", { replace: true });
+  }, [seg, data?.allowed, maker, navigate]);
   const rules = useMemo(() => data?.rules || [], [data]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
-  const list = tab === "requests" || tab === "overview" || tab === "use" ? [] : rules.filter((r) => tabOf(r) === tab);
-  const count = (t: Tab) => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
+  const liveAll = rules.filter((r) => tabOf(r) === "live");
+  const liveShown = [...liveAll, ...(showBuiltin ? builtin || [] : [])];
+  const list = tab === "requests" || tab === "overview" || tab === "use" || tab === "teach" ? []
+    : tab === "live" ? liveShown.filter((r) => !cat || catOf(r) === cat) : rules.filter((r) => tabOf(r) === tab);
+  const count = (t: Tab): number => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
 
   const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
     setBusy(key); setError("");
@@ -161,6 +193,11 @@ export function MySkillsPage() {
   const retire = (r: MySkill) => {
     if (window.confirm(`Set "${r.title}" aside as not right?\n\nIt never ran on a job, so nothing changes on your jobs.`))
       void run(`retire:${r.id}`, () => api.retireMySkill(r.id), "Could not set the skill aside.");
+  };
+  const remove = (r: MySkill) => {
+    const learnedNote = r.origin === "learned" ? "\n\nCargora may suggest it again if your ERP keeps showing the same change - use \"Not right\" to keep it out." : "";
+    if (window.confirm(`Delete "${r.title}"?\n\nIt is not live, so no job changes.${learnedNote}`))
+      void run(`delete:${r.id}`, () => api.deleteMySkill(r.id), "Could not delete the skill.");
   };
   const stop = (r: MySkill) => {
     const note = ask(`Stop "${r.title}" now?\n\nIt stops filling new jobs at once. The Cargora team reviews the stop.\n\nWhat is wrong? (optional)`);
@@ -204,24 +241,28 @@ export function MySkillsPage() {
     : [["1", "Create", "Write a skill in your own words (English or Tamil)."], ["2", "Test", "Run it on your recent jobs. Nothing is changed."],
        ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
 
-  const menu: { group: string; items: [View, string, string][] }[] = [
+  const menu: { group: string; items: MenuItem[] }[] = [
     { group: "", items: [["overview", "Overview", "🏠"]] },
-    { group: "Skills", items: [["todo", "To do", "📝"], ["waiting", "Waiting for approval", "⏳"], ["live", "Live", "✅"], ["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
+    ...(maker ? [{ group: "Teach", items: [["teach", "Teach a skill", "🎙"] as MenuItem] }] : []),
+    { group: "In review", items: [["todo", "To check", "📝"], ["waiting", "Waiting for approval", "⏳"]] },
+    { group: "Live skills", items: [["live", "All live skills", "✅"], ...CATS.map((c) => ["live", c.label, c.icon, c.key] as MenuItem)] },
+    { group: "More", items: [["retired", "Not used", "🗃"], ["requests", "Requests", "📨"]] },
     { group: "Settings", items: [["use", "Use on new jobs", "⚙️"]] },
   ];
   const titles: Record<View, [string, string]> = {
     overview: ["Overview", "How your team works, as skills Cargora uses on your jobs. Every skill is tested and approved by the Cargora team before it is used."],
-    todo: ["To do", "Skills to test and send: new ones, ones Cargora learned from your ERP, and ones that stopped themselves."],
+    teach: ["Teach a skill", "Tell Cargora how your team works - one question at a time. It is tested on your jobs before anyone approves it."],
+    todo: ["To check", "Check these and send them for approval: skills Cargora learned from your ERP, your team's drafts, and skills that stopped themselves."],
     waiting: ["Waiting for approval", "Sent on - with your Tenant Admin or the Cargora team."],
-    live: ["Live", "Approved skills. A skill that goes wrong too often stops itself."],
+    live: ["All live skills", "Approved skills Cargora uses on your jobs. A skill that goes wrong too often stops itself."],
     retired: ["Not used", "Skills set aside. Nothing here runs on your jobs."],
     requests: ["Requests", "What your team asked and what the Cargora team decided."],
     use: ["Use on new jobs", "Whether approved skills fill your new jobs' ERP Excel."],
   };
   return (
-    <SkillsShell view={view} onGo={setTab} menu={menu} title={titles[view][0]} subtitle={titles[view][1]} role={role}
-      badge={(v) => (v === "overview" || v === "use" ? 0 : data?.allowed ? count(v) : 0)} news={data?.news || 0}
-      onNew={maker && data?.allowed ? () => { setEditing("new"); if (view !== "todo") setTab("todo"); } : undefined}>
+    <SkillsShell view={view} cat={cat} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
+      title={cat ? CATS.find((c) => c.key === cat)!.label : titles[view][0]} subtitle={cat ? CATS.find((c) => c.key === cat)!.sub : titles[view][1]} role={role}
+      badge={(v, c) => (v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0 : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
       <div className="grid gap-4">
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {data === null ? <p className="text-sm text-slate-400">Loading…</p> : !data.allowed ? (
@@ -277,12 +318,27 @@ export function MySkillsPage() {
               </div>
             )}
 
-            {editing && <SkillEditor skill={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setTab("todo"); void load(); }} />}
+            {view === "teach" && (maker ? <TeachSkillFlow key={editing && editing !== "new" ? editing.id : "new"} skill={editing && editing !== "new" ? editing : null} head={head}
+              onClose={() => { setEditing(null); setTab("todo"); void load(); }}
+              onDone={(sent) => { setEditing(null); setTab(sent ? "waiting" : "todo"); void load(); }} />
+              : <p className="text-sm text-slate-400">Your Tenant Admin and operators teach skills.</p>)}
 
-            {view === "overview" || view === "use" ? null
+            {view === "live" && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-100/70 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                <span>When two skills disagree on a job, the narrowest wins: <b>client</b> › <b>shipment type</b> › <b>whole company</b> › <b>Trade-wide</b>.</span>
+                <label className="ml-auto flex cursor-pointer items-center gap-1.5 font-semibold">
+                  <input type="checkbox" checked={showBuiltin} onChange={toggleBuiltin} />
+                  Show built-in skills{showBuiltin && builtin ? ` (${builtin.filter((r) => !cat || catOf(r) === cat).length})` : ""}</label>
+              </div>
+            )}
+
+            {view === "overview" || view === "use" || view === "teach" ? null
               : tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
-              : list.length === 0 ? <p className="text-sm text-slate-400">{tab === "todo" ? "Nothing to do right now." : "None."}</p>
-              : list.map((r, i) => {
+              : list.length === 0 ? <p className="text-sm text-slate-400">{tab === "todo" ? "Nothing to review right now." : "None."}</p>
+              : (tab === "todo" ? reviewGroups(list) : [{ key: "all", head: "", rows: list }]).map((grp) => (
+                <div key={grp.key} className="grid gap-3">
+                  {grp.head && <h3 className="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">{grp.head} <span className="font-normal text-slate-400">({grp.rows.length})</span></h3>}
+                  {grp.rows.map((r, i) => {
                 const myTeamReq = teamWaiting.find((q) => q.rule_id === r.id);
                 return (
                   <SkillCard key={r.id} n={i + 1} r={r} head={head} busy={busy} shown={shown === r.id} onShow={() => setShown(shown === r.id ? null : r.id)}
@@ -292,17 +348,32 @@ export function MySkillsPage() {
                         : `Use Cargora's fix for "${r.title}"?\n\nThe skill changes and goes back to draft: test it again and send it for approval.`)) return;
                       void run(`proposal:${r.id}`, () => api.decideMyProposal(r.id, use), "Could not save the decision.");
                     }}
-                    onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => setEditing(r)} onRetire={() => retire(r)}
+                    onTest={() => test(r)} onSubmit={() => submit(r)} onChange={() => { setEditing(r); setTab("teach"); }} onRetire={() => retire(r)} onDelete={() => remove(r)}
                     onStop={() => stop(r)} onResume={() => resume(r)} onNever={() => never(r)}
                     onWithdraw={r.waiting && r.waiting.kind !== "stop" && (head || r.mine) ? () => withdraw(r.waiting as { id: string }) : undefined}
                     onForward={myTeamReq ? () => forward(myTeamReq) : undefined} onSendBack={myTeamReq ? () => sendBack(myTeamReq) : undefined} />
                 );
               })}
+                </div>
+              ))}
           </>
         )}
       </div>
     </SkillsShell>
   );
+}
+
+/** To review, in three piles: what Cargora learned from the ERP (check it, then send it), the team's
+ *  own drafts, and skills that stopped themselves because they were often wrong. */
+function reviewGroups(list: MySkill[]): { key: string; head: string; rows: MySkill[] }[] {
+  const paused = list.filter((r) => r.status === "paused");
+  const learned = list.filter((r) => r.status !== "paused" && r.origin === "learned");
+  const taught = list.filter((r) => r.status !== "paused" && r.origin !== "learned");
+  return [
+    { key: "learned", head: "Cargora learned from your ERP - check and send for approval", rows: learned },
+    { key: "taught", head: "Taught by your team - test and send", rows: taught },
+    { key: "paused", head: "Stopped themselves - often wrong; check the fix or set aside", rows: paused },
+  ].filter((g) => g.rows.length);
 }
 
 /** The numbers at a glance: what is live, how often it was right against the final ERP data,
@@ -338,10 +409,10 @@ function Summary({ rules }: { rules: MySkill[] }) {
   );
 }
 
-function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
+function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProposal, onTest, onSubmit, onChange, onRetire, onDelete, onStop, onResume, onNever, onWithdraw, onForward, onSendBack }: {
   n: number; r: MySkill; head: boolean; busy: string | null; shown: boolean; onShow: () => void; onTest: () => void; onSubmit: () => void;
   onListen?: () => void; speaking?: boolean; onProposal: (use: boolean) => void;
-  onChange: () => void; onRetire: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
+  onChange: () => void; onRetire: () => void; onDelete: () => void; onStop: () => void; onResume: () => void; onNever: () => void;
   onWithdraw?: () => void; onForward?: () => void; onSendBack?: () => void;
 }) {
   const learned = r.origin === "learned";
@@ -352,11 +423,11 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
   const draft = r.status === "draft" || r.status === "paused";
   const w = r.waiting;
   return (
-    <article className={`${box} border-l-4 ${learned ? "border-l-fuchsia-400" : "border-l-violet-400"}`}>
+    <article className={`${box} border-l-4 ${r.origin === "builtin" ? "border-l-slate-300" : learned ? "border-l-fuchsia-400" : "border-l-violet-400"}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-slate-400">#{n}</span>
-        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${learned ? "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-500/15 dark:text-fuchsia-200" : "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200"}`}>
-          {!r.own ? "Cargora - every customer" : learned ? "Cargora learned" : `Taught by ${r.taught_by_name || "your team"}`}</span>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.origin === "builtin" ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : learned ? "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-500/15 dark:text-fuchsia-200" : "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200"}`}>
+          {r.origin === "builtin" ? "Built-in" : !r.own ? "Cargora - every customer" : learned ? "Cargora learned" : `Taught by ${r.taught_by_name || "your team"}`}</span>
         {r.status === "paused" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Paused itself</span>}
         {r.status === "approved" && !r.active && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">Stopped</span>}
         {r.status === "approved" && r.active && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{r.customer_applying ? "Live - filling jobs" : "Approved - checked only"}</span>}
@@ -372,10 +443,11 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
         </div>
       ) : r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-        {r.template_name && <span>Template: <b>{r.template_name}</b></span>}
+        {r.template_name ? <span>Template: <b>{r.template_name}</b></span> : r.stream && <span>Shipment Type: <b>{r.stream}</b></span>}
         {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}
-        {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b></span>}
-        <span>Importer: <b>{r.party_name || "all"}</b></span>
+        {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b>
+          {r.origin !== "builtin" && <span className="text-slate-400"> · {r.then.only_if_empty ? "only when the documents leave it empty" : "always"}</span>}</span>}
+        <span>Client: <b>{r.party_name || "every client"}</b></span>
         {checked > 0 && <span>Your final ERP data: <b className="text-emerald-700 dark:text-emerald-300">right {u?.right}</b> · <b className="text-rose-700 dark:text-rose-300">wrong {u?.wrong}</b>{u?.applied ? ` · filled ${u.applied} job${u.applied === 1 ? "" : "s"}` : ""}</span>}
         {r.approved_by_name && r.status === "approved" && <span className="text-slate-400">Approved by {r.approved_by_name} (Cargora)</span>}
         {r.tested_at && <span className="text-slate-400">Tested {formatDateTime(r.tested_at)}</span>}
@@ -407,6 +479,9 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
             {r.can_work && r.status === "draft" && free && !learned && <button type="button" className={btn} onClick={onChange}>Change</button>}
             {r.can_work && draft && free && <button type="button" className={btn} onClick={onRetire}>Not right</button>}
             {onWithdraw && <button type="button" className={btn} onClick={onWithdraw}>Take back</button>}
+            {r.can_work && r.status !== "approved" && free && (
+              <button type="button" className={btnDanger} disabled={busy === `delete:${r.id}`} onClick={onDelete}>{busy === `delete:${r.id}` ? "Deleting…" : "Delete"}</button>
+            )}
             {head && r.status === "approved" && r.active && <button type="button" className={btnDanger} disabled={busy === `stop:${r.id}`} onClick={onStop}>Stop now</button>}
             {head && r.status === "approved" && !r.active && free && <button type="button" className={btn} onClick={onResume}>Ask to switch on</button>}
             {head && learned && r.job_field && r.status !== "retired" && free && (
@@ -417,7 +492,8 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
       )}
       {r.own && r.proposal && <ProposalBox p={r.proposal} busy={busy === `proposal:${r.id}`} canDecide={r.can_work && free}
         onUse={() => onProposal(true)} onDismiss={() => onProposal(false)} />}
-      {!r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
+      {r.origin === "builtin" ? <p className="mt-2 text-xs text-slate-400">Built in: Cargora already does this{r.builtin?.source === "template" ? ", from a setting on your template" : ""}. Read-only.</p>
+        : !r.own && <p className="mt-2 text-xs text-slate-400">A general skill set by the Cargora team for every customer. Its numbers are from your jobs.</p>}
       {shown && r.test_result && <TestPanel res={r.test_result} />}
       {shown && r.note && (
         <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
@@ -455,139 +531,6 @@ function RequestList({ requests, head, onWithdraw }: { requests: SkillRequest[];
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-/** New skill: write it in your words (the AI reads it), or fill it in; or change a draft. */
-function SkillEditor({ skill, onClose, onSaved }: { skill: MySkill | null; onClose: () => void; onSaved: () => void }) {
-  const [text, setText] = useState("");
-  const [reading, setReading] = useState(false);
-  const [cards, setCards] = useState<SkillCardDraft[] | null>(null);
-  const [questions, setQuestions] = useState<string[]>([]);
-  const [templates, setTemplates] = useState<{ id: string; name: string; stream: string }[]>([]);
-  const [fields, setFields] = useState<{ label: string; display: string }[]>([]);
-  const [f, setF] = useState<SkillForm>(() => ({
-    note_id: skill?.note_id ?? null, skill_id: skill?.skill_id ?? null, title: skill?.title || "", plain: skill?.plain || "",
-    template_id: skill?.template_id || "", job_field: skill?.job_field || "", job_field_display: skill?.job_field_display || "",
-    value: skill?.then?.value != null ? String(skill.then.value) : "", party_name: skill?.party_name || "" }));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [voiceNote, setVoiceNote] = useState<string | null>(null);     // the recording's note, when spoken
-  const [recording, setRecording] = useState(false);
-  const [hearing, setHearing] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const rec = useRef<MediaRecorder | null>(null);
-  const timer = useRef<number | null>(null);
-  useEffect(() => () => { if (timer.current) window.clearInterval(timer.current); }, []);
-  const record = async () => {
-    setError("");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
-      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-      const chunks: Blob[] = [];
-      r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      r.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: r.mimeType || "audio/webm" });
-        const ext = (r.mimeType || "").includes("mp4") ? "m4a" : (r.mimeType || "").includes("ogg") ? "ogg" : "webm";
-        setHearing(true);
-        try { const out = await api.sayMySkill(blob, `skill.${ext}`); setVoiceNote(out.note_id); setText((x) => (x.trim() ? `${x.trim()}\n${out.text}` : out.text)); }
-        catch (e) { setError(apiError(e, "Could not turn the recording into text. Type the skill instead.")); } finally { setHearing(false); }
-      };
-      r.start();
-      rec.current = r;
-      setRecording(true); setSeconds(0);
-      timer.current = window.setInterval(() => setSeconds((s) => s + 1), 1000);
-    } catch { setError("The microphone could not be opened. Allow microphone access for this site, or type the skill."); }
-  };
-  const stopRecording = () => { rec.current?.stop(); setRecording(false); if (timer.current) window.clearInterval(timer.current); };
-
-  useEffect(() => { api.getMyTemplates().then(setTemplates).catch(() => {}); }, []);
-  useEffect(() => {
-    if (!f.template_id) { setFields([]); return; }
-    api.getMyJobFields(f.template_id).then(setFields).catch(() => setFields([]));
-  }, [f.template_id]);
-
-  const read = async () => {
-    setReading(true); setError("");
-    try {
-      const out = await api.teachMySkill(text.trim(), voiceNote);
-      setCards(out.cards); setQuestions(out.questions || []);
-      setF((x) => ({ ...x, note_id: out.note_id }));
-      if (out.cards.length === 1) pick(out.cards[0]);
-    } catch (e) { setError(apiError(e, "Cargora could not read it. Fill the skill in yourself below.")); } finally { setReading(false); }
-  };
-  const pick = (c: SkillCardDraft) => {
-    const wanted = String(c.then?.field || "").toLowerCase();
-    const match = fields.find((x) => x.label.toLowerCase() === wanted || x.display.toLowerCase() === wanted);
-    const tpl = templates.find((t) => c.stream && t.stream === c.stream);
-    setF((x) => ({ ...x, skill_id: c.skill_id, title: c.title || x.title, plain: c.plain || x.plain,
-      value: c.then?.value != null ? String(c.then.value) : x.value, party_name: c.party_name || x.party_name,
-      template_id: x.template_id || tpl?.id || "", ...(match ? { job_field: match.label, job_field_display: match.display } : {}) }));
-  };
-  const save = async () => {
-    setSaving(true); setError("");
-    try { if (skill) await api.changeMySkill(skill.id, f); else await api.saveMySkill(f); onSaved(); }
-    catch (e) { setError(apiError(e, "Could not save the skill.")); } finally { setSaving(false); }
-  };
-  const ready = f.title.trim() && f.template_id && f.job_field && f.value.trim();
-
-  return (
-    <div className={`${box} border-violet-300 dark:border-violet-500/40`}>
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">{skill ? "Change the skill" : "New skill"}</h3>
-        <button type="button" className={btn} onClick={onClose}>Close</button>
-      </div>
-      {!skill && (
-        <div className="mt-3">
-          <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Say it or type it in your own words (English or Tamil)</label>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={5000} className={`${input} mt-1`}
-            placeholder='e.g. "For Nokia air imports the insurance rate is always 0.018"' />
-          <div className="mt-2 flex gap-2">
-            {typeof MediaRecorder !== "undefined" && (recording
-              ? <button type="button" className={btnDanger} onClick={stopRecording}>■ Stop ({seconds}s)</button>
-              : <button type="button" className={btn} disabled={hearing || reading} onClick={record}>{hearing ? "Listening back…" : "🎙 Record"}</button>)}
-            <button type="button" className={btnPrimary} disabled={!text.trim() || reading || recording || hearing} onClick={read}>{reading ? "Reading…" : "Let Cargora read it"}</button>
-            <span className="self-center text-xs text-slate-500">or fill in the skill below yourself</span>
-          </div>
-          {cards && cards.length > 1 && (
-            <div className="mt-3 grid gap-2">
-              <p className="text-xs text-slate-500">Cargora found {cards.length} skills - pick one to fill in (save, then add the next):</p>
-              {cards.map((c, i) => (
-                <button key={i} type="button" className="rounded-lg border border-slate-200 p-2 text-left text-sm hover:border-violet-400 dark:border-slate-700" onClick={() => pick(c)}>
-                  <b>{c.title}</b><span className="block text-xs text-slate-500">{c.plain}</span></button>
-              ))}
-            </div>
-          )}
-          {cards && cards.length === 0 && <p className="mt-2 text-xs text-amber-700">Cargora found no skill with a fixed value in it - fill it in below.</p>}
-          {questions.length > 0 && <ul className="mt-2 list-disc pl-5 text-xs text-slate-500">{questions.map((q) => <li key={q}>{q}</li>)}</ul>}
-        </div>
-      )}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <label className="text-sm sm:col-span-2"><span className="font-semibold text-slate-700 dark:text-slate-200">Name</span>
-          <input className={`${input} mt-1`} value={f.title} maxLength={255} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Nokia insurance rate" /></label>
-        <label className="text-sm sm:col-span-2"><span className="font-semibold text-slate-700 dark:text-slate-200">In plain words</span>
-          <input className={`${input} mt-1`} value={f.plain} onChange={(e) => setF({ ...f, plain: e.target.value })} placeholder="For Nokia, the insurance rate is 0.018" /></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Template</span>
-          <select className={`${input} mt-1`} value={f.template_id} onChange={(e) => setF({ ...f, template_id: e.target.value, job_field: "", job_field_display: "" })}>
-            <option value="">Pick…</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.stream ? ` (${t.stream})` : ""}</option>)}</select></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Field on the job screen</span>
-          <select className={`${input} mt-1`} value={f.job_field} disabled={!f.template_id}
-            onChange={(e) => { const x = fields.find((y) => y.label === e.target.value); setF({ ...f, job_field: e.target.value, job_field_display: x?.display || e.target.value }); }}>
-            <option value="">Pick…</option>{fields.map((x) => <option key={x.label} value={x.label}>{x.display}</option>)}</select></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Value</span>
-          <input className={`${input} mt-1 font-mono`} value={f.value} maxLength={500} onChange={(e) => setF({ ...f, value: e.target.value })} /></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Importer (empty = every importer)</span>
-          <input className={`${input} mt-1`} value={f.party_name} maxLength={255} onChange={(e) => setF({ ...f, party_name: e.target.value })} /></label>
-      </div>
-      {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
-      <div className="mt-4 flex justify-end gap-2">
-        <button type="button" className={btn} onClick={onClose}>Cancel</button>
-        <button type="button" className={btnPrimary} disabled={!ready || saving} onClick={save}>{saving ? "Saving…" : skill ? "Save the change" : "Save as draft"}</button>
-      </div>
-      <p className="mt-1 text-right text-xs text-slate-400">A saved skill is a draft: test it, then send it for approval.</p>
     </div>
   );
 }

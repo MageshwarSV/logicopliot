@@ -16,6 +16,7 @@ import { CustomerRequests } from "./CustomerRequests";
 import { ProposalBox } from "./ProposalBox";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
+import { listTenants } from "../../api/tenants";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
 
@@ -41,7 +42,7 @@ function whereText(r: SkillRule) {
   return [
     r.applies_in === "erp" ? `In ERP${r.erp_name ? ` (${r.erp_name})` : ""}` : "In Cargora",
     r.scope_kind === "customer" ? r.tenant_name || "One customer" : "All customers",
-    r.template_name || r.stream || "All streams",
+    r.template_name || r.stream || "All shipment types",
     r.applies_in === "erp" ? r.erp_screen : [r.page_name, r.job_field_display].filter(Boolean).join(" › "),
     r.party_name,
   ].filter(Boolean).join(" · ");
@@ -62,7 +63,7 @@ const CATEGORIES: { key: Category; label: string; icon: string }[] = [
   { key: "trade", label: "Trade-wide", icon: "🌐" },
   { key: "tenant", label: "Customer-wise", icon: "🏢" },
   { key: "importer", label: "Importer-wise", icon: "👤" },
-  { key: "stream", label: "Stream-wise", icon: "✈️" },
+  { key: "stream", label: "Shipment Type-wise", icon: "✈️" },
   { key: "import_export", label: "Import / Export", icon: "⇄" },
 ];
 const CATEGORY_KEYS = new Set<string>(CATEGORIES.map((c) => c.key));
@@ -98,8 +99,15 @@ export function SkillStudioPage() {
   const seg2 = location.pathname.replace(/^\/skills\/?/, "").split("/")[1] || "";
   const category: Category | null = view === "all" && CATEGORY_KEYS.has(seg2) ? (seg2 as Category) : null;
   const skillId = view === "all" ? params.get("skill") : null;
-  const go = (v: View, skill?: string | null) => navigate(`/skills${v === "overview" ? "" : `/${v}`}${skill ? `?skill=${encodeURIComponent(skill)}` : ""}`);
-  const goCategory = (c: Category) => navigate(`/skills/all/${c}`);
+  // The customer picked in All skills stays picked while moving between its levels (?customer=).
+  const keepCustomer = params.get("customer");
+  const go = (v: View, skill?: string | null) => {
+    const q = new URLSearchParams();
+    if (skill) q.set("skill", skill);
+    if (keepCustomer && (v === "all" || v === "review")) q.set("customer", keepCustomer);
+    navigate(`/skills${v === "overview" ? "" : `/${v}`}${q.toString() ? `?${q}` : ""}`);
+  };
+  const goCategory = (c: Category) => navigate(`/skills/all/${c}${keepCustomer ? `?customer=${encodeURIComponent(keepCustomer)}` : ""}`);
   const catTitle = (c: Category) => CATEGORIES.find((x) => x.key === c)?.label || "";
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
@@ -886,7 +894,7 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
   const answer: Partial<Record<WhereStep, string>> = {
     applies: card.applies_in === "erp" ? "In the ERP" : "In Cargora",
     customer: customer ? customerName || "One customer" : "All customers",
-    stream: card.stream || "All streams",
+    stream: card.stream || "All shipment types",
     template: card.template_name || detail?.name || (card.template_id ? "Template" : ""),
     page: card.page_name,
     field: card.job_field_display,
@@ -903,7 +911,7 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
   const question: Record<WhereStep, string> = {
     applies: "Where should this skill be applied?", customer: "Which customer is it for?",
     template: "Which template?", page: "Which page of the job screen?", field: "Which field on that page?",
-    screen: "Which ERP screen?", stream: "Which stream?", extras: "Anything else? (optional)",
+    screen: "Which ERP screen?", stream: "Which shipment type?", extras: "Anything else? (optional)",
   };
 
   return (
@@ -955,20 +963,20 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
           </div>}
 
           {current === "stream" && <div className="flex flex-wrap gap-2">
-            {["", ...meta.streams].map((m) => opt(card.stream === m, m || "All streams", null, () => finish("stream", { stream: m }), m || "all"))}
+            {["", ...meta.streams].map((m) => opt(card.stream === m, m || "All shipment types", null, () => finish("stream", { stream: m }), m || "all"))}
           </div>}
 
           {current === "template" && (templates === null ? <p className="text-sm text-slate-400">Loading templates…</p>
             : templates.length === 0 ? <p className="text-sm text-slate-500">This customer has no templates.</p>
             : <div className="grid gap-2 md:grid-cols-2">
               {templates.map((t) => opt(card.template_id === t.id, t.name,
-                `${t.stream || "No stream"} · ${t.documents} document${t.documents === 1 ? "" : "s"} · ${t.custom_fields} job field${t.custom_fields === 1 ? "" : "s"}${t.erp_scripts.length ? ` · ERP: ${t.erp_scripts.join(", ")}` : ""}`,
+                `${t.stream || "No shipment type"} · ${t.documents} document${t.documents === 1 ? "" : "s"} · ${t.custom_fields} job field${t.custom_fields === 1 ? "" : "s"}${t.erp_scripts.length ? ` · ERP: ${t.erp_scripts.join(", ")}` : ""}`,
                 () => finish("template", { template_id: t.id, template_name: t.name, stream: t.stream, ...(t.id !== card.template_id ? { page_key: "", page_name: "", job_field: "", job_field_display: "", erp_screen: "" } : {}) }, t.id !== card.template_id ? ["page", "field", "screen"] : []), t.id))}
             </div>)}
 
           {(current === "page" || current === "screen") && detail && (
             <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-              <b className="text-slate-800 dark:text-slate-100">{detail.name}</b> · {detail.stream || "no stream"} · status {detail.status} · entry {detail.entry_mode === "excel" ? "Excel import" : "screen fields"}
+              <b className="text-slate-800 dark:text-slate-100">{detail.name}</b> · {detail.stream || "no shipment type"} · status {detail.status} · entry {detail.entry_mode === "excel" ? "Excel import" : "screen fields"}
               {" · "}{detail.pages.length} page{detail.pages.length === 1 ? "" : "s"} · {detail.pages.reduce((a, p) => a + p.fields.length, 0)} fields
               {detail.erp_scripts.length > 0 && ` · ERP script: ${detail.erp_scripts.join(", ")}`}
             </div>
@@ -1095,7 +1103,7 @@ const LEVELS: { key: SkillLevel; label: string; sub: string; tile: string; chip:
   { key: "importer", label: "Importer-wise", sub: "One importer", tile: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
     chip: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
     path: "M12 12a4 4 0 100-8 4 4 0 000 8zm-7 9a7 7 0 0114 0" },
-  { key: "stream", label: "Stream-wise", sub: "e.g. Air Import", tile: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+  { key: "stream", label: "Shipment Type-wise", sub: "e.g. Air Import", tile: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
     chip: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
     path: "M3 15l7-2 4-8 2 1-2 7 5-1 2 2-6 2-4 4-2-1 1-3-6 1z" },
   { key: "import_export", label: "Import / Export", sub: "Air or Sea", tile: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
@@ -1104,10 +1112,10 @@ const LEVELS: { key: SkillLevel; label: string; sub: string; tile: string; chip:
 ];
 const LEVEL = Object.fromEntries(LEVELS.map((l) => [l.key, l])) as Record<SkillLevel, (typeof LEVELS)[number]>;
 const LEVEL_HELP: Record<SkillLevel, string> = {
-  trade: "Skills for every customer. A more specific skill (stream, customer, importer) wins over these.",
-  tenant: "Skills for one customer - they win over stream and trade-wide skills.",
+  trade: "Skills for every customer. A more specific skill (shipment type, customer, importer) wins over these.",
+  tenant: "Skills for one customer - they win over shipment type and trade-wide skills.",
   importer: "Skills for one importer of a customer - the most specific, they win over everything else.",
-  stream: "Skills for one stream (e.g. Air Import), every customer.",
+  stream: "Skills for one shipment type (e.g. Air Import), every customer.",
   import_export: "Skills for every import or every export, Air or Sea.",
 };
 
@@ -1155,7 +1163,7 @@ const shownStatus = (r: SkillRule): ShownStatus => (isBuiltin(r) ? "builtin" : r
 function operationText(r: SkillRule) {
   if (r.stream) return r.stream;
   if (r.direction || r.mode) return [r.mode, r.direction].filter(Boolean).join(" ") + (r.mode && r.direction ? "" : " · any");
-  return "All streams";
+  return "All shipment types";
 }
 
 function levelText(r: SkillRule) {
@@ -1192,6 +1200,58 @@ function useListen() {
 
 const PAGE = 10;
 
+/** All skills > Customer: a search box over every active customer, with its skill count. */
+function CustomerPicker({ value, customers, tradeCount, onChange }: {
+  value: string; customers: { id: string; name: string; n: number }[]; tradeCount: number; onChange: (v: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+  const picked = value === "-" ? "Trade-wide only" : customers.find((c) => c.id === value)?.name || (value ? "One customer" : "");
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = customers.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
+  const choose = (v: string) => { onChange(v); setOpen(false); setQ(""); };
+  const row = "flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-violet-50 dark:hover:bg-violet-500/10";
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" onClick={() => setOpen(!open)} aria-label="Customer"
+        className={`flex min-w-[13rem] items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm ${value ? "border-violet-400 bg-violet-50 font-semibold text-violet-800 dark:bg-violet-500/10 dark:text-violet-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
+        <span aria-hidden>🏢</span><span className="flex-1 truncate">{picked || "Every customer"}</span>
+        {value ? <span role="button" tabIndex={0} title="Every customer" className="text-slate-400 hover:text-rose-600"
+          onClick={(e) => { e.stopPropagation(); choose(""); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); choose(""); } }}>✕</span>
+          : <span className="text-slate-400">▾</span>}
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-30 mt-1 w-80 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a customer…"
+            onKeyDown={(e) => { if (e.key === "Enter" && list.length) choose(list[0].id); if (e.key === "Escape") setOpen(false); }}
+            className="mb-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800" />
+          <div className="max-h-72 overflow-y-auto">
+            {!q && <>
+              <button type="button" className={row} onClick={() => choose("")}><span className="flex-1">Every customer</span></button>
+              <button type="button" className={row} onClick={() => choose("-")}><span className="flex-1">Trade-wide only</span><span className="text-xs text-slate-400">{tradeCount}</span></button>
+              <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+            </>}
+            {list.map((c) => (
+              <button key={c.id} type="button" className={`${row} ${c.id === value ? "font-semibold text-violet-700 dark:text-violet-300" : ""}`} onClick={() => choose(c.id)}>
+                <span className="flex-1 truncate">{c.name}</span>
+                <span className={`text-xs tabular-nums ${c.n ? "text-slate-500" : "text-slate-300"}`}>{c.n ? `${c.n} skill${c.n === 1 ? "" : "s"}` : "none yet"}</span>
+              </button>
+            ))}
+            {list.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">No customer matches "{q}".</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AllSkills({ skillId, title, description, onChanged, onTeach, review = false, category = null, only }: {
   skillId: string | null; title: string; description?: string; onChanged: () => void; onTeach: () => void;
   only?: string;      // one skill's own page (/skills/skill/<id>): its card alone
@@ -1203,7 +1263,19 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
   const [q, setQ] = useState("");
   const [levelPick, setLevel] = useState<"" | SkillLevel>("");
   const level: "" | SkillLevel = category || levelPick;
-  const [customer, setCustomer] = useState("");
+  // Customer: in the address (?customer=<id>, "-" = trade-wide only), so it stays while moving around.
+  const [params, setParams] = useSearchParams();
+  const customer = params.get("customer") || "";
+  const withTrade = params.get("trade") === "1";        // a customer's own skills + the trade-wide ones that apply to it
+  const setParam = (k: string, v: string) => {
+    const p = new URLSearchParams(params);
+    if (v) p.set(k, v); else p.delete(k);
+    if (k === "customer" && (!v || v === "-")) p.delete("trade");
+    setParams(p, { replace: true });
+  };
+  const setCustomer = (v: string) => setParam("customer", v);
+  const [tenants, setTenants] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => { listTenants().then((ts) => setTenants(ts.filter((t) => t.is_active).map((t) => ({ id: t.id, name: t.name })))).catch(() => setTenants([])); }, []);
   const [operation, setOperation] = useState("");
   const [status, setStatus] = useState<"" | ShownStatus>("");
   const [kind, setKind] = useState<"" | Kind>("");
@@ -1234,7 +1306,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     api.listBuiltin().then((bs) => setBuiltins(only ? bs.filter((b) => b.id === only) : skillId ? bs.filter((b) => b.skill_id === skillId) : bs))
       .catch(() => setBuiltins([]));    // a failure here only leaves them out
   }, [skillId, review, only, onlyBuiltin]);
-  useEffect(() => { setPage(1); }, [q, level, customer, operation, status, kind]);
+  useEffect(() => { setPage(1); }, [q, level, customer, withTrade, operation, status, kind]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -1243,14 +1315,26 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
   }, [menu]);
 
   const all = useMemo(() => [...(rules || []), ...(rules ? builtins : [])], [rules, builtins]);
-  const customers = useMemo(() => [...new Map(all.filter((r) => r.tenant_id).map((r) => [r.tenant_id as string, r.tenant_name || "One customer"])).entries()]
-    .sort((a, b) => a[1].localeCompare(b[1])), [all]);
+  // Every active customer (from the tenants list) with how many skills it has, most first.
+  const customers = useMemo(() => {
+    const m = new Map<string, { id: string; name: string; n: number }>();
+    for (const t of tenants) m.set(t.id, { id: t.id, name: t.name, n: 0 });
+    for (const r of all) {
+      if (!r.tenant_id) continue;
+      const x = m.get(r.tenant_id) || { id: r.tenant_id, name: r.tenant_name || "One customer", n: 0 };
+      x.n += r.status === "retired" ? 0 : 1;
+      m.set(r.tenant_id, x);
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }, [all, tenants]);
+  const tradeCount = useMemo(() => all.filter((r) => !r.tenant_id && r.status !== "retired").length, [all]);
+  const forCustomer = (r: SkillRule) => !customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer || (withTrade && !r.tenant_id));
   const operations = useMemo(() => [...new Set(all.map(operationText))].sort(), [all]);
   const matches = (r: SkillRule, skip?: "level") => {
     const text = `${r.title} ${r.plain} ${r.tenant_name} ${r.party_name} ${r.skill_name} ${r.stream} ${r.job_field_display}`.toLowerCase();
     return (!q.trim() || q.toLowerCase().split(/\s+/).every((w) => text.includes(w)))
       && (skip === "level" || !level || r.level === level)
-      && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
+      && forCustomer(r)
       && (!operation || operationText(r) === operation)
       && (!kind || r.origin === kind)
       && (status ? shownStatus(r) === status : review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired");
@@ -1259,7 +1343,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     const text = `${r.title} ${r.plain} ${r.tenant_name} ${r.party_name} ${r.skill_name} ${r.stream} ${r.job_field_display}`.toLowerCase();
     return (!q.trim() || q.toLowerCase().split(/\s+/).every((w) => text.includes(w)))
       && (!level || r.level === level)
-      && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
+      && forCustomer(r)
       && (!operation || operationText(r) === operation)
       && (status ? shownStatus(r) === status : review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired");
   };
@@ -1267,7 +1351,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     const c: Record<string, number> = {};
     for (const r of all) if (matches(r, "level")) c[r.level] = (c[r.level] || 0) + 1;
     return c;
-  }, [all, q, customer, operation, status, kind]);
+  }, [all, q, customer, withTrade, operation, status, kind]);
   const kindCounts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const r of all) if (matchesExceptKind(r)) c[r.origin] = (c[r.origin] || 0) + 1;
@@ -1391,13 +1475,13 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
 
       <div className="flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills, customers, importers…" className={`${field} min-w-[16rem] flex-1`} />
-        <select value={customer} onChange={(e) => setCustomer(e.target.value)} className={select} aria-label="Customer">
-          <option value="">Every customer</option>
-          <option value="-">Trade-wide only</option>
-          {customers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        <select value={operation} onChange={(e) => setOperation(e.target.value)} className={select} aria-label="Stream">
-          <option value="">Every stream</option>
+        <CustomerPicker value={customer} customers={customers} tradeCount={tradeCount} onChange={setCustomer} />
+        {customer && customer !== "-" && (
+          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300" title="Trade-wide skills apply to every customer, this one too">
+            <input type="checkbox" checked={withTrade} onChange={(e) => setParam("trade", e.target.checked ? "1" : "")} />+ trade-wide</label>
+        )}
+        <select value={operation} onChange={(e) => setOperation(e.target.value)} className={select} aria-label="Shipment Type">
+          <option value="">Every shipment type</option>
           {operations.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
         {!category && <select value={kind} onChange={(e) => setKind(e.target.value as "" | Kind)} className={select} aria-label="Kind">
@@ -1414,7 +1498,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-slate-500">ⓘ The most specific skill that applies to a job wins: importer › customer › stream › import / export › trade-wide.</p>
+        <p className="text-xs text-slate-500">ⓘ The most specific skill that applies to a job wins: importer › customer › shipment type › import / export › trade-wide.</p>
         <div className="flex rounded-lg border border-slate-200 p-0.5 text-sm dark:border-slate-700">
           {(["list", "cards"] as const).map((v) => (
             <button key={v} type="button" onClick={() => setLayout(v)}
@@ -1468,7 +1552,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
-                  <th className="w-12 py-3 pl-4 text-right">#</th><th className="px-4 py-3">Skill</th>{!category && <th className="py-3">Level</th>}<th className="py-3">Stream</th>
+                  <th className="w-12 py-3 pl-4 text-right">#</th><th className="px-4 py-3">Skill</th>{!category && <th className="py-3">Level</th>}<th className="py-3">Shipment Type</th>
                   <th className="py-3">Status</th><th className="py-3">Last updated</th><th className="py-3 pr-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -1674,7 +1758,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
           <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">{headingOf(r)}</h3>
           <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-slate-500">
             <span>Customer: <b className="font-medium text-slate-700 dark:text-slate-200">{r.tenant_name || "All customers"}</b></span><span className="text-slate-300">|</span>
-            <span>Stream: <b className="font-medium text-slate-700 dark:text-slate-200">{r.template_name || operationText(r)}</b></span>
+            <span>Shipment Type: <b className="font-medium text-slate-700 dark:text-slate-200">{r.template_name || operationText(r)}</b></span>
             {!built && <><span className="text-slate-300">|</span><span>Importer: <b className="font-medium text-slate-700 dark:text-slate-200">{r.party_name || "All importers"}</b></span></>}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-400">
@@ -2242,7 +2326,7 @@ function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOv
           <div>
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Eligible jobs to run now</h3>
             <p className="text-sm text-slate-500">
-              Jobs ready for learning with the saved settings: {Object.keys(sch.streams).join(", ") || "no stream"}
+              Jobs ready for learning with the saved settings: {Object.keys(sch.streams).join(", ") || "no shipment type"}
               {" · "}{sch.branches.length ? `branch ${sch.branches.join(", ")}` : "every branch"}
               {" · "}{sch.sent_from || sch.sent_to ? `sent ${sch.sent_from || "…"} to ${sch.sent_to || "today"}` : "sent in the last 14 days"}
               {" · "}<button type="button" className="font-semibold text-violet-600 hover:underline" onClick={onEditSchedule}>change</button>
@@ -2310,7 +2394,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
   const runs = Math.max(0, Math.floor((hours * 60) / v.every_minutes));
   const save = async () => {
     if (v.from_hour === v.to_hour) { setMsg("The start and end hour must differ."); return; }
-    if (!Object.keys(v.streams).length && !window.confirm("No stream is ticked: the night schedule will learn nothing. Save anyway?")) return;
+    if (!Object.keys(v.streams).length && !window.confirm("No shipment type is ticked: the night schedule will learn nothing. Save anyway?")) return;
     setBusy(true); setMsg("");
     try { onSaved(await api.setLearningSchedule(v)); setMsg("Saved - used from the next check (within a minute)."); }
     catch (e) { setMsg(apiError(e, "Could not save the schedule.")); } finally { setBusy(false); }
@@ -2346,7 +2430,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
         <span className="ml-auto text-xs text-slate-500">ⓘ India time (IST) · up to {runs * v.batch} jobs a night</span>
       </div>
       <div className={row}>
-        <span className={head}>✈️ Streams to learn</span>
+        <span className={head}>✈️ Shipment types to learn</span>
         {sch.available_streams.map((st) => {
           const on = st.stream in v.streams;
           return (
@@ -2592,16 +2676,19 @@ function Lifecycle({ r }: { r: SkillRule }) {
 export function TestPanel({ res }: { res: TestResult }) {
   const verdict = { agrees: ["Agrees", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
     differs: ["Differs", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
-    fills: ["Would fill", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"] } as const;
+    fills: ["Would fill", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"],
+    keeps: ["Keeps the document's", "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"] } as const;
+  const where = res.whole_stream ? "of this shipment type" : "of this template";
   return (
     <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-700">
       <p className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
-        Looked through <b>{res.checked}</b> jobs of this template · compared the <b>{res.matched}</b> newest for this importer ·
+        Looked through <b>{res.checked}</b> jobs {where} · compared the <b>{res.matched}</b> newest for this client ·
         <span className="text-emerald-700 dark:text-emerald-300"> {res.agrees} agree</span> ·
-        <span className="text-rose-700 dark:text-rose-300"> {res.differs} differ</span> ·
-        <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>. Nothing was changed.
+        <span className="text-rose-700 dark:text-rose-300"> {res.differs} would change</span> ·
+        <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>
+        {res.only_if_empty && <span> · {res.keeps || 0} keep the document's value</span>}. Nothing was changed.
       </p>
-      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No job of this template is for this importer yet, so there is nothing to compare.</p> : (
+      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No job {where} is for this client yet, so there is nothing to compare.</p> : (
         <div className="max-h-72 overflow-auto">
           <table className="w-full text-xs">
             <thead><tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">

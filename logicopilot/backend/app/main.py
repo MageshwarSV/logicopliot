@@ -440,6 +440,17 @@ def create_app() -> FastAPI:
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("could not start support alerts")
 
+    @app.on_event("startup")
+    def _start_sales_push() -> None:
+        """Sales portal phone notifications (app/core/sales_push.py) - website processes only,
+        one of them sends; idle until the VAPID keys are in the .env. Never stops the app starting."""
+        try:
+            from app.core.sales_push import start_loop
+
+            start_loop()
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("could not start sales push")
+
     @app.on_event("shutdown")
     def _stop_parked_sessions() -> None:
         """Close parked browsers on the way down, so a restart cannot leak a Chromium."""

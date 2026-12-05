@@ -80,7 +80,7 @@ function NewMapForm({ meta, onCreated, onCancel }: { meta: MapMeta | null; onCre
   return (
     <section className={card}>
       <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Start a map</h2>
-      <p className="mt-1 text-sm text-slate-500">One map per ERP site. Add streams one by one, starting with Air Import.</p>
+      <p className="mt-1 text-sm text-slate-500">One map per ERP site. Add shipment types one by one, starting with Air Import.</p>
       {error && <div className="mt-3"><Alert>{error}</Alert></div>}
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <label className="flex flex-col gap-1"><span className={label}>ERP</span>
@@ -92,7 +92,7 @@ function NewMapForm({ meta, onCreated, onCancel }: { meta: MapMeta | null; onCre
             <option value="">Not tied to one customer</option>
             {meta?.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select></label>
-        <label className="flex flex-col gap-1"><span className={label}>Streams (comma separated)</span>
+        <label className="flex flex-col gap-1"><span className={label}>Shipment types (comma separated)</span>
           <input className={input} value={streams} onChange={(e) => setStreams(e.target.value)} /></label>
         <label className="flex flex-col gap-1"><span className={label}>ERP modules to explore</span>
           <input className={input} value={modules} onChange={(e) => setModules(e.target.value)} /></label>
@@ -477,7 +477,7 @@ export function ErpScreenMapView() {
           {detail && (
             <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500">
               <span>Customer: <b className="text-slate-700 dark:text-slate-200">{detail.tenant_name || "—"}</b></span>
-              <span>Streams: <b className="text-slate-700 dark:text-slate-200">{detail.streams.join(", ") || "—"}</b></span>
+              <span>Shipment types: <b className="text-slate-700 dark:text-slate-200">{detail.streams.join(", ") || "—"}</b></span>
               <span>Modules: <b className="text-slate-700 dark:text-slate-200">{detail.modules.join(", ") || "—"}</b></span>
               <span>Started by {detail.created_by_name || "—"} · {formatDateTime(detail.created_at)}</span>
             </div>

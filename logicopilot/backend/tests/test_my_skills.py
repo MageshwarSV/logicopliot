@@ -220,3 +220,66 @@ def test_say_a_skill(client, db_session, monkeypatch, tmp_path):
     assert note.source == "voice" and note.english == "Nokia insurance is 0.018"
     login(client, users[MANAGER])
     assert client.post("/api/v1/my-skills/teach/voice", files={"file": ("n.webm", b"abc", "audio/webm")}).status_code == 403
+
+
+def test_teach_by_stream_then_client(client, db_session, monkeypatch):
+    """2026-12-05 teach flow: the work (stream) first, then the client picked from the company's own
+    jobs, then the sentence; the skill covers every template of the stream; "always" vs "only when
+    the documents leave it empty"; tested on the stream's jobs."""
+    from app.core import skill_library as sl
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    t, g, _rid, users = _setup(db_session)
+    g2 = TemplateGroup(tenant_id=t.id, name="Air import (copy)", mode="Air Import", entry_mode="excel", status="approved")
+    sea = TemplateGroup(tenant_id=t.id, name="Sea import", mode="Sea Import", entry_mode="excel", status="approved")
+    db_session.add_all([g2, sea])
+    db_session.commit()
+    j = Job(tenant_id=t.id, group_id=g2.id, reference="BLR/AI/77", status="extracted")
+    db_session.add(j)
+    db_session.commit()
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Consignee", extracted_value="Nokia Solutions & Networks India Pvt. Ltd."))
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="insurance_percentage", extracted_value="1.125"))
+    db_session.commit()
+
+    login(client, users[TENANT_ADMIN])
+    streams = client.get("/api/v1/my-skills/streams").json()["streams"]
+    assert streams[0] == {"stream": "Air Import", "jobs": 4, "templates": 2}
+    assert {"stream": "Sea Import", "jobs": 0, "templates": 1} in streams
+    got = client.get("/api/v1/my-skills/clients", params={"stream": "Air Import"}).json()
+    assert got["party"] == "importer" and got["clients"] == [{"name": NOKIA, "jobs": 4}]        # spellings counted as one
+    assert client.get("/api/v1/my-skills/clients", params={"stream": "Air Import", "q": "juniper"}).json()["clients"] == []
+    fields = client.get("/api/v1/my-skills/job-fields", params={"stream": "Air Import"}).json()["fields"]
+    assert {"label": "insurance_percentage", "display": "Insurance Rate (%)"} in fields
+
+    seen = {}
+    monkeypatch.setattr(sl, "translate", lambda text: {"english": text})
+    monkeypatch.setattr(sl, "understand", lambda db, text, customer_name=None: seen.setdefault("said", text) and {"questions": [], "rules": []})
+    out = client.post("/api/v1/my-skills/teach", json={"text": "insurance is always 0.018", "stream": "Air Import", "party_name": NOKIA}).json()
+    assert seen["said"] == f"On Air Import jobs for {NOKIA}: insurance is always 0.018" and out["said_always"] is True
+
+    form = {"title": "Nokia insurance", "stream": "Air Import", "job_field": "insurance_percentage", "value": "0.018",
+            "party_name": NOKIA, "only_if_empty": True}
+    r = client.post("/api/v1/my-skills/rules", json=form).json()
+    assert r["template_id"] is None and r["stream"] == "Air Import" and r["then"] == {"field": "insurance_percentage", "value": "0.018", "only_if_empty": True}
+    res = client.post(f"/api/v1/my-skills/{r['id']}/test").json()["result"]
+    assert res["testable"] and res["whole_stream"] and res["matched"] == 4 and res["keeps"] == 1   # the copy template's job keeps 1.125
+    assert client.post("/api/v1/my-skills/rules", json={**form, "stream": "Road Import"}).status_code == 400
+    r2 = client.patch(f"/api/v1/my-skills/{r['id']}", json={**form, "only_if_empty": False}).json()
+    assert r2["then"] == {"field": "insurance_percentage", "value": "0.018"}
+    res = client.post(f"/api/v1/my-skills/{r['id']}/test").json()["result"]
+    assert res["differs"] == 1 and res["keeps"] == 0
+
+
+def test_built_in_skills_only_cargoras_and_this_companys(client, db_session, monkeypatch):
+    from app.core import builtin_skills
+
+    t, _g, _rid, users = _setup(db_session)
+    fake = [{"id": "builtin:code1", "tenant_id": None, "title": "FOB default", "builtin": {"source": "code", "where": "backend/x.py:12"}},
+            {"id": "builtin:tpl-mine", "tenant_id": t.id, "title": "Mine", "builtin": {"source": "template", "where": "Air import > Invoice"}},
+            {"id": "builtin:tpl-other", "tenant_id": "someone-else", "title": "Other", "builtin": {"source": "template", "where": "x"}}]
+    monkeypatch.setattr(builtin_skills, "all_builtin", lambda db: [dict(x) for x in fake])
+    login(client, users[MANAGER])
+    got = client.get("/api/v1/my-skills/builtin").json()["rules"]
+    assert [r["id"] for r in got] == ["builtin:code1", "builtin:tpl-mine"]                 # never another company's
+    assert all(r["builtin"]["where"] == "" and r["own"] is False and r["can_work"] is False for r in got)

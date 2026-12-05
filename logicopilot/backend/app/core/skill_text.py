@@ -108,7 +108,8 @@ PROMPT = (
     "facts given - never add a value, number, condition, field or business rule that is not there, "
     "and never change what the skill does. Write field names as normal words (\"PriorNormal\" -> "
     "\"Prior Normal\", \"IsBondsCertificates\" -> \"Bond Certificate\"); write a Y / N value of a yes / "
-    "no field as Yes / No. Do not put the customer or importer name in the title (they are shown "
+    "no field as Yes / No. Call Air Import / Sea Export etc. the \"shipment type\" - never \"stream\" "
+    "(the facts' \"stream\" is the shipment type). Do not put the customer or importer name in the title (they are shown "
     "beside it). Reply with JSON only:\n"
     '{"title": "a short heading, at most 8 words, starting with a verb, e.g. Set Prior Normal = N, '
     'Mark Bond Certificate = Yes, Check 8-digit CTH Code, Group Documents by Invoice Number", '

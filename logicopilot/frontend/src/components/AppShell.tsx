@@ -321,6 +321,8 @@ export function AppShell({
             ? "/saas-finance"
             : user?.role === "support"
               ? "/support"
+            : user?.role === "sales"
+              ? "/sales"
             : user?.role === "admin" || user?.role === "gk2"
               ? "/jobs"
               : "/operator";

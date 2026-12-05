@@ -201,3 +201,46 @@ def test_set_by_skill_marks_on_the_job_screen(client, db_session):
     assert marks == [{"field": "insurance_percentage", "field_display": "Insurance Rate (%)", "before": "1.125", "value": "0.018",
                       "rule_id": r.id, "title": "x", "plain": "Nokia insurance is 0.018", "origin": marks[0]["origin"],
                       "party_name": NOKIA, "verdict": "", "final": ""}]
+
+
+def test_only_when_empty_keeps_the_documents_value(db_session):
+    """2026-12-05: "only when the documents leave it empty" - a value read from the documents is
+    kept (and that job is not judged); an empty field is filled. Without it the skill is used always."""
+    t, g, j = _setup(db_session, on=True)
+    r = _skill(db_session, t, g)
+    r.then = {**r.then, "only_if_empty": True}
+    db_session.commit()
+    values = {"insurance_percentage": "1.125"}
+    assert sa.apply_to_values(db_session, j, values) == [] and values["insurance_percentage"] == "1.125"
+    empty = {"insurance_percentage": ""}
+    assert sa.apply_to_values(db_session, j, empty) == ["insurance_percentage: (empty) -> 0.018"]
+    db_session.query(SkillJobCheck).delete()
+    db_session.commit()
+    out = sa.check_job(db_session, j, {"insurance_percentage": "1.125"}, {"insurance_percentage": "1.125"})
+    assert out["right"] == 0 and out["wrong"] == 0                         # the documents' value: not judged
+
+
+def test_an_export_skill_matches_the_exporter_not_the_buyer_abroad(db_session):
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    t = make_tenant(db_session, name=f"4S {uuid.uuid4().hex[:6]}")
+    t.skills_apply_enabled = True
+    g = TemplateGroup(tenant_id=t.id, name="Sea export", mode="Sea Export", entry_mode="excel", status="approved")
+    db_session.add(g)
+    db_session.commit()
+    j = Job(tenant_id=t.id, group_id=g.id, reference="MAA/SE/1", status="extracted")
+    db_session.add(j)
+    db_session.commit()
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Consignee", extracted_value="GEHC UL MANUFACTURING"))
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Exporter Name", extracted_value="AUTO CNC MACHINING"))
+    db_session.commit()
+    r = SkillRule(skill_id="s", rule_type="default_value", title="x", plain="x", when=[], then={"field": "port", "value": "INMAA1"},
+                  scope_kind="customer", tenant_id=t.id, applies_in="cargora", stream="Sea Export", party_name="Auto CNC Machining",
+                  job_field="port", template_id=None, status="approved")
+    db_session.add(r)
+    db_session.commit()
+    assert sa.skills_for_job(db_session, j)["port"].id == r.id                 # whole stream, the exporter
+    r.party_name = "GEHC UL MANUFACTURING"
+    db_session.commit()
+    assert sa.skills_for_job(db_session, j) == {}

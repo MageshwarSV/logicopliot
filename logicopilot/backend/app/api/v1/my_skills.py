@@ -15,8 +15,13 @@ Studio > Apply to jobs). Everything here is limited to the user's own company. W
 
   GET  /my-skills/allowed                 for the menu: on? skills / requests waiting for me
   GET  /my-skills                         skills (+ general Cargora ones, read-only), switches, requests
+  GET  /my-skills/builtin                 built-in skills (what Cargora already does): Cargora's own
+                                          (every customer) + this company's template settings; read-only
   GET  /my-skills/templates               the company's templates
-  GET  /my-skills/job-fields?template_id= one template's job-screen fields
+  GET  /my-skills/streams                 the company's streams (Air Import ...), busiest first
+  GET  /my-skills/clients?stream=&q=      the clients on that stream's jobs (importer / exporter), with counts
+  GET  /my-skills/job-fields?template_id= one template's job-screen fields (or ?stream= : every
+                                          template of that stream)
   POST /my-skills/teach/voice             a spoken skill -> its words (kept with the recording)
   POST /my-skills/teach                   what the person wrote or said (any language) -> skill cards (AI)
   POST /my-skills/rules                   save one skill as a draft (this company only)
@@ -24,6 +29,7 @@ Studio > Apply to jobs). Everything here is limited to the user's own company. W
   POST /my-skills/{id}/test               run it on the company's recent jobs (changes nothing)
   POST /my-skills/{id}/submit             send it for approval (to the Tenant Admin, or to Cargora)
   POST /my-skills/{id}/retire             a draft that is not right (it never ran on a job)
+  DELETE /my-skills/{id}                  delete a skill that is not live (draft, stopped itself, not used)
   POST /my-skills/{id}/proposal           a paused skill's proposed fix: use it / dismiss it
   POST /my-skills/{id}/stop               Tenant Admin: stop a live skill now (Cargora reviews)
   POST /my-skills/{id}/resume             Tenant Admin: ask to switch a stopped skill on again
@@ -261,6 +267,31 @@ def my_skills(db: Session = Depends(get_db), user: User = Depends(_reader)) -> d
             "news": _unseen(db, t, user).count()}
 
 
+@router.get("/builtin")
+def my_builtin(db: Session = Depends(get_db), user: User = Depends(_reader)) -> dict:
+    """Built-in skills - the rules Cargora already follows - for this company only: Cargora's own
+    (every customer) and the settings on this company's own templates. Read-only, never stored
+    (app/core/builtin_skills.py). Where a rule lives in the code is not shown to customers."""
+    from app.core import builtin_skills, skill_text
+
+    t = _allowed(db, user)
+    try:
+        rules = [b for b in builtin_skills.all_builtin(db) if not b.get("tenant_id") or b.get("tenant_id") == t.id]
+        texts = skill_text.builtin_texts(db)
+    except Exception:  # noqa: BLE001 - a read-only list never breaks the page
+        logger.exception("my skills: built-in skills")
+        return {"rules": []}
+    out = []
+    for b in rules:
+        st = texts.get(b["id"])
+        b["simple"] = {k: v for k, v in st.items() if k != "src"} if st else None
+        b["builtin"] = {"source": (b.get("builtin") or {}).get("source", ""), "where": ""}
+        b.update({"own": False, "mine": False, "can_work": False, "waiting": None, "note": None, "example": None,
+                  "use": {"right": 0, "wrong": 0, "waiting": 0, "applied": 0}, "customer_applying": False})
+        out.append(b)
+    return {"rules": out}
+
+
 # ------------------------------------------------------------------------------ create
 
 @router.get("/templates")
@@ -272,24 +303,53 @@ def my_templates(db: Session = Depends(get_db), user: User = Depends(_maker)) ->
     return {"templates": [{"id": g.id, "name": g.name, "stream": g.mode or ""} for g in gs]}
 
 
+@router.get("/streams")
+def my_streams(db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """Teach a skill, question 1: which work is it for - the company's streams, busiest first."""
+    from app.core import skill_party
+
+    t = _allowed(db, user)
+    return {"streams": skill_party.streams(db, t.id)}
+
+
+@router.get("/clients")
+def my_clients(stream: str, q: str = "", db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """Teach a skill, question 3: which client - the importers (an export stream: the exporters) on
+    the company's own jobs of this stream, with how many jobs each. No typing a name from memory."""
+    from app.core import skill_party
+
+    t = _allowed(db, user)
+    return {"clients": skill_party.clients(db, t.id, stream, q[:100]),
+            "party": "exporter" if skill_party.is_export(stream) else "importer"}
+
+
 @router.get("/job-fields")
-def my_job_fields(template_id: str, db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
-    """The job-screen fields of one of the company's templates, named as the screen names them."""
+def my_job_fields(template_id: str = "", stream: str = "", db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """The job-screen fields of one of the company's templates - or of every template of a stream -
+    named as the screen names them."""
+    from app.core import skill_party
     from app.models.custom_field import CustomField
     from app.models.field_mark import FieldMark
     from app.models.template_document import TemplateDocument
     from app.models.template_group import TemplateGroup
 
     t = _allowed(db, user)
-    g = db.get(TemplateGroup, template_id)
-    if g is None or g.tenant_id != t.id:
-        raise HTTPException(status_code=404, detail="No such template")
+    if template_id:
+        g = db.get(TemplateGroup, template_id)
+        if g is None or g.tenant_id != t.id:
+            raise HTTPException(status_code=404, detail="No such template")
+        groups = [g]
+    elif stream:
+        groups = skill_party.stream_groups(db, t.id, stream)
+    else:
+        raise HTTPException(status_code=400, detail="Give a template or a shipment type.")
+    gids = [g.id for g in groups]
     seen: dict[str, dict] = {}
-    docs = {d.id: d for d in db.query(TemplateDocument).filter(TemplateDocument.group_id == g.id).all()}
+    docs = [d.id for d in db.query(TemplateDocument.id).filter(TemplateDocument.group_id.in_(gids or [""]))]
     if docs:
-        for m in db.query(FieldMark).filter(FieldMark.document_id.in_(list(docs))).all():
+        for m in db.query(FieldMark).filter(FieldMark.document_id.in_(docs)).all():
             seen.setdefault(m.label_name, {"label": m.label_name, "display": (m.display_label or "").strip() or m.label_name})
-    for c in db.query(CustomField).filter(CustomField.group_id == g.id).all():
+    for c in db.query(CustomField).filter(CustomField.group_id.in_(gids or [""])).all():
         seen.setdefault(c.label_name, {"label": c.label_name, "display": (c.display_label or "").strip() or c.label_name})
     return {"fields": sorted(seen.values(), key=lambda f: f["display"].lower())}
 
@@ -332,6 +392,8 @@ async def my_teach_voice(file: UploadFile = File(...), db: Session = Depends(get
 class TeachIn(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
     note_id: str | None = None        # the recording's note (teach/voice), when it was spoken
+    stream: str = ""                  # already chosen in the teach flow ("Air Import")
+    party_name: str = ""              # already chosen: the client ("" = every client)
 
 
 @router.post("/teach")
@@ -344,7 +406,11 @@ def my_teach(payload: TeachIn, db: Session = Depends(get_db), user: User = Depen
     try:
         tr = sl.translate(text)
         english = (tr.get("english") or "").strip() or text
-        out = sl.understand(db, english, customer_name=t.name)
+        said = english
+        if payload.stream.strip() or payload.party_name.strip():   # the flow already knows for whom
+            who = f"for {payload.party_name.strip()}" if payload.party_name.strip() else "for every client"
+            said = f"On {payload.stream.strip() or 'all'} jobs {who}: {english}"
+        out = sl.understand(db, said, customer_name=t.name)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -363,7 +429,10 @@ def my_teach(payload: TeachIn, db: Session = Depends(get_db), user: User = Depen
         cards.append({"skill_id": sk.id if sk else None, "skill_name": sk.name if sk else "", "rule_type": c.get("rule_type"),
                       "title": c.get("title", ""), "plain": c.get("plain", ""), "then": c.get("then") or {},
                       "party_name": c.get("party_name", ""), "stream": c.get("stream", "")})
-    return {"note_id": note.id, "english": english, "cards": cards, "questions": out.get("questions", [])}
+    words = f" {english.lower()} "
+    always = any(w in words for w in (" always ", " every time ", " whatever ", " even if ", " override ", " regardless "))
+    return {"note_id": note.id, "english": english, "cards": cards, "questions": out.get("questions", []),
+            "said_always": always}
 
 
 class SkillIn(BaseModel):
@@ -371,11 +440,13 @@ class SkillIn(BaseModel):
     skill_id: str | None = None
     title: str = Field(min_length=1, max_length=255)
     plain: str = ""
-    template_id: str
+    template_id: str = ""             # one template - or empty with a stream: every template of it
+    stream: str = ""
     job_field: str = Field(min_length=1, max_length=100)
     job_field_display: str = ""
     value: str = Field(min_length=1, max_length=500)
     party_name: str = ""
+    only_if_empty: bool = False       # True = only when the documents leave it empty; False = always
 
 
 def _fallback_skill(db: Session) -> Skill:
@@ -387,17 +458,26 @@ def _fallback_skill(db: Session) -> Skill:
 
 
 def _fill(db: Session, t: Tenant, r: SkillRule, p: SkillIn) -> None:
+    from app.core import skill_party
     from app.models.template_group import TemplateGroup
 
-    g = db.get(TemplateGroup, p.template_id)
-    if g is None or g.tenant_id != t.id:
-        raise HTTPException(status_code=400, detail="Pick one of your templates.")
+    if p.template_id:
+        g = db.get(TemplateGroup, p.template_id)
+        if g is None or g.tenant_id != t.id:
+            raise HTTPException(status_code=400, detail="Pick one of your templates.")
+        template_id, stream = g.id, g.mode or ""
+    else:
+        groups = skill_party.stream_groups(db, t.id, p.stream) if p.stream.strip() else []
+        if not groups:
+            raise HTTPException(status_code=400, detail="Pick the shipment type it is for (one of yours).")
+        template_id, stream = None, (groups[0].mode or "").strip()
     skill = db.get(Skill, p.skill_id) if p.skill_id else None
     r.skill_id = (skill or db.get(Skill, r.skill_id or "") or _fallback_skill(db)).id
     r.rule_type, r.title, r.plain = "default_value", p.title.strip()[:255], p.plain.strip()
-    r.when, r.then = [], {"field": p.job_field.strip(), "value": p.value.strip()}
+    r.when = []
+    r.then = {"field": p.job_field.strip(), "value": p.value.strip(), **({"only_if_empty": True} if p.only_if_empty else {})}
     r.scope_kind, r.tenant_id, r.applies_in, r.erp_name = "customer", t.id, "cargora", None
-    r.template_id, r.stream = g.id, g.mode or ""
+    r.template_id, r.stream = template_id, stream
     r.job_field, r.job_field_display = p.job_field.strip()[:100], (p.job_field_display or p.job_field).strip()[:255]
     r.party_name = (p.party_name or "").strip()[:255]
     r.tested_at, r.test_result = None, None
@@ -511,6 +591,29 @@ def my_retire(rule_id: str, payload: NoteIn, db: Session = Depends(get_db), user
 
 class UseIn(BaseModel):
     use: bool
+
+
+@router.delete("/{rule_id}")
+def my_delete(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_maker)) -> dict:
+    """Delete one of the company's skills that is not live - a draft, one that stopped itself, or
+    one set aside. A live (approved) skill is stopped instead, never deleted here. Not while it
+    waits for a decision. The person who taught it, or the Tenant Admin. Requests already decided
+    stay in the history."""
+    from app.models.skill import SkillJobCheck
+
+    t = _allowed(db, user)
+    r = _own(db, t, rule_id)
+    _mine_to_work_on(r, user)
+    if r.status == "approved":
+        raise HTTPException(status_code=400, detail="A live skill cannot be deleted - stop it instead.")
+    if _pending(db, r.id):
+        raise HTTPException(status_code=400, detail="It waits for a decision - take the request back first.")
+    db.query(SkillJobCheck).filter(SkillJobCheck.rule_id == r.id).delete(synchronize_session=False)
+    title = r.title
+    db.delete(r)
+    db.commit()
+    logger.info("my skills: %s deleted %s (%s) - %s", user.email, rule_id, title, t.name)
+    return {"deleted": rule_id}
 
 
 @router.post("/{rule_id}/proposal")

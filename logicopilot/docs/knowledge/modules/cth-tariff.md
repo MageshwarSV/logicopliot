@@ -15,7 +15,7 @@ as HS Code, HSN, HTS, RITC, ITC-HS ...). Cargora has two sources for it:
 1. **The customer's Reference CTH Dump** - their own material master workbook (part code /
    description → CTH), one per template. This lookup is unchanged and always runs first.
 2. **The Indian Customs Tariff (ICEGATE)** - one global list of every allowed 8-digit code, for all
-   tenants and all streams. It decides which codes are **allowed at all**. When the dump has
+   tenants and all shipment types. It decides which codes are **allowed at all**. When the dump has
    nothing usable for a line, Cargora suggests the nearest tariff code with the AI.
 
 The rule behind it: **no CTH outside the ICEGATE tariff may be picked or sent to an ERP.**

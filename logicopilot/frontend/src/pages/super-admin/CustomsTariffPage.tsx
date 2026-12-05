@@ -104,7 +104,7 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
   return (
     <AppShell
       title="Indian Customs Tariff (ICEGATE)"
-      subtitle="The one CTH master for every customer and stream - only codes in this list can be suggested, picked or sent to an ERP"
+      subtitle="The one CTH master for every customer and shipment type - only codes in this list can be suggested, picked or sent to an ERP"
     >
       <div className="flex flex-col gap-4">
         {error && <Alert>{error} <button type="button" className="ml-2 underline" onClick={() => setError(null)}>dismiss</button></Alert>}

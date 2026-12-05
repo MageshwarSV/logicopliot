@@ -57,6 +57,9 @@ pyzipper>=0.3.6
 # OCR — Google Cloud Document AI
 google-cloud-documentai>=2.29
 
+# HTTP client - Google Places + company websites for the sales collecting agent (also pulled in by openai).
+httpx>=0.27
+
 # LLM — OpenAI (prompt generation + extraction pipeline)
 openai>=1.30
 psycopg2-binary>=2.9

@@ -65,19 +65,19 @@ shows the original words, the English and plays the recording.
 - **Where a skill applies - a numbered list of steps on each card, one open at a time.** What is
   already known is ticked (where, from what was said; the customer, from *Teaching for*) and can
   be changed; a card cannot be saved until every step is done:
-  - **In Cargora:** customer → template (its set-up is shown: stream, entry, pages, fields, ERP
+  - **In Cargora:** customer → template (its set-up is shown: shipment type, entry, pages, fields, ERP
     script) → page of the job screen (each document, then Additional Details - the operator's own
     fields - then *Other job values*, the ones the job carries for the Excel / ERP without showing
     them) → field, named as the job screen names it (a field with no label gets its code name in
     words, with the code beside it) → optional extras;
   - **In the ERP:** customer → template → ERP screen (the screens the template's ERP script opens,
     or another screen typed by name, e.g. IGM details) → optional extras;
-  - **All customers** (a general skill) skips the template and asks for the stream instead;
+  - **All customers** (a general skill) skips the template and asks for the shipment type instead;
   - **extras (optional):** one importer / party - for an import template, searched in the importer
     dump the job screen uses (Indian importers only; with a GSTIN when the template's GSTIN rule is
     on), otherwise in the customer's importer list - and an
     example job of that customer - the skills list links to it and shows what the field holds on it.
-  The stream follows the template. The general field name in *Then* is kept for other ERPs.
+  The shipment type follows the template. The general field name in *Then* is kept for other ERPs.
 - **Skill types:** match preference, default value, field source, validation, cross-document,
   document requirement, classification hint, mapping, exception routing, and knowledge note
   (experience that fits no structured type - kept as guidance).
@@ -85,6 +85,19 @@ shows the original words, the English and plays the recording.
   as "proposed" in the library until an admin decides.
 - **Skill Sets:** Receiving, Understanding, Extracting, Checking, Deciding, ERP Preparation,
   ERP Execution, Exceptions. The catalog is created on first use and never overwritten.
+
+## Customers teach their own skills (Skills menu)
+A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a 4-step wizard:
+1. **Shipment Type** - Air Import, Sea Export…, busiest first, with their job counts.
+2. **Customer** - one client from their own jobs (the importer on import jobs, the exporter on
+   export jobs), searched and sorted by jobs; or every customer of that shipment type.
+3. **Skill Details** - say or type what to do (English or Tamil), pick the job-screen field, the
+   value, and whether it is used **always** or **only when the documents leave it empty**.
+4. **Review & Apply** - the skill is saved and tested on the recent jobs at once; then *Send for
+   approval* (Tenant Admin) or *Send to my admin* (operator). The Cargora team approves last.
+Opening Skills lands on Teach a skill (Overview is in the menu); its first page is always the
+"Teach Cargora - how it works" intro, then *Let's Teach a Skill* starts the wizard. Live skills are listed by
+who they cover: Trade-wide, Whole company, By shipment type, By client (narrowest wins).
 
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.
