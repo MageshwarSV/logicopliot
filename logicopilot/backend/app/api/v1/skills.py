@@ -965,22 +965,25 @@ def learning_switch(payload: LearningIn, db: Session = Depends(get_db), user: Us
 
 
 def _learning_streams(db: Session, sch: dict) -> list[dict]:
-    """Every stream with an ERP-Excel template, whether it is learned, its days after sending, and
-    whether the learning run can do it yet (the ERP's import job list only, for now)."""
+    """Every stream with an ERP-Excel template, whether it is learned, its days after sending, its
+    own branches, and a note while it has not been tried on the ERP (export streams use the ERP's
+    Customs - EXP job list, import streams Customs - IMP)."""
+    from app.core.erp_learning import branches_for
     from app.models.template_group import TemplateGroup
 
     modes = sorted({m for (m,) in db.query(TemplateGroup.mode).filter(TemplateGroup.entry_mode == "excel").distinct() if m}
                    | set(sch["streams"]))
     return [{"stream": m, "on": m in sch["streams"], "wait_days": sch["streams"].get(m, 2),
-             "supported": m.lower().endswith("import"),
-             "note": "" if m == "Air Import" else ("not tried on the ERP yet" if m.lower().endswith("import")
-                                                    else "not yet - the learning run reads the ERP's import job list")}
+             "supported": True, "branches": sorted(branches_for(sch, m)),
+             "note": "" if m == "Air Import" else "not tried on the ERP yet"}
             for m in modes]
 
 
 def _learning_branches(db: Session, sch: dict) -> list[dict]:
     """The branch codes of jobs sent to the ERP (the code before the first "/" of the ERP job
-    number), with how many sent jobs each has, per learned stream; whether each is ticked."""
+    number), with how many sent jobs each has - in all and per stream (by_stream) - and whether
+    each is ticked for any stream."""
+    from app.core.erp_learning import branches_for
     from collections import Counter
 
     from app.core.erp_learning import branch_of, erp_job_ref
@@ -989,12 +992,15 @@ def _learning_branches(db: Session, sch: dict) -> list[dict]:
 
     groups = {g.id: g.mode for g in db.query(TemplateGroup).filter(TemplateGroup.entry_mode == "excel").all()}
     counts: Counter = Counter()
+    per: dict[str, Counter] = {}
     for j in db.query(Job).filter(Job.group_id.in_(list(groups) or [""]), Job.erp_submitted_at.isnot(None)).all():
         b = branch_of(erp_job_ref(j))
-        if b and groups.get(j.group_id) in sch["streams"]:
+        if b:
             counts[b] += 1
-    codes = sorted(set(counts) | set(sch["branches"]), key=lambda b: (-counts[b], b))
-    return [{"branch": b, "jobs": counts[b], "on": b in sch["branches"]} for b in codes]
+            per.setdefault(b, Counter())[groups.get(j.group_id) or ""] += 1
+    ticked = set(sch["branches"]).union(*[branches_for(sch, st) for st in sch["streams"]]) if sch["streams"] else set(sch["branches"])
+    codes = sorted(set(counts) | ticked, key=lambda b: (-counts[b], b))
+    return [{"branch": b, "jobs": counts[b], "on": b in ticked, "by_stream": dict(per.get(b, {}))} for b in codes]
 
 
 def _learning_customers(db: Session, sch: dict) -> dict:
@@ -1031,6 +1037,8 @@ class ScheduleIn(BaseModel):
     batch: int
     streams: dict[str, int]          # stream -> days after sending; a stream left out is not learned
     branches: list[str] = []         # ERP job-number branch codes (BLR, MAA, ...); empty = every branch
+    # stream -> its own branch codes ([] = every branch); a stream left out uses `branches`
+    stream_branches: dict[str, list[str]] = {}
     sent_from: str = ""              # jobs sent to the ERP from this date (India time, YYYY-MM-DD); "" = last 14 days
     sent_to: str = ""                # ... up to and including this date; "" = up to now
     windows: int = 3                 # browser windows on the one ERP login (1-4)
@@ -1060,9 +1068,9 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
     from app.core.erp_learning import MAX_WINDOWS
     if not 1 <= payload.windows <= MAX_WINDOWS:
         raise HTTPException(status_code=400, detail=f"Windows: 1 to {MAX_WINDOWS}")
-    bad = [k for k, v in payload.streams.items() if not k.lower().endswith("import") or not 0 <= v <= 30]
+    bad = [k for k, v in payload.streams.items() if not 0 <= v <= 30]
     if bad:
-        raise HTTPException(status_code=400, detail=f"Not possible yet / days must be 0-30: {', '.join(bad)}")
+        raise HTTPException(status_code=400, detail=f"Days must be 0-30: {', '.join(bad)}")
     from datetime import date
 
     try:
@@ -1132,29 +1140,18 @@ def learning_run_now(payload: RunNowIn, db: Session = Depends(get_db), user: Use
 
 @router.get("/learning/eligible")
 def learning_eligible(db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
-    """Jobs ready to learn from now, with the saved schedule's branches and dates: the total for the
-    streams ticked, and a count per stream (a stream not ticked is counted with its days, or 2;
-    export streams are counted but cannot be learned yet)."""
-    from app.core.erp_learning import branch_of, erp_job_ref, schedule, sent_window, shadow_candidates
+    """Jobs ready to learn from now, with the saved schedule's branches (per shipment type) and
+    dates: the total for the streams ticked, and a count per stream (a stream not ticked is counted
+    with its days, or 2)."""
+    from app.core.erp_learning import schedule, shadow_candidates
     from datetime import datetime, timezone
-
-    from app.models.job import Job
-    from app.models.template_group import TemplateGroup
 
     sch = schedule(db)
     rows = []
     for st in _learning_streams(db, sch):
-        if st["supported"]:
-            n = len(shadow_candidates(db, limit=1000, streams={st["stream"]: sch["streams"].get(st["stream"], 2)}))
-        else:                                    # export: jobs sent in the window and branches, not learnable yet
-            lo, hi = sent_window(sch, datetime.now(timezone.utc))
-            groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == st["stream"],
-                                                                  TemplateGroup.entry_mode == "excel").all()]
-            q = db.query(Job).filter(Job.group_id.in_(groups or [""]), Job.erp_submitted_at >= lo)
-            if hi is not None:
-                q = q.filter(Job.erp_submitted_at < hi)
-            n = sum(1 for j in q.all() if not sch["branches"] or branch_of(erp_job_ref(j)) in sch["branches"])
-        rows.append({"stream": st["stream"], "jobs": n, "on": st["on"], "supported": st["supported"]})
+        n = len(shadow_candidates(db, limit=1000, streams={st["stream"]: sch["streams"].get(st["stream"], 2)}))
+        rows.append({"stream": st["stream"], "jobs": n, "on": st["on"], "supported": st["supported"],
+                     "branches": st["branches"]})
     total = sum(r["jobs"] for r in rows if r["on"] and r["supported"])
     return {"total": total, "streams": rows, "branches": sch["branches"], "sent_from": sch["sent_from"],
             "sent_to": sch["sent_to"], "checked_at": datetime.now(timezone.utc).isoformat()}

@@ -101,7 +101,17 @@ with tiles and filters: All Companies (Cargora's own), Your Company, Shipment Ty
 Whether approved skills fill new jobs is switched only by the Cargora team (Skill Studio > Apply to
 jobs); customers do not see that switch. Opening Skills lands on Teach Cargora; its first page is always the
 "Teach Cargora - how it works" intro, then *Let's Teach a Skill* starts the wizard. Live skills are listed by
-who they cover: Trade-wide, Whole company, By shipment type, By client (narrowest wins).
+who they cover: All Companies, Your Company, Shipment Type, One Client (narrowest wins).
+
+## Learning from the ERP (Settings > Switches)
+At night the ERP server logs in to Live IMPEX with the spare read-only login, downloads the final
+data of jobs Cargora sent, compares it with what was sent and suggests skills. Nothing in the jobs
+or the ERP is changed. **Shipment types to learn:** any of Air / Sea Import and Air / Sea Export can
+be ticked - import jobs are read from the ERP's *Customs - IMP* job list, export jobs from
+*Customs - EXP* (only Air Import has been run on the ERP so far; the others show "not tried on the ERP
+yet"). Each ticked type has its own **days after sending** and its own **branches** (the code before
+the first "/" of the ERP job number, e.g. BLR; none = every branch), with each branch's sent jobs for
+that type. One login handles one job list: import and export jobs log in separately.
 
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.

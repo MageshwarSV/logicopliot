@@ -171,7 +171,7 @@ def test_the_end_of_a_run_drops_what_is_left():
 
 def _fake_pull(results_by_job, calls):
     """An ERP visit: takes jobs from next_job until it says no more, reports each one."""
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP"):
         calls.append(mode)
         out = []
         while (job := next_job()) is not None:
@@ -237,7 +237,7 @@ def _setup_run(db, tmp_path, monkeypatch, session_factory):
 
 
 def _queue_pull(job):
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP"):
         out = []
         while (j := next_job()) is not None:
             snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
@@ -367,7 +367,7 @@ def test_never_more_windows_than_jobs():
     lq.plan(r, "run1", _cands("A", "B"))
     seen = []
 
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP"):
         seen.append(windows)
         while (j := next_job()) is not None:
             on_job_done(j, {"job_no": j["job_no"], "error": "", "download": {"saved": "f"}, "final": {}, "timing": {}})
