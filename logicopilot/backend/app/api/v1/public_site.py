@@ -133,3 +133,23 @@ def demo_request(payload: DemoIn, request: Request, background: BackgroundTasks,
 def sessionmaker_for(db: Session):
     from sqlalchemy.orm import sessionmaker
     return sessionmaker(bind=db.get_bind(), autoflush=False)
+
+
+@router.get("/tv/{token}")
+def tv(token: str, db: Session = Depends(get_db)) -> dict:
+    """A live dashboard TV screen (no login): today's counts, no client names. A link switched off
+    or renewed answers 404."""
+    from app.core import live_dashboard as ld
+    from app.models.dashboard_screen import DashboardScreen
+    from app.models.tenant import Tenant
+
+    s = db.query(DashboardScreen).filter(DashboardScreen.token_hash == ld.token_hash(token[:200])).first()
+    if s is None or not s.enabled:
+        raise HTTPException(status_code=404, detail="This screen link was switched off. Ask your Cargora admin.")
+    now = datetime.now(timezone.utc)
+    last = s.last_used_at if (s.last_used_at is None or s.last_used_at.tzinfo) else s.last_used_at.replace(tzinfo=timezone.utc)
+    if last is None or (now - last).total_seconds() > 300:
+        s.last_used_at = now
+        db.commit()
+    t = db.get(Tenant, s.tenant_id)
+    return {**ld.for_tv(ld.live(db, s.tenant_id)), "company": t.name if t else "", "screen": s.name}
