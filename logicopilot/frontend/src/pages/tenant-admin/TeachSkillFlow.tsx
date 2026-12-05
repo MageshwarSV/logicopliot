@@ -163,7 +163,7 @@ function Intro({ head, onStart, onClose }: { head: boolean; onStart: () => void;
   return (
     <div className={`${card} grid overflow-hidden lg:max-h-[calc(100svh-9.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.9fr)]`}>
       <div className="relative hidden bg-[#f8f5fe] lg:block dark:bg-violet-500/10">
-        <img src={teachHero} alt="Teaching Cargora by voice: “For Masimo, set Amount = 2,500 for Air Import jobs.”" className="absolute inset-0 h-full w-full object-cover object-[70%_50%]" />
+        <img src={teachHero} alt="Teaching Cargora by voice: “For Nokia Air Import, Oragadam branch jobs, quotation name should be Kuehne+Nagel only.”" className="absolute inset-0 h-full w-full object-cover object-[60%_50%]" />
       </div>
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-6 xl:p-8 [@media(max-height:820px)]:gap-3 [@media(max-height:820px)]:py-5">
         <div className="flex items-start gap-3">
