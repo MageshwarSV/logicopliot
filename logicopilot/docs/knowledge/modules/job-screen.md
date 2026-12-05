@@ -156,6 +156,11 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   it is changed. A column no box feeds says it needs Cargora support.
 - After fixing, **Retry & Proceed** runs the approval again. GK1 can retry a failed run; GK2
   can retry from its own screen. No admin step is needed in between.
+- **Saved in the ERP, but marked Failed** (the run stopped on a later screen, e.g. CheckList):
+  do NOT retry - that files a duplicate ERP job. A Super Admin marks it done instead
+  (`POST /jobs/{id}/mark-erp-submitted`). When the run never read the job number back, send the
+  number from the ERP as `{"erp_job_no": "MAA/AI/36396/26-27"}` - accepted only when the job's
+  own ERP log shows "Job saved successfully".
 
 ### 8. E-Docket
 - `/jobs/{id}/e-docket` reproduces the customer's paper docket (front and back page), filled

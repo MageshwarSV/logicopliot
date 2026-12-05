@@ -3494,9 +3494,14 @@ def verify_job(
     return _build_detail(db, job)
 
 
+class MarkErpSubmittedIn(BaseModel):
+    erp_job_no: str | None = None
+
+
 @router.post("/jobs/{job_id}/mark-erp-submitted", response_model=JobDetailOut)
 def mark_erp_submitted(
     job_id: str,
+    payload: MarkErpSubmittedIn | None = None,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
     user: User = Depends(require_role(SUPER_ADMIN)),
@@ -3512,9 +3517,33 @@ def mark_erp_submitted(
     Gated on real evidence, not a blanket override: refuses unless erp_captured already holds a
     non-blank ERP_Job_No, so this can only confirm a run that genuinely got far enough to read
     one back - an admin cannot use it to wave through a run that truly never reached the ERP.
+
+    `erp_job_no` (body, optional): the number read off the ERP by a person, for a run that the
+    ERP itself confirmed ("Job saved successfully" in this job's own ERP log) but that stopped
+    before its read-back step. 5 Dec 2026: three Air Import runs saved MAA/AI/36390, 36396 and
+    36397, then failed at CheckList - nothing captured, so they could not be marked at all,
+    and Retry would have filed duplicates. Still gated on evidence: no "saved" in the log, no
+    typed number accepted. A captured number always wins over a typed one.
     """
     job = _load_job(db, job_id, scope, user)
     erp_job_no = ((job.erp_captured or {}).get("ERP_Job_No") or {}).get("value", "").strip()
+    typed = re.sub(r"\s+", "", (payload.erp_job_no if payload else None) or "").upper()
+    if not erp_job_no and typed:
+        log = job.erp_log if isinstance(job.erp_log, str) else json.dumps(job.erp_log or "", default=str)
+        if not re.search(r"saved successfully", log or "", re.IGNORECASE):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This job's ERP log never shows \"Job saved successfully\" - there is no "
+                       "evidence the entry went through, so a typed job number is not accepted.",
+            )
+        if not re.fullmatch(r"[A-Z0-9]{2,6}(/[A-Z0-9\-]{1,12}){2,4}", typed):
+            raise HTTPException(status_code=422, detail=f"{typed!r} does not look like an ERP job number "
+                                                        "(e.g. MAA/AI/36396/26-27).")
+        erp_job_no = typed
+        job.erp_captured = {**(job.erp_captured or {}), "ERP_Job_No": {
+            "label": "ERP Job No", "value": typed, "kind": "value",
+            "description": f"Typed in by {user.email} from the ERP - the run saved the job but "
+                           "stopped before reading its number back."}}
     if not erp_job_no:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
