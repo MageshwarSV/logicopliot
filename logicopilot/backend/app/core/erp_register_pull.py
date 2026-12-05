@@ -190,7 +190,19 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
             ctx.set_default_timeout(15_000)
             ctx.route("**/*", guard.handle)
             page = ctx.new_page()
-            page.on("dialog", lambda d: d.dismiss())   # never answer OK to anything
+            def _dialog(d) -> None:
+                # Only the spare user's own old session gets OK ("logged in from another web portal,
+                # kill the other session?" - the spare user is Cargora's alone, as for learning);
+                # every other question is answered Cancel
+                from app.core.erp_final_pull import PORTAL_PROMPT
+
+                msg = d.message or ""
+                out["report"].setdefault("dialogs", []).append(msg[:200])
+                try:
+                    d.accept() if d.type == "confirm" and PORTAL_PROMPT.search(msg) else d.dismiss()
+                except Exception:  # noqa: BLE001
+                    pass
+            page.on("dialog", _dialog)
             try:
                 ok, why = ex.do_login(page, st.liveimpex_explorer_url, st.liveimpex_explorer_user,
                                       st.liveimpex_explorer_password, guard,
