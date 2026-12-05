@@ -541,3 +541,18 @@ def test_each_branch_logs_in_to_its_own_branch(monkeypatch):
     assert logins == ["Bangalore", "Chennai"]                    # one login per branch, the jobs grouped
     assert lq.counts(r, "run1")["done"] == 3
     assert lq.branch_name("MAA") == "Chennai" and lq.branch_name("MUM") == "Mumbai" and lq.branch_name("XYZ") == ""
+
+
+def test_a_job_queued_without_a_branch_takes_it_from_its_job_number():
+    """A run resumed after a deploy kept its queue, planned before jobs carried their branch."""
+    r = FakeRedis()
+    lq.plan(r, "run1", [{"job_id": "1", "job_no": "MAA/AI/1/26-27", "mode": "Air", "age_days": 3}])
+    logins = []
+
+    def pull(db, **kw):
+        logins.append(kw.get("branch"))
+        it = kw["next_job"]()
+        kw["on_job_done"](it, {"job_no": it["job_no"], "error": "", "download": {"saved": True}, "final": {}})
+        return {"run_id": "p", "error": "", "jobs": [{"job_no": it["job_no"], "error": ""}]}
+    lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None)
+    assert logins == ["Chennai"]

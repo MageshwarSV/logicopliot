@@ -81,6 +81,16 @@ def _lane_config() -> list[dict]:
 BRANCH_CODES = {"BANGALORE": "BLR", "BENGALURU": "BLR", "CHENNAI": "MAA", "MUMBAI": "MUM"}
 
 
+def item_branch(item: dict) -> str:
+    """A queued job's branch code: its own, else the start of its job number (a job queued before
+    6 Dec 2026 - a resumed run - carries none)."""
+    b = (item.get("branch") or "").strip().upper()
+    if b:
+        return b
+    no = str(item.get("job_no") or "")
+    return no.split("/", 1)[0].strip().upper() if "/" in no else ""
+
+
 def branch_name(code: str, db=None) -> str:
     """The branch to choose at login for jobs whose number starts with `code` (MAA -> Chennai): in
     Live IMPEX the branch belongs to the login, and its job list shows only that branch's jobs
@@ -581,7 +591,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
             continue
         mode = first.get("mode") or "Air"
         module = first.get("module") or "Customs - IMP"          # import or export job list
-        jbranch = first.get("branch") or ""                       # the login's branch (its list shows only that branch)
+        jbranch = item_branch(first)                              # the login's branch (its list shows only that branch)
         held = [first]
         served = [0]
         handed: list[dict] = []
@@ -600,7 +610,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
                 if it is None:
                     return None
                 if ((it.get("mode") or "Air") != mode or (it.get("module") or "Customs - IMP") != module
-                        or (it.get("branch") or "") != jbranch):
+                        or item_branch(it) != jbranch):
                     # another mode, job list (import / export) or branch logs in on its own
                     unreserve(r, it)
                     return None
