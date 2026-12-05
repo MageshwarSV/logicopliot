@@ -93,7 +93,8 @@ submit.
 - **Eye (on / off).** Every step in the script editor has an eye button. Open (default) = the step
   runs; closed (`disabled`) = the step stays in the script for later but every run, re-run,
   step-by-step and the recorder's own replay (Auto, Next, Replay to step) skips it ("skipped -
-  switched off in the script"); a closed "if this alert comes"
+  switched off in the script"), and it never counts as "not done" in a run's result. A click
+  after which the ERP closes the page itself (SOFTLINK's Save & Close) counts as done; a closed "if this alert comes"
   step is not armed either.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).

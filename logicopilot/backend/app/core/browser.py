@@ -5715,7 +5715,10 @@ def _last_action_done(
     (switching back to a list tab, a stray click) must never turn an already-successful run
     into a reported failure. Returns (last_action_done, the counted-but-unfinished indices)."""
     counted_steps = steps if success_checkpoint is None else steps[: success_checkpoint + 1]
-    element_idx = [k for k, s in enumerate(counted_steps) if s.get("action") in ELEMENT_ACTION_TYPES]
+    # A step switched off in the script (eye closed) never runs by design - counting it made
+    # every run with switched-off steps "not done" (MAA/AI/34278/26-27: "58 of 99 steps done").
+    element_idx = [k for k, s in enumerate(counted_steps)
+                   if s.get("action") in ELEMENT_ACTION_TYPES and not s.get("disabled")]
     unfinished = [k for k in element_idx if k not in executed]
     last_action_done = (not element_idx) or (element_idx[-1] in executed)
     return last_action_done, unfinished
@@ -7242,6 +7245,17 @@ def _play_steps(
                     i += 1
                     continue
                 except Exception as exc:  # noqa: BLE001
+                    # The ERP closing the page BECAUSE of the click (SOFTLINK's Save & Close
+                    # closes the job tab): the error comes from the wait after the click, so
+                    # the click itself happened - done, not a failure.
+                    if action in ("click", "submit") and "wait_for_timeout" in str(exc) \
+                            and "has been closed" in str(exc):
+                        log.append(f"step {i + 1} {action} ok - the ERP closed the page after "
+                                   "the click")
+                        executed.add(i)
+                        _heal_page()
+                        i += 1
+                        continue
                     log.append(f"step {i + 1} {action} FAILED: {exc}")
                     if not step.get("is_optional"):
                         what = (step.get("description") or step.get("field_label")
