@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ProtectedRoute } from "../auth/ProtectedRoute";
+import { LivePage } from "../pages/live/LivePage";
+import { TvPage } from "../pages/live/TvPage";
 import { LoginPage } from "../pages/LoginPage";
 import { NotAuthorizedPage } from "../pages/NotAuthorizedPage";
 import { SuperAdminDashboard } from "../pages/super-admin/DashboardShell";
@@ -759,6 +761,16 @@ export function AppRoutes() {
       {/* Public case studies are static pages in public/case-studies/<name>.html (no login);
           the short address /case-studies/<name> forwards there. */}
       <Route path="/case-studies/:name" element={<CaseStudyRedirect />} />
+      {/* The live dashboard on an office TV: a screen link, no login, counts only. */}
+      <Route path="/tv/:token" element={<TvPage />} />
+      <Route
+        path="/tenant-admin/live"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+            <LivePage />
+          </ProtectedRoute>
+        }
+      />
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
   );
