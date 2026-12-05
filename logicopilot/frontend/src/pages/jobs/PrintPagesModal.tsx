@@ -213,7 +213,11 @@ export function PrintPagesModal({
               // marks that refusal "E-Docket:". Show what it said - telling an operator the
               // docket "could not be drawn" when the real answer is "tick a scope" sends
               // them looking for a fault that is not there.
-              const said = err instanceof Error ? err.message : "";
+              // Not `instanceof Error`: the error is made inside the e-docket's own iframe, whose
+              // Error is a different class from this window's - instanceof was always false, so
+              // every refusal read "Could not draw the e-docket." (5 Dec 2026).
+              const said = typeof (err as { message?: unknown })?.message === "string"
+                ? (err as { message: string }).message : "";
               throw new Error(said.startsWith("E-Docket:")
                 ? said.slice("E-Docket:".length).trim()
                 : "Could not draw the e-docket.");
