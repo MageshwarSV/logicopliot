@@ -16,6 +16,7 @@ import { CustomerRequests } from "./CustomerRequests";
 import { ProposalBox } from "./ProposalBox";
 import type { Condition, JobOption, RuleCard, TestResult, TemplateDetail, TemplateOption, RuleStatus, SkillLevel, SkillMeta, SkillRule, SkillSetItem, Understood } from "../../api/skills";
 import { apiError } from "../../api/onboardingTemplate";
+import { listTenants } from "../../api/tenants";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
 
@@ -98,8 +99,15 @@ export function SkillStudioPage() {
   const seg2 = location.pathname.replace(/^\/skills\/?/, "").split("/")[1] || "";
   const category: Category | null = view === "all" && CATEGORY_KEYS.has(seg2) ? (seg2 as Category) : null;
   const skillId = view === "all" ? params.get("skill") : null;
-  const go = (v: View, skill?: string | null) => navigate(`/skills${v === "overview" ? "" : `/${v}`}${skill ? `?skill=${encodeURIComponent(skill)}` : ""}`);
-  const goCategory = (c: Category) => navigate(`/skills/all/${c}`);
+  // The customer picked in All skills stays picked while moving between its levels (?customer=).
+  const keepCustomer = params.get("customer");
+  const go = (v: View, skill?: string | null) => {
+    const q = new URLSearchParams();
+    if (skill) q.set("skill", skill);
+    if (keepCustomer && (v === "all" || v === "review")) q.set("customer", keepCustomer);
+    navigate(`/skills${v === "overview" ? "" : `/${v}`}${q.toString() ? `?${q}` : ""}`);
+  };
+  const goCategory = (c: Category) => navigate(`/skills/all/${c}${keepCustomer ? `?customer=${encodeURIComponent(keepCustomer)}` : ""}`);
   const catTitle = (c: Category) => CATEGORIES.find((x) => x.key === c)?.label || "";
   const [sets, setSets] = useState<SkillSetItem[]>([]);
   const [meta, setMeta] = useState<SkillMeta | null>(null);
@@ -1192,6 +1200,58 @@ function useListen() {
 
 const PAGE = 10;
 
+/** All skills > Customer: a search box over every active customer, with its skill count. */
+function CustomerPicker({ value, customers, tradeCount, onChange }: {
+  value: string; customers: { id: string; name: string; n: number }[]; tradeCount: number; onChange: (v: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+  const picked = value === "-" ? "Trade-wide only" : customers.find((c) => c.id === value)?.name || (value ? "One customer" : "");
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = customers.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
+  const choose = (v: string) => { onChange(v); setOpen(false); setQ(""); };
+  const row = "flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-violet-50 dark:hover:bg-violet-500/10";
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" onClick={() => setOpen(!open)} aria-label="Customer"
+        className={`flex min-w-[13rem] items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm ${value ? "border-violet-400 bg-violet-50 font-semibold text-violet-800 dark:bg-violet-500/10 dark:text-violet-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
+        <span aria-hidden>🏢</span><span className="flex-1 truncate">{picked || "Every customer"}</span>
+        {value ? <span role="button" tabIndex={0} title="Every customer" className="text-slate-400 hover:text-rose-600"
+          onClick={(e) => { e.stopPropagation(); choose(""); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); choose(""); } }}>✕</span>
+          : <span className="text-slate-400">▾</span>}
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-30 mt-1 w-80 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a customer…"
+            onKeyDown={(e) => { if (e.key === "Enter" && list.length) choose(list[0].id); if (e.key === "Escape") setOpen(false); }}
+            className="mb-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800" />
+          <div className="max-h-72 overflow-y-auto">
+            {!q && <>
+              <button type="button" className={row} onClick={() => choose("")}><span className="flex-1">Every customer</span></button>
+              <button type="button" className={row} onClick={() => choose("-")}><span className="flex-1">Trade-wide only</span><span className="text-xs text-slate-400">{tradeCount}</span></button>
+              <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+            </>}
+            {list.map((c) => (
+              <button key={c.id} type="button" className={`${row} ${c.id === value ? "font-semibold text-violet-700 dark:text-violet-300" : ""}`} onClick={() => choose(c.id)}>
+                <span className="flex-1 truncate">{c.name}</span>
+                <span className={`text-xs tabular-nums ${c.n ? "text-slate-500" : "text-slate-300"}`}>{c.n ? `${c.n} skill${c.n === 1 ? "" : "s"}` : "none yet"}</span>
+              </button>
+            ))}
+            {list.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">No customer matches "{q}".</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AllSkills({ skillId, title, description, onChanged, onTeach, review = false, category = null, only }: {
   skillId: string | null; title: string; description?: string; onChanged: () => void; onTeach: () => void;
   only?: string;      // one skill's own page (/skills/skill/<id>): its card alone
@@ -1203,7 +1263,19 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
   const [q, setQ] = useState("");
   const [levelPick, setLevel] = useState<"" | SkillLevel>("");
   const level: "" | SkillLevel = category || levelPick;
-  const [customer, setCustomer] = useState("");
+  // Customer: in the address (?customer=<id>, "-" = trade-wide only), so it stays while moving around.
+  const [params, setParams] = useSearchParams();
+  const customer = params.get("customer") || "";
+  const withTrade = params.get("trade") === "1";        // a customer's own skills + the trade-wide ones that apply to it
+  const setParam = (k: string, v: string) => {
+    const p = new URLSearchParams(params);
+    if (v) p.set(k, v); else p.delete(k);
+    if (k === "customer" && (!v || v === "-")) p.delete("trade");
+    setParams(p, { replace: true });
+  };
+  const setCustomer = (v: string) => setParam("customer", v);
+  const [tenants, setTenants] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => { listTenants().then((ts) => setTenants(ts.filter((t) => t.is_active).map((t) => ({ id: t.id, name: t.name })))).catch(() => setTenants([])); }, []);
   const [operation, setOperation] = useState("");
   const [status, setStatus] = useState<"" | ShownStatus>("");
   const [kind, setKind] = useState<"" | Kind>("");
@@ -1234,7 +1306,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     api.listBuiltin().then((bs) => setBuiltins(only ? bs.filter((b) => b.id === only) : skillId ? bs.filter((b) => b.skill_id === skillId) : bs))
       .catch(() => setBuiltins([]));    // a failure here only leaves them out
   }, [skillId, review, only, onlyBuiltin]);
-  useEffect(() => { setPage(1); }, [q, level, customer, operation, status, kind]);
+  useEffect(() => { setPage(1); }, [q, level, customer, withTrade, operation, status, kind]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -1243,14 +1315,26 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
   }, [menu]);
 
   const all = useMemo(() => [...(rules || []), ...(rules ? builtins : [])], [rules, builtins]);
-  const customers = useMemo(() => [...new Map(all.filter((r) => r.tenant_id).map((r) => [r.tenant_id as string, r.tenant_name || "One customer"])).entries()]
-    .sort((a, b) => a[1].localeCompare(b[1])), [all]);
+  // Every active customer (from the tenants list) with how many skills it has, most first.
+  const customers = useMemo(() => {
+    const m = new Map<string, { id: string; name: string; n: number }>();
+    for (const t of tenants) m.set(t.id, { id: t.id, name: t.name, n: 0 });
+    for (const r of all) {
+      if (!r.tenant_id) continue;
+      const x = m.get(r.tenant_id) || { id: r.tenant_id, name: r.tenant_name || "One customer", n: 0 };
+      x.n += r.status === "retired" ? 0 : 1;
+      m.set(r.tenant_id, x);
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }, [all, tenants]);
+  const tradeCount = useMemo(() => all.filter((r) => !r.tenant_id && r.status !== "retired").length, [all]);
+  const forCustomer = (r: SkillRule) => !customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer || (withTrade && !r.tenant_id));
   const operations = useMemo(() => [...new Set(all.map(operationText))].sort(), [all]);
   const matches = (r: SkillRule, skip?: "level") => {
     const text = `${r.title} ${r.plain} ${r.tenant_name} ${r.party_name} ${r.skill_name} ${r.stream} ${r.job_field_display}`.toLowerCase();
     return (!q.trim() || q.toLowerCase().split(/\s+/).every((w) => text.includes(w)))
       && (skip === "level" || !level || r.level === level)
-      && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
+      && forCustomer(r)
       && (!operation || operationText(r) === operation)
       && (!kind || r.origin === kind)
       && (status ? shownStatus(r) === status : review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired");
@@ -1259,7 +1343,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     const text = `${r.title} ${r.plain} ${r.tenant_name} ${r.party_name} ${r.skill_name} ${r.stream} ${r.job_field_display}`.toLowerCase();
     return (!q.trim() || q.toLowerCase().split(/\s+/).every((w) => text.includes(w)))
       && (!level || r.level === level)
-      && (!customer || (customer === "-" ? !r.tenant_id : r.tenant_id === customer))
+      && forCustomer(r)
       && (!operation || operationText(r) === operation)
       && (status ? shownStatus(r) === status : review ? (r.status === "draft" || r.status === "paused") : r.status !== "retired");
   };
@@ -1267,7 +1351,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
     const c: Record<string, number> = {};
     for (const r of all) if (matches(r, "level")) c[r.level] = (c[r.level] || 0) + 1;
     return c;
-  }, [all, q, customer, operation, status, kind]);
+  }, [all, q, customer, withTrade, operation, status, kind]);
   const kindCounts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const r of all) if (matchesExceptKind(r)) c[r.origin] = (c[r.origin] || 0) + 1;
@@ -1391,11 +1475,11 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
 
       <div className="flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills, customers, importers…" className={`${field} min-w-[16rem] flex-1`} />
-        <select value={customer} onChange={(e) => setCustomer(e.target.value)} className={select} aria-label="Customer">
-          <option value="">Every customer</option>
-          <option value="-">Trade-wide only</option>
-          {customers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
+        <CustomerPicker value={customer} customers={customers} tradeCount={tradeCount} onChange={setCustomer} />
+        {customer && customer !== "-" && (
+          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300" title="Trade-wide skills apply to every customer, this one too">
+            <input type="checkbox" checked={withTrade} onChange={(e) => setParam("trade", e.target.checked ? "1" : "")} />+ trade-wide</label>
+        )}
         <select value={operation} onChange={(e) => setOperation(e.target.value)} className={select} aria-label="Stream">
           <option value="">Every stream</option>
           {operations.map((o) => <option key={o} value={o}>{o}</option>)}
@@ -2592,16 +2676,19 @@ function Lifecycle({ r }: { r: SkillRule }) {
 export function TestPanel({ res }: { res: TestResult }) {
   const verdict = { agrees: ["Agrees", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
     differs: ["Differs", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
-    fills: ["Would fill", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"] } as const;
+    fills: ["Would fill", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"],
+    keeps: ["Keeps the document's", "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"] } as const;
+  const where = res.whole_stream ? "of this stream" : "of this template";
   return (
     <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-700">
       <p className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
-        Looked through <b>{res.checked}</b> jobs of this template · compared the <b>{res.matched}</b> newest for this importer ·
+        Looked through <b>{res.checked}</b> jobs {where} · compared the <b>{res.matched}</b> newest for this client ·
         <span className="text-emerald-700 dark:text-emerald-300"> {res.agrees} agree</span> ·
-        <span className="text-rose-700 dark:text-rose-300"> {res.differs} differ</span> ·
-        <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>. Nothing was changed.
+        <span className="text-rose-700 dark:text-rose-300"> {res.differs} would change</span> ·
+        <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>
+        {res.only_if_empty && <span> · {res.keeps || 0} keep the document's value</span>}. Nothing was changed.
       </p>
-      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No job of this template is for this importer yet, so there is nothing to compare.</p> : (
+      {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No job {where} is for this client yet, so there is nothing to compare.</p> : (
         <div className="max-h-72 overflow-auto">
           <table className="w-full text-xs">
             <thead><tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">

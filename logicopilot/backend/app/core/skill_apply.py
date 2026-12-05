@@ -15,7 +15,13 @@ Which skills: status approved (paused ones are still previewed, never applied), 
 a value to set ("default_value" with no extra conditions), on a job-level field; scope matched with
 app/core/skill_scope.py (tenant, stream, direction / mode, importer) and the template when it names
 one. When two skills set the same field, the most specific wins (skill_scope.specificity).
-Skills with conditions (when) or for item lines are left for later (judgement / AI skills)."""
+Skills with conditions (when) or for item lines are left for later (judgement / AI skills).
+
+ONLY WHEN EMPTY (2026-12-05): a skill whose then holds only_if_empty=True fills the field only when
+the documents left it empty - a value read from the documents is kept, and such a job is not
+judged for that skill. Without it (the default) the skill's value is used always.
+The client a skill is limited to (party_name) is the job's importer, or on an export job its
+exporter (app/core/skill_party.py)."""
 from __future__ import annotations
 
 import logging
@@ -50,6 +56,10 @@ def _importer_matches(rule_importer: str, job_importer: str) -> bool:
     return bool(want and have and (want in have or have in want))
 
 
+def only_if_empty(rule) -> bool:
+    return bool((rule.then or {}).get("only_if_empty"))
+
+
 def origin(rule) -> str:
     """"learned" (Cargora suggested it from ERP corrections) or "created" (a person taught it)."""
     from app.core.erp_learning_suggest import LEARNED_BY
@@ -69,7 +79,7 @@ def skills_for_job(db: Session, job, *, statuses: tuple[str, ...] = ("approved",
                    kinds: set[str] | None = None) -> dict:
     """job_field -> the one skill that sets it on this job (the most specific). kinds: only these
     kinds of skill ("created" / "learned"); None = both."""
-    from app.core.erp_learning import _importer
+    from app.core import skill_party
     from app.models.skill import SkillRule
     from app.models.template_group import TemplateGroup
 
@@ -80,7 +90,7 @@ def skills_for_job(db: Session, job, *, statuses: tuple[str, ...] = ("approved",
                                         SkillRule.rule_type == "default_value", SkillRule.job_field != "")
              .filter((SkillRule.tenant_id.is_(None)) | (SkillRule.tenant_id == job.tenant_id)).all())
     if importer is None and any(r.party_name for r in rules):
-        importer = _importer(db, job)
+        importer = skill_party.job_party(db, job, stream)
     best: dict[str, object] = {}
     for r in rules:
         value = str((r.then or {}).get("value") or "").strip()
@@ -122,6 +132,8 @@ def apply_to_values(db: Session, job, values: dict) -> list[str]:
             continue                                  # the operator decided / not on this workbook
         want = str(r.then.get("value")).strip()
         before = str(values.get(field) or "")
+        if only_if_empty(r) and before.strip():
+            continue                                  # the documents gave a value: kept
         row = db.query(SkillJobCheck).filter(SkillJobCheck.rule_id == r.id, SkillJobCheck.job_id == job.id).first()
         if row is None:
             row = SkillJobCheck(tenant_id=job.tenant_id, rule_id=r.id, job_id=job.id, job_reference=job.reference or "",
@@ -152,6 +164,11 @@ def check_job(db: Session, job, sent: dict, final: dict) -> dict:
             db.add(row)
         row.skill_value = str(r.then.get("value")).strip()
         row.final_value = fin
+        from_docs = row.before_value if row.applied else str(sent.get(field, "") or "")
+        if only_if_empty(r) and (from_docs or "").strip():
+            row.verdict = ""                         # the documents' value was kept: not this skill's job
+            out["no_final"] += 1
+            continue
         if not fin:
             row.verdict = ""                         # the ERP left it empty: nothing to judge
             out["no_final"] += 1

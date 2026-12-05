@@ -391,7 +391,7 @@ def testable(rule) -> str:
         return "A knowledge note is guidance only - there is nothing to test."
     if rule.applies_in != "cargora":
         return "ERP skills are tested when Cargora works in the ERP (a later phase)."
-    if not rule.template_id or not rule.job_field:
+    if not rule.job_field or not (rule.template_id or (rule.stream and rule.tenant_id)):
         return "Pick the template and the field (Where it applies) to test this skill."
     if not str((rule.then or {}).get("value") or "").strip():
         return "The skill has no value in Then to compare with."
@@ -407,45 +407,60 @@ def _same(a: str, b: str) -> bool:
 
 
 def test_rule(db: Session, rule) -> dict:
-    """Run the skill on its template's jobs (the example job first): it looks through ALL of the
-    template's jobs (newest first, up to SCAN_JOBS) for the skill's importer, and compares the newest
-    TEST_JOBS of those - what the field holds now against what the skill says. Changes nothing."""
+    """Run the skill on its jobs (the example job first): its template's jobs - or, for a skill on a
+    whole stream (no template, 2026-12-05), the company's jobs of that stream. It looks through them
+    (newest first, up to SCAN_JOBS) for the skill's client - the importer, or an export job's
+    exporter (app/core/skill_party.py) - and compares the newest TEST_JOBS of those: what the field
+    holds now against what the skill says. A skill used only when the documents leave the field
+    empty (then.only_if_empty) "keeps" a value the job already has. Changes nothing."""
+    from app.core import skill_party
     from app.core.auto_erp_match import norm_company
-    from app.models.job import Job, JobFieldValue
+    from app.models.job import Job
 
     why = testable(rule)
     if why:
         return {"testable": False, "reason": why}
     want = str(rule.then.get("value")).strip()
+    keep_docs = bool((rule.then or {}).get("only_if_empty"))
     party = norm_company(rule.party_name) if rule.party_name else ""
-    jobs = (db.query(Job).filter(Job.group_id == rule.template_id).order_by(Job.created_at.desc())
+    if rule.template_id:
+        gids = [rule.template_id]
+    else:
+        gids = [g.id for g in skill_party.stream_groups(db, rule.tenant_id, rule.stream)]
+    jobs = (db.query(Job).filter(Job.group_id.in_(gids or [""])).order_by(Job.created_at.desc())
             .limit(SCAN_JOBS).all())
     if rule.example_job_id and all(j.id != rule.example_job_id for j in jobs):
         ex = db.get(Job, rule.example_job_id)
         if ex is not None:
             jobs.insert(0, ex)
     jobs.sort(key=lambda j: j.id != rule.example_job_id)          # stable: example first, then newest
-    values: dict[str, dict[str, str]] = {}
-    labels = set(_PARTY_LABELS) | {rule.job_field}
-    ids = [j.id for j in jobs]
-    for i in range(0, len(ids), 500):
-        for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id.in_(ids[i:i + 500]),
-                                                 JobFieldValue.row_index.is_(None),
-                                                 JobFieldValue.label_name.in_(labels)).all():
-            values.setdefault(fv.job_id, {})[fv.label_name] = fv.value or ""
-    lines, counts = [], {"agrees": 0, "differs": 0, "fills": 0}
+    stream = rule.stream
+    if not stream and rule.template_id:
+        from app.models.template_group import TemplateGroup
+
+        g = db.get(TemplateGroup, rule.template_id)
+        stream = (g.mode if g else "") or ""
+    labels = tuple(dict.fromkeys(skill_party.labels_for(stream) + tuple(_PARTY_LABELS)))
+    values = skill_party.job_values(db, [j.id for j in jobs], stream, extra=labels + (rule.job_field,))
+    lines, counts = [], {"agrees": 0, "differs": 0, "fills": 0, "keeps": 0}
     for j in jobs:
         if len(lines) >= TEST_JOBS:
             break
         v = values.get(j.id, {})
-        importer = next((v[lbl] for lbl in _PARTY_LABELS if (v.get(lbl) or "").strip()), "")
+        importer = skill_party.party_from(v, stream) or next((v[lbl] for lbl in _PARTY_LABELS if (v.get(lbl) or "").strip()), "")
         if party:
             n = norm_company(importer)
             if not n or (party not in n and n not in party):
                 continue
         now = (v.get(rule.job_field) or "").strip()
-        verdict = "fills" if not now else ("agrees" if _same(now, want) else "differs")
+        if not now:
+            verdict = "fills"
+        elif _same(now, want):
+            verdict = "agrees"
+        else:
+            verdict = "keeps" if keep_docs else "differs"
         counts[verdict] += 1
         lines.append({"job_id": j.id, "reference": j.reference, "importer": importer, "now": now,
                       "rule": want, "verdict": verdict, "example": j.id == rule.example_job_id})
-    return {"testable": True, "checked": len(jobs), "matched": len(lines), **counts, "lines": lines}
+    return {"testable": True, "checked": len(jobs), "matched": len(lines), **counts, "lines": lines,
+            "only_if_empty": keep_docs, "whole_stream": not rule.template_id}

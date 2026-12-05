@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/mySkills";
-import type { MySkill, MySkills, SkillCardDraft, SkillForm, SkillRequest } from "../../api/mySkills";
+import type { MySkill, MySkills, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
 import { ProposalBox } from "../skills/ProposalBox";
 import { MicGlyph, TestPanel } from "../skills/SkillStudio";
+import { TeachSkillFlow } from "./TeachSkillFlow";
 import { formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
 
@@ -18,7 +19,6 @@ const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm fon
 const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
 const btnDanger = "rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300";
 const box = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900";
-const input = "w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800";
 
 type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
 /** The customer's Skills studio (2026-12-05): its own tab and its own menu, like Skill Studio -
@@ -47,7 +47,7 @@ function SkillsShell({ view, onGo, menu, title, subtitle, role, badge, news, onN
         </button>
         <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
           {onNew && <button type="button" onClick={onNew} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold hover:bg-violet-500">
-            <MicGlyph className="h-4 w-4" />New skill</button>}
+            <MicGlyph className="h-4 w-4" />Teach a skill</button>}
           {menu.map((g) => (
             <div key={g.group || "top"} className="space-y-1">
               {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
@@ -277,7 +277,8 @@ export function MySkillsPage() {
               </div>
             )}
 
-            {editing && <SkillEditor skill={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setTab("todo"); void load(); }} />}
+            {editing && <TeachSkillFlow key={editing === "new" ? "new" : editing.id} skill={editing === "new" ? null : editing} head={head}
+              onClose={() => { setEditing(null); void load(); }} onDone={() => { setEditing(null); setTab("todo"); void load(); }} />}
 
             {view === "overview" || view === "use" ? null
               : tab === "requests" ? <RequestList requests={requests} head={head} onWithdraw={withdraw} />
@@ -372,10 +373,11 @@ function SkillCard({ n, r, head, busy, shown, onShow, onListen, speaking, onProp
         </div>
       ) : r.plain && r.plain !== r.title && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{r.plain}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-        {r.template_name && <span>Template: <b>{r.template_name}</b></span>}
+        {r.template_name ? <span>Template: <b>{r.template_name}</b></span> : r.stream && <span>Work: <b>{r.stream}</b></span>}
         {r.job_field_display && <span>Field: <b>{r.job_field_display}</b></span>}
-        {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b></span>}
-        <span>Importer: <b>{r.party_name || "all"}</b></span>
+        {r.then?.value != null && r.then.value !== "" && <span>Value: <b className="font-mono">{String(r.then.value)}</b>
+          <span className="text-slate-400"> · {r.then.only_if_empty ? "only when the documents leave it empty" : "always"}</span></span>}
+        <span>Client: <b>{r.party_name || "every client"}</b></span>
         {checked > 0 && <span>Your final ERP data: <b className="text-emerald-700 dark:text-emerald-300">right {u?.right}</b> · <b className="text-rose-700 dark:text-rose-300">wrong {u?.wrong}</b>{u?.applied ? ` · filled ${u.applied} job${u.applied === 1 ? "" : "s"}` : ""}</span>}
         {r.approved_by_name && r.status === "approved" && <span className="text-slate-400">Approved by {r.approved_by_name} (Cargora)</span>}
         {r.tested_at && <span className="text-slate-400">Tested {formatDateTime(r.tested_at)}</span>}
@@ -455,139 +457,6 @@ function RequestList({ requests, head, onWithdraw }: { requests: SkillRequest[];
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-/** New skill: write it in your words (the AI reads it), or fill it in; or change a draft. */
-function SkillEditor({ skill, onClose, onSaved }: { skill: MySkill | null; onClose: () => void; onSaved: () => void }) {
-  const [text, setText] = useState("");
-  const [reading, setReading] = useState(false);
-  const [cards, setCards] = useState<SkillCardDraft[] | null>(null);
-  const [questions, setQuestions] = useState<string[]>([]);
-  const [templates, setTemplates] = useState<{ id: string; name: string; stream: string }[]>([]);
-  const [fields, setFields] = useState<{ label: string; display: string }[]>([]);
-  const [f, setF] = useState<SkillForm>(() => ({
-    note_id: skill?.note_id ?? null, skill_id: skill?.skill_id ?? null, title: skill?.title || "", plain: skill?.plain || "",
-    template_id: skill?.template_id || "", job_field: skill?.job_field || "", job_field_display: skill?.job_field_display || "",
-    value: skill?.then?.value != null ? String(skill.then.value) : "", party_name: skill?.party_name || "" }));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [voiceNote, setVoiceNote] = useState<string | null>(null);     // the recording's note, when spoken
-  const [recording, setRecording] = useState(false);
-  const [hearing, setHearing] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const rec = useRef<MediaRecorder | null>(null);
-  const timer = useRef<number | null>(null);
-  useEffect(() => () => { if (timer.current) window.clearInterval(timer.current); }, []);
-  const record = async () => {
-    setError("");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
-      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-      const chunks: Blob[] = [];
-      r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      r.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: r.mimeType || "audio/webm" });
-        const ext = (r.mimeType || "").includes("mp4") ? "m4a" : (r.mimeType || "").includes("ogg") ? "ogg" : "webm";
-        setHearing(true);
-        try { const out = await api.sayMySkill(blob, `skill.${ext}`); setVoiceNote(out.note_id); setText((x) => (x.trim() ? `${x.trim()}\n${out.text}` : out.text)); }
-        catch (e) { setError(apiError(e, "Could not turn the recording into text. Type the skill instead.")); } finally { setHearing(false); }
-      };
-      r.start();
-      rec.current = r;
-      setRecording(true); setSeconds(0);
-      timer.current = window.setInterval(() => setSeconds((s) => s + 1), 1000);
-    } catch { setError("The microphone could not be opened. Allow microphone access for this site, or type the skill."); }
-  };
-  const stopRecording = () => { rec.current?.stop(); setRecording(false); if (timer.current) window.clearInterval(timer.current); };
-
-  useEffect(() => { api.getMyTemplates().then(setTemplates).catch(() => {}); }, []);
-  useEffect(() => {
-    if (!f.template_id) { setFields([]); return; }
-    api.getMyJobFields(f.template_id).then(setFields).catch(() => setFields([]));
-  }, [f.template_id]);
-
-  const read = async () => {
-    setReading(true); setError("");
-    try {
-      const out = await api.teachMySkill(text.trim(), voiceNote);
-      setCards(out.cards); setQuestions(out.questions || []);
-      setF((x) => ({ ...x, note_id: out.note_id }));
-      if (out.cards.length === 1) pick(out.cards[0]);
-    } catch (e) { setError(apiError(e, "Cargora could not read it. Fill the skill in yourself below.")); } finally { setReading(false); }
-  };
-  const pick = (c: SkillCardDraft) => {
-    const wanted = String(c.then?.field || "").toLowerCase();
-    const match = fields.find((x) => x.label.toLowerCase() === wanted || x.display.toLowerCase() === wanted);
-    const tpl = templates.find((t) => c.stream && t.stream === c.stream);
-    setF((x) => ({ ...x, skill_id: c.skill_id, title: c.title || x.title, plain: c.plain || x.plain,
-      value: c.then?.value != null ? String(c.then.value) : x.value, party_name: c.party_name || x.party_name,
-      template_id: x.template_id || tpl?.id || "", ...(match ? { job_field: match.label, job_field_display: match.display } : {}) }));
-  };
-  const save = async () => {
-    setSaving(true); setError("");
-    try { if (skill) await api.changeMySkill(skill.id, f); else await api.saveMySkill(f); onSaved(); }
-    catch (e) { setError(apiError(e, "Could not save the skill.")); } finally { setSaving(false); }
-  };
-  const ready = f.title.trim() && f.template_id && f.job_field && f.value.trim();
-
-  return (
-    <div className={`${box} border-violet-300 dark:border-violet-500/40`}>
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">{skill ? "Change the skill" : "New skill"}</h3>
-        <button type="button" className={btn} onClick={onClose}>Close</button>
-      </div>
-      {!skill && (
-        <div className="mt-3">
-          <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">Say it or type it in your own words (English or Tamil)</label>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={5000} className={`${input} mt-1`}
-            placeholder='e.g. "For Nokia air imports the insurance rate is always 0.018"' />
-          <div className="mt-2 flex gap-2">
-            {typeof MediaRecorder !== "undefined" && (recording
-              ? <button type="button" className={btnDanger} onClick={stopRecording}>■ Stop ({seconds}s)</button>
-              : <button type="button" className={btn} disabled={hearing || reading} onClick={record}>{hearing ? "Listening back…" : "🎙 Record"}</button>)}
-            <button type="button" className={btnPrimary} disabled={!text.trim() || reading || recording || hearing} onClick={read}>{reading ? "Reading…" : "Let Cargora read it"}</button>
-            <span className="self-center text-xs text-slate-500">or fill in the skill below yourself</span>
-          </div>
-          {cards && cards.length > 1 && (
-            <div className="mt-3 grid gap-2">
-              <p className="text-xs text-slate-500">Cargora found {cards.length} skills - pick one to fill in (save, then add the next):</p>
-              {cards.map((c, i) => (
-                <button key={i} type="button" className="rounded-lg border border-slate-200 p-2 text-left text-sm hover:border-violet-400 dark:border-slate-700" onClick={() => pick(c)}>
-                  <b>{c.title}</b><span className="block text-xs text-slate-500">{c.plain}</span></button>
-              ))}
-            </div>
-          )}
-          {cards && cards.length === 0 && <p className="mt-2 text-xs text-amber-700">Cargora found no skill with a fixed value in it - fill it in below.</p>}
-          {questions.length > 0 && <ul className="mt-2 list-disc pl-5 text-xs text-slate-500">{questions.map((q) => <li key={q}>{q}</li>)}</ul>}
-        </div>
-      )}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <label className="text-sm sm:col-span-2"><span className="font-semibold text-slate-700 dark:text-slate-200">Name</span>
-          <input className={`${input} mt-1`} value={f.title} maxLength={255} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Nokia insurance rate" /></label>
-        <label className="text-sm sm:col-span-2"><span className="font-semibold text-slate-700 dark:text-slate-200">In plain words</span>
-          <input className={`${input} mt-1`} value={f.plain} onChange={(e) => setF({ ...f, plain: e.target.value })} placeholder="For Nokia, the insurance rate is 0.018" /></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Template</span>
-          <select className={`${input} mt-1`} value={f.template_id} onChange={(e) => setF({ ...f, template_id: e.target.value, job_field: "", job_field_display: "" })}>
-            <option value="">Pick…</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.stream ? ` (${t.stream})` : ""}</option>)}</select></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Field on the job screen</span>
-          <select className={`${input} mt-1`} value={f.job_field} disabled={!f.template_id}
-            onChange={(e) => { const x = fields.find((y) => y.label === e.target.value); setF({ ...f, job_field: e.target.value, job_field_display: x?.display || e.target.value }); }}>
-            <option value="">Pick…</option>{fields.map((x) => <option key={x.label} value={x.label}>{x.display}</option>)}</select></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Value</span>
-          <input className={`${input} mt-1 font-mono`} value={f.value} maxLength={500} onChange={(e) => setF({ ...f, value: e.target.value })} /></label>
-        <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Importer (empty = every importer)</span>
-          <input className={`${input} mt-1`} value={f.party_name} maxLength={255} onChange={(e) => setF({ ...f, party_name: e.target.value })} /></label>
-      </div>
-      {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
-      <div className="mt-4 flex justify-end gap-2">
-        <button type="button" className={btn} onClick={onClose}>Cancel</button>
-        <button type="button" className={btnPrimary} disabled={!ready || saving} onClick={save}>{saving ? "Saving…" : skill ? "Save the change" : "Save as draft"}</button>
-      </div>
-      <p className="mt-1 text-right text-xs text-slate-400">A saved skill is a draft: test it, then send it for approval.</p>
     </div>
   );
 }

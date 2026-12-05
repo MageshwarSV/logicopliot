@@ -9,7 +9,7 @@ export type AppliesIn = "cargora" | "erp";
 export type SkillLevel = "trade" | "import_export" | "stream" | "tenant" | "importer";
 
 export interface Condition { field: string; op: string; value: string | number | string[] | null }
-export interface RuleThen { field?: string; value?: string; check?: string }
+export interface RuleThen { field?: string; value?: string; check?: string; only_if_empty?: boolean }
 
 export interface SkillItem {
   id: string; key: string; name: string; description: string; status: "active" | "proposed";
@@ -102,8 +102,11 @@ export interface TemplateDetail {
 export const getTemplates = (customer_id: string) =>
   apiClient.get<{ templates: TemplateOption[] }>("/skills/templates", { params: { customer_id } }).then((r) => r.data.templates);
 export const getTemplate = (id: string) => apiClient.get<TemplateDetail>(`/skills/templates/${id}`).then((r) => r.data);
-export interface TestLine { job_id: string; reference: string; importer: string; now: string; rule: string; verdict: "agrees" | "differs" | "fills"; example: boolean }
-export interface TestResult { testable: boolean; reason?: string; checked?: number; matched?: number; agrees?: number; differs?: number; fills?: number; lines?: TestLine[] }
+export interface TestLine { job_id: string; reference: string; importer: string; now: string; rule: string; verdict: "agrees" | "differs" | "fills" | "keeps"; example: boolean }
+/** keeps: the skill is used only when the documents leave the field empty, and this job has a value
+ *  (kept). whole_stream: the skill covers every template of its stream (tested on all of them). */
+export interface TestResult { testable: boolean; reason?: string; checked?: number; matched?: number; agrees?: number; differs?: number; fills?: number;
+  keeps?: number; only_if_empty?: boolean; whole_stream?: boolean; lines?: TestLine[] }
 export const testRule = (id: string) =>
   apiClient.post<{ result: TestResult; rule: SkillRule }>(`/skills/rules/${id}/test`, null, { timeout: 60000 }).then((r) => r.data);
 
