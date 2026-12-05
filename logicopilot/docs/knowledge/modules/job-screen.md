@@ -160,6 +160,8 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   Save. A run that read a real job number is **AI - ERP Submitted**, even if a later step
   (Standard Documents, CheckList, print tabs) does not finish - the job is already in the ERP, and
   the note says which later step stopped. No job number means Failed, as before.
+  A job with its job number shows no "ERP screen at the end" picture - the number is the proof.
+  A Failed job keeps the screenshot of where the run stopped.
 - **Saved in the ERP, but marked Failed** (a run that stopped before reading the number back):
   do NOT retry - that files a duplicate ERP job. A Super Admin marks it done instead
   (`POST /jobs/{id}/mark-erp-submitted`), sending the number from the ERP as

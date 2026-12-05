@@ -3583,6 +3583,7 @@ def mark_erp_submitted(
     # previous number is passed: nothing re-ran here, so only an untouched placeholder moves,
     # which is exactly what this did before.
     _adopt_erp_job_no(db, job, erp_job_no)
+    _drop_end_screenshots(job)
     db.commit()
     db.refresh(job)
     return _build_detail(db, job)
@@ -6345,6 +6346,17 @@ def learn_unscripted_alerts(db: Session, script, alerts: list[dict] | None) -> i
 RENUMBER_NOTE = "ERP job number changed"
 
 
+_END_SCREENSHOTS = ("erp_success_screenshot", "erp_failure_screenshot")
+
+
+def _drop_end_screenshots(job: Job) -> None:
+    """A job with its ERP job number shows no end-of-run ERP picture - the user's rule
+    (5 Dec 2026): "once job no got means no screenshot; no job no means failed, show the
+    screenshot". The number is the proof. A failed job keeps its pictures (where it stopped)."""
+    if any(k in (job.erp_captured or {}) for k in _END_SCREENSHOTS):
+        job.erp_captured = {k: v for k, v in job.erp_captured.items() if k not in _END_SCREENSHOTS}
+
+
 def _adopt_erp_job_no(db: Session, job: Job, erp_job_no: str,
                       previous_job_no: str | None = None) -> None:
     """Move the job's reference onto the number the ERP actually gave this run.
@@ -6600,6 +6612,9 @@ def persist_run_outcome(db: Session, job: Job, script, result: dict,
     # (promoting the placeholder) and equally for a RERUN, which the ERP files under a new
     # number every time. See _adopt_erp_job_no for which references it will and will not move.
     _adopt_erp_job_no(db, job, erp_job_no, previous_job_no)
+    _drop_end_screenshots(job)
+    erp["erp_captured"] = job.erp_captured
+    erp["erp_screenshot"] = None
     db.commit()
     return erp
 
