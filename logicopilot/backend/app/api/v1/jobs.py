@@ -3496,6 +3496,15 @@ def verify_job(
 
 class MarkErpSubmittedIn(BaseModel):
     erp_job_no: str | None = None
+    # The Super Admin looked the number up in the ERP themselves (e.g. on the run's own
+    # screenshot) - stands in for the "Job saved successfully" log line, which a run that
+    # clicks straight through the save confirmation never writes.
+    checked_in_erp: bool = False
+
+
+# What an ERP job number looks like (MAA/AI/36434/26-27, MAA/SI/1234/26-27). Anything else read
+# off the screen - a blank box, "New", a label - is not proof the job was saved.
+_ERP_JOB_NO_RE = re.compile(r"[A-Z0-9]{2,6}(/[A-Z0-9\-]{1,12}){2,4}")
 
 
 @router.post("/jobs/{job_id}/mark-erp-submitted", response_model=JobDetailOut)
@@ -3524,19 +3533,25 @@ def mark_erp_submitted(
     36397, then failed at CheckList - nothing captured, so they could not be marked at all,
     and Retry would have filed duplicates. Still gated on evidence: no "saved" in the log, no
     typed number accepted. A captured number always wins over a typed one.
+
+    `checked_in_erp` (body, optional): the Super Admin found the number in the ERP themselves -
+    accepted in place of the log line. JOB-8487AA: the screenshot showed MAA/AI/36434/26-27
+    saved, but its run clicked through the save confirmation without logging "saved".
     """
     job = _load_job(db, job_id, scope, user)
     erp_job_no = ((job.erp_captured or {}).get("ERP_Job_No") or {}).get("value", "").strip()
     typed = re.sub(r"\s+", "", (payload.erp_job_no if payload else None) or "").upper()
     if not erp_job_no and typed:
         log = job.erp_log if isinstance(job.erp_log, str) else json.dumps(job.erp_log or "", default=str)
-        if not re.search(r"saved successfully", log or "", re.IGNORECASE):
+        checked = bool(payload and payload.checked_in_erp)
+        if not checked and not re.search(r"saved successfully", log or "", re.IGNORECASE):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="This job's ERP log never shows \"Job saved successfully\" - there is no "
-                       "evidence the entry went through, so a typed job number is not accepted.",
+                       "evidence the entry went through, so a typed job number is not accepted. "
+                       "If you found the number in the ERP yourself, send checked_in_erp: true.",
             )
-        if not re.fullmatch(r"[A-Z0-9]{2,6}(/[A-Z0-9\-]{1,12}){2,4}", typed):
+        if not _ERP_JOB_NO_RE.fullmatch(typed):
             raise HTTPException(status_code=422, detail=f"{typed!r} does not look like an ERP job number "
                                                         "(e.g. MAA/AI/36396/26-27).")
         erp_job_no = typed
@@ -6434,6 +6449,20 @@ def persist_run_outcome(db: Session, job: Job, script, result: dict,
             }
         except Exception:  # noqa: BLE001 — a picture must never fail a run
             logger.exception("could not save the failure screenshot for job %s", job.id)
+    # A job number means the job is saved in the ERP - the user's rule (5 Dec 2026): "once it got
+    # job no it is completed, return as submitted". The scripts read the number right after Save,
+    # so a run that then stops on a later extra screen (Standard Documents / CheckList, the print
+    # tabs) has still done its job - before this it read "Failed", and a Retry filed a duplicate.
+    # Only THIS run's own capture counts: a number left over from an earlier run proves nothing.
+    run_job_no = re.sub(r"\s+", "", str(((result.get("captured") or {}).get("ERP_Job_No") or {})
+                                        .get("value") or "")).upper()
+    if result.get("status") in ("failed", "error", "duplicated", "stopped") \
+            and _ERP_JOB_NO_RE.fullmatch(run_job_no):
+        later = result.get("reason") or "a later step did not finish"
+        result = {**result, "status": "ok", "failed_field": None, "failed_value": None,
+                  "rejection_text": None, "ai_diagnosis": None,
+                  "reason": f"Saved in the ERP as {run_job_no}. A step after the save did not "
+                            f"finish ({later}) - the job itself is in the ERP, nothing to re-run."}
     # PERSIST the run, don't just return it. The operator needs the rejected field to survive a
     # page reload: that is what gets highlighted in red so they can correct it and re-run.
     # Everything except the screenshot is stored (a base64 PNG per run per job would bloat the
