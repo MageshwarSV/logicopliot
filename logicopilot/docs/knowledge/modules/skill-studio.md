@@ -96,9 +96,10 @@ A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a
 4. **Review & Apply** - the skill is saved and tested on the recent jobs at once; then *Send for
    approval* (Tenant Admin) or *Send to my admin* (operator). The Cargora team approves last.
 The Skills menu: **Teach Cargora**; **Skill Review** - *Learned by Cargora* (from the ERP) and
-*Created by Your Team*; **Waiting for Approval**; **Live Skills** (All, Trade-wide, Whole Company,
-By Shipment Type, By Client); **More** - *Unused Skills*, *Requests*; **Settings** - *Apply Skills
-to New Jobs*. Opening Skills lands on Teach Cargora; its first page is always the
+*Created by Your Team*; **Waiting for Approval**; **Live Skills** - a table (last used, jobs, status)
+with tiles and filters: All Companies (Cargora's own), Your Company, Shipment Type, One Client.
+Whether approved skills fill new jobs is switched only by the Cargora team (Skill Studio > Apply to
+jobs); customers do not see that switch. Opening Skills lands on Teach Cargora; its first page is always the
 "Teach Cargora - how it works" intro, then *Let's Teach a Skill* starts the wizard. Live skills are listed by
 who they cover: Trade-wide, Whole company, By shipment type, By client (narrowest wins).
 

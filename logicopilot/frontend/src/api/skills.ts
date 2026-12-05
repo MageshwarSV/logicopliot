@@ -43,7 +43,7 @@ export interface SkillRule {
   applies_to: string; priority: number; status: RuleStatus;
   active: boolean;           // the skill's own switch: false = neither applied nor checked on jobs
   /** Phase 7: checks against the ERP's final values (right / wrong / waiting) and times applied. */
-  use?: { right: number; wrong: number; waiting: number; applied: number };
+  use?: { right: number; wrong: number; waiting: number; applied: number; jobs?: number; last_at?: string | null };
   customer_applying?: boolean;
   /** A paused skill's proposed fix (backend app/core/skill_fix.py); only an open one is sent. */
   proposal?: SkillProposal | null;

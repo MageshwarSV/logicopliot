@@ -104,7 +104,9 @@ def test_preview_verdicts_and_the_watch_pauses_a_skill_that_is_often_wrong(db_se
     t.skills_apply_enabled = True
     db_session.commit()
     assert sa.apply_to_values(db_session, j, values) == []                      # a paused skill is not applied
-    assert sa.stats(db_session, [r.id])[r.id] == {"right": 1, "wrong": 5, "waiting": 0, "applied": 0}
+    st = sa.stats(db_session, [r.id])[r.id]
+    assert {k: st[k] for k in ("right", "wrong", "waiting", "applied", "jobs")} == {"right": 1, "wrong": 5, "waiting": 0, "applied": 0, "jobs": 6}
+    assert st["last_at"]                                                        # when it was last used
 
 
 def test_apply_api_lists_customers_and_switches_one(client, db_session):
