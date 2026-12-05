@@ -1078,6 +1078,8 @@ class ScheduleIn(BaseModel):
     customers: dict[str, dict] | None = None
     borrowed_lanes: bool = False     # L5: may learning borrow other ERP logins (ERP_LEARNING_LANES) in their hours
     continuous: bool = True          # Step 2: a night run works through every due job (a login per type, 50 jobs at most)
+    branch_lanes: bool = False       # Step 4: the branch logins download too (saved session, submissions first)
+    branch_codes: dict[str, str] = {}   # branch name -> job-number code (Chennai -> MAA), beside the built-in ones
 
 
 @router.put("/learning/schedule")

@@ -2390,7 +2390,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
     // shared list saved before 5 Dec; a type not ticked yet starts with every branch
     stream_branches: Object.fromEntries(sch.available_streams.map((st) => [st.stream, [...(sch.stream_branches?.[st.stream] ?? (st.stream in sch.streams ? sch.branches : []))]])) as Record<string, string[]>,
     sent_from: sch.sent_from || "", sent_to: sch.sent_to || "",
-    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true, borrowed_lanes: sch.borrowed_lanes ?? false, continuous: sch.continuous ?? true,
+    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true, borrowed_lanes: sch.borrowed_lanes ?? false, continuous: sch.continuous ?? true, branch_lanes: sch.branch_lanes ?? false,
     customers: Object.fromEntries((sch.available_customers || []).map((c) => [c.id, { cadence: c.cadence, weekday: c.weekday }])) as Record<string, api.LearningCustomerPlan> });
   const [v, setV] = useState(init);
   const [busy, setBusy] = useState(false);
@@ -2556,7 +2556,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
             {(sch.lanes || []).map((l) => (
               <span key={l.id} className="inline-flex flex-wrap items-center gap-2">
                 <span className="font-medium">{l.label}</span>
-                <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${l.kind === "own" ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200" : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"}`}>{l.kind}</span>
+                <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${l.kind === "own" ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200" : l.kind === "branch" ? "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200" : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"}`}>{l.kind}</span>
                 {l.branch && <span className="text-xs text-slate-500">branch {l.branch}</span>}
                 {l.kind === "borrowed" && <span className="text-xs text-slate-500">{l.hours}{l.weekdays.length ? `, ${l.weekdays.map((d) => WEEKDAYS[d].slice(0, 3)).join("/")} nights` : ", every night"}</span>}
                 {l.login_set === false ? <span className="text-xs font-semibold text-rose-600">login not set on the server</span>
@@ -2571,6 +2571,11 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
                 Borrow the other logins in their hours (a borrowed login never ends anyone's session, and is never a branch login)
               </label>
             ) : <span className="text-xs text-slate-500">Only our own lane. Other logins to borrow at night are added on the server, never here.</span>}
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.branch_lanes}
+                onChange={(e) => setV({ ...v, branch_lanes: e.target.checked })} />
+              Use the branch logins too (from their saved session: no login, no logout; only while no ERP submission uses that login, and it stops the moment one waits)
+            </label>
           </div>
         </div>
       )}

@@ -76,6 +76,87 @@ def _lane_config() -> list[dict]:
     return out
 
 
+# Step 4: a branch login's branch name -> the code at the start of its ERP job numbers
+# (Skill Studio's schedule can add or change them: branch_codes)
+BRANCH_CODES = {"BANGALORE": "BLR", "BENGALURU": "BLR", "CHENNAI": "MAA", "MUMBAI": "MUM"}
+
+
+def _branch_lane_config(db) -> list[dict]:
+    """Step 4 (6 Dec 2026): the branch logins kept on for ERP submissions, as learning lanes - used
+    from their keeper's saved session (no login, no logout), only while no submission uses that
+    login, and never one with a single tab. Empty unless the schedule's branch_lanes is on."""
+    if db is None:
+        return []
+    from app.core.erp_learning import schedule
+
+    sch = schedule(db)
+    if not sch.get("branch_lanes"):
+        return []
+    codes = {**BRANCH_CODES, **{str(k).strip().upper(): str(v).strip().upper()
+                                for k, v in (sch.get("branch_codes") or {}).items() if str(v).strip()}}
+    try:
+        from app.models.erp_branch_session import ErpBranchSession
+
+        rows = db.query(ErpBranchSession).filter(ErpBranchSession.enabled.is_(True)).all()
+    except Exception:  # noqa: BLE001 - no branch lanes then
+        return []
+    out = []
+    for bs in rows:
+        code = codes.get((bs.branch or "").strip().upper(), "")
+        tabs = int(bs.max_tabs or 1)
+        why = ("" if code else f"no job-number code for branch {bs.branch}") or \
+              ("only one tab - kept for ERP submissions" if tabs < 2 else "")
+        out.append({"id": f"branch-{bs.id[:8]}", "kind": "branch", "label": f"Branch login {bs.branch}", "branch": code,
+                    "bs_id": bs.id, "max_tabs": tabs, "hours": "", "weekdays": [], "why_not": why})
+    return out
+
+
+def _branch_slot(bs_id: str, n: int):
+    """Take one of the branch's tab slots - only when EVERY slot is free (no ERP submission is using
+    the login) and no submission waits for it first. Returns (lock, index) or None. The slot files
+    are the same ones ERP submissions take (branch_sessions.tab_slot)."""
+    from app.core import branch_sessions as bsm
+    from app.core.erp_session import _drop, _take
+
+    if n < 2 or bsm._priority_waiting(bs_id):
+        return None
+    got = []
+    for k in range(n):
+        g = _take(str(bsm._dir() / f"branch_{bs_id}.tab{k}.lock"), wait_seconds=0)
+        if g is not None:
+            got.append((g, k))
+    if len(got) < n:                               # a submission is running on this login
+        for g, _k in got:
+            _drop(g)
+        return None
+    for g, _k in got[1:]:
+        _drop(g)
+    return got[0]
+
+
+def _branch_quiet(bs_id: str, n: int, mine: int) -> bool:
+    """No ERP submission is waiting, none wants this branch first, and no other tab of the login is taken."""
+    from app.core import branch_sessions as bsm
+    from app.core import erp_redis_queue
+    from app.core.erp_session import _drop, _take
+
+    try:
+        if (erp_redis_queue.queue_depth().get("waiting") or 0) > 0:
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    if bsm._priority_waiting(bs_id):
+        return False
+    for k in range(n):
+        if k == mine:
+            continue
+        g = _take(str(bsm._dir() / f"branch_{bs_id}.tab{k}.lock"), wait_seconds=0)
+        if g is None:
+            return False
+        _drop(g)
+    return True
+
+
 def _keeper_users(db) -> set[str]:
     """ERP users kept logged in by the branch logins (ERP submissions) - never borrowed: a second
     login would throw the submissions' session out. Read only."""
@@ -126,7 +207,8 @@ def active_lanes(db, now=None) -> list[dict]:
     use_borrowed = bool(schedule(db).get("borrowed_lanes")) if db is not None else False
     keepers = _keeper_users(db) if use_borrowed else set()
     return [ln for ln in cfg if ln["kind"] == "own"
-            or (use_borrowed and not _blocked(ln, keepers) and lane_open(ln, now))]
+            or (use_borrowed and not _blocked(ln, keepers) and lane_open(ln, now))] + \
+        [ln for ln in _branch_lane_config(db) if not ln["why_not"]]
 
 
 def lanes(db=None, now=None) -> list[dict]:
@@ -149,6 +231,10 @@ def lanes(db=None, now=None) -> list[dict]:
                     "login_set": bool(ln["url"] and ln["user"] and ln["password"]) if here else None,
                     "hours": ln["hours"] or "the learning hours", "weekdays": ln["weekdays"],
                     "used_now": not why, "why_not": why})
+    for ln in _branch_lane_config(db):
+        out.append({"id": ln["id"], "kind": "branch", "label": ln["label"], "branch": ln["branch"], "login_set": True,
+                    "hours": "the learning hours, while no submission uses it", "weekdays": [],
+                    "used_now": not ln["why_not"], "why_not": ln["why_not"]})
     return out
 
 
@@ -186,7 +272,7 @@ def run_lanes(db, r, run_id: str, use: list[dict], *, pull=None, tell=lambda _p:
     def safe_tell(p: dict) -> None:            # the progress row is read and written: one at a time
         with told:
             tell(p)
-    per = max(1, windows // len(use))
+    per = max(1, windows // max(1, sum(1 for ln in use if ln.get("kind") != "branch")))   # a branch lane: 1 window of its own
     out: dict[str, list] = {}
 
     def one(ln: dict) -> None:
@@ -442,12 +528,18 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
     stop_at (epoch seconds): a night run stops taking jobs then (the end of the learning hours); the
     jobs left wait for the next night."""
     borrowed = bool(lane_cfg) and lane_cfg.get("kind") == "borrowed"
+    branch_lane = bool(lane_cfg) and lane_cfg.get("kind") == "branch"
+    held_slot: list = []                           # a branch lane's tab slot while a session runs
+    if branch_lane:
+        windows = 1                                # one tab on a login that ERP submissions share
     login = ({"url": lane_cfg["url"], "user": lane_cfg["user"], "password": lane_cfg["password"],
               "branch": lane_cfg["branch"], "lock_key": lane} if borrowed else {})
 
     def still_open() -> bool:
         if stop_at is not None and time.time() >= stop_at:
             return False
+        if branch_lane:                            # submissions always come first
+            return not held_slot or _branch_quiet(lane_cfg["bs_id"], lane_cfg["max_tabs"], held_slot[0][1])
         return not borrowed or lane_open(lane_cfg)
     if pull is None:
         from app.core.erp_final_pull import run_final_pull as pull
@@ -517,12 +609,36 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
                            "seconds": outcome["timing"].get("total")}})
 
         n = max(1, min(windows, r.llen(QUEUE_KEY.format(lane=lane)) + 1))   # never more windows than jobs
+        extra: dict = {}
+        if branch_lane:
+            from app.core import branch_sessions as bsm
+            from app.core.erp_session import _drop
+
+            slot = _branch_slot(lane_cfg["bs_id"], lane_cfg["max_tabs"])
+            state, burl = bsm.live_state(lane_cfg["bs_id"]) if slot else (None, None)
+            if slot is None or state is None:
+                if slot is not None:
+                    _drop(slot[0])
+                unreserve(r, first)                # the login is busy or not live: its jobs wait
+                break
+            held_slot.append(slot)
+            extra = {"branch_session": {"state": state, "url": burl}}
         tell({"step": "login", "windows": n, **{k: v for k, v in counts(r, run_id).items() if k == "total"}})
         try:
-            rep = pull(db, mode=mode, module=module, discover=False, accept_portal_prompt=not borrowed, next_job=next_job,
-                       on_job_done=on_job_done, windows=n, end_other_session=not borrowed, **login)
+            rep = pull(db, mode=mode, module=module, discover=False, accept_portal_prompt=not (borrowed or branch_lane),
+                       next_job=next_job, on_job_done=on_job_done, windows=n,
+                       end_other_session=not (borrowed or branch_lane), **login, **extra)
         except Exception as exc:  # noqa: BLE001 - e.g. no login set: the run reports it
             rep = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "jobs": []}
+        finally:
+            if held_slot:
+                from app.core.erp_session import _drop
+
+                _drop(held_slot.pop()[0])
+        if branch_lane and "SESSION_LOST" in (rep.get("error") or ""):
+            from app.core import branch_sessions as bsm
+
+            bsm.report_lost(lane_cfg["bs_id"])     # the keeper logs in again; learning leaves this login
         for it in held:                            # the session ended before its first job ran
             unreserve(r, it)
         sessions.append({"lane": lane, "mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""), "windows": n,
