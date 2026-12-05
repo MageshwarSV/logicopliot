@@ -10,6 +10,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import { LearningChanges, NightRuns, ScreenWork } from "../super-admin/ErpLearningPage";
 import { ErpScreenMapView } from "../super-admin/ErpScreenMapPage";
+import { ErpRegister } from "./ErpRegister";
 import * as api from "../../api/skills";
 import * as myApi from "../../api/mySkills";
 import { CustomerRequests } from "./CustomerRequests";
@@ -55,7 +56,7 @@ function condText(c: Condition) {
 
 /** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
  *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
-type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "switches" | "skill" | "customers";
+type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "changes" | "screen-work" | "screen-map" | "runs" | "register" | "switches" | "skill" | "customers";
 /** All skills, one page per level (2026-12-04) - the same five levels as the tiles; inside a page,
  *  the kind (created / Cargora-learned / built-in) and the status are filters. */
 type Category = SkillLevel;
@@ -82,6 +83,7 @@ const NAV: { group: string; items: { view: View; label: string; icon: string; su
     { view: "screen-work", label: "Screen-only work", icon: "🖥" },
     { view: "screen-map", label: "ERP screen map", icon: "🗺" },
     { view: "runs", label: "Night runs", icon: "🌙" },
+    { view: "register", label: "ERP job register", icon: "📋" },
   ] },
   { group: "Settings", items: [{ view: "customers", label: "Customer access", icon: "🏢" }, { view: "switches", label: "Switches", icon: "⚙️" }] },
 ];
@@ -200,6 +202,7 @@ export function SkillStudioPage() {
           {view === "screen-work" && <ScreenWork />}
           {view === "screen-map" && <ErpScreenMapView />}
           {view === "runs" && <NightRuns />}
+          {view === "register" && <ErpRegister />}
           {view === "switches" && <ApplyPanel />}
           {view === "customers" && <CustomerAccess />}
         </main>

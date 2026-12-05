@@ -52,8 +52,13 @@ def _importer_matches(rule_importer: str, job_importer: str) -> bool:
 
     if not rule_importer:
         return True
+    from app.core.skill_party import client_key
+
     want, have = norm_company(rule_importer), norm_company(job_importer or "")
-    return bool(want and have and (want in have or have in want))
+    if want and have and (want in have or have in want):
+        return True
+    ck = client_key(rule_importer)                 # another spelling of the same client ((I) PVT LTD / (INDIA) PRIVATE LIMITED)
+    return bool(ck) and ck == client_key(job_importer or "")
 
 
 def only_if_empty(rule) -> bool:

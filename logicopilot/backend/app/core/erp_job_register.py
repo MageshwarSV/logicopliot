@@ -1,0 +1,281 @@
+"""The ERP job register - every job in the customer's ERP, and whether Cargora created it.
+
+Source: Live IMPEX's Reports > Custom Clearing > Pending Jobs and Completed Jobs (date = the job
+date, every branch, Show All), exported to Excel. Each row is one ERP job: Job No, Job Date, Type
+(Import / Export), Mode (Air / Sea), Party Name, BE/SB No. and Date, Invoice No, Load Port, Dest Port.
+A job created on a day is in one of the two reports, so the two together are every job of that day.
+
+  read_report(data, filename) -> rows      the export as dicts (xlsx, xls, an HTML-table .xls, csv)
+  save_rows(db, tenant_id, rows, report)   upsert by ERP job number, then match to Cargora jobs
+  summary(db, tenant_id, date_from, date_to) totals, by shipment type, by branch, the gap list
+
+Nothing here reaches the ERP. The learning robot will hand its rows to save_rows the same way.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import re
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from html.parser import HTMLParser
+
+from sqlalchemy.orm import Session
+
+# report heading (normalised) -> register field
+COLUMNS = {
+    "job no": "erp_job_no", "job number": "erp_job_no",
+    "job date": "job_date", "date": "job_date",
+    "type": "job_type", "job type": "job_type",
+    "mode": "trans_mode", "trans mode": "trans_mode",
+    "party name": "party_name", "party": "party_name",
+    "be sb no": "be_sb_no", "be no": "be_sb_no", "sb no": "be_sb_no",
+    "be sb date": "be_sb_date", "be date": "be_sb_date", "sb date": "be_sb_date",
+    "invoice no": "invoice_no",
+    "load port": "load_port",
+    "dest port": "dest_port", "destination port": "dest_port",
+}
+JOB_NO = re.compile(r"^[A-Z]{2,5}/[A-Z]{1,4}/\w+/\d{2}-\d{2}$")
+
+
+def _norm(h) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(h or "").lower()).strip()
+
+
+def job_key(no) -> str:
+    """MAA/SI/04157/26-27 however it is spaced or cased."""
+    return re.sub(r"\s+", "", str(no or "")).upper()
+
+
+def branch_of(no) -> str:
+    k = job_key(no)
+    return k.split("/", 1)[0] if "/" in k else ""
+
+
+class _Tables(HTMLParser):
+    """Every <tr> of an HTML table as a list of cell texts (a web ERP's ".xls" is often HTML)."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self._row = []
+        elif tag in ("td", "th") and self._row is not None:
+            self._cell = []
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self._row is not None and self._cell is not None:
+            self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def _grid(data: bytes, filename: str) -> list[list]:
+    name = (filename or "").lower()
+    head = data[:512].lstrip().lower()
+    if head.startswith(b"<") or b"<table" in data[:4096].lower():
+        p = _Tables()
+        p.feed(data.decode("utf-8", errors="replace"))
+        return p.rows
+    if data[:2] == b"PK":                                    # .xlsx
+        from openpyxl import load_workbook
+
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        out = []
+        for ws in wb.worksheets:
+            out += [list(r) for r in ws.iter_rows(values_only=True)]
+        return out
+    if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":     # old .xls
+        import xlrd
+
+        book = xlrd.open_workbook(file_contents=data)
+        out = []
+        for sh in book.sheets():
+            for i in range(sh.nrows):
+                row = []
+                for c in sh.row(i):
+                    if c.ctype == xlrd.XL_CELL_DATE:
+                        row.append(xlrd.xldate.xldate_as_datetime(c.value, book.datemode))
+                    else:
+                        row.append(c.value)
+                out.append(row)
+        return out
+    text = data.decode("utf-8-sig", errors="replace")
+    first = text.splitlines()[0] if text.strip() else ""
+    if name.endswith(".csv") or "," in first:
+        return [r for r in csv.reader(io.StringIO(text))]
+    raise ValueError("This file is not an Excel, CSV or HTML export of the report.")
+
+
+def _date(v) -> date | None:
+    if v in (None, ""):
+        return None
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    s = str(v).strip()
+    for fmt in ("%d-%b-%Y", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%Y-%m-%d", "%d-%b-%y", "%d/%m/%y", "%d.%m.%y"):
+        try:
+            return datetime.strptime(s[:11].strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def read_report(data: bytes, filename: str = "") -> list[dict]:
+    """The export's job rows as dicts of register fields. The heading row is the first one with a
+    "Job No" column; rows without a proper ERP job number (totals, blanks) are left out."""
+    grid = _grid(data, filename)
+    cols: dict[int, str] = {}
+    start = None
+    for i, row in enumerate(grid[:50]):
+        found = {j: COLUMNS[_norm(h)] for j, h in enumerate(row) if _norm(h) in COLUMNS}
+        if "erp_job_no" in found.values():
+            cols, start = found, i + 1
+            break
+    if start is None:
+        raise ValueError('No "Job No" heading found - export the Pending Jobs or Completed Jobs report.')
+    out = []
+    for row in grid[start:]:
+        rec = {}
+        for j, field in cols.items():
+            if j < len(row) and field not in rec:
+                rec[field] = row[j]
+        no = job_key(rec.get("erp_job_no"))
+        if not JOB_NO.match(no):
+            continue
+        typ = str(rec.get("job_type") or "").strip().title()
+        mode = str(rec.get("trans_mode") or "").strip().title()
+        out.append({
+            "erp_job_no": no, "job_date": _date(rec.get("job_date")), "branch": branch_of(no),
+            "job_type": typ[:20], "trans_mode": mode[:20],
+            "stream": f"{mode} {typ}".strip()[:40] if mode and typ else "",
+            "party_name": str(rec.get("party_name") or "").strip()[:255],
+            "be_sb_no": str(rec.get("be_sb_no") or "").strip().removesuffix(".0")[:50],
+            "be_sb_date": _date(rec.get("be_sb_date")),
+            "invoice_no": str(rec.get("invoice_no") or "").strip()[:255],
+            "load_port": str(rec.get("load_port") or "").strip()[:255],
+            "dest_port": str(rec.get("dest_port") or "").strip()[:255],
+        })
+    return out
+
+
+def _cargora_jobs(db: Session, tenant_id: str) -> dict[str, str]:
+    """ERP job number -> Cargora job id, for the customer's jobs that reached the ERP (the number
+    read back after entry; a job whose reference is the ERP number counts too)."""
+    from app.models.job import Job
+
+    out: dict[str, str] = {}
+    for jid, ref, cap in db.query(Job.id, Job.reference, Job.erp_captured).filter(Job.tenant_id == tenant_id).all():
+        no = ""
+        if isinstance(cap, dict):
+            v = cap.get("ERP_Job_No")
+            no = (v.get("value") if isinstance(v, dict) else v) or ""
+        for k in (job_key(no), job_key(ref)):
+            if k and JOB_NO.match(k):
+                out.setdefault(k, jid)
+    return out
+
+
+def save_rows(db: Session, tenant_id: str, rows: list[dict], *, report: str = "", source: str = "excel") -> dict:
+    """Add or update one register row per ERP job, then match them to Cargora's jobs.
+    Returns {"read": n, "added": n, "updated": n, "matched": n}."""
+    from app.models.erp_job_register import ErpJobRegister
+
+    now = datetime.now(timezone.utc)
+    have = {r.erp_job_no: r for r in db.query(ErpJobRegister).filter(
+        ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.erp_job_no.in_([x["erp_job_no"] for x in rows] or [""]))}
+    added = updated = 0
+    for x in rows:
+        r = have.get(x["erp_job_no"])
+        if r is None:
+            r = ErpJobRegister(tenant_id=tenant_id, erp_job_no=x["erp_job_no"], first_seen_at=now)
+            db.add(r)
+            have[x["erp_job_no"]] = r
+            added += 1
+        else:
+            updated += 1
+        for k, v in x.items():
+            if k != "erp_job_no" and (v not in ("", None) or getattr(r, k) in ("", None)):
+                setattr(r, k, v)
+        r.report = report or r.report
+        r.source, r.last_seen_at = source, now
+    db.flush()
+    matched = match(db, tenant_id)
+    db.commit()
+    return {"read": len(rows), "added": added, "updated": updated, "matched": matched}
+
+
+def match(db: Session, tenant_id: str) -> int:
+    """Link every register row to the Cargora job with its ERP job number. Returns rows matched."""
+    from app.models.erp_job_register import ErpJobRegister
+
+    ours = _cargora_jobs(db, tenant_id)
+    n = 0
+    for r in db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tenant_id).all():
+        jid = ours.get(r.erp_job_no)
+        r.cargora_job_id, r.matched_by = (jid, "job_no") if jid else (None, "")
+        n += bool(jid)
+    return n
+
+
+def summary(db: Session, tenant_id: str, date_from: date, date_to: date, *, gap_limit: int = 200) -> dict:
+    """Jobs in the ERP with a job date in [date_from, date_to]: total, created by Cargora, the gap
+    (made by hand in the ERP), by shipment type and by branch, and the gap jobs (newest first)."""
+    from app.models.erp_job_register import ErpJobRegister
+
+    rows = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.job_date >= date_from,
+                                           ErpJobRegister.job_date <= date_to).all()
+
+    def tally(key) -> list[dict]:
+        acc: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+        for r in rows:
+            k = key(r) or "Unknown"
+            acc[k][0] += 1
+            acc[k][1] += bool(r.cargora_job_id)
+        return sorted(({"name": k, "erp": v[0], "cargora": v[1], "gap": v[0] - v[1]} for k, v in acc.items()),
+                      key=lambda x: -x["erp"])
+    by_pair: dict[tuple, list[int]] = defaultdict(lambda: [0, 0])
+    for r in rows:
+        by_pair[(r.branch or "Unknown", r.stream or "Unknown")][0] += 1
+        by_pair[(r.branch or "Unknown", r.stream or "Unknown")][1] += bool(r.cargora_job_id)
+    gap = sorted((r for r in rows if not r.cargora_job_id), key=lambda r: (r.job_date or date.min, r.erp_job_no), reverse=True)
+    total, ours = len(rows), sum(1 for r in rows if r.cargora_job_id)
+    days = {r.job_date for r in rows if r.job_date}
+    return {
+        "from": date_from.isoformat(), "to": date_to.isoformat(), "days_with_jobs": len(days),
+        "total": total, "cargora": ours, "gap": total - ours,
+        "share": round(ours * 100 / total) if total else None,
+        "by_stream": tally(lambda r: r.stream), "by_branch": tally(lambda r: r.branch),
+        "by_branch_stream": sorted(({"branch": b, "stream": s, "erp": v[0], "cargora": v[1], "gap": v[0] - v[1]}
+                                    for (b, s), v in by_pair.items()), key=lambda x: (x["branch"], -x["erp"])),
+        "gap_jobs": [{"erp_job_no": r.erp_job_no, "job_date": r.job_date.isoformat() if r.job_date else None,
+                      "stream": r.stream, "branch": r.branch, "party_name": r.party_name, "report": r.report,
+                      "be_sb_no": r.be_sb_no} for r in gap[:gap_limit]],
+        "gap_jobs_more": max(0, len(gap) - gap_limit),
+    }
+
+
+def latest_day(db: Session, tenant_id: str) -> date | None:
+    """The newest job date in the register (the page opens on it)."""
+    from sqlalchemy import func
+
+    from app.models.erp_job_register import ErpJobRegister
+
+    return db.query(func.max(ErpJobRegister.job_date)).filter(ErpJobRegister.tenant_id == tenant_id).scalar()
+
+
+def default_range(db: Session, tenant_id: str) -> tuple[date, date]:
+    d = latest_day(db, tenant_id) or (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+    return d, d

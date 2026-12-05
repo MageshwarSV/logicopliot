@@ -400,7 +400,7 @@ def test_shadow_saves_sent_pulls_once_and_compares(db_session, session_factory, 
     monkeypatch.setattr(el, "record_sent", lambda db, jid, **kw: real(db, jid, session_factory=session_factory, **kw))
     calls = []
 
-    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, module="Customs - IMP"):
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, module="Customs - IMP", branch=""):
         calls.append((mode, [j["job_no"] for j in jobs], discover))
         snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
                               fields={"job": {"Invoice Number": "INV-78"}, "lines": {}, "erp_only": {}})
@@ -457,7 +457,7 @@ def test_shadow_tells_its_progress_and_keeps_to_the_branch(db_session, session_f
     db_session.commit()
     seen, steps = [], []
 
-    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, progress, module="Customs - IMP"):
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, progress, module="Customs - IMP", branch=""):
         seen.extend(j["job_no"] for j in jobs)
         progress({"step": "download", "job": jobs[0]["job_no"], "done": 0, "total": len(jobs)})
         return {"run_id": "r1", "error": "", "jobs": [{"job_no": jobs[0]["job_no"], "error": "not found", "final": {}}]}
@@ -478,7 +478,7 @@ def test_a_big_manual_run_logs_in_ten_jobs_at_a_time(db_session, session_factory
     monkeypatch.setattr(el, "record_sent", lambda db, jid, **kw: real(db, jid, session_factory=session_factory, **kw))
     logins = []
 
-    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, module="Customs - IMP"):
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, module="Customs - IMP", branch=""):
         logins.append(len(jobs))
         return {"run_id": "r", "error": "", "jobs": [{"job_no": j["job_no"], "error": "x", "final": {}} for j in jobs]}
     out = el.run_shadow(db_session, any_time=True, limit=12, pull=fake_pull)

@@ -56,6 +56,7 @@ from app.models.bond_profile import BondProfile  # noqa: F401
 from app.models.erp_screen_map import ErpMapElement, ErpMapLink, ErpMapRun, ErpMapScreen, ErpScreenMap  # noqa: F401
 from app.models.erp_learning import (  # noqa: F401
     ErpCorrection, ErpFieldLink, ErpJobSnapshot, ErpLearningRun, ErpSkipField, ErpValueMap, ErpWorkPath)
+from app.models.erp_job_register import ErpJobRegister  # noqa: F401
 
 # Importing this installs the before_flush listener that writes a job's history. It
 # lives here so every entry point that touches the database gets it - the API, the

@@ -81,6 +81,25 @@ def _lane_config() -> list[dict]:
 BRANCH_CODES = {"BANGALORE": "BLR", "BENGALURU": "BLR", "CHENNAI": "MAA", "MUMBAI": "MUM"}
 
 
+def branch_name(code: str, db=None) -> str:
+    """The branch to choose at login for jobs whose number starts with `code` (MAA -> Chennai): in
+    Live IMPEX the branch belongs to the login, and its job list shows only that branch's jobs
+    (found 6 Dec 2026: the spare login stayed in its default branch and never found a Chennai job)."""
+    codes = dict(BRANCH_CODES)
+    if db is not None:
+        try:
+            from app.core.erp_learning import schedule
+
+            codes.update({str(k).strip().upper(): str(v).strip().upper()
+                          for k, v in (schedule(db).get("branch_codes") or {}).items() if str(v).strip()})
+        except Exception:  # noqa: BLE001
+            pass
+    names = {}
+    for name, c in codes.items():
+        names.setdefault(c, name.title())      # first name wins (BANGALORE before BENGALURU)
+    return names.get((code or "").strip().upper(), "")
+
+
 def _branch_lane_config(db) -> list[dict]:
     """Step 4 (6 Dec 2026): the branch logins kept on for ERP submissions, as learning lanes - used
     from their keeper's saved session (no login, no logout), only while no submission uses that
@@ -319,14 +338,15 @@ def plan(r, run_id: str, cands: list[dict], *, lane: str = DEFAULT_LANE) -> dict
     now = time.time()
     # one shipment type after another (oldest first within each): a login serves one job list, so a
     # mixed queue logged in again at every change of type (Step 2, 6 Dec 2026)
-    cands = sorted(cands, key=lambda c: (c.get("module") or "Customs - IMP", c.get("mode") or "Air"))
+    cands = sorted(cands, key=lambda c: (c.get("branch") or "", c.get("module") or "Customs - IMP", c.get("mode") or "Air"))
     for c in cands:
         if not r.hsetnx(KEYS_HASH, c["job_id"], run_id):
             skipped += 1
             continue
         ln = c.get("lane") or lane                # L5: the planner routed the job to a lane
         item = {"run_id": run_id, "lane": ln, "job_id": c["job_id"], "job_no": c["job_no"],
-                "mode": c.get("mode") or "Air", "module": c.get("module") or "Customs - IMP", "age_days": c.get("age_days"), "stream": c.get("stream", ""),
+                "mode": c.get("mode") or "Air", "module": c.get("module") or "Customs - IMP",
+                "branch": c.get("branch") or "", "age_days": c.get("age_days"), "stream": c.get("stream", ""),
                 "tenant_id": c.get("tenant_id"), "attempt": 1, "queued_at": now}
         r.lpush(QUEUE_KEY.format(lane=ln), _item_json(item))
         queued += 1
@@ -561,6 +581,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
             continue
         mode = first.get("mode") or "Air"
         module = first.get("module") or "Customs - IMP"          # import or export job list
+        jbranch = first.get("branch") or ""                       # the login's branch (its list shows only that branch)
         held = [first]
         served = [0]
         handed: list[dict] = []
@@ -569,7 +590,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
             with lock:
                 return _next(mode, held, served, handed)
 
-        def _next(mode, held, served, handed, module=module):
+        def _next(mode, held, served, handed, module=module, jbranch=jbranch):
             if held:
                 it = held.pop()
             else:
@@ -578,8 +599,9 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
                 it = reserve(r, lane)
                 if it is None:
                     return None
-                if (it.get("mode") or "Air") != mode or (it.get("module") or "Customs - IMP") != module:
-                    # another mode or job list (import / export) logs in on its own
+                if ((it.get("mode") or "Air") != mode or (it.get("module") or "Customs - IMP") != module
+                        or (it.get("branch") or "") != jbranch):
+                    # another mode, job list (import / export) or branch logs in on its own
                     unreserve(r, it)
                     return None
             served[0] += 1
@@ -610,6 +632,11 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
 
         n = max(1, min(windows, r.llen(QUEUE_KEY.format(lane=lane)) + 1))   # never more windows than jobs
         extra: dict = {}
+        name = branch_name(jbranch, db) if jbranch and not branch_lane else ""
+        if borrowed:
+            login = {**login, "branch": lane_cfg.get("branch") or name}
+        elif name:
+            extra = {"branch": name}               # log in to the jobs' own branch
         if branch_lane:
             from app.core import branch_sessions as bsm
             from app.core.erp_session import _drop

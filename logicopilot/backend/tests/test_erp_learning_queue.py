@@ -171,7 +171,7 @@ def test_the_end_of_a_run_drops_what_is_left():
 
 def _fake_pull(results_by_job, calls):
     """An ERP visit: takes jobs from next_job until it says no more, reports each one."""
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP"):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP", branch=""):
         calls.append(mode)
         out = []
         while (job := next_job()) is not None:
@@ -237,7 +237,7 @@ def _setup_run(db, tmp_path, monkeypatch, session_factory):
 
 
 def _queue_pull(job):
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP"):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP", branch=""):
         out = []
         while (j := next_job()) is not None:
             snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
@@ -367,7 +367,7 @@ def test_never_more_windows_than_jobs():
     lq.plan(r, "run1", _cands("A", "B"))
     seen = []
 
-    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP"):
+    def pull(db, *, mode, discover, accept_portal_prompt, next_job, on_job_done, windows=1, end_other_session=False, module="Customs - IMP", branch=""):
         seen.append(windows)
         while (j := next_job()) is not None:
             on_job_done(j, {"job_no": j["job_no"], "error": "", "download": {"saved": "f"}, "final": {}, "timing": {}})
@@ -519,3 +519,25 @@ def test_branch_lanes_come_from_the_enabled_branch_logins_only_when_switched_on(
     assert "one tab" in lanes["Branch login Bangalore"]["why_not"]
     get_system_settings(db_session).erp_learning_schedule = None
     db_session.commit()
+
+
+def test_each_branch_logs_in_to_its_own_branch(monkeypatch):
+    """6 Dec 2026: the spare login stayed in its default branch (Bangalore), so no Chennai job was ever found."""
+    r = FakeRedis()
+    cands = [{"job_id": "1", "job_no": "MAA/AI/1/26-27", "mode": "Air", "module": "Customs - IMP", "branch": "MAA", "age_days": 9},
+             {"job_id": "2", "job_no": "BLR/AI/2/26-27", "mode": "Air", "module": "Customs - IMP", "branch": "BLR", "age_days": 8},
+             {"job_id": "3", "job_no": "MAA/AI/3/26-27", "mode": "Air", "module": "Customs - IMP", "branch": "MAA", "age_days": 7}]
+    lq.plan(r, "run1", cands)
+    logins = []
+
+    def pull(db, **kw):
+        logins.append(kw.get("branch"))
+        jobs = []
+        while (it := kw["next_job"]()) is not None:
+            kw["on_job_done"](it, {"job_no": it["job_no"], "error": "", "download": {"saved": True}, "final": {}})
+            jobs.append({"job_no": it["job_no"], "error": ""})
+        return {"run_id": "p", "error": "", "jobs": jobs}
+    lq.run_lane(None, r, "run1", pull=pull, sleep=lambda s: None)
+    assert logins == ["Bangalore", "Chennai"]                    # one login per branch, the jobs grouped
+    assert lq.counts(r, "run1")["done"] == 3
+    assert lq.branch_name("MAA") == "Chennai" and lq.branch_name("MUM") == "Mumbai" and lq.branch_name("XYZ") == ""

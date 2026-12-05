@@ -86,7 +86,10 @@ def schedule(db: Session | None = None) -> dict:
            # Step 4: the branch logins kept on for ERP submissions may download too, from their saved
            # session, only while no submission uses them (off by default); branch_codes: branch name ->
            # job-number code, added to erp_learning_queue.BRANCH_CODES
-           "branch_lanes": False, "branch_codes": {}}
+           "branch_lanes": False, "branch_codes": {},
+           # the ERP job register's robot (app/core/erp_register_pull.py): off by default; the
+           # customers it reads, at these India-time hours (the first one reads yesterday + 7 days)
+           "register_on": False, "register_hours": [6, 13], "register_tenants": []}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -114,6 +117,12 @@ def schedule(db: Session | None = None) -> dict:
             out["continuous"] = bool(saved["continuous"])
         if "branch_lanes" in saved:
             out["branch_lanes"] = bool(saved["branch_lanes"])
+        if "register_on" in saved:
+            out["register_on"] = bool(saved["register_on"])
+        if isinstance(saved.get("register_hours"), list):
+            out["register_hours"] = sorted({min(max(int(h), 0), 23) for h in saved["register_hours"]}) or [6, 13]
+        if isinstance(saved.get("register_tenants"), list):
+            out["register_tenants"] = [str(t) for t in saved["register_tenants"]]
         if isinstance(saved.get("branch_codes"), dict):
             out["branch_codes"] = {str(k): str(v) for k, v in saved["branch_codes"].items()}
         if isinstance(saved.get("customers"), dict):
@@ -682,6 +691,7 @@ def _candidates_of(db, tenant_id, sch, sent_lo, sent_hi, now, limit, have_final,
             if first.tzinfo is None:
                 first = first.replace(tzinfo=timezone.utc)
             out.append({"job_id": j.id, "job_no": ref, "stream": stream, "mode": stream.split()[0], "module": erp_module(stream),
+                        "branch": branch_of(ref),
                         "age_days": max((now - first).days, 0), "tenant_id": tenant_id})
     return out
 
@@ -759,17 +769,20 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     chunks = []
     def _mod(c: dict) -> str:
         return c.get("module") or "Customs - IMP"
-    for mode, module in sorted({(c["mode"], _mod(c)) for c in sent}):
+    for mode, module, br in sorted({(c["mode"], _mod(c), c.get("branch") or "") for c in sent}):
         mine = [{"job_no": c["job_no"], "age_days": c["age_days"], "job_id": c["job_id"]} for c in sent
-                if c["mode"] == mode and _mod(c) == module]
-        chunks += [(mode, module, mine[i:i + PULL_CHUNK]) for i in range(0, len(mine), PULL_CHUNK)]
-    for mode, module, batch in chunks:           # one login per chunk of PULL_CHUNK jobs (one list each)
+                if c["mode"] == mode and _mod(c) == module and (c.get("branch") or "") == br]
+        chunks += [(mode, module, br, mine[i:i + PULL_CHUNK]) for i in range(0, len(mine), PULL_CHUNK)]
+    from app.core.erp_learning_queue import branch_name
+    for mode, module, br, batch in chunks:       # one login per chunk of PULL_CHUNK jobs (one list, one branch each)
         base = offset
         tell({"step": "login", "done": base, "total": len(sent)})
 
         def chunk_tell(p: dict, base=base) -> None:
             tell({**p, "done": base + int(p.get("done") or 0), "total": len(sent)})
         kw = {"progress": chunk_tell} if progress else {}
+        if br and branch_name(br, db):
+            kw["branch"] = branch_name(br, db)  # the login's branch: its job list shows only that branch
         rep = pull(db, jobs=batch, mode=mode, module=module, discover=False, accept_portal_prompt=True, **kw)
         offset += len(batch)
         pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),

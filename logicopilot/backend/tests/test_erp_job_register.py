@@ -1,0 +1,148 @@
+"""ERP job register: a Live IMPEX Pending / Completed Jobs export -> jobs in the ERP vs Cargora."""
+import io
+from datetime import date
+
+from app.core import erp_job_register as reg
+from app.models.erp_job_register import ErpJobRegister
+from app.models.job import Job
+from app.models.template_group import TemplateGroup
+from app.models.user import SUPER_ADMIN
+from tests.conftest import login, make_tenant, make_user
+
+HEAD = ["Job No", "Job Date", "Type", "Mode", "Party Name", "BE/SB No.", "BE/SB Date", "Invoice No", "Invoice Date",
+        "Invoice Header", "Load Port", "Dest Port"]
+ROWS = [
+    ["MAA/SI/04157/26-27", "05-Dec-2026", "Import", "Sea", "NOKIA SOLUTIONS AND NETWORKS", "", "", "125626", "20-Nov-2026", "IND CHOKE", "(CNSHA) Shanghai", "(INMAA1) Chennai"],
+    ["MAA/AI/36465/26-27", "05-Dec-2026", "Import", "Air", "NOKIA SOLUTIONS AND NETWORKS", "", "", "X1", "", "", "(CNPVG) Shanghai", "(INMAA4) Chennai"],
+    ["MUM/SE/0843/26-27", "05-Dec-2026", "Export", "Sea", "CARBORUNDUM UNIVERSAL", "9317139", "05-Dec-2026", "JBREX/02", "", "", "(INNSA1) Nhava Sheva", "(ZADUR) Durban"],
+    ["Total: 3", "", "", "", "", "", "", "", "", "", "", ""],
+]
+
+
+def _html() -> bytes:
+    tr = lambda cells, tag="td": "<tr>" + "".join(f"<{tag}>{c}</{tag}>" for c in cells) + "</tr>"
+    return ("<html><body><table>" + tr(["Pending Jobs"]) + tr(HEAD, "th") + "".join(tr(r) for r in ROWS)
+            + "</table></body></html>").encode()
+
+
+def _xlsx() -> bytes:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Completed Jobs"])
+    ws.append(HEAD)
+    for r in ROWS:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_the_report_export_is_read_as_html_or_xlsx():
+    for data, name in ((_html(), "PendingJobs.xls"), (_xlsx(), "CompletedJobs.xlsx")):
+        rows = reg.read_report(data, name)
+        assert [r["erp_job_no"] for r in rows] == ["MAA/SI/04157/26-27", "MAA/AI/36465/26-27", "MUM/SE/0843/26-27"]
+        assert rows[0]["stream"] == "Sea Import" and rows[0]["branch"] == "MAA" and rows[0]["job_date"] == date(2026, 12, 5)
+        assert rows[2]["stream"] == "Sea Export" and rows[2]["be_sb_no"] == "9317139" and rows[2]["be_sb_date"] == date(2026, 12, 5)
+
+
+def test_upload_matches_cargora_jobs_and_counts_the_gap(client, db_session):
+    t = make_tenant(db_session)
+    g = TemplateGroup(tenant_id=t.id, name="Air Import", status="approved", mode="Air Import")
+    db_session.add(g)
+    db_session.commit()
+    db_session.add(Job(tenant_id=t.id, group_id=g.id, reference="x", status="extracted",
+                       erp_captured={"ERP_Job_No": {"value": "MAA/AI/36465/26-27"}}))
+    db_session.commit()
+    admin = make_user(db_session, role=SUPER_ADMIN)
+    assert login(client, admin.email).status_code == 200
+
+    r = client.post("/api/v1/erp-register/upload", data={"tenant_id": t.id},
+                    files={"file": ("PendingJobs.xls", _html(), "application/vnd.ms-excel")})
+    assert r.status_code == 200, r.text
+    assert r.json()["read"] == 3 and r.json()["added"] == 3 and r.json()["matched"] == 1 and r.json()["report"] == "pending"
+    again = client.post("/api/v1/erp-register/upload", data={"tenant_id": t.id, "report": "completed"},
+                        files={"file": ("x.xlsx", _xlsx(), "application/octet-stream")}).json()
+    assert again["added"] == 0 and again["updated"] == 3                                   # no duplicates
+
+    s = client.get("/api/v1/erp-register/summary", params={"tenant_id": t.id}).json()      # opens on the newest day
+    assert s["from"] == "2026-12-05" and s["total"] == 3 and s["cargora"] == 1 and s["gap"] == 2 and s["share"] == 33
+    streams = {x["name"]: x for x in s["by_stream"]}
+    assert streams["Air Import"]["cargora"] == 1 and streams["Sea Import"]["gap"] == 1
+    assert {x["name"] for x in s["by_branch"]} == {"MAA", "MUM"}
+    assert [j["erp_job_no"] for j in s["gap_jobs"]] == ["MUM/SE/0843/26-27", "MAA/SI/04157/26-27"]
+    assert db_session.query(ErpJobRegister).count() == 3
+
+
+def test_a_file_without_the_job_list_is_refused(client, db_session):
+    t = make_tenant(db_session)
+    admin = make_user(db_session, role=SUPER_ADMIN)
+    login(client, admin.email)
+    r = client.post("/api/v1/erp-register/upload", data={"tenant_id": t.id},
+                    files={"file": ("x.csv", b"name,city\nA,B\n", "text/csv")})
+    assert r.status_code == 400 and "Job No" in r.json()["detail"]
+
+
+def test_the_report_guard_lets_generate_through_only_on_a_report_screen():
+    from app.core.erp_register_pull import ReportGuard
+
+    class Req:
+        method = "POST"
+        url = "https://erp.example/Reports/PendingJobs.aspx"
+        post_data = "__EVENTTARGET=ctl00%24btnGenerate&__EVENTARGUMENT="
+
+    class Route:
+        request = Req()
+        done = ""
+
+        def continue_(self):
+            self.done = "sent"
+
+        def abort(self):
+            self.done = "blocked"
+    g = ReportGuard(logged_in=True)
+    r = Route()
+    g.handle(r)
+    assert r.done == "blocked"                                          # not on a report screen: blocked as always
+    g.on_report = True
+    r = Route()
+    g.handle(r)
+    assert r.done == "sent"                                             # the report's Generate
+    Req.post_data = "__EVENTTARGET=ctl00%24btnSave&__EVENTARGUMENT="
+    r = Route()
+    g.handle(r)
+    assert r.done == "blocked"                                          # anything else stays blocked
+
+
+def test_a_robot_run_saves_both_reports_and_the_schedule_is_off_by_default(client, db_session, tmp_path, monkeypatch):
+    from app.core import erp_register_pull as pull
+    from app.core.config import get_settings
+    from app.core.erp_learning_scheduler import register_tick
+    from app.core.system_settings import get_system_settings
+    from app.models.erp_learning import ErpLearningRun
+
+    monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
+    t = make_tenant(db_session)
+    rows = reg.read_report(_html(), "x.xls")
+    out = pull.run_register_pull(db_session, t.id, date(2026, 12, 5), date(2026, 12, 5),
+                                 read=lambda a, b, folder: {"pending": rows[:2], "completed": rows[2:], "report": {}})
+    assert out["saved"]["pending"]["read"] == 2 and out["saved"]["completed"]["read"] == 1
+    assert {r.report for r in db_session.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == t.id)} == {"pending", "completed"}
+
+    assert pull.due_scheduled(db_session) == []                         # off by default
+    admin = make_user(db_session, role=SUPER_ADMIN)
+    login(client, admin.email)
+    r = client.post("/api/v1/erp-register/read", json={"tenant_id": t.id, "date_from": "2026-12-05"})
+    assert r.status_code == 200
+    assert client.post("/api/v1/erp-register/read", json={"tenant_id": t.id, "date_from": "2026-12-05"}).status_code == 409
+    ran = []
+    assert register_tick(db_session, execute=ran.append) == "register" and len(ran) == 1
+    assert db_session.get(ErpLearningRun, ran[0]).status == "running"
+
+    assert client.put("/api/v1/erp-register/schedule", json={"tenant_id": t.id, "on": True}).json()["scheduled"] is True
+    body = {"from_hour": 22, "to_hour": 6, "every_minutes": 15, "batch": 20, "streams": {"Air Import": 2}}
+    assert client.put("/api/v1/skills/learning/schedule", json=body).status_code == 200      # saving the learning schedule...
+    assert client.get("/api/v1/erp-register/runs", params={"tenant_id": t.id}).json()["scheduled"] is True   # ...keeps the register's
+    get_system_settings(db_session).erp_learning_schedule = None
+    db_session.commit()
