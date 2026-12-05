@@ -35,7 +35,7 @@ function ChipIcon({ className = "h-7 w-7" }: { className?: string }) {
     </svg>
   );
 }
-type SortKey = "name" | "tenant" | "status";
+type SortKey = "name" | "tenant" | "status" | "jobs";
 
 export function TemplateListPage() {
   const navigate = useNavigate();
@@ -86,6 +86,7 @@ export function TemplateListPage() {
     const rows = groups
       .filter((g) => !tenantFilter || g.tenant_id === tenantFilter)
       .filter((g) => !needle || g.name.toLowerCase().includes(needle));
+    if (sort.key === "jobs") return [...rows].sort((a, b) => ((a.job_count ?? 0) - (b.job_count ?? 0)) * sort.dir);
     const val = (g: TemplateGroup) => (sort.key === "name" ? g.name : sort.key === "tenant" ? tenantName.get(g.tenant_id) ?? "" : g.status).toLowerCase();
     return [...rows].sort((a, b) => val(a).localeCompare(val(b)) * sort.dir);
   }, [groups, tenantFilter, q, sort, tenantName]);
@@ -240,6 +241,7 @@ export function TemplateListPage() {
                     <th className="py-3.5 pl-20 pr-4">{sortHead("name", "Template")}</th>
                     <th className="px-4 py-3.5">{sortHead("tenant", "Tenant")}</th>
                     <th className="px-4 py-3.5">AI Model</th>
+                    <th className="px-4 py-3.5">{sortHead("jobs", "Jobs")}</th>
                     <th className="px-4 py-3.5">{sortHead("status", "Status")}</th>
                     <th className="px-6 py-3.5 text-right">Actions</th>
                   </tr>
@@ -268,6 +270,9 @@ export function TemplateListPage() {
                               {models.document_model}
                             </span>
                           ) : <span className="text-xs text-slate-400">—</span>}
+                        </td>
+                        <td className="px-4 py-3.5 font-semibold tabular-nums text-slate-800 dark:text-slate-100" title="Jobs run on this template">
+                          {g.job_count == null ? <span className="text-xs font-normal text-slate-400">—</span> : g.job_count.toLocaleString("en-IN")}
                         </td>
                         <td className="px-4 py-3.5">
                           <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${st.pill}`}>

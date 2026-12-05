@@ -320,6 +320,8 @@ class TemplateGroupOut(BaseModel):
     use_customs_tariff: bool = False
     # See TemplateGroup.docket_format (None = no docket).
     docket_format: str | None = None
+    # Jobs run on this template - filled only by the list endpoint (All Templates' Jobs column).
+    job_count: int | None = None
 
 
 class TemplateGroupDetailOut(TemplateGroupOut):

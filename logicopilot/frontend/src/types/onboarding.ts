@@ -113,6 +113,8 @@ export interface TemplateGroup {
   docket_format?: string | null;
   excel_mode?: string;
   excel_ignore_patterns?: string[] | null;
+  /** Jobs run on this template - only on the list (All Templates' Jobs column). */
+  job_count?: number | null;
 }
 
 export interface CustomField {

@@ -107,7 +107,20 @@ def list_groups(
     elif tenant_id:
         query = query.filter(TemplateGroup.tenant_id == tenant_id)
     groups = query.order_by(TemplateGroup.created_at.desc()).all()
-    return [TemplateGroupOut.model_validate(g) for g in groups]
+    # How many jobs each template has run (All Templates' "Jobs" column) - one grouped count,
+    # not a query per template.
+    from sqlalchemy import func
+    from app.models.job import Job
+    ids = [g.id for g in groups]
+    counts = dict(
+        db.query(Job.group_id, func.count(Job.id)).filter(Job.group_id.in_(ids)).group_by(Job.group_id).all()
+    ) if ids else {}
+    out = []
+    for g in groups:
+        row = TemplateGroupOut.model_validate(g)
+        row.job_count = counts.get(g.id, 0)
+        out.append(row)
+    return out
 
 
 @router.get("/{group_id}", response_model=TemplateGroupDetailOut)
