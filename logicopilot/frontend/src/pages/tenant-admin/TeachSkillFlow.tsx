@@ -67,8 +67,8 @@ const Tile = ({ name, tone = "violet" }: { name: string; tone?: "violet" | "slat
     <Icon name={name} className="h-6 w-6" /></span>
 );
 const Radio = ({ on }: { on: boolean }) => (
-  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${on ? "border-violet-600" : "border-slate-300 dark:border-slate-600"}`}>
-    {on && <span className="h-3 w-3 rounded-full bg-violet-600" />}</span>
+  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${on ? "border-violet-600" : "border-slate-300 group-hover:border-violet-500 dark:border-slate-600"}`}>
+    {on ? <span className="h-3 w-3 rounded-full bg-violet-600" /> : <span className="h-3 w-3 rounded-full bg-violet-300 opacity-0 transition-opacity group-hover:opacity-100" />}</span>
 );
 const Recommended = () => <span className="rounded-md bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">Recommended</span>;
 
@@ -292,12 +292,12 @@ function OptionRow({ on, onClick, icon, title, sub, rec, num, warn, mono }: {
 }) {
   return (
     <button type="button" onClick={onClick}
-      className={`flex w-full items-center gap-4 rounded-2xl border px-4 py-3 text-left transition ${on ? "border-violet-500 bg-violet-50/60 ring-1 ring-violet-500 dark:bg-violet-500/10" : "border-slate-200 hover:border-violet-300 dark:border-slate-700"}`}>
-      {num != null && <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${on ? "bg-violet-600 text-white" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>{num}</span>}
+      className={`group flex w-full items-center gap-4 rounded-2xl border px-4 py-3 text-left transition-colors ${on ? "border-violet-500 bg-violet-50 ring-1 ring-violet-500 dark:bg-violet-500/15" : "border-slate-200 hover:border-violet-400 hover:bg-violet-50/70 hover:shadow-sm dark:border-slate-700 dark:hover:bg-violet-500/10"}`}>
+      {num != null && <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold transition-colors ${on ? "bg-violet-600 text-white" : "bg-slate-100 text-slate-600 group-hover:bg-violet-200 group-hover:text-violet-800 dark:bg-slate-800 dark:text-slate-300"}`}>{num}</span>}
       {icon}
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-3">
-          <span className={`font-semibold text-slate-900 dark:text-slate-50 ${mono ? "uppercase" : ""}`}>{title}</span>
+          <span className={`font-semibold transition-colors ${on ? "text-violet-800 dark:text-violet-200" : "text-slate-900 group-hover:text-violet-800 dark:text-slate-50 dark:group-hover:text-violet-200"} ${mono ? "uppercase" : ""}`}>{title}</span>
           {sub && num != null && <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300"><Icon name="case" className="h-4 w-4" />{sub}</span>}
           {rec && <Recommended />}
         </span>
@@ -567,7 +567,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
                 const on = pick === s.stream;
                 return (
                   <button key={s.stream} type="button" onClick={() => setPick(s.stream)} onDoubleClick={() => { setPick(s.stream); }}
-                    className={`flex items-center gap-4 rounded-2xl border p-4 text-left transition ${on ? "border-violet-500 bg-violet-50/50 ring-1 ring-violet-500 dark:bg-violet-500/10" : "border-slate-200 hover:border-violet-300 dark:border-slate-700"}`}>
+                    className={`group flex items-center gap-4 rounded-2xl border p-4 text-left transition-colors ${on ? "border-violet-500 bg-violet-50 ring-1 ring-violet-500 dark:bg-violet-500/15" : "border-slate-200 hover:border-violet-400 hover:bg-violet-50/70 hover:shadow-sm dark:border-slate-700 dark:hover:bg-violet-500/10"}`}>
                     <span className={`flex h-20 w-24 shrink-0 items-center justify-center rounded-2xl text-5xl ${d.tone}`} aria-hidden>{d.pic}</span>
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-2"><span className="text-lg font-bold text-slate-900 dark:text-slate-50">{s.stream}</span>{i === 0 && streams.length > 1 && s.jobs > 0 && <Recommended />}</span>
@@ -620,7 +620,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
                 <button type="submit" className={btn} disabled={!otherClient.trim()}>Use</button>
               </form>
             ) : (
-              <button type="button" onClick={() => setTypingClient(true)} className="flex items-center gap-3 rounded-2xl border border-slate-200 px-4 py-3 text-left hover:border-violet-300 dark:border-slate-700">
+              <button type="button" onClick={() => setTypingClient(true)} className="flex items-center gap-3 rounded-2xl border border-dashed border-violet-300 px-4 py-3 text-left transition-colors hover:border-violet-500 hover:bg-violet-50/70 dark:border-violet-500/40 dark:hover:bg-violet-500/10">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-50 text-violet-600 dark:bg-violet-500/15"><Icon name="plus" className="h-4 w-4" /></span>
                 <span><b className="text-violet-700 dark:text-violet-300">Other client…</b> <span className="text-violet-600 dark:text-violet-300">type your own</span></span>
               </button>
