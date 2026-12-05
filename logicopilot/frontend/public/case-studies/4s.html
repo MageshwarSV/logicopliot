@@ -192,18 +192,12 @@ h2{font-size:clamp(26px,3vw,34px);max-width:30ch;text-wrap:balance}
           <label><span>Your name <span class="req">*</span></span><input id="d-name" name="name" autocomplete="name" required maxlength="120"></label>
           <label><span>Company <span class="req">*</span></span><input id="d-company" name="company" autocomplete="organization" required maxlength="200"></label>
           <label><span>Phone <span class="req">*</span></span><input id="d-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" required maxlength="20" placeholder="98400 12345"></label>
-          <label>Email<input id="d-email" name="email" type="email" autocomplete="email" maxlength="200"></label>
           <label>City<input id="d-city" name="city" autocomplete="address-level2" maxlength="80" placeholder="Chennai"></label>
           <label>Jobs a month
             <select id="d-jobs" name="jobs_month">
               <option value="">Choose</option><option value="50">Under 100</option><option value="200">100 to 300</option>
               <option value="500">300 to 700</option><option value="1000">700 or more</option>
             </select></label>
-          <label class="wide">Your ERP
-            <select id="d-erp" name="erp">
-              <option value="">Choose</option><option>Live IMPEX</option><option>Another ERP</option><option>No ERP, we use Excel</option>
-            </select></label>
-          <label class="wide">Anything we should know<textarea id="d-msg" name="message" maxlength="1000" placeholder="For example: mostly Air Import, two branches"></textarea></label>
           <div class="trap" aria-hidden="true"><label>Company website<input id="d-site" name="company_site" tabindex="-1" autocomplete="off"></label></div>
           <p class="msg" id="d-msg-out" role="status"></p>
           <div class="wide"><button class="btn" type="submit" id="d-send">Book my demo</button></div>
@@ -252,8 +246,8 @@ f.addEventListener("submit",async e=>{
   if(!val("d-name")||!val("d-company")){say("Please give your name and your company.",true);return;}
   if(val("d-phone").replace(/\D/g,"").length<10){say("Please give a phone number we can call (10 digits).",true);return;}
   send.disabled=true;send.textContent="Sending…";say("");
-  const body={name:val("d-name"),company:val("d-company"),phone:val("d-phone"),email:val("d-email"),city:val("d-city"),
-    jobs_month:val("d-jobs")?Number(val("d-jobs")):null,erp:val("d-erp"),message:val("d-msg"),page:"case-studies/4s",company_site:val("d-site")};
+  const body={name:val("d-name"),company:val("d-company"),phone:val("d-phone"),city:val("d-city"),
+    jobs_month:val("d-jobs")?Number(val("d-jobs")):null,page:"case-studies/4s",company_site:val("d-site")};
   try{
     const r=await fetch("/api/v1/public/demo-request",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},body:JSON.stringify(body)});
     const j=await r.json().catch(()=>({}));

@@ -13,8 +13,7 @@ Case studies are plain web pages anyone can open without logging in, on phones t
 team can send them on WhatsApp or email. The first one is **4S Logistics**:
 `/case-studies/4s.html` (the short address `/case-studies/4s` forwards there).
 
-Each page ends with **Book a demo**: name, company and phone (required), email, city, jobs a month,
-ERP and a message.
+Each page ends with **Book a demo**: name, company and phone (required), city and jobs a month.
 
 ## What happens to a demo request
 - A new company becomes a lead in the **Sales portal** with source *website*, marked **hot**, in
