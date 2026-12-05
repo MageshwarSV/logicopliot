@@ -132,7 +132,7 @@ def test_schedule_api(client, db_session):
     login(client, "sa-sched@x.com")
     body = {"from_hour": 21, "to_hour": 7, "every_minutes": 90, "batch": 4, "streams": {"Air Import": 2}}
     assert client.put("/api/v1/skills/learning/schedule", json={**body, "to_hour": 21}).status_code == 400
-    assert client.put("/api/v1/skills/learning/schedule", json={**body, "streams": {"Air Export": 2}}).status_code == 400
+    assert client.put("/api/v1/skills/learning/schedule", json={**body, "streams": {"Air Import": 31}}).status_code == 400
     out = client.put("/api/v1/skills/learning/schedule", json=body).json()
     assert out["every_minutes"] == 90 and out["saved"] is True
     learning = client.get("/api/v1/skills/apply").json()["learning"]

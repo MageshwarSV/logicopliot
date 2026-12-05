@@ -234,7 +234,7 @@ def plan(r, run_id: str, cands: list[dict], *, lane: str = DEFAULT_LANE) -> dict
             continue
         ln = c.get("lane") or lane                # L5: the planner routed the job to a lane
         item = {"run_id": run_id, "lane": ln, "job_id": c["job_id"], "job_no": c["job_no"],
-                "mode": c.get("mode") or "Air", "age_days": c.get("age_days"), "stream": c.get("stream", ""),
+                "mode": c.get("mode") or "Air", "module": c.get("module") or "Customs - IMP", "age_days": c.get("age_days"), "stream": c.get("stream", ""),
                 "tenant_id": c.get("tenant_id"), "attempt": 1, "queued_at": now}
         r.lpush(QUEUE_KEY.format(lane=ln), _item_json(item))
         queued += 1
@@ -444,6 +444,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
             sleep(max(0.0, wait) + 0.5)
             continue
         mode = first.get("mode") or "Air"
+        module = first.get("module") or "Customs - IMP"          # import or export job list
         held = [first]
         served = [0]
         handed: list[dict] = []
@@ -452,7 +453,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
             with lock:
                 return _next(mode, held, served, handed)
 
-        def _next(mode, held, served, handed):
+        def _next(mode, held, served, handed, module=module):
             if held:
                 it = held.pop()
             else:
@@ -461,7 +462,8 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
                 it = reserve(r, lane)
                 if it is None:
                     return None
-                if (it.get("mode") or "Air") != mode:        # another mode logs in on its own
+                if (it.get("mode") or "Air") != mode or (it.get("module") or "Customs - IMP") != module:
+                    # another mode or job list (import / export) logs in on its own
                     unreserve(r, it)
                     return None
             served[0] += 1
@@ -493,7 +495,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
         n = max(1, min(windows, r.llen(QUEUE_KEY.format(lane=lane)) + 1))   # never more windows than jobs
         tell({"step": "login", "windows": n, **{k: v for k, v in counts(r, run_id).items() if k == "total"}})
         try:
-            rep = pull(db, mode=mode, discover=False, accept_portal_prompt=not borrowed, next_job=next_job,
+            rep = pull(db, mode=mode, module=module, discover=False, accept_portal_prompt=not borrowed, next_job=next_job,
                        on_job_done=on_job_done, windows=n, end_other_session=not borrowed, **login)
         except Exception as exc:  # noqa: BLE001 - e.g. no login set: the run reports it
             rep = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "jobs": []}

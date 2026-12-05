@@ -66,6 +66,9 @@ def schedule(db: Session | None = None) -> dict:
         a, b = 20, 8
     out = {"from_hour": a, "to_hour": b, "every_minutes": int(st.erp_learning_every_minutes or 60),
            "batch": int(st.erp_learning_batch or 5), "streams": _env_wait_days(), "branches": [],
+           # {stream: [branch codes]} - a shipment type's own branches; a stream left out uses
+           # "branches" above (the one list for all, as saved before 2026-12-05). [] = every branch.
+           "stream_branches": {},
            "sent_from": "", "sent_to": "", "saved": False,
            # L3: browser windows on the one ERP login (configurable, default 3), and whether a
            # person may press Run now outside the learning hours (on while developing; later off,
@@ -108,10 +111,24 @@ def schedule(db: Session | None = None) -> dict:
                                               "weekday": min(max(int(c.get("weekday", DEFAULT_WEEKDAY)), 0), 6)}
         if isinstance(saved.get("branches"), list):
             out["branches"] = sorted({str(b).strip().upper() for b in saved["branches"] if str(b).strip()})
+        if isinstance(saved.get("stream_branches"), dict):
+            out["stream_branches"] = {str(k): sorted({str(b).strip().upper() for b in (v or []) if str(b).strip()})
+                                      for k, v in saved["stream_branches"].items() if isinstance(v, list)}
         out["saved"] = True
     except (TypeError, ValueError):
         logger.warning("erp_learning_schedule is not valid - using the .env defaults")
     return out
+
+
+def branches_for(sch: dict, stream: str) -> set[str]:
+    """The branch codes learned for one shipment type: its own list, else the shared one (empty = every branch)."""
+    own = (sch.get("stream_branches") or {}).get(stream)
+    return set(own if own is not None else sch.get("branches") or [])
+
+
+def erp_module(stream: str) -> str:
+    """The Live IMPEX module whose job list holds this shipment type's jobs."""
+    return "Customs - EXP" if stream.lower().endswith("export") else "Customs - IMP"
 
 
 def sent_window(sch: dict, now: datetime, lookback_days: int = 14) -> tuple[datetime, datetime | None]:
@@ -573,23 +590,23 @@ def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, l
     """Jobs due for learning: an Excel-entry template whose stream has a wait (ERP_LEARNING_WAIT_DAYS),
     sent to the ERP at least that many days ago (and within the schedule's "jobs sent from / to"
     dates, else within lookback_days), with an ERP job number,
-    and no FINAL snapshot yet. Oldest first. Import streams only for now (the ERP's import job list).
-    Only the branches ticked in the schedule (the code before the first "/" of the ERP job number,
-    e.g. BLR) - none ticked = every branch. streams: {stream: days} instead of the schedule's (a
+    and no FINAL snapshot yet. Oldest first. Export streams are read from the ERP's Customs - EXP job
+    list, import streams from Customs - IMP (erp_module).
+    Only the branches ticked for that shipment type (branches_for: the code before the first "/" of
+    the ERP job number, e.g. BLR) - none ticked = every branch. streams: {stream: days} instead of the schedule's (a
     manual run of one stream, or counting a stream that is not ticked).
     tenants (L4): only these customers (None = every customer not off), each looking back "since its
     last run" (since_last_run_days) unless lookback_days or the schedule's dates say otherwise."""
     now = now or datetime.now(timezone.utc)
     have_final = db.query(ErpJobSnapshot.job_id).filter(ErpJobSnapshot.kind == "final")
     sch = schedule(db)
-    branches = set(sch["branches"])
     if tenants is None:
         tenants = due_customers(db, now, manual=True)
     out: list[dict] = []
     for tid in tenants:
         sent_lo, sent_hi = sent_window(sch, now, lookback_days if lookback_days is not None
                                        else (LOOKBACK_MIN if sch["sent_from"] else since_last_run_days(db, tid, now)))
-        out += _candidates_of(db, tid, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams)
+        out += _candidates_of(db, tid, sch, sent_lo, sent_hi, now, limit, have_final, streams)
     return fair_share(out)[:limit]
 
 
@@ -608,14 +625,13 @@ def fair_share(cands: list[dict]) -> list[dict]:
     return out
 
 
-def _candidates_of(db, tenant_id, sch, branches, sent_lo, sent_hi, now, limit, have_final, streams) -> list[dict]:
+def _candidates_of(db, tenant_id, sch, sent_lo, sent_hi, now, limit, have_final, streams) -> list[dict]:
     from app.models.job import Job
     from app.models.template_group import TemplateGroup
 
     out: list[dict] = []
     for stream, days in (streams if streams is not None else wait_days(db)).items():
-        if not stream.lower().endswith("import"):
-            continue
+        branches = branches_for(sch, stream)
         groups = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.mode == stream,
                                                                TemplateGroup.entry_mode == "excel").all()]
         if not groups:
@@ -635,7 +651,7 @@ def _candidates_of(db, tenant_id, sch, branches, sent_lo, sent_hi, now, limit, h
             first = j.erp_first_submitted_at or j.erp_submitted_at
             if first.tzinfo is None:
                 first = first.replace(tzinfo=timezone.utc)
-            out.append({"job_id": j.id, "job_no": ref, "stream": stream, "mode": stream.split()[0],
+            out.append({"job_id": j.id, "job_no": ref, "stream": stream, "mode": stream.split()[0], "module": erp_module(stream),
                         "age_days": max((now - first).days, 0), "tenant_id": tenant_id})
     return out
 
@@ -705,17 +721,20 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     pulls = []
     offset = 0
     chunks = []
-    for mode in sorted({c["mode"] for c in sent}):
-        mine = [{"job_no": c["job_no"], "age_days": c["age_days"], "job_id": c["job_id"]} for c in sent if c["mode"] == mode]
-        chunks += [(mode, mine[i:i + PULL_CHUNK]) for i in range(0, len(mine), PULL_CHUNK)]
-    for mode, batch in chunks:                   # one login per chunk of PULL_CHUNK jobs
+    def _mod(c: dict) -> str:
+        return c.get("module") or "Customs - IMP"
+    for mode, module in sorted({(c["mode"], _mod(c)) for c in sent}):
+        mine = [{"job_no": c["job_no"], "age_days": c["age_days"], "job_id": c["job_id"]} for c in sent
+                if c["mode"] == mode and _mod(c) == module]
+        chunks += [(mode, module, mine[i:i + PULL_CHUNK]) for i in range(0, len(mine), PULL_CHUNK)]
+    for mode, module, batch in chunks:           # one login per chunk of PULL_CHUNK jobs (one list each)
         base = offset
         tell({"step": "login", "done": base, "total": len(sent)})
 
         def chunk_tell(p: dict, base=base) -> None:
             tell({**p, "done": base + int(p.get("done") or 0), "total": len(sent)})
         kw = {"progress": chunk_tell} if progress else {}
-        rep = pull(db, jobs=batch, mode=mode, discover=False, accept_portal_prompt=True, **kw)
+        rep = pull(db, jobs=batch, mode=mode, module=module, discover=False, accept_portal_prompt=True, **kw)
         offset += len(batch)
         pulls.append({"mode": mode, "run_id": rep.get("run_id"), "error": rep.get("error", ""),
                       "jobs": [{"job_no": r["job_no"], "error": r.get("error", ""),

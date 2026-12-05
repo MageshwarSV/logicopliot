@@ -103,8 +103,10 @@ export function TemplateListPage() {
       await onboardingApi.deleteGroup(deleteTarget.id);
       setDeleteTarget(null);
       await load();
-    } catch {
-      setError("Could not delete that template.");
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+      setDeleteTarget(null);
+      setError(typeof detail === "string" ? detail : "Could not delete that template.");
     } finally {
       setDeleting(false);
     }
@@ -285,7 +287,10 @@ export function TemplateListPage() {
                             { label: "Document Processing", icon: <GearIcon className="h-4 w-4" />, onClick: () => navigate(`/super-admin/document-processing?template=${g.id}`) },
                             { label: "Rename", icon: <PencilIcon className="h-4 w-4" />, onClick: () => openRename(g) },
                             { label: "Duplicate", icon: <CopyIcon />, onClick: () => openCopy(g) },
-                            { label: "Delete", icon: <TrashIcon className="h-4 w-4" />, onClick: () => setDeleteTarget(g), danger: true, divider: true },
+                            (g.job_count ?? 0) > 0
+                              // A template with jobs is never deleted (the server refuses too).
+                              ? { label: `Delete - not allowed, has ${g.job_count} job${g.job_count === 1 ? "" : "s"}`, icon: <TrashIcon className="h-4 w-4" />, onClick: () => {}, disabled: true, divider: true }
+                              : { label: "Delete", icon: <TrashIcon className="h-4 w-4" />, onClick: () => setDeleteTarget(g), danger: true, divider: true },
                           ]} />
                         </td>
                       </tr>
@@ -430,7 +435,7 @@ export function TemplateListPage() {
         <div className="flex flex-col gap-4">
           <p className="text-sm text-slate-600 dark:text-slate-300">
             Delete <b>{deleteTarget?.name}</b>? This permanently removes the template, its documents and crops,
-            cross-document links, operator assignments, and any jobs run from it. This can't be undone.
+            cross-document links and operator assignments. It has no jobs. This can't be undone.
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setDeleteTarget(null)}>Cancel</Button>

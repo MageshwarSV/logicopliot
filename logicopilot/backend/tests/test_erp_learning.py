@@ -400,7 +400,7 @@ def test_shadow_saves_sent_pulls_once_and_compares(db_session, session_factory, 
     monkeypatch.setattr(el, "record_sent", lambda db, jid, **kw: real(db, jid, session_factory=session_factory, **kw))
     calls = []
 
-    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt):
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, module="Customs - IMP"):
         calls.append((mode, [j["job_no"] for j in jobs], discover))
         snap = ErpJobSnapshot(tenant_id=job.tenant_id, job_id=job.id, kind="final", erp_name="Live IMPEX Pro",
                               fields={"job": {"Invoice Number": "INV-78"}, "lines": {}, "erp_only": {}})
@@ -457,7 +457,7 @@ def test_shadow_tells_its_progress_and_keeps_to_the_branch(db_session, session_f
     db_session.commit()
     seen, steps = [], []
 
-    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, progress):
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, progress, module="Customs - IMP"):
         seen.extend(j["job_no"] for j in jobs)
         progress({"step": "download", "job": jobs[0]["job_no"], "done": 0, "total": len(jobs)})
         return {"run_id": "r1", "error": "", "jobs": [{"job_no": jobs[0]["job_no"], "error": "not found", "final": {}}]}
@@ -478,9 +478,35 @@ def test_a_big_manual_run_logs_in_ten_jobs_at_a_time(db_session, session_factory
     monkeypatch.setattr(el, "record_sent", lambda db, jid, **kw: real(db, jid, session_factory=session_factory, **kw))
     logins = []
 
-    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt):
+    def fake_pull(db, *, jobs, mode, discover, accept_portal_prompt, module="Customs - IMP"):
         logins.append(len(jobs))
         return {"run_id": "r", "error": "", "jobs": [{"job_no": j["job_no"], "error": "x", "final": {}} for j in jobs]}
     out = el.run_shadow(db_session, any_time=True, limit=12, pull=fake_pull)
     assert logins == [10, 2] and len(out["due"]) == 12
     assert el.run_shadow(db_session, any_time=True, limit=5, pull=fake_pull, stream="Sea Import")["due"] == []
+
+
+def test_each_shipment_type_keeps_its_own_branches_and_export_reads_the_export_list(db_session, monkeypatch):
+    """2026-12-05: export shipment types can be learned (Customs - EXP job list) and every shipment
+    type has its own branches; a type with no list of its own falls back to the shared one."""
+    from app.core.system_settings import get_system_settings
+
+    imp = _due_job(db_session, days_ago=3, ref="BLR/AI/7001/26-27")
+    _due_job(db_session, days_ago=3, ref="MAA/AI/7002/26-27")
+    exp = _due_job(db_session, days_ago=3, ref="MAA/AE/7003/26-27")
+    from app.models.template_group import TemplateGroup
+    db_session.get(TemplateGroup, exp.group_id).mode = "Air Export"
+    db_session.commit()
+    get_system_settings(db_session).erp_learning_schedule = {
+        "streams": {"Air Import": 2, "Air Export": 2}, "branches": [],
+        "stream_branches": {"Air Import": ["blr"], "Air Export": ["MAA"]}}
+    db_session.commit()
+
+    sch = el.schedule(db_session)
+    assert el.branches_for(sch, "Air Import") == {"BLR"} and el.branches_for(sch, "Sea Import") == set()
+    got = {c["job_no"]: c for c in el.shadow_candidates(db_session, limit=50)}
+    assert "BLR/AI/7001/26-27" in got and "MAA/AI/7002/26-27" not in got     # MAA not ticked for Air Import
+    assert got["MAA/AE/7003/26-27"]["module"] == "Customs - EXP"
+    assert got["BLR/AI/7001/26-27"]["module"] == "Customs - IMP"
+    get_system_settings(db_session).erp_learning_schedule = None
+    db_session.commit()

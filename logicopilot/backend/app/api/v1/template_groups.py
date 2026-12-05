@@ -992,6 +992,17 @@ def delete_group(
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template group not found")
 
+    # A template that has run jobs is never deleted - deleting it used to wipe every one of its
+    # jobs (documents, values, ERP history) with it. Only an unused template can go.
+    from app.models.job import Job
+    jobs = db.query(Job).filter(Job.group_id == group_id).count()
+    if jobs:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"{group.name} has {jobs} job{'s' if jobs != 1 else ''} and cannot be deleted. "
+                    "Only a template with no jobs can be deleted."),
+        )
+
     # Clean up everything tied to this template (SQLite FK cascade isn't enforced by
     # default, so remove dependents explicitly to avoid orphans).
     p = {"g": group_id}

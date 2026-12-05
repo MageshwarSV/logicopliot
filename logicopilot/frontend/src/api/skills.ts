@@ -131,7 +131,8 @@ export const getApply = () => apiClient.get<ApplyOverview>("/skills/apply").then
  *  midnight. streams: stream -> days after sending (left out = not learned). */
 export interface LearningSchedule {
   from_hour: number; to_hour: number; every_minutes: number; batch: number; streams: Record<string, number>; saved: boolean;
-  branches: string[];          // ERP job-number branch codes (BLR, MAA, ...); empty = every branch
+  branches: string[];          // ERP job-number branch codes (BLR, MAA, ...); empty = every branch (shared, before 5 Dec)
+  stream_branches?: Record<string, string[]>;   // a shipment type's own branches ([] = every branch); missing = `branches`
   sent_from: string; sent_to: string;   // jobs sent to the ERP between these dates (YYYY-MM-DD); "" = the last 14 days
   windows: number;             // parallel ERP windows on the one login (1-4, default 3; daytime at most 2)
   daytime_run_now: boolean;    // Run now allowed outside the learning hours (testing); off = nights only
@@ -140,8 +141,8 @@ export interface LearningSchedule {
   lanes?: LearningLane[];
   borrowed_lanes?: boolean;    // L5: may learning borrow other ERP logins in their quiet hours (off by default)
   waiting?: { jobs: number | null; first: string[]; oldest_days: number | null };
-  available_streams: { stream: string; on: boolean; wait_days: number; supported: boolean; note: string }[];
-  available_branches: { branch: string; jobs: number; on: boolean }[];
+  available_streams: { stream: string; on: boolean; wait_days: number; supported: boolean; note: string; branches?: string[] }[];
+  available_branches: { branch: string; jobs: number; on: boolean; by_stream?: Record<string, number> }[];
 }
 export type LearningCadence = "daily" | "weekly" | "off";
 export interface LearningCustomerPlan { cadence: LearningCadence; weekday: number }   // weekday 0 = Monday ... 6 = Sunday
@@ -155,7 +156,7 @@ export interface LearningLane {
   hours: string; weekdays: number[];        // a borrowed lane's own hours and nights (empty = every night)
   used_now: boolean; why_not: string;       // e.g. "borrowing is off", "outside its hours", "... a branch login ..."
 }
-export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "sent_from" | "sent_to" | "windows" | "daytime_run_now"> & { customers?: Record<string, LearningCustomerPlan>; borrowed_lanes?: boolean }) =>
+export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "stream_branches" | "sent_from" | "sent_to" | "windows" | "daytime_run_now"> & { customers?: Record<string, LearningCustomerPlan>; borrowed_lanes?: boolean }) =>
   apiClient.put<LearningSchedule>("/skills/learning/schedule", s).then((r) => r.data);
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {
@@ -171,7 +172,7 @@ export interface LearningRun {
 export const runLearningNow = (limit: number, stream = "") => apiClient.post<LearningRun>("/skills/learning/run-now", { limit, stream }).then((r) => r.data);
 /** Jobs ready to learn from now with the saved schedule: the total (streams ticked) and per stream. */
 export interface LearningEligible {
-  total: number; streams: { stream: string; jobs: number; on: boolean; supported: boolean }[];
+  total: number; streams: { stream: string; jobs: number; on: boolean; supported: boolean; branches?: string[] }[];
   branches: string[]; sent_from: string; sent_to: string; checked_at: string;
 }
 export const getLearningEligible = () => apiClient.get<LearningEligible>("/skills/learning/eligible").then((r) => r.data);

@@ -2326,8 +2326,11 @@ function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOv
           <div>
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Eligible jobs to run now</h3>
             <p className="text-sm text-slate-500">
-              Jobs ready for learning with the saved settings: {Object.keys(sch.streams).join(", ") || "no shipment type"}
-              {" · "}{sch.branches.length ? `branch ${sch.branches.join(", ")}` : "every branch"}
+              Jobs ready for learning with the saved settings:{" "}
+              {Object.keys(sch.streams).map((st) => {
+                const b = sch.stream_branches?.[st] ?? sch.branches;
+                return `${st} (${b.length ? b.join(", ") : "every branch"})`;
+              }).join(", ") || "no shipment type"}
               {" · "}{sch.sent_from || sch.sent_to ? `sent ${sch.sent_from || "…"} to ${sch.sent_to || "today"}` : "sent in the last 14 days"}
               {" · "}<button type="button" className="font-semibold text-violet-600 hover:underline" onClick={onEditSchedule}>change</button>
             </p>
@@ -2382,7 +2385,11 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
  *  sending, the branches (ERP job-number code) and the jobs' sending dates. */
 function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: (s: api.LearningSchedule) => void }) {
   const init = () => ({ from_hour: sch.from_hour, to_hour: sch.to_hour, every_minutes: sch.every_minutes, batch: sch.batch,
-    streams: { ...sch.streams }, branches: [...sch.branches], sent_from: sch.sent_from || "", sent_to: sch.sent_to || "",
+    streams: { ...sch.streams }, branches: [] as string[],
+    // each shipment type's own branches: its saved list; else, for a type already ticked, the one
+    // shared list saved before 5 Dec; a type not ticked yet starts with every branch
+    stream_branches: Object.fromEntries(sch.available_streams.map((st) => [st.stream, [...(sch.stream_branches?.[st.stream] ?? (st.stream in sch.streams ? sch.branches : []))]])) as Record<string, string[]>,
+    sent_from: sch.sent_from || "", sent_to: sch.sent_to || "",
     windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true, borrowed_lanes: sch.borrowed_lanes ?? false,
     customers: Object.fromEntries((sch.available_customers || []).map((c) => [c.id, { cadence: c.cadence, weekday: c.weekday }])) as Record<string, api.LearningCustomerPlan> });
   const [v, setV] = useState(init);
@@ -2402,7 +2409,35 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
   const sel = `${field} pr-7`;
   const row = "flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:bg-slate-800/40 dark:text-slate-200";
   const head = "flex w-40 shrink-0 items-center gap-2 font-semibold";
-  const notChosen = sch.available_branches.filter((b) => !v.branches.includes(b.branch));
+  const setBranches = (stream: string, list: string[]) => setV({ ...v, stream_branches: { ...v.stream_branches, [stream]: list } });
+  /** One shipment type's branch chips + "+ add" (the branch codes its sent jobs carry first). */
+  const branchPicker = (stream: string) => {
+    const mine = v.stream_branches[stream] || [];
+    const sentFor = (b: api.LearningSchedule["available_branches"][number]) => b.by_stream?.[stream] ?? 0;
+    const others = sch.available_branches.filter((b) => !mine.includes(b.branch)).sort((a, b) => sentFor(b) - sentFor(a) || a.branch.localeCompare(b.branch));
+    return (
+      <span className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 dark:border-slate-700 dark:bg-slate-900">
+        <span className="px-1 text-xs text-slate-400">🏢</span>
+        {mine.length === 0 && <span className="px-1 text-xs text-slate-400">every branch</span>}
+        {mine.map((b) => {
+          const info = sch.available_branches.find((x) => x.branch === b);
+          return (
+            <span key={b} className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-xs font-medium text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">
+              {b}{info && <span className="text-[10px] font-normal text-violet-500">({sentFor(info)} sent)</span>}
+              <button type="button" aria-label={`Remove ${b} from ${stream}`} className="text-violet-400 hover:text-violet-700" onClick={() => setBranches(stream, mine.filter((x) => x !== b))}>×</button>
+            </span>
+          );
+        })}
+        {others.length > 0 && (
+          <select aria-label={`Add a branch to ${stream}`} className="border-0 bg-transparent py-0 pl-1 pr-6 text-xs text-slate-500 focus:ring-0" value=""
+            onChange={(e) => e.target.value && setBranches(stream, [...mine, e.target.value].sort())}>
+            <option value="">+ add branch</option>
+            {others.map((b) => <option key={b.branch} value={b.branch}>{b.branch} ({sentFor(b)} sent)</option>)}
+          </select>
+        )}
+      </span>
+    );
+  };
   return (
     <div className="mt-4 grid gap-2">
       <div className={row}>
@@ -2429,12 +2464,13 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
         </label>
         <span className="ml-auto text-xs text-slate-500">ⓘ India time (IST) · up to {runs * v.batch} jobs a night</span>
       </div>
-      <div className={row}>
-        <span className={head}>✈️ Shipment types to learn</span>
+      <div className={`${row} !items-start`}>
+        <span className={`${head} pt-1`}>✈️ Shipment types to learn</span>
+        <div className="grid flex-1 gap-2">
         {sch.available_streams.map((st) => {
           const on = st.stream in v.streams;
           return (
-            <span key={st.stream} title={st.note} className={`flex items-center gap-2 ${!st.supported ? "text-slate-400" : ""}`}>
+            <span key={st.stream} title={st.note} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 ${!st.supported ? "text-slate-400" : ""}`}>
               <label className="flex items-center gap-1.5">
                 <input type="checkbox" disabled={!st.supported} checked={on}
                   onChange={(e) => {
@@ -2442,7 +2478,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
                     if (e.target.checked) streams[st.stream] = st.wait_days; else delete streams[st.stream];
                     setV({ ...v, streams });
                   }} />
-                <span className="font-medium">{st.stream}</span>
+                <span className="w-24 font-medium">{st.stream}</span>
               </label>
               {on && (
                 <label className="flex items-center gap-1 text-xs text-slate-500">after
@@ -2451,32 +2487,15 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
                   days
                 </label>
               )}
+              {on && branchPicker(st.stream)}
+              {on && st.note && <span className="text-xs text-amber-600 dark:text-amber-400">{st.note}</span>}
             </span>
           );
         })}
+        </div>
       </div>
       <div className={row}>
-        <span className={head}>🏢 Branches</span>
-        <div className="flex min-w-[16rem] flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 dark:border-slate-700 dark:bg-slate-900">
-          {v.branches.length === 0 && <span className="px-1 text-xs text-slate-400">Every branch</span>}
-          {v.branches.map((b) => {
-            const info = sch.available_branches.find((x) => x.branch === b);
-            return (
-              <span key={b} className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2 py-0.5 text-sm font-medium text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">
-                {b}{info && <span className="text-[11px] font-normal text-violet-500">({info.jobs} sent)</span>}
-                <button type="button" aria-label={`Remove ${b}`} className="ml-0.5 text-violet-400 hover:text-violet-700" onClick={() => setV({ ...v, branches: v.branches.filter((x) => x !== b) })}>×</button>
-              </span>
-            );
-          })}
-          {notChosen.length > 0 && (
-            <select className="border-0 bg-transparent py-0 pr-6 text-sm text-slate-500 focus:ring-0" value=""
-              onChange={(e) => e.target.value && setV({ ...v, branches: [...v.branches, e.target.value].sort() })}>
-              <option value="">+ add</option>
-              {notChosen.map((b) => <option key={b.branch} value={b.branch}>{b.branch} ({b.jobs} sent)</option>)}
-            </select>
-          )}
-        </div>
-        <span className="flex items-center gap-2 font-semibold">📆 Jobs date range</span>
+        <span className={head}>📆 Jobs date range</span>
         <label className="flex items-center gap-1.5">From
           <input type="date" className={field} value={v.sent_from} max={v.sent_to || undefined} onChange={(e) => setV({ ...v, sent_from: e.target.value })} />
         </label>

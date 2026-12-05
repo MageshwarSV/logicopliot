@@ -57,6 +57,8 @@ sortable table with **Created At**, and **+ New Tenant Admin**. The **⋯** menu
    (every status); click its heading to sort busiest first.
 2. The **⋯** menu on a row: **View / Edit**, **Document Processing** (that template's processing
    settings - section 4), **Rename**, **Duplicate** (to the same or another tenant) and **Delete**.
+   **Delete** works only for a template with no jobs: a template that has run jobs shows
+   "Delete - not allowed, has N jobs", and the server refuses it too, so no job is ever lost.
 3. **New Template** opens template creation in a new browser tab.
 4. The top of the page shows the **AI model used by every template**. It is set per server, not
    per template.
