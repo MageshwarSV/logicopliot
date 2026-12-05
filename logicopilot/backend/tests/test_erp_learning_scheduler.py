@@ -161,3 +161,23 @@ def test_jobs_sent_window_from_the_schedule():
     lo, hi = el.sent_window({"sent_from": "2026-11-01", "sent_to": "2026-11-30"}, now)
     assert lo == datetime(2026, 10, 31, 18, 30, tzinfo=timezone.utc)          # 1 Nov 00:00 India time
     assert hi == datetime(2026, 11, 30, 18, 30, tzinfo=timezone.utc)          # end of 30 Nov, India time
+
+
+def test_tonight_counts_downloaded_and_failed_jobs(db_session):
+    """The schedule screen shows tonight's result beside "up to N jobs a night"."""
+    from datetime import datetime, timezone
+
+    from app.api.v1.skills import _learning_tonight
+    from app.models.erp_learning import ErpJobSnapshot, ErpLearningRun
+
+    _schedule(db_session, {"from_hour": 22, "to_hour": 6, "streams": {"Air Import": 2}})
+    now = datetime(2026, 12, 5, 19, 0, tzinfo=timezone.utc)                  # 00:30 India time
+    db_session.add(ErpJobSnapshot(tenant_id="t", job_id="j1", kind="final", erp_job_ref="MAA/AI/1/26-27",
+                                  created_at=datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)))
+    db_session.add(ErpLearningRun(kind="pull", status="done", created_at=datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc),
+                                  report={"jobs": [{"job_no": "MAA/SI/9/26-27", "error": "the job is not in the list"},
+                                                   {"job_no": "MAA/AI/1/26-27", "error": "timeout"}]}))
+    db_session.commit()
+    out = _learning_tonight(db_session, now)
+    assert out["downloaded"] == 1 and out["failed"] == 1                     # AI/1 failed once, then came down
+    _schedule(db_session, None)

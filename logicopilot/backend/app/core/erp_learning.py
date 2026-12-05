@@ -78,7 +78,11 @@ def schedule(db: Session | None = None) -> dict:
            # customer daily (as before L4); once saved, a customer left out is off.
            "customers": {}, "customers_saved": False,
            # L5: may the run borrow other people's ERP logins (ERP_LEARNING_LANES) in their quiet hours
-           "borrowed_lanes": False}
+           "borrowed_lanes": False,
+           # Step 2 (6 Dec 2026): a night run works through every due job (up to NIGHT_MAX) in one
+           # run - a login per lane per shipment type (LOGIN_MAX_JOBS at most) - instead of "Jobs per
+           # run" every few minutes, each with its own login. Off = the old batches.
+           "continuous": True}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -102,6 +106,8 @@ def schedule(db: Session | None = None) -> dict:
             out["daytime_run_now"] = bool(saved["daytime_run_now"])
         if "borrowed_lanes" in saved:
             out["borrowed_lanes"] = bool(saved["borrowed_lanes"])
+        if "continuous" in saved:
+            out["continuous"] = bool(saved["continuous"])
         if isinstance(saved.get("customers"), dict):
             out["customers_saved"] = True
             for tid, c in saved["customers"].items():
@@ -583,6 +589,20 @@ def in_erp_visiting_hours(now: datetime | None = None, db: Session | None = None
 
 
 PULL_CHUNK = 10        # jobs per ERP login in one run: a problem job stops only its own chunk
+NIGHT_MAX = 500        # a continuous night run plans at most this many jobs
+
+
+def learning_window_end(now: datetime | None = None, db: Session | None = None) -> datetime | None:
+    """When the learning hours now running end (the next to_hour:00, India time); None outside them."""
+    from zoneinfo import ZoneInfo
+
+    if not in_erp_visiting_hours(now, db):
+        return None
+    ist = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
+    end = ist.replace(hour=schedule(db)["to_hour"], minute=0, second=0, microsecond=0)
+    if end <= ist:
+        end += timedelta(days=1)
+    return end
 
 
 def shadow_candidates(db: Session, *, limit: int, now: datetime | None = None, lookback_days: int | None = None,
@@ -691,7 +711,8 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
             if skip:
                 lq.clear_run(queue_client, run_id)
                 return {"skipped": skip, "engine": "queue"}
-            return _run_queue(db, queue_client, run_id, again, tell=tell, pull=pull, resumed=True)
+            return _run_queue(db, queue_client, run_id, again, tell=tell, pull=pull, resumed=True,
+                              stop_at=_night_stop(db, now, any_time))
     if skip:
         return {"skipped": skip}
     only = None
@@ -701,8 +722,10 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     if not tenants:
         return {"skipped": "no customer is due for learning now (Skill Studio > Switches > customers)"}
     rest = lq.resting(queue_client) if use_queue else set()    # failed jobs rest, so others get their turn
-    cands = shadow_candidates(db, limit=limit or schedule(db)["batch"], now=now, streams=only, tenants=tenants,
-                              exclude=rest)
+    if not limit:
+        # a continuous night run takes every due job; a manual run or the old batches take "Jobs per run"
+        limit = NIGHT_MAX if (use_queue and not any_time and schedule(db).get("continuous")) else schedule(db)["batch"]
+    cands = shadow_candidates(db, limit=limit, now=now, streams=only, tenants=tenants, exclude=rest)
     if use_queue and not dry_run and not cands and lq.pending_compare(queue_client):
         return {"due": [], "engine": "queue", **learn_stage(db, queue_client, [], tell)}   # L6: leftovers only
     if dry_run or not cands:
@@ -719,7 +742,8 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
         if not out.get("error"):
             sent.append(c)
     if use_queue:
-        return _run_queue(db, queue_client, run_id, cands, sent=sent, tell=tell, pull=pull)
+        return _run_queue(db, queue_client, run_id, cands, sent=sent, tell=tell, pull=pull,
+                          stop_at=_night_stop(db, now, any_time))
     if pull is None:
         from app.core.erp_final_pull import run_final_pull as pull
     pulls = []
@@ -747,8 +771,16 @@ def run_shadow(db: Session, *, limit: int | None = None, any_time: bool = False,
     return {"due": cands, "pulls": pulls, **_compare_and_suggest(db, [c["job_id"] for c in sent], tell)}
 
 
+def _night_stop(db: Session, now: datetime | None, any_time: bool) -> float | None:
+    """A night run stops taking jobs when the learning hours end (a manual run: no such limit)."""
+    if any_time:
+        return None
+    end = learning_window_end(now, db)
+    return end.timestamp() if end else None
+
+
 def _run_queue(db: Session, r, run_id: str, cands: list[dict], *, tell, pull=None, sent: list[dict] | None = None,
-               resumed: bool = False) -> dict:
+               resumed: bool = False, stop_at: float | None = None) -> dict:
     """The queue engine: queue the run's jobs (once), download them through the lane, compare, suggest."""
     from app.core import erp_learning_queue as lq
 
@@ -758,7 +790,7 @@ def _run_queue(db: Session, r, run_id: str, cands: list[dict], *, tell, pull=Non
         routed, no_lane = lq.route(sent if sent is not None else cands, use)
         lq.plan(r, run_id, routed)
     windows, why = lq.lane_windows(db)
-    pulls = lq.run_lanes(db, r, run_id, use, pull=pull, tell=tell, windows=windows, resumed=resumed)
+    pulls = lq.run_lanes(db, r, run_id, use, pull=pull, tell=tell, windows=windows, resumed=resumed, stop_at=stop_at)
     dropped = lq.clear_run(r, run_id)
     out = {"due": cands, "pulls": pulls, "engine": "queue", "windows": {"count": windows, "why": why},
            "lanes": [ln["id"] for ln in use], "no_lane": no_lane,

@@ -2390,7 +2390,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
     // shared list saved before 5 Dec; a type not ticked yet starts with every branch
     stream_branches: Object.fromEntries(sch.available_streams.map((st) => [st.stream, [...(sch.stream_branches?.[st.stream] ?? (st.stream in sch.streams ? sch.branches : []))]])) as Record<string, string[]>,
     sent_from: sch.sent_from || "", sent_to: sch.sent_to || "",
-    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true, borrowed_lanes: sch.borrowed_lanes ?? false,
+    windows: sch.windows ?? 3, daytime_run_now: sch.daytime_run_now ?? true, borrowed_lanes: sch.borrowed_lanes ?? false, continuous: sch.continuous ?? true,
     customers: Object.fromEntries((sch.available_customers || []).map((c) => [c.id, { cadence: c.cadence, weekday: c.weekday }])) as Record<string, api.LearningCustomerPlan> });
   const [v, setV] = useState(init);
   const [busy, setBusy] = useState(false);
@@ -2457,12 +2457,28 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
             {[...new Set([15, 30, 45, 60, 90, 120, 180, 240, v.every_minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? "" : "s"}`}</option>)}
           </select>
         </label>
-        <label className="flex items-center gap-1.5">Jobs per run
-          <select className={sel} value={v.batch} onChange={(e) => setV({ ...v, batch: Number(e.target.value) })}>
-            {[...new Set([1, 2, 3, 5, 8, 10, 15, 20, v.batch])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
+        <label className="flex items-center gap-1.5" title="Each night run works through every due job: one login per shipment type (50 jobs at most per login), stopping when the hours end">
+          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.continuous}
+            onChange={(e) => setV({ ...v, continuous: e.target.checked })} />
+          All due jobs in one run
         </label>
-        <span className="ml-auto text-xs text-slate-500">ⓘ India time (IST) · up to {runs * v.batch} jobs a night</span>
+        {!v.continuous && (
+          <label className="flex items-center gap-1.5">Jobs per run
+            <select className={sel} value={v.batch} onChange={(e) => setV({ ...v, batch: Number(e.target.value) })}>
+              {[...new Set([1, 2, 3, 5, 8, 10, 15, 20, v.batch])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+        )}
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-slate-500">
+          <span>ⓘ India time (IST) · {v.continuous ? "every due job, one login per shipment type, until the hours end" : `up to ${runs * v.batch} jobs a night`}</span>
+          {sch.tonight && sch.tonight.downloaded !== null && (
+            <span className="font-medium" title={`Since ${formatDateTime(sch.tonight.since)}`}>
+              Last night run: <b className="text-emerald-700 dark:text-emerald-300">{sch.tonight.downloaded} downloaded</b>
+              {" · "}<b className={sch.tonight.failed ? "text-rose-700 dark:text-rose-300" : ""}>{sch.tonight.failed ?? 0} failed</b>
+              {sch.waiting?.jobs != null && <> · {sch.waiting.jobs} still waiting</>}
+            </span>
+          )}
+        </span>
       </div>
       <div className={`${row} !items-start`}>
         <span className={`${head} pt-1`}>✈️ Shipment types to learn</span>

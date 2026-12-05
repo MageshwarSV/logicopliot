@@ -115,6 +115,16 @@ that type. One login handles one job list: import and export jobs log in separat
 A job that cannot be downloaded **rests for 24 hours** before a run picks it again, so the other jobs
 get their turn: a job the ERP's job list does not show fails at once (no second try in that run), and
 any other job rests after its third failed try.
+**All due jobs in one run** (on by default): a night run works through every due job (up to 500) instead
+of "Jobs per run" every few minutes. The queue is grouped by shipment type, so each login serves one job
+list (a new login per type, and after 50 jobs at most), and the run stops taking jobs when the learning
+hours end; what is left waits for the next night. Off = the old batches. Beside the schedule, the
+screen shows the last night run's result: jobs downloaded, jobs failed, and jobs still waiting.
+**More logins (borrowed lanes):** other ERP users can download in their quiet hours, each with its own
+session. Their logins live only in the ERP server's `.env` (`ERP_LEARNING_LANES`, a JSON list of
+`id`, `label`, `branch`, `user`, `password`, `hours` such as `22-6`), and *borrow other logins* is
+switched on in the schedule. A borrowed lane never ends a person's session; a branch login kept on for
+ERP submissions is never borrowed.
 
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.

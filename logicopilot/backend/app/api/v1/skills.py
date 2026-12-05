@@ -909,6 +909,7 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     learning.update({"every_minutes": sch["every_minutes"], "current": cur, "last_learning_run": last_shadow,
                      "schedule": {**sch, "available_streams": _learning_streams(db, sch),
                                   "available_branches": _learning_branches(db, sch), "waiting": _learning_waiting(db),
+                                  "tonight": _learning_tonight(db),
                                   **_learning_customers(db, sch)}})
     return {"learning": learning, "customers": customers, "trade_wide_approved": trade,
             "watch": {"last": skill_apply.WATCH_LAST, "min_checks": skill_apply.SKILL_MIN_CHECKS,
@@ -1030,6 +1031,35 @@ def _learning_waiting(db: Session) -> dict:
     return {"jobs": len(due), "first": [d["job_no"] for d in due[:5]], "oldest_days": due[0]["age_days"] if due else None}
 
 
+def _learning_tonight(db: Session, now=None) -> dict:
+    """Tonight's result for the schedule screen (beside "up to N jobs a night"): jobs downloaded
+    (FINAL data saved) and jobs that failed, since the learning hours last started (India time)."""
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.core.erp_learning import schedule
+    from app.models.erp_learning import ErpJobSnapshot, ErpLearningRun
+
+    ist = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
+    start = ist.replace(hour=schedule(db)["from_hour"], minute=0, second=0, microsecond=0)
+    if start > ist:
+        start -= timedelta(days=1)
+    since = start.astimezone(timezone.utc)        # compared in UTC (SQLite compares the stored text)
+    try:
+        downloaded = {j for (j,) in db.query(ErpJobSnapshot.job_id).filter(
+            ErpJobSnapshot.kind == "final", ErpJobSnapshot.created_at >= since)}
+        failed: set[str] = set()
+        for (rep,) in db.query(ErpLearningRun.report).filter(ErpLearningRun.kind == "pull", ErpLearningRun.created_at >= since):
+            for j in (rep or {}).get("jobs") or []:
+                if j.get("error") and j.get("job_no"):
+                    failed.add(j["job_no"])
+        ok_nos = {r for (r,) in db.query(ErpJobSnapshot.erp_job_ref).filter(
+            ErpJobSnapshot.kind == "final", ErpJobSnapshot.created_at >= since)}
+    except Exception:  # noqa: BLE001 - a count for the screen only
+        return {"since": start.isoformat(), "downloaded": None, "failed": None}
+    return {"since": start.isoformat(), "downloaded": len(downloaded), "failed": len(failed - ok_nos)}
+
+
 class ScheduleIn(BaseModel):
     from_hour: int
     to_hour: int
@@ -1047,6 +1077,7 @@ class ScheduleIn(BaseModel):
     # None = keep what was saved (a customer left out of a saved list is off)
     customers: dict[str, dict] | None = None
     borrowed_lanes: bool = False     # L5: may learning borrow other ERP logins (ERP_LEARNING_LANES) in their hours
+    continuous: bool = True          # Step 2: a night run works through every due job (a login per type, 50 jobs at most)
 
 
 @router.put("/learning/schedule")
@@ -1104,7 +1135,7 @@ def learning_schedule(payload: ScheduleIn, db: Session = Depends(get_db), user: 
     logging.getLogger(__name__).info("ERP learning schedule %s by %s", payload.model_dump(), user.email)
     sch = schedule(db)
     return {**sch, "available_streams": _learning_streams(db, sch), "available_branches": _learning_branches(db, sch),
-            "waiting": _learning_waiting(db), **_learning_customers(db, sch)}
+            "waiting": _learning_waiting(db), "tonight": _learning_tonight(db), **_learning_customers(db, sch)}
 
 
 class RunNowIn(BaseModel):
