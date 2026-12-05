@@ -422,3 +422,27 @@ def test_a_job_that_failed_three_times_rests_too(monkeypatch):
         it = lq.reserve(r)
         lq.retry(r, it, {"error": "timeout"})
     assert lq.resting(r) == {it["job_id"]}
+
+
+def test_the_plan_groups_jobs_by_shipment_type_so_one_login_serves_each():
+    """Step 2: a mixed queue logged in again at every change of type."""
+    r = FakeRedis()
+    cands = [{"job_id": "1", "job_no": "SI-1", "mode": "Sea", "module": "Customs - IMP", "age_days": 9},
+             {"job_id": "2", "job_no": "AI-1", "mode": "Air", "module": "Customs - IMP", "age_days": 8},
+             {"job_id": "3", "job_no": "SE-1", "mode": "Sea", "module": "Customs - EXP", "age_days": 7},
+             {"job_id": "4", "job_no": "SI-2", "mode": "Sea", "module": "Customs - IMP", "age_days": 6},
+             {"job_id": "5", "job_no": "AI-2", "mode": "Air", "module": "Customs - IMP", "age_days": 5}]
+    lq.plan(r, "run1", cands)
+    order = []
+    while (it := lq.reserve(r)) is not None:
+        order.append(it["job_no"])
+    assert order == ["SE-1", "AI-1", "AI-2", "SI-1", "SI-2"]        # each type together, oldest first inside
+
+
+def test_a_night_run_stops_taking_jobs_when_the_hours_end():
+    r = FakeRedis()
+    lq.plan(r, "run1", _cands("A", "B"))
+    calls = []
+    sessions = lq.run_lane(None, r, "run1", pull=_fake_pull({"A": [True], "B": [True]}, calls),
+                           sleep=lambda s: None, stop_at=lq.time.time() - 1)
+    assert sessions == [] and calls == []                           # past the end: nothing taken

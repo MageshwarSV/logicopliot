@@ -151,6 +151,8 @@ def _execute(run_id: str, *, manual: bool, limit: int | None, stream: str = "") 
     if stream:
         cmd += ["--stream", stream]
     timeout = max(RUN_TIMEOUT_SECONDS, int(limit or 0) * 180)    # about a minute a job; three to be safe
+    if not manual and not limit:
+        timeout = max(timeout, _night_timeout())               # a continuous night run may last the night
     status, error, result = "failed", "", None
     try:
         import os
@@ -183,6 +185,19 @@ def _execute(run_id: str, *, manual: bool, limit: int | None, stream: str = "") 
     finally:
         db.close()
     logger.info("ERP learning run %s (%s): %s %s", run_id, "manual" if manual else "night", status, error[:120])
+
+
+def _night_timeout() -> int:
+    """Seconds to the end of the learning hours plus 30 minutes for the last jobs and the learn stage."""
+    from app.core.erp_learning import learning_window_end
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        end = learning_window_end(None, db)
+    finally:
+        db.close()
+    return int((end - _now()).total_seconds()) + 30 * 60 if end else 0
 
 
 def tick(db, *, now: datetime | None = None, execute=_execute) -> str:

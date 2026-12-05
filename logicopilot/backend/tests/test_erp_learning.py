@@ -527,3 +527,20 @@ def test_a_resting_job_is_left_out_so_the_next_jobs_get_their_turn(db_session):
     assert b.id == nxt[0]["job_id"]
     get_system_settings(db_session).erp_learning_schedule = None
     db_session.commit()
+
+
+def test_continuous_is_on_by_default_and_the_window_end_is_the_next_to_hour(db_session):
+    from zoneinfo import ZoneInfo
+
+    from app.core.system_settings import get_system_settings
+
+    get_system_settings(db_session).erp_learning_schedule = {"from_hour": 22, "to_hour": 6, "streams": {"Air Import": 2}}
+    db_session.commit()
+    assert el.schedule(db_session)["continuous"] is True
+    ist = ZoneInfo("Asia/Kolkata")
+    at = datetime(2026, 12, 5, 23, 30, tzinfo=ist)
+    end = el.learning_window_end(at, db_session)
+    assert end == datetime(2026, 12, 6, 6, 0, tzinfo=ist)
+    assert el.learning_window_end(datetime(2026, 12, 6, 14, 0, tzinfo=ist), db_session) is None   # outside the hours
+    get_system_settings(db_session).erp_learning_schedule = None
+    db_session.commit()

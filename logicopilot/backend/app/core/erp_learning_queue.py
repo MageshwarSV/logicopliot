@@ -173,12 +173,12 @@ def route(cands: list[dict], use: list[dict]) -> tuple[list[dict], list[str]]:
 
 
 def run_lanes(db, r, run_id: str, use: list[dict], *, pull=None, tell=lambda _p: None, windows: int = 1,
-              resumed: bool = False, sleep=time.sleep) -> list[dict]:
+              resumed: bool = False, sleep=time.sleep, stop_at: float | None = None) -> list[dict]:
     """All the run's lanes at once (L5): one thread and one login per lane, the server's windows
     shared between them. One lane runs right here, as before."""
     if len(use) <= 1:
         return run_lane(db, r, run_id, lane=use[0]["id"] if use else DEFAULT_LANE, lane_cfg=use[0] if use else None,
-                        pull=pull, tell=tell, windows=windows, resumed=resumed, sleep=sleep)
+                        pull=pull, tell=tell, windows=windows, resumed=resumed, sleep=sleep, stop_at=stop_at)
     from sqlalchemy.orm import Session
 
     told = threading.Lock()
@@ -193,7 +193,7 @@ def run_lanes(db, r, run_id: str, use: list[dict], *, pull=None, tell=lambda _p:
         own_db = Session(bind=db.get_bind())
         try:
             out[ln["id"]] = run_lane(own_db, r, run_id, lane=ln["id"], lane_cfg=ln, pull=pull, tell=safe_tell,
-                                     windows=per, resumed=resumed, sleep=sleep)
+                                     windows=per, resumed=resumed, sleep=sleep, stop_at=stop_at)
         except Exception as exc:  # noqa: BLE001 - one lane failing never stops the others
             out[ln["id"]] = [{"lane": ln["id"], "error": f"{type(exc).__name__}: {str(exc)[:300]}", "jobs": []}]
         finally:
@@ -231,6 +231,9 @@ def plan(r, run_id: str, cands: list[dict], *, lane: str = DEFAULT_LANE) -> dict
     out. Returns {"queued": n, "skipped": n}."""
     queued = skipped = 0
     now = time.time()
+    # one shipment type after another (oldest first within each): a login serves one job list, so a
+    # mixed queue logged in again at every change of type (Step 2, 6 Dec 2026)
+    cands = sorted(cands, key=lambda c: (c.get("module") or "Customs - IMP", c.get("mode") or "Air"))
     for c in cands:
         if not r.hsetnx(KEYS_HASH, c["job_id"], run_id):
             skipped += 1
@@ -426,7 +429,8 @@ def lane_windows(db, now=None) -> tuple[int, str]:
 
 
 def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=lambda _p: None,
-             sleep=time.sleep, windows: int = 1, resumed: bool = False, lane_cfg: dict | None = None) -> list[dict]:
+             sleep=time.sleep, windows: int = 1, resumed: bool = False, lane_cfg: dict | None = None,
+             stop_at: float | None = None) -> list[dict]:
     """Download this lane's items: one login per session, `windows` browser windows on it (L3).
     Ends when the lane's list is empty and no retry of this run is due soon, or the ERP visit has to
     stop. Returns one entry per login session, in the shape the run report always used ("pulls").
@@ -434,12 +438,16 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
     portal - kill the other session?" with OK at login: that session is our own dead browser (user
     decision 2026-12-04 - a dead session stayed alive for hours and blocked every login).
     lane_cfg (L5): the lane with its login; a BORROWED lane logs in with its own user, NEVER answers
-    that question with OK, and stops taking jobs when its hours end."""
+    that question with OK, and stops taking jobs when its hours end.
+    stop_at (epoch seconds): a night run stops taking jobs then (the end of the learning hours); the
+    jobs left wait for the next night."""
     borrowed = bool(lane_cfg) and lane_cfg.get("kind") == "borrowed"
     login = ({"url": lane_cfg["url"], "user": lane_cfg["user"], "password": lane_cfg["password"],
               "branch": lane_cfg["branch"], "lock_key": lane} if borrowed else {})
 
     def still_open() -> bool:
+        if stop_at is not None and time.time() >= stop_at:
+            return False
         return not borrowed or lane_open(lane_cfg)
     if pull is None:
         from app.core.erp_final_pull import run_final_pull as pull
