@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ProtectedRoute } from "../auth/ProtectedRoute";
 import { LoginPage } from "../pages/LoginPage";
 import { NotAuthorizedPage } from "../pages/NotAuthorizedPage";
@@ -755,7 +756,16 @@ export function AppRoutes() {
       <Route path="/irn-pending" element={<IrnPendingListPage />} />
       <Route path="/irn-pending/:jobId" element={<IrnPendingDetailPage />} />
       <Route path="/" element={<Navigate to="/login" replace />} />
+      {/* Public case studies are static pages in public/case-studies/<name>.html (no login);
+          the short address /case-studies/<name> forwards there. */}
+      <Route path="/case-studies/:name" element={<CaseStudyRedirect />} />
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
   );
+}
+
+function CaseStudyRedirect() {
+  const { name = "" } = useParams();
+  useEffect(() => { window.location.replace(`/case-studies/${encodeURIComponent(name)}.html${window.location.hash}`); }, [name]);
+  return null;
 }

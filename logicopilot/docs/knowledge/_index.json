@@ -14,6 +14,7 @@
     {"key": "cth-tariff", "name": "Customs tariff (CTH)"},
     {"key": "bond-documents", "name": "Bond documents"},
     {"key": "support", "name": "Production Support"},
+    {"key": "public-pages", "name": "Public pages & Book a demo"},
     {"key": "mobile-app", "name": "Support phone app"},
     {"key": "printing", "name": "Office printing"},
     {"key": "billing", "name": "Billing & invoices"},
