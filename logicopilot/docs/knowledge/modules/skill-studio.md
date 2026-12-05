@@ -156,6 +156,15 @@ nothing that changes data: the report's Generate button is allowed only while it
 screen it opened itself. A run that cannot find a step keeps a screenshot and the page in its folder
 (uploads/erp_learning/register/). The page lists the robot's last runs.
 
+## ERP Coverage report (Production Support and Tenant Admin)
+**Production Support > ERP Coverage** (any customer) and **Tenant Admin > ERP Coverage** (the customer's
+own) show the ERP job register as a report: jobs in the ERP, created by Cargora, typed by hand and the
+share; by branch and by shipment type (bars), by branch × shipment type, by client (most typed by hand
+first, and how many clients sent nothing through Cargora), day by day, how many jobs reached Cargora and
+went into the ERP, the ERP jobs typed by hand although Cargora had the same invoice number, and the list
+of hand-made jobs. It opens on the last 7 days with data (any range up to 3 months) and shows when the
+ERP was last read - every morning and midday once the register's daily schedule is on.
+
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.
 - Understanding uses the main AI model (`OPENAI_MODEL`). With Practice AI in replay mode (SIT

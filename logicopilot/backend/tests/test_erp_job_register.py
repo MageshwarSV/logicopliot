@@ -4,7 +4,7 @@ from datetime import date
 
 from app.core import erp_job_register as reg
 from app.models.erp_job_register import ErpJobRegister
-from app.models.job import Job
+from app.models.job import Job, JobFieldValue
 from app.models.template_group import TemplateGroup
 from app.models.user import SUPER_ADMIN
 from tests.conftest import login, make_tenant, make_user
@@ -146,3 +146,34 @@ def test_a_robot_run_saves_both_reports_and_the_schedule_is_off_by_default(clien
     assert client.get("/api/v1/erp-register/runs", params={"tenant_id": t.id}).json()["scheduled"] is True   # ...keeps the register's
     get_system_settings(db_session).erp_learning_schedule = None
     db_session.commit()
+
+
+def test_coverage_report_for_the_tenant_admin_and_production_support(client, db_session):
+    from app.models.user import SUPPORT, TENANT_ADMIN
+
+    t = make_tenant(db_session)
+    g = TemplateGroup(tenant_id=t.id, name="Air Import", status="approved", mode="Air Import")
+    db_session.add(g)
+    db_session.commit()
+    db_session.add(Job(tenant_id=t.id, group_id=g.id, reference="x", status="extracted",
+                       erp_captured={"ERP_Job_No": {"value": "MAA/AI/36465/26-27"}}))
+    typed = Job(tenant_id=t.id, group_id=g.id, reference="y", status="extracted")          # in Cargora, no ERP number
+    db_session.add(typed)
+    db_session.commit()
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=typed.id, label_name="Invoice Number", extracted_value="JBREX/02"))
+    db_session.commit()
+    reg.save_rows(db_session, t.id, reg.read_report(_html(), "x.xls"), report="pending")
+
+    ta = make_user(db_session, role=TENANT_ADMIN, tenant=t)
+    login(client, ta.email)
+    c = client.get("/api/v1/coverage").json()                      # opens on the last 7 days with data
+    assert c["total"] == 3 and c["cargora"] == 1 and c["clients_total"] == 2
+    assert c["by_client"][0]["gap"] >= 1 and c["by_day"][-1]["erp"] == 3
+    assert c["typed_although_in_cargora_count"] == 1 and c["typed_although_in_cargora"][0]["erp_job_no"] == "MUM/SE/0843/26-27"
+    assert client.get("/api/v1/coverage/tenants").status_code == 403                    # a customer sees only its own
+    client.post("/api/v1/auth/logout")
+    client.cookies.clear()
+    sup = make_user(db_session, role=SUPPORT)
+    login(client, sup.email)
+    assert [x["id"] for x in client.get("/api/v1/coverage/tenants").json()["tenants"]] == [t.id]
+    assert client.get("/api/v1/coverage", params={"tenant_id": t.id}).json()["gap"] == 2

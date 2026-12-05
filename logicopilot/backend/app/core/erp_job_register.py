@@ -310,3 +310,70 @@ def default_range(db: Session, tenant_id: str) -> tuple[date, date]:
     begun when the page is opened, and is often a Sunday with no jobs at all."""
     d = latest_day(db, tenant_id) or (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date() - timedelta(days=1)
     return d, d
+
+
+def coverage(db: Session, tenant_id: str, date_from: date, date_to: date) -> dict:
+    """The ERP coverage report (Production Support > ERP Coverage, Tenant Admin > ERP Coverage): the
+    register's summary plus by client, day by day, what reached Cargora, and the jobs typed by hand in
+    the ERP although Cargora had them (same invoice number). Updated whenever the robot reads the ERP."""
+    from app.models.erp_job_register import ErpJobRegister
+    from app.models.erp_learning import ErpLearningRun
+    from app.models.job import Job, JobFieldValue
+
+    out = summary(db, tenant_id, date_from, date_to, gap_limit=300)
+    rows = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.job_date >= date_from,
+                                           ErpJobRegister.job_date <= date_to).all()
+    clients: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    days: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for r in rows:
+        c = clients[r.party_name or "Unknown"]
+        c[0] += 1
+        c[1] += bool(r.cargora_job_id)
+        d = days[r.job_date.isoformat() if r.job_date else "?"]
+        d[0] += 1
+        d[1] += bool(r.cargora_job_id)
+    out["by_client"] = sorted(({"name": k, "erp": v[0], "cargora": v[1], "gap": v[0] - v[1]} for k, v in clients.items()),
+                              key=lambda x: (-x["gap"], -x["erp"]))[:30]
+    out["clients_total"] = len(clients)
+    out["clients_never"] = sum(1 for v in clients.values() if v[1] == 0)
+    out["clients_never_jobs"] = sum(v[0] for v in clients.values() if v[1] == 0)
+    out["by_day"] = [{"day": k, "erp": v[0], "cargora": v[1]} for k, v in sorted(days.items())]
+
+    # what reached Cargora in the same days (a few days before too: a pre-alert comes ahead of the job)
+    lo = datetime.combine(date_from - timedelta(days=5), datetime.min.time(), tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    hi = datetime.combine(date_to + timedelta(days=1), datetime.min.time(), tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    in_days = datetime.combine(date_from, datetime.min.time(), tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    jobs = db.query(Job.id, Job.erp_captured, Job.created_at).filter(Job.tenant_id == tenant_id, Job.created_at >= lo,
+                                                                     Job.created_at < hi).all()
+
+    def erp_no(cap) -> str:
+        v = (cap or {}).get("ERP_Job_No") if isinstance(cap, dict) else None
+        return job_key(v.get("value") if isinstance(v, dict) else v)
+    received = [j for j in jobs if j.created_at and (j.created_at if j.created_at.tzinfo else j.created_at.replace(tzinfo=timezone.utc)) >= in_days]
+    out["cargora_received"] = len(received)
+    out["cargora_with_erp_no"] = sum(1 for j in received if JOB_NO.match(erp_no(j.erp_captured)))
+    no_erp = [j.id for j in jobs if not JOB_NO.match(erp_no(j.erp_captured))]
+    inv: dict[str, str] = {}
+    for i in range(0, len(no_erp), 500):
+        for jid, label, ev, cv in db.query(JobFieldValue.job_id, JobFieldValue.label_name, JobFieldValue.extracted_value,
+                                           JobFieldValue.corrected_value).filter(
+                JobFieldValue.job_id.in_(no_erp[i:i + 500]), JobFieldValue.row_index.is_(None)):
+            low = (label or "").lower()
+            if "invoice" in low and ("no" in low or "number" in low):
+                k = re.sub(r"[^A-Za-z0-9]", "", (cv or ev or "")).upper()
+                if len(k) >= 4:
+                    inv.setdefault(k, jid)
+    typed = []
+    for r in rows:
+        if r.cargora_job_id:
+            continue
+        k = re.sub(r"[^A-Za-z0-9]", "", r.invoice_no or "").upper()
+        if len(k) >= 4 and k in inv:
+            typed.append({"erp_job_no": r.erp_job_no, "job_date": r.job_date.isoformat() if r.job_date else None,
+                          "stream": r.stream, "branch": r.branch, "party_name": r.party_name, "cargora_job_id": inv[k]})
+    out["typed_although_in_cargora"] = typed[:100]
+    out["typed_although_in_cargora_count"] = len(typed)
+    last = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == "register", ErpLearningRun.tenant_id == tenant_id,
+                                            ErpLearningRun.status == "done").order_by(ErpLearningRun.finished_at.desc()).first())
+    out["last_read"] = last.finished_at.isoformat() if last and last.finished_at else None
+    return out
