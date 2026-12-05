@@ -446,3 +446,76 @@ def test_a_night_run_stops_taking_jobs_when_the_hours_end():
     sessions = lq.run_lane(None, r, "run1", pull=_fake_pull({"A": [True], "B": [True]}, calls),
                            sleep=lambda s: None, stop_at=lq.time.time() - 1)
     assert sessions == [] and calls == []                           # past the end: nothing taken
+
+
+def _branch_lane(bs_id="bs1", tabs=3):
+    return {"id": "branch-bs1", "kind": "branch", "label": "Branch login Chennai", "branch": "MAA",
+            "bs_id": bs_id, "max_tabs": tabs, "hours": "", "weekdays": [], "why_not": ""}
+
+
+def test_a_branch_lane_uses_the_saved_session_never_logs_in_and_gives_the_tab_back(monkeypatch, tmp_path):
+    """Step 4: a branch login kept on for ERP submissions downloads from its saved session."""
+    from app.core import branch_sessions as bsm
+
+    monkeypatch.setattr(bsm, "_dir", lambda: tmp_path)
+    monkeypatch.setattr(bsm, "live_state", lambda bs_id: ({"cookies": []}, "https://erp/home"))
+    monkeypatch.setattr(lq, "_branch_quiet", lambda *a: True)
+    r = FakeRedis()
+    lq.plan(r, "run1", [{**c, "lane": "branch-bs1"} for c in _cands("MAA/AI/1/26-27")])
+    seen = {}
+
+    def pull(db, **kw):
+        seen.update(kw)
+        it = kw["next_job"]()
+        kw["on_job_done"](it, {"job_no": it["job_no"], "error": "", "download": {"saved": True}, "final": {}})
+        return {"run_id": "p", "error": "", "jobs": [{"job_no": it["job_no"], "error": ""}]}
+    lq.run_lane(None, r, "run1", lane="branch-bs1", lane_cfg=_branch_lane(), pull=pull, sleep=lambda s: None)
+    assert seen["branch_session"]["state"] == {"cookies": []} and "user" not in seen
+    assert seen["accept_portal_prompt"] is False and seen["end_other_session"] is False and seen["windows"] == 1
+    assert lq.counts(r, "run1")["done"] == 1
+    assert lq._branch_slot("bs1", 3) is not None                          # the tab was given back
+
+
+def test_a_branch_lane_waits_while_a_submission_uses_the_login(monkeypatch, tmp_path):
+    from app.core import branch_sessions as bsm
+    from app.core.erp_session import _drop, _take
+
+    monkeypatch.setattr(bsm, "_dir", lambda: tmp_path)
+    monkeypatch.setattr(bsm, "live_state", lambda bs_id: ({"cookies": []}, "https://erp/home"))
+    busy = _take(str(tmp_path / "branch_bs1.tab1.lock"), wait_seconds=0)     # a submission holds a tab
+    r = FakeRedis()
+    lq.plan(r, "run1", [{**c, "lane": "branch-bs1"} for c in _cands("MAA/AI/1/26-27")])
+    calls = []
+    lq.run_lane(None, r, "run1", lane="branch-bs1", lane_cfg=_branch_lane(), pull=lambda db, **kw: calls.append(kw),
+                sleep=lambda s: None)
+    assert calls == []                                                     # nothing ran on the busy login
+    assert lq.reserve(r, "branch-bs1") is not None                          # the job is still waiting
+    _drop(busy)
+    assert lq._branch_slot("bs1", 1) is None                               # one tab only: never used
+
+
+def test_branch_lanes_come_from_the_enabled_branch_logins_only_when_switched_on(db_session):
+    from app.core.system_settings import get_system_settings
+    from app.models.erp_branch_session import ErpBranchSession
+    from tests.conftest import make_tenant
+
+    from app.models.erp_script import ErpScript
+
+    t = make_tenant(db_session)
+    script = ErpScript(tenant_id=t.id, name="SOFTLINK", url="https://erp.example", status="ready")
+    db_session.add(script)
+    db_session.commit()
+    base = {"tenant_id": t.id, "enabled": True, "login_script_id": script.id}
+    rows = [ErpBranchSession(**base, branch="Chennai", max_tabs=3), ErpBranchSession(**base, branch="Cochin", max_tabs=3),
+            ErpBranchSession(**base, branch="Bangalore", max_tabs=1)]
+    db_session.add_all(rows)
+    db_session.commit()
+    assert lq._branch_lane_config(db_session) == []                         # off by default
+    get_system_settings(db_session).erp_learning_schedule = {"branch_lanes": True, "branch_codes": {"Cochin": "COK"}}
+    db_session.commit()
+    lanes = {ln["label"]: ln for ln in lq._branch_lane_config(db_session)}
+    assert lanes["Branch login Chennai"]["branch"] == "MAA" and not lanes["Branch login Chennai"]["why_not"]
+    assert lanes["Branch login Cochin"]["branch"] == "COK"
+    assert "one tab" in lanes["Branch login Bangalore"]["why_not"]
+    get_system_settings(db_session).erp_learning_schedule = None
+    db_session.commit()

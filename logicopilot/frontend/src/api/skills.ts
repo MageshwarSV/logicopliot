@@ -141,6 +141,8 @@ export interface LearningSchedule {
   lanes?: LearningLane[];
   borrowed_lanes?: boolean;    // L5: may learning borrow other ERP logins in their quiet hours (off by default)
   continuous?: boolean;        // Step 2: a night run works through every due job (one login per shipment type); default on
+  branch_lanes?: boolean;      // Step 4: the branch logins download too, from their saved session (off by default)
+  branch_codes?: Record<string, string>;   // branch name -> job-number code, beside the built-in ones
   waiting?: { jobs: number | null; first: string[]; oldest_days: number | null };
   tonight?: { since: string; downloaded: number | null; failed: number | null };   // since the learning hours last started
   available_streams: { stream: string; on: boolean; wait_days: number; supported: boolean; note: string; branches?: string[] }[];
@@ -153,12 +155,12 @@ export interface LearningCustomerPlan { cadence: LearningCadence; weekday: numbe
 export interface LearningCustomer extends LearningCustomerPlan { id: string; name: string; since_days: number; tonight: boolean }
 /** One ERP login learning uses (a lane). Its login stays in the server's .env. */
 export interface LearningLane {
-  id: string; kind: "own" | "borrowed"; label: string; branch: string;
+  id: string; kind: "own" | "borrowed" | "branch"; label: string; branch: string;
   login_set: boolean | null;                 // null = not known on the website server (kept on the ERP server)
   hours: string; weekdays: number[];        // a borrowed lane's own hours and nights (empty = every night)
   used_now: boolean; why_not: string;       // e.g. "borrowing is off", "outside its hours", "... a branch login ..."
 }
-export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "stream_branches" | "sent_from" | "sent_to" | "windows" | "daytime_run_now"> & { customers?: Record<string, LearningCustomerPlan>; borrowed_lanes?: boolean; continuous?: boolean }) =>
+export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "stream_branches" | "sent_from" | "sent_to" | "windows" | "daytime_run_now"> & { customers?: Record<string, LearningCustomerPlan>; borrowed_lanes?: boolean; continuous?: boolean; branch_lanes?: boolean }) =>
   apiClient.put<LearningSchedule>("/skills/learning/schedule", s).then((r) => r.data);
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {

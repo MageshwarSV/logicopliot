@@ -570,7 +570,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, show_me=None, progress=None,
                    next_job=None, on_job_done=None, windows: int = 1, session: dict | None = None,
-                   lock_key: str = "") -> dict:
+                   lock_key: str = "", branch_session: dict | None = None) -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -600,7 +600,11 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     log in or out; only this window logs out, after all of them have finished.
     session: such a helper window - {"state": storage state, "list_url": the job list} - no login,
     no logout, no run lock; a sign-out request is blocked so it can never end the shared login.
-    lock_key (L5): a borrowed lane's own run lock (another ERP user); "" = the spare user's."""
+    lock_key (L5): a borrowed lane's own run lock (another ERP user); "" = the spare user's.
+    branch_session (Step 4, 6 Dec 2026): {"state", "url"} - a branch login kept on by its keeper
+    (app/core/branch_sessions.py) for ERP submissions. Opened from its saved state: NO login, NO
+    logout, every sign-out blocked, "kill the other session?" never answered OK - the submissions'
+    session is never ended. A login page instead of the ERP means the session dropped (SESSION_LOST)."""
     feeder = next_job is not None
     if feeder:
         jobs = jobs or []
@@ -616,9 +620,9 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     user = user or st.liveimpex_explorer_user
     password = password or st.liveimpex_explorer_password
     branch = (branch if branch is not None else st.liveimpex_explorer_branch).strip()
-    if session is None and not (url and user and password):
+    if session is None and branch_session is None and not (url and user and password):
         raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
-    shared = session is not None or (feeder and windows > 1)      # several windows on one login
+    shared = session is not None or branch_session is not None or (feeder and windows > 1)   # several windows on one login
     import threading
     from contextlib import nullcontext as _no_lock
 
@@ -655,7 +659,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
             return handler
 
         def handle(route):
-            if session is None and report.get("_signing_out"):
+            if session is None and branch_session is None and report.get("_signing_out"):
                 return handler(route)
             words = ex.url_words(route.request.url)
             if {"sign", "out"} <= words or {"log", "out"} <= words or words & {"logout", "logoff", "signout"}:
@@ -668,13 +672,14 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     # one run at a time per ERP login: the spare user's lock is shared with the screen-map explorer;
     # a borrowed lane (L5, lock_key) has its own
     lock_dir = Path(st.uploads_dir) / ("erp_screen_map" if not lock_key else f"erp_learning/lanes/{lock_key}")
-    lock = ex._run_lock(lock_dir) if session is None else nullcontext()
+    lock = ex._run_lock(lock_dir) if session is None and branch_session is None else nullcontext()
     with lock:                                 # one run at a time on the spare login (helpers share it)
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
             ctx = browser.new_context(viewport=ex.VIEWPORT, user_agent=ex.USER_AGENT, ignore_https_errors=True,
                                       accept_downloads=False,
-                                      **({"storage_state": session["state"]} if session is not None else {}))
+                                      **({"storage_state": session["state"]} if session is not None else
+                                         {"storage_state": branch_session["state"]} if branch_session is not None else {}))
             ctx.set_default_timeout(15_000)
             ctx.route("**/*", _route(guard.handle))
             page = ctx.new_page()
@@ -811,7 +816,19 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
             mod_page = None
             helpers: list = []
             try:
-                if session is None:
+                if branch_session is not None:
+                    # a branch login kept on for ERP submissions: already logged in - never log in here
+                    guard.logged_in = True
+                    report["login"] = "branch session"
+                    page.goto(branch_session.get("url") or url, wait_until="domcontentloaded", timeout=30_000)
+                    if "/login" in (page.url or "").lower():
+                        raise RuntimeError("SESSION_LOST: the branch login has dropped - handed back to its keeper")
+                    page = ex.pick_home_page(ctx, page)
+                    mod = ex.open_module(page, ctx, ex.capture_page(page), module)
+                    if not mod.get("captured"):
+                        raise RuntimeError(f"module {module!r} did not open: {mod.get('error', '')}")
+                    mod_page = mod["page"]
+                elif session is None:
                     ok, why = ex.do_login(page, url, user, password, guard, branch=branch, report=report)
                     report["login"] = "ok" if ok else why
                     if not ok:
@@ -912,7 +929,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     for h in report["window_reports"]:
                         results.extend(h.get("jobs") or [])
                 report["_signing_out"] = True
-                if guard.logged_in and session is None:
+                if guard.logged_in and session is None and branch_session is None:
                     try:
                         report["logged_out"] = any(ex.do_logout(t) for t in [page] + [x for x in ctx.pages if x is not page]
                                                    if not t.is_closed())

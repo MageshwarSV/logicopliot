@@ -82,7 +82,11 @@ def schedule(db: Session | None = None) -> dict:
            # Step 2 (6 Dec 2026): a night run works through every due job (up to NIGHT_MAX) in one
            # run - a login per lane per shipment type (LOGIN_MAX_JOBS at most) - instead of "Jobs per
            # run" every few minutes, each with its own login. Off = the old batches.
-           "continuous": True}
+           "continuous": True,
+           # Step 4: the branch logins kept on for ERP submissions may download too, from their saved
+           # session, only while no submission uses them (off by default); branch_codes: branch name ->
+           # job-number code, added to erp_learning_queue.BRANCH_CODES
+           "branch_lanes": False, "branch_codes": {}}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -108,6 +112,10 @@ def schedule(db: Session | None = None) -> dict:
             out["borrowed_lanes"] = bool(saved["borrowed_lanes"])
         if "continuous" in saved:
             out["continuous"] = bool(saved["continuous"])
+        if "branch_lanes" in saved:
+            out["branch_lanes"] = bool(saved["branch_lanes"])
+        if isinstance(saved.get("branch_codes"), dict):
+            out["branch_codes"] = {str(k): str(v) for k, v in saved["branch_codes"].items()}
         if isinstance(saved.get("customers"), dict):
             out["customers_saved"] = True
             for tid, c in saved["customers"].items():

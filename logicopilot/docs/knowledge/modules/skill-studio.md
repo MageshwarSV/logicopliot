@@ -125,6 +125,13 @@ session. Their logins live only in the ERP server's `.env` (`ERP_LEARNING_LANES`
 `id`, `label`, `branch`, `user`, `password`, `hours` such as `22-6`), and *borrow other logins* is
 switched on in the schedule. A borrowed lane never ends a person's session; a branch login kept on for
 ERP submissions is never borrowed.
+**Branch logins (Use the branch logins too, off by default):** the branch logins kept on for ERP
+submissions can download as well, without a login of their own: a branch lane opens one window from
+the keeper's saved session (as ERP submission jobs do), never logs in or out, and blocks any sign-out.
+It takes one of the login's tab slots only while every slot is free (no submission is using that
+login), never on a login with one tab, and stops taking jobs the moment an ERP submission waits. A
+dropped session is handed back to its keeper. Jobs go to the branch whose code starts their ERP job
+number (Chennai MAA, Bangalore BLR, Mumbai MUM; others added in the schedule's branch codes).
 
 ## Settings
 - `SKILL_TRANSCRIBE_MODEL` (optional) - the speech-to-text model; default `whisper-1`.
