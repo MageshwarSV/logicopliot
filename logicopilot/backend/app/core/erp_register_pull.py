@@ -81,6 +81,25 @@ def _js_click_text(target, text: str, *, exact: bool = True) -> bool:
 
 
 def _click_anywhere(page, text: str) -> bool:
+    """A real mouse click on the menu item titled / reading `text` (Live IMPEX's left menu is
+    <li class="menuChild"><span title="Pending Jobs">: a script click did not open the report -
+    found on its first real run, 6 Dec 2026); a script click only as the fallback."""
+    for fr in page.frames:
+        for sel in (f'span[title="{text}"]', f'[title="{text}"]'):
+            try:
+                loc = fr.locator(sel)
+                if loc.count() and loc.first.is_visible():
+                    loc.first.click(timeout=5000)
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        try:
+            loc = fr.get_by_text(text, exact=True)
+            if loc.count() and loc.first.is_visible():
+                loc.first.click(timeout=5000)
+                return True
+        except Exception:  # noqa: BLE001
+            pass
     for fr in page.frames:
         if _js_click_text(fr, text):
             return True
@@ -88,8 +107,13 @@ def _click_anywhere(page, text: str) -> bool:
 
 
 def _report_frame(page):
-    """The frame holding the report's filters (it has a Generate button)."""
-    for fr in page.frames:
+    """The frame holding the report's filters (it has a Generate button) - in any window of the
+    session: Live IMPEX may open a report in a window of its own, as it does a job."""
+    try:
+        frames = [f for pg in page.context.pages for f in pg.frames]
+    except Exception:  # noqa: BLE001
+        frames = list(page.frames)
+    for fr in frames:
         try:
             if fr.evaluate("() => [...document.querySelectorAll('input,button,a')].some(e => "
                            "((e.value || e.innerText || '').trim()) === 'Generate')"):
@@ -133,6 +157,11 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
         fr = _report_frame(page)
     if fr is None:
         _evidence(page, folder, f"{kind}-screen")
+        try:
+            for n, other in enumerate(page.context.pages[1:], start=1):   # any other window, too
+                _evidence(other, folder, f"{kind}-screen-window{n}")
+        except Exception:  # noqa: BLE001
+            pass
         raise RuntimeError(f'the "{title}" screen did not show its Generate button')
     span = f"{date_from:%d.%m.%y} - {date_to:%d.%m.%y}"
     boxes = fr.locator("input[type=text], input:not([type])")
@@ -163,6 +192,12 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
         guard.on_report = False
     html = fr.content()
     (folder / f"{kind}.html").write_text(html, encoding="utf-8")
+    try:                                            # a report in its own window: close it, so the next
+        for other in list(page.context.pages):      # report is never read from this one
+            if other is not page and not other.is_closed():
+                other.close(run_before_unload=False)
+    except Exception:  # noqa: BLE001
+        pass
     try:
         rows = read_report(html.encode("utf-8"), f"{kind}.html")
     except ValueError:
