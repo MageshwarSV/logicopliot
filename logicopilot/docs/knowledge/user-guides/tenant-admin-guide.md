@@ -16,6 +16,8 @@ submitting.
 
 Your left menu starts with **Productivity & Growth**, **Executive Dashboard** and **Live Job Monitoring**,
 then three groups: **Operations** (Jobs, Reports, Skills), **Billing & Finance** and **Administration**.
+The menu sits on a dark purple sidebar (the same look as the Cargora team's Super Admin), and
+Productivity & Growth shows its five numbers as coloured boxes with icons.
 
 ## 1. How to add a user (New User)
 1. Go to **Administration → Users & Access** and press **+ Add New Member**.

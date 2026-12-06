@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { BrandLogo } from "../../components/BrandLogo";
 
 /** Visual-only shell shared by the two standalone IRN Pending pages - the same sidebar +
  *  sticky header layout the real AppShell uses, hand-rolled here on purpose rather than
@@ -18,10 +19,7 @@ export function PublicIrnShell({
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
       <aside className="flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-2.5 px-6 py-5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-bold text-white">
-            C
-          </div>
-          <span className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">Cargora</span>
+          <BrandLogo size={52} />
         </div>
 
         <div className="flex-1 overflow-y-auto px-3 py-4">

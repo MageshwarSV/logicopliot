@@ -13,6 +13,28 @@ const pct = (c: number, t: number) => (t ? Math.round((c * 100) / t) : 0);
 const tone = (p: number) => (p >= 70 ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
   : p >= 40 ? "bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200" : "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300");
 const hatch = "repeating-linear-gradient(135deg, #e8590c 0 3px, #fff1e8 3px 7px)";
+
+/** Small line icons for the number boxes and section headings (2026-12-06 look). */
+const ICON: Record<string, string[]> = {
+  layers: ["M12 3 2 8l10 5 10-5-10-5Z", "m2 13 10 5 10-5", "m2 18 10 5 10-5"],
+  bolt: ["M13 2 4 14h7l-1 8 9-12h-7l1-8Z"],
+  hand: ["M8 13V5.5a1.5 1.5 0 0 1 3 0V12", "M11 11.5v-2a1.5 1.5 0 0 1 3 0V12", "M14 10.5a1.5 1.5 0 0 1 3 0V12", "M17 11.5a1.5 1.5 0 0 1 3 0V16a6 6 0 0 1-6 6h-2a6 6 0 0 1-5-2.7L4 15a1.5 1.5 0 0 1 2.4-1.8L8 15"],
+  users: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M22 21v-2a4 4 0 0 0-3-3.9", "M16 3.1a4 4 0 0 1 0 7.8"],
+  target: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z", "M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"],
+  branch: ["M12 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M5 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M19 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M12 8v4M5 16v-2h14v2"],
+  box: ["M21 8 12 3 3 8v8l9 5 9-5V8Z", "m3 8 9 5 9-5", "M12 13v8"],
+  calendar: ["M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z", "M16 2v4M8 2v4M3 10h18"],
+  grid: ["M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
+};
+const Icon = ({ name, className = "h-5 w-5" }: { name: string; className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+    {ICON[name].map((d) => <path key={d} d={d} />)}
+  </svg>
+);
+const Heading = ({ icon, children, mb = "mb-3" }: { icon: string; children: React.ReactNode; mb?: string }) => (
+  <h3 className={`${mb} flex items-center gap-2 font-semibold`}><span className="text-violet-600 dark:text-violet-300"><Icon name={icon} /></span>{children}</h3>
+);
+
 const Pill = ({ c, t }: { c: number; t: number }) => <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${tone(pct(c, t))}`}>{pct(c, t)}%</span>;
 
 function Bars({ rows }: { rows: { name: string; erp: number; cargora: number; gap: number }[] }) {
@@ -69,22 +91,30 @@ export function CoverageReport({ tenantId }: { tenantId?: string }) {
       {d && d.total > 0 && (
         <>
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50">Cargora created {d.cargora} of {d.total} jobs in the ERP ({d.share}%); {d.gap} were typed by hand</h2>
-          <div className="grid grid-cols-2 gap-0 border-y border-slate-200 sm:grid-cols-5 dark:border-slate-800">
-            {[["Jobs in the ERP", d.total, ""], ["Created by Cargora", d.cargora, "text-violet-700 dark:text-violet-300"], ["Typed by hand", d.gap, "text-orange-600"],
-              ["Clients never on Cargora", `${d.clients_never} of ${d.clients_total}`, ""], ["Reached Cargora", `${d.cargora_received}`, ""]].map(([l, v, c]) => (
-              <div key={l as string} className="py-3 pr-3"><p className={`text-2xl font-bold tabular-nums ${c}`}>{v}</p><p className="text-xs text-slate-500">{l}</p></div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+            {([
+              ["Jobs in the ERP", d.total, "layers", "border-indigo-100 bg-indigo-50/60 dark:border-indigo-500/20 dark:bg-indigo-500/10", "text-indigo-600 dark:text-indigo-300", "text-slate-900 dark:text-slate-50"],
+              ["Created by Cargora", d.cargora, "bolt", "border-violet-100 bg-violet-50/60 dark:border-violet-500/20 dark:bg-violet-500/10", "text-violet-600 dark:text-violet-300", "text-violet-700 dark:text-violet-300"],
+              ["Typed by hand", d.gap, "hand", "border-orange-100 bg-orange-50/60 dark:border-orange-500/20 dark:bg-orange-500/10", "text-orange-500", "text-orange-600"],
+              ["Clients never on Cargora", `${d.clients_never} of ${d.clients_total}`, "users", "border-sky-100 bg-sky-50/60 dark:border-sky-500/20 dark:bg-sky-500/10", "text-sky-600 dark:text-sky-300", "text-slate-900 dark:text-slate-50"],
+              ["Reached Cargora", `${d.cargora_received}`, "target", "border-emerald-100 bg-emerald-50/60 dark:border-emerald-500/20 dark:bg-emerald-500/10", "text-emerald-600 dark:text-emerald-300", "text-slate-900 dark:text-slate-50"],
+            ] as const).map(([l, v, ic, box, icc, vc]) => (
+              <div key={l} className={`flex items-center gap-3 rounded-xl border p-3.5 ${box}`}>
+                <span className={icc}><Icon name={ic} className="h-8 w-8" /></span>
+                <div className="min-w-0"><p className={`text-2xl font-bold leading-tight tabular-nums ${vc}`}>{v}</p><p className="truncate text-xs text-slate-500 dark:text-slate-400">{l}</p></div>
+              </div>
             ))}
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <div className={card}><h3 className="mb-3 font-semibold">By branch</h3><Bars rows={d.by_branch} /></div>
-            <div className={card}><h3 className="mb-3 font-semibold">By shipment type</h3><Bars rows={d.by_stream} /></div>
+            <div className={card}><Heading icon="branch">By branch</Heading><Bars rows={d.by_branch} /></div>
+            <div className={card}><Heading icon="box">By shipment type</Heading><Bars rows={d.by_stream} /></div>
           </div>
           <p className="-mt-2 flex gap-4 text-xs text-slate-500"><span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-violet-600 align-[-1px]" />created by Cargora</span><span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm align-[-1px]" style={{ background: hatch }} />typed by hand</span></p>
 
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <div className={`${card} overflow-x-auto`}>
-              <h3 className="mb-2 font-semibold">Clients - most typed by hand first</h3>
+              <Heading icon="users" mb="mb-2">Clients - most typed by hand first</Heading>
               <table className="w-full text-sm">
                 <thead><tr className="text-left text-xs text-slate-500"><th className="py-1.5">Client</th><th className="text-right">In ERP</th><th className="text-right">Cargora</th><th className="text-right">By hand</th><th className="text-right">Share</th></tr></thead>
                 <tbody>{d.by_client.slice(0, 20).map((c) => (
@@ -97,7 +127,7 @@ export function CoverageReport({ tenantId }: { tenantId?: string }) {
             </div>
             <div className="grid gap-4">
               <div className={card}>
-                <h3 className="mb-2 font-semibold">Day by day</h3>
+                <Heading icon="calendar" mb="mb-2">Day by day</Heading>
                 {d.by_day.map((x) => (
                   <div key={x.day} className="flex items-center justify-between border-t border-slate-100 py-1 text-sm first:border-0 dark:border-slate-800">
                     <span>{x.day}</span><span className="tabular-nums text-slate-500">{x.cargora} of {x.erp}</span><Pill c={x.cargora} t={x.erp} />
@@ -115,7 +145,7 @@ export function CoverageReport({ tenantId }: { tenantId?: string }) {
           </div>
 
           <div className={`${card} overflow-x-auto`}>
-            <h3 className="mb-2 font-semibold">By branch and shipment type</h3>
+            <Heading icon="grid" mb="mb-2">By branch and shipment type</Heading>
             <table className="w-full text-sm">
               <thead><tr className="text-left text-xs text-slate-500"><th className="py-1.5">Branch · type</th><th className="text-right">In ERP</th><th className="text-right">Cargora</th><th className="text-right">By hand</th><th className="text-right">Share</th></tr></thead>
               <tbody>{d.by_branch.map((b) => (
