@@ -154,7 +154,7 @@ export function CthMasterDataPage() {
                 <div className="flex items-center gap-3">
                   <h2 className="text-2xl font-semibold text-slate-900 dark:text-slate-50">CTH Master</h2>
                   {data?.ready && data.attached && (
-                    <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-sm font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+                    <span className="rounded-lg bg-brand-50 px-2.5 py-1 text-sm font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
                       {data.total.toLocaleString()} {query ? "matching" : ""} {data.total === 1 ? "Record" : "Records"}
                     </span>
                   )}
@@ -195,7 +195,7 @@ export function CthMasterDataPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="bg-indigo-50/60 text-slate-800 dark:bg-slate-800/60 dark:text-slate-200">
+                  <tr className="bg-slate-50 text-slate-600">
                     <th className="w-20 px-6 py-3 font-semibold">S.No</th>
                     <SortHeader label="Part Code" active={sort.key === "part"} dir={sort.dir} onClick={() => toggleSort("part")} />
                     <SortHeader label="Description" active={sort.key === "description"} dir={sort.dir} onClick={() => toggleSort("description")} />
