@@ -122,7 +122,7 @@ not fix raises a "stuck job(s) need a person" alert. It never changes a value or
 process per side acts (Redis lock). Restart recovery at startup (`restart_resume.py`) is unchanged.
 
 ## Self-healing level 2: failure codes and safe retry
-Every failed ERP job gets a **failure code** (`jobs.failure_code`, `backend/app/core/failure_codes.py`),
+Every **currently failed** ERP job (gk2_status or status `failed`; a job that later went through loses its code) gets a **failure code** (`jobs.failure_code`, `backend/app/core/failure_codes.py`),
 read from what the run already wrote (reason + screen diagnosis) - the robot is not changed. Failures of
 the last 60 days are coded on the first pass; a job that fails again is coded again.
 
