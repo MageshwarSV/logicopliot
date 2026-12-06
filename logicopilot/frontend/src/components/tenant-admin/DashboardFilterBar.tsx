@@ -115,7 +115,7 @@ export function DashboardFilterBar({
   const quick = quickKeyFor(value.dateFrom, value.dateTo, allFrom);
 
   const fieldClass =
-    "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
+    "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
 
   return (
     <div className="mb-5 flex flex-wrap items-end gap-3">

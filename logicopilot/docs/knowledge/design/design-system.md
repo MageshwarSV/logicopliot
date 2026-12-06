@@ -150,8 +150,8 @@ Existing pages move over in batches, most used first; a restyle never changes be
 | Batch | Pages | Status |
 |---|---|---|
 | 1 | Jobs workspace: New Jobs, Missing Documents, ERP Failed, ERP Submitted (Jobs list), Duplicate Jobs | done |
-| 2 | Productivity & Growth, Executive Dashboard, Live Job Monitoring, Manager / Operator dashboards | next |
-| 3 | Users, Masters, Master Data | |
+| 2 | Productivity & Growth, Executive Dashboard, Live Job Monitoring, Manager / Operator dashboards, job activity chart | done |
+| 3 | Users, Masters, Master Data | next |
 | 4 | Finance, Support, Sales pages | |
 | 5 | Super Admin pages | |
 | 6 | Job screen (with Mageshwar) | |

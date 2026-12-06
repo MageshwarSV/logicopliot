@@ -1,7 +1,10 @@
 /** Tenant Admin > Live: today's shipments as they happen (refreshes every 30 seconds), and the TV
  *  screen links that show the same board on an office TV with no login (counts only). */
 import { useEffect, useState } from "react";
+import { Plus, Tv } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
+import { Button } from "../../components/ui/Button";
+import { SectionHeading } from "../../components/ui/SectionHeading";
 import * as api from "../../api/liveDashboard";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
@@ -28,16 +31,15 @@ export function LivePage() {
       {d ? <LiveBoard d={d} /> : !error && <p className="text-sm text-slate-500">Loading…</p>}
       {d && <p className="mt-2 text-xs text-slate-400">Updated {formatDateTime(d.updated_at)}</p>}
 
-      <section className="mt-8 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">TV screens</h2>
+      <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <SectionHeading icon={<Tv />} title="TV screens" className="mb-1" />
         <p className="mt-1 text-sm text-slate-500">Show this board on an office TV: open the screen link in the TV's browser and set it to full screen. The link needs no login, shows counts only (no client or staff names) and can be switched off or renewed at any time.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} aria-label="Screen name"
-            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900" />
-          <button type="button" className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700"
-            onClick={async () => { try { const s = await api.addScreen(name); show(s); void loadScreens(); } catch (e) { setError(apiError(e, "Could not add the screen.")); } }}>
-            Add a TV screen
-          </button>
+            className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
+          <Button onClick={async () => { try { const s = await api.addScreen(name); show(s); void loadScreens(); } catch (e) { setError(apiError(e, "Could not add the screen.")); } }}>
+            <Plus className="h-4 w-4" /> Add a TV screen
+          </Button>
         </div>
         {fresh && (
           <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">
@@ -57,7 +59,7 @@ export function LivePage() {
                 <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${s.enabled ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}>{s.enabled ? "on" : "off"}</span>
                 <span className="text-xs text-slate-500">{s.last_used_at ? `last shown ${formatDateTime(s.last_used_at)}` : "not opened yet"}</span>
                 <span className="ml-auto flex gap-2">
-                  <button type="button" className="text-xs font-semibold text-violet-700 hover:underline"
+                  <button type="button" className="text-xs font-semibold text-brand-700 hover:underline"
                     onClick={async () => { const r = await api.renewScreen(s.id); show(r); void loadScreens(); }}>New link</button>
                   <button type="button" className="text-xs font-semibold text-slate-600 hover:underline"
                     onClick={async () => { await api.setScreen(s.id, !s.enabled); void loadScreens(); }}>{s.enabled ? "Switch off" : "Switch on"}</button>
