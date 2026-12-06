@@ -6,13 +6,13 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
 from app.core.email_puller import get_last_cycle_status, pull_inbox, test_connection
-from app.models.user import OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
+from app.models.user import MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/email", tags=["email auto-pull"])
 
 
 @router.get("/status")
-def email_status(_: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN, OPERATOR))):
+def email_status(_: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN, OPERATOR, MANAGER))):
     """Check the mailbox connection and report total / unread counts."""
     return test_connection()
 
@@ -33,12 +33,12 @@ def email_poll_status(
 def email_pull(
     reexamine: bool = False,
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN, OPERATOR)),
+    user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN, OPERATOR, MANAGER)),
 ):
     """Pull unread messages and auto-create jobs for the customer the DOCUMENTS name.
 
     - Super Admin: all tenants' customers.
-    - Tenant Admin / Operator: their own tenant's customers - every mailbox connected and
+    - Tenant Admin / Operator / Manager: their own tenant's customers - every mailbox connected and
       assigned to it (see ConnectedMailbox), not just one person's own mail. A mailbox is
       never owned by one operator any more (see the Email Puller settings screen), so there
       is no narrower "my own mail" to restrict an operator's own press of this button to.

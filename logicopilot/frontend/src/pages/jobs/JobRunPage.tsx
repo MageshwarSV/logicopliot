@@ -782,14 +782,14 @@ export function JobRunPage() {
   // Production Support watches every customer's jobs read-only; its one action, Retry on a
   // failed job, is the Support bar at the top of the page (see supportRetry).
   const isSupport = user?.role === "support";
-  const readOnly = user?.role === "tenant_admin" || user?.role === "super_admin" || user?.role === "manager" || isSupport;
+  // A Manager works a job as Gate Keeper 1 does (2026-12-06), so it is not read-only here.
+  const readOnly = user?.role === "tenant_admin" || user?.role === "super_admin" || isSupport;
   // Correcting a value is separated from the rest of readOnly. An admin watching a job should
   // not upload documents, accept its cross-checks or submit its entry — those belong to the
   // operator the job is assigned to. But a Super Admin who can rewrite the whole template was
   // barred from fixing one misread value, which is the smallest and most obvious repair there
-  // is, and the person most likely to spot it. A Tenant Admin stays observing. Manager is
-  // strictly read-only, no exception — unlike Super Admin, never gets canEditValues.
-  const canEditValues = (!readOnly || user?.role === "super_admin") && user?.role !== "manager" && !isSupport;
+  // is, and the person most likely to spot it. A Tenant Admin stays observing.
+  const canEditValues = (!readOnly || user?.role === "super_admin") && !isSupport;
   // The step-by-step replay log, the ERP's internal URL and the progress bar are diagnostics
   // for whoever RECORDED the script — step numbers, selector names and timings mean nothing
   // to an operator, and the final-page URL exposes the ERP's internals. The operator is told

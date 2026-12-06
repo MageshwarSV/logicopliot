@@ -218,7 +218,7 @@ def archive_duplicate_email(
     duplicate_id: str,
     db: Session = Depends(get_db),
     scope=Depends(get_tenant_scope),
-    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN)),
+    user: User = Depends(require_role(OPERATOR, MANAGER, SUPER_ADMIN, TENANT_ADMIN, ADMIN)),
 ) -> DuplicateEmailOut:
     """It was a re-send. The row leaves the list but the kept mail stays, so Process Anyway
     still works from the Archived view if it turns out to be a separate shipment after all."""
@@ -244,7 +244,7 @@ def delete_duplicate_email(
     duplicate_id: str,
     db: Session = Depends(get_db),
     scope=Depends(get_tenant_scope),
-    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN)),
+    user: User = Depends(require_role(OPERATOR, MANAGER, SUPER_ADMIN, TENANT_ADMIN, ADMIN)),
 ) -> DuplicateEmailOut:
     """It really was a re-send. The row stays (so the same message arriving again is still
     recognised) but the kept copy of the mail goes - it is a full copy with every
@@ -273,7 +273,7 @@ def process_duplicate_email(
     duplicate_id: str,
     db: Session = Depends(get_db),
     scope=Depends(get_tenant_scope),
-    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN)),
+    user: User = Depends(require_role(OPERATOR, MANAGER, SUPER_ADMIN, TENANT_ADMIN, ADMIN)),
 ) -> DuplicateEmailOut:
     """It really is a separate shipment. Run the kept message through the ORDINARY pipeline -
     the same classification, the same extraction, the same everything a mail that had never

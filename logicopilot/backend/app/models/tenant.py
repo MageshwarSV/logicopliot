@@ -19,11 +19,11 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # with every tenant that existed before this was added), same rule UserTemplateAssignment
     # already uses: no rows recorded means no restriction.
     allowed_modes: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # Set on the Tenant Admin's "Masters" page: whether operator/gk2 users in this tenant get
-    # the normal read-and-write workflow, or are locked to read-only (same mechanism Manager
-    # always has). Shape: {"operator": bool, "gk2": bool} — a missing key or a null column
+    # Set on the Tenant Admin's "Masters" page: whether operator/gk2/manager users in this tenant
+    # get the normal read-and-write workflow, or are locked to read-only.
+    # Shape: {"operator": bool, "gk2": bool, "manager": bool} — a missing key or a null column
     # means read-and-write, so every tenant that existed before this was added is unaffected.
-    # "manager" never appears here: that role is always read-only, not a per-tenant choice.
+    # (Until 2026-12-06 Manager was always read-only and never appeared here.)
     role_write_enabled: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Set on the Tenant Admin's "Masters" page: whether a job of a given shipment type (a
     # MODES string, e.g. "Sea Import") must go through a GK2 user's review before the real ERP

@@ -47,14 +47,14 @@ def test_duplicate_name_in_same_tenant_rejected(client, db_session):
     assert resp.status_code == 409
 
 
-def test_manager_based_type_is_always_write_locked(client, db_session):
+def test_manager_based_type_keeps_its_write_switch(client, db_session):
     tenant = make_tenant(db_session)
     ta = make_user(db_session, role="tenant_admin", tenant=tenant, email="ta-ut3@example.com")
     login(client, ta.email)
 
     resp = client.post("/api/v1/user-types", json={"name": "Auditor", "base_role": "manager", "write_enabled": True})
     assert resp.status_code == 201, resp.text
-    assert resp.json()["write_enabled"] is False
+    assert resp.json()["write_enabled"] is True
 
 
 def test_invalid_base_role_rejected(client, db_session):
@@ -77,7 +77,7 @@ def test_update_write_enabled(client, db_session):
     assert resp.json()["write_enabled"] is False
 
 
-def test_update_manager_based_type_stays_locked(client, db_session):
+def test_update_manager_based_type_can_get_write(client, db_session):
     tenant = make_tenant(db_session)
     ta = make_user(db_session, role="tenant_admin", tenant=tenant, email="ta-ut6@example.com")
     login(client, ta.email)
@@ -85,7 +85,7 @@ def test_update_manager_based_type_stays_locked(client, db_session):
 
     resp = client.patch(f"/api/v1/user-types/{ut.id}", json={"write_enabled": True})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["write_enabled"] is False
+    assert resp.json()["write_enabled"] is True
 
 
 def test_delete_blocked_while_in_use(client, db_session):

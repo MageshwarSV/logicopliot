@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.deps import get_current_user, get_db, require_role
 from app.models.template_document import TemplateDocument
-from app.models.user import OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
+from app.models.user import MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
 from app.schemas.onboarding import DocumentDetailOut
 
 logger = logging.getLogger(__name__)
@@ -202,7 +202,7 @@ def get_document_page(
     document_id: str,
     page_number: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN, OPERATOR)),
+    user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN, OPERATOR, MANAGER)),
 ):
     document = db.get(TemplateDocument, document_id)
     if document is None:

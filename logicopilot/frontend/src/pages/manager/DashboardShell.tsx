@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { JobsOverview, isJobPending, isJobCompleted } from "../../components/JobsOverview";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
@@ -19,7 +18,6 @@ const ALL = "All";
  *  a manager can see who is carrying how much without opening the Jobs list and counting by
  *  hand. */
 export function ManagerDashboard() {
-  const navigate = useNavigate();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [operators, setOperators] = useState<User[]>([]);
   // Shipment-type tabs — every mode with at least one job, worked out from the jobs
@@ -87,8 +85,8 @@ export function ManagerDashboard() {
   return (
     <AppShell
       title="Manager"
-      subtitle="A read-only view of every job in the tenant."
-      actions={<Button size="sm" onClick={() => navigate("/jobs")}>Go to Jobs</Button>}
+      subtitle="Every job in your organization. Work jobs as an operator from Work as Operator (top) or Jobs."
+      actions={<Button size="sm" onClick={() => window.open("/jobs?category=new", "_blank", "noopener")}>Work as Operator ↗</Button>}
     >
       {/* Shipment-type tabs, no heading of their own - "All" plus one per mode actually
           shipped. Everything below (the boxes and the By User table) scopes to whichever

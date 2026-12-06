@@ -187,6 +187,7 @@ export function CreateUserModal({
           ...(role === "operator" || role === "gk2" ? { modes } : {}),
           ...(role === "operator" ? { template_ids: selectedTemplates } : {}),
           ...(role === "gk2" ? { assigned_operator_ids: selectedOperatorIds } : {}),
+          ...(role !== editUser.role ? { role } : {}),
         });
         if (printProfile && JSON.stringify(printProfile) !== printOriginal) {
           try {
@@ -227,10 +228,27 @@ export function CreateUserModal({
         <div>
           <p className="mb-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">User type</p>
           {isEdit ? (
-            <p className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
-              {typeLabel}
-              <span className="ml-2 text-xs text-slate-400">(cannot be changed after creation)</span>
-            </p>
+            // A user can be moved between the three built-in types (2026-12-06); a custom type is
+            // kept only while its own base role is kept.
+            <>
+              <select
+                value={selection}
+                onChange={(e) => setSelection(e.target.value as TypeSelection)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              >
+                {editUser?.user_type_id && selectedCustom && <option value={selection}>{selectedCustom.name}</option>}
+                {ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+              {editUser && role !== editUser.role && (
+                <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+                  The role changes to {ROLE_OPTIONS.find((r) => r.value === role)?.label} when you save.
+                  {role === "manager" ? " Templates and shipment modes are cleared - a Manager works every job." : ""}
+                  {role === "gk2" ? " Pick the templates this user reviews below." : ""}
+                </p>
+              )}
+            </>
           ) : (
             <select
               value={selection}
@@ -352,8 +370,9 @@ export function CreateUserModal({
 
         {role === "manager" && (
           <p className="text-xs text-slate-400">
-            A Manager sees every job in your organization — no templates or shipment modes to
-            assign, and no ability to approve, edit, or submit anything.
+            A Manager sees and works every job in your organization, as Gate Keeper 1 does (no
+            templates or shipment modes to assign), and also gets Reports, User Job Summary, ERP
+            Coverage and the Live dashboard.
           </p>
         )}
 

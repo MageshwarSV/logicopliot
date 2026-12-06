@@ -124,6 +124,9 @@ class UserUpdate(BaseModel):
     # None = leave as-is; a list (possibly empty) replaces which operators' jobs a gk2 user
     # may see/act on. Meaningless for every other role.
     assigned_operator_ids: list[str] | None = None
+    # None = leave as-is. A Tenant Admin may move a user between operator, gk2 and manager
+    # (2026-12-06); what the new role does not use (modes, templates, operators) is cleared.
+    role: str | None = None
 
     @field_validator("password")
     @classmethod

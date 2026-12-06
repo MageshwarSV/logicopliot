@@ -6,7 +6,7 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 # A custom type is always built ON one of these three — it borrows that role's entire
 # job-access behavior (operator's own-job template scoping, GK2's approval queue restricted
-# to assigned_modes, or Manager's tenant-wide read-only) and only relabels it with the
+# to assigned_modes, or Manager's whole-tenant access) and only relabels it with the
 # tenant's own name plus its own Read/Write rule. A truly independent access pattern would
 # need the job-access system rebuilt from scratch; this reuses what already exists.
 BASE_ROLES = ("operator", "gk2", "manager")
@@ -28,6 +28,5 @@ class UserType(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     base_role: Mapped[str] = mapped_column(String(20), nullable=False)
     # Same meaning as Tenant.role_write_enabled, just scoped to this one custom type instead
-    # of every user of that base role. A type based on manager is always locked to False —
-    # same permanent lock the Masters page already applies to Manager itself.
+    # of every user of that base role (a type based on manager too, since 2026-12-06).
     write_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

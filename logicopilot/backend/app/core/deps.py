@@ -7,7 +7,7 @@ from sqlalchemy.orm import Query, Session
 
 from app.core.security import TokenType, decode_token
 from app.db.session import SessionLocal
-from app.models.user import ADMIN, GK2, OPERATOR, SALES, SAAS_FINANCE, SUPER_ADMIN, SUPPORT, User
+from app.models.user import ADMIN, GK2, MANAGER, OPERATOR, SALES, SAAS_FINANCE, SUPER_ADMIN, SUPPORT, User
 
 ACCESS_TOKEN_COOKIE = "access_token"
 REFRESH_TOKEN_COOKIE = "refresh_token"
@@ -101,16 +101,16 @@ def require_role(*roles: str):
 
 def require_write_access(*roles: str):
     """Same role check as require_role, for use on WRITE endpoints only. Additionally: a
-    Tenant Admin can lock their operator/gk2 users to read-only on the "Masters" page
-    (Tenant.role_write_enabled) — the same restriction Manager always has, just made
-    optional and per-tenant for these two roles instead of fixed. A missing tenant, a
+    Tenant Admin can lock their operator/gk2/manager users to read-only on the "Masters" page
+    (Tenant.role_write_enabled). Since 2026-12-06 a Manager works jobs like Gate Keeper 1, so
+    the Manager follows the same switch (it used to be read-only always). A missing tenant, a
     missing key, or a null column all mean read-and-write, so this is a no-op for every
     tenant that existed before the setting did. Every other role passed in `roles` is
-    unaffected — only OPERATOR/GK2 are ever checked against the flag."""
+    unaffected — only OPERATOR/GK2/MANAGER are ever checked against the flag."""
     def dependency(user: User = Depends(get_current_user)) -> User:
         if user.role not in roles:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
-        if user.role in (OPERATOR, GK2):
+        if user.role in (OPERATOR, GK2, MANAGER):
             write_enabled = True
             if user.user_type_id is not None and user.user_type is not None:
                 # A custom type's own Write rule replaces the tenant-wide default for its

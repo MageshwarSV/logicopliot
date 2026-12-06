@@ -38,10 +38,9 @@ def create_user_type(
             status_code=status.HTTP_409_CONFLICT,
             detail=f'A user type named "{payload.name}" already exists.',
         )
-    # Manager's whole design is that it can never be given write access — a custom type
-    # built on manager inherits that same lock, same as the Masters page keeping Manager's
-    # own Write checkbox permanently disabled.
-    write_enabled = False if payload.base_role == "manager" else payload.write_enabled
+    # Since 2026-12-06 a Manager works jobs like Gate Keeper 1, so a type built on manager has
+    # its own Write switch like the others.
+    write_enabled = payload.write_enabled
     user_type = UserType(
         tenant_id=actor.tenant_id,
         name=payload.name,
@@ -65,7 +64,7 @@ def update_user_type(
     user_type = scoped_query(db, UserType, scope).filter(UserType.id == type_id).first()
     if user_type is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User type not found")
-    user_type.write_enabled = False if user_type.base_role == "manager" else payload.write_enabled
+    user_type.write_enabled = payload.write_enabled
     db.add(user_type)
     db.commit()
     db.refresh(user_type)

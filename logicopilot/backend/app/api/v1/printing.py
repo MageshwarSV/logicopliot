@@ -56,7 +56,7 @@ agent_router = APIRouter(prefix="/print-agent", tags=["print agent"])
 _admin = require_role(TENANT_ADMIN, SUPER_ADMIN)
 _watch = require_role(TENANT_ADMIN, SUPER_ADMIN, SUPPORT)       # monitoring + Retry (Production Support)
 _job_reader = require_role(OPERATOR, GK2, TENANT_ADMIN, SUPER_ADMIN, ADMIN, MANAGER)
-_job_sender = require_role(OPERATOR, GK2, TENANT_ADMIN, SUPER_ADMIN, ADMIN)
+_job_sender = require_role(OPERATOR, GK2, TENANT_ADMIN, SUPER_ADMIN, ADMIN, MANAGER)
 MAX_SEND_BYTES = 150 * 1024 * 1024
 
 AGENT_FILE = Path(__file__).resolve().parents[4] / "print-agent" / "cargora_print_agent.py"
