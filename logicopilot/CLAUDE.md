@@ -29,3 +29,16 @@ display_label - never hardcoded, never from an Excel file.
 The ERP robot (`backend/app/core/browser.py` and the ERP scripts), the job screen
 (`frontend/src/pages/jobs/JobRunPage.tsx`), the field editor and Template Settings are owned by
 Mageshwar: agree a change with him first.
+
+## Rule 4 - Design system (every new or changed page)
+Every page in every portal follows the Cargora design system:
+`logicopilot/docs/knowledge/design/design-system.md` (Knowledge Hub > Design System).
+
+- Read it before any screen work, and run its checklist before handing a page over.
+- One layout (`AppShell`), the design tokens in `frontend/src/index.css` (logo colours: `brand`,
+  `cyan`, `accent`, `ink`; status emerald / amber / rose / violet), Inter, and Lucide icons only.
+- Build from `frontend/src/components/ui/`. No hex colours or arbitrary colour classes, no
+  hand-styled buttons / tables / cards, no one-off SVG icons, no new `dark:` classes (light mode only).
+- Only the sidebar colour, the portal name and the role's menu differ between portals.
+- A restyle never changes a page's behaviour, permissions or data.
+- A better design idea goes into the shared tokens / components, not into one page.

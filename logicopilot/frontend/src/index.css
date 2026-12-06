@@ -1,7 +1,44 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+  /* Inter, self-hosted (@fontsource-variable/inter, loaded in main.tsx) - no call to Google. */
+  --font-sans: "Inter Variable", "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+
+  /* ---- Cargora design tokens (docs/knowledge/design/design-system.md) ------------------
+     Colours come from the Cargora logo. Use these names, never a hex code in a className.
+     brand  = primary (buttons, links, active tab)     cyan   = secondary
+     accent = highlight / important action (orange)    ink    = headings (logo navy)
+     Status keeps emerald (success), amber (warning), rose (error), violet (info).
+     portal-* = the sidebar colour of each portal (SaaS Admin can change them, Step 3). */
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe7ff;
+  --color-brand-200: #bcd3ff;
+  --color-brand-300: #8eb5ff;
+  --color-brand-400: #5a8dff;
+  --color-brand-500: #2f6bff;
+  --color-brand-600: #0a5bf5;
+  --color-brand-700: #0848c4;
+  --color-brand-800: #0c3a99;
+  --color-brand-900: #0f2f75;
+
+  --color-accent-50: #fff4ec;
+  --color-accent-100: #ffe4d0;
+  --color-accent-200: #ffc59c;
+  --color-accent-300: #ff9f5e;
+  --color-accent-400: #fb8126;
+  --color-accent-500: #f86800;
+  --color-accent-600: #db5800;
+  --color-accent-700: #b54800;
+
+  --color-ink: #0b1b3f;
+
+  --color-portal-saas: #0a4fd6;
+  --color-portal-tenant: #0f1b3d;
+  --color-portal-operations: #3730a3;
+  --color-portal-finance: #166534;
+  --color-portal-support: #3b4a6b;
+  --color-portal-product: #5b21b6;
+  --color-portal-sales: #c2410c;
 
   /* Tailwind v4's built-in palette is defined in oklch(), a color format only Chrome/Edge
      111+, Firefox 113+ and Safari 15.4+ (all 2023+) understand. A browser that predates that
@@ -106,17 +143,16 @@
   --color-orange-900: #7c2d12;
   --color-orange-950: #431407;
 
-  --color-cyan-50: #ecfeff;
-  --color-cyan-100: #cffafe;
-  --color-cyan-200: #a5f3fc;
-  --color-cyan-300: #67e8f9;
-  --color-cyan-400: #22d3ee;
-  --color-cyan-500: #06b6d4;
-  --color-cyan-600: #0891b2;
-  --color-cyan-700: #0e7490;
-  --color-cyan-800: #155e75;
-  --color-cyan-900: #164e63;
-  --color-cyan-950: #083344;
+  --color-cyan-50: #e6f8ff;
+  --color-cyan-100: #c6efff;
+  --color-cyan-200: #94e2fe;
+  --color-cyan-300: #57d0fc;
+  --color-cyan-400: #1fbdf9;
+  --color-cyan-500: #00b0f8;
+  --color-cyan-600: #008fd1;
+  --color-cyan-700: #0072a8;
+  --color-cyan-800: #005a85;
+  --color-cyan-900: #003f5e;
 
   --color-sky-50: #f0f9ff;
   --color-sky-100: #e0f2fe;

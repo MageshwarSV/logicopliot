@@ -30,7 +30,7 @@ function BookIcon(props: SVGProps<SVGSVGElement>) {
 const CATEGORY_ICON: Record<string, (p: SVGProps<SVGSVGElement>) => ReactNode> = {
   architecture: LayersIcon, modules: BriefcaseIcon, workflows: ArrowRightIcon, "business-logic": CheckBadgeIcon,
   integrations: CodeIcon, operations: GearIcon, product: DocumentIcon, "user-guides": UsersIcon,
-  business: ChartBarIcon, decisions: TargetIcon, admin: GearIcon,
+  business: ChartBarIcon, decisions: TargetIcon, admin: GearIcon, design: LayersIcon,
 };
 const CATEGORY_TONE: Record<string, string> = {
   architecture: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
@@ -44,12 +44,13 @@ const CATEGORY_TONE: Record<string, string> = {
   business: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
   decisions: "bg-lime-50 text-lime-800 dark:bg-lime-500/10 dark:text-lime-300",
   admin: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  design: "bg-brand-50 text-brand-700",
 };
 const CATEGORY_LABEL: Record<string, string> = {
   architecture: "Architecture", modules: "Modules & Features", workflows: "Workflows",
   "business-logic": "Business Logic & Rules", integrations: "APIs & Integrations", operations: "Deployment & Operations",
   product: "Product Documentation", "user-guides": "User Guides", business: "Business & Marketing",
-  decisions: "Design Decisions", admin: "Admin & Settings",
+  decisions: "Design Decisions", admin: "Admin & Settings", design: "Design System",
 };
 
 function initials(name: string) {
@@ -81,7 +82,7 @@ function KbLayout({ section, children }: { section: string; children: ReactNode 
   const [q, setQ] = useState("");
   const nav: { to: string; label: string; Icon: (p: SVGProps<SVGSVGElement>) => ReactNode; key: string }[] = [
     { to: "/knowledge", label: "Home", Icon: BookIcon, key: "home" },
-    ...["architecture", "modules", "workflows", "business-logic", "integrations", "operations", "product", "user-guides", "business", "decisions"]
+    ...["architecture", "modules", "workflows", "business-logic", "integrations", "operations", "product", "user-guides", "business", "decisions", "design"]
       .map((c) => ({ to: `/knowledge/c/${c}`, label: CATEGORY_LABEL[c], Icon: CATEGORY_ICON[c], key: `c:${c}` })),
   ];
   const live = [

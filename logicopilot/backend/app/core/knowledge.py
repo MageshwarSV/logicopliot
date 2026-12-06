@@ -43,6 +43,7 @@ CATEGORIES = {
     "user-guides": "User Guides",
     "business": "Business & Marketing",
     "decisions": "Design Decisions",
+    "design": "Design System",
     "admin": "Admin & Settings",
 }
 

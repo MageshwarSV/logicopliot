@@ -1,0 +1,144 @@
+---
+title: Cargora design system (the UI rule book)
+category: design
+module: design-system
+owner: Senthil
+status: ready
+summary: One look for every portal - layout, colours, Inter, Lucide icons, buttons, cards, tables, filters, status colours, spacing - and the checklist every new or changed page must pass.
+---
+# Cargora design system
+
+## The rule
+Every page in every portal is built from **the same layout, design tokens and shared components**.
+Only the **left sidebar colour**, the **portal name** under the logo and the **role's menu** change
+from portal to portal. A new page follows this book from its first commit, and a changed page is
+moved onto it while it is being changed - design is never a separate round of fixes afterwards.
+
+Decided 2026-12-06 (Option C). Light mode only. Printed forms (dockets, letterheads, bond pack)
+copy the customer's paper and are outside this book; so are the phone apps.
+
+## Portals and their sidebar colour
+Set centrally by the SaaS Admin (one colour per portal; users and customers cannot change it). The
+colour is looked up as *customer override (later) → portal setting → default*, so customer branding
+can be added without rebuilding anything.
+
+| Portal | Who | Default sidebar | Token |
+|---|---|---|---|
+| SaaS Admin | Super Admin | Brand Blue | `portal-saas` |
+| Tenant Admin | Tenant Admin | Dark Navy | `portal-tenant` |
+| Operations | Gate Keeper 1, Gate Keeper 2, Manager, Admin; a Tenant Admin's Jobs tab | Indigo | `portal-operations` |
+| Finance | SaaS Finance | Green | `portal-finance` |
+| Support | Production Support | Slate Blue | `portal-support` |
+| Product | Skill Studio, Knowledge Hub | Purple | `portal-product` |
+| Sales | Sales | Orange | `portal-sales` |
+
+## Layout
+- One shell for every portal: `components/AppShell.tsx`. Sidebar 256 px: logo (`BrandLogo`), the
+  portal pill, the role's menu, the user menu at the bottom.
+- Top bar: page title + one-line subtitle on the left; search, notifications and the page's own
+  buttons on the right. The main action is the right-most button.
+- Content on the light page background (`bg-slate-50`), padding `p-6 lg:p-8`, sections `gap-6`,
+  items inside a card `gap-4`.
+- Order on a page: number boxes → tabs → filter bar → table / cards.
+- Labels on screen come from the template's `display_label` - never hard-coded (team rule 2).
+
+## Colours (tokens in `frontend/src/index.css`)
+Never write a hex code or an arbitrary colour in a className - use the token names.
+
+| Use | Token |
+|---|---|
+| Primary - main buttons, links, active tab, focus ring | `brand-600` (hover `brand-700`, tint `brand-50`) |
+| Secondary - charts, info highlights | `cyan-500` |
+| Highlight - the one important action on a page, "new" | `accent-500` (orange) |
+| Headings | `ink` |
+| Body text / muted text | `slate-700` / `slate-500` |
+| Borders / dividers | `slate-200` |
+| Page background / card | `slate-50` / `white` |
+| Success | `emerald-600` on `emerald-50` |
+| Warning | `amber-700` on `amber-50` |
+| Error | `rose-600` on `rose-50` |
+| Info / duplicate | `violet-600` on `violet-50` |
+
+Indigo and violet are **not** primary colours any more (indigo is only the Operations sidebar).
+
+### Fixed status colours
+| Status | Colour |
+|---|---|
+| Draft, Unassigned | slate |
+| In Review, Waiting, Pending | amber |
+| Ready, Approved, In progress | brand |
+| ERP Submitted, Done, Completed | emerald |
+| Failed, Rejected, Error | rose |
+| Duplicate, Info | violet |
+| Missing documents | accent (orange) |
+
+## Typography - Inter
+| Element | Classes |
+|---|---|
+| Page title | `text-2xl font-bold text-ink` |
+| Section / card heading | `text-base font-semibold text-ink` |
+| Body | `text-sm text-slate-700` |
+| Label above a field | `text-xs font-medium text-slate-600` |
+| Small / help text | `text-xs text-slate-500` |
+| Big number (number box) | `text-2xl font-bold tabular-nums` |
+
+## Spacing, corners, shadows
+- Spacing in steps of 4 px (Tailwind 1 = 4 px): 2, 3, 4, 6, 8.
+- Corners: cards, boxes, tables, pop-ups `rounded-xl`; buttons, inputs, selects `rounded-lg`;
+  pills and badges `rounded-full`.
+- One shadow for raised things: `shadow-sm`; pop-ups `shadow-xl`. No other shadows.
+
+## Components
+Use the shared component; write a new one in `components/ui/` only when none fits, then use it
+everywhere. (Step 2 of the plan completes the kit and adds a showcase page.)
+
+| Need | Component | Notes |
+|---|---|---|
+| Button | `ui/Button` | kinds: primary (brand), secondary (outline), ghost, danger; sizes sm / md |
+| Card | `ui/Card` | white, `rounded-xl`, `border-slate-200`, padding 4-5 |
+| Number box | StatCard (Step 2) | tinted icon circle + big number + label, as on Productivity & Growth |
+| Table | `ui/DataTable` | light header row, sorting, empty state, page numbers, Excel download |
+| Tabs | pill tabs | All / Air Import / ... with the shipment-type icons |
+| Filters | FilterBar (Step 2) | date quick picks from `utils/dateRanges` (Today ... This Month, Custom), customer, branch, assignee |
+| Status / tag | `ui/Badge` | colours from the status table above |
+| Form field | `ui/Input`, select | label above, help text below, error in rose |
+| Pop-up | `ui/Modal` | title, body, buttons bottom-right (primary last) |
+| Empty page | EmptyState (Step 2) | icon, one line why, one action |
+| Logo | `BrandLogo` | from `src/brand.ts` + `public/brand/` only |
+
+## Icons - Lucide only
+- `lucide-react`, size 16 (inline, buttons) or 20 (menus, headings), stroke 1.75.
+- No new hand-drawn `<svg>` icons and no other icon set. Older icon sets are replaced during migration.
+
+## Wording
+Shipment Type (never "Stream"), skill (never "rule"), Role (never "User type"). Short labels, sentence
+case, no jargon a customs broker would not use.
+
+## Don'ts
+- No hex colours, `style={{ color }}`, or arbitrary classes like `bg-[#123456]`.
+- No hand-styled `<button>`, `<table>` or card divs when a shared component exists.
+- No new icon set, no one-off SVG icons, no new fonts.
+- No `dark:` classes in new code (light mode only).
+- No page-specific layout shell.
+
+## Checklist - before a page is handed over
+1. Built inside `AppShell`; title + subtitle in the top bar.
+2. Only tokens - no hex, no arbitrary colours.
+3. Buttons, cards, tables, badges, inputs, pop-ups from `components/ui`.
+4. Icons from Lucide; sizes 16 / 20.
+5. Status colours from the table above.
+6. Spacing and corners as above; one shadow.
+7. Labels from the template; wording rules kept.
+8. Nothing of the page's behaviour, permissions or data changed by a restyle.
+9. Knowledge Hub page updated in the same commit (team rule 1).
+
+## Where in the code
+| What | Where |
+|---|---|
+| Tokens (colours, font) | `frontend/src/index.css` (`@theme`) |
+| Font | `@fontsource-variable/inter`, imported in `frontend/src/main.tsx` |
+| Icons | `lucide-react` |
+| Logo | `frontend/src/brand.ts`, `frontend/public/brand/`, `components/BrandLogo.tsx` |
+| Shell | `frontend/src/components/AppShell.tsx` |
+| Components | `frontend/src/components/ui/` |
+| Date quick picks | `frontend/src/utils/dateRanges.ts` |
