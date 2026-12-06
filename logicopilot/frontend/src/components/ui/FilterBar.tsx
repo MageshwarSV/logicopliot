@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { DATE_PRESETS, presetRange } from "../../utils/dateRanges";
 
-const control = "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30";
+// No width here: each use sets its own (a width in two places fights - the fields then stack).
+const control = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30";
 
 /** The filter row above a list (design system): fields side by side in a white card, a Reset
  *  link at the end. Put FilterField / DateRangeFilter inside. */
@@ -28,7 +29,7 @@ export function FilterField({ label, children, width = "w-48" }: { label: string
 
 /** A plain select styled for a FilterBar. */
 export function FilterSelect(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={`${control} ${props.className ?? ""}`} />;
+  return <select {...props} className={`${control} w-full ${props.className ?? ""}`} />;
 }
 
 /** Job date: quick picks (Today ... Last Month, Custom; weeks start on Monday) plus from / to.
@@ -45,14 +46,14 @@ export function DateRangeFilter({ from, to, preset, onChange, label = "Job date"
   return (
     <div className={inline ? "flex flex-wrap items-center gap-3" : "flex flex-col gap-1.5"}>
       <span className={inline ? "text-sm font-semibold text-ink" : "text-xs font-medium text-slate-600"}>{label}</span>
-      <div className="flex flex-wrap items-center gap-2">
-        <select aria-label={`${label} range`} value={preset} className={`${control} w-36`}
+      <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+        <select aria-label={`${label} range`} value={preset} className={`${control} w-40 shrink-0`}
           onChange={(e) => { const r = presetRange(e.target.value); onChange(r ? r[0] : from, r ? r[1] : to, e.target.value); }}>
           {DATE_PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
-        <input type="date" aria-label="From" value={from} className={`${control} w-40`} onChange={(e) => onChange(e.target.value, to, "custom")} />
+        <input type="date" aria-label="From" value={from} className={`${control} w-40 shrink-0`} onChange={(e) => onChange(e.target.value, to, "custom")} />
         <span className="text-sm font-medium text-slate-600">to</span>
-        <input type="date" aria-label="To" value={to} min={from} className={`${control} w-40`} onChange={(e) => onChange(from, e.target.value, "custom")} />
+        <input type="date" aria-label="To" value={to} min={from} className={`${control} w-40 shrink-0`} onChange={(e) => onChange(from, e.target.value, "custom")} />
       </div>
     </div>
   );
