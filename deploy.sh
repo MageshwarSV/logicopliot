@@ -25,6 +25,10 @@
 #   RUN_MIGRATIONS=0   this server does not run alembic (only ONE server of a split should)
 #   BACKEND_HOST=...   the backend listens on this IP, not 127.0.0.1 (health check)
 #   BUILD_FRONTEND=0   this server serves no website (no frontend build, no frontend pm2 app)
+# and one step that is OFF unless switched on:
+#   RUN_WHATSAPP=1     this server runs the WhatsApp BI worker (logicopilot/whatsapp-worker/,
+#                      pm2 app <prefix>-whatsapp). Needs REDIS_URL, WHATSAPP_WORKER_SECRET and
+#                      WHATSAPP_BACKEND_URL in backend/.env.
 #
 set -euo pipefail
 
@@ -58,6 +62,7 @@ RUN_MIGRATIONS="${RUN_MIGRATIONS:-1}"
 # whose backend listens on its private (WireGuard) IP, e.g. BACKEND_HOST=10.50.0.3 in deploy.env.
 BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
 BUILD_FRONTEND="${BUILD_FRONTEND:-1}"
+RUN_WHATSAPP="${RUN_WHATSAPP:-0}"
 
 # Which pm2 apps THIS checkout owns. Derived from the checkout's own directory name, not
 # hardcoded - /root/logicopilot gives logicopilot-backend/-frontend exactly as before, and
@@ -72,6 +77,7 @@ BUILD_FRONTEND="${BUILD_FRONTEND:-1}"
 APP_PREFIX="${APP_PREFIX:-$(basename "$ROOT")}"
 BACKEND_APP="${BACKEND_APP:-$APP_PREFIX-backend}"
 FRONTEND_APP="${FRONTEND_APP:-$APP_PREFIX-frontend}"
+WHATSAPP_APP="${WHATSAPP_APP:-$APP_PREFIX-whatsapp}"
 CHECK=${1:-}
 
 cd "$ROOT"
@@ -255,6 +261,21 @@ if [ "$BUILD_FRONTEND" = "1" ]; then
   curl -fsS -m 3 "http://127.0.0.1:$FRONTEND_PORT" >/dev/null 2>&1 \
     && echo "     frontend OK on :$FRONTEND_PORT" \
     || echo "     *** frontend not answering - check: pm2 logs $FRONTEND_APP"
+fi
+
+if [ "$RUN_WHATSAPP" = "1" ]; then
+  say "WhatsApp BI worker ($WHATSAPP_APP)"
+  cd "$APP/whatsapp-worker"
+  npm ci --omit=dev --silent 2>&1 | tail -3 || npm install --omit=dev --silent 2>&1 | tail -3
+  if pm2 describe "$WHATSAPP_APP" >/dev/null 2>&1; then
+    pm2 restart "$WHATSAPP_APP" --update-env >/dev/null
+  else
+    pm2 start src/index.js --name "$WHATSAPP_APP" --cwd "$APP/whatsapp-worker" --kill-timeout 15000 >/dev/null
+    pm2 save >/dev/null 2>&1 || true
+  fi
+  sleep 3
+  pm2 list --no-color | grep -E "$WHATSAPP_APP" | sed 's/^/     /'
+  cd "$ROOT"
 fi
 
 MODELS_AFTER="$(ai_models)"

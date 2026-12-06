@@ -7,6 +7,7 @@ import { superAdminFeatures, SUPER_ADMIN_FEATURE_GROUPS } from "../features/regi
 import * as jobsApi from "../api/jobs";
 import * as duplicateEmailsApi from "../api/duplicateEmails";
 import * as printingApi from "../api/printing";
+import * as waApi from "../api/biWhatsapp";
 import * as mySkillsApi from "../api/mySkills";
 import { NotificationBell } from "./NotificationBell";
 import { ErpBranchButton } from "./ErpBranchButton";
@@ -20,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { MessageCircle, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
 
@@ -242,6 +243,15 @@ export function AppShell({
     const t = window.setInterval(load, 30000);
     return () => { alive = false; window.clearInterval(t); };
   }, [showsJobCategories]);
+
+  // WhatsApp Reports: the Tenant Admin's link only once the SaaS Admin has allowed it.
+  const [waAllowed, setWaAllowed] = useState(false);
+  useEffect(() => {
+    if (user?.role !== "tenant_admin") return;
+    let alive = true;
+    waApi.getSettings().then((s) => { if (alive) setWaAllowed(s.allowed); }).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.role]);
 
   // Office printing: the Tenant Admin's "Printers" link only once the SaaS Admin has allowed it.
   const [printingAllowed, setPrintingAllowed] = useState(false);
@@ -553,6 +563,11 @@ export function AppShell({
                       {printingProblems > 0 && (
                         <span title="Printing needs attention" className="rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white">{printingProblems}</span>
                       )}
+                    </Link>
+                  )}
+                  {waAllowed && (
+                    <Link to="/tenant-admin/whatsapp-reports" className={navClass("/tenant-admin/whatsapp-reports")}>
+                      <MessageCircle className="h-4 w-4 shrink-0" /> <span className="min-w-0 flex-1 truncate">WhatsApp Reports</span>
                     </Link>
                   )}
 

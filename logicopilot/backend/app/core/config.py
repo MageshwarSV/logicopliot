@@ -171,6 +171,12 @@ class Settings(BaseSettings):
     # logical DB of its OWN - .28 already runs another app on db0 - e.g.
     #   REDIS_URL=redis://127.0.0.1:6379/3
     redis_url: str = ""
+    # WhatsApp BI Snapshots (app/core/bi_queue.py, logicopilot/whatsapp-worker/). The worker
+    # authenticates to /internal/wa with this secret (empty = the feature cannot connect).
+    whatsapp_worker_secret: str = ""
+    # Test mode: comma-separated WhatsApp group ids (…@g.us). When set, nothing is ever sent to any
+    # other group - set on SIT; empty on production (ticked groups only).
+    whatsapp_test_groups: str = ""
 
     # Sales portal collecting agent (app/core/sales_collector.py): Google Places API (New) key -
     # empty = the Google part is off. Each run stops after this many Google searches (cost cap).
