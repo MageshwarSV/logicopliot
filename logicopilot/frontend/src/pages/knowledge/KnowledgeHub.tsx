@@ -218,9 +218,9 @@ async function drawDiagrams(root: HTMLElement) {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"));
   if (!blocks.length) return;
   const { default: mermaid } = await import("mermaid");
-  const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  const dark = false;              // light mode only (design system)
   mermaid.initialize({
-    startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "base",
+    startOnLoad: false, securityLevel: "strict", theme: "base",
     fontFamily: "inherit",
     // Plain SVG text, not HTML inside the drawing: the sanitizer below keeps SVG text but
     // strips HTML labels, which left every box empty.

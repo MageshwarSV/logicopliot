@@ -14,13 +14,19 @@ Only the **left sidebar colour**, the **portal name** under the logo and the **r
 from portal to portal. A new page follows this book from its first commit, and a changed page is
 moved onto it while it is being changed - design is never a separate round of fixes afterwards.
 
-Decided 2026-12-06 (Option C). Light mode only. Printed forms (dockets, letterheads, bond pack)
+Decided 2026-12-06 (Option C). Light mode only - `dark:` classes never apply (index.css
+`@custom-variant dark`), even on a computer set to dark mode. Printed forms (dockets, letterheads, bond pack)
 copy the customer's paper and are outside this book; so are the phone apps.
 
 ## Portals and their sidebar colour
-Set centrally by the SaaS Admin (one colour per portal; users and customers cannot change it). The
-colour is looked up as *customer override (later) → portal setting → default*, so customer branding
-can be added without rebuilding anything.
+Set centrally by the SaaS Admin in **Platform Settings > Design System > Portal menu colours**
+(one colour per portal, from a fixed palette of dark colours that keep white text readable; users
+and customers cannot change it). Saved in `system_settings.portal_themes`; every signed-in user reads
+it through `GET /portal-themes`, only the SaaS Admin saves it (`PUT /portal-themes`). The colour is
+looked up as *customer override (later) → portal setting → default*
+(`backend/app/core/portal_themes.resolve`), so customer branding can be added without rebuilding
+anything. The sidebar shows the logo, a pill with the portal name, the menu and an avatar in a
+lighter shade of the portal colour; a page with its own rail (the job screen) keeps a light rail.
 
 | Portal | Who | Default sidebar | Token |
 |---|---|---|---|
@@ -33,7 +39,7 @@ can be added without rebuilding anything.
 | Sales | Sales | Orange | `portal-sales` |
 
 ## Layout
-- One shell for every portal: `components/AppShell.tsx`. Sidebar 256 px: logo (`BrandLogo`), the
+- One shell for every portal: `components/AppShell.tsx` (portal and colour: `utils/portal.ts`). Sidebar 256 px: logo (`BrandLogo`), the
   portal pill, the role's menu, the user menu at the bottom.
 - Top bar: page title + one-line subtitle on the left; search, notifications and the page's own
   buttons on the right. The main action is the right-most button.

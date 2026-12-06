@@ -55,7 +55,7 @@ export function StatCard({
     <Card
       className={`flex h-full min-h-[92px] items-center gap-4 p-5 ${tinted ? STAT_CARD_WASH[tone] : ""} ${
         onClick ? "cursor-pointer transition-colors hover:border-slate-300 dark:hover:border-slate-700" : ""
-      } ${active ? "ring-2 ring-indigo-500 dark:ring-indigo-400" : ""}`}
+      } ${active ? "ring-2 ring-brand-500" : ""}`}
       onClick={onClick}
       role={onClick ? "button" : undefined}
       tabIndex={onClick ? 0 : undefined}

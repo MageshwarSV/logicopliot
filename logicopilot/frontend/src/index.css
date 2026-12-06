@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Light mode only (design system, 2026-12-06): `dark:` classes apply only under a .dark class,
+   which the app never sets - so a computer set to dark mode still sees the light design. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   /* Inter, self-hosted (@fontsource-variable/inter, loaded in main.tsx) - no call to Google. */
   --font-sans: "Inter Variable", "Inter", system-ui, "Segoe UI", Roboto, sans-serif;

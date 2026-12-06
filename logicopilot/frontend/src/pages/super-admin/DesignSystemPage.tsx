@@ -1,10 +1,12 @@
 /** SaaS Admin > Platform Settings > Design System: every approved building block, live, as the
  *  reference for anyone building or changing a page (docs/knowledge/design/design-system.md). */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle, CheckCircle2, Copy, Download, FileText, Inbox, Layers, Plane, PlaneLanding, Plus,
-  Search, Ship, ShipWheel, Sparkles, Users,
+  Check, Palette, Search, Ship, ShipWheel, Sparkles, Users,
 } from "lucide-react";
+import { getPortalThemes, savePortalThemes, type PortalThemes } from "../../api/portalThemes";
+import { setPortalThemes } from "../../utils/portal";
 import { AppShell } from "../../components/AppShell";
 import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/Button";
@@ -42,6 +44,54 @@ const ROWS = [
   { job: "JOB-29052F", bl: "618-22314455", status: "Duplicate", who: "Ajay" },
 ];
 
+/** SaaS Admin: the sidebar colour of each portal. Everyone in a portal sees the same colour. */
+function PortalColours() {
+  const [data, setData] = useState<PortalThemes | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { getPortalThemes().then((d) => { setData(d); setDraft(d.themes); }).catch(() => setMsg("Could not load the portal colours.")); }, []);
+  if (!data) return <p className="text-sm text-slate-500">{msg || "Loading..."}</p>;
+  const changed = Object.keys(draft).some((k) => draft[k] !== data.themes[k]);
+  const save = async () => {
+    setSaving(true); setMsg("");
+    try {
+      const d = await savePortalThemes(draft);
+      setData(d); setDraft(d.themes); setPortalThemes(d.themes);
+      setMsg("Saved - every portal's sidebar now shows its colour.");
+    } catch {
+      setMsg("Could not save the colours.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="grid gap-3">
+      {Object.entries(data.portals).map(([key, name]) => (
+        <div key={key} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
+          <span className="h-8 w-8 shrink-0 rounded-lg" style={{ background: draft[key] }} />
+          <span className="w-40 text-sm font-medium text-ink">{name}</span>
+          <div className="flex flex-wrap gap-1.5">
+            {Object.entries(data.palette).map(([label, hex]) => (
+              <button key={hex} type="button" title={label} aria-label={`${name}: ${label}`} onClick={() => setDraft({ ...draft, [key]: hex })}
+                className={`flex h-7 w-7 items-center justify-center rounded-md ring-offset-2 ${draft[key] === hex ? "ring-2 ring-brand-600" : ""}`} style={{ background: hex }}>
+                {draft[key] === hex && <Check className="h-4 w-4 text-white" />}
+              </button>
+            ))}
+          </div>
+          {draft[key] !== data.defaults[key] && (
+            <button type="button" className="text-xs font-medium text-brand-600 hover:text-brand-700" onClick={() => setDraft({ ...draft, [key]: data.defaults[key] })}>Default</button>
+          )}
+        </div>
+      ))}
+      <div className="flex items-center gap-3">
+        <Button onClick={save} isLoading={saving} disabled={!changed}>Save colours</Button>
+        {msg && <span className="text-sm text-slate-600">{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 export function DesignSystemPage() {
   const [tab, setTab] = useState("all");
   const [r] = useState(() => presetRange("this_month")!);
@@ -51,6 +101,11 @@ export function DesignSystemPage() {
   return (
     <AppShell title="Design System" subtitle="The approved building blocks. Every page is made from these - see Knowledge Hub > Design System for the rules.">
       <div className="grid gap-6">
+        <Block title="Portal menu colours" code="SaaS Admin setting · /portal-themes">
+          <p className="mb-4 flex items-center gap-2 text-sm text-slate-600"><Palette className="h-4 w-4 text-brand-600" /> The sidebar colour of each portal. Everyone in a portal sees the same colour; users and customers cannot change it.</p>
+          <PortalColours />
+        </Block>
+
         <Block title="Logo" code="BrandLogo · src/brand.ts">
           <div className="flex flex-wrap items-center gap-8">
             <BrandLogo size={56} />
@@ -69,7 +124,7 @@ export function DesignSystemPage() {
             <Swatch cls="bg-rose-600" name="Error - rose-600" hex="#E11D48" />
             <Swatch cls="bg-violet-600" name="Info - violet-600" hex="#7C3AED" />
           </div>
-          <p className="mb-3 mt-6 text-xs font-medium text-slate-600">Portal sidebar colours (SaaS Admin sets them - Step 3)</p>
+          <p className="mb-3 mt-6 text-xs font-medium text-slate-600">Default portal sidebar colours (change them above)</p>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Swatch cls="bg-portal-saas" name="SaaS Admin" hex="Brand Blue" />
             <Swatch cls="bg-portal-tenant" name="Tenant Admin" hex="Dark Navy" />
@@ -101,7 +156,6 @@ export function DesignSystemPage() {
             <Button size="sm">Small</Button>
             <Button isLoading>Saving</Button>
           </div>
-          <p className="mt-3 text-xs text-slate-500">Primary turns logo blue in Step 3, together with the sidebars.</p>
         </Block>
 
         <Block title="Number boxes" code="ui/Card StatCard tinted tone icon">

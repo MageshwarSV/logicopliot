@@ -11,9 +11,6 @@ export function FinanceVizStyles() {
   return (
     <style>{`
       .fin-viz { --fv-s1:#257de0; --fv-s2:#f47230; --fv-s3:#00b894; --fv-s4:#f2a600; --fv-cmp:#9aa3af; --fv-grid:#e5e7eb; --fv-surface:#ffffff; }
-      @media (prefers-color-scheme: dark) {
-        .fin-viz { --fv-s1:#338ced; --fv-s2:#e76624; --fv-s3:#00a888; --fv-s4:#d28e05; --fv-cmp:#6b7280; --fv-grid:#334155; --fv-surface:#0f172a; }
-      }
     `}</style>
   );
 }
