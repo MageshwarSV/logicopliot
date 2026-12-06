@@ -74,3 +74,12 @@ def test_counts_per_code(db_session):
     _failed_job(db_session, STUCK, "results list is empty, quotation", ref="JOB-F3")
     rows = {r["code"]: r["count"] for r in fc.counts(db_session, 7)}
     assert rows.get("quotation_not_found") == 1
+
+
+def test_a_job_that_went_through_loses_its_code(db_session):
+    j = _failed_job(db_session, "Completed - 1 step(s) failed along the way but the run recovered", ref="JOB-F4")
+    j.gk2_status = "submitted"
+    db_session.commit()
+    fc.code_failed_jobs(db_session, now=NOW)
+    db_session.refresh(j)
+    assert j.failure_code is None

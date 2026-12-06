@@ -100,13 +100,26 @@ def _aware(d: datetime | None) -> datetime | None:
     return d.replace(tzinfo=timezone.utc) if d is not None and d.tzinfo is None else d
 
 
+def failed_now(job) -> bool:
+    """Is the job's ERP entry failed RIGHT NOW? erp_failed_at stays on a job that later went
+    through, so it alone does not say so."""
+    return job.gk2_status == "failed" or job.status == "failed"
+
+
 def code_failed_jobs(db, now: datetime | None = None) -> int:
-    """Give every failed job of the last LOOKBACK its code (again, when it failed again)."""
+    """Give every currently failed job of the last LOOKBACK its code (again, when it failed again),
+    and take the code off a job that has since gone through."""
     from app.models.job import Job
 
     now = now or _now()
     n = 0
     for j in db.query(Job).filter(Job.erp_failed_at.isnot(None), Job.erp_failed_at >= now - LOOKBACK).all():
+        if not failed_now(j):
+            if j.failure_code is not None:
+                j.failure_code = None
+                j.failure_code_at = None
+                n += 1
+            continue
         failed = _aware(j.erp_failed_at)
         if j.failure_code and j.failure_code_at and _aware(j.failure_code_at) >= failed:
             continue
@@ -188,7 +201,8 @@ def counts(db, days: int = 7, tenant_id: str | None = None) -> list[dict]:
     from app.models.job import Job
 
     q = db.query(Job.failure_code, func.count(Job.id)).filter(Job.erp_failed_at >= _now() - timedelta(days=days),
-                                                             Job.failure_code.isnot(None))
+                                                             Job.failure_code.isnot(None),
+                                                             (Job.gk2_status == "failed") | (Job.status == "failed"))
     if tenant_id:
         q = q.filter(Job.tenant_id == tenant_id)
     rows = q.group_by(Job.failure_code).all()
