@@ -46,8 +46,9 @@ export class Session {
     const saved = await this.backend.loadSession(this.tenantId)
     if (saved && saved.allowed === false) { this.log.info('not allowed - not started'); return false }
     this.auth = makeAuthStore(saved?.state || null, s => this.backend.saveSession(this.tenantId, s))
-    // A send taken before a crash goes back on its lane (the "sent" mark stops a second send).
-    while (await this.redis.lMove(keys.sending(this.tenantId), keys.send(this.tenantId), 'LEFT', 'RIGHT')) { /* moved */ }
+    // A send taken before a crash goes back to the front of its lane (the "sent" mark stops a
+    // second send). Plain RPOP/RPUSH/RPOPLPUSH only: Redis 6.0 (SIT) has no LMOVE.
+    for (let raw; (raw = await this.redis.rPop(keys.sending(this.tenantId)));) await this.redis.rPush(keys.send(this.tenantId), raw)
     await this.connect()
     this.loop()
     return true
@@ -154,7 +155,7 @@ export class Session {
       if (cmd === 'refresh_groups' && this.state === 'connected') await this.refreshGroups()
     }
     if (this.state !== 'connected' || Date.now() < this.nextSendAt) return
-    const job = await this.redis.lMove(keys.send(this.tenantId), keys.sending(this.tenantId), 'RIGHT', 'LEFT')
+    const job = await this.redis.rPopLPush(keys.send(this.tenantId), keys.sending(this.tenantId))
     if (job) await this.send(job)
   }
 

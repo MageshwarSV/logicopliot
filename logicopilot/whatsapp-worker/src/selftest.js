@@ -38,10 +38,10 @@ class FakeRedis {
   constructor () { this.l = {}; this.s = {}; this.h = {} }
   async lPush (k, v) { (this.l[k] ??= []).unshift(v) }
   async rPop (k) { return (this.l[k] ?? []).pop() ?? null }
-  async lMove (src, dst, from, to) {
+  async rPush (k, v) { (this.l[k] ??= []).push(v) }
+  async rPopLPush (src, dst) {
     const a = this.l[src] ?? []; if (!a.length) return null
-    const v = from === 'RIGHT' ? a.pop() : a.shift()
-    const b = (this.l[dst] ??= []); to === 'LEFT' ? b.unshift(v) : b.push(v); return v
+    const v = a.pop(); (this.l[dst] ??= []).unshift(v); return v
   }
   async lRem (k, n, v) { const a = this.l[k] ?? []; const i = a.indexOf(v); if (i >= 0) a.splice(i, 1) }
   async get (k) { return this.s[k] ?? null }

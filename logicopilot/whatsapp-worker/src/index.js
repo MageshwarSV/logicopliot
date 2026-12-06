@@ -56,6 +56,7 @@ async function main() {
         if (!(await s.start())) await drop(t, 'not allowed')
       } catch (err) {
         log.error({ tenant: t, err: String(err) }, 'session failed to start')
+        await s.event('error', { error: `WhatsApp could not start: ${String(err?.message || err).slice(0, 300)}` }).catch(() => {})
         await drop(t, 'start failed')
       }
     }
