@@ -349,11 +349,24 @@ def pre_check(db: Session, job, values: dict, rows: dict) -> dict | None:
     if group is None or (group.entry_mode or "fields") != "excel" or edited_file(job.id) is not None:
         return None
     problems = check(db, job, group, values, rows)
-    if not problems:
+    # Quotation skill (self-healing level 3): a quotation that is empty, or has never worked at this
+    # branch, stops the job here instead of on the ERP's quotation screen. Templates switched on only.
+    quot = None
+    try:
+        from app.core import quotation_skill
+
+        quot = quotation_skill.check(db, job, group, values)
+    except Exception:  # noqa: BLE001 - the skill must never block a job by failing itself
+        quot = None
+    if not problems and not quot:
         return None
     from app.core.erp_rejection import build_items
 
-    items = build_items(db, job, problems)
+    items = build_items(db, job, problems) if problems else []
+    if quot:
+        from app.core.quotation_skill import problem_item
+
+        items.append(problem_item(db, job, quot))
     return {"kind": "pre_check", "items": items, "erp_rows": problems, "excel_edited": False, "ai": False}
 
 

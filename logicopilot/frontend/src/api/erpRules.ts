@@ -178,3 +178,19 @@ export async function decideValueFix(id: string, action: "approve" | "retire" | 
   const { data } = await apiClient.post<ValueFix>(`/erp-rules/value-fixes/${id}/${action}`, to ? { to } : {});
   return data;
 }
+
+/** Quotation skill: which quotation names worked / failed in the ERP, per branch. */
+export interface QuotationStats {
+  on: boolean; quotation_box: string | null; branch_box: string | null;
+  rows: { name: string; branch: string; worked: number; failed: number }[];
+}
+
+export async function getQuotationStats(groupId: string): Promise<QuotationStats> {
+  const { data } = await apiClient.get<QuotationStats>(`/erp-rules/${groupId}/quotations`);
+  return data;
+}
+
+export async function setQuotationCheck(groupId: string, on: boolean): Promise<{ on: boolean }> {
+  const { data } = await apiClient.post<{ on: boolean }>(`/erp-rules/${groupId}/quotations/switch`, { on });
+  return data;
+}

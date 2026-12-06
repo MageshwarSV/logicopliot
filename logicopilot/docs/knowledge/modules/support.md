@@ -149,6 +149,18 @@ learned from people** (`backend/app/core/value_fixes.py`, tables `value_fixes`, 
    the Excel is built - before the column's own conversion and before the rules check - and the job's
    history says which fixes were used.
 
+### Quotation skill
+`backend/app/core/quotation_skill.py` learns from the template's own jobs (last 90 days) which
+**quotation names went into the ERP and which the ERP could not find** ("quotation not found"), per
+branch (the ERP script's branch field). The quotation box is the one the ERP script uses, or - when
+the ERP picks the quotation itself, as for 4S - the one the jobs fill. On **ERP Field Configuration >
+Quotation check before sending** (off by default per template):
+- the learned list (branch, name, went in, not found);
+- when switched on, a job with an **empty quotation**, or a name that has **never worked at its branch
+  and failed there before**, stops before the ERP with what to do (and the name that works there);
+- a failed spelling with exactly one working name of the same start at the same branch
+  (e.g. *Federal Express -> FedEx*) becomes a suggested **value fix** - approved by the SaaS Admin first.
+
 ## Business rules
 - **Support sees all customers** - it is a cross-tenant role with no tenant of its own. Reason: one desk supports every customer.
 - **Read-only except Retry.** Reason: the desk should fix stuck runs, not change customer data. Retry rules are enforced on the server, not just by hiding buttons.

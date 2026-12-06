@@ -15,6 +15,7 @@ import * as rulesApi from "../../api/erpRules";
 import type { ConfigRow, ErpRule, FieldConfig, FieldView, MappingStatus, RuleCheckItem, RuleSuggestion, RuleTemplate } from "../../api/erpRules";
 import { ErpFieldsByDocument } from "./ErpFieldsByDocument";
 import { ValueFixesCard } from "./ValueFixesCard";
+import { QuotationSkillCard } from "./QuotationSkillCard";
 import { formatDateTime } from "../../utils/dateTime";
 import {
   CheckBadgeIcon, CheckCircleIcon, ChevronDownIcon, DatabaseIcon, DocumentIcon, ExclamationTriangleIcon,
@@ -325,6 +326,7 @@ export function ErpColumnRulesPage() {
               </section>
             )}
 
+            <QuotationSkillCard groupId={groupId} />
             <ValueFixesCard groupId={groupId} />
             {suggestions.length > 0 && (
               <section className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-500/30 dark:bg-amber-500/5">
