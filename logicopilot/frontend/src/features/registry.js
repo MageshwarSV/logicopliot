@@ -58,7 +58,7 @@ export const superAdminFeatures = [
   { path: "/super-admin/settings/keys", navLabel: "OpenAI Keys", group: "Platform Settings", order: 13.4 },
   { path: "/super-admin/settings/reference", navLabel: "Reference Data", group: "Platform Settings", order: 13.6 },
   // The approved UI building blocks, live (docs/knowledge/design/design-system.md).
-  { path: "/super-admin/design-system", navLabel: "Design System", group: "Platform Settings", order: 13.9 },
+  { path: "/super-admin/design-system", navLabel: "Brand & Appearance", group: "Platform Settings", order: 13.9 },
 ].sort((a, b) => a.order - b.order);
 
 // The groups, in render order - every item's own `group` must be one of these.
