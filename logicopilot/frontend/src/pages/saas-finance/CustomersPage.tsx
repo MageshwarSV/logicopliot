@@ -79,7 +79,7 @@ export function SaasFinanceCustomersPage() {
             e.stopPropagation();
             navigate(`/saas-finance/customers/${r.tenant_id}`);
           }}
-          className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+          className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400"
         >
           View
         </button>

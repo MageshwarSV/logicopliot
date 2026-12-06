@@ -152,8 +152,8 @@ Existing pages move over in batches, most used first; a restyle never changes be
 | 1 | Jobs workspace: New Jobs, Missing Documents, ERP Failed, ERP Submitted (Jobs list), Duplicate Jobs | done |
 | 2 | Productivity & Growth, Executive Dashboard, Live Job Monitoring, Manager / Operator dashboards, job activity chart | done |
 | 3 | Users, Masters, Master Data (Importer, Quotation, CTH, Returnable Packaging, Bonded Warehouses, Customs Tariff, Zip Passwords, Shipments) | done |
-| 4 | Finance, Support, Sales pages | next |
-| 5 | Super Admin pages | |
+| 4 | Finance (SaaS Finance + Tenant Admin billing, invoices, reports, User Job Summary), Support (tiles and section cards use the shared pieces), Sales pages | done |
+| 5 | Super Admin pages | next |
 | 6 | Job screen (with Mageshwar) | |
 
 ## Where in the code

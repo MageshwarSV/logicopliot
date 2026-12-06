@@ -69,7 +69,7 @@ export function SaasFinanceInvoicesPage() {
           <button
             type="button"
             onClick={() => window.open(`/saas-finance/invoices/${r.tenant_id}/${r.id}/print`, "_blank", "noopener")}
-            className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400"
           >
             Preview / Download
           </button>
@@ -99,7 +99,7 @@ export function SaasFinanceInvoicesPage() {
       <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         {([["usage", "Monthly usage invoices"], ["manual", "Manual invoices"]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
-            className={`rounded-lg px-4 py-1.5 text-sm font-medium ${tab === k ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+            className={`rounded-lg px-4 py-1.5 text-sm font-medium ${tab === k ? "bg-brand-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
             {l}
           </button>
         ))}

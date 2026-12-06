@@ -71,7 +71,7 @@ export function BillingDetailsCard({ tenantId }: { tenantId: string }) {
         </div>
         {label("Ship to (optional)", <textarea className={field} rows={2} value={d.billing_ship_to ?? ""} onChange={(e) => set("billing_ship_to", e.target.value)} />, "Left empty: the GSTIN is shown under Ship To.")}
         <div className="flex items-end gap-3">
-          <button type="submit" disabled={saving} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+          <button type="submit" disabled={saving} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">
             {saving ? "Saving…" : "Save billing details"}
           </button>
           {msg && <span className="text-sm text-emerald-600">{msg}</span>}

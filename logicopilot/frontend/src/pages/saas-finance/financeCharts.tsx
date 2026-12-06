@@ -242,7 +242,7 @@ export function ChartCard({ title, icon, extra, children, footer }: {
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
         <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-50">
-          {icon && <span className="text-indigo-600 dark:text-indigo-300">{icon}</span>}{title}
+          {icon && <span className="text-brand-600 dark:text-brand-300">{icon}</span>}{title}
         </h2>
         {extra && <div className="flex flex-wrap items-center gap-2">{extra}</div>}
       </div>

@@ -103,7 +103,7 @@ export function SaasFinanceUsageBillingPage() {
                 setPeriod(key);
                 if (key !== "month") setMonth(currentMonthStr());
               }}
-              className={`rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors ${period === key ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"}`}
+              className={`rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors ${period === key ? "bg-white text-brand-700 shadow-sm dark:bg-slate-900 dark:text-brand-300" : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"}`}
             >
               {label}
             </button>

@@ -149,7 +149,7 @@ function Editor({ open, initial, editingId, issuedNumber, tenants, onClose, onSa
             </tbody>
           </table>
           <button type="button" onClick={() => setD({ ...d, lines: [...d.lines, { description: "", sac: "", qty: 1, rate: 0 }] })}
-            className="m-2 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/10">
+            className="m-2 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/10">
             <PlusIcon className="h-4 w-4" />Add line
           </button>
         </div>
@@ -170,11 +170,11 @@ function Editor({ open, initial, editingId, issuedNumber, tenants, onClose, onSa
         <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium dark:border-slate-700">Close</button>
           {issuedNumber ? (
-            <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">Save changes</button>
+            <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-60">Save changes</button>
           ) : (
             <>
-              <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-60 dark:text-indigo-300">Save draft</button>
-              <button type="button" disabled={busy} onClick={() => save(true)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">Save & issue</button>
+              <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg border border-brand-300 px-4 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-60 dark:text-brand-300">Save draft</button>
+              <button type="button" disabled={busy} onClick={() => save(true)} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-60">Save & issue</button>
             </>
           )}
         </div>
@@ -234,7 +234,7 @@ export function ManualInvoicesPanel() {
           Unpaid <b className="tabular-nums">{formatInr(totals.unpaid)}</b> · Paid <b className="tabular-nums">{formatInr(totals.paid)}</b>
         </p>
         <button type="button" onClick={() => setEditor({ open: true, id: null, number: null, draft: emptyDraft() })}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
+          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-500">
           <PlusIcon className="h-4 w-4" />New invoice
         </button>
       </div>
@@ -277,9 +277,9 @@ export function ManualInvoicesPanel() {
                     </button>
                     {r.status === "draft" && (
                       <>
-                        <button type="button" disabled={busy === r.id} className={`${btn} border border-indigo-300 text-indigo-700 dark:text-indigo-300`}
+                        <button type="button" disabled={busy === r.id} className={`${btn} border border-brand-300 text-brand-700 dark:text-brand-300`}
                           onClick={() => edit(r)}>Edit</button>
-                        <button type="button" disabled={busy === r.id} className={`${btn} bg-indigo-600 text-white hover:bg-indigo-500`}
+                        <button type="button" disabled={busy === r.id} className={`${btn} bg-brand-600 text-white hover:bg-brand-500`}
                           onClick={() => window.confirm(`Issue this invoice to ${r.tenant_name}? It gets the next number and is locked.`) && act(r, () => financeApi.issueManualInvoice(r.id))}>Issue</button>
                         <button type="button" disabled={busy === r.id} className={`${btn} text-rose-600 hover:bg-rose-50`}
                           onClick={() => window.confirm("Delete this draft?") && act(r, () => financeApi.deleteManualInvoice(r.id))}>Delete</button>
@@ -291,7 +291,7 @@ export function ManualInvoicesPanel() {
                     )}
                     {r.status === "issued" && (
                       <>
-                        <button type="button" disabled={busy === r.id} className={`${btn} border border-indigo-300 text-indigo-700 dark:text-indigo-300`}
+                        <button type="button" disabled={busy === r.id} className={`${btn} border border-brand-300 text-brand-700 dark:text-brand-300`}
                           onClick={() => edit(r)}>Edit</button>
                         <button type="button" disabled={busy === r.id} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
                           onClick={() => act(r, () => financeApi.markManualInvoicePaid(r.id, true))}>Mark paid</button>

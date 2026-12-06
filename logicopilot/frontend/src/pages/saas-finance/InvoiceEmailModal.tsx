@@ -95,7 +95,7 @@ export function InvoiceEmailModal({ target, onClose, onSent }: {
             <button type="button" disabled={sending} onClick={onClose}
               className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200">Cancel</button>
             <button type="button" disabled={sending || !d.mail_configured || !split(to).length} onClick={send}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
               {sending ? "Making the PDF and sending…" : d.emailed_at ? "Send again" : "Send"}
             </button>
           </div>

@@ -42,7 +42,7 @@ export function SaasFinanceInvoicePrintPage() {
           {inv.status === "cancelled" && <span className="ml-2 rounded bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-700">CANCELLED</span>}
         </h1>
         <button type="button" onClick={() => window.print()}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+          className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500">
           Print / Save as PDF
         </button>
       </div>

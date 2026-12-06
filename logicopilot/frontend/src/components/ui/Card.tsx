@@ -34,7 +34,7 @@ export function StatCard({
   label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active, tinted = false,
 }: {
   label: string;
-  value: string | number;
+  value: ReactNode;
   icon?: ReactNode;
   /** Defaults to indigo - every existing call site keeps its current look unchanged. */
   tone?: keyof typeof STAT_CARD_TONES;

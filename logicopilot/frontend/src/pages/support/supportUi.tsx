@@ -7,6 +7,8 @@ import type { HealthBox, SupportActivity } from "../../api/support";
 import { ModeIcon } from "../../components/ModeIcon";
 import { CalendarIcon } from "../../components/ui/icons";
 import { formatDateTime } from "../../utils/dateTime";
+import { StatCard } from "../../components/ui/Card";
+import { SectionHeading } from "../../components/ui/SectionHeading";
 
 // ---------------------------------------------------------------- period
 
@@ -41,7 +43,7 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (p:
       {PERIODS.map((p) => (
         <button key={p.key} type="button" onClick={() => onChange(p.key)}
           className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${value === p.key
-            ? "bg-indigo-600 text-white shadow-sm"
+            ? "bg-brand-600 text-white shadow-sm"
             : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
           {p.label}
         </button>
@@ -56,19 +58,19 @@ type Tone = "red" | "green" | "blue" | "amber" | "violet" | "slate" | "orange";
 const TONE: Record<Tone, string> = {
   red: "bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30",
   green: "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30",
-  blue: "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30",
+  blue: "bg-cyan-50 text-cyan-700 ring-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:ring-cyan-500/30",
   amber: "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30",
   violet: "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30",
-  orange: "bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30",
+  orange: "bg-accent-50 text-accent-700 ring-accent-200",
   slate: "bg-slate-100 text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700",
 };
 const DOT: Record<Tone, string> = {
-  red: "bg-rose-500", green: "bg-emerald-500", blue: "bg-sky-500", amber: "bg-amber-500",
-  violet: "bg-violet-500", orange: "bg-orange-500", slate: "bg-slate-400",
+  red: "bg-rose-500", green: "bg-emerald-500", blue: "bg-cyan-500", amber: "bg-amber-500",
+  violet: "bg-violet-500", orange: "bg-accent-500", slate: "bg-slate-400",
 };
 /** The left edge of a table row, so a failed row is red at a glance. */
 export const ROW_EDGE: Record<Tone, string> = {
-  red: "border-l-rose-500", green: "border-l-emerald-500", blue: "border-l-sky-500", amber: "border-l-amber-400",
+  red: "border-l-rose-500", green: "border-l-emerald-500", blue: "border-l-cyan-500", amber: "border-l-amber-400",
   violet: "border-l-violet-500", orange: "border-l-orange-500", slate: "border-l-slate-300 dark:border-l-slate-600",
 };
 
@@ -100,7 +102,7 @@ export function TypeCell({ type }: { type: string }) {
   if (!type) return <span className="text-slate-400">—</span>;
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-slate-700 dark:text-slate-200">
-      <ModeIcon mode={type} className={type.toLowerCase().includes("air") ? "text-sky-600" : "text-indigo-600"} />
+      <ModeIcon mode={type} className={type.toLowerCase().includes("air") ? "text-cyan-600" : "text-brand-600"} />
       {type}
     </span>
   );
@@ -119,14 +121,10 @@ export function SectionCard({ title, icon, extra, children, className = "", padd
   title?: ReactNode; icon?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string; padded?: boolean;
 }) {
   return (
-    <section className={`overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 ${className}`}>
+    <section className={`overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}>
       {(title || extra) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
-          <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-50">
-            {icon && <span className="text-indigo-600 dark:text-indigo-300">{icon}</span>}
-            {title}
-          </h2>
-          {extra && <div className="flex items-center gap-3">{extra}</div>}
+        <div className="border-b border-slate-100 px-5 py-3.5">
+          <SectionHeading icon={icon} title={title} actions={extra} className="" />
         </div>
       )}
       <div className={padded ? "p-5" : ""}>{children}</div>
@@ -134,17 +132,14 @@ export function SectionCard({ title, icon, extra, children, className = "", padd
   );
 }
 
+// Support's tones -> the shared number box's tones (design system).
+const STAT_TONE: Record<Tone, "rose" | "emerald" | "cyan" | "amber" | "violet" | "accent" | "brand"> = {
+  red: "rose", green: "emerald", blue: "cyan", amber: "amber", violet: "violet", orange: "accent", slate: "brand",
+};
+
+/** A Support number box - the shared tinted StatCard. */
 export function StatTile({ label, value, sub, icon, tone }: { label: string; value: ReactNode; sub?: ReactNode; icon: ReactNode; tone: Tone }) {
-  return (
-    <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ${TONE[tone]}`}>{icon}</div>
-      <div className="min-w-0">
-        <p className="truncate text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</p>
-        <p className="text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{value}</p>
-        {sub && <p className="text-xs text-slate-500 dark:text-slate-400">{sub}</p>}
-      </div>
-    </div>
-  );
+  return <StatCard tinted tone={STAT_TONE[tone]} icon={icon} label={label} value={value} valueCaption={sub} />;
 }
 
 /** Table classes - one look for every support table. */
@@ -156,17 +151,17 @@ export const T = {
   thRight: "px-4 py-3 text-right",
   thSno: "w-14 px-3 py-3 text-center",
   tdSno: "px-3 py-3 text-center align-middle tabular-nums text-slate-500 dark:text-slate-400",
-  row: "border-l-4 border-b border-slate-100 transition-colors hover:bg-indigo-50/40 dark:border-b-slate-800 dark:hover:bg-slate-800/40",
+  row: "border-l-4 border-b border-slate-100 transition-colors hover:bg-brand-50/40 dark:border-b-slate-800 dark:hover:bg-slate-800/40",
   td: "px-4 py-3 align-middle",
   tdRight: "px-4 py-3 text-right align-middle tabular-nums",
-  link: "font-semibold text-indigo-700 hover:underline dark:text-indigo-300",
+  link: "font-semibold text-brand-700 hover:underline dark:text-brand-300",
 };
 
 export function EmptyRow({ cols, loading, text }: { cols: number; loading: boolean; text: string }) {
   return (
     <tr>
       <td colSpan={cols} className="px-4 py-12 text-center text-sm text-slate-500">
-        {loading ? <span className="inline-flex items-center gap-2"><span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500" />Loading…</span> : text}
+        {loading ? <span className="inline-flex items-center gap-2"><span className="h-2 w-2 animate-pulse rounded-full bg-brand-500" />Loading…</span> : text}
       </td>
     </tr>
   );
@@ -249,7 +244,7 @@ export function ActivityList({ items, empty = "Nothing logged yet." }: { items: 
             <div className="min-w-0 flex-1">
               <p className="text-sm text-slate-800 dark:text-slate-100">
                 {a.reference && a.job_id ? (
-                  <Link to={`/jobs/${a.job_id}`} className="mr-1 font-semibold text-indigo-700 hover:underline dark:text-indigo-300">{a.reference}</Link>
+                  <Link to={`/jobs/${a.job_id}`} className="mr-1 font-semibold text-brand-700 hover:underline dark:text-brand-300">{a.reference}</Link>
                 ) : null}
                 {a.text.replace(a.reference ? `${a.reference} - ` : "", "")}
               </p>

@@ -113,7 +113,7 @@ export function SaasFinanceInvoiceSettingsPage() {
           </Card>
 
           <div className="flex items-center gap-3">
-            <button type="submit" disabled={saving} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+            <button type="submit" disabled={saving} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">
               {saving ? "Saving…" : "Save"}
             </button>
             {saved && <span className="text-sm text-emerald-600">Saved ✓</span>}
