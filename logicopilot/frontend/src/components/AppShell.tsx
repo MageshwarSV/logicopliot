@@ -374,7 +374,7 @@ export function AppShell({
             Dashboard
           </Link>
 
-          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
+          {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
             <Link to="/tenant-admin/live" className={navClass("/tenant-admin/live")}>
               <span className="relative flex h-4 w-4 items-center justify-center"><span className="h-2 w-2 rounded-full bg-emerald-500" /></span>
               Live
