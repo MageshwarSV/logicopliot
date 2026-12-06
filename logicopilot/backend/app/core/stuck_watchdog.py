@@ -277,6 +277,9 @@ def run_once(kinds: tuple[str, ...]) -> list[str]:
             from app.core import value_fixes
 
             made = value_fixes.learn(db)
+            from app.core import quotation_skill
+
+            made += quotation_skill.suggest(db)
             if made:
                 out.append(f"{made} value fix(es) suggested")
         except Exception:  # noqa: BLE001

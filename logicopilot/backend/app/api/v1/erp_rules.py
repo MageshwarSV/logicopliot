@@ -340,3 +340,37 @@ def decide_value_fix(fix_id: str, action: str, body: FixDecision | None = None, 
     f.decided_at = datetime.now(timezone.utc)
     db.commit()
     return _fix_out(f)
+
+
+# ---------------------------------------------------------------- quotation skill (self-healing level 3)
+
+@router.get("/{group_id}/quotations")
+def quotation_stats(group_id: str, db: Session = Depends(get_db), _: User = Depends(_admin)) -> dict:
+    """What the quotation skill learned on this template, and whether its check is on."""
+    from app.core import quotation_skill as qs
+
+    g = db.get(TemplateGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="No such template")
+    st = qs.stats(db, g, fresh=True)
+    rows = sorted(st["rows"].values(), key=lambda r: (r["branch"], -r["worked"], -r["failed"]))
+    return {"on": qs.switched_on(g), "quotation_box": st["quotation"], "branch_box": st["branch"], "rows": rows}
+
+
+class SwitchIn(BaseModel):
+    on: bool
+
+
+@router.post("/{group_id}/quotations/switch")
+def quotation_switch(group_id: str, body: SwitchIn, db: Session = Depends(get_db), _: User = Depends(_admin)) -> dict:
+    """Turn the quotation check before sending on / off for this template."""
+    from app.core import quotation_skill as qs
+
+    g = db.get(TemplateGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="No such template")
+    rules = dict(g.erp_column_rules or {})
+    rules[qs.SWITCH_KEY] = bool(body.on)
+    g.erp_column_rules = rules
+    db.commit()
+    return {"on": qs.switched_on(g)}
