@@ -42,10 +42,10 @@ export function CoverageReport({ tenantId }: { tenantId?: string }) {
   const load = (f = from, t = to) => api.getCoverage(tenantId, f, t)
     .then((x) => { setD(x); setFrom(x.from); setTo(x.to); setError(""); })
     .catch((e) => setError(apiError(e, "Could not load the coverage report.")));
-  // Opens on This Week (Monday to today).
+  // Opens on This Month (the 1st to today).
   useEffect(() => {
-    setD(null); setPreset("this_week");
-    const [f, t] = presetRange("this_week")!;
+    setD(null); setPreset("this_month");
+    const [f, t] = presetRange("this_month")!;
     void load(f, t);
   }, [tenantId]);          // eslint-disable-line react-hooks/exhaustive-deps
 

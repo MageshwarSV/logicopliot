@@ -23,7 +23,7 @@ export function LivePage() {
   const show = (s: api.Screen) => s.token && setFresh({ name: s.name, url: api.tvUrl(s.token) });
   const copy = (text: string) => { void navigator.clipboard?.writeText(text).catch(() => undefined); };
   return (
-    <AppShell title="Live" subtitle="Today's shipments as they happen - refreshes by itself every 30 seconds (India time).">
+    <AppShell title="Live Job Monitoring" subtitle="Today's shipments as they happen - refreshes by itself every 30 seconds (India time).">
       {error && <p className="mb-3 text-sm text-rose-600">{error}</p>}
       {d ? <LiveBoard d={d} /> : !error && <p className="text-sm text-slate-500">Loading…</p>}
       {d && <p className="mt-2 text-xs text-slate-400">Updated {formatDateTime(d.updated_at)}</p>}

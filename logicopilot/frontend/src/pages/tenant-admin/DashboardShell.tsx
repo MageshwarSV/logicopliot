@@ -158,7 +158,7 @@ function ExecutiveOverview() {
  *  one click away in the sidebar now, so this page no longer needs to repeat them. */
 export function TenantAdminDashboard() {
   return (
-    <AppShell title="Dashboard" subtitle="Your organization's jobs, users, and billing, at a glance.">
+    <AppShell title="Executive Dashboard" subtitle="Your organization's jobs, users, and billing, at a glance.">
       <ExecutiveOverview />
     </AppShell>
   );

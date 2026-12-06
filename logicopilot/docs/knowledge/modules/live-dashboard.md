@@ -1,15 +1,15 @@
 ---
-title: Live dashboard and TV mode
+title: Live Job Monitoring and TV mode
 category: modules
 module: live-dashboard
 owner: Senthil
 status: draft
-summary: Tenant Admin > Live - today's shipments as they happen, in a broker's words, and TV screen links that show the same board on an office TV with no login (counts only).
+summary: Tenant Admin > Live Job Monitoring - today's shipments as they happen, in a broker's words, and TV screen links that show the same board on an office TV with no login (counts only).
 ---
-# Live dashboard and TV mode
+# Live Job Monitoring and TV mode
 
 ## What it does
-**Tenant Admin > Live** shows today's shipments (India time), refreshing every 30 seconds:
+**Tenant Admin > Live Job Monitoring** (was "Live") shows today's shipments (India time), refreshing every 30 seconds:
 - **Shipments today** by shipment type, and **done today** (checklist complete and in the ERP) by
   branch, each beside yesterday's number;
 - **Needs attention:** arriving today or tomorrow (the job's ETA) and not ready; waiting for

@@ -171,7 +171,7 @@ own) show the ERP job register as a report: jobs in the ERP, created by Cargora,
 share; by branch and by shipment type (bars), by branch × shipment type, by client (most typed by hand
 first, and how many clients sent nothing through Cargora), day by day, how many jobs reached Cargora and
 went into the ERP, the ERP jobs typed by hand although Cargora had the same invoice number, and the list
-of hand-made jobs. It opens on **This Week** (Monday to today); the Job date drop-down gives Today, Yesterday, This Week,
+of hand-made jobs. It opens on **This Month** (the 1st to today); the Job date drop-down gives Today, Yesterday, This Week,
 Last Week, This Month, Last Month (weeks start on Monday) or Custom dates (any range up to 3 months) and shows when the
 ERP was last read - every morning and midday once the register's daily schedule is on.
 
