@@ -19,7 +19,7 @@ The full list is `ROLES` in `backend/app/models/user.py`.
 | Role (code) | Name on screen | Belongs to | Created by | What they can do | Lands on |
 |---|---|---|---|---|---|
 | `super_admin` | Super Admin | Axiora (no tenant) | - | Everything: customers, templates, onboarding, ERP scripts, rules, settings, users, Knowledge Hub | `/super-admin` |
-| `tenant_admin` | Tenant Admin | One customer | Super Admin | The customer's own admin: their users, user types, masters, reports | `/tenant-admin` |
+| `tenant_admin` | Tenant Admin | One customer | Super Admin | The customer's own admin: their users, roles, masters, reports; and, since 2026-12-06, every Gate Keeper 1 action on every job of the company (correct, submit, Retry a failed ERP run, assign, ETA) | `/tenant-admin` |
 | `operator` | Gate Keeper 1 (Operator) | One customer | Tenant Admin | Works jobs: review, correct, submit; may retry a **failed** ERP run | `/operator` |
 | `gk2` | Gate Keeper 2 | One customer | Tenant Admin | Second approval before the ERP, only for the modes (and operators) assigned | `/jobs` |
 | `manager` | Manager | One customer | Tenant Admin | Works the jobs of **the templates assigned to them** (at least one; none = no jobs) as Gate Keeper 1 does (correct, submit to the ERP, assign, Check Email, New Job, teach skills), plus Productivity & Growth and User Job Summary (not Reports, not Live, no Dashboard). The jobs open in their own tab (**Work as Operator** icon at the top) | `/tenant-admin/coverage` (Productivity & Growth) |

@@ -242,12 +242,12 @@ export function JobsPage() {
     (assignedModes.length > 0 && assignedModes.every(isExportMode)) ||
     (activeModeTab !== "All" && isExportMode(activeModeTab));
   const [savingEtaId, setSavingEtaId] = useState<string | null>(null);
-  // A Manager works jobs as Gate Keeper 1 does (2026-12-06).
-  const canEditEta = ["operator", "manager", "super_admin", "admin"].includes(user?.role ?? "");
+  // A Manager and a Tenant Admin work jobs as Gate Keeper 1 does (2026-12-06).
+  const canEditEta = ["operator", "manager", "tenant_admin", "super_admin", "admin"].includes(user?.role ?? "");
   // Who can assign a job to an operator — same roles the backend's PATCH /jobs/{id}/assign
   // accepts. Always editable, even after a job already has someone assigned — reassigning
   // just overwrites the previous value, there is no lock to work around.
-  const canAssign = ["operator", "manager", "super_admin", "admin"].includes(user?.role ?? "");
+  const canAssign = ["operator", "manager", "tenant_admin", "super_admin", "admin"].includes(user?.role ?? "");
   const [operators, setOperators] = useState<User[]>([]);
   const [savingAssignId, setSavingAssignId] = useState<string | null>(null);
   // Quick filter — date range + customer. Lives here, not on the dashboard, so it only ever
