@@ -39,3 +39,9 @@ with `page: "case-studies/<name>"`; the short address `/case-studies/<name>` wor
 | Demo request endpoint | `backend/app/api/v1/public_site.py` |
 | Pages | `frontend/public/case-studies/` |
 | Short address | `frontend/src/routes/routes.tsx` (`CaseStudyRedirect`) |
+
+## Logo (one place)
+Cargora's logo is kept in ONE place: the files in `frontend/public/brand/` (`cargora-logo.png` full logo
+for light backgrounds, `cargora-mark.png` the mark for dark ones, `favicon.png` the tab icon) and
+`frontend/src/brand.ts` (name, tagline, file paths). Screens show it through `components/BrandLogo.tsx`.
+To change the logo, replace those files under the same names - nothing else needs editing.

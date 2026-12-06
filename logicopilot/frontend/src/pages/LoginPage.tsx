@@ -7,6 +7,8 @@ import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Alert } from "../components/ui/Alert";
 import { EyeIcon, EyeSlashIcon } from "../components/ui/icons";
+import { BrandLogo } from "../components/BrandLogo";
+import { BRAND } from "../brand";
 
 // The only thing ever remembered is the email address itself - never the password, and only
 // when the user explicitly ticks the box. Wrapped in try/catch everywhere it's touched, same
@@ -150,9 +152,7 @@ export function LoginPage() {
         </svg>
 
         <div className="relative flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500 text-base font-bold shadow-lg shadow-indigo-950/40">C</div>
-          <span className="text-lg font-semibold tracking-tight">Cargora</span>
-          <span className="text-sm text-indigo-50/90">· for Customs &amp; Freight Forwarding</span>
+          <BrandLogo dark size={40} sub={BRAND.tagline} />
         </div>
 
         <div className="relative">
@@ -205,10 +205,7 @@ export function LoginPage() {
       <div className="flex w-full flex-1 items-center justify-center bg-slate-50 p-6 dark:bg-slate-950 lg:w-1/2">
         <div className="w-full max-w-sm">
           <div className="mb-8 flex items-center gap-2.5 lg:hidden">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-bold text-white">
-              C
-            </div>
-            <span className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">Cargora</span>
+            <BrandLogo size={56} />
           </div>
 
           <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">Welcome back</h2>

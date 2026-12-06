@@ -16,6 +16,7 @@ import {
   SparklesIcon, TargetIcon, UsersIcon, BriefcaseIcon, ChartBarIcon, CheckBadgeIcon,
 } from "../../components/ui/icons";
 import { formatDateTime } from "../../utils/dateTime";
+import { BrandLogo } from "../../components/BrandLogo";
 
 function BookIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -97,8 +98,7 @@ function KbLayout({ section, children }: { section: string; children: ReactNode 
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
       <aside className="flex w-64 shrink-0 flex-col bg-[#0f1430] text-white">
         <Link to="/knowledge" className="flex items-center gap-3 px-5 py-5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-lg font-bold">C</span>
-          <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-slate-400">Knowledge Hub</span></span>
+          <BrandLogo dark size={38} sub="Knowledge Hub" />
         </Link>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
           {nav.map((n) => (

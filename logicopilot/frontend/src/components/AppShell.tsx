@@ -19,6 +19,7 @@ import {
   CodeIcon, MonitorIcon, UserIcon, LockIcon, LogoutIcon,
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
+import { BrandLogo } from "./BrandLogo";
 
 
 function initials(name: string): string {
@@ -380,11 +381,8 @@ export function AppShell({
             <path d="M0 74c40-6 80 6 128 0s88-6 128 0v6H0z" fill="#6d5dfc" fillOpacity=".35" />
           </svg>
         )}
-        <div className="relative flex items-center gap-2.5 px-6 py-5">
-          <div className={`flex items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 font-bold text-white ${dark ? "h-10 w-10 rounded-xl text-base shadow-lg shadow-violet-900/40" : "h-8 w-8 text-sm"}`}>
-            C
-          </div>
-          <span className={dark ? "text-xl font-semibold tracking-tight text-white" : "text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50"}>Cargora</span>
+        <div className="relative flex items-center px-5 py-4">
+          <BrandLogo dark={dark} size={dark ? 38 : 52} />
         </div>
 
         <nav className={`relative flex-1 overflow-y-auto px-3 py-4 ${dark ? "sa-dark-scroll" : ""}`}>
