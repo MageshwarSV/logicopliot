@@ -496,13 +496,6 @@ def _require_billing_read_access(user: User, tenant_id: str) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
 
 
-def _require_report_read_access(user: User, tenant_id: str) -> None:
-    """Tenant Admin > Reports: the billing readers, plus the customer's own Manager (2026-12-06)."""
-    if user.role == MANAGER and user.tenant_id == tenant_id:
-        return
-    _require_billing_read_access(user, tenant_id)
-
-
 @router.get("/{tenant_id}/billing/usage", response_model=BillingUsageOut)
 def get_billing_usage(
     tenant_id: str,
@@ -1040,7 +1033,7 @@ def get_tenant_report(
     """A tenant-scoped version of SaaS Finance's own platform-wide reports (see
     app/api/v1/saas_finance.py) - the trailing-12-months trend reports read better than one
     single month in isolation would, unlike that page's own current-month-only snapshot."""
-    _require_report_read_access(user, tenant_id)
+    _require_billing_read_access(user, tenant_id)
     if report_type not in TENANT_REPORT_TYPES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown report type")
     tenant = db.get(Tenant, tenant_id)
@@ -1058,7 +1051,7 @@ def export_tenant_report(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> StreamingResponse:
-    _require_report_read_access(user, tenant_id)
+    _require_billing_read_access(user, tenant_id)
     if report_type not in TENANT_REPORT_TYPES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown report type")
     tenant = db.get(Tenant, tenant_id)

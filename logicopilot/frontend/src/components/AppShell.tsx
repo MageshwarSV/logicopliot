@@ -580,9 +580,6 @@ export function AppShell({
                     <CountBadge count={totalJobsCount} cls="bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" />
                   )}
                 </a>
-                <Link to="/tenant-admin/reports" className={navClass("/tenant-admin/reports")}>
-                  <ChartBarIcon /> Reports
-                </Link>
                 <Link to="/tenant-admin/reports/user-jobs" className={navClass("/tenant-admin/reports/user-jobs")}>
                   <ChartBarIcon /> User Job Summary
                 </Link>
