@@ -77,7 +77,7 @@ export async function markHandled(jobId: string, text: string): Promise<void> {
 
 export interface SupportActivity {
   id: string;
-  kind: "note" | "customer_call" | "handled" | "retry_erp" | "retry_extraction" | "alert";
+  kind: "note" | "customer_call" | "handled" | "retry_erp" | "retry_extraction" | "alert" | "auto_recover";
   text: string;
   at: string;
   by: string | null;
@@ -159,6 +159,9 @@ export interface SupportSettings {
   defaults: Record<string, number>;
   labels: Record<string, string>;
   email_configured: boolean;
+  /** Self-healing level 1: the customers the stuck-job watchdog acts for. */
+  auto_recover_tenants: string[];
+  customers: { id: string; name: string }[];
 }
 
 export async function getSettings(): Promise<SupportSettings> {
@@ -166,7 +169,7 @@ export async function getSettings(): Promise<SupportSettings> {
   return data;
 }
 
-export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[] }): Promise<SupportSettings> {
+export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[] }): Promise<SupportSettings> {
   const { data } = await apiClient.put<SupportSettings>("/support/settings", body);
   return data;
 }

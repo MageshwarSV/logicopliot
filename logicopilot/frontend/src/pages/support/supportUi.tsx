@@ -230,6 +230,7 @@ const KIND_STYLE: Record<SupportActivity["kind"], { icon: string; tone: Tone; la
   retry_erp: { icon: "↻", tone: "blue", label: "Retry ERP" },
   retry_extraction: { icon: "↻", tone: "violet", label: "Retry extraction" },
   alert: { icon: "!", tone: "red", label: "Alert" },
+  auto_recover: { icon: "⟲", tone: "green", label: "Auto-recovered" },
 };
 
 export function ActivityList({ items, empty = "Nothing logged yet." }: { items: SupportActivity[]; empty?: string }) {

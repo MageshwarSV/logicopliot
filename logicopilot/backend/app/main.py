@@ -337,6 +337,13 @@ def create_app() -> FastAPI:
             # runs - back in its queue, oldest first. After start(), so Redis has already put
             # back its own reserved items and nothing is queued twice.
             resume_interrupted_work(kinds)
+            # Self-healing level 1: from now on, a job left stuck between restarts is found too.
+            try:
+                from app.core import stuck_watchdog
+
+                stuck_watchdog.start(kinds)
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).exception("could not start the stuck-job watchdog")
             if doorbell:
                 extraction_dispatch.start()
 

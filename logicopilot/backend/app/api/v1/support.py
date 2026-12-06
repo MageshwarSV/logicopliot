@@ -598,6 +598,7 @@ def add_activity(payload: ActivityIn, db: Session = Depends(get_db), user: User 
 class SettingsIn(BaseModel):
     sla: dict | None = None
     alert_emails: list[str] | None = None
+    auto_recover_tenants: list[str] | None = None
 
 
 @router.get("/settings")
@@ -605,7 +606,15 @@ def get_settings_(db: Session = Depends(get_db), _user: User = Depends(_desk)) -
     from app.core.support_alerts import email_configured
 
     return {**get_config(db), "defaults": DEFAULT_SLA, "email_configured": email_configured(),
-            "labels": STAGE_LABEL}
+            "labels": STAGE_LABEL, "customers": _customers(db)}
+
+
+def _customers(db: Session) -> list[dict]:
+    """Every active customer, for the auto-recover switch."""
+    from app.models.tenant import Tenant
+
+    return [{"id": t.id, "name": t.name} for t in db.query(Tenant).order_by(Tenant.name).all()
+            if getattr(t, "is_active", True)]
 
 
 @router.put("/settings")
@@ -613,10 +622,11 @@ def put_settings(payload: SettingsIn, db: Session = Depends(get_db), _user: User
     from app.core.support_alerts import email_configured, set_config
 
     try:
-        cfg = set_config(db, payload.sla, payload.alert_emails)
+        cfg = set_config(db, payload.sla, payload.alert_emails, payload.auto_recover_tenants)
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="SLA values must be whole minutes")
-    return {**cfg, "defaults": DEFAULT_SLA, "email_configured": email_configured(), "labels": STAGE_LABEL}
+    return {**cfg, "defaults": DEFAULT_SLA, "email_configured": email_configured(), "labels": STAGE_LABEL,
+            "customers": _customers(db)}
 
 
 @router.post("/alerts/test")

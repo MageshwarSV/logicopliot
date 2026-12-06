@@ -48,10 +48,13 @@ def get_config(db: Session) -> dict:
 
     raw = get_system_settings(db).support_config or {}
     sla = {**DEFAULT_SLA, **{k: v for k, v in (raw.get("sla") or {}).items() if k in DEFAULT_SLA}}
-    return {"sla": sla, "alert_emails": list(raw.get("alert_emails") or [])}
+    return {"sla": sla, "alert_emails": list(raw.get("alert_emails") or []),
+            # Self-healing level 1 (app/core/stuck_watchdog.py): the customers it acts for.
+            "auto_recover_tenants": list(raw.get("auto_recover_tenants") or [])}
 
 
-def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None) -> dict:
+def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
+               auto_recover_tenants: list[str] | None = None) -> dict:
     from app.core.system_settings import get_system_settings
 
     row = get_system_settings(db)
@@ -60,6 +63,8 @@ def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None) ->
         cur["sla"] = {k: max(1, int(sla.get(k, cur["sla"][k]))) for k in DEFAULT_SLA}
     if alert_emails is not None:
         cur["alert_emails"] = sorted({e.strip().lower() for e in alert_emails if e and "@" in e})[:20]
+    if auto_recover_tenants is not None:
+        cur["auto_recover_tenants"] = sorted({t for t in auto_recover_tenants if t})
     row.support_config = cur
     db.commit()
     return cur
@@ -130,6 +135,16 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
         key = "failed:" + ",".join(sorted(j.reference for j in new_failed))
         out.append((key[:120], f"{len(new_failed)} new failed job(s): {refs}"))
     out += _printing_alerts(db, since)
+    # Self-healing level 1: stuck jobs the watchdog could not fix by itself need a person.
+    from app.models.support_activity import SupportActivity
+
+    need = (db.query(SupportActivity).filter(SupportActivity.kind == "auto_recover",
+                                             SupportActivity.outcome.in_(("gave_up", "hung")),
+                                             SupportActivity.created_at >= since).all())
+    if need:
+        refs = ", ".join(a.text.split(":")[0] for a in need[:10])
+        out.append(("stuck:" + ",".join(sorted(a.job_id or "" for a in need))[:110],
+                    f"{len(need)} stuck job(s) need a person (auto-recover could not fix): {refs}"))
     sla = get_config(db)["sla"]
     from app.api.v1.support import _issues
 

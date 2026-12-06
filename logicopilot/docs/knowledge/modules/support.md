@@ -104,6 +104,23 @@ Alerts: **Print agent offline** (an agent with printers silent 10+ minutes, offi
 9:00-19:00 IST) and **Print failed** (after its retries). See
 [Office printing](/knowledge/p/modules/office-printing).
 
+## Self-healing level 1: auto-recover stuck jobs
+Switched on per customer in **Application Health > Alerts & SLA > Auto-recover stuck jobs** (off by
+default). Every 5 minutes the watchdog (`backend/app/core/stuck_watchdog.py`) looks for jobs stuck for
+**3 x their SLA** (reading / ERP):
+
+| Stuck where | First time | Again within 24 h |
+|---|---|---|
+| Reading documents, nothing running or waiting | put back on the extraction queue | back to **draft** (press Run extraction) + alert |
+| Reading documents, frozen in a phase | alert only - never a second copy | - |
+| ERP queue (GK2 / Final Approve), not running, not queued | queued again | **failed** with the reason + alert |
+| ERP, job already has its ERP job number | never run again: **failed** for a person | - |
+| ERP entry from the job screen (`processing`), not running | **failed** (as the manual unstick does) | - |
+
+Every action is in Activity as **Auto-recovered** (outcome requeued / gave_up / hung); anything it could
+not fix raises a "stuck job(s) need a person" alert. It never changes a value or the robot code; one
+process per side acts (Redis lock). Restart recovery at startup (`restart_resume.py`) is unchanged.
+
 ## Business rules
 - **Support sees all customers** - it is a cross-tenant role with no tenant of its own. Reason: one desk supports every customer.
 - **Read-only except Retry.** Reason: the desk should fix stuck runs, not change customer data. Retry rules are enforced on the server, not just by hiding buttons.
