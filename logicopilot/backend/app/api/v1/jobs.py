@@ -264,6 +264,11 @@ def _load_job(db: Session, job_id: str, scope: TenantScope, user: User | None = 
     # list_jobs filtering by it alone only hid a restricted job from the LIST; it never
     # actually stopped opening or acting on one by a known/guessed id, which is the gap this
     # closes - same 404-not-found shape as the operator check above.
+    if user is not None and user.role == MANAGER:
+        from app.models.user_template import assigned_group_ids
+
+        if job.group_id not in assigned_group_ids(db, user.id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     if user is not None and user.role == GK2:
         group = db.get(TemplateGroup, job.group_id)
         if group is None or group.mode not in (user.assigned_modes or []):
@@ -1834,7 +1839,7 @@ def available_groups(
             a.group_id
             for a in db.query(UserTemplateAssignment).filter(UserTemplateAssignment.user_id == user.id).all()
         ]
-        if assigned:
+        if assigned or user.role == MANAGER:     # a Manager with none assigned has no templates
             query = query.filter(TemplateGroup.id.in_(assigned))
 
     groups = query.order_by(TemplateGroup.created_at.desc()).all()
@@ -2108,10 +2113,12 @@ def _jobs_visible_query(db: Session, scope: TenantScope, user: User):
         if user.assigned_operator_ids:
             query = query.filter(Job.assigned_operator_id.in_(user.assigned_operator_ids))
     elif user.role == MANAGER:
-        # The WHOLE tenant, on purpose - every job, every GK1/GK2's work, unrestricted by
-        # template, mode, or gk2_status; since 2026-12-06 a Manager also works jobs as GK1 does. Bounded only by scoped_query's
-        # tenant filter above.
-        pass
+        # Every job of the templates assigned to this Manager - anyone's work, any gk2_status.
+        # None assigned = no jobs (2026-12-06: a Manager works jobs as GK1 does, and is given
+        # the templates explicitly rather than the whole tenant by default).
+        from app.models.user_template import assigned_group_ids
+
+        query = query.filter(Job.group_id.in_(assigned_group_ids(db, user.id)))
     return query
 
 
@@ -2798,6 +2805,11 @@ def stop_job(
             if group is None or group.mode not in user.assigned_modes:
                 raise HTTPException(status_code=404, detail="Job not found")
         elif job.assigned_operator_id not in (None, user.id):
+            raise HTTPException(status_code=404, detail="Job not found")
+    if user.role == MANAGER:
+        from app.models.user_template import assigned_group_ids
+
+        if job.group_id not in assigned_group_ids(db, user.id):
             raise HTTPException(status_code=404, detail="Job not found")
     if job.status != "processing":
         raise HTTPException(status_code=409,

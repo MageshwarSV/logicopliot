@@ -101,7 +101,7 @@ export function CreateUserModal({
       setEmail(editUser.email);
       setPassword("");
       setEditModes(editUser.modes ?? []);
-      if (editUser.role === "operator") {
+      if (editUser.role === "operator" || editUser.role === "manager") {
         usersApi.getUserTemplates(editUser.id).then(setSelectedTemplates).catch(() => setSelectedTemplates([]));
       }
     } else {
@@ -176,6 +176,10 @@ export function CreateUserModal({
       setError("Pick at least one template for this user to review.");
       return;
     }
+    if (role === "manager" && selectedTemplates.length === 0) {
+      setError("Pick at least one template for this Manager.");
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -184,8 +188,8 @@ export function CreateUserModal({
           full_name: fullName,
           ...(email.trim() && email.trim() !== editUser.email ? { email: email.trim() } : {}),
           ...(password ? { password } : {}),
-          ...(role === "operator" || role === "gk2" ? { modes } : {}),
-          ...(role === "operator" ? { template_ids: selectedTemplates } : {}),
+          ...(role === "operator" || role === "gk2" || role === "manager" ? { modes } : {}),
+          ...(role === "operator" || role === "manager" ? { template_ids: selectedTemplates } : {}),
           ...(role === "gk2" ? { assigned_operator_ids: selectedOperatorIds } : {}),
           ...(role !== editUser.role ? { role } : {}),
         });
@@ -202,8 +206,8 @@ export function CreateUserModal({
         await usersApi.createUser({
           email, password, full_name: fullName, role: role as Role,
           ...(selectedCustom ? { user_type_id: selectedCustom.id } : {}),
-          ...(role === "operator" || role === "gk2" ? { modes } : {}),
-          ...(role === "operator" ? { template_ids: selectedTemplates } : {}),
+          ...(role === "operator" || role === "gk2" || role === "manager" ? { modes } : {}),
+          ...(role === "operator" || role === "manager" ? { template_ids: selectedTemplates } : {}),
           ...(role === "gk2" ? { assigned_operator_ids: selectedOperatorIds } : {}),
         });
       }
@@ -244,7 +248,7 @@ export function CreateUserModal({
               {editUser && role !== editUser.role && (
                 <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
                   The role changes to {ROLE_OPTIONS.find((r) => r.value === role)?.label} when you save.
-                  {role === "manager" ? " Templates and shipment modes are cleared - a Manager works every job." : ""}
+                  {role === "manager" ? " Pick the templates this Manager works on below." : ""}
                   {role === "gk2" ? " Pick the templates this user reviews below." : ""}
                 </p>
               )}
@@ -283,7 +287,7 @@ export function CreateUserModal({
           required={!isEdit}
         />
 
-        {(role === "operator" || role === "gk2") && (
+        {(role === "operator" || role === "gk2" || role === "manager") && (
           <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-700 dark:bg-slate-800/40">
             <div className="mb-2 flex items-start justify-between gap-3">
               <div>
@@ -293,7 +297,9 @@ export function CreateUserModal({
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {role === "gk2"
                     ? "Jobs of these templates, waiting for Gate Keeper 2 approval, show in this user's queue."
-                    : "Leave all unticked to allow every template."}
+                    : role === "manager"
+                      ? "Pick at least one. The Manager sees and works only the jobs of these templates."
+                      : "Leave all unticked to allow every template."}
                 </p>
               </div>
               {templates.length > 1 && (
@@ -335,7 +341,8 @@ export function CreateUserModal({
             <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
               {role === "gk2"
                 ? (modes.length ? <>Reviews: <b className="text-slate-700 dark:text-slate-200">{modes.join(", ")}</b></> : "Pick at least one.")
-                : (modes.length ? <>Jobs page tabs: <b className="text-slate-700 dark:text-slate-200">{modes.join(", ")}</b></> : "Jobs page: every tab, every template.")}
+                : (modes.length ? <>Jobs page tabs: <b className="text-slate-700 dark:text-slate-200">{modes.join(", ")}</b></>
+                  : role === "manager" ? "Pick at least one." : "Jobs page: every tab, every template.")}
             </p>
           </section>
         )}
@@ -370,9 +377,8 @@ export function CreateUserModal({
 
         {role === "manager" && (
           <p className="text-xs text-slate-400">
-            A Manager sees and works every job in your organization, as Gate Keeper 1 does (no
-            templates or shipment modes to assign), and also gets Reports, User Job Summary, ERP
-            Coverage and the Live dashboard.
+            A Manager works the jobs of the templates picked above, as Gate Keeper 1 does, and also
+            gets Reports, User Job Summary, ERP Coverage and the Live dashboard.
           </p>
         )}
 

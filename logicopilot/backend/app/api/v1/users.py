@@ -180,15 +180,11 @@ def create_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Pick at least one shipment mode for this GK2 user to review.",
             )
-        if effective_role == MANAGER and payload.modes:
+        if effective_role == MANAGER and not payload.template_ids:
+            # A Manager works only the templates assigned to it (2026-12-06) - never all by default.
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Manager accounts do not use shipment modes — they see every job in the tenant.",
-            )
-        if effective_role == MANAGER and payload.template_ids:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Manager accounts do not use template assignments.",
+                detail="Pick at least one template for this Manager.",
             )
         # Force the creator's own tenant regardless of what the caller passed — never trust
         # a tenant_id supplied by a non-super-admin caller.
@@ -255,7 +251,7 @@ def create_user(
         # IS the access control, so a login created without it saved would see nothing at all.
         assigned_modes=(
             sorted(set(payload.modes))
-            if effective_role in (GK2, OPERATOR, APP_MANAGER) and payload.modes
+            if effective_role in (GK2, OPERATOR, MANAGER, APP_MANAGER) and payload.modes
             else None
         ),
         assigned_operator_ids=operator_ids,
@@ -416,7 +412,7 @@ def update_user(
         user.mail_host = host
         user.mail_email = email
 
-    if payload.modes is not None and user.role in (GK2, OPERATOR, APP_MANAGER):
+    if payload.modes is not None and user.role in (GK2, OPERATOR, MANAGER, APP_MANAGER):
         if user.role == GK2 and not payload.modes:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -430,11 +426,6 @@ def update_user(
                 detail="An app login needs at least one shipment mode to watch.",
             )
         user.assigned_modes = sorted(set(payload.modes)) if payload.modes else None
-    elif payload.modes is not None and user.role == MANAGER and payload.modes:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Manager accounts do not use shipment modes — they see every job in the tenant.",
-        )
 
     if payload.assigned_operator_ids is not None and user.role == GK2:
         # An empty list is a genuine, deliberate choice here (unlike modes above, which
@@ -442,10 +433,10 @@ def update_user(
         # Tenant Admin can put a gk2 account into (every box unticked), not an error.
         user.assigned_operator_ids = sorted(set(payload.assigned_operator_ids))
 
-    if payload.template_ids is not None and user.role == MANAGER:
+    if payload.template_ids is not None and user.role == MANAGER and not payload.template_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Manager accounts do not use template assignments.",
+            detail="Pick at least one template for this Manager.",
         )
 
     if payload.template_ids is not None:
@@ -471,12 +462,11 @@ def update_user(
 
 def _change_tenant_role(db: Session, user: User, payload: UserUpdate, actor: User) -> None:
     """A Tenant Admin moves one of their users between Gate Keeper 1 (operator), Gate Keeper 2
-    and Manager. Whatever the new role does not use is cleared, so the account behaves exactly
-    like one created with that role: a Manager keeps no modes or template assignments, an
-    Operator no operator list, a Gate Keeper 2 must be given at least one shipment mode. A
-    custom user type belongs to one base role, so it is dropped. Jobs already assigned to the
-    user stay as they are."""
-    from app.models.user_template import UserTemplateAssignment
+    and Manager. The account then behaves like one created with that role: a Manager must have
+    at least one template (it works only those), a Gate Keeper 2 at least one shipment mode,
+    and an Operator keeps no operator list. A custom user type belongs to one base role, so it
+    is dropped. Jobs already assigned to the user stay as they are."""
+    from app.models.user_template import assigned_group_ids
 
     new = payload.role
     if actor.role != TENANT_ADMIN or new not in (OPERATOR, GK2, MANAGER):
@@ -485,15 +475,13 @@ def _change_tenant_role(db: Session, user: User, payload: UserUpdate, actor: Use
     if new == GK2 and not (payload.modes or user.assigned_modes):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="A GK2 user needs at least one shipment mode to review.")
+    if new == MANAGER and not (payload.template_ids if payload.template_ids is not None
+                               else assigned_group_ids(db, user.id)):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Pick at least one template for this Manager.")
     user.role = new
     user.user_type_id = None
-    if new == MANAGER:
-        user.assigned_modes = None
-        user.assigned_operator_ids = None
-        db.query(UserTemplateAssignment).filter(UserTemplateAssignment.user_id == user.id).delete()
-        payload.modes = payload.modes or None                 # an empty list from the form is "none"
-        payload.template_ids = payload.template_ids or None
-    elif new == OPERATOR:
+    if new in (OPERATOR, MANAGER):
         user.assigned_operator_ids = None
 
 

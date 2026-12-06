@@ -881,15 +881,12 @@ class AssignIn(BaseModel):
 @router.put("/groups/{group_id}/users/{user_id}")
 def assign_user(group_id: str, user_id: str, body: AssignIn, db: Session = Depends(get_db),
                 _: User = Depends(require_write_access(SUPER_ADMIN))) -> dict:
-    from app.models.user import MANAGER
     from app.models.user_template import UserTemplateAssignment
 
     group = _group(db, group_id)
     u = db.get(User, user_id)
     if u is None or u.tenant_id != group.tenant_id:
         raise HTTPException(status_code=404, detail="User not found for this customer.")
-    if u.role == MANAGER:
-        raise HTTPException(status_code=400, detail="Manager accounts do not use template assignments.")
     row = (db.query(UserTemplateAssignment)
            .filter(UserTemplateAssignment.user_id == u.id, UserTemplateAssignment.group_id == group.id).first())
     if body.assigned and row is None:
