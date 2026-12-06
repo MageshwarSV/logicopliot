@@ -365,7 +365,14 @@ export function AppShell({
               out is the "← All jobs" link at the top of the page itself. */}
           {sidebar ?? (
             <>
-          {/* A Manager has no Dashboard: it lands on Productivity & Growth, its first menu item. */}
+          {/* Tenant Admin / Manager: Productivity & Growth first, then (Tenant Admin) Executive
+              Dashboard and Live Job Monitoring. A Manager has no Dashboard; it lands here. */}
+          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
+            <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
+              <ChartBarIcon className="h-4 w-4 shrink-0" />
+              Productivity &amp; Growth
+            </Link>
+          )}
           {user?.role !== "manager" && (
           <Link to={dashboardPath} className={saDark
             ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white"}`
@@ -373,20 +380,14 @@ export function AppShell({
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
             </svg>
-            Dashboard
+            {user?.role === "tenant_admin" ? "Executive Dashboard" : "Dashboard"}
           </Link>
           )}
 
           {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
             <Link to="/tenant-admin/live" className={navClass("/tenant-admin/live")}>
               <span className="relative flex h-4 w-4 items-center justify-center"><span className="h-2 w-2 rounded-full bg-emerald-500" /></span>
-              Live
-            </Link>
-          )}
-          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
-            <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
-              <ChartBarIcon className="h-4 w-4 shrink-0" />
-              Productivity &amp; Growth
+              Live Job Monitoring
             </Link>
           )}
 
