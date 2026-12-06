@@ -7,7 +7,6 @@
  *  First version: capture and store only - nothing in the job pipeline reads these rules yet. */
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useAuth } from "../../auth/useAuth";
 import { LearningChanges, NightRuns, ScreenWork } from "../super-admin/ErpLearningPage";
 import { ErpScreenMapView } from "../super-admin/ErpScreenMapPage";
 import { ErpRegister } from "./ErpRegister";
@@ -20,6 +19,8 @@ import { apiError } from "../../api/onboardingTemplate";
 import { listTenants } from "../../api/tenants";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
+import { AppShell } from "../../components/AppShell";
+import { sideCount, sideHead, sideLink, sideSubLink } from "../../components/sideNav";
 
 const TYPE_LABEL: Record<string, string> = {
   match_preference: "Match preference", default_value: "Default value", field_source: "Field source",
@@ -92,7 +93,6 @@ const VIEWS = new Set<string>([...NAV.flatMap((g) => g.items.map((i) => i.view))
 export const skillHref = (id: string) => `/skills/skill/${encodeURIComponent(id)}`;
 
 export function SkillStudioPage() {
-  const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -133,58 +133,38 @@ export function SkillStudioPage() {
   const changed = () => setReload((n) => n + 1);
 
   return (
-    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex w-72 shrink-0 flex-col bg-[#1d1433] text-white">
-        <button type="button" onClick={() => go("overview")} className="flex items-center gap-3 px-5 py-5 text-left">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
-          <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skill Studio</span></span>
-        </button>
-        <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+    <AppShell title="Skill Studio" portal="product" portalLabel="Skill Studio"
+      subtitle="Teach Cargora, let it learn from the ERP, and choose where skills are applied. Skills are stored in Cargora's own words, so they work with any ERP."
+      actions={<a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-brand-600 md:block">Cargora app ↗</a>}
+      menu={
+        <div className="space-y-1">
           {NAV.map((g) => (
             <div key={g.group || "top"} className="space-y-1">
-              {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
+              {g.group && <p className={sideHead}>{g.group}</p>}
               {g.items.map((it) => it.sub ? (
                 <div key={it.view} className="space-y-0.5">
-                  <button type="button" onClick={() => go("all")}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === it.view && !category ? "bg-violet-600 text-white" : view === it.view ? "text-white" : "text-violet-100 hover:bg-white/5"}`}>
+                  <button type="button" onClick={() => go("all")} className={sideLink(view === it.view && !category)}>
                     <span className="w-5 text-center" aria-hidden>{it.icon}</span>
                     <span className="flex-1">{it.label}</span>
                   </button>
                   {CATEGORIES.map((c) => (
-                    <button key={c.key} type="button" onClick={() => goCategory(c.key)}
-                      className={`ml-7 flex w-[calc(100%-1.75rem)] items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[13px] ${category === c.key ? "bg-violet-600 font-semibold text-white" : "text-violet-200/90 hover:bg-white/5"}`}>
+                    <button key={c.key} type="button" onClick={() => goCategory(c.key)} className={sideSubLink(category === c.key)}>
                       <span className="w-4 text-center text-[10px]" aria-hidden>{c.icon}</span>{c.label}
                     </button>
                   ))}
                 </div>
               ) : (
-                <button key={it.view} type="button" onClick={() => go(it.view)}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${view === it.view ? "bg-violet-600 text-white" : "text-violet-100 hover:bg-white/5"}`}>
+                <button key={it.view} type="button" onClick={() => go(it.view)} className={sideLink(view === it.view)}>
                   <span className="w-5 text-center" aria-hidden>{it.icon}</span>
                   <span className="flex-1">{it.label}</span>
-                  {!!badge[it.view] && (
-                    <span className={`rounded-full px-1.5 text-xs tabular-nums ${it.view === "review" || it.view === "requests" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{badge[it.view]}</span>
-                  )}
+                  {!!badge[it.view] && <span className={sideCount(it.view === "review" || it.view === "requests")}>{badge[it.view]}</span>}
                 </button>
               ))}
             </div>
           ))}
-        </nav>
-        <div className="border-t border-white/10 px-5 py-4 text-xs text-violet-200/70">
-          <p className="truncate font-medium text-slate-100">{user?.full_name || user?.email}</p>
-          <p>Super Admin</p>
         </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-          <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />
-          <div className="min-w-0">
-            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skill Studio</h1>
-            <p className="text-xs text-slate-500">Teach Cargora, let it learn from the ERP, and choose where skills are applied. Skills are stored in Cargora's own words, so they work with any ERP.</p>
-          </div>
-          <a href="/" className="ml-auto hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
-        </header>
-        <main className="mx-auto grid w-full max-w-6xl gap-6 p-8">
+      }>
+        <div className="mx-auto grid w-full max-w-6xl gap-6">
           {error && <p className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
           {view === "overview" && <Overview onGo={go} />}
           {view === "skill" && seg2 && <AllSkills key={`one-${seg2}`} only={decodeURIComponent(seg2)} skillId={null} title="Skill" onChanged={changed} onTeach={() => go("teach")} />}
@@ -205,9 +185,8 @@ export function SkillStudioPage() {
           {view === "register" && <ErpRegister />}
           {view === "switches" && <ApplyPanel />}
           {view === "customers" && <CustomerAccess />}
-        </main>
-      </div>
-    </div>
+        </div>
+    </AppShell>
   );
 }
 

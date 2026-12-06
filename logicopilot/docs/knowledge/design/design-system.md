@@ -39,7 +39,11 @@ lighter shade of the portal colour; a page with its own rail (the job screen) ke
 | Sales | Sales | Orange | `portal-sales` |
 
 ## Layout
-- One shell for every portal: `components/AppShell.tsx` (portal and colour: `utils/portal.ts`). Sidebar 256 px: logo (`BrandLogo`), the
+- One shell for every portal: `components/AppShell.tsx` (portal and colour: `utils/portal.ts`).
+  A module with its own menu (Knowledge Hub, Skill Studio, customer Skills) passes it as AppShell's
+  `menu` (styled with `components/sideNav.ts`) plus `portal` / `portalLabel` - it never builds its
+  own sidebar. Sales keeps its phone layout (bottom bar) but its desktop menu and header use the
+  same sidebar style and the Sales colour; the public IRN page (no login) uses the Operations default. Sidebar 256 px: logo (`BrandLogo`), the
   portal pill, the role's menu, the user menu at the bottom.
 - Top bar: page title + one-line subtitle on the left; search, notifications and the page's own
   buttons on the right. The main action is the right-most button.

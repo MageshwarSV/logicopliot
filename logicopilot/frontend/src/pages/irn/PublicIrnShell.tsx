@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
+import { sideLink } from "../../components/sideNav";
+import { PORTAL_DEFAULT, shade } from "../../utils/portal";
+
+const COLOUR = PORTAL_DEFAULT.operations;
 
 /** Visual-only shell shared by the two standalone IRN Pending pages - the same sidebar +
  *  sticky header layout the real AppShell uses, hand-rolled here on purpose rather than
@@ -16,28 +20,29 @@ export function PublicIrnShell({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2.5 px-6 py-5">
-          <BrandLogo size={52} />
+    <div className="flex h-svh overflow-hidden bg-slate-50">
+      {/* No login here, so no saved colours: the Operations default (design system). */}
+      <aside className="flex h-svh w-64 shrink-0 flex-col text-white"
+        style={{ background: `linear-gradient(180deg, ${shade(COLOUR, 0.08)} 0%, ${COLOUR} 45%, ${shade(COLOUR, -0.25)} 100%)` }}>
+        <div className="px-5 pb-2 pt-4">
+          <BrandLogo dark size={38} />
+          <span className="mt-3 inline-flex rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">IRN Documents</span>
         </div>
 
         <div className="flex-1 overflow-y-auto px-3 py-4">
-          <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-            IRN Document Process
-          </div>
+          <div className={sideLink(true)}>IRN Document Process</div>
         </div>
 
-        <div className="border-t border-slate-200 p-4 text-xs text-slate-400 dark:border-slate-800 dark:text-slate-500">
+        <div className="border-t border-white/15 p-4 text-xs text-white/70">
           Shared link — no login required.
         </div>
       </aside>
 
       <div className="flex-1 overflow-y-auto">
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90">
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur-sm">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">{title}</h1>
-            {subtitle && <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{subtitle}</p>}
+            <h1 className="text-2xl font-bold tracking-tight text-ink">{title}</h1>
+            {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
           </div>
         </header>
         <main className="p-8">{children}</main>

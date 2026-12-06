@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/mySkills";
 import type { MySkill, MySkills, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
@@ -10,6 +9,8 @@ import { MicGlyph, TestPanel } from "../skills/SkillStudio";
 import { Icon, TeachSkillFlow } from "./TeachSkillFlow";
 import { formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
+import { AppShell } from "../../components/AppShell";
+import { sideCount, sideHead, sideLink, sideSubLink } from "../../components/sideNav";
 
 /** Skills (My Skills): the company's own skills. Operators / GK2 create and send to the Tenant Admin;
  *  the Tenant Admin sends on to Cargora; the Cargora team gives every final approval. A Manager reads.
@@ -66,62 +67,41 @@ const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
 /** The customer's Skills studio frame: its own tab, a menu like Skill Studio's, and a way back to Cargora. */
 /** [view, label, icon, sub] - sub = a Live skills category (Cat) or a Skill Review pile (Rev). */
 type MenuItem = [View, string, string, string?];
-function SkillsShell({ view, cat, onGo, menu, title, subtitle, icon, iconTone, action, role, badge, news, children }: {
+function SkillsShell({ view, cat, onGo, menu, title, subtitle, icon, action, role, badge, news, children }: {
   view: View; cat: string | null; onGo: (v: View, sub?: string) => void; menu: { group: string; items: MenuItem[] }[]; title: string; subtitle: string;
   icon?: string; iconTone?: string; action?: ReactNode;
   role: string; badge: (v: View, sub?: string) => number; news: number; children: ReactNode;
 }) {
-  const { user } = useAuth();
+  void role;
   return (
-    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex w-[17rem] shrink-0 flex-col bg-[#1d1433] text-white">
-        <button type="button" onClick={() => onGo("overview")} className="flex items-center gap-3 px-5 py-5 text-left">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
-          <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skills</span></span>
-        </button>
-        <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+    <AppShell title={title} subtitle={subtitle} portalLabel="Skills"
+      icon={icon ? <Icon name={icon} className="h-6 w-6" /> : <MicGlyph className="h-6 w-6" />}
+      actions={<span className="flex items-center gap-4">{action}<a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-brand-600 md:block">Cargora app ↗</a></span>}
+      menu={
+        <div className="space-y-1">
           {menu.map((g) => (
             <div key={g.group || "top"} className="space-y-1">
-              {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
-              {g.items.map(([v, label, icon, c]) => {
+              {g.group && <p className={sideHead}>{g.group}</p>}
+              {g.items.map(([v, label, ic, c]) => {
                 const n = badge(v, c);
                 const on = view === v && (c ? cat === c : !cat);
                 const sub = !!c && v === "live";          // Live skills categories sit indented under All Live Skills
                 return (
-                  <button key={`${v}-${c || ""}`} type="button" onClick={() => onGo(v, c)}
-                    className={`flex items-center gap-2.5 rounded-lg text-left ${sub ? "ml-7 w-[calc(100%-1.75rem)] px-3 py-1.5 text-[13px]" : "w-full px-3 py-2 text-sm font-medium"} ${on ? "bg-violet-600 font-semibold text-white" : view === v && !c ? "text-white" : sub ? "text-violet-200/90 hover:bg-white/5" : "text-violet-100 hover:bg-white/5"}`}>
-                    <span className={`${sub ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{icon}</span>
+                  <button key={`${v}-${c || ""}`} type="button" onClick={() => onGo(v, c)} className={sub ? sideSubLink(on) : sideLink(on)}>
+                    <span className={`${sub ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{ic}</span>
                     <span className="flex-1">{label}</span>
-                    {v === "requests" && news > 0 && <span className="rounded-full bg-fuchsia-500 px-1.5 text-xs font-semibold" title="New decisions">{news} new</span>}
-                    {n > 0 && <span className={`rounded-full px-1.5 text-xs tabular-nums ${v === "todo" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{n}</span>}
+                    {v === "requests" && news > 0 && <span className={sideCount(true)} title="New decisions">{news} new</span>}
+                    {n > 0 && <span className={sideCount(v === "todo")}>{n}</span>}
                   </button>
                 );
               })}
             </div>
           ))}
-        </nav>
-        <div className="border-t border-white/10 px-5 py-4 text-xs text-violet-200/70">
-          <p className="truncate font-medium text-slate-100">{user?.full_name || user?.email}</p>
-          <p>{role.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()) || "—"}</p>
-          <a href="/" className="mt-2 inline-block font-semibold text-violet-200 hover:text-white">← Back to Cargora</a>
+          <a href="/" className={`${sideLink(false)} mt-4`}>← Back to Cargora</a>
         </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-          {icon ? <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${iconTone || "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"}`}><Icon name={icon} className="h-6 w-6" /></span>
-            : <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />}
-          <div className="min-w-0">
-            <h1 className={`${icon ? "text-2xl" : "text-lg"} font-bold text-slate-900 dark:text-slate-50`}>{title}</h1>
-            <p className={`${icon ? "text-sm" : "text-xs"} text-slate-500`}>{subtitle}</p>
-          </div>
-          <span className="ml-auto flex items-center gap-4">
-            {action}
-            <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
-          </span>
-        </header>
-        <main className="mx-auto w-full max-w-7xl p-8">{children}</main>
-      </div>
-    </div>
+      }>
+      <div className="mx-auto w-full max-w-7xl">{children}</div>
+    </AppShell>
   );
 }
 

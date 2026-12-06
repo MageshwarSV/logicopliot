@@ -12,10 +12,13 @@ import { Toaster, toast } from "sonner";
 import { formatDate, formatDateTime, formatTime } from "../../utils/dateTime";
 import {
   AlarmIcon, ArrowLeft, BarsIcon, BoardIcon, BriefIcon, CalIcon, Card, ChartIcon, CheckIcon, ChevronRight, Chip, Empty,
-  ErrorLine, HomeIcon, ListIcon, Loading, Logo, LogoutIcon, MonitorIcon, PageTitle, PencilIcon, PersonIcon, PhoneIcon,
+  ErrorLine, HomeIcon, ListIcon, Loading, LogoutIcon, MonitorIcon, PageTitle, PencilIcon, PersonIcon, PhoneIcon,
   BellIcon, PinIcon, PlaneIcon, XIcon, TargetIcon, StarIcon, PlusIcon, SearchIcon, Sheet, StageBadge, TempBadge, TrophyIcon, UploadIcon, UsersIcon,
   WalletIcon, WhatsAppIcon, btnBad, btnGood, btnOutline, btnPrimary, btnSoft, cx, inputCls, labelCls, money,
 } from "./salesUi";
+import { BrandLogo } from "../../components/BrandLogo";
+import { sideLink } from "../../components/sideNav";
+import { PORTAL_DEFAULT, shade, usePortalThemes } from "../../utils/portal";
 
 // ------------------------------------------------------------------ shared
 
@@ -1719,38 +1722,43 @@ export function SalesPortal() {
     return () => { window.removeEventListener("sales:app-sheet", open); document.removeEventListener("visibilitychange", seen); };
   }, []);
   const signOut = async () => { await logout(); nav("/login"); };
+  // Design system: the Sales portal colour (set by the SaaS Admin) on the desktop menu and avatar.
+  const colour = usePortalThemes().sales ?? PORTAL_DEFAULT.sales;
   return (
     <div className="min-h-dvh overflow-x-hidden bg-white text-slate-900 lg:bg-slate-50">
       {/* phone / tablet header */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-        <Link to="/sales" className="flex items-center gap-2"><Logo className="h-7 w-7" /><span className="text-[17px] font-bold text-slate-900">Axiora Sales</span></Link>
+        <Link to="/sales" className="flex items-center gap-2"><BrandLogo size={34} /><span className="rounded-full px-2 py-0.5 text-xs font-semibold text-white" style={{ background: colour }}>Sales</span></Link>
         <div className="flex items-center gap-1">
         <button type="button" onClick={() => setAppSheet(true)} aria-label="App and notifications"
                 className="grid h-10 w-10 place-items-center rounded-full text-slate-600 hover:bg-slate-100"><BellIcon className="h-5 w-5" /></button>
         <button type="button" onClick={() => setMenu(true)} aria-label="Menu"
-                className="grid h-10 w-10 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1) || "?"}</button>
+                className="grid h-10 w-10 place-items-center rounded-full text-sm font-bold uppercase text-white" style={{ background: colour }}>{name.slice(0, 1) || "?"}</button>
         </div>
       </header>
 
       {/* desktop side menu */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white px-4 py-5 lg:flex">
-        <Link to="/sales" className="mb-6 flex items-center gap-2.5 px-2"><Logo /><span className="text-lg font-bold text-slate-900">Axiora Sales</span></Link>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col px-3 py-5 text-white lg:flex"
+        style={{ background: `linear-gradient(180deg, ${shade(colour, 0.08)} 0%, ${colour} 45%, ${shade(colour, -0.25)} 100%)` }}>
+        <Link to="/sales" className="mb-6 block px-2">
+          <BrandLogo dark size={38} />
+          <span className="mt-3 inline-flex rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">Sales</span>
+        </Link>
         <nav className="space-y-1">
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/sales"}
-                     className={({ isActive }) => cx("flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition",
-                       isActive ? "bg-violet-50 text-violet-700" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900")}>
+                     className={({ isActive }) => sideLink(isActive)}>
               <n.icon className="h-5 w-5" />{n.label}
             </NavLink>
           ))}
         </nav>
-        <div className="mt-auto border-t border-slate-100 pt-4">
-          <button type="button" onClick={() => setAppSheet(true)} className="mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><BellIcon className="h-5 w-5" />App &amp; notifications</button>
-          {user?.role === "super_admin" && <Link to="/super-admin" className="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"><BriefIcon className="h-5 w-5" />Super Admin</Link>}
+        <div className="mt-auto border-t border-white/15 pt-4">
+          <button type="button" onClick={() => setAppSheet(true)} className={sideLink(false)}><BellIcon className="h-5 w-5" />App &amp; notifications</button>
+          {user?.role === "super_admin" && <Link to="/super-admin" className={sideLink(false)}><BriefIcon className="h-5 w-5" />Super Admin</Link>}
           <div className="flex items-center gap-3 px-3 py-2">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1)}</span>
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{name}</span>
-            <button type="button" onClick={signOut} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100" aria-label="Sign out"><LogoutIcon className="h-5 w-5" /></button>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold uppercase text-white ring-2 ring-white/40" style={{ background: shade(colour, 0.3) }}>{name.slice(0, 1)}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">{name}</span>
+            <button type="button" onClick={signOut} className="grid h-9 w-9 place-items-center rounded-full text-white/80 hover:bg-white/10" aria-label="Sign out"><LogoutIcon className="h-5 w-5" /></button>
           </div>
         </div>
       </aside>

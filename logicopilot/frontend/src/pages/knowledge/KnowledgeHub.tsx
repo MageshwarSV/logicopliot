@@ -8,7 +8,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type SVGProps } f
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { useAuth } from "../../auth/useAuth";
 import * as kb from "../../api/knowledge";
 import type { KbApi, KbChange, KbHome, KbPage, KbPageMeta, KbSearchHit, KbTable } from "../../api/knowledge";
 import {
@@ -16,7 +15,8 @@ import {
   SparklesIcon, TargetIcon, UsersIcon, BriefcaseIcon, ChartBarIcon, CheckBadgeIcon,
 } from "../../components/ui/icons";
 import { formatDateTime } from "../../utils/dateTime";
-import { BrandLogo } from "../../components/BrandLogo";
+import { AppShell } from "../../components/AppShell";
+import { sideHead, sideLink } from "../../components/sideNav";
 
 function BookIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -77,7 +77,6 @@ export function KnowledgeHubPage() {
 // ---------------------------------------------------------------- layout
 
 function KbLayout({ section, children }: { section: string; children: ReactNode }) {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const nav: { to: string; label: string; Icon: (p: SVGProps<SVGSVGElement>) => ReactNode; key: string }[] = [
@@ -91,53 +90,39 @@ function KbLayout({ section, children }: { section: string; children: ReactNode 
     { to: "/knowledge/settings", label: "Settings (.env)", Icon: GearIcon, key: "settings" },
     { to: "/knowledge/changes", label: "Change History", Icon: ClockIcon, key: "changes" },
   ];
-  const linkCls = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${isActive
-      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-900/40"
-      : "text-slate-300 hover:bg-white/5 hover:text-white"}`;
-  return (
-    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex w-64 shrink-0 flex-col bg-[#0f1430] text-white">
-        <Link to="/knowledge" className="flex items-center gap-3 px-5 py-5">
-          <BrandLogo dark size={38} sub="Knowledge Hub" />
-        </Link>
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
-          {nav.map((n) => (
-            <NavLink key={n.key} to={n.to} end={n.key === "home"} className={linkCls}>
-              <n.Icon className="h-4 w-4 shrink-0" />{n.label}
-            </NavLink>
-          ))}
-          <p className="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Read live from the code</p>
-          {live.map((n) => (
-            <NavLink key={n.key} to={n.to} className={linkCls}>
-              <n.Icon className="h-4 w-4 shrink-0" />{n.label}
-            </NavLink>
-          ))}
-          <div className="my-3 border-t border-white/10" />
-          <NavLink to="/knowledge/p/admin/writing-docs" className={linkCls}><GearIcon className="h-4 w-4" />How to write docs</NavLink>
-        </nav>
-        <div className="border-t border-white/10 px-5 py-4 text-xs text-slate-400">
-          <p className="truncate font-medium text-slate-200">{user?.full_name || user?.email}</p>
-          <p>Super Admin</p>
-        </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-          <BookIcon className="h-8 w-8 text-indigo-600 dark:text-indigo-400" />
-          <div className="min-w-0">
-            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Knowledge Hub</h1>
-            <p className="text-xs text-slate-500">Cargora - centralised, versioned and always up-to-date product knowledge</p>
-          </div>
-          <form className="relative ml-auto w-full max-w-md" onSubmit={(e) => { e.preventDefault(); if (q.trim()) navigate(`/knowledge/search?q=${encodeURIComponent(q.trim())}`); }}>
-            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search knowledge (e.g. "ERP flow", "CTH logic")'
-              className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20" />
-          </form>
-          <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-indigo-600 md:block" title="Back to the Cargora app">Cargora app ↗</a>
-        </header>
-        <main className="mx-auto w-full max-w-6xl p-8" data-section={section}>{children}</main>
-      </div>
+  const linkCls = ({ isActive }: { isActive: boolean }) => sideLink(isActive);
+  const menu = (
+    <div className="space-y-0.5">
+      {nav.map((n) => (
+        <NavLink key={n.key} to={n.to} end={n.key === "home"} className={linkCls}>
+          <n.Icon className="h-4 w-4 shrink-0" />{n.label}
+        </NavLink>
+      ))}
+      <p className={sideHead}>Read live from the code</p>
+      {live.map((n) => (
+        <NavLink key={n.key} to={n.to} className={linkCls}>
+          <n.Icon className="h-4 w-4 shrink-0" />{n.label}
+        </NavLink>
+      ))}
+      <div className="my-3 border-t border-white/15" />
+      <NavLink to="/knowledge/p/admin/writing-docs" className={linkCls}><GearIcon className="h-4 w-4" />How to write docs</NavLink>
     </div>
+  );
+  return (
+    <AppShell title="Knowledge Hub" subtitle="Cargora - centralised, versioned and always up-to-date product knowledge"
+      portal="product" portalLabel="Knowledge Hub" menu={menu}
+      actions={
+        <div className="flex items-center gap-3">
+          <form className="relative w-72" onSubmit={(e) => { e.preventDefault(); if (q.trim()) navigate(`/knowledge/search?q=${encodeURIComponent(q.trim())}`); }}>
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search knowledge (e.g. "ERP flow")'
+              className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
+          </form>
+          <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-brand-600 md:block" title="Back to the Cargora app">Cargora app ↗</a>
+        </div>
+      }>
+      <div className="mx-auto w-full max-w-6xl" data-section={section}>{children}</div>
+    </AppShell>
   );
 }
 

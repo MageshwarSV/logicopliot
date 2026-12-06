@@ -20,7 +20,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes } from "../utils/portal";
+import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
 
 function initials(name: string): string {
@@ -103,6 +103,9 @@ export function AppShell({
   subtitle,
   actions,
   sidebar,
+  menu,
+  portal: portalOverride,
+  portalLabel,
   children,
   categoryCountFilters,
 }: {
@@ -116,6 +119,13 @@ export function AppShell({
    *  own links — the job's stages, for instance. A page-specific list floating in the content
    *  area beside a sidebar reads as a second, competing navigation; there should be one. */
   sidebar?: ReactNode;
+  /** A module's own menu (Knowledge Hub, Skill Studio, customer Skills) in place of the role
+   *  menu, in the same coloured sidebar - style it with components/sideNav.ts. */
+  menu?: ReactNode;
+  /** The portal whose colour the sidebar takes, when not the role's own (e.g. "product"). */
+  portal?: Portal;
+  /** The pill under the logo, when not the portal's name (e.g. "Knowledge Hub"). */
+  portalLabel?: string;
   children?: ReactNode;
   /** The Jobs list's OWN currently-applied filters (JobsPage.tsx) - passed down so the five
    *  sidebar badges below count exactly the same filtered population the list itself is
@@ -335,7 +345,7 @@ export function AppShell({
   // (the job screen) keeps the light rail. `saDark` keeps the Super Admin's breadcrumb.
   const saDark = user?.role === "super_admin" && !sidebar;
   const dark = !sidebar;
-  const portal = portalFor(user?.role, tenantJobsWorkspace);
+  const portal = portalOverride ?? portalFor(user?.role, tenantJobsWorkspace);
   const portalColour = usePortalThemes()[portal] ?? PORTAL_DEFAULT[portal];
   const navA = dark
     ? "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white/20 text-white shadow-sm"
@@ -373,7 +383,7 @@ export function AppShell({
           <BrandLogo dark={dark} size={dark ? 38 : 52} />
           {dark && (
             <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">
-              {PORTAL_LABEL[portal]}
+              {portalLabel ?? PORTAL_LABEL[portal]}
             </span>
           )}
         </div>
@@ -383,7 +393,7 @@ export function AppShell({
               Inside a job the seven stages are the navigation; leaving Dashboard and Jobs
               above them gave two lists doing different jobs in one column, and the way back
               out is the "← All jobs" link at the top of the page itself. */}
-          {sidebar ?? (
+          {sidebar ?? menu ?? (
             <>
           {/* Tenant Admin / Manager: Productivity & Growth first, then (Tenant Admin) Executive
               Dashboard and Live Job Monitoring. A Manager has no Dashboard; it lands here. */}
