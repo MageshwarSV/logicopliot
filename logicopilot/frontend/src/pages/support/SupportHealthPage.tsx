@@ -25,6 +25,7 @@ export function SupportHealthPage() {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [recover, setRecover] = useState<string[]>([]);
+  const [retry, setRetry] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -37,6 +38,7 @@ export function SupportHealthPage() {
           setEmails(s.alert_emails.join(", "));
           setSla(s.sla);
           setRecover(s.auto_recover_tenants ?? []);
+          setRetry(s.auto_retry_tenants ?? []);
         }
         return s;
       });
@@ -57,12 +59,13 @@ export function SupportHealthPage() {
     setError(null);
     try {
       const s = await supportApi.saveSettings({
-        sla, alert_emails: emails.split(/[,\s;]+/).map((e) => e.trim()).filter(Boolean), auto_recover_tenants: recover,
+        sla, alert_emails: emails.split(/[,\s;]+/).map((e) => e.trim()).filter(Boolean), auto_recover_tenants: recover, auto_retry_tenants: retry,
       });
       setSettings(s);
       setEmails(s.alert_emails.join(", "));
       setSla(s.sla);
       setRecover(s.auto_recover_tenants ?? []);
+      setRetry(s.auto_retry_tenants ?? []);
       setNote("Saved.");
     } catch (err) {
       setError(errText(err, "Could not save."));
@@ -180,6 +183,23 @@ export function SupportHealthPage() {
                   <label key={c.id} className="flex items-center gap-2 text-sm text-slate-700">
                     <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={recover.includes(c.id)}
                       onChange={(e) => setRecover(e.target.checked ? [...recover, c.id] : recover.filter((x) => x !== c.id))} />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="mt-3 rounded-lg border border-slate-200 p-3">
+              <p className="text-sm font-semibold text-ink">Retry temporary ERP failures</p>
+              <p className="mb-2 text-xs text-slate-500">
+                A login drop, a server restart, a pop-up, the robot stuck with no message or a timeout is retried by itself up to
+                2 times (after 2 and 10 minutes) - only when the job has no ERP job number and the ERP job register does not show
+                it. A refused value, a missing quotation or similar always goes to a person. Every retry shows in Activity.
+              </p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                {(settings?.customers ?? []).map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 text-sm text-slate-700">
+                    <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={retry.includes(c.id)}
+                      onChange={(e) => setRetry(e.target.checked ? [...retry, c.id] : retry.filter((x) => x !== c.id))} />
                     {c.name}
                   </label>
                 ))}

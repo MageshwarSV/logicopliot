@@ -265,6 +265,19 @@ def run_once(kinds: tuple[str, ...]) -> list[str]:
             db.rollback()
         finally:
             db.close()
+    if "ERP" in kinds and _lock("retry"):
+        # Self-healing level 2: code every ERP failure, then retry the temporary ones.
+        from app.core import failure_codes
+
+        db = SessionLocal()
+        try:
+            failure_codes.code_failed_jobs(db)
+            out += failure_codes.retry_temporary(db)
+        except Exception:  # noqa: BLE001
+            logger.exception("failure codes / auto retry pass failed")
+            db.rollback()
+        finally:
+            db.close()
     if out:
         logger.warning("stuck watchdog: %s", "; ".join(out))
     return out

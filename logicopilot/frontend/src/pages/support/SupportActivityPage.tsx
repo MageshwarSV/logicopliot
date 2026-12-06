@@ -11,7 +11,7 @@ import { ActivityList, Pager, SectionCard, usePaged } from "./supportUi";
 
 const FILTERS: { key: string; label: string }[] = [
   { key: "", label: "All" }, { key: "customer_call", label: "Customer calls" }, { key: "note", label: "Notes" },
-  { key: "handled", label: "Handled" }, { key: "retry_erp", label: "Retry ERP" }, { key: "auto_recover", label: "Auto-recovered" },
+  { key: "handled", label: "Handled" }, { key: "retry_erp", label: "Retry ERP" }, { key: "auto_recover", label: "Auto-recovered" }, { key: "auto_retry", label: "Auto-retried" },
   { key: "retry_extraction", label: "Retry extraction" }, { key: "alert", label: "Alerts" },
 ];
 

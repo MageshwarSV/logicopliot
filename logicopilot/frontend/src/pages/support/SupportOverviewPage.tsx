@@ -11,7 +11,7 @@ import {
   ExclamationTriangleIcon, LayersIcon, MonitorIcon,
 } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
-import type { IssueTab, SupportHealth, SupportIssues, SupportOverview, SupportPerformance } from "../../api/support";
+import type { FailureCount, IssueTab, SupportHealth, SupportIssues, SupportOverview, SupportPerformance } from "../../api/support";
 import { IssuesTable } from "./IssuesTable";
 import {
   ActivityList, Badge, DEFAULT_PERIOD, PeriodPicker, STAGE_TONE, STATUS_STYLE, SectionCard, StatTile, mins, rangeFor, type Period,
@@ -54,6 +54,7 @@ export function SupportOverviewPage() {
   const [health, setHealth] = useState<SupportHealth | null>(null);
   const [perf, setPerf] = useState<SupportPerformance | null>(null);
   const [tab, setTab] = useState<IssueTab>("all");
+  const [failures, setFailures] = useState<FailureCount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -65,6 +66,7 @@ export function SupportOverviewPage() {
       const [o, i, h, p] = await Promise.all([
         supportApi.getOverview(from, to), supportApi.getIssues(tab), supportApi.getHealth(), supportApi.getPerformance(from, to),
       ]);
+      supportApi.getFailureCodes(7).then(setFailures).catch(() => setFailures([]));
       setData(o);
       setIssues(i);
       setHealth(h);
@@ -145,6 +147,20 @@ export function SupportOverviewPage() {
             </div>
           </SectionCard>
         </div>
+
+        <SectionCard title={<>ERP failures by type <span className="text-sm font-normal text-slate-500">(last 7 days)</span></>}>
+          {failures.length === 0 ? <p className="text-sm text-slate-500">No ERP failures in the last 7 days.</p> : (
+            <ul className="divide-y divide-slate-100">
+              {failures.map((f) => (
+                <li key={f.code} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                  <span className="w-10 text-right text-lg font-bold tabular-nums text-ink">{f.count}</span>
+                  <Badge tone={f.temporary ? "blue" : "amber"}>{f.label}</Badge>
+                  <span className="text-xs text-slate-500">{f.temporary ? "retried automatically · " : "needs a person · "}{f.fix}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SectionCard>
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
           <SectionCard title="Processing Performance" icon={<ClockIcon className="h-5 w-5" />} extra={viewAll("/support/performance")}>

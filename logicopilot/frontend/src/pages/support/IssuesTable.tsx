@@ -138,6 +138,12 @@ export function IssuesTable({
                     <span className="block text-xs text-slate-500">{r.since_first_erp_minutes != null ? "since first sent" : "since it got stuck"}</span>
                   </td>
                   <td className={`${T.td} min-w-[16rem] max-w-md text-slate-700 dark:text-slate-300`}>
+                    {r.failure_label && (
+                      <span className="mb-1 flex flex-wrap items-center gap-1.5">
+                        <Badge tone={r.auto_retry ? "blue" : "amber"}>{r.failure_label}</Badge>
+                        <span className="text-xs text-slate-500">{r.failure_fix}</span>
+                      </span>
+                    )}
                     <ReasonText text={r.reason} />
                     {r.handled && (
                       <span className="mt-1 flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">

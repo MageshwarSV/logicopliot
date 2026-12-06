@@ -121,6 +121,20 @@ Every action is in Activity as **Auto-recovered** (outcome requeued / gave_up / 
 not fix raises a "stuck job(s) need a person" alert. It never changes a value or the robot code; one
 process per side acts (Redis lock). Restart recovery at startup (`restart_resume.py`) is unchanged.
 
+## Self-healing level 2: failure codes and safe retry
+Every failed ERP job gets a **failure code** (`jobs.failure_code`, `backend/app/core/failure_codes.py`),
+read from what the run already wrote (reason + screen diagnosis) - the robot is not changed. Failures of
+the last 60 days are coded on the first pass; a job that fails again is coded again.
+
+| Kind | Codes | What happens |
+|---|---|---|
+| **Temporary** | ERP login dropped, server restarted mid-entry, ERP pop-up, robot stuck (no message), timeout | Retried by itself up to **2 times** (after 2 and 10 min) - only for customers ticked in **Alerts & SLA > Retry temporary ERP failures**, and only when the job has **no ERP job number** and **no ERP job register row** is matched to it |
+| **Needs a person** | ERP refused a value, entry stayed empty, already in the ERP, quotation not found, mandatory value missing, credit limit, no branch login, Excel could not be built, success not confirmed, stopped by hand | Never retried; the issue list shows the code and what to fix |
+
+A retry is exactly the desk's own **Retry** (same pre-flight checks); it is in Activity as **Auto-retried**
+and on the job's history. The Overview shows **ERP failures by type (last 7 days)**, so the next fix is
+chosen from the numbers.
+
 ## Business rules
 - **Support sees all customers** - it is a cross-tenant role with no tenant of its own. Reason: one desk supports every customer.
 - **Read-only except Retry.** Reason: the desk should fix stuck runs, not change customer data. Retry rules are enforced on the server, not just by hiding buttons.

@@ -32,6 +32,7 @@ from app.models.support_activity import SupportActivity
 from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
 from app.models.user import SUPER_ADMIN, SUPPORT, User
+from app.core import failure_codes as _fc
 
 router = APIRouter(prefix="/support", tags=["support"])
 
@@ -254,6 +255,11 @@ def _issues(db: Session, include_handled: bool = False) -> list[dict]:
             "since_first_erp_minutes": (int((now - _aware(j.erp_first_submitted_at)).total_seconds() // 60)
                                         if j.erp_first_submitted_at else None),
             "can_retry_erp": kind == "erp_failed" and j.gk2_status == "failed",
+            # Self-healing level 2: the kind of failure and what to do about it.
+            "failure_code": j.failure_code if kind == "erp_failed" else None,
+            "failure_label": _fc.label(j.failure_code) if kind == "erp_failed" and j.failure_code else None,
+            "failure_fix": _fc.fix_text(j.failure_code) if kind == "erp_failed" and j.failure_code else None,
+            "auto_retry": kind == "erp_failed" and _fc.is_temporary(j.failure_code),
             "can_retry_extraction": kind == "extraction_failed",
             "handled": is_handled, "handled_note": h[1] if is_handled else None,
         })
@@ -599,6 +605,7 @@ class SettingsIn(BaseModel):
     sla: dict | None = None
     alert_emails: list[str] | None = None
     auto_recover_tenants: list[str] | None = None
+    auto_retry_tenants: list[str] | None = None
 
 
 @router.get("/settings")
@@ -622,11 +629,18 @@ def put_settings(payload: SettingsIn, db: Session = Depends(get_db), _user: User
     from app.core.support_alerts import email_configured, set_config
 
     try:
-        cfg = set_config(db, payload.sla, payload.alert_emails, payload.auto_recover_tenants)
+        cfg = set_config(db, payload.sla, payload.alert_emails, payload.auto_recover_tenants, payload.auto_retry_tenants)
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="SLA values must be whole minutes")
     return {**cfg, "defaults": DEFAULT_SLA, "email_configured": email_configured(), "labels": STAGE_LABEL,
             "customers": _customers(db)}
+
+
+@router.get("/failure-codes")
+def failure_codes(days: int = 7, tenant_id: str | None = None, db: Session = Depends(get_db),
+                  _user: User = Depends(_desk)) -> dict:
+    """Self-healing level 2: ERP failures per kind in the last `days` days, most first."""
+    return {"days": days, "items": _fc.counts(db, max(1, min(days, 60)), tenant_id or None)}
 
 
 @router.post("/alerts/test")

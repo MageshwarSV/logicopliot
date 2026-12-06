@@ -46,6 +46,11 @@ export interface SupportIssue {
   since: string | null;
   age_minutes: number | null;
   can_retry_erp: boolean;
+  /** Self-healing level 2: the kind of ERP failure and what to do. */
+  failure_code?: string | null;
+  failure_label?: string | null;
+  failure_fix?: string | null;
+  auto_retry?: boolean;
   can_retry_extraction: boolean;
   handled: boolean;
   handled_note: string | null;
@@ -77,7 +82,7 @@ export async function markHandled(jobId: string, text: string): Promise<void> {
 
 export interface SupportActivity {
   id: string;
-  kind: "note" | "customer_call" | "handled" | "retry_erp" | "retry_extraction" | "alert" | "auto_recover";
+  kind: "note" | "customer_call" | "handled" | "retry_erp" | "retry_extraction" | "alert" | "auto_recover" | "auto_retry";
   text: string;
   at: string;
   by: string | null;
@@ -161,6 +166,8 @@ export interface SupportSettings {
   email_configured: boolean;
   /** Self-healing level 1: the customers the stuck-job watchdog acts for. */
   auto_recover_tenants: string[];
+  /** Self-healing level 2: customers whose temporary ERP failures retry by themselves. */
+  auto_retry_tenants: string[];
   customers: { id: string; name: string }[];
 }
 
@@ -169,7 +176,7 @@ export async function getSettings(): Promise<SupportSettings> {
   return data;
 }
 
-export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[] }): Promise<SupportSettings> {
+export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[]; auto_retry_tenants?: string[] }): Promise<SupportSettings> {
   const { data } = await apiClient.put<SupportSettings>("/support/settings", body);
   return data;
 }
@@ -186,4 +193,12 @@ export async function retryErp(jobId: string): Promise<void> {
 
 export async function retryExtraction(jobId: string): Promise<void> {
   await apiClient.post(`/jobs/${jobId}/extract`);
+}
+
+export interface FailureCount { code: string; label: string; temporary: boolean; fix: string; count: number }
+
+/** Self-healing level 2: ERP failures per kind in the last `days` days, most first. */
+export async function getFailureCodes(days = 7): Promise<FailureCount[]> {
+  const { data } = await apiClient.get<{ items: FailureCount[] }>("/support/failure-codes", { params: { days } });
+  return data.items;
 }
