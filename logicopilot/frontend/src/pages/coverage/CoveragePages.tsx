@@ -11,7 +11,7 @@ const SUB = "Every job in the ERP against the jobs Cargora created - by branch, 
 
 /** "Last synced" in the top bar (design: the page's status sits with its title). */
 const Synced = ({ text }: { text: string }) => text
-  ? <span className="flex items-center gap-1.5 text-sm text-slate-600"><RefreshCw className="h-4 w-4 text-slate-400" />Last synced: {text}</span> : null;
+  ? <span className="flex items-center gap-1.5 whitespace-nowrap text-sm text-slate-600"><RefreshCw className="h-4 w-4 text-slate-400" />Last synced: {text}</span> : null;
 
 export function SupportCoveragePage() {
   const [tenants, setTenants] = useState<{ id: string; name: string; rows: number }[]>([]);
