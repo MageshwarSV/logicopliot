@@ -360,7 +360,7 @@ export function ScreenDesignerPage() {
   // document, green from a reference sheet, violet worked out, red blank.
   const toneFor = (f: DesignerField | undefined, value: string) => {
     if (!value) return "border-rose-300 bg-rose-50/60 dark:border-rose-500/40 dark:bg-rose-500/10";
-    if (!f || f.source === "mark") return "border-sky-200 bg-sky-50 dark:border-sky-500/30 dark:bg-sky-500/10";
+    if (!f || f.source === "mark") return "border-cyan-200 bg-cyan-50 dark:border-cyan-500/30 dark:bg-cyan-500/10";
     if (f.kind === "lookup") return "border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10";
     if (f.kind === "ai" || f.kind === "composite") return "border-violet-200 bg-violet-50 dark:border-violet-500/30 dark:bg-violet-500/10";
     return "border-slate-200 bg-slate-50 dark:border-slate-600 dark:bg-slate-800/50";
@@ -396,8 +396,8 @@ export function ScreenDesignerPage() {
           setSelected({ kind: "field", ref });
         }}
         className={`cursor-grab rounded-lg border p-2 transition-colors ${f?.full_width ? "sm:col-span-12" : f?.quarter_width ? "sm:col-span-3" : f?.third_width ? "sm:col-span-4" : "sm:col-span-6"} ${
-          isSel ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-500/30" : "border-transparent hover:border-slate-300 dark:hover:border-slate-600"
-        } ${dragOver === key ? "border-t-4 border-t-indigo-500" : ""}`}
+          isSel ? "border-brand-500 ring-2 ring-brand-200 dark:ring-brand-500/30" : "border-transparent hover:border-slate-300 dark:hover:border-slate-600"
+        } ${dragOver === key ? "border-t-4 border-t-brand-500" : ""}`}
         title="Drag to move - click to edit - double-click the label to rename it"
       >
         {editingLabel === ref && f ? (
@@ -410,7 +410,7 @@ export function ScreenDesignerPage() {
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               if (e.key === "Escape") setEditingLabel(null);
             }}
-            className="mb-1.5 w-full rounded border border-indigo-400 px-1.5 py-0.5 text-sm font-medium text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+            className="mb-1.5 w-full rounded border border-brand-400 px-1.5 py-0.5 text-sm font-medium text-slate-800 dark:bg-slate-900 dark:text-slate-100"
           />
         ) : (
           <p
@@ -452,7 +452,7 @@ export function ScreenDesignerPage() {
           onDrop={onDropField(target)}
           className={`rounded-md border border-dashed text-center sm:col-span-12 ${
             dragOver === endKey
-              ? "border-indigo-400 bg-indigo-50 py-2 text-xs text-indigo-600 dark:bg-indigo-500/10"
+              ? "border-brand-400 bg-brand-50 py-2 text-xs text-brand-600 dark:bg-brand-500/10"
               : refs.length ? "border-transparent py-0.5 text-[10px] text-transparent hover:border-slate-200 hover:text-slate-400" : "border-slate-200 py-2 text-xs text-slate-400 dark:border-slate-700"
           }`}
         >
@@ -470,7 +470,7 @@ export function ScreenDesignerPage() {
         e.stopPropagation();
         onSelect();
       }}
-      className={`mb-2 flex cursor-grab items-center justify-between gap-2 rounded-md px-2 py-1 ${isSel ? "bg-indigo-50 dark:bg-indigo-500/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
+      className={`mb-2 flex cursor-grab items-center justify-between gap-2 rounded-md px-2 py-1 ${isSel ? "bg-brand-50 dark:bg-brand-500/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
       title="Drag to move the whole section - click to rename"
     >
       <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">⠿ {title}</p>
@@ -529,7 +529,7 @@ export function ScreenDesignerPage() {
                   key={d.id}
                   type="button"
                   onClick={() => setSelection(template.id, d.id)}
-                  className={`rounded-md px-3 py-1.5 text-sm font-medium ${d.id === docId ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium ${d.id === docId ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}
                 >
                   {d.name}{d.has_layout ? " ●" : ""}
                 </button>
@@ -555,7 +555,7 @@ export function ScreenDesignerPage() {
           </label>
         )}
         {previewJobId && (
-          <Link to={`/jobs/${previewJobId}`} target="_blank" className="pb-2 text-sm text-indigo-600 hover:underline">
+          <Link to={`/jobs/${previewJobId}`} target="_blank" className="pb-2 text-sm text-brand-600 hover:underline">
             Open this job ↗
           </Link>
         )}
@@ -601,7 +601,7 @@ export function ScreenDesignerPage() {
                   draggable
                   onDragStart={onDragStart({ type: "field", ref: f.ref })}
                   onClick={() => setSelected({ kind: "field", ref: f.ref })}
-                  className={`cursor-grab rounded-md border px-2 py-1 text-xs ${selected?.kind === "field" && selected.ref === f.ref ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10" : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100"}`}
+                  className={`cursor-grab rounded-md border px-2 py-1 text-xs ${selected?.kind === "field" && selected.ref === f.ref ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10" : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100"}`}
                 >
                   ⚠ {fieldName(f, f.ref)} <span className="text-[10px] text-slate-400">{f.place === "card" ? "product line" : ""}</span>
                 </div>
@@ -633,7 +633,7 @@ export function ScreenDesignerPage() {
             {showDoc && !previewJob && designSample && (
               <Card className="h-fit min-w-0 p-5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-auto">
                 <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="text-lg font-semibold text-indigo-700 dark:text-indigo-300">Document Preview</p>
+                  <p className="text-lg font-semibold text-brand-700 dark:text-brand-300">Document Preview</p>
                   {designSample.page_count > 1 && (
                     <div className="flex items-center gap-1 text-xs text-slate-500">
                       <button type="button" disabled={docPage <= 1} onClick={(e) => { e.stopPropagation(); setDocPage((p) => p - 1); }} className="rounded px-2 py-1 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800">‹</button>
@@ -649,7 +649,7 @@ export function ScreenDesignerPage() {
             {showDoc && previewJobDoc && previewJob && (
               <Card className="h-fit min-w-0 p-5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-auto">
                 <div className="mb-3 flex items-center justify-between gap-2">
-                  <p className="text-lg font-semibold text-indigo-700 dark:text-indigo-300">Document Preview</p>
+                  <p className="text-lg font-semibold text-brand-700 dark:text-brand-300">Document Preview</p>
                   {previewJobDoc.page_count > 1 && (
                     <div className="flex items-center gap-1 text-xs text-slate-500">
                       <button type="button" disabled={docPage <= 1} onClick={(e) => { e.stopPropagation(); setDocPage((p) => p - 1); }} className="rounded px-2 py-1 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800">‹</button>
@@ -663,7 +663,7 @@ export function ScreenDesignerPage() {
             )}
             <Card className="min-w-0 p-5">
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-lg font-semibold text-indigo-700 dark:text-indigo-300">Extracted Data</p>
+                <p className="text-lg font-semibold text-brand-700 dark:text-brand-300">Extracted Data</p>
                 <div className="flex items-center gap-2">
                   {(previewJobDoc || designSample) && (
                     <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setShowDoc((v) => !v); }}>
@@ -689,7 +689,7 @@ export function ScreenDesignerPage() {
                   key={s.id}
                   onDragOver={allowDrop(`sec:${s.id}`)}
                   onDrop={onDropSection(s.id)}
-                  className={`mt-4 rounded-xl border p-2 ${dragOver === `sec:${s.id}` ? "border-indigo-300" : "border-transparent hover:border-slate-200 dark:hover:border-slate-700"}`}
+                  className={`mt-4 rounded-xl border p-2 ${dragOver === `sec:${s.id}` ? "border-brand-300" : "border-transparent hover:border-slate-200 dark:hover:border-slate-700"}`}
                 >
                   {sectionHeader(
                     s.title,
@@ -704,7 +704,7 @@ export function ScreenDesignerPage() {
                   {fieldGrid(s.fields, { container: "section", id: s.id }, "Empty section - drop fields here")}
                 </div>
               ))}
-              <div onDragOver={allowDrop("sec:end")} onDrop={onDropSection(null)} className={`h-3 ${dragOver === "sec:end" ? "bg-indigo-100" : ""}`} />
+              <div onDragOver={allowDrop("sec:end")} onDrop={onDropSection(null)} className={`h-3 ${dragOver === "sec:end" ? "bg-brand-100" : ""}`} />
 
               {/* Product card */}
               {(layout.product_card.fields.length > 0 || layout.product_card.groups.length > 0 || fields.some((f) => f.place === "card")) && (
@@ -719,7 +719,7 @@ export function ScreenDesignerPage() {
                       key={g.id}
                       onDragOver={allowDrop(`grp:${g.id}`)}
                       onDrop={onDropGroup(g.id)}
-                      className="mt-3 rounded-md border border-indigo-100 bg-indigo-50/40 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/5"
+                      className="mt-3 rounded-md border border-brand-100 bg-brand-50/40 p-3 dark:border-brand-500/20 dark:bg-brand-500/5"
                     >
                       {sectionHeader(
                         g.title,
@@ -763,7 +763,7 @@ export function ScreenDesignerPage() {
       {inOnboarding && groupId && (
         <div className="mt-4 flex justify-end gap-2">
           <Link to={`/super-admin/onboarding/field-config?customer=${groupId}`} className="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">← Step 4 Field Configuration</Link>
-          <Link to={`/super-admin/onboarding/template-settings?customer=${groupId}`} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700">Next: Template Settings &amp; Go Live →</Link>
+          <Link to={`/super-admin/onboarding/template-settings?customer=${groupId}`} className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700">Next: Template Settings &amp; Go Live →</Link>
         </div>
       )}
       </div>
@@ -887,7 +887,7 @@ function FieldProperties({
         <p className="font-semibold text-slate-700 dark:text-slate-200">Field</p>
         <p className="font-mono text-[11px] text-slate-400">
           {field.label_name}
-          <Link to={`/super-admin/onboarding/field-config?customer=${groupId}`} className="ml-2 font-sans text-indigo-600 hover:underline">rename in Step 4</Link>
+          <Link to={`/super-admin/onboarding/field-config?customer=${groupId}`} className="ml-2 font-sans text-brand-600 hover:underline">rename in Step 4</Link>
         </p>
         <p className="text-[11px] text-slate-400">
           {field.source === "custom" ? `Job-level field (${field.kind})` : field.place === "card" ? "One per product line" : "Read off this document"}
@@ -917,7 +917,7 @@ function FieldProperties({
                 key={w}
                 type="button"
                 onClick={() => current !== w && void save(patch, patch)}
-                className={`flex-1 rounded-md border px-2 py-1 text-xs ${current === w ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+                className={`flex-1 rounded-md border px-2 py-1 text-xs ${current === w ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
               >
                 {w === "full" ? "Full row" : w === "half" ? "Half row" : w === "third" ? "Third" : "Quarter"}
               </button>
@@ -940,7 +940,7 @@ function FieldProperties({
             {field.fixed_options?.length ? `Dropdown · ${field.fixed_options.length} choices` : "Text box"}
           </span>
         </div>
-        <Link to={`/super-admin/onboarding/field-config?customer=${groupId}`} className="mt-1.5 inline-block font-medium text-indigo-600 hover:underline dark:text-indigo-300">
+        <Link to={`/super-admin/onboarding/field-config?customer=${groupId}`} className="mt-1.5 inline-block font-medium text-brand-600 hover:underline dark:text-brand-300">
           Change mandatory / choices in Step 4 Field Configuration →
         </Link>
       </div>
@@ -957,7 +957,7 @@ function FieldProperties({
 /** The operator screen's colour key, so the preview reads the same way. */
 function ColourKeyPreview() {
   const items: { cls: string; label: string }[] = [
-    { cls: "border-sky-200 bg-sky-50 dark:border-sky-500/30 dark:bg-sky-500/10", label: "read off a document" },
+    { cls: "border-cyan-200 bg-cyan-50 dark:border-cyan-500/30 dark:bg-cyan-500/10", label: "read off a document" },
     { cls: "border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10", label: "from the reference sheet" },
     { cls: "border-violet-200 bg-violet-50 dark:border-violet-500/30 dark:bg-violet-500/10", label: "worked out from a document" },
     { cls: "border-slate-200 bg-slate-50 dark:border-slate-600 dark:bg-slate-800/50", label: "fixed / operator" },

@@ -17,7 +17,7 @@ interface Segment {
 export function DonutChart({ active, deleted }: { active: number; deleted: number }) {
   const total = active + deleted;
   const segments: Segment[] = [
-    { label: "Active Jobs", value: active, textClassName: "text-indigo-500", dotClassName: "bg-indigo-500" },
+    { label: "Active Jobs", value: active, textClassName: "text-brand-500", dotClassName: "bg-brand-500" },
     { label: "Deleted Jobs", value: deleted, textClassName: "text-rose-400", dotClassName: "bg-rose-400" },
   ];
 

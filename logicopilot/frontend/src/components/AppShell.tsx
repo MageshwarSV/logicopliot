@@ -33,7 +33,7 @@ function initials(name: string): string {
 }
 
 const NAV_ACTIVE =
-  "flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300";
+  "flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300";
 const NAV_INACTIVE =
   "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-50";
 
@@ -356,7 +356,7 @@ export function AppShell({
   const groupHead = dark
     ? "px-3 text-xs font-semibold uppercase tracking-wider text-white/60"
     : "px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400";
-  const subActive = dark ? "bg-white/15 font-medium text-white" : "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300";
+  const subActive = dark ? "bg-white/15 font-medium text-white" : "bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300";
   const subIdle = dark ? "text-white/80 hover:bg-white/10 hover:text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50";
   // Below lg the dark sidebar is a drawer (the ☰ button in the header), so a phone or tablet gets
   // the whole width for the page. Closes on every navigation.
@@ -433,7 +433,7 @@ export function AppShell({
               <Link to={dashboardPath}
                 className={`mb-6 flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${dark
                   ? "border-white/20 bg-white/10 text-white hover:bg-white/20"
-                  : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"}`}>
+                  : "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300"}`}>
                 <span aria-hidden>←</span> {user?.role === "manager" ? "Back to Manager menu" : "Back to Tenant Admin menu"}
               </Link>
               <h3 className={groupHead}>Workspace</h3>
@@ -458,7 +458,7 @@ export function AppShell({
                     <BriefcaseIcon />
                     <span className="min-w-0 flex-1 truncate">Jobs</span>
                     {totalJobsCount != null && (
-                      <CountBadge count={totalJobsCount} cls="bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" />
+                      <CountBadge count={totalJobsCount} cls="bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" />
                     )}
                   </a>
                   <button
@@ -616,7 +616,7 @@ export function AppShell({
                   <BriefcaseIcon />
                   <span className="min-w-0 flex-1 truncate">Jobs <span className="text-[10px] opacity-60">↗</span></span>
                   {totalJobsCount != null && (
-                    <CountBadge count={totalJobsCount} cls="bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" />
+                    <CountBadge count={totalJobsCount} cls="bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" />
                   )}
                 </a>
                 <Link to="/tenant-admin/reports/user-jobs" className={navClass("/tenant-admin/reports/user-jobs")}>
@@ -706,7 +706,7 @@ export function AppShell({
             <div className="min-w-0">
               {crumb && (
                 <nav aria-label="Breadcrumb" className="mb-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <Link to="/super-admin" className="hover:text-indigo-600" aria-label="Dashboard">
+                  <Link to="/super-admin" className="hover:text-brand-600" aria-label="Dashboard">
                     <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10" /></svg>
                   </Link>
                   <span aria-hidden>›</span><span>{crumb.group}</span>
@@ -876,7 +876,7 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
             <Link key={g} to={f.path}
               className={`${rowBase} ${dark
                 ? (here ? "bg-white/20 text-white shadow-sm" : "text-white/85 hover:bg-white/10 hover:text-white")
-                : (here ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}`}>
+                : (here ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}`}>
               <Icon className="h-5 w-5 shrink-0" />{f.navLabel}
             </Link>
           );
@@ -887,7 +887,7 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
             <button type="button" onClick={() => toggle(g)} aria-expanded={isOpen}
               className={`${rowBase} ${dark
                 ? `${here ? "text-white" : "text-white/85 hover:bg-white/10 hover:text-white"} ${here && !isOpen ? "bg-white/10" : ""}`
-                : `${here ? "text-indigo-700 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"} ${here && !isOpen ? "bg-indigo-50 dark:bg-indigo-500/10" : ""}`}`}>
+                : `${here ? "text-brand-700 dark:text-brand-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"} ${here && !isOpen ? "bg-brand-50 dark:bg-brand-500/10" : ""}`}`}>
               <Icon className="h-5 w-5 shrink-0" />
               <span className="flex-1 text-left">{g}</span>
               <span className={`rounded-full px-1.5 text-[10px] font-semibold ${dark ? "bg-white/10 text-white/80" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{items.length}</span>
@@ -902,7 +902,7 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
                     <Link key={f.path} to={f.path}
                       className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition ${dark
                         ? (active ? "bg-white/20 font-semibold text-white shadow-sm" : "text-white/80 hover:bg-white/10 hover:text-white")
-                        : (active ? "bg-indigo-600 font-semibold text-white shadow-sm dark:bg-indigo-500"
+                        : (active ? "bg-brand-600 font-semibold text-white shadow-sm dark:bg-brand-500"
                           : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100")}`}>
                       {step && (
                         <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${active ? "bg-white/20 text-white" : dark ? "bg-white/10 text-white/80" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{step[1]}</span>
@@ -951,7 +951,7 @@ function AppLauncher({ role }: { role?: string }) {
     <div className="flex items-center gap-1">
       {apps.map((a) => (
         <a key={a.path} href={a.path} target="_blank" rel="noopener" title={`${a.label} (opens in a new tab)`}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-indigo-50 hover:text-indigo-700 dark:text-slate-400 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300">
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-brand-50 hover:text-brand-700 dark:text-slate-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-300">
           {a.glyph}
         </a>
       ))}

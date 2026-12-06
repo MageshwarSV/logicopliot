@@ -206,8 +206,8 @@ export function ErpEntryBrowserPage() {
 
       {/* Breadcrumb */}
       <div className="mb-3 flex flex-wrap items-center gap-1 text-sm text-slate-500">
-        <button className="hover:text-indigo-600" onClick={() => { setCompany(null); setTemplate(null); setJob(null); }}>Companies</button>
-        {company && <><span>›</span><button className="hover:text-indigo-600" onClick={() => { setTemplate(null); setJob(null); }}>{company.name}</button></>}
+        <button className="hover:text-brand-600" onClick={() => { setCompany(null); setTemplate(null); setJob(null); }}>Companies</button>
+        {company && <><span>›</span><button className="hover:text-brand-600" onClick={() => { setTemplate(null); setJob(null); }}>{company.name}</button></>}
         {template && <><span>›</span><span className="text-slate-700 dark:text-slate-300">{template.name}</span></>}
       </div>
 
@@ -240,7 +240,7 @@ export function ErpEntryBrowserPage() {
             <div>
               <p className="mb-2 text-xs font-semibold text-slate-500">Jobs · {template.name}</p>
               {jobs.length === 0 ? <p className="text-xs text-slate-400">No jobs yet.</p> : jobs.map((j) => (
-                <div key={j.id} className={`rounded-md px-2 py-1.5 text-sm ${job?.id === j.id ? "bg-indigo-50 dark:bg-indigo-500/10" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}>
+                <div key={j.id} className={`rounded-md px-2 py-1.5 text-sm ${job?.id === j.id ? "bg-brand-50 dark:bg-brand-500/10" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}>
                   <button onClick={() => setJob(j)} className="flex w-full items-center justify-between gap-2 text-left">
                     <span className="min-w-0">
                       <span className="block truncate font-mono font-medium text-slate-800 dark:text-slate-100">{j.reference}</span>

@@ -123,11 +123,11 @@ export function AutoErpChecklist({ jobId, note, held, canEdit, onChanged }: {
               {editing === it.key ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   <input list={`opts-${it.key}`} value={choice} onChange={(e) => setChoice(e.target.value)} autoFocus
-                    className="w-full max-w-md rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    className="w-full max-w-md rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                     placeholder={options.length ? "Pick or type a value" : "Type the value"} aria-label={`New value for ${it.label}`} />
                   <datalist id={`opts-${it.key}`}>{options.map((o) => <option key={o} value={o} />)}</datalist>
                   <button type="button" onClick={() => save(it)} disabled={busy === it.key || !choice.trim()}
-                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{busy === it.key ? "Saving…" : "Save"}</button>
+                    className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">{busy === it.key ? "Saving…" : "Save"}</button>
                   <button type="button" onClick={() => setEditing(null)} className="text-xs text-slate-500 hover:underline">Cancel</button>
                   {options.length > 0 && <span className="w-full text-[11px] text-slate-400">{options.length} choices - start typing to narrow them</span>}
                 </div>
@@ -160,7 +160,7 @@ export function AutoErpChecklist({ jobId, note, held, canEdit, onChanged }: {
       </ul>
       {counts.matched > 0 && (
         <button type="button" onClick={() => setShowAll((v) => !v)}
-          className="w-full border-t border-slate-100 px-4 py-2 text-left text-xs font-medium text-indigo-600 hover:bg-slate-50 dark:border-slate-800 dark:text-indigo-400 dark:hover:bg-slate-800/50">
+          className="w-full border-t border-slate-100 px-4 py-2 text-left text-xs font-medium text-brand-600 hover:bg-slate-50 dark:border-slate-800 dark:text-brand-400 dark:hover:bg-slate-800/50">
           {showAll ? "Hide matched values" : `Show ${counts.matched} matched value${counts.matched === 1 ? "" : "s"}`}
         </button>
       )}

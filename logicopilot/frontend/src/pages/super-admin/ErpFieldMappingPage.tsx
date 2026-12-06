@@ -378,7 +378,7 @@ export function ErpFieldMappingPage() {
               onDragOver={over(`bar:${b.key}`)}
               onDragLeave={() => setDragOver((k) => (k === `bar:${b.key}` ? null : k))}
               onDrop={drop(b.key, undefined, activeDoc)}
-              className={`rounded-lg border-2 border-dashed px-3 py-2 text-xs font-semibold ${b.box} ${b.head} ${dragOver === `bar:${b.key}` ? "ring-2 ring-indigo-400" : ""}`}>
+              className={`rounded-lg border-2 border-dashed px-3 py-2 text-xs font-semibold ${b.box} ${b.head} ${dragOver === `bar:${b.key}` ? "ring-2 ring-brand-400" : ""}`}>
               {b.icon} {b.title}
             </div>
           ))}
@@ -423,7 +423,7 @@ export function ErpFieldMappingPage() {
 
       {!groupId && (
         <Card className="p-10 text-center text-sm text-slate-500">
-          No customer template chosen yet. <Link className="text-indigo-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
+          No customer template chosen yet. <Link className="text-brand-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
         </Card>
       )}
       {loading && <Card className="p-10 text-center text-sm text-slate-500">Loading…</Card>}
@@ -432,7 +432,7 @@ export function ErpFieldMappingPage() {
         <Card className="p-10 text-center">
           <p className="text-base font-semibold text-slate-800 dark:text-slate-100">{customer?.name ?? "This customer"} has no ERP Excel workbook yet</p>
           <p className="mt-1 text-sm text-slate-500">Upload it in Step 0, together with the sample documents.</p>
-          <Link to={`/super-admin/onboarding/start?customer=${groupId}`} className="mt-4 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Go to Step 0 - Choose Template</Link>
+          <Link to={`/super-admin/onboarding/start?customer=${groupId}`} className="mt-4 inline-block rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500">Go to Step 0 - Choose Template</Link>
         </Card>
       )}
 
@@ -480,12 +480,12 @@ export function ErpFieldMappingPage() {
                         setSheet(s.name);
                         setOpen((o) => ({ ...o, [s.name]: isSel ? !o[s.name] : true }));
                       }}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${isSel ? "bg-indigo-50 dark:bg-indigo-500/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${isSel ? "bg-brand-50 dark:bg-brand-500/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
                     >
                       <span className="text-slate-400">{s.erp_ui ? "🖥" : "▦"}</span>
                       <span className="truncate font-semibold text-slate-800 dark:text-slate-100">{s.name}</span>
                       {s.erp_ui ? (
-                        <span className="ml-auto shrink-0 rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+                        <span className="ml-auto shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
                           {erpUiCount} field{erpUiCount === 1 ? "" : "s"}
                         </span>
                       ) : (
@@ -505,7 +505,7 @@ export function ErpFieldMappingPage() {
                             onError={(text) => setMessage({ tone: "warn", text })}
                           />
                         ) : (
-                          <button type="button" onClick={() => void changeHeaderRow()} className="mb-1 px-2 text-[11px] text-slate-400 hover:text-indigo-600 hover:underline">
+                          <button type="button" onClick={() => void changeHeaderRow()} className="mb-1 px-2 text-[11px] text-slate-400 hover:text-brand-600 hover:underline">
                             headings on row {s.header_row} · change
                           </button>
                         )}
@@ -581,8 +581,8 @@ export function ErpFieldMappingPage() {
                     onDragLeave={() => setDragOver((k) => (k === `t:${d.id}` ? null : k))}
                     onDrop={drop(null, undefined, d.id)}
                     className={`group relative flex min-w-[10rem] flex-1 items-center rounded-lg ${on
-                      ? "bg-white shadow-sm ring-1 ring-indigo-200 dark:bg-slate-900 dark:ring-indigo-500/30"
-                      : "hover:bg-white/70 dark:hover:bg-slate-900/60"} ${dragOver === `t:${d.id}` ? "ring-2 ring-indigo-400" : ""}`}
+                      ? "bg-white shadow-sm ring-1 ring-brand-200 dark:bg-slate-900 dark:ring-brand-500/30"
+                      : "hover:bg-white/70 dark:hover:bg-slate-900/60"} ${dragOver === `t:${d.id}` ? "ring-2 ring-brand-400" : ""}`}
                   >
                     <button
                       type="button"
@@ -597,7 +597,7 @@ export function ErpFieldMappingPage() {
                     >
                       <span className="text-xl">{docIcon(d.name)}</span>
                       <span>
-                        <span className={`block text-sm font-semibold ${on ? "text-indigo-700 dark:text-indigo-300" : "text-slate-700 dark:text-slate-200"}`}>{d.name}</span>
+                        <span className={`block text-sm font-semibold ${on ? "text-brand-700 dark:text-brand-300" : "text-slate-700 dark:text-slate-200"}`}>{d.name}</span>
                         <span className="block text-xs text-slate-400">
                           {tabCount(d.id)} field{tabCount(d.id) === 1 ? "" : "s"}{d.fixed ? " · not from a document" : ""}
                         </span>
@@ -614,7 +614,7 @@ export function ErpFieldMappingPage() {
                     >
                       ✕
                     </button>}
-                    {on && <span className="absolute inset-x-3 -bottom-1 h-0.5 rounded bg-indigo-600" />}
+                    {on && <span className="absolute inset-x-3 -bottom-1 h-0.5 rounded bg-brand-600" />}
                   </div>
                 );
               })}
@@ -628,14 +628,14 @@ export function ErpFieldMappingPage() {
                   <span className="block text-xs opacity-70">{tabCount(NO_DOC)} field{tabCount(NO_DOC) === 1 ? "" : "s"} to move</span>
                 </button>
               )}
-              <button type="button" onClick={addDocument} className="rounded-lg px-4 py-2 text-sm font-medium text-indigo-600 hover:bg-white dark:text-indigo-300 dark:hover:bg-slate-900">
+              <button type="button" onClick={addDocument} className="rounded-lg px-4 py-2 text-sm font-medium text-brand-600 hover:bg-white dark:text-brand-300 dark:hover:bg-slate-900">
                 + Add document
               </button>
             </div>
 
             <div className="mb-2 flex items-center justify-end gap-3 text-xs">
-              <button type="button" className="text-slate-500 hover:text-indigo-600" onClick={() => setFold({})}>Expand all</button>
-              <button type="button" className="text-slate-500 hover:text-indigo-600"
+              <button type="button" className="text-slate-500 hover:text-brand-600" onClick={() => setFold({})}>Expand all</button>
+              <button type="button" className="text-slate-500 hover:text-brand-600"
                 onClick={() => setFold(Object.fromEntries(BUCKETS.map((b) => [b.key, true])))}>Collapse all</button>
             </div>
             <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -648,7 +648,7 @@ export function ErpFieldMappingPage() {
                     onDragOver={over(`b:${b.key}`)}
                     onDragLeave={() => setDragOver((k) => (k === `b:${b.key}` ? null : k))}
                     onDrop={drop(b.key, undefined, activeDoc)}
-                    className={`flex flex-col rounded-xl border-2 border-dashed p-3 ${folded ? "" : "min-h-[10rem]"} ${b.box} ${dragOver === `b:${b.key}` ? "ring-2 ring-indigo-300" : ""}`}
+                    className={`flex flex-col rounded-xl border-2 border-dashed p-3 ${folded ? "" : "min-h-[10rem]"} ${b.box} ${dragOver === `b:${b.key}` ? "ring-2 ring-brand-300" : ""}`}
                   >
                     <button type="button" onClick={() => setFold({ ...collapsed, [b.key]: !folded })}
                       className="flex items-center gap-2 text-left" title={folded ? "Expand" : "Collapse"}>
@@ -674,7 +674,7 @@ export function ErpFieldMappingPage() {
                           onDrop={drop(b.key, f.id, activeDoc)}
                           onClick={() => setEditing(f)}
                           title={[`${f.sheet_name}${f.column_key ? ` · column ${f.column_key}` : ""}`, subtitle(f), f.samples.length ? `e.g. ${f.samples.join(" · ")}` : ""].filter(Boolean).join("\n")}
-                          className={`group relative flex cursor-grab items-center gap-2 rounded-md border bg-white px-2 py-1 text-sm shadow-sm dark:bg-slate-900 ${b.card} dark:border-slate-700 ${dragOver === `c:${f.id}` ? "border-t-4 border-t-indigo-500" : ""}`}
+                          className={`group relative flex cursor-grab items-center gap-2 rounded-md border bg-white px-2 py-1 text-sm shadow-sm dark:bg-slate-900 ${b.card} dark:border-slate-700 ${dragOver === `c:${f.id}` ? "border-t-4 border-t-brand-500" : ""}`}
                         >
                           <span className="text-slate-300">⠿</span>
                           <span className="min-w-0 shrink truncate font-medium text-slate-800 dark:text-slate-100">{label(f)}{f.mandatory && <span className="text-rose-500">*</span>}</span>
@@ -690,7 +690,7 @@ export function ErpFieldMappingPage() {
                               setMenuAt({ top: r.bottom + 360 > window.innerHeight ? Math.max(8, r.top - 360) : r.bottom + 4, right: window.innerWidth - r.right });
                               setMenuFor(menuFor === f.id ? null : f.id);
                             }}
-                            className="shrink-0 rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-slate-800"
+                            className="shrink-0 rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-brand-600 dark:hover:bg-slate-800"
                           >
                             ⋯
                           </button>
@@ -743,11 +743,11 @@ export function ErpFieldMappingPage() {
                         }}
                       >
                         <input name="name" autoFocus placeholder="New field name" className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900" />
-                        <button type="submit" className="rounded bg-indigo-600 px-2 text-xs text-white">Add</button>
+                        <button type="submit" className="rounded bg-brand-600 px-2 text-xs text-white">Add</button>
                         <button type="button" onClick={() => setAdding(null)} className="px-1 text-xs text-slate-400">✕</button>
                       </form>
                     ) : (
-                      <button type="button" onClick={() => setAdding(b.key)} className="mt-2 text-left text-xs text-slate-400 hover:text-indigo-600">
+                      <button type="button" onClick={() => setAdding(b.key)} className="mt-2 text-left text-xs text-slate-400 hover:text-brand-600">
                         + Add new field
                       </button>
                     )}
@@ -762,7 +762,7 @@ export function ErpFieldMappingPage() {
               onDragOver={over("tray")}
               onDragLeave={() => setDragOver((k) => (k === "tray" ? null : k))}
               onDrop={drop(null)}
-              className={`mt-5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4 dark:border-indigo-500/20 dark:bg-indigo-500/5 ${dragOver === "tray" ? "ring-2 ring-indigo-300" : ""}`}
+              className={`mt-5 rounded-xl border border-brand-100 bg-brand-50/40 p-4 dark:border-brand-500/20 dark:bg-brand-500/5 ${dragOver === "tray" ? "ring-2 ring-brand-300" : ""}`}
             >
               <p className="mb-2 text-center text-sm text-slate-600 dark:text-slate-300">
                 {sheet === ERP_UI && <>ⓘ <b>ERP UI</b> holds fields the ERP UI script picks on the ERP screen that are not Excel columns (ERP Quotation Name / Branch, ERP Importer Name / Branch …). Pick them up from the ERP script on the left, or use "+ Add new field" in a bucket. </>}

@@ -119,7 +119,7 @@ export function PromptsReview({ group, groupId, onChanged, openField, beforeSave
       <div className="mb-3 flex flex-wrap items-center gap-1">
         {TABS.map(([k, label]) => (
           <button key={k} type="button" onClick={() => setView(k)}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${view === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${view === k ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
             {label}{k !== "all" ? ` ${counts[k]}` : ` ${rows.length}`}
           </button>
         ))}
@@ -141,7 +141,7 @@ export function PromptsReview({ group, groupId, onChanged, openField, beforeSave
           return (
             <div key={m.id} className="grid gap-2 py-2.5 text-sm md:grid-cols-[14rem_minmax(0,1fr)_14rem]">
               <div className="min-w-0">
-                <button type="button" className="truncate font-medium text-indigo-700 hover:underline dark:text-indigo-300" onClick={() => openField(`m:${m.id}`)}>
+                <button type="button" className="truncate font-medium text-brand-700 hover:underline dark:text-brand-300" onClick={() => openField(`m:${m.id}`)}>
                   {m.display_label || m.label_name}
                 </button>
                 <p className="truncate text-[11px] text-slate-400">{d.name}{m.is_multi_value ? " · line item" : ""}</p>
@@ -169,7 +169,7 @@ export function PromptsReview({ group, groupId, onChanged, openField, beforeSave
                   {st === "done" ? (ex ? "✓ matches the Excel" : "✓ read (no Excel value)") : st === "check" ? (read ? "⚠ differs from the Excel" : "⚠ nothing read") : "To review"}
                 </span>
                 <div className="flex gap-3">
-                  <button type="button" className="text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => openField(`m:${m.id}`)}>Edit prompt</button>
+                  <button type="button" className="text-brand-600 hover:underline dark:text-brand-300" onClick={() => openField(`m:${m.id}`)}>Edit prompt</button>
                   <button type="button" className="text-slate-500 hover:underline" disabled={busy === m.id} onClick={() => {
                     if ((m.extraction_prompt ?? "").trim() && !window.confirm(`Rebuild the prompt for "${m.label_name}"? The current one goes into the prompt history.`)) return;
                     void generate([m.id], false);

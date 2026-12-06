@@ -236,7 +236,7 @@ export function ErpFixCard({
             {showRaw ? "Hide" : "Show"} {preCheck ? "the check details" : "ERP's original message"}
           </button>
           <span className="text-slate-400">Still stuck?</span>
-          <button type="button" onClick={copyForSupport} className="font-medium text-sky-700 underline dark:text-sky-300">
+          <button type="button" onClick={copyForSupport} className="font-medium text-cyan-700 underline dark:text-cyan-300">
             {copied ? "Copied — paste it to Cargora support" : "Copy details for Cargora support"}
           </button>
         </div>

@@ -11,7 +11,7 @@ function errText(e: unknown) {
   return axios.isAxiosError(e) && typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Could not save. Try again.";
 }
 
-const cell = "rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[13px] focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900";
+const cell = "rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[13px] focus:border-brand-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900";
 const btn = "rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800";
 
 export function PrintPeopleSection({ tenantId, printers, autoPrintEnabled }: {
@@ -88,8 +88,8 @@ export function PrintPeopleSection({ tenantId, printers, autoPrintEnabled }: {
       </div>
 
       {picked.size > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-indigo-50 px-3 py-2 text-sm dark:bg-indigo-500/10">
-          <span className="font-semibold text-indigo-900 dark:text-indigo-200">{picked.size} ticked - set:</span>
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm dark:bg-brand-500/10">
+          <span className="font-semibold text-brand-900 dark:text-brand-200">{picked.size} ticked - set:</span>
           <select className={cell} value={bulk.printer_id} onChange={(e) => setBulk({ ...bulk, printer_id: e.target.value })}>
             <option value="">Printer (no change)</option>
             {activePrinters.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -103,7 +103,7 @@ export function PrintPeopleSection({ tenantId, printers, autoPrintEnabled }: {
             <option value="">When (no change)</option>
             {Object.entries(api.PRINT_WHEN_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
-          <button className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50" disabled={busy} onClick={applyBulk}>
+          <button className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50" disabled={busy} onClick={applyBulk}>
             {busy ? "Saving…" : "Apply"}
           </button>
           <button className={btn} onClick={() => setPicked(new Set())}>Clear</button>

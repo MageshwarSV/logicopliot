@@ -203,7 +203,7 @@ export function ErpScriptsPage() {
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{s.name}</span>
                   {s.branch_field && (
-                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">by branch: {s.branch_field}</span>
+                    <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">by branch: {s.branch_field}</span>
                   )}
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${s.status === "ready" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300"}`}>{s.status}</span>
                 </div>

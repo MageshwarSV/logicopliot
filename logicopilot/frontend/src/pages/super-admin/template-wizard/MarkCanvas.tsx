@@ -169,7 +169,7 @@ export function MarkCanvas({
       )}
       {draft && (
         <div
-          className="absolute rounded-sm border-2 border-dashed border-indigo-600 bg-indigo-500/10"
+          className="absolute rounded-sm border-2 border-dashed border-brand-600 bg-brand-500/10"
           style={{
             left: `${Math.min(draft.x0, draft.x1) * 100}%`,
             top: `${Math.min(draft.y0, draft.y1) * 100}%`,

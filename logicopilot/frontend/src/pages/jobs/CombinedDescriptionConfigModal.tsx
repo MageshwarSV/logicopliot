@@ -463,7 +463,7 @@ export function CombinedDescriptionConfigModal({
                     key={c}
                     type="button"
                     onClick={() => { setConsignee(c); setSearch(c); }}
-                    className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-sm hover:bg-indigo-50 dark:hover:bg-indigo-500/10 ${c === consignee ? "bg-indigo-50 font-medium dark:bg-indigo-500/10" : ""}`}
+                    className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-sm hover:bg-brand-50 dark:hover:bg-brand-500/10 ${c === consignee ? "bg-brand-50 font-medium dark:bg-brand-500/10" : ""}`}
                   >
                     <span className="truncate">{c}</span>
                     {configured.includes(c) && <span className="ml-2 shrink-0 text-[10px] text-emerald-600">✓ saved format</span>}
@@ -500,7 +500,7 @@ export function CombinedDescriptionConfigModal({
               <button type="button" draggable
                 onDragStart={() => setDrag({ setId: "", fixed: true })} onDragEnd={() => setDrag(null)}
                 onClick={() => activeSetId && addPiece(activeSetId, { kind: "fixed", fieldLabel: "", fixedText: "", separator: "" })}
-                className="mb-2 flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left text-sm hover:border-indigo-300 hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-indigo-500/10">
+                className="mb-2 flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left text-sm hover:border-brand-300 hover:bg-brand-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-brand-500/10">
                 <span className="flex h-7 w-7 items-center justify-center rounded-md bg-violet-100 font-serif font-bold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">T</span>
                 <span><b className="block text-slate-900 dark:text-slate-50">Fixed text</b><span className="text-xs text-slate-500">e.g. ( ) / -</span></span>
               </button>
@@ -512,7 +512,7 @@ export function CombinedDescriptionConfigModal({
                     <button key={f.label} type="button" draggable
                       onDragStart={() => setDrag({ setId: "", label: f.label })} onDragEnd={() => setDrag(null)}
                       onClick={() => activeSetId && addPiece(activeSetId, { kind: "field", fieldLabel: f.label, fixedText: "", separator: "" })}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-left text-sm hover:border-indigo-300 hover:bg-indigo-50 dark:bg-slate-900 dark:hover:bg-indigo-500/10">
+                      className="flex items-center justify-between gap-2 rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-left text-sm hover:border-brand-300 hover:bg-brand-50 dark:bg-slate-900 dark:hover:bg-brand-500/10">
                       <span className="flex items-center gap-2 text-slate-800 dark:text-slate-100">
                         <span className="text-slate-400">⋮⋮</span>{f.name}
                       </span>
@@ -535,7 +535,7 @@ export function CombinedDescriptionConfigModal({
                   <section key={s.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">{setIdx + 1}</span>
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-700 dark:bg-brand-500/20 dark:text-brand-300">{setIdx + 1}</span>
                         <span className="font-semibold text-slate-800 dark:text-slate-100">Set {setIdx + 1}</span>
                         <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${isFirst ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>
                           {isFirst ? "Used for future jobs" : "This job only"}
@@ -546,7 +546,7 @@ export function CombinedDescriptionConfigModal({
                         <div className="inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
                           {([["wrap", "Wrap view"], ["row", "Single row"]] as const).map(([k, l]) => (
                             <button key={k} type="button" onClick={() => setView(k)}
-                              className={`rounded-md px-2.5 py-1 text-xs font-medium ${view === k ? "bg-indigo-600 text-white" : "text-slate-600 dark:text-slate-300"}`}>{l}</button>
+                              className={`rounded-md px-2.5 py-1 text-xs font-medium ${view === k ? "bg-brand-600 text-white" : "text-slate-600 dark:text-slate-300"}`}>{l}</button>
                           ))}
                         </div>
                         <Button variant="secondary" size="sm" onClick={() => addRow(s.id)}>+ Add piece</Button>
@@ -576,7 +576,7 @@ export function CombinedDescriptionConfigModal({
                               <div className="relative flex items-center px-0.5">
                                 <button type="button" onClick={() => setSepOpen(sepOpen === key ? null : key)}
                                   title="Separator before this piece"
-                                  className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${row.separator ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300" : "border-dashed border-slate-300 bg-white text-slate-400 dark:border-slate-600 dark:bg-slate-900"}`}>
+                                  className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${row.separator ? "border-brand-300 bg-brand-50 text-brand-700 dark:border-brand-500/40 dark:bg-brand-500/15 dark:text-brand-300" : "border-dashed border-slate-300 bg-white text-slate-400 dark:border-slate-600 dark:bg-slate-900"}`}>
                                   {row.separator ? (row.separator.trim() === "" ? "␣" : `“${row.separator}”`) : "+"}
                                 </button>
                                 {sepOpen === key && (
@@ -584,11 +584,11 @@ export function CombinedDescriptionConfigModal({
                                     {SEPARATOR_OPTIONS.map((opt) => (
                                       <button key={opt.label} type="button"
                                         onClick={() => { patchRow(s.id, i, { separator: opt.value }); setSepOpen(null); }}
-                                        className={`block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-indigo-50 dark:hover:bg-indigo-500/10 ${row.separator === opt.value ? "font-semibold text-indigo-700 dark:text-indigo-300" : "text-slate-700 dark:text-slate-200"}`}>
+                                        className={`block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-brand-50 dark:hover:bg-brand-500/10 ${row.separator === opt.value ? "font-semibold text-brand-700 dark:text-brand-300" : "text-slate-700 dark:text-slate-200"}`}>
                                         {row.separator === opt.value ? "✓ " : ""}{opt.label}
                                       </button>
                                     ))}
-                                    <button type="button" className="block w-full rounded px-2 py-1.5 text-left text-sm text-slate-700 hover:bg-indigo-50 dark:text-slate-200"
+                                    <button type="button" className="block w-full rounded px-2 py-1.5 text-left text-sm text-slate-700 hover:bg-brand-50 dark:text-slate-200"
                                       onClick={() => { const v = window.prompt("Separator text (e.g. \" / \")", row.separator); if (v !== null) patchRow(s.id, i, { separator: v }); setSepOpen(null); }}>
                                       Custom… {SEPARATOR_OPTIONS.some((o) => o.value === row.separator) ? "" : `(${sepLabel(row.separator)})`}
                                     </button>
@@ -600,12 +600,12 @@ export function CombinedDescriptionConfigModal({
                               onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.stopPropagation(); dropAt(s.id, i); }}
                               className={`flex w-44 cursor-grab flex-col gap-1.5 rounded-xl border bg-white p-2.5 shadow-sm active:cursor-grabbing dark:bg-slate-900 ${drag?.setId === s.id && drag.from === i ? "opacity-40" : ""} ${row.kind === "fixed" ? "border-violet-200 dark:border-violet-500/30" : "border-slate-200 dark:border-slate-700"}`}>
                               <div className="flex items-center justify-between">
-                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">{i + 1}</span>
+                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[10px] font-bold text-white">{i + 1}</span>
                                 <span className="flex items-center gap-0.5">
                                   <button type="button" title="Move left" disabled={i === 0} onClick={() => moveRow(s.id, i, -1)}
-                                    className="rounded px-0.5 text-[10px] text-slate-400 hover:text-indigo-600 disabled:opacity-30">◀</button>
+                                    className="rounded px-0.5 text-[10px] text-slate-400 hover:text-brand-600 disabled:opacity-30">◀</button>
                                   <button type="button" title="Move right" disabled={i === s.rows.length - 1} onClick={() => moveRow(s.id, i, 1)}
-                                    className="rounded px-0.5 text-[10px] text-slate-400 hover:text-indigo-600 disabled:opacity-30">▶</button>
+                                    className="rounded px-0.5 text-[10px] text-slate-400 hover:text-brand-600 disabled:opacity-30">▶</button>
                                   <span className="text-slate-300" title="Drag to move">⋮⋮</span>
                                   <button type="button" title="Delete" onClick={() => removeRow(s.id, i)} className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600">✕</button>
                                 </span>

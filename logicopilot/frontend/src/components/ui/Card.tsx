@@ -10,8 +10,8 @@ export function Card({ className = "", ...rest }: HTMLAttributes<HTMLDivElement>
 }
 
 const STAT_CARD_TONES = {
-  indigo: "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400",
-  blue: "bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400",
+  indigo: "bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400",
+  blue: "bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400",
   emerald: "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400",
   amber: "bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400",
   rose: "bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400",
@@ -24,7 +24,7 @@ const STAT_CARD_TONES = {
 
 // `tinted`: the whole box takes a light wash of its tone (the design system's number box).
 const STAT_CARD_WASH: Record<keyof typeof STAT_CARD_TONES, string> = {
-  indigo: "border-indigo-100 bg-indigo-50/40", blue: "border-sky-100 bg-sky-50/40",
+  indigo: "border-brand-100 bg-brand-50/40", blue: "border-cyan-100 bg-cyan-50/40",
   emerald: "border-emerald-100 bg-emerald-50/40", amber: "border-amber-100 bg-amber-50/40",
   rose: "border-rose-100 bg-rose-50/40", violet: "border-violet-100 bg-violet-50/40",
   brand: "border-brand-100 bg-brand-50/40", cyan: "border-cyan-100 bg-cyan-50/40", accent: "border-accent-100 bg-accent-50/40",

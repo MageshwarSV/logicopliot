@@ -58,8 +58,8 @@ export function HelpDot({
         }}
         className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold leading-none transition-colors ${
           open
-            ? "border-indigo-500 bg-indigo-600 text-white"
-            : "border-slate-400 text-slate-500 hover:border-indigo-500 hover:text-indigo-600 dark:border-slate-500 dark:text-slate-400"
+            ? "border-brand-500 bg-brand-600 text-white"
+            : "border-slate-400 text-slate-500 hover:border-brand-500 hover:text-brand-600 dark:border-slate-500 dark:text-slate-400"
         }`}
       >
         i

@@ -39,13 +39,13 @@ function toneOf(kind: AppNotification["kind"]): Tone {
 const TONE_RING: Record<Tone, string> = {
   ok: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
   warn: "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400",
-  info: "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400",
+  info: "bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400",
 };
 
 const TONE_BORDER: Record<Tone, string> = {
   ok: "border-emerald-200 dark:border-emerald-500/30",
   warn: "border-rose-200 dark:border-rose-500/30",
-  info: "border-indigo-200 dark:border-indigo-500/30",
+  info: "border-brand-200 dark:border-brand-500/30",
 };
 
 function ToneIcon({ tone, className }: { tone: Tone; className?: string }) {
@@ -233,7 +233,7 @@ export function NotificationBell() {
                 type="button"
                 onClick={markAll}
                 disabled={busy}
-                className="text-xs font-medium text-indigo-600 hover:text-indigo-500 disabled:opacity-50 dark:text-indigo-400"
+                className="text-xs font-medium text-brand-600 hover:text-brand-500 disabled:opacity-50 dark:text-brand-400"
               >
                 {busy ? "…" : "Mark all as read"}
               </button>
@@ -280,7 +280,7 @@ export function NotificationBell() {
                         because the row itself does not disappear - the list is still the
                         record of what happened, just no longer asking for attention. */}
                     {!n.read && (
-                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-indigo-500" />
+                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-500" />
                     )}
                   </button>
                 );
@@ -328,7 +328,7 @@ export function NotificationBell() {
                         dismissToast(key);
                         void openJob(n);
                       }}
-                      className="mt-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                      className="mt-1.5 text-xs font-medium text-brand-600 hover:text-brand-500 dark:text-brand-400"
                     >
                       View job →
                     </button>

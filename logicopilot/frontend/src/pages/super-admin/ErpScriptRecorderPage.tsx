@@ -105,7 +105,7 @@ const SESSION_LABEL: Record<string, string> = {
 const SESSION_TONE: Record<string, string> = {
   off: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
   none: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-  logging_in: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+  logging_in: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300",
   live: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
   expired: "bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300",
 };
@@ -133,7 +133,7 @@ const PARK_LABEL: Record<string, string> = {
 
 const PARK_TONE: Record<string, string> = {
   ready: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
-  busy: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300",
+  busy: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300",
   starting: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
   parking: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
   backoff: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300",
@@ -1939,10 +1939,10 @@ export function ErpScriptRecorderPage() {
 
   return (
     <AppShell title={`ERP Script · ${script.name}`} subtitle={script.url}>
-      <Link to="/super-admin/erp-scripts" className="mb-4 inline-block text-sm text-indigo-600 hover:underline">← All ERP scripts</Link>
+      <Link to="/super-admin/erp-scripts" className="mb-4 inline-block text-sm text-brand-600 hover:underline">← All ERP scripts</Link>
       {error && <div className="mb-6"><Alert>{error}</Alert></div>}
       {status && (
-        <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm text-indigo-800 dark:border-indigo-500/20 dark:bg-indigo-500/10 dark:text-indigo-300">
+        <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm text-brand-800 dark:border-brand-500/20 dark:bg-brand-500/10 dark:text-brand-300">
           {status}
         </div>
       )}
@@ -2194,9 +2194,9 @@ export function ErpScriptRecorderPage() {
                   </Button>
 
                   {replayMode !== null && (
-                    <div className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/60 px-2 py-1 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+                    <div className="flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50/60 px-2 py-1 dark:border-brand-500/30 dark:bg-brand-500/10">
                       {/* Auto | Manual */}
-                      <div className="flex items-center overflow-hidden rounded-md border border-indigo-200 dark:border-indigo-500/30">
+                      <div className="flex items-center overflow-hidden rounded-md border border-brand-200 dark:border-brand-500/30">
                         {(["auto", "manual"] as const).map((m) => (
                           <button
                             key={m}
@@ -2204,8 +2204,8 @@ export function ErpScriptRecorderPage() {
                             onClick={() => setReplayMode(m)}
                             className={`px-2 py-1 text-xs font-medium capitalize ${
                               replayMode === m
-                                ? "bg-indigo-600 text-white"
-                                : "text-indigo-700 hover:bg-indigo-100 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                                ? "bg-brand-600 text-white"
+                                : "text-brand-700 hover:bg-brand-100 dark:text-brand-300 dark:hover:bg-brand-500/20"
                             }`}
                           >
                             {m}
@@ -2239,14 +2239,14 @@ export function ErpScriptRecorderPage() {
                                 that is broken, instead of stopping at the first one and
                                 needing another replay for the next. */}
                             <label
-                              className="flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-indigo-700 dark:text-indigo-300"
+                              className="flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-brand-700 dark:text-brand-300"
                               title="Don't stop at the first broken step — skip it, carry on, and list every failure at the end. For finding problems; a real job run always stops."
                             >
                               <input
                                 type="checkbox"
                                 checked={keepGoing}
                                 onChange={(e) => setKeepGoing(e.target.checked)}
-                                className="h-3 w-3 accent-indigo-600"
+                                className="h-3 w-3 accent-brand-600"
                               />
                               keep going past failures
                             </label>
@@ -2259,11 +2259,11 @@ export function ErpScriptRecorderPage() {
                             onClick={() => runReplay("prev")}
                             disabled={busy || replaying || (replayAt?.index ?? 0) <= 0}
                             title="Go back one step. A browser action cannot be undone, so this re-runs the draft from the start with one step fewer — it takes longer than Next."
-                            className="rounded-md border border-indigo-200 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                            className="rounded-md border border-brand-200 px-2 py-1 text-xs font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-40 dark:border-brand-500/30 dark:text-brand-300 dark:hover:bg-brand-500/20"
                           >
                             ◀ Prev
                           </button>
-                          <span className="whitespace-nowrap text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                          <span className="whitespace-nowrap text-xs font-medium text-brand-700 dark:text-brand-300">
                             step {replayAt?.index ?? 0} / {replayAt?.total ?? steps.length}
                           </span>
                           <button
@@ -2271,7 +2271,7 @@ export function ErpScriptRecorderPage() {
                             onClick={() => runReplay("next")}
                             disabled={busy || replaying || (replayAt !== null && replayAt.index >= replayAt.total)}
                             title="Apply the next recorded step only"
-                            className="rounded-md border border-indigo-200 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                            className="rounded-md border border-brand-200 px-2 py-1 text-xs font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-40 dark:border-brand-500/30 dark:text-brand-300 dark:hover:bg-brand-500/20"
                           >
                             Next ▶
                           </button>
@@ -2280,7 +2280,7 @@ export function ErpScriptRecorderPage() {
                             onClick={() => runReplay("reset")}
                             disabled={busy || replaying}
                             title="Start the walk over — goes back to the first page so Next replays step 1"
-                            className="rounded-md px-1.5 py-1 text-xs text-indigo-600 hover:underline disabled:opacity-40 dark:text-indigo-300"
+                            className="rounded-md px-1.5 py-1 text-xs text-brand-600 hover:underline disabled:opacity-40 dark:text-brand-300"
                           >
                             ⟲
                           </button>
@@ -2288,7 +2288,7 @@ export function ErpScriptRecorderPage() {
                               box is skipping past however many ordinary steps sit in front of
                               the one that actually needs watching, without pressing Next once
                               per step to get there. */}
-                          <span className="mx-1 h-4 w-px bg-indigo-200 dark:bg-indigo-500/30" />
+                          <span className="mx-1 h-4 w-px bg-brand-200 dark:bg-brand-500/30" />
                           <input
                             type="number"
                             min={1}
@@ -2299,14 +2299,14 @@ export function ErpScriptRecorderPage() {
                             placeholder="step #"
                             disabled={busy || replaying}
                             title="Run to this step number and stop there"
-                            className="w-16 rounded-md border border-indigo-200 px-1.5 py-1 text-xs text-indigo-700 disabled:opacity-40 dark:border-indigo-500/30 dark:bg-slate-900 dark:text-indigo-300"
+                            className="w-16 rounded-md border border-brand-200 px-1.5 py-1 text-xs text-brand-700 disabled:opacity-40 dark:border-brand-500/30 dark:bg-slate-900 dark:text-brand-300"
                           />
                           <button
                             type="button"
                             onClick={runReplayTo}
                             disabled={busy || replaying || !runToStep.trim()}
                             title="Run from the top to that step, then stop and wait"
-                            className="rounded-md border border-indigo-200 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                            className="rounded-md border border-brand-200 px-2 py-1 text-xs font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-40 dark:border-brand-500/30 dark:text-brand-300 dark:hover:bg-brand-500/20"
                           >
                             Run to ▶▶
                           </button>
@@ -2402,7 +2402,7 @@ export function ErpScriptRecorderPage() {
                     title={t.url || `tab ${t.index + 1}`}
                     className={`max-w-[14rem] shrink-0 truncate whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium ${
                       t.active
-                        ? "border-indigo-400 bg-white text-indigo-700 shadow-sm dark:bg-slate-900 dark:text-indigo-300"
+                        ? "border-brand-400 bg-white text-brand-700 shadow-sm dark:bg-slate-900 dark:text-brand-300"
                         : "border-transparent text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-900"
                     } ${t.closed ? "line-through opacity-50" : ""}`}
                   >
@@ -2432,7 +2432,7 @@ export function ErpScriptRecorderPage() {
           {/* Where the manual replay is standing. Kept on screen (not just in the status line)
               so it is still visible after the next click overwrites the status. */}
           {sid && replayMode === "manual" && replayAt && (
-            <p className="mb-2 rounded bg-indigo-50 px-2 py-1 font-mono text-[11px] text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+            <p className="mb-2 rounded bg-brand-50 px-2 py-1 font-mono text-[11px] text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
               replay {replayAt.index}/{replayAt.total}
               {replayAt.done ? ` · just did: ${replayAt.done}` : ""}
               {replayAt.index < replayAt.total
@@ -2582,7 +2582,7 @@ export function ErpScriptRecorderPage() {
                               {ev.text || <span className="text-slate-400">{ev.selector}</span>}
                               {aiPick?.index === i ? <span className="ml-1 text-[10px] font-semibold text-violet-600">← AI pick</span> : null}
                             </span>
-                            <button onClick={() => recordEvent(ev)} disabled={busy} className="shrink-0 text-xs font-medium text-indigo-600 hover:underline disabled:opacity-50">Record</button>
+                            <button onClick={() => recordEvent(ev)} disabled={busy} className="shrink-0 text-xs font-medium text-brand-600 hover:underline disabled:opacity-50">Record</button>
                             {/* Marks this element/text as the proof the ERP accepted the entry.
                                 Seen at run time -> completed. Absent -> the screen is handed to
                                 AI for a plain-words explanation and the job is reported failed. */}
@@ -2718,14 +2718,14 @@ export function ErpScriptRecorderPage() {
             } ${s.disabled ? "opacity-50" : ""}`}>
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{i + 1}</span>
               <span className="flex shrink-0 items-center gap-1">
-                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">{s.action}</span>
+                <span className="rounded bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">{s.action}</span>
                 {ACTION_HELP[s.action] && <HelpDot {...ACTION_HELP[s.action]} />}
               </span>
               <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-slate-300">
                 {s.field_label ? <span className="text-emerald-600">[{s.field_label}] </span> : null}
                 {s.goal ? <span className="text-violet-600">🤖 AI: {s.goal} · </span> : null}
                 {s.prompt ? <span className="text-violet-600">🤖 rule: {s.prompt} · </span> : null}
-                {s.value && s.action !== "dialog" ? <span className="font-semibold text-indigo-600 dark:text-indigo-400">= {displayValue(s)} </span> : null}
+                {s.value && s.action !== "dialog" ? <span className="font-semibold text-brand-600 dark:text-brand-400">= {displayValue(s)} </span> : null}
                 {s.description && s.action !== "dialog" ? <span className="text-slate-500">{s.description} · </span> : null}
                 <span className="font-mono text-xs text-slate-400">{s.selector || "—"}</span>
                 {s.disabled ? <span className="ml-1 rounded bg-rose-50 px-1 text-[10px] font-medium text-rose-600 dark:bg-rose-500/10 dark:text-rose-300">off - skipped</span> : null}
@@ -2757,12 +2757,12 @@ export function ErpScriptRecorderPage() {
                 </span>
               )}
               {s.action === "switch_tab" && (
-                <span className="whitespace-nowrap rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+                <span className="whitespace-nowrap rounded bg-cyan-100 px-1.5 py-0.5 text-[10px] font-medium text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300">
                   jump to tab {Number(s.value ?? 0) + 1}
                 </span>
               )}
               {s.is_optional && (
-                <span className="whitespace-nowrap rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+                <span className="whitespace-nowrap rounded bg-cyan-100 px-1.5 py-0.5 text-[10px] font-medium text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300">
                   {s.action === "dialog" ? "only if this alert pops up" : "optional — skip if absent"}
                 </span>
               )}
@@ -2841,7 +2841,7 @@ export function ErpScriptRecorderPage() {
                   onClick={() =>
                     setSteps((arr) => arr.map((st, j) => (j === i ? { ...st, is_optional: !st.is_optional } : st)))
                   }
-                  className={`rounded px-1 text-xs ${s.is_optional ? "text-sky-600" : "text-slate-300 hover:bg-slate-100 hover:text-sky-600 dark:hover:bg-slate-800"}`}
+                  className={`rounded px-1 text-xs ${s.is_optional ? "text-cyan-600" : "text-slate-300 hover:bg-slate-100 hover:text-cyan-600 dark:hover:bg-slate-800"}`}
                 >
                   ?
                 </button>
@@ -2958,7 +2958,7 @@ export function ErpScriptRecorderPage() {
                           : st
                       )))
                     }
-                    className={`rounded px-1 text-xs ${(s.capture_usage ?? "both") === "internal" ? "text-slate-300 hover:bg-slate-100 hover:text-sky-600 dark:hover:bg-slate-800" : "text-sky-600"}`}
+                    className={`rounded px-1 text-xs ${(s.capture_usage ?? "both") === "internal" ? "text-slate-300 hover:bg-slate-100 hover:text-cyan-600 dark:hover:bg-slate-800" : "text-cyan-600"}`}
                   >
                     {(s.capture_usage ?? "both") === "internal" ? "🙈" : "👁️"}
                   </button>
@@ -2988,7 +2988,7 @@ export function ErpScriptRecorderPage() {
                     }))
                   }
                   className={`rounded px-1 transition hover:bg-slate-100 dark:hover:bg-slate-800 ${
-                    s.disabled ? "text-rose-500" : "text-slate-400 hover:text-indigo-600"
+                    s.disabled ? "text-rose-500" : "text-slate-400 hover:text-brand-600"
                   }`}
                 >
                   {s.disabled ? (
@@ -3008,7 +3008,7 @@ export function ErpScriptRecorderPage() {
                 <button
                   type="button"
                   onClick={() => setEditIndex(editIndex === i ? null : i)}
-                  className="text-xs font-medium text-indigo-600 hover:underline"
+                  className="text-xs font-medium text-brand-600 hover:underline"
                 >
                   {editIndex === i ? "close" : "edit"}
                 </button>
@@ -3169,7 +3169,7 @@ export function ErpScriptRecorderPage() {
               </div>
             )}
             {editIndex === i && (
-              <div className="-mt-1 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+              <div className="-mt-1 rounded-lg border border-brand-200 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <Select
                     label="Action"
@@ -3689,7 +3689,7 @@ export function ErpScriptRecorderPage() {
                 onClick={() => setPopMode(fields.length > 0 ? "field" : "literal")}
                 className={`rounded-lg border px-3 py-2.5 text-left ${
                   popMode !== "pick"
-                    ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10"
+                    ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10"
                     : "border-slate-200 dark:border-slate-700"
                 }`}
               >
@@ -3741,14 +3741,14 @@ export function ErpScriptRecorderPage() {
               <button
                 type="button"
                 onClick={() => setPopMode("field")}
-                className={`rounded-lg border px-2 py-2 text-xs font-medium ${popMode === "field" ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+                className={`rounded-lg border px-2 py-2 text-xs font-medium ${popMode === "field" ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
               >
                 Map a data field
               </button>
               <button
                 type="button"
                 onClick={() => setPopMode("literal")}
-                className={`rounded-lg border px-2 py-2 text-xs font-medium ${popMode === "literal" ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+                className={`rounded-lg border px-2 py-2 text-xs font-medium ${popMode === "literal" ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
               >
                 Fixed value
               </button>
@@ -4033,7 +4033,7 @@ export function ErpScriptRecorderPage() {
                           key={i}
                           type="button"
                           onClick={() => pickSuggestion(s)}
-                          className="block w-full truncate px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-indigo-50 dark:text-slate-200 dark:hover:bg-indigo-500/10"
+                          className="block w-full truncate px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-brand-50 dark:text-slate-200 dark:hover:bg-brand-500/10"
                           title={s}
                         >
                           {s}
@@ -4091,14 +4091,14 @@ export function ErpScriptRecorderPage() {
             <button
               type="button"
               onClick={() => setSearchPopMode("field")}
-              className={`rounded-lg border px-2 py-2 text-xs font-medium ${searchPopMode === "field" ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+              className={`rounded-lg border px-2 py-2 text-xs font-medium ${searchPopMode === "field" ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
             >
               Map a data field
             </button>
             <button
               type="button"
               onClick={() => setSearchPopMode("literal")}
-              className={`rounded-lg border px-2 py-2 text-xs font-medium ${searchPopMode === "literal" ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+              className={`rounded-lg border px-2 py-2 text-xs font-medium ${searchPopMode === "literal" ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
             >
               Fixed value
             </button>

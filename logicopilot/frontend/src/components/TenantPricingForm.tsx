@@ -89,7 +89,7 @@ export function TenantPricingForm() {
           <div className="mt-3 sm:max-w-xs">
             <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Tenant</label>
             <select
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               value={billingTenantId}
               onChange={(e) => setBillingTenantId(e.target.value)}
             >
@@ -117,8 +117,8 @@ export function TenantPricingForm() {
                         type="button"
                         onClick={() => patchBillingDraft({ platform_plan: p.key, cargora_monthly_fee: p.monthly_price })}
                         className={`rounded-xl border p-3 text-left transition ${on
-                          ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:bg-indigo-500/10"
-                          : "border-slate-200 hover:border-indigo-300 dark:border-slate-700"}`}
+                          ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500 dark:bg-brand-500/10"
+                          : "border-slate-200 hover:border-brand-300 dark:border-slate-700"}`}
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{p.label}</span>
@@ -216,7 +216,7 @@ export function TenantPricingForm() {
                     Plan
                   </label>
                   <select
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                     value={billingDraft.trackcontainer_plan ?? ""}
                     onChange={(e) =>
                       patchBillingDraft({

@@ -154,7 +154,10 @@ Existing pages move over in batches, most used first; a restyle never changes be
 | 3 | Users, Masters, Master Data (Importer, Quotation, CTH, Returnable Packaging, Bonded Warehouses, Customs Tariff, Zip Passwords, Shipments) | done |
 | 4 | Finance (SaaS Finance + Tenant Admin billing, invoices, reports, User Job Summary), Support (tiles and section cards use the shared pieces), Sales pages | done |
 | 5 | Super Admin pages (tenants, templates list, onboarding steps, data transformation, document processing, settings, costs, ERP column rules, ERP learning / screen map), Skill Studio, customer Skills, Knowledge Hub | done |
-| 6 | With Mageshwar (his areas): job screen, ERP scripts + recorder, Entry Browser, Template Settings, Screen Designer, ERP field mapping / configuration / document mapping, branch logins, template wizard | waiting for Mageshwar |
+| 6 | Mageshwar's areas (job screen, ERP scripts + recorder, Entry Browser, Template Settings, Screen Designer, ERP field mapping / configuration / document mapping, branch logins, template wizard, field editor) + shared components | done on SIT - colours only; tell Mageshwar before production |
+
+Every page now uses the logo colours (no indigo or sky as a main colour). Not changed on purpose: the
+printed forms (e-docket, docket forms, bond documents) and the Knowledge Hub's category tags.
 
 ## Where in the code
 | What | Where |

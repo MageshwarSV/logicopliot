@@ -8,7 +8,7 @@ import { apiError, createTemplateField, getExcelMapping, getLinks, getLiveGroup,
 // the ERP Excel column's own rules (Customer Template Mapping) - all saved on the live template.
 
 const INPUT =
-  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
+  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
 const LABEL = "mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300";
 const HELP = "mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400";
 const ERP_UI_SHEET = "ERP UI (not in Excel)";
@@ -88,9 +88,9 @@ export function LiveTemplatePanel({
 
   const category = link.category ?? "";
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+    <div className="flex flex-col gap-3 rounded-xl border border-brand-200 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">Live template</span>
+        <span className="text-xs font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">Live template</span>
         {link.ref ? (
           <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
             Fills "{link.label}" {link.ref.startsWith("m:") ? "· box on a document" : "· custom field"}
@@ -132,7 +132,7 @@ export function LiveTemplatePanel({
 
       {link.sheet !== ERP_UI_SHEET && (
         <div>
-          <button type="button" className="text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300" onClick={() => setRulesOpen((o) => !o)}>
+          <button type="button" className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300" onClick={() => setRulesOpen((o) => !o)}>
             {rulesOpen ? "▾" : "▸"} ERP Excel column rules · {link.sheet}{link.column ? ` · column ${link.column}` : ""}
           </button>
           {rulesOpen && (

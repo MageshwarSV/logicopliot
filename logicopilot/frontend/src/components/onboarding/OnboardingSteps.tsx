@@ -66,7 +66,7 @@ export function OnboardingSteps({ current, groupId }: { current: 0 | 1 | 2 | 3 |
         const circle = (
           <span
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
-              on ? "bg-indigo-600 text-white" : done ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-300"
+              on ? "bg-brand-600 text-white" : done ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-300"
             }`}
           >
             {done ? "✓" : s.n}
@@ -104,7 +104,7 @@ export function OnboardingCustomer({ name, tenant, groupId }: { name?: string; t
       Customer:
       <b className="text-slate-800 dark:text-slate-100">{name || "—"}</b>
       {tenant && <span className="text-slate-400">· {tenant}</span>}
-      <Link to={`/super-admin/onboarding/start${groupId ? `?customer=${groupId}` : ""}`} className="text-xs text-indigo-600 hover:underline">change</Link>
+      <Link to={`/super-admin/onboarding/start${groupId ? `?customer=${groupId}` : ""}`} className="text-xs text-brand-600 hover:underline">change</Link>
     </span>
   );
 }

@@ -41,7 +41,7 @@ export function Avatar({
   const showImage = !!src && failedSrc !== src;
   return (
     <div
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold ${colour ? "text-white ring-2 ring-white/40" : "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"} ${SIZES[size]} ${className}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold ${colour ? "text-white ring-2 ring-white/40" : "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200"} ${SIZES[size]} ${className}`}
       style={colour ? { background: colour } : undefined}
     >
       {showImage ? (

@@ -22,9 +22,9 @@ const MAX_SAY = 500;
 
 const card = "rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900";
 const btn = "inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800";
-const btnPrimary = "inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-50";
-const input = "w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-800 dark:focus:ring-violet-500/20";
-const chip = "inline-flex items-center gap-1.5 rounded-xl bg-violet-50 px-3 py-1.5 text-sm text-slate-700 dark:bg-violet-500/10 dark:text-slate-200";
+const btnPrimary = "inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50";
+const input = "w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-800 dark:focus:ring-brand-500/20";
+const chip = "inline-flex items-center gap-1.5 rounded-xl bg-brand-50 px-3 py-1.5 text-sm text-slate-700 dark:bg-brand-500/10 dark:text-slate-200";
 const ALWAYS_WORDS = /\b(always|every time|whatever|even if|override|regardless)\b/i;
 const EXAMPLES = ["Insurance amount is always 2,500 rupees.", "Use INR as the currency.", "Set the IEC number to the client's IEC.", "For this client, select Branch as Chennai."];
 
@@ -75,14 +75,14 @@ export function Icon({ name, className = "h-5 w-5" }: { name: string; className?
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden><path d={PATHS[name]} /></svg>;
 }
 const Tile = ({ name, tone = "violet" }: { name: string; tone?: "violet" | "slate" }) => (
-  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${tone === "violet" ? "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
+  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${tone === "violet" ? "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
     <Icon name={name} className="h-6 w-6" /></span>
 );
 const Radio = ({ on }: { on: boolean }) => (
-  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${on ? "border-violet-600" : "border-slate-300 group-hover:border-violet-500 dark:border-slate-600"}`}>
-    {on ? <span className="h-3 w-3 rounded-full bg-violet-600" /> : <span className="h-3 w-3 rounded-full bg-violet-300 opacity-0 transition-opacity group-hover:opacity-100" />}</span>
+  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${on ? "border-brand-600" : "border-slate-300 group-hover:border-brand-500 dark:border-slate-600"}`}>
+    {on ? <span className="h-3 w-3 rounded-full bg-brand-600" /> : <span className="h-3 w-3 rounded-full bg-brand-300 opacity-0 transition-opacity group-hover:opacity-100" />}</span>
 );
-const Recommended = () => <span className="rounded-md bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">Recommended</span>;
+const Recommended = () => <span className="rounded-md bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">Recommended</span>;
 
 /** What a shipment type is, in words, with its picture (Air Import -> plane, "Import shipments by air (into India)"). */
 function describe(stream: string) {
@@ -92,7 +92,7 @@ function describe(stream: string) {
   const pic = by === "air" ? "✈️" : by === "sea" ? "🚢" : by === "road" ? "🚚" : "📦";
   const text = dir && by ? `${dir === "import" ? "Import" : "Export"} shipments by ${by} (${dir === "import" ? "into" : "from"} India)`
     : dir ? `${dir === "import" ? "Import" : "Export"} shipments` : "Your jobs of this shipment type";
-  return { pic, text, tone: dir === "export" ? "bg-sky-50 dark:bg-sky-500/10" : "bg-violet-50 dark:bg-violet-500/10" };
+  return { pic, text, tone: dir === "export" ? "bg-cyan-50 dark:bg-cyan-500/10" : "bg-brand-50 dark:bg-brand-500/10" };
 }
 
 /** Number keys pick an option, Enter goes on (not while typing in a box). */
@@ -167,25 +167,25 @@ const HOW = [
   { icon: "shield", title: "Approve", text: "You review it; the Cargora team approves it." },
   { icon: "rocket", title: "Use", text: "The skill goes live and runs on future jobs." },
 ];
-const HOW_TONES = ["bg-fuchsia-50/70", "bg-sky-50/70", "bg-amber-50/70", "bg-emerald-50/70", "bg-violet-50/70"];
+const HOW_TONES = ["bg-accent-50/70", "bg-cyan-50/70", "bg-amber-50/70", "bg-emerald-50/70", "bg-brand-50/70"];
 
 /** Always the first page of Teach a skill. Sized to fit the browser window at 100% (no scrolling on a laptop). */
 function Intro({ head, onStart, onClose }: { head: boolean; onStart: () => void; onClose: () => void }) {
   const [slide, setSlide] = useState(0);
   return (
     <div className={`${card} grid overflow-hidden lg:max-h-[calc(100svh-9.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.9fr)]`}>
-      <div className="relative hidden bg-[#f8f5fe] lg:block dark:bg-violet-500/10">
+      <div className="relative hidden bg-[#f8f5fe] lg:block dark:bg-brand-500/10">
         <img src={teachHero} alt="Teaching Cargora by voice: “For Nokia Air Import, Oragadam branch jobs, quotation name should be Kuehne+Nagel only.”" className="absolute inset-0 h-full w-full object-cover object-[60%_50%]" />
       </div>
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-6 xl:p-8 [@media(max-height:820px)]:gap-3 [@media(max-height:820px)]:py-5">
         <div className="flex items-start gap-3">
-          <span className="flex w-fit items-center gap-2 rounded-full bg-violet-100 px-3 py-1 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
-            <span className="rounded-full bg-violet-600 px-2 text-xs text-white">New</span><Icon name="mic" className="h-4 w-4" />Teach by Voice</span>
+          <span className="flex w-fit items-center gap-2 rounded-full bg-brand-100 px-3 py-1 text-sm font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+            <span className="rounded-full bg-brand-600 px-2 text-xs text-white">New</span><Icon name="mic" className="h-4 w-4" />Teach by Voice</span>
           <button type="button" className={`${btn} ml-auto py-2`} onClick={onClose}><Icon name="x" className="h-4 w-4" />Close</button>
         </div>
         <div>
           <h2 className="text-4xl font-extrabold tracking-tight text-slate-900 xl:text-5xl dark:text-slate-50 [@media(max-height:820px)]:text-3xl">Teach Cargora</h2>
-          <p className="mt-2 text-base text-slate-600 xl:text-lg dark:text-slate-300">Tell Cargora how your team works. It learns from your instructions, tests them on real jobs, and uses them in future jobs as a <span className="rounded-lg bg-violet-100 px-1.5 font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">skill</span>.</p>
+          <p className="mt-2 text-base text-slate-600 xl:text-lg dark:text-slate-300">Tell Cargora how your team works. It learns from your instructions, tests them on real jobs, and uses them in future jobs as a <span className="rounded-lg bg-brand-100 px-1.5 font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">skill</span>.</p>
         </div>
         <div className={`${card} p-4 xl:p-5`}>
           {slide === 0 && <>
@@ -193,8 +193,8 @@ function Intro({ head, onStart, onClose }: { head: boolean; onStart: () => void;
             <div className="mt-3 grid gap-2 sm:grid-cols-5">
               {HOW.map((h, i) => (
                 <div key={h.title} className={`rounded-2xl p-3 text-center dark:bg-slate-800/60 ${HOW_TONES[i]}`}>
-                  <span className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold text-white ${i === 1 ? "bg-blue-600" : i === 3 ? "bg-emerald-600" : "bg-violet-600"}`}>{i + 1}</span>
-                  <span className={`mt-2 flex justify-center ${i === 3 ? "text-emerald-600" : "text-violet-600"}`}><Icon name={h.icon} className="h-8 w-8" /></span>
+                  <span className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold text-white ${i === 1 ? "bg-blue-600" : i === 3 ? "bg-emerald-600" : "bg-brand-600"}`}>{i + 1}</span>
+                  <span className={`mt-2 flex justify-center ${i === 3 ? "text-emerald-600" : "text-brand-600"}`}><Icon name={h.icon} className="h-8 w-8" /></span>
                   <p className="mt-1 font-bold text-slate-900 dark:text-slate-50">{h.title}</p>
                   <p className="text-xs text-slate-600 dark:text-slate-300">{h.text}</p>
                 </div>
@@ -223,13 +223,13 @@ function Intro({ head, onStart, onClose }: { head: boolean; onStart: () => void;
           <p className="shrink-0 font-bold leading-tight text-slate-900 dark:text-slate-50">Benefits<br />for your team</p>
           {[["bolt", "Faster job handling"], ["target", "Fewer errors"], ["stack", "Reusable skills across jobs"]].map(([i, t]) => (
             <span key={t} className="flex min-w-0 flex-1 items-center gap-2 border-l border-slate-200 pl-3 text-sm font-medium leading-tight text-slate-700 dark:border-slate-700 dark:text-slate-200">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-violet-50 text-violet-600 dark:bg-violet-500/15"><Icon name={i} /></span>{t}</span>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-500/15"><Icon name={i} /></span>{t}</span>
           ))}
         </div>
         <div className="mt-auto flex items-center">
           <div className="mx-auto flex gap-2">
             {[0, 1, 2].map((i) => <button key={i} type="button" aria-label={`Slide ${i + 1}`} onClick={() => setSlide(i)}
-              className={`h-3 w-3 rounded-full ${slide === i ? "bg-violet-600 ring-4 ring-violet-200 dark:ring-violet-500/30" : "bg-slate-300 dark:bg-slate-600"}`} />)}
+              className={`h-3 w-3 rounded-full ${slide === i ? "bg-brand-600 ring-4 ring-brand-200 dark:ring-brand-500/30" : "bg-slate-300 dark:bg-slate-600"}`} />)}
           </div>
           <button type="button" autoFocus className={`${btnPrimary} px-6 py-3 text-base`} onClick={onStart}>Let's Teach a Skill <Icon name="right" /></button>
         </div>
@@ -246,12 +246,12 @@ function Stepper({ steps }: { steps: { label: string; sub?: string; state: StepS
       {steps.map((s, i) => (
         <div key={s.label + i} className="flex min-w-0 flex-1 items-center gap-3">
           <button type="button" disabled={!s.onClick} onClick={s.onClick} title={s.onClick ? `Change: ${s.label}` : undefined}
-            className={`flex min-w-0 items-center gap-3 rounded-full py-1.5 pl-1.5 pr-4 text-left ${s.state === "current" ? "bg-violet-50 dark:bg-violet-500/10" : ""} ${s.onClick ? "hover:bg-violet-50/70 dark:hover:bg-violet-500/10" : ""}`}>
-            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${s.state === "current" ? "bg-violet-600 text-white"
-              : s.state === "done" ? "border-2 border-violet-500 text-violet-600" : "border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800"}`}>
+            className={`flex min-w-0 items-center gap-3 rounded-full py-1.5 pl-1.5 pr-4 text-left ${s.state === "current" ? "bg-brand-50 dark:bg-brand-500/10" : ""} ${s.onClick ? "hover:bg-brand-50/70 dark:hover:bg-brand-500/10" : ""}`}>
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${s.state === "current" ? "bg-brand-600 text-white"
+              : s.state === "done" ? "border-2 border-brand-500 text-brand-600" : "border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800"}`}>
               {s.state === "done" ? <Icon name="check" className="h-4 w-4" /> : i + 1}</span>
             <span className="min-w-0">
-              <span className={`block truncate font-semibold ${s.state === "current" ? "text-violet-700 dark:text-violet-300" : s.state === "done" ? "text-slate-900 dark:text-slate-50" : "text-slate-500"}`}>{s.label}</span>
+              <span className={`block truncate font-semibold ${s.state === "current" ? "text-brand-700 dark:text-brand-300" : s.state === "done" ? "text-slate-900 dark:text-slate-50" : "text-slate-500"}`}>{s.label}</span>
               {s.sub && <span className="block max-w-[14rem] truncate text-xs text-slate-500">{s.sub}</span>}
             </span>
           </button>
@@ -289,8 +289,8 @@ function Footer({ onBack, children }: { onBack?: () => void; children: React.Rea
 
 function Instruction({ text, right }: { text: string; right?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-violet-50/70 px-5 py-4 dark:bg-violet-500/10">
-      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100 text-xl font-black text-violet-600 dark:bg-violet-500/20">❝</span>
+    <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-brand-50/70 px-5 py-4 dark:bg-brand-500/10">
+      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-100 text-xl font-black text-brand-600 dark:bg-brand-500/20">❝</span>
       <b className="text-slate-900 dark:text-slate-50">Your instruction</b>
       <span className="hidden h-6 w-px bg-slate-300 sm:block dark:bg-slate-600" />
       <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-slate-200" title={text}>{text || "-"}</span>
@@ -304,12 +304,12 @@ function OptionRow({ on, onClick, icon, title, sub, rec, num, warn, mono }: {
 }) {
   return (
     <button type="button" onClick={onClick}
-      className={`group flex w-full items-center gap-4 rounded-2xl border px-4 py-3 text-left transition-colors ${on ? "border-violet-500 bg-violet-50 ring-1 ring-violet-500 dark:bg-violet-500/15" : "border-slate-200 hover:border-violet-400 hover:bg-violet-50/70 hover:shadow-sm dark:border-slate-700 dark:hover:bg-violet-500/10"}`}>
-      {num != null && <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold transition-colors ${on ? "bg-violet-600 text-white" : "bg-slate-100 text-slate-600 group-hover:bg-violet-200 group-hover:text-violet-800 dark:bg-slate-800 dark:text-slate-300"}`}>{num}</span>}
+      className={`group flex w-full items-center gap-4 rounded-2xl border px-4 py-3 text-left transition-colors ${on ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500 dark:bg-brand-500/15" : "border-slate-200 hover:border-brand-400 hover:bg-brand-50/70 hover:shadow-sm dark:border-slate-700 dark:hover:bg-brand-500/10"}`}>
+      {num != null && <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold transition-colors ${on ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600 group-hover:bg-brand-200 group-hover:text-brand-800 dark:bg-slate-800 dark:text-slate-300"}`}>{num}</span>}
       {icon}
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-3">
-          <span className={`font-semibold transition-colors ${on ? "text-violet-800 dark:text-violet-200" : "text-slate-900 group-hover:text-violet-800 dark:text-slate-50 dark:group-hover:text-violet-200"} ${mono ? "uppercase" : ""}`}>{title}</span>
+          <span className={`font-semibold transition-colors ${on ? "text-brand-800 dark:text-brand-200" : "text-slate-900 group-hover:text-brand-800 dark:text-slate-50 dark:group-hover:text-brand-200"} ${mono ? "uppercase" : ""}`}>{title}</span>
           {sub && num != null && <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300"><Icon name="case" className="h-4 w-4" />{sub}</span>}
           {rec && <Recommended />}
         </span>
@@ -571,7 +571,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
       <div className="p-6">
         {next === "stream" && (streams === null ? <p className="text-sm text-slate-400">Loading your shipment types…</p> : <>
           <StepHead icon="cap" title="Which Shipment Type is this skill for?" sub="Select the type of customs clearance work you want to teach."
-            right={!editing ? <button type="button" className="text-sm font-semibold text-violet-600 hover:underline" onClick={() => setIntro(true)}>How it works</button> : undefined} onClose={onClose} />
+            right={!editing ? <button type="button" className="text-sm font-semibold text-brand-600 hover:underline" onClick={() => setIntro(true)}>How it works</button> : undefined} onClose={onClose} />
           {streams.length === 0 ? <p className="mt-5 text-sm text-slate-500">No shipment types yet - your templates have no shipment type set.</p> : (
             <div className="mt-5 grid gap-4 md:grid-cols-2">
               {streams.map((s, i) => {
@@ -579,12 +579,12 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
                 const on = pick === s.stream;
                 return (
                   <button key={s.stream} type="button" onClick={() => setPick(s.stream)} onDoubleClick={() => { setPick(s.stream); }}
-                    className={`group flex items-center gap-4 rounded-2xl border p-4 text-left transition-colors ${on ? "border-violet-500 bg-violet-50 ring-1 ring-violet-500 dark:bg-violet-500/15" : "border-slate-200 hover:border-violet-400 hover:bg-violet-50/70 hover:shadow-sm dark:border-slate-700 dark:hover:bg-violet-500/10"}`}>
+                    className={`group flex items-center gap-4 rounded-2xl border p-4 text-left transition-colors ${on ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500 dark:bg-brand-500/15" : "border-slate-200 hover:border-brand-400 hover:bg-brand-50/70 hover:shadow-sm dark:border-slate-700 dark:hover:bg-brand-500/10"}`}>
                     <span className={`flex h-20 w-24 shrink-0 items-center justify-center rounded-2xl text-5xl ${d.tone}`} aria-hidden>{d.pic}</span>
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-2"><span className="text-lg font-bold text-slate-900 dark:text-slate-50">{s.stream}</span>{i === 0 && streams.length > 1 && s.jobs > 0 && <Recommended />}</span>
                       <span className="block text-sm text-slate-500">{d.text}</span>
-                      <span className={`mt-2 inline-block rounded-lg px-2.5 py-0.5 text-sm font-semibold ${on ? "bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
+                      <span className={`mt-2 inline-block rounded-lg px-2.5 py-0.5 text-sm font-semibold ${on ? "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
                         {s.jobs.toLocaleString()} job{s.jobs === 1 ? "" : "s"}</span>
                     </span>
                     <Radio on={on} />
@@ -632,9 +632,9 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
                 <button type="submit" className={btn} disabled={!otherClient.trim()}>Use</button>
               </form>
             ) : (
-              <button type="button" onClick={() => setTypingClient(true)} className="flex items-center gap-3 rounded-2xl border border-dashed border-violet-300 px-4 py-3 text-left transition-colors hover:border-violet-500 hover:bg-violet-50/70 dark:border-violet-500/40 dark:hover:bg-violet-500/10">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-50 text-violet-600 dark:bg-violet-500/15"><Icon name="plus" className="h-4 w-4" /></span>
-                <span><b className="text-violet-700 dark:text-violet-300">Other client…</b> <span className="text-violet-600 dark:text-violet-300">type your own</span></span>
+              <button type="button" onClick={() => setTypingClient(true)} className="flex items-center gap-3 rounded-2xl border border-dashed border-brand-300 px-4 py-3 text-left transition-colors hover:border-brand-500 hover:bg-brand-50/70 dark:border-brand-500/40 dark:hover:bg-brand-500/10">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-500/15"><Icon name="plus" className="h-4 w-4" /></span>
+                <span><b className="text-brand-700 dark:text-brand-300">Other client…</b> <span className="text-brand-600 dark:text-brand-300">type your own</span></span>
               </button>
             )}
           </div>
@@ -648,20 +648,20 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
             right={<>{stream && <span className={chip}><span aria-hidden>{describe(stream).pic}</span><b>{stream}</b></span>}
               <span className={`${chip} max-w-[18rem]`}><Icon name="building" className="h-4 w-4 shrink-0" /><b className="truncate">{who === "every" ? "Every customer" : client}</b></span></>} />
           <textarea autoFocus value={text} onChange={(e) => setText(e.target.value.slice(0, MAX_SAY))} rows={4} maxLength={MAX_SAY}
-            className={`${input} mt-5 resize-y border-violet-300 text-base`} placeholder="Type the instruction in English or Tamil…"
+            className={`${input} mt-5 resize-y border-brand-300 text-base`} placeholder="Type the instruction in English or Tamil…"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim() && !reading) { e.preventDefault(); void read(); } }} />
           <p className="mt-1 text-right text-xs text-slate-400">{text.length} / {MAX_SAY}</p>
           <div className="flex flex-wrap items-center gap-3">
             {rec.supported && (rec.recording
               ? <button type="button" className={`${btn} border-rose-200 text-rose-700`} onClick={rec.stop}>■ Stop ({rec.seconds}s)</button>
-              : <button type="button" className={btn} disabled={rec.hearing || reading} onClick={rec.start}><Icon name="mic" className="h-5 w-5 text-violet-600" />{rec.hearing ? "Listening back…" : "Speak (Voice)"}</button>)}
+              : <button type="button" className={btn} disabled={rec.hearing || reading} onClick={rec.start}><Icon name="mic" className="h-5 w-5 text-brand-600" />{rec.hearing ? "Listening back…" : "Speak (Voice)"}</button>)}
             <span className={chip}>You can also speak in English or Tamil.</span>
           </div>
-          <div className="mt-5 rounded-2xl bg-violet-50/60 p-4 dark:bg-violet-500/10">
-            <p className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-50"><Icon name="sparkles" className="h-5 w-5 text-violet-600" />Examples you can try</p>
+          <div className="mt-5 rounded-2xl bg-brand-50/60 p-4 dark:bg-brand-500/10">
+            <p className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-50"><Icon name="sparkles" className="h-5 w-5 text-brand-600" />Examples you can try</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {EXAMPLES.map((x) => <button key={x} type="button" onClick={() => setText(x)}
-                className="rounded-xl border border-violet-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:border-violet-400 dark:border-violet-500/30 dark:bg-slate-900 dark:text-slate-200">{x}</button>)}
+                className="rounded-xl border border-brand-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:border-brand-400 dark:border-brand-500/30 dark:bg-slate-900 dark:text-slate-200">{x}</button>)}
             </div>
           </div>
           <Footer onBack={() => back("say")}>
@@ -682,7 +682,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
 
         {next === "field" && <>
           <StepHead icon="grid" title="Which field on the job screen?" sub="Select the field where this information should go." onClose={onClose} />
-          <div className="mt-5"><Instruction text={text.trim()} right={value.trim() ? <span className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"><Icon name="layers" className="h-4 w-4 text-violet-600" />Value to apply: <b className="text-violet-700 dark:text-violet-300">{money(value)}</b></span> : undefined} /></div>
+          <div className="mt-5"><Instruction text={text.trim()} right={value.trim() ? <span className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"><Icon name="layers" className="h-4 w-4 text-brand-600" />Value to apply: <b className="text-brand-700 dark:text-brand-300">{money(value)}</b></span> : undefined} /></div>
           <div className="mt-4 grid gap-2">
             {best.map((f, i) => <OptionRow key={f.label} on={pick === f.label} onClick={() => setPick(f.label)} icon={<Tile name="grid" tone="slate" />}
               title={f.display} sub={f.label !== f.display ? f.label : undefined} rec={i === 0 && !!cardPick} />)}
@@ -715,8 +715,8 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
           <StepHead icon="scale" title={`If the documents show a different ${field?.display || "value"}, what should Cargora do?`}
             sub={`Choose what happens when the ${(field?.display || "value").toLowerCase()} in the documents is not ${money(value)}.`} />
           <div className="mt-5"><Instruction text={text.trim()} right={<>
-            <button type="button" onClick={() => setAsking("field")} className="flex items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-sm hover:ring-1 hover:ring-violet-300 dark:bg-slate-900"><Icon name="layers" className="h-4 w-4 text-violet-600" />Field: <b>{field?.display}</b></button>
-            <button type="button" onClick={() => setAsking("value")} className="rounded-xl bg-white px-3 py-1.5 text-sm hover:ring-1 hover:ring-violet-300 dark:bg-slate-900">Value: <b className="text-violet-700 dark:text-violet-300">{money(value)}</b></button>
+            <button type="button" onClick={() => setAsking("field")} className="flex items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-sm hover:ring-1 hover:ring-brand-300 dark:bg-slate-900"><Icon name="layers" className="h-4 w-4 text-brand-600" />Field: <b>{field?.display}</b></button>
+            <button type="button" onClick={() => setAsking("value")} className="rounded-xl bg-white px-3 py-1.5 text-sm hover:ring-1 hover:ring-brand-300 dark:bg-slate-900">Value: <b className="text-brand-700 dark:text-brand-300">{money(value)}</b></button>
           </>} /></div>
           <div className="mt-4 grid gap-3">
             <OptionRow on={pick === "always"} onClick={() => setPick("always")} icon={<Tile name="refresh" tone="slate" />} title={`Use ${money(value)} always`}
@@ -731,20 +731,20 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
 
         {next === "review" && <>
           <StepHead icon="sparkles" title="Review & Apply" sub="Check the skill Cargora learned from you and decide if you want to send it." onClose={onClose} />
-          <div className="mt-5 rounded-2xl bg-violet-50/70 px-6 py-5 dark:bg-violet-500/10">
-            <p className="text-sm font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300">{stream} • {who === "every" ? `Every ${stream} customer` : client}</p>
+          <div className="mt-5 rounded-2xl bg-brand-50/70 px-6 py-5 dark:bg-brand-500/10">
+            <p className="text-sm font-bold uppercase tracking-wider text-brand-700 dark:text-brand-300">{stream} • {who === "every" ? `Every ${stream} customer` : client}</p>
             <p className="mt-3 flex flex-wrap items-center gap-2 text-2xl text-slate-900 dark:text-slate-50">
               <b>Set</b>
               <button type="button" title="Change the field" className="rounded-lg bg-white px-2 font-semibold underline decoration-dotted underline-offset-4 dark:bg-slate-900" onClick={() => setAsking("field")}>{field?.display}</button>
               <b>=</b>
-              <button type="button" title="Change the value" className="rounded-lg bg-violet-100 px-2 font-bold dark:bg-violet-500/20" onClick={() => setAsking("value")}>{money(value)}</button>
+              <button type="button" title="Change the value" className="rounded-lg bg-brand-100 px-2 font-bold dark:bg-brand-500/20" onClick={() => setAsking("value")}>{money(value)}</button>
               <button type="button" title="Change" className="rounded-lg bg-white px-2 text-lg dark:bg-slate-900" onClick={() => setAsking("keep")}>{keep === "always" ? "always." : "only when the documents leave it empty."}</button>
             </p>
             {templateId && <p className="mt-2 text-xs text-slate-500">On one template only: {skill?.template_name}. Change the shipment type to cover every {stream} template.</p>}
           </div>
 
           <div className="mt-4 flex flex-wrap gap-6 rounded-2xl bg-slate-50 px-6 py-5 dark:bg-slate-800/60">
-            <p className="flex items-center gap-3 border-slate-200 pr-6 font-bold text-slate-900 sm:border-r dark:border-slate-700 dark:text-slate-50"><Icon name="chart" className="h-6 w-6 text-violet-600" />How it was tested</p>
+            <p className="flex items-center gap-3 border-slate-200 pr-6 font-bold text-slate-900 sm:border-r dark:border-slate-700 dark:text-slate-50"><Icon name="chart" className="h-6 w-6 text-brand-600" />How it was tested</p>
             <div className="min-w-0 flex-1">
               {working === "save" ? <p className="text-sm text-slate-500">Saving and testing on your recent {stream} jobs…</p>
                 : test && test.testable ? <TestSummary res={test} value={money(value)} field={field?.display || "the field"} who={who === "every" ? stream : `${short(client)} – ${stream}`} keep={keep === "empty"} />
@@ -754,7 +754,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
           </div>
 
           <div className="mt-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-            <button type="button" className="flex items-center gap-2 font-semibold text-violet-700 hover:underline dark:text-violet-300" onClick={() => setMore(!more)}>
+            <button type="button" className="flex items-center gap-2 font-semibold text-brand-700 hover:underline dark:text-brand-300" onClick={() => setMore(!more)}>
               <Icon name="down" className={`h-4 w-4 transition ${more ? "rotate-180" : ""}`} />{more ? "Fewer options" : "More options"}</button>
             {more && <div className="mt-3 grid gap-3">
               <label className="text-sm"><span className="font-semibold text-slate-700 dark:text-slate-200">Name</span>

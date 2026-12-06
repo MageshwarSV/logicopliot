@@ -2622,7 +2622,7 @@ export function JobRunPage() {
                 onClick={() => setActiveTab(step.key)}
                 className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
                   current
-                    ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                    ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                     : "text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-50"
                 }`}
               >
@@ -2631,7 +2631,7 @@ export function JobRunPage() {
                     done
                       ? "border-emerald-500 bg-emerald-500 text-white"
                       : current
-                        ? "border-indigo-600 bg-indigo-600 text-white"
+                        ? "border-brand-600 bg-brand-600 text-white"
                         : "border-slate-300 bg-transparent text-slate-400 dark:border-slate-600"
                   }`}
                 >
@@ -2668,7 +2668,7 @@ export function JobRunPage() {
                           onClick={() => setActiveFileId(f.id)}
                           className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                             isOpen
-                              ? "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                              ? "bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                               : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50"
                           }`}
                         >
@@ -2698,7 +2698,7 @@ export function JobRunPage() {
                       onClick={() => setActiveFileId(ADDITIONAL_DETAILS_ID)}
                       className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                         isAdditionalDetailsActive
-                          ? "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                          ? "bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                           : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50"
                       }`}
                     >
@@ -2763,7 +2763,7 @@ export function JobRunPage() {
           <button
             type="button"
             onClick={() => setPrintPagesOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700 shadow-sm transition-colors hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-sm font-medium text-cyan-700 shadow-sm transition-colors hover:bg-cyan-100 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
             title="Pick the pages to print (E-Docket first), or download them as one PDF"
           >
             <PrinterIcon className="h-4 w-4" />
@@ -2803,9 +2803,9 @@ export function JobRunPage() {
                   : job.status === "failed" || job.gk2_status === "failed"
                     ? "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"
                     : busy
-                      ? "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"
+                      ? "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300"
                       : outer === "Pending GK2 Approval"
-                        ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                        ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                         : outer === "GK1 Review" || outer === "GK1 Reviewing"
                           ? "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
                           : outer === "Missing Documents"
@@ -2813,7 +2813,7 @@ export function JobRunPage() {
                             : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300";
               return (
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${cls}`}>
-                  {busy && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />}
+                  {busy && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-500" />}
                   {displayStatusLabel(outer)}
                 </span>
               );
@@ -2850,13 +2850,13 @@ export function JobRunPage() {
           <div className="flex gap-2">
             {supportCanRetryErp && (
               <button type="button" onClick={() => supportRetry("erp")}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">
+                className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-500">
                 Retry ERP entry
               </button>
             )}
             {supportCanRetryExtraction && (
               <button type="button" onClick={() => supportRetry("extraction")}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">
+                className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-500">
                 Retry extraction
               </button>
             )}
@@ -2870,21 +2870,21 @@ export function JobRunPage() {
           document lands in a slot - this is the one place that says what's actually happening
           in that gap, instead of Document Capture just sitting there looking frozen. */}
       {pullProgress?.active && (
-        <div className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 dark:border-sky-500/30 dark:bg-sky-500/10">
-          <div className="flex items-center justify-between gap-3 text-sm font-medium text-sky-800 dark:text-sky-200">
+        <div className="mb-4 rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 dark:border-cyan-500/30 dark:bg-cyan-500/10">
+          <div className="flex items-center justify-between gap-3 text-sm font-medium text-cyan-800 dark:text-cyan-200">
             <span className="flex items-center gap-2">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-500" />
               Reading the attached documents — {pullProgress.done ?? 0} of {pullProgress.total ?? 0} page(s)
             </span>
             {pullProgress.eta_seconds != null && (
-              <span className="shrink-0 text-xs text-sky-600 dark:text-sky-300">
+              <span className="shrink-0 text-xs text-cyan-600 dark:text-cyan-300">
                 ~{formatEtaSeconds(pullProgress.eta_seconds)} remaining
               </span>
             )}
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-sky-100 dark:bg-sky-500/20">
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-cyan-100 dark:bg-cyan-500/20">
             <div
-              className="h-full rounded-full bg-sky-500 transition-all"
+              className="h-full rounded-full bg-cyan-500 transition-all"
               style={{
                 width: `${Math.round(
                   ((pullProgress.done ?? 0) / Math.max(pullProgress.total ?? 1, 1)) * 100,
@@ -2906,7 +2906,7 @@ export function JobRunPage() {
         </div>
       )}
       {job.attachment_notes?.lane_extract && job.status === "extracting" && (
-        <div className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+        <div className="mb-4 rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-900 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-200">
           <span className="font-medium">Extraction is on the large-job lane</span>
           {" "}— large jobs run one at a time, so it starts as soon as the one before it finishes. Small jobs are not held up by it.
         </div>
@@ -2951,7 +2951,7 @@ export function JobRunPage() {
         );
       })()}
       <div className="mb-4 flex items-center justify-between">
-        <Link to={backToJobsPath} className="inline-block text-sm text-indigo-600 hover:underline">← All jobs</Link>
+        <Link to={backToJobsPath} className="inline-block text-sm text-brand-600 hover:underline">← All jobs</Link>
         {(job.status === "failed" || completedWithoutJobNo) && (
           <Button
             size="sm"
@@ -3019,27 +3019,27 @@ export function JobRunPage() {
         const pct = countless ? 100
           : Math.round(((p.done ?? 0) / Math.max(p.total ?? 1, 1)) * 100);
         return (
-          <div className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 dark:border-sky-500/30 dark:bg-sky-500/10">
-            <div className="flex flex-wrap items-center justify-between gap-3 text-sm font-medium text-sky-800 dark:text-sky-200">
+          <div className="mb-4 rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 dark:border-cyan-500/30 dark:bg-cyan-500/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm font-medium text-cyan-800 dark:text-cyan-200">
               <span className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-500" />
                 {label}
               </span>
-              <span className="shrink-0 text-xs text-sky-600 dark:text-sky-300">
+              <span className="shrink-0 text-xs text-cyan-600 dark:text-cyan-300">
                 {p.eta_seconds != null ? `~${formatEtaSeconds(p.eta_seconds)} remaining · ` : ""}
                 {p.elapsed_seconds != null ? `${formatEtaSeconds(p.elapsed_seconds)} so far` : ""}
               </span>
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-sky-100 dark:bg-sky-500/20">
-              <div className={`h-full rounded-full bg-sky-500 transition-all ${countless ? "animate-pulse" : ""}`}
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-cyan-100 dark:bg-cyan-500/20">
+              <div className={`h-full rounded-full bg-cyan-500 transition-all ${countless ? "animate-pulse" : ""}`}
                 style={{ width: `${pct}%` }} />
             </div>
-            <div className="mt-2 flex gap-3 text-[11px] text-sky-600/80 dark:text-sky-300/70">
+            <div className="mt-2 flex gap-3 text-[11px] text-cyan-600/80 dark:text-cyan-300/70">
               {steps.map((s, i) => {
                 const at = steps.indexOf((p.phase ?? "text") as (typeof steps)[number]);
                 const names = { text: "OCR text", ai: "AI reading", docs: "Checking values", finishing: "Computed fields & save" };
                 return (
-                  <span key={s} className={i < at ? "line-through opacity-60" : i === at ? "font-semibold text-sky-800 dark:text-sky-200" : ""}>
+                  <span key={s} className={i < at ? "line-through opacity-60" : i === at ? "font-semibold text-cyan-800 dark:text-cyan-200" : ""}>
                     {i + 1}. {names[s]}
                   </span>
                 );
@@ -3049,8 +3049,8 @@ export function JobRunPage() {
         );
       })()}
       {job.status === "extracting" && !extractProgress?.active && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800 dark:border-sky-500/20 dark:bg-sky-500/10 dark:text-sky-300">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-800 dark:border-cyan-500/20 dark:bg-cyan-500/10 dark:text-cyan-300">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-500" />
           <span>AI is reading this job's documents right now — fields will fill in as soon as it finishes. This can take a minute or two.</span>
         </div>
       )}
@@ -3064,7 +3064,7 @@ export function JobRunPage() {
 <button
                   type="button"
                   onClick={() => setPrintPagesOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700 shadow-sm transition-colors hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-sm font-medium text-cyan-700 shadow-sm transition-colors hover:bg-cyan-100 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
                   title="Pick the pages to print, or download them as one PDF"
                 >
                   <PrinterIcon className="h-4 w-4" />
@@ -3076,7 +3076,7 @@ export function JobRunPage() {
                 <button
                   type="button"
                   onClick={() => setPrintPagesOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700 shadow-sm transition-colors hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-sm font-medium text-cyan-700 shadow-sm transition-colors hover:bg-cyan-100 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
                   title="Pick the pages to print, or download them as one PDF"
                 >
                   <PrinterIcon className="h-4 w-4" />
@@ -3123,15 +3123,15 @@ export function JobRunPage() {
                 {reclassifyNote && (
                   // Deliberately not <Alert> - that is styled for a failure, and this is the
                   // opposite: the work is going fine, it is just outliving its own request.
-                  <span className="inline-flex max-w-xl items-start gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+                  <span className="inline-flex max-w-xl items-start gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs text-cyan-800 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-200">
                     {reclassifyNote}
                   </span>
                 )}
                 {job.status === "extracting" ? (
                   // Extraction now starts on its own once every slot is filled — nothing left
                   // to press here, just something to show is actually happening.
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-sm font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-300">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-500" />
                     AI Processing…
                   </span>
                 ) : (
@@ -3305,7 +3305,7 @@ export function JobRunPage() {
                       }}
                       className={`mb-2 rounded-lg transition-colors ${
                         dragOverDocId === d.id
-                          ? "bg-indigo-50 p-1 ring-2 ring-indigo-400 dark:bg-indigo-500/10"
+                          ? "bg-brand-50 p-1 ring-2 ring-brand-400 dark:bg-brand-500/10"
                           : ""
                       }`}
                     >
@@ -3330,7 +3330,7 @@ export function JobRunPage() {
                         title={readOnly ? undefined : "Drag onto another document type to move it there, or onto another document to merge into it. Drop an unclassified page here to add it to this document."}
                         className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm transition-colors ${
                           dragOverDocId === d.id
-                            ? "border-indigo-400 bg-indigo-50 text-indigo-800 ring-2 ring-indigo-400 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-200"
+                            ? "border-brand-400 bg-brand-50 text-brand-800 ring-2 ring-brand-400 dark:border-brand-500/40 dark:bg-brand-500/10 dark:text-brand-200"
                             : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300"
                         } ${!readOnly ? "cursor-grab active:cursor-grabbing" : ""} ${docActionBusyId === d.id ? "opacity-50" : ""}`}
                       >
@@ -3433,11 +3433,11 @@ export function JobRunPage() {
                       onDragLeave={() => setDragOverId(null)}
                       onDrop={(e) => { e.preventDefault(); setDragOverId(null); handleUpload(tdocId, e.dataTransfer.files); }}
                       className={`flex cursor-pointer items-center justify-center rounded-lg border-2 border-dashed px-3 py-3 text-center text-sm transition-colors ${
-                        dragOverId === tdocId ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10" : "border-slate-300 bg-slate-50 hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900"
+                        dragOverId === tdocId ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10" : "border-slate-300 bg-slate-50 hover:border-brand-400 dark:border-slate-700 dark:bg-slate-900"
                       }`}
                     >
                       {isUploading ? (
-                        <span className="text-indigo-600">Uploading…</span>
+                        <span className="text-brand-600">Uploading…</span>
                       ) : (
                         <span className="text-slate-500">
                           {uploaded.length === 0
@@ -3893,7 +3893,7 @@ export function JobRunPage() {
                       onClick={downloadExcel}
                       disabled={excelBusy}
                       title="Download the Excel that goes to the ERP"
-                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-medium text-sky-700 shadow-sm transition-colors hover:bg-sky-100 disabled:cursor-wait disabled:opacity-60 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
+                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-2.5 text-sm font-medium text-cyan-700 shadow-sm transition-colors hover:bg-cyan-100 disabled:cursor-wait disabled:opacity-60 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
                     >
                       <DownloadIcon className="h-4 w-4" />
                       {excelBusy ? "Preparing…" : "Download ERP Excel"}
@@ -3929,7 +3929,7 @@ export function JobRunPage() {
                     </Button>
                   )}
                   {!readOnly && !isGk2 && gk2Started && job.gk2_status !== "failed" && (
-                    <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                    <span className="text-xs font-medium text-brand-600 dark:text-brand-400">
                       {gk2Skipped
                         ? erpRunning
                           ? "Running the ERP entry…"
@@ -3988,17 +3988,17 @@ export function JobRunPage() {
               Submit still walks through whatever is unanswered, one at a time, so the fast
               path is unchanged. */}
           {!readOnly && askPending.length > 0 && (
-            <div className="mb-4 rounded-lg border border-sky-300 bg-sky-50 px-4 py-3 text-sm dark:border-sky-500/30 dark:bg-sky-500/10">
-              <p className="font-semibold text-sky-800 dark:text-sky-300">
+            <div className="mb-4 rounded-lg border border-cyan-300 bg-cyan-50 px-4 py-3 text-sm dark:border-cyan-500/30 dark:bg-cyan-500/10">
+              <p className="font-semibold text-cyan-800 dark:text-cyan-300">
                 ✎ {askPending.length} field{askPending.length === 1 ? "" : "s"} still need an answer before this entry can be submitted
               </p>
-              <p className="mt-1 text-xs text-sky-700 dark:text-sky-400">
+              <p className="mt-1 text-xs text-cyan-700 dark:text-cyan-400">
                 {askPending.map((f) => askFieldLabel(f)).join(", ")}
               </p>
               <button
                 type="button"
                 onClick={() => setActiveTab("extraction")}
-                className="mt-2 text-xs font-medium text-sky-800 underline hover:no-underline dark:text-sky-300"
+                className="mt-2 text-xs font-medium text-cyan-800 underline hover:no-underline dark:text-cyan-300"
               >
                 Fill them on Required Details Review →
               </button>
@@ -4063,7 +4063,7 @@ export function JobRunPage() {
                   through a run that takes a minute or more. */}
               {!showsMachinery && live?.live && (
                 <p className="mt-2 flex items-center gap-2 text-xs">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" />
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-500" />
                   Entering this job into the ERP — this takes a minute or two.
                 </p>
               )}
@@ -4087,7 +4087,7 @@ export function JobRunPage() {
                     <div
                       className={`h-full rounded-full transition-[width] duration-500 ${
                         live?.live
-                          ? "bg-sky-500"
+                          ? "bg-cyan-500"
                           : progress.percent === 100
                             ? "bg-emerald-500"
                             : "bg-amber-500"
@@ -4102,20 +4102,20 @@ export function JobRunPage() {
               {live && live.screenshot && (
                 <div className="mt-2">
                   <div className="mb-1 flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-300">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+                    <span className="inline-flex items-center gap-1.5 font-medium text-cyan-700 dark:text-cyan-300">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-500" />
                       {live.live ? "Entering now - live" : "Finished"}
                     </span>
                     <a
                       href={`data:image/png;base64,${live.screenshot}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                      className="font-medium text-brand-600 hover:underline dark:text-brand-400"
                     >
                       Open full size ↗
                     </a>
                   </div>
-                  <div className="max-h-[32rem] overflow-auto rounded border border-sky-400 dark:border-sky-600">
+                  <div className="max-h-[32rem] overflow-auto rounded border border-cyan-400 dark:border-cyan-600">
                     <img
                       src={`data:image/png;base64,${live.screenshot}`}
                       alt="The ERP screen as the entry happens"
@@ -4140,7 +4140,7 @@ export function JobRunPage() {
                       href={`data:image/png;base64,${job.erp_screenshot}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                      className="font-medium text-brand-600 hover:underline dark:text-brand-400"
                     >
                       Open full size ↗
                     </a>
@@ -4170,7 +4170,7 @@ export function JobRunPage() {
                       href={jobsApi.capturedFileUrl(job.id, erpFailureShotFile)}
                       target="_blank"
                       rel="noreferrer"
-                      className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                      className="font-medium text-brand-600 hover:underline dark:text-brand-400"
                     >
                       Open full size ↗
                     </a>
@@ -4257,7 +4257,7 @@ export function JobRunPage() {
                     </a>
                   );
                 })()}
-                <Link to={backToJobsPath} className="text-sm text-indigo-600 hover:underline">← Back to all jobs</Link>
+                <Link to={backToJobsPath} className="text-sm text-brand-600 hover:underline">← Back to all jobs</Link>
               </Card>
             );
           })()}
@@ -4305,7 +4305,7 @@ export function JobRunPage() {
                           target="_blank"
                           rel="noreferrer"
                           title="Open the full-size screenshot"
-                          className="mt-2 block overflow-hidden rounded-lg border border-slate-200 hover:border-indigo-400 dark:border-slate-700"
+                          className="mt-2 block overflow-hidden rounded-lg border border-slate-200 hover:border-brand-400 dark:border-slate-700"
                         >
                           <img
                             src={jobsApi.capturedFileUrl(job.id, item.file)}
@@ -4318,7 +4318,7 @@ export function JobRunPage() {
                           href={jobsApi.capturedFileUrl(job.id, item.file)}
                           target="_blank"
                           rel="noreferrer"
-                          className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:text-indigo-300"
+                          className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-brand-300 px-3 py-1.5 text-xs font-medium text-brand-700 hover:bg-brand-50 dark:border-brand-500/40 dark:text-brand-300"
                         >
                           ⬇ {item.file}
                         </a>
@@ -4372,7 +4372,7 @@ export function JobRunPage() {
           {isAdditionalDetailsActive && (
             <>
               <Card className="p-5">
-                <h2 className="font-semibold text-indigo-600 dark:text-indigo-400">
+                <h2 className="font-semibold text-brand-600 dark:text-brand-400">
                   Additional Details
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
@@ -4600,7 +4600,7 @@ export function JobRunPage() {
                                 onClick={() =>
                                   openSupportingDocumentFile(doc.id, f.stored_as, f.original_name)
                                 }
-                                className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+                                className="text-xs text-brand-600 hover:underline dark:text-brand-400"
                               >
                                 {f.original_name}
                               </button>
@@ -4866,7 +4866,7 @@ export function JobRunPage() {
         {job?.duplicate_of_reference && (
           <Link
             to={`/jobs/${job.duplicate_of_job_id}`}
-            className="mt-2 inline-block text-xs text-sky-600 hover:underline dark:text-sky-400"
+            className="mt-2 inline-block text-xs text-cyan-600 hover:underline dark:text-cyan-400"
           >
             Open {job.duplicate_of_reference} to compare →
           </Link>
@@ -4967,7 +4967,7 @@ export function JobRunPage() {
                   </span>
                   <div className="h-1.5 w-32 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
                     <div
-                      className="h-full rounded-full bg-indigo-500 transition-[width] duration-300"
+                      className="h-full rounded-full bg-brand-500 transition-[width] duration-300"
                       style={{
                         width: `${Math.max(4, 100 - (fixQueue.length * 100) / Math.max(fixQueue.length + at, 1))}%`,
                       }}
@@ -5004,7 +5004,7 @@ export function JobRunPage() {
                     if (e.key === "Enter" && !fixSaving) save();
                   }}
                   placeholder="Type the value"
-                  className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 />
                 {fixError && (
                   <p className="mt-2 text-xs text-rose-600 dark:text-rose-400">{fixError}</p>
@@ -5234,7 +5234,7 @@ function DocViewer({
           href={urls[page]}
           target="_blank"
           rel="noopener noreferrer"
-          className="rounded px-2 py-1 text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
+          className="rounded px-2 py-1 text-[11px] text-brand-600 hover:underline dark:text-brand-400"
         >
           Open full size
         </a>
@@ -5359,7 +5359,7 @@ function DumpDataView({
     <div className="flex flex-col gap-4">
       <Card className="p-5">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="font-semibold text-indigo-600 dark:text-indigo-400">Dump Data</h2>
+          <h2 className="font-semibold text-brand-600 dark:text-brand-400">Dump Data</h2>
           {missing > 0 && (
             <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
               {missing} not found
@@ -5412,7 +5412,7 @@ function DumpDataView({
 function ColourKey() {
   const items: { cls: string; label: string }[] = [
     {
-      cls: "border-sky-200 bg-sky-50 dark:border-sky-500/30 dark:bg-sky-500/10",
+      cls: "border-cyan-200 bg-cyan-50 dark:border-cyan-500/30 dark:bg-cyan-500/10",
       label: "read off a document",
     },
     {
@@ -5941,7 +5941,7 @@ function ExtractedField({
         }}
       >
       {(() => {
-        const boxClassName = `w-full rounded-lg border px-3 py-2 text-sm transition-colors placeholder:italic placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none ${
+        const boxClassName = `w-full rounded-lg border px-3 py-2 text-sm transition-colors placeholder:italic placeholder:text-slate-400 focus:border-brand-400 focus:outline-none ${
           failed
             ? "border-rose-300 text-slate-700 dark:border-rose-500/40 dark:text-slate-200"
             : flagged
@@ -5958,7 +5958,7 @@ function ExtractedField({
                 : tone === "reference"
                   ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
                   : tone === "document"
-                    ? "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200"
+                    ? "border-cyan-200 bg-cyan-50 text-cyan-900 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-200"
                     : tone === "computed"
                       ? "border-violet-200 bg-violet-50 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200"
                       : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
@@ -6088,7 +6088,7 @@ function ExtractedField({
                         setSearchQuery("");
                         await pickFromSearch(r.value);
                       }}
-                      className="block w-full whitespace-normal break-words px-3 py-2 text-left text-slate-700 hover:bg-indigo-50 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-indigo-500/10"
+                      className="block w-full whitespace-normal break-words px-3 py-2 text-left text-slate-700 hover:bg-brand-50 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-brand-500/10"
                     >
                       {r.label}
                     </button>
@@ -6212,7 +6212,7 @@ function ExtractedField({
                           setComboOpen(false);
                           if (comboPickOnly) void saveValue(opt);
                         }}
-                        className="block w-full truncate px-3 py-2 text-left text-slate-700 hover:bg-indigo-50 dark:text-slate-200 dark:hover:bg-indigo-500/10"
+                        className="block w-full truncate px-3 py-2 text-left text-slate-700 hover:bg-brand-50 dark:text-slate-200 dark:hover:bg-brand-500/10"
                       >
                         {comboLabels?.[opt] ? `${opt} — ${comboLabels[opt]}` : opt}
                       </button>
@@ -6280,7 +6280,7 @@ function ExtractedField({
           disabled={!dirty || saving}
           className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-[11px] font-semibold transition-colors ${
             dirty
-              ? "bg-indigo-600 text-white hover:bg-indigo-500"
+              ? "bg-brand-600 text-white hover:bg-brand-500"
               : "cursor-default bg-transparent text-emerald-600 dark:text-emerald-400"
           }`}
         >
@@ -6394,7 +6394,7 @@ function ReferenceSearchPicker({
         // A short delay so a click on a result (below) lands before the blur closes the list.
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         placeholder={REFERENCE_SEARCH_PLACEHOLDERS[label] ?? `Search to find or correct ${displayName ?? label}…`}
-        className="w-full rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs italic text-slate-600 placeholder:text-slate-400 focus:border-indigo-400 focus:not-italic focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"
+        className="w-full rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs italic text-slate-600 placeholder:text-slate-400 focus:border-brand-400 focus:not-italic focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"
       />
       {
         // Locked to the input's own width (not wider, as this used to try) - found live: this
@@ -6436,7 +6436,7 @@ function ReferenceSearchPicker({
                     setPicking(false);
                   }
                 }}
-                className="block w-full whitespace-normal break-words px-3 py-2 text-left not-italic text-slate-700 hover:bg-indigo-50 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-indigo-500/10"
+                className="block w-full whitespace-normal break-words px-3 py-2 text-left not-italic text-slate-700 hover:bg-brand-50 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-brand-500/10"
               >
                 {r.label}
               </button>
@@ -6503,7 +6503,7 @@ function InsuranceModeField({
               if (!checked) onToggle(isAmount);
             }}
             disabled={readOnly}
-            className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-600 dark:bg-slate-800"
+            className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-600 dark:bg-slate-800"
           />
           Use this value
         </label>
@@ -6840,9 +6840,9 @@ function DualSourcePicker({
   const boxClass = (id: "primary" | "other") =>
     `min-w-0 flex-1 rounded-lg border px-2 py-1 text-xs placeholder:italic placeholder:text-slate-400 focus:outline-none ${
       selected === id
-        ? "border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-200"
+        ? "border-brand-300 bg-brand-50 text-brand-900 dark:border-brand-500/40 dark:bg-brand-500/10 dark:text-brand-200"
         : "border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400"
-    } ${readOnly ? "cursor-default" : "focus:border-indigo-400"}`;
+    } ${readOnly ? "cursor-default" : "focus:border-brand-400"}`;
 
   // Eight digits, and only eight. A CTH shorter than that is an incomplete tariff heading,
   // not a different one - found live on JOB-3151A3, where "1231342" (seven) had been typed
@@ -7084,14 +7084,14 @@ function LineExtraSets({
   const edit = (k: number, label: string, value: string) =>
     draft.map((st, i) => (i === k ? { ...st, [label]: value } : st));
   const inputCls =
-    "w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-800 focus:border-indigo-400 focus:outline-none disabled:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
+    "w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-800 focus:border-brand-400 focus:outline-none disabled:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
 
   return (
     <div className="mt-3 flex flex-col gap-3">
       {draft.map((st, k) => (
-        <div key={k} className="rounded-md border border-indigo-100 bg-white/60 p-3 dark:border-indigo-500/20 dark:bg-slate-900/40">
+        <div key={k} className="rounded-md border border-brand-100 bg-white/60 p-3 dark:border-brand-500/20 dark:bg-slate-900/40">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">
               Set {k + 2}
             </p>
             {!readOnly && (
@@ -7146,7 +7146,7 @@ function LineExtraSets({
             type="button"
             disabled={saving}
             onClick={() => void save([...draft, blank()])}
-            className="rounded-md border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-500/30 dark:bg-slate-900 dark:text-indigo-300"
+            className="rounded-md border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-brand-500/30 dark:bg-slate-900 dark:text-brand-300"
           >
             {saving ? "Saving…" : "+ Add row"}
           </button>
@@ -8409,7 +8409,7 @@ function ExtractionReview({
             the twentieth field. */}
         <Card className="p-5 lg:sticky lg:top-4">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="font-semibold text-indigo-600 dark:text-indigo-400">
+            <h2 className="font-semibold text-brand-600 dark:text-brand-400">
               Document Preview
             </h2>
             {!readOnly && active && active.is_uploaded && (
@@ -8503,7 +8503,7 @@ function ExtractionReview({
         </Modal>
 
         <Card className="p-5">
-          <h2 className="mb-1 font-semibold text-indigo-600 dark:text-indigo-400">
+          <h2 className="mb-1 font-semibold text-brand-600 dark:text-brand-400">
             Extracted Data
           </h2>
           <p className="mb-3 text-xs text-slate-400">
@@ -9164,9 +9164,9 @@ function ExtractionReview({
                           {cellGroups.map((group) => (
                             <div
                               key={group.heading}
-                              className="mt-3 rounded-md border border-indigo-100 bg-indigo-50/40 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/5"
+                              className="mt-3 rounded-md border border-brand-100 bg-brand-50/40 p-3 dark:border-brand-500/20 dark:bg-brand-500/5"
                             >
-                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">
                                 {group.heading}
                               </p>
                               {/* With "Add row", the fields filled once per line (DEEC Regn No,
@@ -9191,8 +9191,8 @@ function ExtractionReview({
                                         {once.map(renderCell)}
                                       </div>
                                     )}
-                                    <div className="mt-3 rounded-md border border-indigo-100 bg-white/60 p-3 dark:border-indigo-500/20 dark:bg-slate-900/40">
-                                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                                    <div className="mt-3 rounded-md border border-brand-100 bg-white/60 p-3 dark:border-brand-500/20 dark:bg-slate-900/40">
+                                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">
                                         Set 1
                                       </p>
                                       <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
@@ -9386,7 +9386,7 @@ function InsuranceCertificatePopup({
             type="file"
             disabled={busy || Boolean(reason.trim())}
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-indigo-700 disabled:opacity-50 dark:text-slate-300 dark:file:bg-indigo-500/10 dark:file:text-indigo-300"
+            className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-brand-700 disabled:opacity-50 dark:text-slate-300 dark:file:bg-brand-500/10 dark:file:text-brand-300"
           />
           {file && <p className="mt-1.5 truncate text-xs text-slate-500">{file.name}</p>}
         </div>
@@ -9680,7 +9680,7 @@ function JobDocPreview({
         {urls.map((u, i) => (
           <div key={i} className="group relative">
             <button type="button" onClick={() => setZoom(u)} className="block" title={`Page ${i + 1} — click to enlarge`}>
-              <img src={u} alt={`page ${i + 1}`} className="h-28 w-auto rounded border border-slate-300 object-cover transition group-hover:brightness-75 hover:ring-2 hover:ring-indigo-400 dark:border-slate-700" />
+              <img src={u} alt={`page ${i + 1}`} className="h-28 w-auto rounded border border-slate-300 object-cover transition group-hover:brightness-75 hover:ring-2 hover:ring-brand-400 dark:border-slate-700" />
             </button>
             {!readOnly && onPageMenu && (
               // Hidden until the thumbnail is hovered, then a big, obvious circle - the earlier
@@ -9741,7 +9741,7 @@ function SupportingDocFileThumb({
   return (
     <>
       <button type="button" onClick={() => setZoom(true)} className="block" title={`${name} — click to enlarge`}>
-        <img src={url} alt={name} className="h-20 w-auto rounded border border-slate-300 object-cover hover:ring-2 hover:ring-indigo-400 dark:border-slate-700" />
+        <img src={url} alt={name} className="h-20 w-auto rounded border border-slate-300 object-cover hover:ring-2 hover:ring-brand-400 dark:border-slate-700" />
       </button>
       {zoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-6" onClick={() => setZoom(false)}>

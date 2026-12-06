@@ -3,7 +3,7 @@ import { SortIcon } from "../ui/icons";
 /** Shared by the ERP Master Data pages (Importer, Quotation) so both look and behave alike. */
 
 export const FIELD_CLASS =
-  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
+  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
 
 export const OUTLINE_BTN =
   "inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
@@ -11,9 +11,9 @@ export const OUTLINE_BTN =
 export function SortHeader({ label, active, dir, onClick }: { label: string; active: boolean; dir: "asc" | "desc"; onClick: () => void }) {
   return (
     <th className="px-4 py-3 font-semibold" aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}>
-      <button type="button" onClick={onClick} className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400">
+      <button type="button" onClick={onClick} className="inline-flex items-center gap-1.5 hover:text-brand-600 dark:hover:text-brand-400">
         {label}
-        <SortIcon className={`h-4 w-4 ${active ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400"}`} direction={active ? dir : undefined} />
+        <SortIcon className={`h-4 w-4 ${active ? "text-brand-600 dark:text-brand-400" : "text-slate-400"}`} direction={active ? dir : undefined} />
       </button>
     </th>
   );
@@ -37,7 +37,7 @@ export function StatusToggle({
         aria-label={`${active ? "Make inactive" : "Make active"}: ${label}`}
         disabled={busy}
         onClick={() => onChange(!active)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
           active ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"
         }`}
       >
