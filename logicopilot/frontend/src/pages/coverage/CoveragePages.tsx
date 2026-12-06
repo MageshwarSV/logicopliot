@@ -1,4 +1,5 @@
-/** ERP Coverage - Production Support (pick a customer) and Tenant Admin (their own company). */
+/** Productivity & Growth (was "ERP Coverage") - Production Support (pick a customer), Tenant Admin
+ *  and Manager (their own company). */
 import { useEffect, useState } from "react";
 import { AppShell } from "../../components/AppShell";
 import * as api from "../../api/coverage";
@@ -11,7 +12,7 @@ export function SupportCoveragePage() {
   const [tenant, setTenant] = useState("");
   useEffect(() => { api.getCoverageTenants().then((t) => { setTenants(t); if (t[0]) setTenant(t[0].id); }).catch(() => undefined); }, []);
   return (
-    <AppShell title="ERP Coverage" subtitle={SUB}>
+    <AppShell title="Productivity & Growth" subtitle={SUB}>
       <div className="mb-4 flex items-center gap-2 text-sm">
         <span className="font-semibold">Customer</span>
         <select value={tenant} onChange={(e) => setTenant(e.target.value)} aria-label="Customer"
@@ -27,7 +28,7 @@ export function SupportCoveragePage() {
 
 export function TenantCoveragePage() {
   return (
-    <AppShell title="ERP Coverage" subtitle={SUB}>
+    <AppShell title="Productivity & Growth" subtitle={SUB}>
       <CoverageReport />
     </AppShell>
   );

@@ -378,7 +378,7 @@ export function CreateUserModal({
         {role === "manager" && (
           <p className="text-xs text-slate-400">
             A Manager works the jobs of the templates picked above, as Gate Keeper 1 does, and also
-            gets Reports, User Job Summary, ERP Coverage and the Live dashboard.
+            gets Productivity & Growth, Reports and User Job Summary.
           </p>
         )}
 

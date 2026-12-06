@@ -317,7 +317,7 @@ export function AppShell({
       : user?.role === "tenant_admin"
         ? "/tenant-admin"
         : user?.role === "manager"
-          ? "/manager"
+          ? "/tenant-admin/coverage"
           : user?.role === "saas_finance"
             ? "/saas-finance"
             : user?.role === "support"
@@ -365,6 +365,8 @@ export function AppShell({
               out is the "← All jobs" link at the top of the page itself. */}
           {sidebar ?? (
             <>
+          {/* A Manager has no Dashboard: it lands on Productivity & Growth, its first menu item. */}
+          {user?.role !== "manager" && (
           <Link to={dashboardPath} className={saDark
             ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white"}`
             : navClass(dashboardPath)}>
@@ -373,8 +375,9 @@ export function AppShell({
             </svg>
             Dashboard
           </Link>
+          )}
 
-          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
+          {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
             <Link to="/tenant-admin/live" className={navClass("/tenant-admin/live")}>
               <span className="relative flex h-4 w-4 items-center justify-center"><span className="h-2 w-2 rounded-full bg-emerald-500" /></span>
               Live
@@ -383,7 +386,7 @@ export function AppShell({
           {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
             <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
               <ChartBarIcon className="h-4 w-4 shrink-0" />
-              ERP Coverage
+              Productivity &amp; Growth
             </Link>
           )}
 
@@ -600,7 +603,7 @@ export function AppShell({
                   { to: "/support/performance", label: "Processing Performance", Icon: ClockIcon },
                   { to: "/support/customers", label: "Customer View", Icon: BuildingIcon },
                   { to: "/support/user-summary", label: "User Job Summary", Icon: ChartBarIcon },
-                  { to: "/support/coverage", label: "ERP Coverage", Icon: ChartBarIcon },
+                  { to: "/support/coverage", label: "Productivity & Growth", Icon: ChartBarIcon },
                   { to: "/support/activity", label: "Issues & Resolution", Icon: CheckBadgeIcon },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>

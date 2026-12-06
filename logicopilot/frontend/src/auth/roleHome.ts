@@ -14,7 +14,7 @@ export const ROLE_HOME: Record<Role, string> = {
   operator: "/operator",
   admin: "/jobs",
   gk2: "/jobs",
-  manager: "/manager",
+  manager: "/tenant-admin/coverage",   // Productivity & Growth (2026-12-06); no Dashboard
   saas_finance: "/saas-finance",
   support: "/support",
   sales: "/sales",

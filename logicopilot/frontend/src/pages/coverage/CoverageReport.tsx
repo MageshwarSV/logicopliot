@@ -42,7 +42,12 @@ export function CoverageReport({ tenantId }: { tenantId?: string }) {
   const load = (f = from, t = to) => api.getCoverage(tenantId, f, t)
     .then((x) => { setD(x); setFrom(x.from); setTo(x.to); setError(""); })
     .catch((e) => setError(apiError(e, "Could not load the coverage report.")));
-  useEffect(() => { setD(null); setPreset("custom"); void load("", ""); }, [tenantId]);          // eslint-disable-line react-hooks/exhaustive-deps
+  // Opens on This Week (Monday to today).
+  useEffect(() => {
+    setD(null); setPreset("this_week");
+    const [f, t] = presetRange("this_week")!;
+    void load(f, t);
+  }, [tenantId]);          // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="grid gap-4">
