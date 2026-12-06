@@ -89,7 +89,8 @@ A job whose zip could not be opened waits with "Waiting for the zip password" un
 it on the job. Saving it here avoids that next time.
 
 ## 6. How to look at jobs
-**Operations → Jobs** opens the jobs workspace in a new tab, with the same lists the operators use
+**Operations → Jobs** opens the jobs workspace in a new tab (its **← Back to Tenant Admin menu** button
+returns to your own menu), with the same lists the operators use
 (**New Jobs**, **Missing Documents**, **ERP Failed Jobs**, **ERP Submitted Jobs**, **Duplicate
 Emails**) and a tab per shipment mode. Jobs open read-only for you.
 

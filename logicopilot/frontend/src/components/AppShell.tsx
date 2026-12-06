@@ -400,7 +400,7 @@ export function AppShell({
               Productivity &amp; Growth
             </Link>
           )}
-          {user?.role !== "manager" && (
+          {user?.role !== "manager" && !tenantJobsWorkspace && (
           <Link to={dashboardPath} className={dark
             ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white"}`
             : navClass(dashboardPath)}>
@@ -425,7 +425,14 @@ export function AppShell({
               Failed, ERP Submitted, Duplicate Jobs) instead of the whole admin menu - so new
               and submitted jobs are one click apart, as they are for the people doing the work. */}
           {tenantJobsWorkspace && (
-            <div className="mt-8">
+            <div className="mt-4">
+              {/* The jobs workspace tab shows an operator's menu; this goes back to the person's own. */}
+              <Link to={dashboardPath}
+                className={`mb-6 flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${dark
+                  ? "border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"}`}>
+                <span aria-hidden>←</span> {user?.role === "manager" ? "Back to Manager menu" : "Back to Tenant Admin menu"}
+              </Link>
               <h3 className={groupHead}>Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
