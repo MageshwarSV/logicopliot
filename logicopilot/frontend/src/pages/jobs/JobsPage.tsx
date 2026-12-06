@@ -229,11 +229,11 @@ export function JobsPage() {
   // A Tenant Admin has no personal mode assignment, so the tabs never showed on their jobs
   // workspace (the one their "Jobs" link opens). They oversee every shipment type, so they get
   // all four - the same tab row an operator sees.
-  const overseesAll = user?.role === "tenant_admin" || user?.role === "manager";
-  const modeTabModes = overseesAll ? ["Air Export", "Air Import", "Sea Export", "Sea Import"] : assignedModes;
+  const modeTabModes =
+    user?.role === "tenant_admin" ? ["Air Export", "Air Import", "Sea Export", "Sea Import"] : assignedModes;
   const showModeTabs =
-    overseesAll ||
-    ((user?.role === "operator" || user?.role === "gk2") && assignedModes.length > 0);
+    user?.role === "tenant_admin" ||
+    ((user?.role === "operator" || user?.role === "gk2" || user?.role === "manager") && assignedModes.length > 0);
   const [activeModeTab, setActiveModeTab] = useState<string>("All");
   // A BL / HAWB is an import document. A user who only works export modes - or anyone looking
   // at an export tab - has no use for that column, so it is left out for them.

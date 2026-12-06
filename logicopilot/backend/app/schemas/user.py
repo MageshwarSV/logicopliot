@@ -118,8 +118,8 @@ class UserUpdate(BaseModel):
     # Leave unset to keep the current password; empty string clears the mailbox connection
     # entirely (provider/email cleared with it), a fresh value re-validates and replaces it.
     mail_app_password: str | None = None
-    # None = leave as-is; a list (possibly empty) replaces a gk2/operator user's assigned
-    # modes. Rejected (non-empty) for manager.
+    # None = leave as-is; a list (possibly empty) replaces a gk2/operator/manager user's
+    # assigned modes (for a Manager only the Jobs page tabs; its templates are the access).
     modes: list[str] | None = None
     # None = leave as-is; a list (possibly empty) replaces which operators' jobs a gk2 user
     # may see/act on. Meaningless for every other role.

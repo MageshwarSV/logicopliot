@@ -177,7 +177,12 @@ def _visible_duplicates(db: Session, scope, user: User):
             q = q.join(Job, Job.id == DuplicateEmail.original_job_id).filter(
                 Job.assigned_operator_id.in_(user.assigned_operator_ids)
             )
-    # ADMIN / TENANT_ADMIN / SUPER_ADMIN / MANAGER: the whole tenant, as on the Jobs list.
+    elif user.role == MANAGER:
+        # Only the Manager's assigned templates; none = nothing, as on the Jobs list.
+        from app.models.user_template import assigned_group_ids
+
+        q = q.filter(DuplicateEmail.group_id.in_(assigned_group_ids(db, user.id)))
+    # ADMIN / TENANT_ADMIN / SUPER_ADMIN: the whole tenant, as on the Jobs list.
     return q
 
 

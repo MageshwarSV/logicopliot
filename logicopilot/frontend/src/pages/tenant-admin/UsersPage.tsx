@@ -22,7 +22,7 @@ type StatusFilter = "all" | "active" | "disabled";
 const USER_TYPES: { value: CreatableRole; label: string; tabLabel: string; description: string }[] = [
   { value: "operator", label: "Gate Keeper 1 (Operator)", tabLabel: "Gate Keeper 1", description: "Can review, validate and process jobs." },
   { value: "gk2", label: "Gate Keeper 2", tabLabel: "Gate Keeper 2", description: "Gives the final approval before a job goes to the ERP." },
-  { value: "manager", label: "Manager", tabLabel: "Manager", description: "Works every job across the organization, plus reports." },
+  { value: "manager", label: "Manager", tabLabel: "Manager", description: "Works the jobs of its templates, plus reports." },
 ];
 
 const MODE_OPTIONS = ["Air Export", "Air Import", "Sea Export", "Sea Import"];
@@ -274,13 +274,11 @@ export function UsersPage() {
 
   const customId = customTypeIdOf(selectedType);
   const selectedCustom = customId ? userTypes.find((t) => t.id === customId) : undefined;
-  const baseRole: CreatableRole = selectedCustom ? selectedCustom.base_role : (selectedType as CreatableRole);
   const builtIn = USER_TYPES.find((t) => t.value === selectedType);
   const typeLabel = selectedCustom ? selectedCustom.name : builtIn?.label ?? "";
   const typeDescription = selectedCustom
     ? `Custom type based on ${USER_TYPES.find((t) => t.value === selectedCustom.base_role)?.tabLabel ?? selectedCustom.base_role}.`
     : builtIn?.description ?? "";
-  const showModes = baseRole !== "manager";
 
   const typeUsers = useMemo(
     () => users.filter((u) => (selectedCustom ? u.user_type_id === selectedCustom.id : u.role === selectedType && !u.user_type_id)),
@@ -293,10 +291,10 @@ export function UsersPage() {
       if (q && !u.full_name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
       if (statusFilter === "active" && !u.is_active) return false;
       if (statusFilter === "disabled" && u.is_active) return false;
-      if (showModes && modeFilter && !(u.modes ?? []).includes(modeFilter)) return false;
+      if (modeFilter && !(u.modes ?? []).includes(modeFilter)) return false;
       return true;
     });
-  }, [typeUsers, search, statusFilter, modeFilter, showModes]);
+  }, [typeUsers, search, statusFilter, modeFilter]);
 
   const lastPage = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
   const currentPage = Math.min(page, lastPage);
@@ -315,8 +313,7 @@ export function UsersPage() {
       ),
     },
     { header: "Email", render: (u) => u.email },
-    ...(showModes
-      ? [{
+    {
           header: "Shipment Access",
           render: (u: User) =>
             u.modes?.length ? (
@@ -326,8 +323,7 @@ export function UsersPage() {
             ) : (
               <span className="text-slate-400">—</span>
             ),
-        } as Column<User>]
-      : []),
+        } as Column<User>,
     ...(printing
       ? [{
           header: "Printing",
@@ -438,7 +434,7 @@ export function UsersPage() {
                 className={`${SELECT_CLASS} w-64 pl-9`}
               />
             </div>
-            {showModes && (
+            {(
               <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} className={SELECT_CLASS} aria-label="Shipment access">
                 <option value="">All shipment access</option>
                 {MODE_OPTIONS.map((m) => <option key={m} value={m}>{m}</option>)}
