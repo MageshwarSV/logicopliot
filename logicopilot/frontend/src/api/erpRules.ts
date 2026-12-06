@@ -161,3 +161,20 @@ export async function getFieldView(groupId: string): Promise<FieldView> {
   const { data } = await apiClient.get<FieldView>(`/erp-rules/${groupId}/fields`);
   return data;
 }
+
+/** Self-healing level 3: a fix learned from a person's correction to a refused box. */
+export interface ValueFix {
+  id: string; field: string; from: string; to: string; status: "suggested" | "approved" | "retired";
+  seen: number; note: string; example_job_id: string; decided_by: string; decided_at: string | null;
+}
+
+export async function listValueFixes(groupId: string): Promise<ValueFix[]> {
+  const { data } = await apiClient.get<{ items: ValueFix[] }>(`/erp-rules/${groupId}/value-fixes`);
+  return data.items;
+}
+
+/** approve | retire | suggest (back to waiting) - the SaaS Admin's decision. */
+export async function decideValueFix(id: string, action: "approve" | "retire" | "suggest", to?: string): Promise<ValueFix> {
+  const { data } = await apiClient.post<ValueFix>(`/erp-rules/value-fixes/${id}/${action}`, to ? { to } : {});
+  return data;
+}

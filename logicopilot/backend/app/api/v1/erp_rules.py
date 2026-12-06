@@ -296,3 +296,47 @@ def field_view(group_id: str, db: Session = Depends(get_db), _u: User = Depends(
 
     g = _group(db, group_id)
     return {"id": g.id, "name": g.name, **field_rows(db, g)}
+
+
+# ---------------------------------------------------------------- value fixes (self-healing level 3)
+
+def _fix_out(f) -> dict:
+    return {"id": f.id, "field": f.field_label, "from": f.from_value, "to": f.to_value, "status": f.status,
+            "seen": f.seen_count, "note": f.note, "example_job_id": f.example_job_id,
+            "decided_by": f.decided_by_name, "decided_at": f.decided_at.isoformat() if f.decided_at else None}
+
+
+@router.get("/{group_id}/value-fixes")
+def list_value_fixes(group_id: str, db: Session = Depends(get_db), _: User = Depends(_admin)) -> dict:
+    """Value fixes learned on this template: suggested (waiting), approved (used), retired."""
+    from app.models.value_fix import ValueFix
+
+    rows = db.query(ValueFix).filter_by(group_id=group_id).order_by(ValueFix.status, ValueFix.field_label).all()
+    return {"items": [_fix_out(f) for f in rows]}
+
+
+class FixDecision(BaseModel):
+    to: str | None = None          # approve with a different value to send
+
+
+@router.post("/value-fixes/{fix_id}/{action}")
+def decide_value_fix(fix_id: str, action: str, body: FixDecision | None = None, db: Session = Depends(get_db),
+                     user: User = Depends(_admin)) -> dict:
+    """approve | retire | suggest (back to waiting). Only the SaaS Admin decides."""
+    from datetime import datetime, timezone
+
+    from app.models.value_fix import ValueFix
+
+    f = db.get(ValueFix, fix_id)
+    if f is None:
+        raise HTTPException(status_code=404, detail="No such value fix")
+    status_ = {"approve": "approved", "retire": "retired", "suggest": "suggested"}.get(action)
+    if status_ is None:
+        raise HTTPException(status_code=400, detail="approve, retire or suggest")
+    if status_ == "approved" and body and (body.to or "").strip():
+        f.to_value = body.to.strip()[:255]
+    f.status = status_
+    f.decided_by_name = user.full_name or user.email
+    f.decided_at = datetime.now(timezone.utc)
+    db.commit()
+    return _fix_out(f)

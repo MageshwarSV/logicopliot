@@ -273,6 +273,12 @@ def run_once(kinds: tuple[str, ...]) -> list[str]:
         try:
             failure_codes.code_failed_jobs(db)
             out += failure_codes.retry_temporary(db)
+            # Self-healing level 3: corrections people made to refused jobs -> suggested fixes.
+            from app.core import value_fixes
+
+            made = value_fixes.learn(db)
+            if made:
+                out.append(f"{made} value fix(es) suggested")
         except Exception:  # noqa: BLE001
             logger.exception("failure codes / auto retry pass failed")
             db.rollback()

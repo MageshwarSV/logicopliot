@@ -2877,6 +2877,7 @@ def _put_back_on_entry(db: Session, job: Job) -> None:
     # longer this job's state, and leaving them under a job that says "ready" is how the ERP
     # Entry screen ended up showing "The last ERP entry failed" above a form about to run
     # again perfectly well.
+    _capture_value_fix_watch(db, job)
     job.erp_status = None
     job.erp_reason = None
     job.erp_failed_field = None
@@ -3442,6 +3443,17 @@ def gk2_approve(
     return _build_detail(db, job)
 
 
+def _capture_value_fix_watch(db: Session, job: Job) -> None:
+    """Self-healing level 3: before a retry clears a refused job's card, note each refused box and
+    its value, so the value it goes in with can become a suggested fix (app/core/value_fixes.py)."""
+    try:
+        from app.core import value_fixes
+
+        value_fixes.capture(db, job)
+    except Exception:  # noqa: BLE001 - learning must never stop a retry
+        logger.exception("value fix capture failed for %s", job.id)
+
+
 def _finalize_job_approval(db: Session, job: Job) -> None:
     """The pre-flight checks and real-ERP-submission kickoff behind a job's final approval -
     shared by gk2_approve (after its own GK2-specific guards above: gk2_status itself, and
@@ -3622,6 +3634,7 @@ def _kick_off_real_erp_submission(db: Session, job: Job) -> None:
     # "Entered into the ERP and submitted" from a previous run while THIS run is still only
     # "ERP Entry Process Started", which is exactly the stale, misleading combination a
     # screenshot caught: the badge said one thing and the banner below it said another.
+    _capture_value_fix_watch(db, job)
     job.erp_status = None
     job.erp_reason = None
     job.erp_diagnosis = None
@@ -6005,6 +6018,15 @@ def _build_job_excel(db: Session, job: Job, out_dir=None, *, ignore_edited: bool
         help_ = pre_check(db, job, values, rows)
         if help_:
             raise ErpRulesFailed(summary(help_), help_)
+        try:                                   # self-healing level 3: say which approved fixes go out
+            from app.core.value_fixes import applied_note
+
+            _fix_note = applied_note(db, job, values, rows)
+            if _fix_note:
+                db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status,
+                                stage="ERP Submission", note=_fix_note[:1000]))
+        except Exception:  # noqa: BLE001
+            logger.exception("value fix note failed for %s", job.id)
     filled, mapped = _column_fill(cfg, values, rows)
     if mapped and not filled:
         raise ExcelBuildFailed(

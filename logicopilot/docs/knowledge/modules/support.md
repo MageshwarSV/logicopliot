@@ -135,6 +135,20 @@ A retry is exactly the desk's own **Retry** (same pre-flight checks); it is in A
 and on the job's history. The Overview shows **ERP failures by type (last 7 days)**, so the next fix is
 chosen from the numbers.
 
+## Self-healing level 3: fix the data before sending
+Checks before sending were already in place: ERP column rules (country / currency / unit codes, allowed
+values, length by shipment type), the pre-send check and Auto ERP filling. Level 3 adds **value fixes
+learned from people** (`backend/app/core/value_fixes.py`, tables `value_fixes`, `value_fix_watches`):
+
+1. A job the ERP refused is **retried** -> each refused box and its value is noted.
+2. When that job has gone into the ERP (it has its ERP job number) and a person changed the box, a
+   **suggested fix** appears on its template: e.g. *Country of Origin: GERMANY -> DE*. Seen again = count up.
+3. The **SaaS Admin approves or retires** it in **ERP Field Configuration > Value fixes learned from
+   corrections**. Nothing is applied before approval.
+4. An approved fix changes **exactly that value** (case and spaces ignored) in that box's ERP column when
+   the Excel is built - before the column's own conversion and before the rules check - and the job's
+   history says which fixes were used.
+
 ## Business rules
 - **Support sees all customers** - it is a cross-tenant role with no tenant of its own. Reason: one desk supports every customer.
 - **Read-only except Retry.** Reason: the desk should fix stuck runs, not change customer data. Retry rules are enforced on the server, not just by hiding buttons.
