@@ -26,8 +26,8 @@ export class Session {
     this.attempt = 0
     this.qrRounds = 0
     this.nextSendAt = 0
-    this.sentIds = new Map()           // WhatsApp message id -> send id (for delivery receipts)
     this.groupCache = new Map()
+    this.receiptBusy = new Set()
     this.loopTimer = null
   }
 
@@ -76,6 +76,8 @@ export class Session {
     sock.ev.on('creds.update', () => this.auth.markDirty())
     sock.ev.on('connection.update', u => this.onConnection(u).catch(err => this.log.error({ err: String(err) }, 'connection handler failed')))
     sock.ev.on('messages.update', updates => this.onReceipts(updates))
+    // In groups, delivery comes as per-member receipts, not a status change.
+    sock.ev.on('message-receipt.update', updates => this.onGroupReceipts(updates))
   }
 
   async onConnection(u) {
@@ -122,13 +124,32 @@ export class Session {
     this.log.info({ by }, 'logged out')
   }
 
+  // Only receipts for OUR sent pictures are looked at (fromMe + a message id we sent); nothing
+  // about anyone else's messages is read or kept.
+  async delivered(messageId) {
+    // One session per customer (lease), so an in-process guard is enough to count it once.
+    if (this.receiptBusy.has(messageId)) return
+    this.receiptBusy.add(messageId)
+    try {
+      const k = keys.msg(messageId)
+      const sendId = await this.redis.get(k)
+      if (!sendId) return
+      await this.redis.del(k)
+      await this.event('delivered', { send_id: sendId })
+    } finally {
+      this.receiptBusy.delete(messageId)
+    }
+  }
+
   onReceipts(updates) {
     for (const { key, update } of updates || []) {
-      const sendId = key?.fromMe ? this.sentIds.get(key.id) : null
-      if (sendId && (update?.status ?? 0) >= 3) {
-        this.sentIds.delete(key.id)
-        this.event('delivered', { send_id: sendId }).catch(() => {})
-      }
+      if (key?.fromMe && key.id && (update?.status ?? 0) >= 3) this.delivered(key.id).catch(() => {})
+    }
+  }
+
+  onGroupReceipts(updates) {
+    for (const { key, receipt } of updates || []) {
+      if (key?.fromMe && key.id && (receipt?.receiptTimestamp || receipt?.readTimestamp)) this.delivered(key.id).catch(() => {})
     }
   }
 
@@ -169,10 +190,7 @@ export class Session {
       const picture = await this.backend.picture(job.render_id)
       const res = await this.sock.sendMessage(job.jid, { image: picture, caption: job.caption || '' })
       await this.redis.set(keys.sent(job.send_id), '1', { EX: 7 * 24 * 3600 })
-      if (res?.key?.id) {
-        this.sentIds.set(res.key.id, job.send_id)
-        if (this.sentIds.size > 500) this.sentIds.delete(this.sentIds.keys().next().value)
-      }
+      if (res?.key?.id) await this.redis.set(keys.msg(res.key.id), job.send_id, { EX: 7 * 24 * 3600 })
       await this.event('sent', { send_id: job.send_id, message_id: res?.key?.id || '' })
     } catch (err) {
       await this.event('failed', { send_id: job.send_id, error: String(err?.message || err).slice(0, 500) })

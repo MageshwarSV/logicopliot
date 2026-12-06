@@ -48,7 +48,7 @@ class FakeRedis {
   async set (k, v) { this.s[k] = v; return 'OK' }
   async hSet (k, v) { this.h[k] = v }
   async expire () {}
-  async del () {}
+  async del (k) { delete this.s[k] }
 }
 const redis = new FakeRedis()
 const sentTo = []
@@ -70,9 +70,13 @@ assert.deepEqual(events().map(e => [e.type, e.send_id]), [['sent', 'S1'], ['fail
 await redis.lPush(keys.send('T1'), JSON.stringify({ send_id: 'S1', jid: '1@g.us', render_id: 'R1' }))
 await s.step()
 assert.equal(sentTo.length, 1)                                    // already sent: not again
+s.onGroupReceipts([{ key: { id: 'M1', fromMe: false }, receipt: { receiptTimestamp: 1 } }])  // someone else's
+await new Promise(r => setTimeout(r, 5))
+assert.equal(events().at(-1).type, 'failed')
+s.onGroupReceipts([{ key: { id: 'M1', fromMe: true }, receipt: { receiptTimestamp: 1 } }])
 s.onReceipts([{ key: { id: 'M1', fromMe: true }, update: { status: 3 } }])
 await new Promise(r => setTimeout(r, 5))
-assert.equal(events().at(-1).type, 'delivered')
+assert.deepEqual(events().filter(e => e.type === 'delivered').map(e => e.send_id), ['S1'])   // once only
 assert.equal((redis.l[keys.sending('T1')] ?? []).length, 0)
 
 console.log('selftest ok')

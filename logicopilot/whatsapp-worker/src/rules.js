@@ -29,4 +29,5 @@ export const keys = {
   send: t => `wa:send:${t}`,
   sending: t => `wa:sending:${t}`,
   sent: id => `wa:sent:${id}`,
+  msg: id => `wa:msg:${id}`,          // WhatsApp message id -> send id (delivery receipts, 7 days)
 }
