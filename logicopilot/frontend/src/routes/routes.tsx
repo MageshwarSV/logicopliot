@@ -399,7 +399,7 @@ export function AppRoutes() {
       <Route
         path="/tenant-admin/reports"
         element={
-          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
+          <ProtectedRoute allowedRoles={["tenant_admin"]}>
             <TenantReportsPage />
           </ProtectedRoute>
         }

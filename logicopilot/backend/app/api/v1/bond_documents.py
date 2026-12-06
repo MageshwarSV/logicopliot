@@ -58,7 +58,7 @@ def save_bond_pack(
     body: BondState,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     from app.api.v1.jobs import _load_job
 

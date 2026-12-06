@@ -1850,7 +1850,7 @@ def available_groups(
 def create_job(
     payload: JobCreate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobOut:
     group = db.get(TemplateGroup, payload.group_id)
     if group is None:
@@ -3065,7 +3065,7 @@ def set_job_eta(
     payload: JobEtaUpdate,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """GK1 sets (or clears) this job's target date, from the date-picker on the Jobs list.
     Drives the ETA boxes on the operator dashboard - see JobsOverview.tsx."""
@@ -3095,7 +3095,7 @@ def assign_job_operator(
     payload: JobAssignUpdate,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """Set (or clear) which operator this job is assigned to, from the dropdown on the Jobs
     list. Always editable - reassigning simply overwrites the previous value, no locking."""
@@ -3127,7 +3127,7 @@ def record_stage(
     payload: StageMark,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> None:
     """Record that the operator finished a stage and moved on.
 
@@ -3167,7 +3167,7 @@ def ensure_manual_entry_fields(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> JobDetailOut:
     """Make sure a document that may be entered by hand has its empty boxes on this job.
 
@@ -3191,7 +3191,7 @@ def approve_document(
     payload: DocumentApprove,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> JobDetailOut:
     """Operator (GK1) presses "Submit for Approval" on ONE document, on Data Extraction —
     GK2 sees the same button labelled "Approve & Proceed" and re-reviews the SAME document
@@ -3224,7 +3224,7 @@ def approve_validation(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> JobDetailOut:
     """Operator (GK1) presses "Approved and Proceed" on Data Validation - GK2 re-reviews the
     same job independently and presses their OWN copy of this button, recorded on its own
@@ -3269,7 +3269,7 @@ def submit_for_gk2_approval(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """Operator (GK1) presses "Final Submit for Approval" on ERP Submission — hands the job
     to a GK2 user, UNLESS the Tenant Admin has turned GK2 review off for this job's shipment
@@ -3373,7 +3373,7 @@ def gk2_approve(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, GK2, SUPER_ADMIN, SUPPORT)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, GK2, SUPER_ADMIN, SUPPORT)),
 ) -> JobDetailOut:
     """GK2 presses "Final Approve & Proceed" — moves to "preparing_erp" (shown as "AI -
     Preparing for ERP") right away, and a background thread does the actual work, landing on
@@ -3407,7 +3407,7 @@ def gk2_approve(
     """
     job = _load_job(db, job_id, scope, user)
     # Production Support may press Retry too - on a FAILED run only, same as GK1.
-    if user.role in (OPERATOR, MANAGER, SUPPORT) and job.gk2_status != "failed":
+    if user.role in (OPERATOR, MANAGER, TENANT_ADMIN, SUPPORT) and job.gk2_status != "failed":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only a failed ERP submission can be corrected and resubmitted here - "
@@ -3960,7 +3960,7 @@ def save_job_excel(
     payload: ErpExcelSheets,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """Save the edited workbook. From now on it is the job's ERP Excel - Download as Excel and
     the real ERP import use it - until "Reset to generated"."""
@@ -3986,7 +3986,7 @@ def reset_job_excel(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """Throw the edited copy away - the workbook is built from the job's data again."""
     from app.core.erp_excel_edit import edited_file, locked_reason, reset
@@ -5611,7 +5611,7 @@ def rerun_job(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> JobDetailOut:
     """Clear THIS job's failed run and stand it ready to enter again. Nothing is lost.
 
@@ -5637,7 +5637,7 @@ def set_verification_decision(
     payload: VerificationDecision,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> JobDetailOut:
     """Operator accepts (or un-accepts) a flagged cross-verification row."""
     job = _load_job(db, job_id, scope, user)
@@ -6637,7 +6637,7 @@ def complete_job(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """Submit Entry: replay the template's ERP script into the real ERP with this job's
     extracted values, then mark the job completed on success."""
@@ -7114,7 +7114,7 @@ def upload_job_document(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     import uuid
 
@@ -7264,7 +7264,7 @@ def copy_job_document_to_slot(
     template_document_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """A single uploaded file sometimes genuinely IS two documents at once (a combined BL/
     Freight sheet, say) - this puts an already-uploaded document into a SECOND slot too, as its
@@ -7315,7 +7315,7 @@ def copy_job_document_page_to_slot(
     template_document_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """ONE page out of an already-placed, possibly multi-page document, copied into ANOTHER
     slot as its own single-page document - for a sheet that is genuinely two documents bound
@@ -7452,7 +7452,7 @@ def merge_job_document_into_document(
     source_job_document_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """Dropping a WHOLE document directly onto an already-placed document (rather than onto the
     general slot area) means "this belongs WITH that one" - appends every page of the source
@@ -7501,7 +7501,7 @@ def merge_job_document_page_into_document(
     page_number: int,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """The single-page version of merge_job_document_into_document - appends ONE page out of
     another document onto the end of an already-placed document's own PDF, for when only that
@@ -7585,7 +7585,7 @@ def upload_supporting_documents(
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """One or many files under one label the uploader chose - IRN documents, or anything else
     that needs to sit on the job with nothing done to it. Does NOT tick off GK1's IRN
@@ -7641,7 +7641,7 @@ def upload_supporting_document_or_reason(
     files: list[UploadFile] | None = File(None),
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """Exactly one of a file (or files) or a typed reason - e.g. Insurance Rate (%)'s own save
     popup: upload the insurance premium certificate, or say why there isn't one. Stored as an
@@ -7734,7 +7734,7 @@ def delete_supporting_document(
     doc_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> None:
     from app.models.supporting_document import SupportingDocument
 
@@ -7757,7 +7757,7 @@ def approve_irn_documents(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """One of GK1's two ways to tick off the IRN Documents Upload stage - said explicitly,
     the same as Skip, but remembered as the OTHER choice (see Job.irn_approval_requested):
@@ -7775,7 +7775,7 @@ def skip_irn_documents(
     job_id: str,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """The other way to tick off GK1's IRN Documents Upload stage: nothing needed attaching,
     said explicitly rather than just leaving the tab and hoping that counted."""
@@ -8262,7 +8262,7 @@ def delete_job_document_file(
     park: bool = False,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """Remove ONE file from a slot — the wrong invoice, uploaded by mistake.
 
@@ -8300,7 +8300,7 @@ def delete_job_document_page(
     park: bool = False,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """Cuts ONE page out of a multi-page document, rebuilding it from its remaining pages - the
     second half of "Move page N to another slot" (the frontend calls
@@ -8396,7 +8396,7 @@ def delete_job_document_row(
     row_index: int,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ) -> JobDetailOut:
     """Removes ONE product line from a document - every value read for it, and every
     reference-sheet lookup hung off it (its CTH, RITC and so on).
@@ -9175,7 +9175,7 @@ def smart_upload(
     skip_locked: bool = Form(False),
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ):
     """Upload any mix of PDFs/images and ZIPs in one go; each file is OCR'd + classified
     (BL/PL/INV/Freight) and routed to the matching document slot(s). A combined file (e.g.
@@ -9515,7 +9515,7 @@ def assign_unclassified_page(
     payload: AssignUnclassifiedPagePayload,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ):
     """An operator drags an unclassified page onto a document slot label. Writes the page into
     a real JobDocument for that slot, and teaches the classifier from it the same way choosing
@@ -9695,7 +9695,7 @@ def assign_unclassified_file(
     payload: AssignUnclassifiedFilePayload,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ):
     """An operator puts an Unclassified Excel file - one sheet, or every sheet left in it - into a
     document slot. Each sheet becomes its own Excel document, read from its cells at extraction.
@@ -9761,7 +9761,7 @@ def delete_unclassified_file(
     sheet: str | None = None,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
 ):
     """Remove one sheet (?sheet=name) or the whole Excel file from Unclassified."""
     job = _load_job(db, job_id, scope, user)
@@ -12266,7 +12266,7 @@ def extract_job(
     job_document_id: str | None = None,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, SUPPORT)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, SUPPORT)),
 ) -> JobDetailOut:
     """Manual Extract / Re-run extraction. Backgrounded the same way the auto-trigger is, so
     pressing it does not sit the operator's browser on OCR + model calls — the response comes
@@ -12968,7 +12968,7 @@ def save_line_extra_sets(
     payload: LineExtraSetsIn,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """Replace one line's extra sets for one product-card group - the "Add row" under a group
     whose Screen Designer entry lists add_row_fields (DEEC Details). Set 1 is the line's own
@@ -12999,7 +12999,7 @@ def carry_across_rows(
     payload: CarryAcrossRows,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> dict:
     """Carry one operator action across every product line, in ONE request.
 
@@ -13137,7 +13137,7 @@ def correct_field_value(
     payload: FieldValueCorrect,
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2)),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
 ) -> JobFieldValueOut:
     fv = scoped_query(db, JobFieldValue, scope).filter(JobFieldValue.id == value_id).first()
     if fv is None:
