@@ -165,6 +165,7 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
 
     country = val(_COUNTRY_LABELS)
     filled: list[str] = []
+    quotation_branch = ""       # the branch of a learned quotation (used for the quotation branch)
     touched: list = []          # (label, value, how, fv) - the checklist items (auto_erp_items.py)
     for cf in fields:
         fv = current.get(cf.label_name)
@@ -185,6 +186,16 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
             opts = (_reference_options_payload(db, cf.id, key=key, country=country, gstin=gst)["options"]
                     if key else [])
             importer = master.get("source") == "importer_master"
+            if opts and master.get("source") == "quotation_master" and master.get("level") == "branch":
+                # The quotation branch people chose (party_learning QUOTATION): the learned pair's
+                # branch first, else the branch clearly used with this quotation.
+                from app.core import party_learning
+
+                lb = party_learning.learned_branch(db, job.tenant_id, key, party_learning.QUOTATION)
+                hit = (party_learning.in_options(quotation_branch, opts) if quotation_branch else None) \
+                    or (party_learning.in_options(lb[0], opts) if lb else None)
+                if hit:
+                    value, how = hit, "learned: the quotation branch people chose for this quotation"
             if opts and importer and len(opts) > 1 and master.get("level") == "branch":
                 # History first (app/core/party_learning.py): the branch this importer clearly went
                 # into the ERP with - then the address nearest to the document's Consignee Address.
@@ -208,13 +219,21 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                 names = _quotation_master_names(db, job.group_id)
                 if names is not None:
                     opts = [o for o in opts if _quotation_name_key(o.get("value")) in names]
-                # The billing customer: matched from the forwarder on the documents first; only
-                # when nothing matches does it fall back to the first customer (below) - the
-                # job must still reach the ERP, where 4S corrects it.
+                # The billing customer: learned, else matched from the forwarder on the documents;
+                # nothing matching = left empty (below), 4S picks it in the ERP as today.
                 doc_q = val(_DOC_QUOTATION_LABELS)
-                value, how = match_name(doc_q, opts, None, job.tenant_id, question=QUOTATION_QUESTION)
-                if value:
-                    how = f'{how} for "{doc_q}"'
+                # History first (party_learning QUOTATION): the quotation people clearly chose for
+                # documents naming this forwarder, when still in the master.
+                from app.core import party_learning
+
+                lq = party_learning.learned_party(db, job.tenant_id, doc_q, party_learning.QUOTATION)
+                hit = party_learning.in_options(lq[0], opts) if lq else None
+                if hit:
+                    value, how, quotation_branch = hit, f'learned from {lq[2]} job(s) for "{doc_q}"', lq[1]
+                else:
+                    value, how = match_name(doc_q, opts, None, job.tenant_id, question=QUOTATION_QUESTION)
+                    if value:
+                        how = f'{how} for "{doc_q}"'
             if master.get("source") == "importer_master" and master.get("level") == "name":
                 doc_name = val(_DOC_NAME_LABELS)
                 from app.core import party_learning
@@ -227,6 +246,10 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                     value, how = match_name(doc_name, opts, country, job.tenant_id)
                     if value:
                         how = f'{how} for "{doc_name}"'
+            if master.get("source") == "quotation_master" and not value:
+                # No learned / matched quotation: left EMPTY (2026-12-06, the user) - the ERP's
+                # quotation is optional, and a "first customer" guess was wrong more often than not.
+                continue
             if opts and not value:
                 value = next((str(o["value"]).strip() for o in opts if not is_junk(o.get("value"))), None)
                 how = ("no match on the documents - first option, check it in the ERP"

@@ -272,6 +272,13 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
     return values, rows, notes
 
 
+def _is_quotation(label: str) -> bool:
+    """ERP Quotation Name / Branch / Address: left empty when not known, never "NA" (2026-12-06)."""
+    from app.core.erp_ui_fields import master_of
+
+    return (master_of(label) or {}).get("source") == "quotation_master"
+
+
 def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
     """Save a value into every field of the job that has a list of choices and is empty (or
     holds something not in its list) - header fields and every product line - so the job screen
@@ -370,7 +377,7 @@ def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
         if label in info.options:
             value, how = pick(label, fv.value, [], line=False)
             set_value(fv, value, how, "")
-        elif label in info.required and _empty(fv.value):
+        elif label in info.required and _empty(fv.value) and not _is_quotation(label):
             value = "0" if _numeric(label, info.past(label)) else "NA"
             set_value(fv, value, "placeholder", "")
     db.flush()

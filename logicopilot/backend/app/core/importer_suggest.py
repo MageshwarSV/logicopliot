@@ -208,10 +208,102 @@ def suggest_importer(db: Session, job) -> list[str]:
     return filled
 
 
+def suggest_quotation(db: Session, job) -> list[str]:
+    """Fill the empty ERP Quotation Name / Branch / Address of a job from history only
+    (app/core/party_learning.py QUOTATION, 2026-12-06): the quotation people clearly chose for
+    documents naming this forwarder ("Quotation Name"), and only when it is still in the
+    template's quotation master. No guess when history is unclear - the person picks. Written as
+    the extracted value (never a correction). Flushes, does not commit."""
+    from app.api.v1.jobs import _quotation_master_names, _quotation_name_key, _reference_options_payload
+    from app.api.v1.master_data_quotation import _matching
+    from app.core import party_learning
+    from app.core.erp_ui_fields import master_of
+    from app.models.custom_field import CustomField
+    from app.models.job import JobFieldValue
+
+    if job is None or job.status == "completed":
+        return []
+    fields: dict[str, CustomField] = {}
+    for cf in db.query(CustomField).filter(CustomField.group_id == job.group_id).all():
+        m = master_of(cf.label_name) or {}
+        if m.get("source") == "quotation_master" and not getattr(cf, "per_row", False):
+            fields.setdefault(m["level"], cf)
+    if "name" not in fields:
+        return []
+    current: dict[str, JobFieldValue] = {
+        fv.label_name: fv for fv in db.query(JobFieldValue).filter(
+            JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all()}
+
+    def text(label) -> str:
+        fv = current.get(label)
+        v = fv.corrected_value if fv is not None and fv.corrected_value is not None else (fv.extracted_value if fv else None)
+        return (v or "").strip()
+
+    def is_open(cf) -> bool:
+        fv = current.get(cf.label_name)
+        if fv is None:
+            return True
+        return fv.corrected_value is None and not re.search(r"[A-Za-z0-9]", fv.extracted_value or "")
+
+    filled: list[str] = []
+
+    def put(cf, value: str, how: str) -> None:
+        fv = current.get(cf.label_name)
+        if fv is None:
+            fv = JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, custom_field_id=cf.id,
+                               label_name=cf.label_name, extracted_value=value)
+            db.add(fv)
+            current[cf.label_name] = fv
+        else:
+            fv.extracted_value = value
+        filled.append(f"{cf.label_name} = {value} ({how})")
+
+    spec = party_learning.QUOTATION
+    name_cf = fields["name"]
+    name = text(name_cf.label_name)
+    pair_branch = ""
+    if not name and is_open(name_cf):
+        doc = next((text(lab) for lab in spec.doc_labels if text(lab)), "")
+        lp = party_learning.learned_party(db, job.tenant_id, doc, spec) if doc else None
+        if lp:
+            opts = _reference_options_payload(db, name_cf.id)["options"]
+            names = _quotation_master_names(db, job.group_id)
+            if names is not None:
+                opts = [o for o in opts if _quotation_name_key(o.get("value")) in names]
+            hit = party_learning.in_options(lp[0], opts)
+            if hit:
+                put(name_cf, hit, f'learned from {lp[2]} job(s) for "{doc}"')
+                name, pair_branch = hit, lp[1]
+    if not name:
+        db.flush()
+        return filled
+    branch_cf, addr_cf = fields.get("branch"), fields.get("address")
+    branch = text(branch_cf.label_name) if branch_cf is not None else ""
+    if branch_cf is not None and not branch and is_open(branch_cf):
+        opts = _reference_options_payload(db, branch_cf.id, key=name)["options"]
+        lb = party_learning.learned_branch(db, job.tenant_id, name, spec)
+        hit = (party_learning.in_options(pair_branch, opts) if pair_branch else None) \
+            or (party_learning.in_options(lb[0], opts) if lb else None)
+        if hit:
+            branch = hit
+            put(branch_cf, hit, "learned: the quotation branch people chose for this quotation")
+    if addr_cf is not None and branch and is_open(addr_cf):
+        rows = [r for r in _matching(db, addr_cf.id, name, branch) if r.is_active and (r.resolved_value or "").strip()]
+        if len(rows) == 1:
+            put(addr_cf, rows[0].resolved_value.strip(), f"address of quotation branch {branch}")
+    db.flush()
+    return filled
+
+
 def safe_suggest_importer(db: Session, job) -> None:
-    """suggest_importer that can never break the caller (the end of extraction)."""
+    """suggest_importer (and suggest_quotation) that can never break the caller (the end of extraction)."""
     try:
         filled = suggest_importer(db, job)
+        try:
+            with db.begin_nested():
+                filled += suggest_quotation(db, job)
+        except Exception:  # noqa: BLE001
+            logger.exception("job %s: quotation suggestion failed", getattr(job, "reference", job.id))
         db.commit()
         if filled:
             logger.info("job %s: importer suggested - %s", job.reference, "; ".join(filled))

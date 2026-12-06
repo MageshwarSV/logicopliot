@@ -20,12 +20,34 @@ from __future__ import annotations
 
 import time
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 NAME_LABEL = "ERP Consignee Name"                       # the screen calls it ERP Importer / Exporter Name
 BRANCH_LABEL = "ERP Importer Address / Branch Code"    # ERP Importer / Exporter Branch
 DOC_NAME_LABELS = ("Consignee", "consignee_full_name", "Document Importer Name", "consignee_name",
                    "Exporter", "Exporter Name", "exporter_name", "Shipper", "Shipper Name", "shipper_name")
+
+
+@dataclass(frozen=True)
+class Spec:
+    """What is learned: documents naming X (doc_labels) -> an ERP master name + branch."""
+    kind: str
+    name_label: str
+    branch_label: str
+    doc_labels: tuple
+    final_keys: tuple = ()          # (section, name key, branch key) in a final snapshot's fields
+    person_only: bool = False       # from jobs: only a value a person chose (an auto pick may be a guess)
+    extra: dict = field(default_factory=dict, compare=False, hash=False)
+
+
+# ERP importer / exporter + branch (the ERP's final data carries both in its "job" fields).
+IMPORTER = Spec("importer", NAME_LABEL, BRANCH_LABEL, DOC_NAME_LABELS, ("job", NAME_LABEL, BRANCH_LABEL))
+# ERP quotation + branch (2026-12-06). Not in any Excel: the ERP job screen holds it - the learning
+# robot saves it as fields["header"]["quotation_name" / "quotation_branch"] (P1, Mageshwar). Until
+# then: what a person picked on jobs that went into the ERP ("Erp Entry Name" = ERP Quotation Name).
+QUOTATION = Spec("quotation", "Erp Entry Name", "branch_name", ("Quotation Name", "Document Quotation Name"),
+                 ("header", "quotation_name", "quotation_branch"), person_only=True)
 LOOKBACK_DAYS = 180
 MIN_SEEN = 2
 MIN_SHARE = 0.8
@@ -47,9 +69,10 @@ def _value(fv) -> str:
     return str((fv.corrected_value if fv.corrected_value not in (None, "") else fv.extracted_value) or "").strip()
 
 
-def build(db, tenant_id: str, *, fresh: bool = False) -> dict:
+def build(db, tenant_id: str, *, fresh: bool = False, spec: Spec = IMPORTER) -> dict:
     """{"by_doc": {doc_key: Counter((name, branch))}, "by_name": {name_key: Counter(branch)}}."""
-    hit = _cache.get(tenant_id)
+    ck = f"{spec.kind}:{tenant_id}"
+    hit = _cache.get(ck)
     if hit and not fresh and time.time() - hit[0] < _CACHE_SECONDS:
         return hit[1]
     from app.models.erp_learning import ErpJobSnapshot
@@ -58,38 +81,44 @@ def build(db, tenant_id: str, *, fresh: bool = False) -> dict:
     since = datetime.now(timezone.utc) - timedelta(days=LOOKBACK_DAYS)
     jobs = {j.id: j for j in db.query(Job).filter(Job.tenant_id == tenant_id, Job.created_at >= since).all()}
     vals: dict[str, dict[str, str]] = defaultdict(dict)
+    by_person: set[str] = set()
     for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id.in_(list(jobs) or [""]),
-                                             JobFieldValue.label_name.in_((NAME_LABEL, BRANCH_LABEL) + DOC_NAME_LABELS),
+                                             JobFieldValue.label_name.in_((spec.name_label, spec.branch_label) + spec.doc_labels),
                                              JobFieldValue.row_index.is_(None)).all():
         v = _value(fv)
         if v:
             vals[fv.job_id].setdefault(fv.label_name, v)
+        if fv.label_name == spec.name_label and (fv.corrected_value or "").strip():
+            by_person.add(fv.job_id)
     finals: dict[str, dict] = {}
+    section = spec.final_keys[0] if spec.final_keys else ""
     for s in db.query(ErpJobSnapshot).filter(ErpJobSnapshot.tenant_id == tenant_id, ErpJobSnapshot.kind == "final",
                                              ErpJobSnapshot.job_id.in_(list(jobs) or [""])).all():
-        job_part = (s.fields or {}).get("job") if isinstance(s.fields, dict) else None
-        if isinstance(job_part, dict):
-            finals[s.job_id] = job_part
+        part = (s.fields or {}).get(section) if isinstance(s.fields, dict) and section else None
+        if isinstance(part, dict) and str(part.get(spec.final_keys[1]) or "").strip():
+            finals[s.job_id] = part
     by_doc: dict[str, Counter] = defaultdict(Counter)
     by_name: dict[str, Counter] = defaultdict(Counter)
     for jid, j in jobs.items():
         v = vals[jid]
-        doc = next((v[lab] for lab in DOC_NAME_LABELS if v.get(lab)), "")
+        doc = next((v[lab] for lab in spec.doc_labels if v.get(lab)), "")
         if jid in finals:
-            name = str(finals[jid].get(NAME_LABEL) or "").strip()
-            branch = str(finals[jid].get(BRANCH_LABEL) or "").strip()
+            name = str(finals[jid].get(spec.final_keys[1]) or "").strip()
+            branch = str(finals[jid].get(spec.final_keys[2]) or "").strip()
         else:
             captured = (j.erp_captured or {}).get("ERP_Job_No")
             if "/" not in str((captured.get("value") if isinstance(captured, dict) else captured) or ""):
                 continue                                  # never went into the ERP: says nothing
-            name, branch = v.get(NAME_LABEL, ""), v.get(BRANCH_LABEL, "")
+            if spec.person_only and jid not in by_person:
+                continue                                  # an automatic pick may be a guess
+            name, branch = v.get(spec.name_label, ""), v.get(spec.branch_label, "")
         if not name or branch in ("", "0"):
             continue
         by_name[_norm(name)][branch] += 1
         if doc:
             by_doc[_norm_doc(doc)][(name, branch)] += 1
     out = {"by_doc": by_doc, "by_name": by_name}
-    _cache[tenant_id] = (time.time(), out)
+    _cache[ck] = (time.time(), out)
     return out
 
 
@@ -101,20 +130,20 @@ def _clear(counter: Counter) -> tuple[object, int, int] | None:
     return (top, n, total) if n >= MIN_SEEN and n / total >= MIN_SHARE else None
 
 
-def learned_party(db, tenant_id: str, doc_name: str | None) -> tuple[str, str, int] | None:
+def learned_party(db, tenant_id: str, doc_name: str | None, spec: Spec = IMPORTER) -> tuple[str, str, int] | None:
     """(ERP name, branch, times seen) for what the documents call the party, when clear."""
     if not (doc_name or "").strip():
         return None
-    got = _clear(build(db, tenant_id)["by_doc"].get(_norm_doc(doc_name), Counter()))
+    got = _clear(build(db, tenant_id, spec=spec)["by_doc"].get(_norm_doc(doc_name), Counter()))
     if not got:
         return None
     (name, branch), n, _total = got
     return name, branch, n
 
 
-def learned_branch(db, tenant_id: str, erp_name: str | None) -> tuple[str, int] | None:
+def learned_branch(db, tenant_id: str, erp_name: str | None, spec: Spec = IMPORTER) -> tuple[str, int] | None:
     """(branch, times seen) that clearly went in for this ERP name."""
-    got = _clear(build(db, tenant_id)["by_name"].get(_norm(erp_name), Counter()))
+    got = _clear(build(db, tenant_id, spec=spec)["by_name"].get(_norm(erp_name), Counter()))
     return (got[0], got[1]) if got else None
 
 
