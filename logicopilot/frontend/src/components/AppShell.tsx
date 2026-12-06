@@ -20,6 +20,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
 
@@ -362,6 +363,14 @@ export function AppShell({
   // the whole width for the page. Closes on every navigation.
   const [drawer, setDrawer] = useState(false);
   useEffect(() => { setDrawer(false); }, [location.pathname]);
+  // Desktop menu like VS Code (2026-12-06): drag its edge to resize, collapse to an icon rail
+  // (button or Ctrl/Cmd+B) - hovering the rail opens the full menu over the page. Remembered per
+  // browser. Below lg it stays the drawer.
+  const sb = useSidebarSize();
+  const isDesk = useMedia("(min-width: 1024px)");
+  const [peek, setPeek] = useState(false);
+  const compact = dark && isDesk && sb.mini && !peek;
+  const asideW = compact ? SB_RAIL : sb.w;
   const crumb = saDark ? superAdminFeatures.find((f) => location.pathname === f.path || location.pathname.startsWith(f.path + "/")) : undefined;
 
   return (
@@ -369,20 +378,39 @@ export function AppShell({
       {dark && drawer && (
         <div className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden" onClick={() => setDrawer(false)} aria-hidden />
       )}
+      {dark && (
+        <div aria-hidden className={`hidden shrink-0 lg:block ${sb.dragging ? "" : "transition-[width] duration-200"}`}
+          style={{ width: sb.mini ? SB_RAIL : sb.w }} />
+      )}
       <aside className={dark
-        ? `fixed inset-y-0 left-0 z-50 flex h-svh w-64 shrink-0 flex-col overflow-hidden text-white transition-transform duration-200 lg:relative lg:z-auto lg:translate-x-0 ${drawer ? "translate-x-0 shadow-2xl" : "-translate-x-full"}`
+        ? `fixed inset-y-0 left-0 z-50 flex h-svh w-64 shrink-0 flex-col overflow-hidden text-white lg:w-[var(--sb-w)] lg:z-40 lg:translate-x-0 ${sb.dragging ? "" : "transition-[transform,width] duration-200"} ${drawer ? "translate-x-0 shadow-2xl" : "-translate-x-full"} ${compact ? "sb-mini" : ""} ${isDesk && sb.mini && peek ? "shadow-2xl" : ""}`
         : "flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"}
-        style={dark ? { background: `linear-gradient(180deg, ${shade(portalColour, 0.08)} 0%, ${portalColour} 45%, ${shade(portalColour, -0.25)} 100%)` } : undefined}>
+        onMouseEnter={dark && isDesk && sb.mini ? () => setPeek(true) : undefined}
+        onMouseLeave={dark && isDesk && sb.mini ? () => setPeek(false) : undefined}
+        style={dark ? { background: `linear-gradient(180deg, ${shade(portalColour, 0.08)} 0%, ${portalColour} 45%, ${shade(portalColour, -0.25)} 100%)`,
+                        ["--sb-w" as string]: `${asideW}px` } : undefined}>
+        {dark && !sb.mini && (
+          <div onPointerDown={sb.startDrag} onDoubleClick={sb.reset} title="Drag to resize - double-click to reset"
+            className="absolute inset-y-0 right-0 z-10 hidden w-1.5 cursor-col-resize transition-colors hover:bg-white/30 lg:block" />
+        )}
+        {dark && (
+          <button type="button" onClick={() => { sb.toggle(); setPeek(false); }}
+            title={sb.mini ? "Keep the menu open (Ctrl+B)" : "Collapse the menu (Ctrl+B)"}
+            aria-label={sb.mini ? "Keep the menu open" : "Collapse the menu"}
+            className="sb-hide absolute right-3 top-4 z-10 hidden h-8 w-8 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white lg:flex">
+            {sb.mini ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
+        )}
         {dark && (
           <svg className="pointer-events-none absolute bottom-0 left-0 h-48 w-full opacity-40" viewBox="0 0 256 190" preserveAspectRatio="none" aria-hidden>
             <path d="M0 120c50-30 110-20 160-50 40-24 70-60 96-70v190H0z" fill="url(#saw)" />
             <defs><linearGradient id="saw" x1="0" y1="190" x2="256" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#ffffff" stopOpacity=".02" /><stop offset="1" stopColor="#ffffff" stopOpacity=".28" /></linearGradient></defs>
           </svg>
         )}
-        <div className="relative px-5 pb-2 pt-4">
+        <div className={`relative pb-2 pt-4 ${compact ? "px-[17px]" : "px-5"}`}>
           <BrandLogo dark={dark} size={dark ? 38 : 52} />
           {dark && (
-            <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">
+            <span className="sb-hide mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">
               {portalLabel ?? PORTAL_LABEL[portal]}
             </span>
           )}
@@ -817,13 +845,13 @@ function UserMenu({
         className={`-m-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg p-2 text-left transition-colors ${dark ? "hover:bg-white/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
       >
         <Avatar name={user?.full_name ?? initials} url={user?.avatar_url} colour={avatarColour} />
-        <div className="min-w-0 flex-1">
+        <div className="sb-hide min-w-0 flex-1">
           <p className={`truncate text-sm font-medium ${dark ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>{user?.full_name}</p>
           <p className={`truncate text-xs ${dark ? "text-white/70" : "text-slate-500 dark:text-slate-400"}`}>{user?.email}</p>
         </div>
-        <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-white/70" : "text-slate-500"} ${open ? "rotate-180" : ""}`} />
+        <ChevronDownIcon className={`sb-hide h-4 w-4 shrink-0 transition-transform ${dark ? "text-white/70" : "text-slate-500"} ${open ? "rotate-180" : ""}`} />
       </button>
-      {user && <div className="mt-3"><RoleBadge role={user.role} /></div>}
+      {user && <div className="sb-hide mt-3"><RoleBadge role={user.role} /></div>}
 
       <ChangePasswordModal open={changePasswordOpen} onClose={() => setChangePasswordOpen(false)} />
     </div>
@@ -957,4 +985,73 @@ function AppLauncher({ role }: { role?: string }) {
       ))}
     </div>
   );
+}
+
+
+// ---------------------------------------------------------------------------
+// Desktop sidebar size (2026-12-06): width by dragging its edge, or the icon rail.
+// ---------------------------------------------------------------------------
+const SB_KEY = "cargora.sidebar";
+const SB_DEFAULT = 256;
+const SB_MIN = 220;
+const SB_MAX = 440;
+const SB_RAIL = 72;
+const clampW = (w: number) => Math.round(Math.min(SB_MAX, Math.max(SB_MIN, w || SB_DEFAULT)));
+
+function useSidebarSize() {
+  const [st, setSt] = useState<{ w: number; mini: boolean }>(() => {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(SB_KEY) || "{}") as { w?: number; mini?: boolean };
+      return { w: clampW(v.w ?? SB_DEFAULT), mini: !!v.mini };
+    } catch {
+      return { w: SB_DEFAULT, mini: false };
+    }
+  });
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    try { window.localStorage.setItem(SB_KEY, JSON.stringify(st)); } catch { /* private window */ }
+  }, [st]);
+  const toggle = () => setSt((s) => ({ ...s, mini: !s.mini }));
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "b" || e.shiftKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      e.preventDefault();
+      setSt((s) => ({ ...s, mini: !s.mini }));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const startDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setDragging(true);
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+    const move = (ev: PointerEvent) => setSt((s) => ({ ...s, w: clampW(ev.clientX) }));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.userSelect = prevSelect;
+      document.body.style.cursor = "";
+      setDragging(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const reset = () => setSt((s) => ({ ...s, w: SB_DEFAULT }));
+  return { ...st, dragging, toggle, startDrag, reset };
+}
+
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const fn = () => setOn(m.matches);
+    fn();
+    m.addEventListener("change", fn);
+    return () => m.removeEventListener("change", fn);
+  }, [query]);
+  return on;
 }
