@@ -49,7 +49,10 @@ lighter shade of the portal colour; a page with its own rail (the job screen) ke
   buttons on the right. The main action is the right-most button.
 - Content on the light page background (`bg-slate-50`), padding `p-6 lg:p-8`, sections `gap-6`,
   items inside a card `gap-4`.
-- Order on a page: number boxes → tabs → filter bar → table / cards.
+- Order on a page: filter bar → number boxes → tabs → table / cards. A page-wide status (e.g. "Last synced")
+  sits in the top bar on the right, with a small icon.
+- Numbers are shown with thousand separators (`toLocaleString("en-IN")`); tables have a light
+  `bg-slate-50` header row with rounded ends.
 - Labels on screen come from the template's `display_label` - never hard-coded (team rule 2).
 
 ## Colours (tokens in `frontend/src/index.css`)
@@ -107,10 +110,10 @@ everywhere. See them all live: **SaaS Admin > Platform Settings > Design System*
 | Page header | `AppShell` `title` / `subtitle` / `actions` | the main action is the right-most button |
 | Button | `ui/Button` | `primary`, `secondary`, `ghost`, `danger`, `accent` (orange, at most once per page); sizes `sm` / `md`; `isLoading` |
 | Card | `ui/Card` | white, rounded, `border-slate-200` |
-| Number box | `ui/Card` `StatCard` with `tinted` | tinted wash + round icon + big number + label; tones `brand`, `emerald`, `rose`, `violet`, `amber`, `cyan`, `accent` |
+| Number box | `ui/Card` `StatCard` with `tinted` | tinted wash + round icon + label + big number (thousand separators) + optional `badge` (e.g. a share %); tones `brand`, `emerald`, `rose`, `violet`, `amber`, `cyan`, `accent` |
 | Section / card heading | `ui/SectionHeading` | Lucide icon in brand blue, title, optional actions |
 | Tabs | `ui/Tabs` | pill tabs, optional icon and count; the active tab is filled |
-| Filters | `ui/FilterBar` + `DateRangeFilter` + `FilterField` + `FilterSelect` | quick picks Today ... Last Month, Custom (weeks start Monday); Reset link |
+| Filters | `ui/FilterBar` + `DateRangeFilter` (`inline` = label beside, one row) + `FilterField` + `FilterSelect` | quick picks Today ... Last Month, Custom (weeks start Monday); the apply button is primary; Reset link |
 | Table | `ui/DataTable` | `headClassName="bg-slate-50"` for the light header row; empty message; `ui/Pagination` below |
 | Status / tag | `ui/StatusBadge`, `Pill` | the colour comes from the status word (fixed table above) |
 | Form field | `ui/Input`, `ui/Select` (in `Input.tsx`) | label above, error below in rose |
