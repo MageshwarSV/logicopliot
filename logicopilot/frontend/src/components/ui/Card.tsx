@@ -16,10 +16,22 @@ const STAT_CARD_TONES = {
   amber: "bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400",
   rose: "bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400",
   violet: "bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400",
+  // Design-system tones (logo colours).
+  brand: "bg-brand-50 text-brand-600",
+  cyan: "bg-cyan-50 text-cyan-600",
+  accent: "bg-accent-50 text-accent-600",
 } as const;
 
+// `tinted`: the whole box takes a light wash of its tone (the design system's number box).
+const STAT_CARD_WASH: Record<keyof typeof STAT_CARD_TONES, string> = {
+  indigo: "border-indigo-100 bg-indigo-50/40", blue: "border-sky-100 bg-sky-50/40",
+  emerald: "border-emerald-100 bg-emerald-50/40", amber: "border-amber-100 bg-amber-50/40",
+  rose: "border-rose-100 bg-rose-50/40", violet: "border-violet-100 bg-violet-50/40",
+  brand: "border-brand-100 bg-brand-50/40", cyan: "border-cyan-100 bg-cyan-50/40", accent: "border-accent-100 bg-accent-50/40",
+};
+
 export function StatCard({
-  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active,
+  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active, tinted = false,
 }: {
   label: string;
   value: string | number;
@@ -36,10 +48,12 @@ export function StatCard({
   onClick?: () => void;
   /** Highlights the card as the currently-applied filter. Ignored without onClick. */
   active?: boolean;
+  /** Design-system number box: a light wash of the tone and a round icon. */
+  tinted?: boolean;
 }) {
   return (
     <Card
-      className={`flex h-full min-h-[92px] items-center gap-4 p-5 ${
+      className={`flex h-full min-h-[92px] items-center gap-4 p-5 ${tinted ? STAT_CARD_WASH[tone] : ""} ${
         onClick ? "cursor-pointer transition-colors hover:border-slate-300 dark:hover:border-slate-700" : ""
       } ${active ? "ring-2 ring-indigo-500 dark:ring-indigo-400" : ""}`}
       onClick={onClick}
@@ -57,7 +71,7 @@ export function StatCard({
       }
     >
       {icon && (
-        <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${STAT_CARD_TONES[tone]}`}>
+        <div className={`flex h-11 w-11 shrink-0 items-center justify-center ${tinted ? "rounded-full" : "rounded-xl"} ${STAT_CARD_TONES[tone]}`}>
           {icon}
         </div>
       )}

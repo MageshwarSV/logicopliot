@@ -90,20 +90,22 @@ Indigo and violet are **not** primary colours any more (indigo is only the Opera
 
 ## Components
 Use the shared component; write a new one in `components/ui/` only when none fits, then use it
-everywhere. (Step 2 of the plan completes the kit and adds a showcase page.)
+everywhere. See them all live: **SaaS Admin > Platform Settings > Design System**.
 
 | Need | Component | Notes |
 |---|---|---|
-| Button | `ui/Button` | kinds: primary (brand), secondary (outline), ghost, danger; sizes sm / md |
-| Card | `ui/Card` | white, `rounded-xl`, `border-slate-200`, padding 4-5 |
-| Number box | StatCard (Step 2) | tinted icon circle + big number + label, as on Productivity & Growth |
-| Table | `ui/DataTable` | light header row, sorting, empty state, page numbers, Excel download |
-| Tabs | pill tabs | All / Air Import / ... with the shipment-type icons |
-| Filters | FilterBar (Step 2) | date quick picks from `utils/dateRanges` (Today ... This Month, Custom), customer, branch, assignee |
-| Status / tag | `ui/Badge` | colours from the status table above |
-| Form field | `ui/Input`, select | label above, help text below, error in rose |
-| Pop-up | `ui/Modal` | title, body, buttons bottom-right (primary last) |
-| Empty page | EmptyState (Step 2) | icon, one line why, one action |
+| Page header | `AppShell` `title` / `subtitle` / `actions` | the main action is the right-most button |
+| Button | `ui/Button` | `primary`, `secondary`, `ghost`, `danger`, `accent` (orange, at most once per page); sizes `sm` / `md`; `isLoading` |
+| Card | `ui/Card` | white, rounded, `border-slate-200` |
+| Number box | `ui/Card` `StatCard` with `tinted` | tinted wash + round icon + big number + label; tones `brand`, `emerald`, `rose`, `violet`, `amber`, `cyan`, `accent` |
+| Section / card heading | `ui/SectionHeading` | Lucide icon in brand blue, title, optional actions |
+| Tabs | `ui/Tabs` | pill tabs, optional icon and count; the active tab is filled |
+| Filters | `ui/FilterBar` + `DateRangeFilter` + `FilterField` + `FilterSelect` | quick picks Today ... Last Month, Custom (weeks start Monday); Reset link |
+| Table | `ui/DataTable` | `headClassName="bg-slate-50"` for the light header row; empty message; `ui/Pagination` below |
+| Status / tag | `ui/StatusBadge`, `Pill` | the colour comes from the status word (fixed table above) |
+| Form field | `ui/Input`, `ui/Select` (in `Input.tsx`) | label above, error below in rose |
+| Pop-up | `ui/Modal` | buttons bottom-right, primary (or danger) last |
+| Empty page / card | `ui/EmptyState` | icon, title, one line why, one action |
 | Logo | `BrandLogo` | from `src/brand.ts` + `public/brand/` only |
 
 ## Icons - Lucide only

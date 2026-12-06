@@ -4,6 +4,7 @@ import { ProtectedRoute } from "../auth/ProtectedRoute";
 import { LivePage } from "../pages/live/LivePage";
 import { SupportCoveragePage, TenantCoveragePage } from "../pages/coverage/CoveragePages";
 import { TvPage } from "../pages/live/TvPage";
+import { DesignSystemPage } from "../pages/super-admin/DesignSystemPage";
 import { LoginPage } from "../pages/LoginPage";
 import { NotAuthorizedPage } from "../pages/NotAuthorizedPage";
 import { SuperAdminDashboard } from "../pages/super-admin/DashboardShell";
@@ -99,6 +100,7 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route path="/super-admin/design-system" element={<ProtectedRoute allowedRoles={["super_admin"]}><DesignSystemPage /></ProtectedRoute>} />
       <Route
         path="/super-admin/tenants"
         element={
