@@ -186,10 +186,17 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                     if key else [])
             importer = master.get("source") == "importer_master"
             if opts and importer and len(opts) > 1 and master.get("level") == "branch":
-                # The branch whose ERP address is nearest to the document's Consignee Address
-                # (app/core/importer_suggest.py) - before the job-branch name and the AI.
-                value, how = _nearest_importer_branch(db, job.group_id, key, country, opts,
-                                                      val(_DOC_ADDRESS_LABELS))
+                # History first (app/core/party_learning.py): the branch this importer clearly went
+                # into the ERP with - then the address nearest to the document's Consignee Address.
+                from app.core import party_learning
+
+                lb = party_learning.learned_branch(db, job.tenant_id, key)
+                hit = party_learning.in_options(lb[0], opts) if lb else None
+                if hit:
+                    value, how = hit, f"learned: went into the ERP with this branch {lb[1]} time(s)"
+                else:
+                    value, how = _nearest_importer_branch(db, job.group_id, key, country, opts,
+                                                          val(_DOC_ADDRESS_LABELS))
             if opts and not value:
                 value, how = pick_branch(
                     [str(o["value"]).strip() for o in opts], job_branch=branch,
@@ -210,9 +217,16 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                     how = f'{how} for "{doc_q}"'
             if master.get("source") == "importer_master" and master.get("level") == "name":
                 doc_name = val(_DOC_NAME_LABELS)
-                value, how = match_name(doc_name, opts, country, job.tenant_id)
-                if value:
-                    how = f'{how} for "{doc_name}"'
+                from app.core import party_learning
+
+                lp = party_learning.learned_party(db, job.tenant_id, doc_name)
+                hit = party_learning.in_options(lp[0], opts) if lp else None
+                if hit:
+                    value, how = hit, f'learned from {lp[2]} job(s) for "{doc_name}"'
+                else:
+                    value, how = match_name(doc_name, opts, country, job.tenant_id)
+                    if value:
+                        how = f'{how} for "{doc_name}"'
             if opts and not value:
                 value = next((str(o["value"]).strip() for o in opts if not is_junk(o.get("value"))), None)
                 how = ("no match on the documents - first option, check it in the ERP"

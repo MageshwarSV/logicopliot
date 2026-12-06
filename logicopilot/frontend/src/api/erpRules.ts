@@ -179,10 +179,10 @@ export async function decideValueFix(id: string, action: "approve" | "retire" | 
   return data;
 }
 
-/** Quotation skill: which quotation names worked / failed in the ERP, per branch. */
+/** Quotation skill: which ERP importer + branch code pairs went into the ERP / were not found. */
 export interface QuotationStats {
-  on: boolean; quotation_box: string | null; branch_box: string | null;
-  rows: { name: string; branch: string; worked: number; failed: number }[];
+  on: boolean; importer_box: string | null; branch_box: string | null;
+  rows: { importer: string; branch: string; worked: number; failed: number }[];
 }
 
 export async function getQuotationStats(groupId: string): Promise<QuotationStats> {

@@ -150,16 +150,24 @@ learned from people** (`backend/app/core/value_fixes.py`, tables `value_fixes`, 
    history says which fixes were used.
 
 ### Quotation skill
+In Live IMPEX the ERP picks the job's quotation from the **ERP importer and its branch code** (boxes
+"ERP Importer Name" = field `ERP Consignee Name`, and "ERP Importer Address / Branch Code").
 `backend/app/core/quotation_skill.py` learns from the template's own jobs (last 90 days) which
-**quotation names went into the ERP and which the ERP could not find** ("quotation not found"), per
-branch (the ERP script's branch field). The quotation box is the one the ERP script uses, or - when
-the ERP picks the quotation itself, as for 4S - the one the jobs fill. On **ERP Field Configuration >
-Quotation check before sending** (off by default per template):
-- the learned list (branch, name, went in, not found);
-- when switched on, a job with an **empty quotation**, or a name that has **never worked at its branch
-  and failed there before**, stops before the ERP with what to do (and the name that works there);
-- a failed spelling with exactly one working name of the same start at the same branch
-  (e.g. *Federal Express -> FedEx*) becomes a suggested **value fix** - approved by the SaaS Admin first.
+**importer + branch code pairs went into the ERP and which got "quotation not found"**. On **ERP Field
+Configuration > Quotation check before sending** (off by default per template): the learned list, and -
+when switched on - a job with an empty importer or branch code, or a pair that never went in and failed
+before, stops before the ERP naming the branch code(s) that did go in for that importer. Nothing is
+changed on the job automatically (a branch code is right for one importer only).
+
+### ERP importer / exporter and branch learned from history
+`backend/app/core/party_learning.py`: per customer, "documents naming X -> ERP importer N with branch B",
+from the ERP's **final downloaded data** (the true answer, people's corrections in the ERP included) and
+from jobs that went into the ERP. Used first - before name matching / nearest address - when the review
+screen suggests the importer and branch, and when **Auto ERP** fills them (where nothing matching used to
+mean the first option). Only a clear answer (seen at least 2 times and in 80% of those jobs) and only a
+name / branch still in the template's master list. Exporters are learned the same way once export jobs
+are downloaded. Checked on production history: of 362 jobs where a person picked the importer, it would
+have filled 271 the same way in 269.
 
 ## Business rules
 - **Support sees all customers** - it is a cross-tenant role with no tenant of its own. Reason: one desk supports every customer.

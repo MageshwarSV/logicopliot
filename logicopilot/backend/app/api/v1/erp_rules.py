@@ -353,8 +353,8 @@ def quotation_stats(group_id: str, db: Session = Depends(get_db), _: User = Depe
     if g is None:
         raise HTTPException(status_code=404, detail="No such template")
     st = qs.stats(db, g, fresh=True)
-    rows = sorted(st["rows"].values(), key=lambda r: (r["branch"], -r["worked"], -r["failed"]))
-    return {"on": qs.switched_on(g), "quotation_box": st["quotation"], "branch_box": st["branch"], "rows": rows}
+    rows = sorted(st["rows"].values(), key=lambda r: (r["importer"].lower(), -r["worked"], -r["failed"]))
+    return {"on": qs.switched_on(g), "importer_box": st["importer"], "branch_box": st["branch"], "rows": rows}
 
 
 class SwitchIn(BaseModel):

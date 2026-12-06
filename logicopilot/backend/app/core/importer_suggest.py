@@ -151,15 +151,26 @@ def suggest_importer(db: Session, job) -> list[str]:
 
     name_cf = fields["name"]
     name = text((name_cf.label_name,))
+    learned_branch_value = ""
     if not name and is_open(name_cf):
         doc_name = text(_DOC_NAME_LABELS)
         if doc_name:
             opts = _reference_options_payload(db, name_cf.id, country=country or None,
                                               gstin=gstin_rule(db, grp, name_cf) if grp else None)["options"]
-            value, how = match_name(doc_name, opts, country or None, job.tenant_id)
-            if value:
-                put(name_cf, value, f'{how} for "{doc_name}"')
-                name = value
+            # History first (app/core/party_learning.py): what the ERP finally held for documents
+            # naming this party - only when clear and still in the master list.
+            from app.core import party_learning
+
+            lp = party_learning.learned_party(db, job.tenant_id, doc_name)
+            hit = party_learning.in_options(lp[0], opts) if lp else None
+            if hit:
+                put(name_cf, hit, f'learned from {lp[2]} job(s) for "{doc_name}"')
+                name, learned_branch_value = hit, lp[1]
+            else:
+                value, how = match_name(doc_name, opts, country or None, job.tenant_id)
+                if value:
+                    put(name_cf, value, f'{how} for "{doc_name}"')
+                    name = value
     if not name:
         db.flush()
         return filled
@@ -172,8 +183,15 @@ def suggest_importer(db: Session, job) -> list[str]:
                                           gstin=gstin_rule(db, grp, branch_cf) if grp else None)["options"]
         branches = list(dict.fromkeys(str(o["value"]).strip() for o in opts
                                       if o.get("value") and not is_junk(str(o["value"]))))
+        from app.core import party_learning
+
+        lb = party_learning.learned_branch(db, job.tenant_id, name)
+        learned = (party_learning.in_options(learned_branch_value, branches) if learned_branch_value else None) \
+            or (party_learning.in_options(lb[0], branches) if lb else None)
         if len(branches) == 1:
             branch, how = branches[0], "only branch"
+        elif learned:
+            branch, how = learned, "learned: the branch this importer went into the ERP with"
         else:
             by_key = {normalize_key(b): b for b in branches}
             pick, score = nearest_branch({k: a for k, a in addresses.items() if k in by_key},
