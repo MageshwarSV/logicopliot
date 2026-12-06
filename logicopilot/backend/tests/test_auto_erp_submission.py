@@ -344,3 +344,25 @@ def test_a_missing_document_on_another_branch_leaves_no_auto_erp_note(db_session
         assert maybe_auto_submit(db_session, job) is False
     kick.assert_not_called()
     assert job.auto_erp_note is None
+
+
+def test_learned_quotation_comes_before_the_name_match(db_session):
+    """party_learning QUOTATION: people picked KUEHNE+NAGEL twice for this forwarder - Auto ERP uses it."""
+    from app.core import party_learning
+
+    job = _quotation_setup(db_session, "Expeditors International India Pvt")
+    for i in range(2):
+        old = Job(tenant_id=job.tenant_id, group_id=job.group_id, reference=f"OLD-{i}", status="completed",
+                  erp_captured={"ERP_Job_No": f"MAA/SI/0{i}/26-27"})
+        db_session.add(old)
+        db_session.commit()
+        db_session.add(JobFieldValue(tenant_id=job.tenant_id, job_id=old.id, label_name="Quotation Name",
+                                     extracted_value="Expeditors International India Pvt"))
+        db_session.add(JobFieldValue(tenant_id=job.tenant_id, job_id=old.id, label_name="Erp Entry Name",
+                                     corrected_value="KUEHNE+NAGEL PVT LTD"))
+        db_session.add(JobFieldValue(tenant_id=job.tenant_id, job_id=old.id, label_name="branch_name",
+                                     corrected_value="CHENNAI"))
+    db_session.commit()
+    party_learning._cache.clear()
+    filled = fill_operator_defaults(db_session, job)
+    assert filled and filled[0].startswith("Erp Entry Name = KUEHNE+NAGEL PVT LTD (learned from 2 job(s)")
