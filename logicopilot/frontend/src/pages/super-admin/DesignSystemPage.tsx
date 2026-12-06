@@ -99,7 +99,7 @@ export function DesignSystemPage() {
   const [modal, setModal] = useState(false);
 
   return (
-    <AppShell title="Design System" subtitle="The approved building blocks. Every page is made from these - see Knowledge Hub > Design System for the rules.">
+    <AppShell title="Brand & Appearance" subtitle="The approved building blocks. Every page is made from these - see Knowledge Hub > Design System for the rules.">
       <div className="grid gap-6">
         <Block title="Portal menu colours" code="SaaS Admin setting · /portal-themes">
           <p className="mb-4 flex items-center gap-2 text-sm text-slate-600"><Palette className="h-4 w-4 text-brand-600" /> The sidebar colour of each portal. Everyone in a portal sees the same colour; users and customers cannot change it.</p>

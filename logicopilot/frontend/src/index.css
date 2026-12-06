@@ -204,3 +204,12 @@ body {
 }
 
 @keyframes fadein { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Collapsed desktop sidebar (AppShell, 2026-12-06): an icon rail - labels, counts, group headings
+   and sub-menus hidden; hovering the rail shows the full menu again. */
+.sb-mini .sb-hide { display: none !important; }
+.sb-mini nav { padding-left: 0.75rem; padding-right: 0.75rem; }
+.sb-mini nav a, .sb-mini nav button { justify-content: center; gap: 0; font-size: 0; padding-left: 0; padding-right: 0; margin-left: 0; width: 100%; }
+.sb-mini nav a > :not(svg):not(:has(svg)), .sb-mini nav button > :not(svg):not(:has(svg)) { display: none; }
+.sb-mini nav a:not(:has(svg)), .sb-mini nav button:not(:has(svg)) { display: none; }
+.sb-mini nav .uppercase, .sb-mini nav .border-l { display: none; }
