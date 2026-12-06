@@ -33,23 +33,25 @@ export function FilterSelect(props: React.SelectHTMLAttributes<HTMLSelectElement
 
 /** Job date: quick picks (Today ... Last Month, Custom; weeks start on Monday) plus from / to.
  *  Picking a quick range calls onChange at once; editing a date switches the pick to Custom. */
-export function DateRangeFilter({ from, to, preset, onChange, label = "Job date" }: {
+export function DateRangeFilter({ from, to, preset, onChange, label = "Job date", inline = false }: {
   from: string;
   to: string;
   preset: string;
   onChange: (from: string, to: string, preset: string) => void;
   label?: string;
+  /** The label beside the fields instead of above them (a one-row filter bar). */
+  inline?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-slate-600">{label}</span>
+    <div className={inline ? "flex flex-wrap items-center gap-3" : "flex flex-col gap-1.5"}>
+      <span className={inline ? "text-sm font-semibold text-ink" : "text-xs font-medium text-slate-600"}>{label}</span>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label={`${label} range`} value={preset} className={`${control} w-36`}
           onChange={(e) => { const r = presetRange(e.target.value); onChange(r ? r[0] : from, r ? r[1] : to, e.target.value); }}>
           {DATE_PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
         <input type="date" aria-label="From" value={from} className={`${control} w-40`} onChange={(e) => onChange(e.target.value, to, "custom")} />
-        <span className="text-sm text-slate-500">to</span>
+        <span className="text-sm font-medium text-slate-600">to</span>
         <input type="date" aria-label="To" value={to} min={from} className={`${control} w-40`} onChange={(e) => onChange(from, e.target.value, "custom")} />
       </div>
     </div>

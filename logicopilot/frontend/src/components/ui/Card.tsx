@@ -31,7 +31,7 @@ const STAT_CARD_WASH: Record<keyof typeof STAT_CARD_TONES, string> = {
 };
 
 export function StatCard({
-  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active, tinted = false,
+  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active, tinted = false, badge,
 }: {
   label: string;
   value: ReactNode;
@@ -43,6 +43,8 @@ export function StatCard({
   /** Small caption under the value, e.g. "(1,126 + 5)" - kept off the label line so a long
    *  label plus a caption never wrap into each other in a narrow card. */
   valueCaption?: ReactNode;
+  /** A small pill beside the number, e.g. a share "5%" (design system number box). */
+  badge?: ReactNode;
   /** Makes the card a filter toggle - e.g. "show me just the jobs this number is counting."
    *  Omit for a plain, non-interactive stat. */
   onClick?: () => void;
@@ -80,7 +82,10 @@ export function StatCard({
           {label}
           {labelExtra}
         </p>
-        <p className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">{value}</p>
+        <p className="flex items-baseline gap-2 text-2xl font-bold tracking-tight tabular-nums text-ink">
+          {typeof value === "number" ? value.toLocaleString("en-IN") : value}
+          {badge && <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-semibold ring-1 ring-slate-200">{badge}</span>}
+        </p>
         {valueCaption && <p className="text-xs text-slate-400">{valueCaption}</p>}
       </div>
     </Card>
