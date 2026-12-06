@@ -6,6 +6,7 @@ import { BadgeCheck, Boxes, CalendarDays, CheckCircle2, Hand, LayoutGrid, Networ
 import * as api from "../../api/coverage";
 import { apiError } from "../../api/onboardingTemplate";
 import { Button } from "../../components/ui/Button";
+import { DataTable } from "../../components/ui/DataTable";
 import { StatCard } from "../../components/ui/Card";
 import { DateRangeFilter, FilterBar } from "../../components/ui/FilterBar";
 import { SectionHeading } from "../../components/ui/SectionHeading";
@@ -104,13 +105,12 @@ export function CoverageReport({ tenantId, onSynced }: {
             <div className="grid gap-4">
               <div className={card}>
                 <SectionHeading icon={<CalendarDays />} title="Day by day" className="mb-2" />
-                <table className="w-full text-sm">
-                  <thead><tr className="bg-slate-50 text-left"><th className={`${th} rounded-l-lg`}>Date</th><th className={`${th} text-center`}>Cargora of total</th><th className={`${th} rounded-r-lg text-right`}>Share</th></tr></thead>
-                  <tbody>{d.by_day.map((x) => (
-                    <tr key={x.day} className="border-t border-slate-100">
-                      <td className="px-3 py-2">{x.day}</td><td className="px-3 text-center tabular-nums text-slate-600">{num(x.cargora)} of {num(x.erp)}</td>
-                      <td className="px-3 text-right"><Pill c={x.cargora} t={x.erp} /></td></tr>))}</tbody>
-                </table>
+                <DataTable headClassName="bg-slate-50" rows={d.by_day} keyFor={(x) => x.day} emptyMessage="No days in this range."
+                  columns={[
+                    { header: "Date", render: (x) => x.day },
+                    { header: "Cargora of total", render: (x) => <span className="tabular-nums text-slate-600">{num(x.cargora)} of {num(x.erp)}</span> },
+                    { header: "Share", render: (x) => <Pill c={x.cargora} t={x.erp} /> },
+                  ]} />
               </div>
               <div className={card}>
                 <SectionHeading icon={<CheckCircle2 />} title="Reached Cargora" className="mb-1" />
