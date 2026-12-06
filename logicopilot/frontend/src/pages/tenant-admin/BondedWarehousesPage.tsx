@@ -205,7 +205,7 @@ export function BondedWarehousesPage() {
                             </code>
                             <button
                               type="button"
-                              className="ml-auto text-slate-400 hover:text-indigo-600"
+                              className="ml-auto text-slate-400 hover:text-brand-600"
                               onClick={() => setEditing({ id: p.id, form: { ...(p as BondProfileInput) } })}
                               aria-label={`Edit ${p.branch_label || p.warehouse_code}`}
                             >

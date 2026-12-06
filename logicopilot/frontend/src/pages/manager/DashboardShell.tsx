@@ -100,7 +100,7 @@ export function ManagerDashboard() {
               onClick={() => setModeTab(mode)}
               className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
                 modeTab === mode
-                  ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                  ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                   : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               }`}
             >
@@ -129,7 +129,7 @@ export function ManagerDashboard() {
             {rows.map((r) => (
               <tr key={r.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
                 <td className="py-2 pr-4 text-slate-800 dark:text-slate-200">{r.name}</td>
-                <td className="py-2 pr-4 font-medium text-indigo-700 dark:text-indigo-300">{r.pending}</td>
+                <td className="py-2 pr-4 font-medium text-brand-700 dark:text-brand-300">{r.pending}</td>
                 <td className="py-2 pr-4 font-medium text-emerald-700 dark:text-emerald-300">{r.completed}</td>
               </tr>
             ))}

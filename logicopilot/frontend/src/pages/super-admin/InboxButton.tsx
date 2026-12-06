@@ -77,8 +77,8 @@ export function InboxButton() {
                 </div>
               </div>
             ) : it.kind === "erp_access" ? (
-              <div key={it.id} className="rounded-lg border border-sky-200 bg-sky-50 p-3 dark:border-sky-500/20 dark:bg-sky-500/10">
-                <p className="text-xs font-medium text-sky-800 dark:text-sky-300">{it.tenant_name} · ERP access request</p>
+              <div key={it.id} className="rounded-lg border border-cyan-200 bg-cyan-50 p-3 dark:border-cyan-500/20 dark:bg-cyan-500/10">
+                <p className="text-xs font-medium text-cyan-800 dark:text-cyan-300">{it.tenant_name} · ERP access request</p>
                 <div className="mt-2 space-y-1 text-sm">
                   <p className="text-slate-700 dark:text-slate-200"><span className="text-slate-400">URL:</span> {it.erp_url}</p>
                   <p className="text-slate-700 dark:text-slate-200"><span className="text-slate-400">Username:</span> {it.erp_username}</p>

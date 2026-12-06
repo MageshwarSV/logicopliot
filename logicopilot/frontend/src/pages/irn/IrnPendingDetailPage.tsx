@@ -56,7 +56,7 @@ function IrnDocPageThumb({ jobId, docId, pages, jobKey }: { jobId: string; docId
       <div className="mt-2 flex flex-wrap gap-2">
         {urls.map((u, i) => (
           <button key={i} type="button" onClick={() => setZoom(u)} className="block" title={`Page ${i + 1} — click to enlarge`}>
-            <img src={u} alt={`page ${i + 1}`} className="h-24 w-auto rounded border border-slate-300 object-cover hover:ring-2 hover:ring-indigo-400 dark:border-slate-700" />
+            <img src={u} alt={`page ${i + 1}`} className="h-24 w-auto rounded border border-slate-300 object-cover hover:ring-2 hover:ring-brand-400 dark:border-slate-700" />
           </button>
         ))}
       </div>
@@ -101,7 +101,7 @@ function IrnSupportingDocThumb({
   return (
     <>
       <button type="button" onClick={() => setZoom(true)} className="block" title={`${name} — click to enlarge`}>
-        <img src={url} alt={name} className="h-24 w-auto rounded border border-slate-300 object-cover hover:ring-2 hover:ring-indigo-400 dark:border-slate-700" />
+        <img src={url} alt={name} className="h-24 w-auto rounded border border-slate-300 object-cover hover:ring-2 hover:ring-brand-400 dark:border-slate-700" />
       </button>
       {zoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-6" onClick={() => setZoom(false)}>
@@ -160,7 +160,7 @@ function SignedFileLink({ jobId, jobKey, docRef, name }: { jobId: string; jobKey
 
   if (!url) return <span className="text-xs text-slate-400">{name}…</span>;
   return (
-    <a href={url} target="_blank" rel="noreferrer" className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+    <a href={url} target="_blank" rel="noreferrer" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">
       View {name}
     </a>
   );
@@ -205,13 +205,13 @@ function SignUploadForm({
         placeholder="IRN number"
         value={irnNumber}
         onChange={(e) => setIrnNumber(e.target.value)}
-        className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs outline-none focus:border-brand-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
       />
       <button
         type="button"
         onClick={submit}
         disabled={busy || !file || !irnNumber.trim()}
-        className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
+        className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand-700 hover:bg-brand-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300"
       >
         {busy ? "Uploading…" : "Get DSC + IRN Number"}
       </button>
@@ -271,7 +271,7 @@ export function IrnPendingDetailPage() {
     <PublicIrnShell
       title={`IRN Document Process — ${job.reference}`}
       subtitle={
-        <Link to={`/irn-pending?key=${encodeURIComponent(key)}`} className="text-indigo-600 hover:underline dark:text-indigo-400">
+        <Link to={`/irn-pending?key=${encodeURIComponent(key)}`} className="text-brand-600 hover:underline dark:text-brand-400">
           ← All jobs in IRN Document Process
         </Link>
       }

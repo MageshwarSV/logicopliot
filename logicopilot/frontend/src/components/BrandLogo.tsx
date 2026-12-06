@@ -13,7 +13,7 @@ export function BrandLogo({ dark = false, size = 40, sub }: { dark?: boolean; si
       <img src={BRAND.mark} alt="" style={{ height: size }} className="w-auto select-none" draggable={false} />
       <span className="leading-tight">
         <span className="block text-xl font-semibold tracking-tight text-white">{BRAND.name}</span>
-        {sub && <span className="block text-xs text-indigo-100/80">{sub}</span>}
+        {sub && <span className="block text-xs text-brand-100/80">{sub}</span>}
       </span>
     </span>
   );

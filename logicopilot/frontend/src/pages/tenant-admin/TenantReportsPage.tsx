@@ -72,7 +72,7 @@ export function TenantReportsPage() {
             onClick={() => setActive(r.type)}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
               active === r.type
-                ? "bg-indigo-600 text-white"
+                ? "bg-brand-600 text-white"
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             }`}
           >

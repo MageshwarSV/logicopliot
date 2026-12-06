@@ -52,9 +52,9 @@ const BENEFITS = [
   { Icon: BoltIcon, tone: "text-amber-300", title: "Faster clearance" },
   { Icon: TargetIcon, tone: "text-amber-300", title: "Fewer errors and rejections" },
   { Icon: ChartIcon, tone: "text-amber-200", title: "Handle more shipments" },
-  { Icon: EyeLineIcon, tone: "text-indigo-100", title: "Full visibility" },
+  { Icon: EyeLineIcon, tone: "text-cyan-200", title: "Full visibility" },
   { Icon: LockIcon, tone: "text-amber-300", title: "Compliance built in" },
-  { Icon: PeopleIcon, tone: "text-indigo-50", title: "Your people on real work" },
+  { Icon: PeopleIcon, tone: "text-white", title: "Your people on real work" },
 ];
 
 export function LoginPage() {
@@ -138,17 +138,17 @@ export function LoginPage() {
   return (
     <div className="flex min-h-svh">
       {/* Branding panel */}
-      <div className="relative hidden w-1/2 flex-col justify-between gap-5 overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#3a2fd6] via-[#2d23b8] to-[#2a1a8f] px-14 py-7 [@media(min-height:900px)]:gap-8 [@media(min-height:900px)]:py-10 text-white lg:flex">
+      <div className="relative hidden w-1/2 flex-col justify-between gap-5 overflow-x-hidden overflow-y-auto bg-gradient-to-br from-brand-600 via-brand-800 to-ink px-14 py-7 [@media(min-height:900px)]:gap-8 [@media(min-height:900px)]:py-10 text-white lg:flex">
         {/* Soft waves, top-right and bottom (decoration only). */}
         <svg className="pointer-events-none absolute -right-10 -top-10 h-72 w-[30rem]" viewBox="0 0 480 290" fill="none" aria-hidden>
           <path d="M120 0c40 70 110 120 200 130 70 8 120 40 160 100V0z" fill="url(#lw1)" opacity=".55" />
           <path d="M210 0c30 50 80 85 150 95 50 7 90 30 120 70V0z" fill="url(#lw1)" opacity=".45" />
-          <defs><linearGradient id="lw1" x1="0" y1="0" x2="480" y2="290" gradientUnits="userSpaceOnUse"><stop stopColor="#8b7bff" stopOpacity=".2" /><stop offset="1" stopColor="#c4b5fd" /></linearGradient></defs>
+          <defs><linearGradient id="lw1" x1="0" y1="0" x2="480" y2="290" gradientUnits="userSpaceOnUse"><stop stopColor="#ffffff" stopOpacity=".05" /><stop offset="1" stopColor="#57d0fc" stopOpacity=".55" /></linearGradient></defs>
         </svg>
         <svg className="pointer-events-none absolute bottom-0 right-0 h-36 w-[34rem]" viewBox="0 0 540 160" preserveAspectRatio="none" fill="none" aria-hidden>
           <path d="M0 160c90-10 160-40 240-80 90-45 190-60 300-50v130z" fill="url(#lw2)" opacity=".6" />
           <path d="M120 160c80-6 150-30 220-60 70-30 140-40 200-36v96z" fill="url(#lw2)" opacity=".5" />
-          <defs><linearGradient id="lw2" x1="0" y1="160" x2="540" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#6d5dfc" stopOpacity=".1" /><stop offset="1" stopColor="#a78bfa" /></linearGradient></defs>
+          <defs><linearGradient id="lw2" x1="0" y1="160" x2="540" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#ffffff" stopOpacity=".04" /><stop offset="1" stopColor="#ffffff" stopOpacity=".35" /></linearGradient></defs>
         </svg>
 
         <div className="relative flex items-center gap-3">
@@ -158,15 +158,15 @@ export function LoginPage() {
         <div className="relative">
           <h1 className="max-w-xl text-[2rem] font-bold leading-[1.15] [@media(min-height:900px)]:text-[2.5rem] tracking-tight">
             Every shipment, from email to ERP.{" "}
-            <span className="relative inline-block bg-gradient-to-r from-violet-200 to-fuchsia-200 bg-clip-text text-transparent">
+            <span className="relative inline-block bg-gradient-to-r from-cyan-200 to-accent-200 bg-clip-text text-transparent">
               Automatically.
               <svg className="absolute -bottom-3 left-0 h-3 w-full" viewBox="0 0 300 12" preserveAspectRatio="none" fill="none" aria-hidden>
                 <path d="M2 10C70 3 170 1 298 6" stroke="url(#lsw)" strokeWidth="3" strokeLinecap="round" />
-                <defs><linearGradient id="lsw" x1="0" y1="0" x2="300" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#c4b5fd" stopOpacity="0" /><stop offset=".4" stopColor="#c4b5fd" /><stop offset="1" stopColor="#e9d5ff" stopOpacity=".2" /></linearGradient></defs>
+                <defs><linearGradient id="lsw" x1="0" y1="0" x2="300" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#ff9f5e" stopOpacity="0" /><stop offset=".4" stopColor="#ff9f5e" /><stop offset="1" stopColor="#ffc59c" stopOpacity=".2" /></linearGradient></defs>
               </svg>
             </span>
           </h1>
-          <p className="mt-4 max-w-xl text-[15px] leading-6 [@media(min-height:900px)]:mt-6 [@media(min-height:900px)]:text-[17px] [@media(min-height:900px)]:leading-7 text-indigo-50/95">
+          <p className="mt-4 max-w-xl text-[15px] leading-6 [@media(min-height:900px)]:mt-6 [@media(min-height:900px)]:text-[17px] [@media(min-height:900px)]:leading-7 text-white/95">
             Cargora reads the pre-alert documents, checks every value, and enters the job into your
             ERP. Your team only reviews what needs a decision.
           </p>
@@ -179,14 +179,14 @@ export function LoginPage() {
                 </div>
                 <div>
                   <p className="text-base font-semibold [@media(min-height:900px)]:text-lg">{title}</p>
-                  <p className="text-sm text-indigo-50/90 [@media(min-height:900px)]:text-[15px]">{body}</p>
+                  <p className="text-sm text-white/90 [@media(min-height:900px)]:text-[15px]">{body}</p>
                 </div>
               </div>
             ))}
           </div>
 
           <div className="mt-6 max-w-3xl rounded-2xl border border-white/20 bg-white/[0.08] px-6 py-4 [@media(min-height:900px)]:mt-8 [@media(min-height:900px)]:px-9 [@media(min-height:900px)]:py-6 backdrop-blur-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-50/90">What your business gains</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/90">What your business gains</p>
             <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 xl:grid-cols-2 [@media(min-height:900px)]:mt-4 [@media(min-height:900px)]:gap-y-4">
               {BENEFITS.map(({ Icon, tone, title }) => (
                 <div key={title} className="flex items-center gap-3">
@@ -198,7 +198,7 @@ export function LoginPage() {
           </div>
         </div>
 
-        <p className="relative text-sm text-indigo-50/85">© {new Date().getFullYear() || "2026"} Cargora</p>
+        <p className="relative text-sm text-white/85">© {new Date().getFullYear() || "2026"} Cargora</p>
       </div>
 
       {/* Login form */}
@@ -208,7 +208,7 @@ export function LoginPage() {
             <BrandLogo size={56} />
           </div>
 
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">Welcome back</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-ink">Welcome back</h2>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             Sign in with the account issued to you by your administrator.
           </p>
@@ -249,7 +249,7 @@ export function LoginPage() {
                 type="checkbox"
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-600 dark:bg-slate-800"
+                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-800"
               />
               Remember me
             </label>

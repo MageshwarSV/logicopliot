@@ -8,7 +8,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type SVGProps } f
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { useAuth } from "../../auth/useAuth";
 import * as kb from "../../api/knowledge";
 import type { KbApi, KbChange, KbHome, KbPage, KbPageMeta, KbSearchHit, KbTable } from "../../api/knowledge";
 import {
@@ -16,7 +15,8 @@ import {
   SparklesIcon, TargetIcon, UsersIcon, BriefcaseIcon, ChartBarIcon, CheckBadgeIcon,
 } from "../../components/ui/icons";
 import { formatDateTime } from "../../utils/dateTime";
-import { BrandLogo } from "../../components/BrandLogo";
+import { AppShell } from "../../components/AppShell";
+import { sideHead, sideLink } from "../../components/sideNav";
 
 function BookIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -30,11 +30,11 @@ function BookIcon(props: SVGProps<SVGSVGElement>) {
 const CATEGORY_ICON: Record<string, (p: SVGProps<SVGSVGElement>) => ReactNode> = {
   architecture: LayersIcon, modules: BriefcaseIcon, workflows: ArrowRightIcon, "business-logic": CheckBadgeIcon,
   integrations: CodeIcon, operations: GearIcon, product: DocumentIcon, "user-guides": UsersIcon,
-  business: ChartBarIcon, decisions: TargetIcon, admin: GearIcon,
+  business: ChartBarIcon, decisions: TargetIcon, admin: GearIcon, design: LayersIcon,
 };
 const CATEGORY_TONE: Record<string, string> = {
   architecture: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
-  modules: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300",
+  modules: "bg-brand-50 text-brand-700",
   workflows: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
   "business-logic": "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
   integrations: "bg-teal-50 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300",
@@ -44,12 +44,13 @@ const CATEGORY_TONE: Record<string, string> = {
   business: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
   decisions: "bg-lime-50 text-lime-800 dark:bg-lime-500/10 dark:text-lime-300",
   admin: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  design: "bg-brand-50 text-brand-700",
 };
 const CATEGORY_LABEL: Record<string, string> = {
   architecture: "Architecture", modules: "Modules & Features", workflows: "Workflows",
   "business-logic": "Business Logic & Rules", integrations: "APIs & Integrations", operations: "Deployment & Operations",
   product: "Product Documentation", "user-guides": "User Guides", business: "Business & Marketing",
-  decisions: "Design Decisions", admin: "Admin & Settings",
+  decisions: "Design Decisions", admin: "Admin & Settings", design: "Design System",
 };
 
 function initials(name: string) {
@@ -76,12 +77,11 @@ export function KnowledgeHubPage() {
 // ---------------------------------------------------------------- layout
 
 function KbLayout({ section, children }: { section: string; children: ReactNode }) {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const nav: { to: string; label: string; Icon: (p: SVGProps<SVGSVGElement>) => ReactNode; key: string }[] = [
     { to: "/knowledge", label: "Home", Icon: BookIcon, key: "home" },
-    ...["architecture", "modules", "workflows", "business-logic", "integrations", "operations", "product", "user-guides", "business", "decisions"]
+    ...["architecture", "modules", "workflows", "business-logic", "integrations", "operations", "product", "user-guides", "business", "decisions", "design"]
       .map((c) => ({ to: `/knowledge/c/${c}`, label: CATEGORY_LABEL[c], Icon: CATEGORY_ICON[c], key: `c:${c}` })),
   ];
   const live = [
@@ -90,53 +90,39 @@ function KbLayout({ section, children }: { section: string; children: ReactNode 
     { to: "/knowledge/settings", label: "Settings (.env)", Icon: GearIcon, key: "settings" },
     { to: "/knowledge/changes", label: "Change History", Icon: ClockIcon, key: "changes" },
   ];
-  const linkCls = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${isActive
-      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-900/40"
-      : "text-slate-300 hover:bg-white/5 hover:text-white"}`;
-  return (
-    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex w-64 shrink-0 flex-col bg-[#0f1430] text-white">
-        <Link to="/knowledge" className="flex items-center gap-3 px-5 py-5">
-          <BrandLogo dark size={38} sub="Knowledge Hub" />
-        </Link>
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
-          {nav.map((n) => (
-            <NavLink key={n.key} to={n.to} end={n.key === "home"} className={linkCls}>
-              <n.Icon className="h-4 w-4 shrink-0" />{n.label}
-            </NavLink>
-          ))}
-          <p className="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Read live from the code</p>
-          {live.map((n) => (
-            <NavLink key={n.key} to={n.to} className={linkCls}>
-              <n.Icon className="h-4 w-4 shrink-0" />{n.label}
-            </NavLink>
-          ))}
-          <div className="my-3 border-t border-white/10" />
-          <NavLink to="/knowledge/p/admin/writing-docs" className={linkCls}><GearIcon className="h-4 w-4" />How to write docs</NavLink>
-        </nav>
-        <div className="border-t border-white/10 px-5 py-4 text-xs text-slate-400">
-          <p className="truncate font-medium text-slate-200">{user?.full_name || user?.email}</p>
-          <p>Super Admin</p>
-        </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-          <BookIcon className="h-8 w-8 text-indigo-600 dark:text-indigo-400" />
-          <div className="min-w-0">
-            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Knowledge Hub</h1>
-            <p className="text-xs text-slate-500">Cargora - centralised, versioned and always up-to-date product knowledge</p>
-          </div>
-          <form className="relative ml-auto w-full max-w-md" onSubmit={(e) => { e.preventDefault(); if (q.trim()) navigate(`/knowledge/search?q=${encodeURIComponent(q.trim())}`); }}>
-            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search knowledge (e.g. "ERP flow", "CTH logic")'
-              className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20" />
-          </form>
-          <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-indigo-600 md:block" title="Back to the Cargora app">Cargora app ↗</a>
-        </header>
-        <main className="mx-auto w-full max-w-6xl p-8" data-section={section}>{children}</main>
-      </div>
+  const linkCls = ({ isActive }: { isActive: boolean }) => sideLink(isActive);
+  const menu = (
+    <div className="space-y-0.5">
+      {nav.map((n) => (
+        <NavLink key={n.key} to={n.to} end={n.key === "home"} className={linkCls}>
+          <n.Icon className="h-4 w-4 shrink-0" />{n.label}
+        </NavLink>
+      ))}
+      <p className={sideHead}>Read live from the code</p>
+      {live.map((n) => (
+        <NavLink key={n.key} to={n.to} className={linkCls}>
+          <n.Icon className="h-4 w-4 shrink-0" />{n.label}
+        </NavLink>
+      ))}
+      <div className="my-3 border-t border-white/15" />
+      <NavLink to="/knowledge/p/admin/writing-docs" className={linkCls}><GearIcon className="h-4 w-4" />How to write docs</NavLink>
     </div>
+  );
+  return (
+    <AppShell title="Knowledge Hub" subtitle="Cargora - centralised, versioned and always up-to-date product knowledge"
+      portal="product" portalLabel="Knowledge Hub" menu={menu}
+      actions={
+        <div className="flex items-center gap-3">
+          <form className="relative w-72" onSubmit={(e) => { e.preventDefault(); if (q.trim()) navigate(`/knowledge/search?q=${encodeURIComponent(q.trim())}`); }}>
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search knowledge (e.g. "ERP flow")'
+              className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
+          </form>
+          <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-brand-600 md:block" title="Back to the Cargora app">Cargora app ↗</a>
+        </div>
+      }>
+      <div className="mx-auto w-full max-w-6xl" data-section={section}>{children}</div>
+    </AppShell>
   );
 }
 
@@ -166,7 +152,7 @@ function CategoryPill({ category }: { category: string }) {
 
 function Avatar({ name }: { name: string }) {
   return (
-    <span title={name} className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-indigo-100 text-[10px] font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+    <span title={name} className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-[10px] font-bold text-brand-700 dark:bg-brand-500/20 dark:text-brand-300">
       {initials(name)}
     </span>
   );
@@ -217,9 +203,9 @@ async function drawDiagrams(root: HTMLElement) {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"));
   if (!blocks.length) return;
   const { default: mermaid } = await import("mermaid");
-  const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  const dark = false;              // light mode only (design system)
   mermaid.initialize({
-    startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "base",
+    startOnLoad: false, securityLevel: "strict", theme: "base",
     fontFamily: "inherit",
     // Plain SVG text, not HTML inside the drawing: the sanitizer below keeps SVG text but
     // strips HTML labels, which left every box empty.
@@ -259,8 +245,8 @@ function Markdown({ text }: { text: string }) {
     <div
       ref={ref}
       className="kb-prose max-w-none text-[15px] leading-7 text-slate-700 dark:text-slate-300
-        [&_a]:font-medium [&_a]:text-indigo-600 [&_a]:underline dark:[&_a]:text-indigo-400
-        [&_blockquote]:my-4 [&_blockquote]:border-l-4 [&_blockquote]:border-indigo-300 [&_blockquote]:bg-indigo-50/50 [&_blockquote]:px-4 [&_blockquote]:py-2 dark:[&_blockquote]:bg-indigo-500/5
+        [&_a]:font-medium [&_a]:text-brand-600 [&_a]:underline dark:[&_a]:text-brand-400
+        [&_blockquote]:my-4 [&_blockquote]:border-l-4 [&_blockquote]:border-brand-300 [&_blockquote]:bg-brand-50/50 [&_blockquote]:px-4 [&_blockquote]:py-2 dark:[&_blockquote]:bg-brand-500/5
         [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-[13px] [&_code]:text-slate-800 dark:[&_code]:bg-slate-800 dark:[&_code]:text-slate-200
         [&_h1]:mb-4 [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:text-slate-900 dark:[&_h1]:text-slate-50
         [&_h2]:mb-3 [&_h2]:mt-8 [&_h2]:border-b [&_h2]:border-slate-200 [&_h2]:pb-1 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-slate-900 dark:[&_h2]:border-slate-700 dark:[&_h2]:text-slate-50
@@ -292,7 +278,7 @@ function HomeView() {
   const { data: h, error } = useLoad<KbHome>(kb.getHome, []);
   if (!h) return <Loading error={error} />;
   const stats = [
-    { n: h.counts.documents, label: "Documents", Icon: BookIcon, tone: "from-indigo-50 text-indigo-600 dark:from-indigo-500/10 dark:text-indigo-300" },
+    { n: h.counts.documents, label: "Documents", Icon: BookIcon, tone: "from-brand-50 text-brand-600 dark:from-brand-500/10 dark:text-brand-300" },
     { n: h.counts.modules, label: "Modules", Icon: LayersIcon, tone: "from-violet-50 text-violet-600 dark:from-violet-500/10 dark:text-violet-300" },
     { n: h.counts.api_endpoints, label: "API endpoints", Icon: CodeIcon, tone: "from-sky-50 text-sky-600 dark:from-sky-500/10 dark:text-sky-300" },
     { n: h.counts.db_tables, label: "Database tables", Icon: DatabaseIcon, tone: "from-teal-50 text-teal-600 dark:from-teal-500/10 dark:text-teal-300" },
@@ -300,15 +286,15 @@ function HomeView() {
   const pct = h.completeness;
   return (
     <div className="space-y-6">
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-indigo-100 via-violet-100 to-white p-8 dark:from-indigo-500/15 dark:via-violet-500/10 dark:to-slate-900">
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-brand-100 via-violet-100 to-white p-8 dark:from-brand-500/15 dark:via-violet-500/10 dark:to-slate-900">
         <h2 className="text-3xl font-extrabold text-slate-900 dark:text-white">Cargora Knowledge Hub</h2>
         <p className="mt-2 max-w-2xl text-slate-700 dark:text-slate-300">Single source of truth for our product, technology, business and go-to-market.</p>
         <div className="mt-4 flex flex-wrap gap-4 text-sm font-medium text-slate-700 dark:text-slate-200">
           {["Always up to date", "Version controlled", "Linked to code changes"].map((t) => (
-            <span key={t} className="inline-flex items-center gap-1.5"><span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[11px] text-white">✓</span>{t}</span>
+            <span key={t} className="inline-flex items-center gap-1.5"><span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] text-white">✓</span>{t}</span>
           ))}
         </div>
-        <SparklesIcon className="absolute -right-4 -top-4 h-40 w-40 text-indigo-300/30" />
+        <SparklesIcon className="absolute -right-4 -top-4 h-40 w-40 text-brand-300/30" />
       </section>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
@@ -331,8 +317,8 @@ function HomeView() {
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
         <Card>
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-50"><ClockIcon className="h-5 w-5 text-indigo-600" />Recently Updated</h3>
-            <Link to="/knowledge/changes" className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">Change history →</Link>
+            <h3 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-50"><ClockIcon className="h-5 w-5 text-brand-600" />Recently Updated</h3>
+            <Link to="/knowledge/changes" className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Change history →</Link>
           </div>
           <table className="w-full text-sm">
             <thead className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -341,7 +327,7 @@ function HomeView() {
             <tbody>
               {h.recent.map((r) => (
                 <tr key={r.slug} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="py-2.5"><Link to={`/knowledge/p/${r.slug}`} className="flex items-center gap-2 font-medium text-slate-800 hover:text-indigo-600 dark:text-slate-100"><DocumentIcon className="h-4 w-4 text-indigo-500" />{r.title}</Link></td>
+                  <td className="py-2.5"><Link to={`/knowledge/p/${r.slug}`} className="flex items-center gap-2 font-medium text-slate-800 hover:text-brand-600 dark:text-slate-100"><DocumentIcon className="h-4 w-4 text-brand-500" />{r.title}</Link></td>
                   <td><CategoryPill category={r.category} /></td>
                   <td className="whitespace-nowrap text-slate-500">{formatDateTime(r.updated)}</td>
                   <td>{r.updated_by && <Avatar name={r.updated_by} />}</td>
@@ -390,7 +376,7 @@ function CategoryView() {
           <p className="text-sm text-slate-500">{data.items.length} page(s)</p></div>
       </div>
       {data.items.length === 0 ? (
-        <Card><p className="text-sm text-slate-500">No pages here yet. They are added in <code>logicopilot/docs/knowledge/{category}/</code> with each change - see <Link to="/knowledge/p/admin/writing-docs" className="font-medium text-indigo-600">How to write docs</Link>.</p></Card>
+        <Card><p className="text-sm text-slate-500">No pages here yet. They are added in <code>logicopilot/docs/knowledge/{category}/</code> with each change - see <Link to="/knowledge/p/admin/writing-docs" className="font-medium text-brand-600">How to write docs</Link>.</p></Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {data.items.map((p) => <PageCard key={p.slug} p={p} />)}
@@ -404,7 +390,7 @@ function PageCard({ p }: { p: KbPageMeta }) {
   return (
     <Link to={`/knowledge/p/${p.slug}`} className="group block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
       <div className="mb-2 flex items-center gap-2"><CategoryPill category={p.category} />{p.status === "draft" && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">DRAFT</span>}</div>
-      <h3 className="font-semibold text-slate-900 group-hover:text-indigo-700 dark:text-slate-50">{p.title}</h3>
+      <h3 className="font-semibold text-slate-900 group-hover:text-brand-700 dark:text-slate-50">{p.title}</h3>
       {p.summary && <p className="mt-1 text-sm text-slate-500">{p.summary}</p>}
       <p className="mt-3 flex items-center gap-2 text-xs text-slate-400">{p.updated_by && <Avatar name={p.updated_by} />}Updated {formatDateTime(p.updated)}</p>
     </Link>
@@ -468,7 +454,7 @@ function DatabaseView() {
                   <tbody>{t.columns.map((c) => (
                     <tr key={c.name} className="border-t border-slate-100 dark:border-slate-800">
                       <td className="py-1.5 font-mono">{c.pk ? "🔑 " : ""}{c.name}</td><td className="font-mono text-slate-500">{c.type}</td>
-                      <td>{c.nullable ? "yes" : "no"}</td><td className="font-mono text-indigo-600 dark:text-indigo-400">{c.fk ?? ""}</td>
+                      <td>{c.nullable ? "yes" : "no"}</td><td className="font-mono text-brand-600 dark:text-brand-400">{c.fk ?? ""}</td>
                     </tr>))}</tbody>
                 </table>
               </div>
@@ -554,10 +540,10 @@ function ChangesView() {
         </label>
         <span className="self-center text-xs text-slate-500">{shown.length} change(s)</span>
       </div>
-      <ol className="relative space-y-3 border-l-2 border-indigo-100 pl-6 dark:border-indigo-500/20">
+      <ol className="relative space-y-3 border-l-2 border-brand-100 pl-6 dark:border-brand-500/20">
         {shown.map((c) => (
           <li key={c.hash} className="relative">
-            <span className="absolute -left-[31px] top-4 h-3 w-3 rounded-full border-2 border-white bg-indigo-500 dark:border-slate-950" />
+            <span className="absolute -left-[31px] top-4 h-3 w-3 rounded-full border-2 border-white bg-brand-500 dark:border-slate-950" />
             <Card className="p-4">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <Avatar name={c.author} /><span className="font-medium text-slate-700 dark:text-slate-200">{c.author}</span>
@@ -594,8 +580,8 @@ function SearchView() {
                   {r.category && <CategoryPill category={r.category} />}
                 </div>
                 {r.type === "page" && r.slug
-                  ? <Link to={`/knowledge/p/${r.slug}`} className="mt-1 block font-semibold text-indigo-700 hover:underline dark:text-indigo-300">{r.title}</Link>
-                  : <Link to={r.type === "table" ? "/knowledge/database" : "/knowledge/apis"} className="mt-1 block font-mono text-sm font-semibold text-indigo-700 hover:underline dark:text-indigo-300">{r.title}</Link>}
+                  ? <Link to={`/knowledge/p/${r.slug}`} className="mt-1 block font-semibold text-brand-700 hover:underline dark:text-brand-300">{r.title}</Link>
+                  : <Link to={r.type === "table" ? "/knowledge/database" : "/knowledge/apis"} className="mt-1 block font-mono text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300">{r.title}</Link>}
                 {r.snippet && <p className="mt-1 text-sm text-slate-500">{r.snippet}</p>}
               </Card>
             </li>

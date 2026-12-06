@@ -66,7 +66,7 @@ function parsePattern(p: string | null | undefined): { mode: ValidationMode; len
 }
 
 const INPUT =
-  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:ring-indigo-500/20";
+  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:ring-brand-500/20";
 const AREA = `${INPUT} font-mono text-xs leading-relaxed`;
 const LABEL = "mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300";
 const HELP = "mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400";
@@ -84,7 +84,7 @@ function Row({ label, help, children }: { label: string; help?: ReactNode; child
 function Check({ checked, onChange, label, help }: { checked: boolean; onChange: (v: boolean) => void; label: string; help?: string }) {
   return (
     <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800/60">
-      <input type="checkbox" className="mt-0.5 h-4 w-4 accent-indigo-600" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>
         <span className="font-medium text-slate-800 dark:text-slate-100">{label}</span>
         {help && <span className="block text-[11px] text-slate-500 dark:text-slate-400">{help}</span>}
@@ -384,7 +384,7 @@ export function TemplateFieldEditor({
       ) : (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+            <span className="rounded-full bg-brand-50 px-2.5 py-1 font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
               {kind === "mark" ? `Box on ${doc?.name ?? "a document"}` : `Custom field · ${cfKind || "hardcoded"}`}
             </span>
             {heading}
@@ -400,7 +400,7 @@ export function TemplateFieldEditor({
                   onClick={() => setSection(s.key)}
                   className={`rounded-lg px-3 py-2 text-left text-sm transition-colors ${
                     section === s.key
-                      ? "bg-indigo-600 font-semibold text-white"
+                      ? "bg-brand-600 font-semibold text-white"
                       : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                   }`}
                 >
@@ -462,7 +462,7 @@ export function TemplateFieldEditor({
                               else if (t === "text") { set("date_picker", false); set("fixed_options", []); }
                               else { set("date_picker", false); if (!(v("fixed_options") as string[] | null)?.length) set("fixed_options", ["Option 1"]); }
                             }}
-                            className={`rounded-lg border px-3 py-1.5 text-sm ${cur === t ? "border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 dark:border-slate-700"}`}
+                            className={`rounded-lg border px-3 py-1.5 text-sm ${cur === t ? "border-brand-500 bg-brand-50 font-semibold text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 dark:border-slate-700"}`}
                           >
                             {t === "text" ? "Text" : t === "dropdown" ? "Dropdown list" : "Date"}
                           </button>
@@ -503,7 +503,7 @@ export function TemplateFieldEditor({
                           key={m}
                           type="button"
                           onClick={() => setValidation({ ...vmode, mode: m })}
-                          className={`rounded-lg border px-3 py-1.5 text-sm ${vmode.mode === m ? "border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 dark:border-slate-700"}`}
+                          className={`rounded-lg border px-3 py-1.5 text-sm ${vmode.mode === m ? "border-brand-500 bg-brand-50 font-semibold text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 dark:border-slate-700"}`}
                         >
                           {m === "none" ? "No check" : m === "alnum" ? "Letters & digits" : m[0].toUpperCase() + m.slice(1)}
                         </button>
@@ -610,7 +610,7 @@ export function TemplateFieldEditor({
                         const sel = ((v("sync_field_ids") as string[] | null) ?? []).includes(c.id);
                         return (
                           <label key={c.id} className="flex items-center gap-2 text-sm">
-                            <input type="checkbox" className="accent-indigo-600" checked={sel} onChange={(e) => {
+                            <input type="checkbox" className="accent-brand-600" checked={sel} onChange={(e) => {
                               const cur = (v("sync_field_ids") as string[] | null) ?? [];
                               set("sync_field_ids", e.target.checked ? [...cur, c.id] : cur.filter((x) => x !== c.id));
                             }} />
@@ -752,7 +752,7 @@ function ReadingSection({ mark, v, set, onFix }: {
           <input className={INPUT} value={asStr(v("value_format_hint"))} onChange={(e) => set("value_format_hint", nullIfBlank(e.target.value))} />
         </Row>
       </div>
-      <Row label="AI extraction prompt" help={<>The instruction the AI follows to read this field. <button type="button" className="font-semibold text-indigo-600 hover:underline" onClick={onFix}>Get an AI suggestion</button></>}>
+      <Row label="AI extraction prompt" help={<>The instruction the AI follows to read this field. <button type="button" className="font-semibold text-brand-600 hover:underline" onClick={onFix}>Get an AI suggestion</button></>}>
         <textarea className={AREA} rows={6} value={asStr(v("extraction_prompt"))} onChange={(e) => set("extraction_prompt", nullIfBlank(e.target.value))} />
       </Row>
       <Row label="Format rule (Data Transformation)" help="Applied after reading, e.g. remove spaces and hyphens, company name only, 3 letters else blank.">
@@ -814,7 +814,7 @@ function KindSection({ group, cf, v, set, labels }: {
             ["composite", "Join other fields"],
           ].map(([k, label]) => (
             <button key={k} type="button" onClick={() => set("kind", k)}
-              className={`rounded-lg border px-3 py-1.5 text-sm ${kind === k ? "border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 dark:border-slate-700"}`}>
+              className={`rounded-lg border px-3 py-1.5 text-sm ${kind === k ? "border-brand-500 bg-brand-50 font-semibold text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 dark:border-slate-700"}`}>
               {label}
             </button>
           ))}
@@ -836,7 +836,7 @@ function KindSection({ group, cf, v, set, labels }: {
             <div className="flex flex-wrap gap-2">
               {group.documents.map((d) => (
                 <label key={d.id} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-sm dark:border-slate-700">
-                  <input type="checkbox" className="accent-indigo-600" checked={sources.includes(d.id)}
+                  <input type="checkbox" className="accent-brand-600" checked={sources.includes(d.id)}
                     onChange={(e) => set("source_document_ids", e.target.checked ? [...sources, d.id] : sources.filter((x) => x !== d.id))} />
                   {d.name}
                 </label>
@@ -1059,14 +1059,14 @@ function CrossCheckSection({ group, mark, cf, v, set, onChanged }: {
           {mark
             ? group.documents.filter((d) => d.id !== mark.document_id).map((d) => (
                 <label key={d.id} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" className="accent-indigo-600" checked={pick.includes(d.id)}
+                  <input type="checkbox" className="accent-brand-600" checked={pick.includes(d.id)}
                     onChange={(e) => setPick(e.target.checked ? [...pick, d.id] : pick.filter((x) => x !== d.id))} />
                   {d.name}
                 </label>
               ))
             : group.documents.flatMap((d) => d.marks.filter((m) => m.width > 0).map((m) => (
                 <label key={m.id} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" className="accent-indigo-600" checked={pick.includes(m.id)}
+                  <input type="checkbox" className="accent-brand-600" checked={pick.includes(m.id)}
                     onChange={(e) => setPick(e.target.checked ? [...pick, m.id] : pick.filter((x) => x !== m.id))} />
                   {fieldName(m)} <span className="text-slate-400">· {d.name}</span>
                 </label>

@@ -9,6 +9,8 @@ import { DataTable, type Column } from "../../components/ui/DataTable";
 import { Pagination } from "../../components/ui/Pagination";
 import * as dupApi from "../../api/duplicateEmails";
 import { formatDateTime } from "../../utils/dateTime";
+import { Tabs } from "../../components/ui/Tabs";
+import { ModeIcon } from "../../components/ModeIcon";
 
 /** "14 Nov, 10:35 AM" - the app's one date format (utils/dateTime), the same on every machine. */
 function when(iso: string | null): string {
@@ -57,7 +59,7 @@ function rangeFor(key: QuickKey): { from: string; to: string } {
 }
 
 const FIELD =
-  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
+  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-brand-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
 
 const ALL = "__all__";
 
@@ -262,7 +264,7 @@ export function DuplicateEmailsPage() {
           {r.original_job_id ? (
             <Link
               to={`/jobs/${r.original_job_id}`}
-              className="font-mono text-indigo-600 underline decoration-dotted underline-offset-2 hover:text-indigo-700 dark:text-indigo-400"
+              className="font-mono text-brand-600 underline decoration-dotted underline-offset-2 hover:text-brand-700 dark:text-brand-400"
             >
               {r.original_reference ?? "open"}
             </Link>
@@ -324,12 +326,6 @@ export function DuplicateEmailsPage() {
     },
   ];
 
-  const tabCls = (on: boolean) =>
-    `flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium ${
-      on
-        ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
-        : "text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-    }`;
 
   return (
     <AppShell title="Duplicate Jobs">
@@ -420,7 +416,7 @@ export function DuplicateEmailsPage() {
           <button
             type="button"
             onClick={reset}
-            className="pb-2 text-sm text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+            className="pb-2 text-sm text-brand-600 hover:text-brand-700 dark:text-brand-400"
           >
             Reset
           </button>
@@ -428,27 +424,17 @@ export function DuplicateEmailsPage() {
       </Card>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        {modes.length > 0 && (<>
-          <button type="button" className={tabCls(modeTab === ALL)} onClick={() => setModeTab(ALL)}>
-            All
-            <span className="rounded-full bg-indigo-100 px-1.5 text-[11px] text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-              {filtered.length}
-            </span>
-          </button>
-          {modes.map((m) => (
-            <button key={m} type="button" className={tabCls(modeTab === m)} onClick={() => setModeTab(m)}>
-              {m}
-              <span className="rounded-full bg-slate-100 px-1.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                {filtered.filter((r) => r.mode === m).length}
-              </span>
-            </button>
-          ))}
-        </>)}
+        {modes.length > 0 && (
+          <Tabs value={modeTab} onChange={setModeTab} items={[
+            { key: ALL, label: "All", count: filtered.length },
+            ...modes.map((m) => ({ key: m, label: m, icon: <ModeIcon mode={m} />, count: filtered.filter((r) => r.mode === m).length })),
+          ]} />
+        )}
         <div className="ml-auto inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist" aria-label="View">
           {(["pending", "archived"] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
               className={`rounded-md px-3 py-1 text-sm font-medium ${view === v
-                ? "bg-indigo-600 text-white"
+                ? "bg-brand-600 text-white"
                 : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
               {v === "pending" ? "Pending" : "Archived"}
             </button>
@@ -484,7 +470,7 @@ export function DuplicateEmailsPage() {
                 <select
                   value={pageSize}
                   onChange={(e) => setPageSize(Number(e.target.value))}
-                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-slate-700 outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                 >
                   {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>

@@ -46,7 +46,7 @@ export function ErpUiPicker({ workbookId, onAdded, onError }: {
   };
 
   return (
-    <div className="mb-2 rounded-lg border border-indigo-100 bg-indigo-50/50 p-2 text-[11px] text-slate-600 dark:border-indigo-500/20 dark:bg-indigo-500/5 dark:text-slate-300">
+    <div className="mb-2 rounded-lg border border-brand-100 bg-brand-50/50 p-2 text-[11px] text-slate-600 dark:border-brand-500/20 dark:bg-brand-500/5 dark:text-slate-300">
       <p className="mb-1">Fields the ERP UI script picks on screen, not in the Excel.</p>
       {scripts === null && <p className="text-slate-400">Loading scripts…</p>}
       {scripts?.length === 0 && <p className="text-slate-400">This customer has no ERP script yet - add fields with "+ Add new field".</p>}
@@ -62,7 +62,7 @@ export function ErpUiPicker({ workbookId, onAdded, onError }: {
             <p className="mb-1 truncate text-slate-400" title={chosen.not_in_excel.join(", ")}>Uses: {chosen.not_in_excel.join(", ")}</p>
           )}
           <button type="button" disabled={busy || !pick} onClick={() => void run()}
-            className="rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
+            className="rounded bg-brand-600 px-2 py-1 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-50">
             {busy ? "Reading…" : "Pick up from ERP script"}
           </button>
         </>

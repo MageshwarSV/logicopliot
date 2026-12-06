@@ -39,7 +39,7 @@ export function ActionMenu({ label, items }: { label: string; items: ActionItem[
     <>
       <button ref={btn} type="button" aria-label={label} aria-haspopup="menu" aria-expanded={!!pos}
         onClick={() => (pos ? setPos(null) : open())}
-        className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 ${pos ? "border-indigo-400 ring-2 ring-indigo-100 dark:ring-indigo-500/20" : "border-slate-200 dark:border-slate-700"}`}>
+        className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 ${pos ? "border-brand-400 ring-2 ring-brand-100 dark:ring-brand-500/20" : "border-slate-200 dark:border-slate-700"}`}>
         <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
       </button>
       {pos && createPortal(

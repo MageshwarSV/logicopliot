@@ -165,7 +165,7 @@ export function CustomerListPage() {
               <p className="text-xs text-slate-400">Checking mailbox…</p>
             ) : mailStatus.ok ? (
               <p className="text-xs text-slate-500">
-                Connected to <span className="font-medium text-indigo-600 dark:text-indigo-400">{mailStatus.user}</span> ·{" "}
+                Connected to <span className="font-medium text-brand-600 dark:text-brand-400">{mailStatus.user}</span> ·{" "}
                 {mailStatus.unseen} unread of {mailStatus.total}
               </p>
             ) : (
@@ -243,7 +243,7 @@ export function CustomerListPage() {
               </div>
               {c.pull_email ? (
                 <p className="text-xs text-slate-500">
-                  Mail: <span className="font-medium text-indigo-600 dark:text-indigo-400">{c.pull_email}</span>
+                  Mail: <span className="font-medium text-brand-600 dark:text-brand-400">{c.pull_email}</span>
                   {c.pull_operator_id ? (
                     <> · to <span className="font-medium text-emerald-600 dark:text-emerald-400">{operatorName(c.pull_operator_id) ?? "operator"}</span></>
                   ) : (
@@ -287,7 +287,7 @@ export function CustomerListPage() {
                 {operators.map((o) => (
                   <label
                     key={o.id}
-                    className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm ${operatorId === o.id ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"}`}
+                    className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm ${operatorId === o.id ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"}`}
                   >
                     <input type="radio" name="op" checked={operatorId === o.id} onChange={() => setOperatorId(o.id)} />
                     <span className="min-w-0">

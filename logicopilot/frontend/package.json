@@ -7,12 +7,16 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "design-check": "bash ../deploy/design-check.sh",
+    "design-debt": "bash ../deploy/design-check.sh --all"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
     "axios": "^1.18.1",
     "dompurify": "3.4.18",
     "html-to-image": "1.11.11",
+    "lucide-react": "^1.88.0",
     "marked": "18.2.0",
     "mermaid": "11.4.1",
     "pdf-lib": "1.17.1",

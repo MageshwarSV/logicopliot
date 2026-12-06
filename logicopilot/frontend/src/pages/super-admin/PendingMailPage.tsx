@@ -120,7 +120,7 @@ export function PendingMailPage() {
                     href={pendingMailApi.pendingAttachmentUrl(row.id, a.path)}
                     target="_blank"
                     rel="noreferrer"
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-300"
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:border-brand-300 hover:text-brand-700 dark:border-slate-700 dark:text-slate-300"
                   >
                     {a.name}
                   </a>

@@ -146,7 +146,7 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
 
             {uploads.length > 0 && (
               <details className="mt-4">
-                <summary className="cursor-pointer text-sm font-medium text-indigo-700 dark:text-indigo-300">Upload history ({uploads.length})</summary>
+                <summary className="cursor-pointer text-sm font-medium text-brand-700 dark:text-brand-300">Upload history ({uploads.length})</summary>
                 <div className="mt-2 overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="text-slate-500">
@@ -185,7 +185,7 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
             <div className="flex items-center gap-3">
               <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">CTH codes</h2>
               {data && (
-                <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-sm font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+                <span className="rounded-lg bg-brand-50 px-2.5 py-1 text-sm font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
                   {data.total.toLocaleString()} {query ? "matching" : ""}
                 </span>
               )}
@@ -210,7 +210,7 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="bg-indigo-50/60 text-slate-800 dark:bg-slate-800/60 dark:text-slate-200">
+                <tr className="bg-slate-50 text-slate-600">
                   <th className="w-20 px-6 py-3 font-semibold">S.No</th>
                   <th className="px-4 py-3 font-semibold">CTH</th>
                   <th className="px-4 py-3 font-semibold">Description</th>
@@ -295,7 +295,7 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
             )}
             {(preview.examples_deactivated.length > 0 || preview.examples_changed.length > 0 || preview.examples_added.length > 0) && (
               <details>
-                <summary className="cursor-pointer text-indigo-700 dark:text-indigo-300">Examples</summary>
+                <summary className="cursor-pointer text-brand-700 dark:text-brand-300">Examples</summary>
                 <div className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
                   {preview.examples_added.length > 0 && <p><b>New:</b> {preview.examples_added.join(", ")}</p>}
                   {preview.examples_deactivated.length > 0 && <p><b>Become inactive:</b> {preview.examples_deactivated.join(", ")}</p>}
@@ -317,7 +317,7 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
 }
 
 const TONES: Record<string, string> = {
-  indigo: "text-indigo-700 dark:text-indigo-300",
+  indigo: "text-brand-700 dark:text-brand-300",
   emerald: "text-emerald-700 dark:text-emerald-300",
   amber: "text-amber-700 dark:text-amber-300",
   rose: "text-rose-700 dark:text-rose-300",

@@ -55,7 +55,7 @@ export function ExcelSheetModal({
                 onClick={() => setActive(i)}
                 className={`shrink-0 rounded-md px-2.5 py-1 text-xs ${
                   i === active
-                    ? "bg-indigo-100 font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
+                    ? "bg-brand-100 font-medium text-brand-700 dark:bg-brand-500/20 dark:text-brand-200"
                     : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
@@ -187,7 +187,7 @@ export function UnclassifiedExcelFiles({
               <span className="min-w-0 flex-1 truncate" title={f.original_filename}>{f.original_filename}</span>
               {f.used_for && (
                 <span
-                  className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+                  className="shrink-0 rounded bg-brand-100 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-500/20 dark:text-brand-300"
                   title="Read for this field's values - see the field on the job screen"
                 >
                   {f.used_for}
@@ -197,7 +197,7 @@ export function UnclassifiedExcelFiles({
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setViewing(f)}
-                className="text-xs text-indigo-600 hover:underline"
+                className="text-xs text-brand-600 hover:underline"
               >
                 Preview
               </button>

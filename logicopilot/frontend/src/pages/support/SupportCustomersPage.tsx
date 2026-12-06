@@ -52,11 +52,11 @@ export function SupportCustomersPage() {
                     <td className={T.tdRight}>{r.jobs}</td>
                     <td className={`${T.tdRight} text-emerald-700 dark:text-emerald-300`}>{r.submitted}</td>
                     <td className={`${T.tdRight} ${r.failed ? "font-semibold text-rose-600 dark:text-rose-400" : ""}`}>{r.failed}</td>
-                    <td className={`${T.tdRight} text-sky-700 dark:text-sky-300`}>{r.in_progress}</td>
+                    <td className={`${T.tdRight} text-cyan-700 dark:text-cyan-300`}>{r.in_progress}</td>
                     <td className={T.td}>{r.open_issues ? <Badge tone="red">{r.open_issues} open</Badge> : <Badge tone="green">None</Badge>}</td>
                     <td className={`${T.td} whitespace-nowrap`}>{formatWhen(r.last_job_at)}</td>
                     <td className={`${T.td} text-right`}>
-                      <Link to={`/support/jobs?customer=${r.tenant_id}&period=${period}`} className="text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300">View jobs →</Link>
+                      <Link to={`/support/jobs?customer=${r.tenant_id}&period=${period}`} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">View jobs →</Link>
                     </td>
                   </tr>
                 ))}

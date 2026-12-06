@@ -40,12 +40,12 @@ const GROUP_THEME: Record<Group, {
   heading: string; cardTop: string; boxBg: string; boxBorder: string; boxHover: string; number: string;
 }> = {
   pending: {
-    heading: "text-indigo-700 dark:text-indigo-300",
-    cardTop: "border-t-4 border-t-indigo-400 dark:border-t-indigo-500",
-    boxBg: "bg-indigo-50/70 dark:bg-indigo-500/10",
-    boxBorder: "border-indigo-100 dark:border-indigo-500/20",
-    boxHover: "hover:border-indigo-400 dark:hover:border-indigo-400",
-    number: "text-indigo-900 dark:text-indigo-100",
+    heading: "text-brand-700 dark:text-brand-300",
+    cardTop: "border-t-4 border-t-brand-400 dark:border-t-brand-500",
+    boxBg: "bg-brand-50/70 dark:bg-brand-500/10",
+    boxBorder: "border-brand-100 dark:border-brand-500/20",
+    boxHover: "hover:border-brand-400 dark:hover:border-brand-400",
+    number: "text-brand-900 dark:text-brand-100",
   },
   eta: {
     heading: "text-teal-700 dark:text-teal-300",

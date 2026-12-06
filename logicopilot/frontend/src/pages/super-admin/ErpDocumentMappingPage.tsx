@@ -146,7 +146,7 @@ function SampleCanvas({
       ))}
       {draft && (
         <div
-          className="absolute rounded-sm border-2 border-dashed border-indigo-600 bg-indigo-500/10"
+          className="absolute rounded-sm border-2 border-dashed border-brand-600 bg-brand-500/10"
           style={{ left: `${Math.min(draft.x0, draft.x1) * 100}%`, top: `${Math.min(draft.y0, draft.y1) * 100}%`,
             width: `${Math.abs(draft.x1 - draft.x0) * 100}%`, height: `${Math.abs(draft.y1 - draft.y0) * 100}%` }}
         />
@@ -278,12 +278,12 @@ export function ErpDocumentMappingPage() {
 
         {!groupId && (
           <Card className="p-10 text-center text-sm text-slate-500">
-            No customer template chosen yet. <Link className="text-indigo-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
+            No customer template chosen yet. <Link className="text-brand-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
           </Card>
         )}
         {groupId && !customer?.workbook && customers.length > 0 && (
           <Card className="p-10 text-center text-sm text-slate-500">
-            This customer has no ERP workbook yet. <Link className="text-indigo-600 underline" to={`/super-admin/onboarding/erp-fields?customer=${groupId}`}>Do Step 1 first</Link>.
+            This customer has no ERP workbook yet. <Link className="text-brand-600 underline" to={`/super-admin/onboarding/erp-fields?customer=${groupId}`}>Do Step 1 first</Link>.
           </Card>
         )}
         {loading && <Card className="p-10 text-center text-sm text-slate-500">Loading…</Card>}
@@ -302,11 +302,11 @@ export function ErpDocumentMappingPage() {
                       key={d.id}
                       type="button"
                       onClick={() => setDocId(d.id)}
-                      className={`flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${on ? "bg-indigo-50 ring-1 ring-indigo-200 dark:bg-indigo-500/10 dark:ring-indigo-500/30" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
+                      className={`flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${on ? "bg-brand-50 ring-1 ring-brand-200 dark:bg-brand-500/10 dark:ring-brand-500/30" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
                     >
                       <span className="text-lg">{DOC_ICON(d.name)}</span>
                       <span className="min-w-0 flex-1">
-                        <span className={`block truncate font-semibold ${on ? "text-indigo-700 dark:text-indigo-300" : "text-slate-700 dark:text-slate-200"}`}>{d.name}</span>
+                        <span className={`block truncate font-semibold ${on ? "text-brand-700 dark:text-brand-300" : "text-slate-700 dark:text-slate-200"}`}>{d.name}</span>
                         <span className="block text-[11px] text-slate-400">{d.sample ? `${d.sample.page_count} page${d.sample.page_count === 1 ? "" : "s"}` : "no sample yet"}</span>
                       </span>
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${c.total && c.done === c.total ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
@@ -363,7 +363,7 @@ export function ErpDocumentMappingPage() {
                     <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 p-12 text-center dark:border-slate-700">
                       <p className="text-base font-semibold text-slate-800 dark:text-slate-100">No sample {doc.name} yet</p>
                       <p className="text-sm text-slate-500">Samples are uploaded in Step 0, together with the ERP Excel.</p>
-                      <Link to={`/super-admin/onboarding/start?customer=${groupId}`} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Upload it in Step 0</Link>
+                      <Link to={`/super-admin/onboarding/start?customer=${groupId}`} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500">Upload it in Step 0</Link>
                     </div>
                   ) : (
                     <>
@@ -427,7 +427,7 @@ export function ErpDocumentMappingPage() {
                 );
               })()}
               {docFields.length === 0 && (
-                <p className="text-sm text-slate-500">No Document fields on this document. Put them on it in <Link className="text-indigo-600 underline" to={`/super-admin/onboarding/erp-fields?customer=${groupId}`}>Step 1</Link>.</p>
+                <p className="text-sm text-slate-500">No Document fields on this document. Put them on it in <Link className="text-brand-600 underline" to={`/super-admin/onboarding/erp-fields?customer=${groupId}`}>Step 1</Link>.</p>
               )}
               <div className="flex max-h-[62vh] flex-col gap-1 overflow-y-auto pr-1">
                 {docFields.length > 0 && shownFields.length === 0 && (
@@ -446,7 +446,7 @@ export function ErpDocumentMappingPage() {
                       key={f.id}
                       onClick={() => { setSelected(on ? null : f.id); if (f.mark && f.mark.page !== page) setPage(f.mark.page); }}
                       title={f.samples.length ? `Excel: ${f.samples.join(" · ")}` : undefined}
-                      className={`cursor-pointer rounded-md border px-2 py-1.5 text-sm ${on ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-500/30" : "border-slate-200 hover:border-slate-300 dark:border-slate-700"}`}
+                      className={`cursor-pointer rounded-md border px-2 py-1.5 text-sm ${on ? "border-brand-500 ring-2 ring-brand-200 dark:ring-brand-500/30" : "border-slate-200 hover:border-slate-300 dark:border-slate-700"}`}
                     >
                       <div className="flex items-center gap-2">
                         {f.mark
@@ -489,7 +489,7 @@ export function ErpDocumentMappingPage() {
                               Clear box
                             </button>
                             <Link to={`/super-admin/onboarding/prompts?customer=${groupId}`}
-                              className="font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+                              className="font-semibold text-brand-600 hover:underline dark:text-brand-300"
                               title="How this value is read - prompt, label variations, format rule and a test - is Step 3">
                               Reading &amp; test → Step 3
                             </Link>

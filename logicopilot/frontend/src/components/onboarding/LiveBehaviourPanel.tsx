@@ -97,10 +97,10 @@ export function LiveBehaviourPanel({ groupId, erpFieldId, category, mode, sample
   const inputType = options.length ? "dropdown" : v("date_picker") ? "date" : "text";
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 dark:border-indigo-500/20 dark:bg-indigo-500/5">
+    <div className="flex flex-col gap-4 rounded-xl border border-brand-100 bg-brand-50/30 p-4 dark:border-brand-500/20 dark:bg-brand-500/5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">How it behaves <span className="font-normal text-slate-400">· live field {live.label_name}</span></p>
-        <button type="button" className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => setEditor("all")}>
+        <button type="button" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => setEditor("all")}>
           Advanced settings…
         </button>
       </div>
@@ -174,10 +174,10 @@ export function LiveBehaviourPanel({ groupId, erpFieldId, category, mode, sample
       )}
       {category === "document" && (
         <div className="flex flex-wrap gap-3 text-xs">
-          <button type="button" className="font-medium text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => setEditor("crosscheck")}>
+          <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => setEditor("crosscheck")}>
             Cross-document checks…
           </button>
-          <Link to={`/super-admin/onboarding/prompts?customer=${groupId}`} className="font-medium text-indigo-600 hover:underline dark:text-indigo-300">
+          <Link to={`/super-admin/onboarding/prompts?customer=${groupId}`} className="font-medium text-brand-600 hover:underline dark:text-brand-300">
             Reading prompt &amp; format rule → Step 3
           </Link>
         </div>
@@ -214,7 +214,7 @@ function RenameRow({ groupId, fieldRef, name, beforeSave, onDone, onError }: {
     return (
       <p className="text-xs text-slate-500">
         Parameter name <span className="font-mono text-slate-700 dark:text-slate-200">{name}</span>{" "}
-        <button type="button" className="text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => setOpen(true)}>rename…</button>
+        <button type="button" className="text-brand-600 hover:underline dark:text-brand-300" onClick={() => setOpen(true)}>rename…</button>
       </p>
     );
   }
@@ -328,8 +328,8 @@ function FormulaPieces({ live, group, value, set, samples }: {
         </div>
       ))}
       <div className="flex gap-3">
-        <button type="button" className="font-medium text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => update([...pieces, ""], [...seps, " "])}>+ Field</button>
-        <button type="button" className="font-medium text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => update([...pieces, { fixed: "" }], [...seps, " "])}>+ Fixed text</button>
+        <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => update([...pieces, ""], [...seps, " "])}>+ Field</button>
+        <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => update([...pieces, { fixed: "" }], [...seps, " "])}>+ Fixed text</button>
       </div>
       {pieces.length > 0 && (
         <p className="rounded-lg bg-white px-2 py-1.5 font-mono text-slate-700 dark:bg-slate-900 dark:text-slate-200">

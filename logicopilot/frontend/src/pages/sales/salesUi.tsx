@@ -12,20 +12,20 @@ export const STAGE_LABEL: Record<Stage, string> = {
   demo: "Demo done", pilot: "Pilot", won: "Won", lost: "Lost",
 };
 const STAGE_CLS: Record<Stage, string> = {
-  new: "bg-slate-100 text-slate-700", called: "bg-sky-50 text-sky-700", qualified: "bg-indigo-50 text-indigo-700",
-  appointment: "bg-violet-50 text-violet-700", demo: "bg-fuchsia-50 text-fuchsia-700", pilot: "bg-teal-50 text-teal-700",
+  new: "bg-slate-100 text-slate-700", called: "bg-cyan-50 text-cyan-700", qualified: "bg-brand-50 text-brand-700",
+  appointment: "bg-brand-50 text-brand-700", demo: "bg-accent-50 text-accent-700", pilot: "bg-teal-50 text-teal-700",
   won: "bg-emerald-50 text-emerald-700", lost: "bg-rose-50 text-rose-700",
 };
 const TEMP_CLS: Record<string, string> = {
-  hot: "bg-rose-50 text-rose-600", warm: "bg-amber-50 text-amber-700", cold: "bg-sky-50 text-sky-700",
+  hot: "bg-rose-50 text-rose-600", warm: "bg-amber-50 text-amber-700", cold: "bg-cyan-50 text-cyan-700",
 };
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 export const inputCls =
-  "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-100";
+  "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100";
 export const labelCls = "mb-1.5 block text-sm font-medium text-slate-700";
 const btnBase = "inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-semibold transition disabled:opacity-50";
-export const btnPrimary = `${btnBase} bg-violet-600 text-white shadow-sm hover:bg-violet-700 active:bg-violet-800`;
+export const btnPrimary = `${btnBase} bg-brand-600 text-white shadow-sm hover:bg-brand-700 active:bg-brand-800`;
 export const btnGood = `${btnBase} bg-emerald-50 text-emerald-700 hover:bg-emerald-100`;
 export const btnBad = `${btnBase} bg-rose-50 text-rose-600 hover:bg-rose-100`;
 export const btnSoft = `${btnBase} bg-slate-100 text-slate-800 hover:bg-slate-200`;
@@ -76,7 +76,7 @@ export function Chip({ active, onClick, children }: { active: boolean; onClick: 
   return (
     <button type="button" onClick={onClick}
             className={cx("inline-flex h-10 shrink-0 items-center rounded-full px-4 text-sm font-medium transition",
-              active ? "bg-violet-600 text-white shadow-sm" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50")}>
+              active ? "bg-brand-600 text-white shadow-sm" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50")}>
       {children}
     </button>
   );

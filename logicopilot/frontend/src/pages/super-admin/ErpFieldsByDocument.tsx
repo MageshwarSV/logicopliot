@@ -14,8 +14,8 @@ type Props = {
 };
 
 const GROUP_TONE: Record<FieldItem["kind"], string> = {
-  document: "bg-sky-50 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300",
-  job: "bg-indigo-50 text-indigo-800 dark:bg-indigo-500/10 dark:text-indigo-300",
+  document: "bg-cyan-50 text-cyan-800 dark:bg-cyan-500/10 dark:text-cyan-300",
+  job: "bg-brand-50 text-brand-800 dark:bg-brand-500/10 dark:text-brand-300",
   missing: "bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300",
 };
 
@@ -120,7 +120,7 @@ export function ErpFieldsByDocument({ view, draft, setRule, editColumn }: Props)
                     const m = fieldMand(f);
                     const setAll = (on: boolean) => f.targets.forEach((t) => setRule(t.key, { required: on, off: false }));
                     return (
-                      <tr key={f.label} className="border-b border-slate-100 align-top hover:bg-indigo-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40">
+                      <tr key={f.label} className="border-b border-slate-100 align-top hover:bg-brand-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40">
                         <td className="px-3 py-3 text-center text-xs tabular-nums text-slate-400">{sno}</td>
                         <td className="px-3 py-3">
                           <p className="font-semibold text-slate-900 dark:text-slate-50">{f.display}</p>
@@ -134,7 +134,7 @@ export function ErpFieldsByDocument({ view, draft, setRule, editColumn }: Props)
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t.sheet}</span>
                                 {t.column && <span className="font-mono text-[11px] text-slate-400">{t.column}</span>}
                                 <button type="button" onClick={() => editColumn(t.key)} title="Open this column's rules"
-                                  className="font-medium text-slate-800 hover:text-indigo-600 hover:underline dark:text-slate-100">{t.header}</button>
+                                  className="font-medium text-slate-800 hover:text-brand-600 hover:underline dark:text-slate-100">{t.header}</button>
                               </li>
                             ))}
                           </ul>
@@ -163,15 +163,15 @@ export function ErpFieldsByDocument({ view, draft, setRule, editColumn }: Props)
                         <td className="max-w-[20rem] px-3 py-3">
                           <ul className="space-y-1.5">
                             {f.suggestions.filter((s) => !(s.kind === "mandatory" && m === "all")).map((s, n) => (
-                              <li key={n} className={`text-xs ${s.kind === "covered" ? "text-emerald-700 dark:text-emerald-300" : s.strong ? "text-indigo-800 dark:text-indigo-200" : "text-slate-600 dark:text-slate-300"}`}>
+                              <li key={n} className={`text-xs ${s.kind === "covered" ? "text-emerald-700 dark:text-emerald-300" : s.strong ? "text-brand-800 dark:text-brand-200" : "text-slate-600 dark:text-slate-300"}`}>
                                 {s.kind === "covered" ? "✓ " : <SparklesIcon className="mr-1 inline h-3 w-3" />}{s.text}
                                 {s.kind === "mandatory" && (
                                   <button type="button" onClick={() => s.keys.forEach((k) => setRule(k, { required: true, off: false }))}
-                                    className="ml-1.5 rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-500">Make mandatory</button>
+                                    className="ml-1.5 rounded bg-brand-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-brand-500">Make mandatory</button>
                                 )}
                                 {s.kind === "rule" && s.rule && (
                                   <button type="button" onClick={() => s.keys.forEach((k) => setRule(k, { ...s.rule }))}
-                                    className="ml-1.5 rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-500">Apply</button>
+                                    className="ml-1.5 rounded bg-brand-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-brand-500">Apply</button>
                                 )}
                               </li>
                             ))}

@@ -281,7 +281,7 @@ export function ReturnablePackagingPage() {
                         <button
                           key={f.label_name}
                           type="button"
-                          className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-300"
+                          className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:border-brand-400 hover:text-brand-600 dark:border-slate-700 dark:text-slate-300"
                           onClick={() => {
                             setRules((l) => [...l, { consignee_key: consignee, label_name: f.label_name, value_pattern: "", is_active: true, always_apply: false }]);
                             setPreview(null);
@@ -304,8 +304,8 @@ export function ReturnablePackagingPage() {
                   )}
 
                   {preview && (
-                    <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                    <div className="rounded-lg border border-brand-200 bg-brand-50/60 p-4 dark:border-brand-500/30 dark:bg-brand-500/10">
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-brand-700 dark:text-brand-300">
                         A crate line reading material {SAMPLE.item_material_code}, container {SAMPLE["Customer Part code"]}
                       </p>
                       <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-2">

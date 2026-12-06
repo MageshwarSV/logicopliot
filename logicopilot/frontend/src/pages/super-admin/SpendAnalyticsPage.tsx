@@ -195,7 +195,7 @@ function KpiCard({ label, value, sub, accent, children }: {
   label: string; value: string; sub?: string | null; accent?: boolean; children?: ReactNode;
 }) {
   return (
-    <Card className={`flex flex-col p-5 ${accent ? "border-indigo-200 bg-gradient-to-br from-indigo-50 to-white dark:border-indigo-500/30 dark:from-indigo-500/10 dark:to-slate-900" : ""}`}>
+    <Card className={`flex flex-col p-5 ${accent ? "border-brand-200 bg-gradient-to-br from-brand-50 to-white dark:border-brand-500/30 dark:from-brand-500/10 dark:to-slate-900" : ""}`}>
       <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{label}</p>
       <p className="mt-2 text-3xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-slate-50">{value}</p>
       {sub && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{sub}</p>}
@@ -338,7 +338,7 @@ export function SpendAnalyticsPanel() {
                 aria-selected={presetDays === p.days}
                 onClick={() => pickPreset(p.days)}
                 className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${presetDays === p.days
-                  ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-900 dark:text-indigo-300"
+                  ? "bg-white text-brand-700 shadow-sm dark:bg-slate-900 dark:text-brand-300"
                   : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"}`}
               >
                 {p.label}
@@ -352,7 +352,7 @@ export function SpendAnalyticsPanel() {
               value={range.start}
               max={range.end}
               onChange={(e) => { setPresetDays(null); setRange((r) => ({ ...r, start: e.target.value })); }}
-              className={`rounded-lg border bg-white px-2.5 py-1.5 text-sm dark:bg-slate-900 dark:text-slate-100 ${presetDays === null ? "border-indigo-300 dark:border-indigo-500/50" : "border-slate-200 dark:border-slate-700"}`}
+              className={`rounded-lg border bg-white px-2.5 py-1.5 text-sm dark:bg-slate-900 dark:text-slate-100 ${presetDays === null ? "border-brand-300 dark:border-brand-500/50" : "border-slate-200 dark:border-slate-700"}`}
             />
             <span>to</span>
             <input
@@ -361,7 +361,7 @@ export function SpendAnalyticsPanel() {
               value={range.end}
               min={range.start}
               onChange={(e) => { setPresetDays(null); setRange((r) => ({ ...r, end: e.target.value })); }}
-              className={`rounded-lg border bg-white px-2.5 py-1.5 text-sm dark:bg-slate-900 dark:text-slate-100 ${presetDays === null ? "border-indigo-300 dark:border-indigo-500/50" : "border-slate-200 dark:border-slate-700"}`}
+              className={`rounded-lg border bg-white px-2.5 py-1.5 text-sm dark:bg-slate-900 dark:text-slate-100 ${presetDays === null ? "border-brand-300 dark:border-brand-500/50" : "border-slate-200 dark:border-slate-700"}`}
             />
           </div>
           <div className="ml-auto flex items-center gap-3">
@@ -429,7 +429,7 @@ export function SpendAnalyticsPanel() {
                     : "Enter it from platform.openai.com"}
                 >
                   <button type="button" onClick={openBalanceModal}
-                    className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
+                    className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">
                     {settings?.openai_balance_usd != null ? "Update balance" : "+ Add balance"}
                   </button>
                 </KpiCard>

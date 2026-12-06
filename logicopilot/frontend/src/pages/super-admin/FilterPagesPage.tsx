@@ -121,7 +121,7 @@ export function FilterPagesPage() {
               <button
                 type="button"
                 onClick={() => openPreview(p)}
-                className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
                 title="Click to preview this page"
               >
                 <div className="flex items-center gap-2">

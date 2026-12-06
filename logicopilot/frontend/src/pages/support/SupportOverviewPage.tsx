@@ -20,7 +20,7 @@ import {
 const PIPE_TONE: Record<string, string> = {
   red: "bg-rose-50 text-rose-800 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-500/30",
   green: "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-200 dark:ring-emerald-500/30",
-  blue: "bg-sky-50 text-sky-800 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-200 dark:ring-sky-500/30",
+  blue: "bg-cyan-50 text-cyan-800 ring-cyan-200 dark:bg-cyan-500/10 dark:text-cyan-200 dark:ring-cyan-500/30",
   amber: "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30",
   violet: "bg-violet-50 text-violet-800 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-200 dark:ring-violet-500/30",
   slate: "bg-slate-50 text-slate-800 ring-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700",
@@ -35,7 +35,7 @@ function VolumeBars({ data }: { data: SupportOverview["volume"] }) {
       {shown.map((d) => (
         <div key={d.day} className="flex flex-1 flex-col items-center justify-end gap-1" title={`${d.day}: ${d.jobs} jobs, ${d.pages} pages`}>
           <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">{d.jobs}</span>
-          <div className="w-full rounded-t-md bg-gradient-to-t from-indigo-500 to-sky-400" style={{ height: `${Math.max(3, (d.jobs / max) * 120)}px` }} />
+          <div className="w-full rounded-t-md bg-gradient-to-t from-brand-500 to-cyan-400" style={{ height: `${Math.max(3, (d.jobs / max) * 120)}px` }} />
           <span className="text-[10px] text-slate-500">{d.day.slice(8)}/{d.day.slice(5, 7)}</span>
         </div>
       ))}
@@ -83,7 +83,7 @@ export function SupportOverviewPage() {
   }, [load]);
 
   const t = data?.tiles;
-  const viewAll = (to: string) => <Link to={to} className="text-sm font-medium text-indigo-700 hover:underline dark:text-indigo-300">View all →</Link>;
+  const viewAll = (to: string) => <Link to={to} className="text-sm font-medium text-brand-700 hover:underline dark:text-brand-300">View all →</Link>;
   return (
     <AppShell title="Production Support" icon={<MonitorIcon className="h-6 w-6" />}
       subtitle="Every customer's jobs - what is moving, what failed, what needs action.">
@@ -102,7 +102,7 @@ export function SupportOverviewPage() {
           <Link to={`/support/jobs?period=${period}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Pages" value={t?.pages ?? "—"} sub={t?.avg_pages != null ? `Avg ${t.avg_pages} / job` : undefined} icon={<DocumentIcon className="h-5 w-5" />} tone="violet" /></Link>
           <Link to={`/support/jobs?period=${period}&view=submitted`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Submitted to ERP" value={t?.submitted ?? "—"} sub={t?.submitted_pct != null ? `${t.submitted_pct}% of jobs` : undefined} icon={<CheckCircleIcon className="h-5 w-5" />} tone="green" /></Link>
           <SplitTile period={period}
-            left={{ label: "Auto submitted", value: t?.auto_submitted, pct: t?.auto_submitted_pct, cls: "text-indigo-700 dark:text-indigo-300",
+            left={{ label: "Auto submitted", value: t?.auto_submitted, pct: t?.auto_submitted_pct, cls: "text-brand-700 dark:text-brand-300",
                     view: "auto", extra: t?.auto_in_progress ? `+${t.auto_in_progress} being entered now` : undefined, extraView: "auto_progress" }}
             right={{ label: "Manual submitted", value: t?.manual_submitted, pct: t?.manual_submitted_pct, cls: "text-slate-900 dark:text-slate-50",
                      view: "manual", extra: t?.manual_in_review ? `+${t.manual_in_review} in review` : undefined, extraView: "in_review" }} />

@@ -191,8 +191,8 @@ export function UserJobSummaryReport({ load, download, withCustomer = false }: {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <SummaryCard label="Total Jobs" value={showData ? totals.total : null} icon={<LayersIcon className="h-7 w-7" />}
-            box="border-sky-200 bg-gradient-to-br from-sky-50 to-white dark:border-sky-500/20 dark:from-sky-500/10 dark:to-slate-900"
-            tile="bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300" valueCls="text-slate-900 dark:text-slate-50" />
+            box="border-cyan-200 bg-gradient-to-br from-cyan-50 to-white dark:border-cyan-500/20 dark:from-cyan-500/10 dark:to-slate-900"
+            tile="bg-cyan-100 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300" valueCls="text-slate-900 dark:text-slate-50" />
           <SummaryCard label="ERP Completed Jobs" value={showData ? totals.completed : null} icon={<CheckBadgeIcon className="h-7 w-7" />}
             box="border-emerald-200 bg-gradient-to-br from-emerald-50 to-white dark:border-emerald-500/20 dark:from-emerald-500/10 dark:to-slate-900"
             tile="bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300" valueCls="text-slate-900 dark:text-slate-50" />
@@ -229,7 +229,7 @@ export function UserJobSummaryReport({ load, download, withCustomer = false }: {
             <div className={`overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 ${loading ? "opacity-60" : ""}`}>
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="bg-indigo-50/70 text-slate-800 dark:bg-slate-800/60 dark:text-slate-100">
+                  <tr className="bg-brand-50/70 text-slate-800 dark:bg-slate-800/60 dark:text-slate-100">
                     <th className="w-20 border-r border-slate-200 px-4 py-3 text-center font-semibold dark:border-slate-700">S.No</th>
                     <th className="border-r border-slate-200 px-4 py-3 text-left font-semibold dark:border-slate-700">User</th>
                     {showCustomer && <th className="border-r border-slate-200 px-4 py-3 text-left font-semibold dark:border-slate-700">Customer</th>}
@@ -258,7 +258,7 @@ export function UserJobSummaryReport({ load, download, withCustomer = false }: {
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="bg-indigo-50/70 text-base font-bold text-slate-900 dark:bg-slate-800/60 dark:text-slate-50">
+                  <tr className="bg-brand-50/70 text-base font-bold text-slate-900 dark:bg-slate-800/60 dark:text-slate-50">
                     <td colSpan={showCustomer ? 3 : 2} className="border-r border-slate-200 px-4 py-3 text-center dark:border-slate-700">Total</td>
                     <td className="border-r border-slate-200 px-4 py-3 text-center tabular-nums dark:border-slate-700">{totals.total}</td>
                     <td className="border-r border-slate-200 px-4 py-3 text-center tabular-nums dark:border-slate-700">{totals.completed}</td>
@@ -281,8 +281,8 @@ function fmt(day: string): string {
 
 function Segment({ active, onClick, strong, children }: { active: boolean; onClick: () => void; strong?: boolean; children: ReactNode }) {
   const on = strong
-    ? "bg-indigo-600 text-white shadow-sm"
-    : "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30";
+    ? "bg-brand-600 text-white shadow-sm"
+    : "bg-brand-50 text-brand-700 ring-1 ring-brand-200 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/30";
   return (
     <button
       type="button"

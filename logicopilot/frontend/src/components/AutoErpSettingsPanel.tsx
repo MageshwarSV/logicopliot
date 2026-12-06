@@ -15,8 +15,8 @@ function Toggle({ on, disabled, onChange, label }: {
     <button
       type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 ${
-        on ? "bg-indigo-600" : "bg-slate-300 dark:bg-slate-600"}`}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-50 ${
+        on ? "bg-brand-600" : "bg-slate-300 dark:bg-slate-600"}`}
     >
       <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${on ? "translate-x-5" : "translate-x-0.5"}`} />
     </button>
@@ -116,8 +116,8 @@ export function AutoErpSettingsPanel({ tenantId, canAllow }: { tenantId: string;
 
 const chip = (on: boolean) =>
   `rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${on
-    ? "border-indigo-300 bg-indigo-600 text-white dark:border-indigo-400"
-    : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"}`;
+    ? "border-brand-300 bg-brand-600 text-white dark:border-brand-400"
+    : "border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"}`;
 
 function TemplateRow({ t, options, busy, first, onSave }: {
   t: AutoErpTemplate; options: string[]; busy: boolean; first: boolean;
@@ -131,10 +131,10 @@ function TemplateRow({ t, options, busy, first, onSave }: {
   const addBranch = () => { const b = extra.trim(); if (b) { toggleBranch(b, true); setExtra(""); } };
 
   return (
-    <div className={`${first ? "" : "border-t border-slate-100 dark:border-slate-800"} ${t.enabled ? "bg-indigo-50/40 dark:bg-indigo-500/5" : "bg-white dark:bg-slate-900"}`}>
+    <div className={`${first ? "" : "border-t border-slate-100 dark:border-slate-800"} ${t.enabled ? "bg-brand-50/40 dark:bg-brand-500/5" : "bg-white dark:bg-slate-900"}`}>
       <div className="flex items-center gap-4 px-4 py-3.5">
         <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-base ${t.enabled
-          ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+          ? "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300"
           : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>
           {MODE_ICON[t.mode ?? ""] ?? "▦"}
         </div>
@@ -145,7 +145,7 @@ function TemplateRow({ t, options, busy, first, onSave }: {
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             {t.enabled ? (
-              <span className="rounded-full bg-indigo-600 px-2 py-0.5 font-semibold text-white">
+              <span className="rounded-full bg-brand-600 px-2 py-0.5 font-semibold text-white">
                 Auto · {allBranches ? "all branches" : t.branches.join(", ")}
               </span>
             ) : (
@@ -188,7 +188,7 @@ function TemplateRow({ t, options, busy, first, onSave }: {
                 })}
                 <form className="flex items-center" onSubmit={(e) => { e.preventDefault(); addBranch(); }}>
                   <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Other branch"
-                    className="w-28 rounded-l-full border border-slate-200 bg-white px-3 py-1 text-xs outline-none focus:border-indigo-300 dark:border-slate-600 dark:bg-slate-900" />
+                    className="w-28 rounded-l-full border border-slate-200 bg-white px-3 py-1 text-xs outline-none focus:border-brand-300 dark:border-slate-600 dark:bg-slate-900" />
                   <button type="submit" disabled={busy || !extra.trim()}
                     className="rounded-r-full border border-l-0 border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300">
                     Add

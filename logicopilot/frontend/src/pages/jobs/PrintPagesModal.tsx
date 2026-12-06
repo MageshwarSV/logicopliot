@@ -276,9 +276,9 @@ export function PrintPagesModal({
       <div key={key} role="button" tabIndex={0} onClick={() => flip([key])}
         onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip([key]); } }}
         className="flex cursor-pointer select-none flex-col items-center gap-1" title={on ? "Click to leave this page out" : "Click to print this page"}>
-        <div className={`relative rounded border-2 ${on ? "border-indigo-500" : "border-slate-200 opacity-60 dark:border-slate-700"}`}>
+        <div className={`relative rounded border-2 ${on ? "border-brand-500" : "border-slate-200 opacity-60 dark:border-slate-700"}`}>
           {thumb}
-          {on && <span className="absolute left-1 top-1 rounded-full bg-indigo-600 px-1.5 text-[11px] font-bold text-white">✓</span>}
+          {on && <span className="absolute left-1 top-1 rounded-full bg-brand-600 px-1.5 text-[11px] font-bold text-white">✓</span>}
         </div>
         <span className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
           <input type="checkbox" readOnly checked={on} className="pointer-events-none" /> {label}
@@ -339,11 +339,11 @@ export function PrintPagesModal({
             <p className="mt-2 text-[11px] text-slate-500">As saved on the E-Docket page (its choices are saved automatically).</p>
           </div>}
           {hasCross && crossSplit && (
-            <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+            <div className="rounded-lg border border-brand-200 bg-brand-50/50 p-3 dark:border-brand-500/30 dark:bg-brand-500/5">
               <div className="mb-2">{headingBox([CV_KEY], "Cross-Verification · after the E-Docket", true)}</div>
               <div className="flex flex-wrap gap-3">
                 {tile(CV_KEY, "Cross-Verification",
-                  <div className="flex h-32 w-24 flex-col items-center justify-center gap-1 rounded border border-indigo-200 bg-white px-1 text-center text-[11px] dark:border-indigo-500/30 dark:bg-slate-900">
+                  <div className="flex h-32 w-24 flex-col items-center justify-center gap-1 rounded border border-brand-200 bg-white px-1 text-center text-[11px] dark:border-brand-500/30 dark:bg-slate-900">
                     <span className="font-semibold text-slate-800 dark:text-slate-100">CROSS-CHECK</span>
                     <span className="font-semibold text-rose-600">{crossSplit.toCheck.length} to check</span>
                     <span className="text-emerald-600">{crossSplit.matched.length} matched</span>
@@ -365,7 +365,7 @@ export function PrintPagesModal({
                   <div key={f.id} className="mb-3 rounded-lg border border-slate-100 p-2 dark:border-slate-800">
                     <div className="mb-2 flex items-center gap-2">
                       <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-200" title={f.original_name ?? ""}>{f.original_name ?? "Document"}</span>
-                      <button onClick={() => flip(keys)} className="shrink-0 text-xs text-indigo-600 hover:underline">
+                      <button onClick={() => flip(keys)} className="shrink-0 text-xs text-brand-600 hover:underline">
                         {keys.every((k) => picked.has(k)) ? "Unselect pages" : "Select all pages"}
                       </button>
                     </div>
@@ -406,7 +406,7 @@ export function PrintPagesModal({
                   dialog open again (?print=1 on the job page). */}
               {docketError && (
                 <a href={`/jobs/${jobId}/e-docket?back=print`}
-                  className="ml-2 font-medium text-indigo-600 underline hover:text-indigo-800">
+                  className="ml-2 font-medium text-brand-600 underline hover:text-brand-800">
                   Open E-Docket
                 </a>
               )}
@@ -433,7 +433,7 @@ export function PrintPagesModal({
             {busy === "download" ? "Building…" : "Download PDF"}
           </button>
           <button onClick={() => build("print")} disabled={busy !== null}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+            className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">
             {busy === "print" ? "Building…" : "Print"}
           </button>
           {showOffice && (

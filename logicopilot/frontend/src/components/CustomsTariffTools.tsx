@@ -12,7 +12,7 @@ function errorText(err: unknown, fallback: string): string {
 
 const HOW: Record<string, { label: string; cls: string }> = {
   document: { label: "Document CTH is in the tariff", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" },
-  ai: { label: "AI nearest match", cls: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" },
+  ai: { label: "AI nearest match", cls: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" },
   fallback: { label: "Fallback - subheading's 'Other' code", cls: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300" },
 };
 
@@ -126,7 +126,7 @@ export function DumpCheckCard() {
                         <td className="pr-4 text-right">{t.rows_not_in_tariff?.toLocaleString()}</td>
                         <td className="text-right">
                           {!!t.examples?.length && (
-                            <button type="button" className="text-xs text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => setOpen(open === t.group_id ? null : t.group_id)}>
+                            <button type="button" className="text-xs text-brand-600 hover:underline dark:text-brand-300" onClick={() => setOpen(open === t.group_id ? null : t.group_id)}>
                               {open === t.group_id ? "Hide" : "Examples"}
                             </button>
                           )}

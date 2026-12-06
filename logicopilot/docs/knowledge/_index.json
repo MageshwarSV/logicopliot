@@ -24,7 +24,8 @@
     {"key": "backups", "name": "Backups"},
     {"key": "knowledge-hub", "name": "Knowledge Hub"},
     {"key": "skill-studio", "name": "Skill Studio"},
-    {"key": "vision", "name": "Product vision"}
+    {"key": "vision", "name": "Product vision"},
+    {"key": "design-system", "name": "Design system (UI rule book)"}
   ],
   "quick_links": [
     {"title": "How Cargora works (end to end)", "slug": "architecture/how-cargora-works"},

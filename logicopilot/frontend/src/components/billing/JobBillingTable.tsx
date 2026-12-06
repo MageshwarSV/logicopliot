@@ -30,7 +30,7 @@ function monthBounds(month: string): { from: string; to: string } {
 const STATUS_TONE: Record<string, string> = {
   completed: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
   submitted: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
-  extracted: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+  extracted: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300",
   processing: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
   extracting: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
   pending: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
@@ -184,7 +184,7 @@ export function JobBillingTable({
     {
       header: "Job Number",
       render: (r) => (
-        <span className="font-medium text-indigo-600 dark:text-indigo-400">{r.job_reference}</span>
+        <span className="font-medium text-brand-600 dark:text-brand-400">{r.job_reference}</span>
       ),
     },
     { header: "Shipment Type", render: (r) => r.shipment_type },
@@ -230,14 +230,14 @@ export function JobBillingTable({
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-semibold text-slate-900 dark:text-slate-50">Job Details</h2>
           {highlight && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 py-1 pl-3 pr-1.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 py-1 pl-3 pr-1.5 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
               {HIGHLIGHT_LABELS[highlight]}
               {onClearHighlight && (
                 <button
                   type="button"
                   onClick={onClearHighlight}
                   aria-label="Clear filter"
-                  className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-indigo-100 dark:hover:bg-indigo-500/20"
+                  className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-brand-100 dark:hover:bg-brand-500/20"
                 >
                   ×
                 </button>

@@ -27,19 +27,22 @@ const SIZES = {
 
 /** A user's photo, falling back to their initials when there is none (or it fails to load). */
 export function Avatar({
-  name, url, size = "sm", className = "",
+  name, url, size = "sm", className = "", colour,
 }: {
   name: string | null | undefined;
   url: string | null | undefined;
   size?: keyof typeof SIZES;
   className?: string;
+  /** Background colour (e.g. the portal colour on the sidebar); white initials on it. */
+  colour?: string;
 }) {
   const src = avatarSrc(url);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const showImage = !!src && failedSrc !== src;
   return (
     <div
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-100 font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200 ${SIZES[size]} ${className}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold ${colour ? "text-white ring-2 ring-white/40" : "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200"} ${SIZES[size]} ${className}`}
+      style={colour ? { background: colour } : undefined}
     >
       {showImage ? (
         <img src={src} alt={name ?? ""} className="h-full w-full object-cover" onError={() => setFailedSrc(src)} />

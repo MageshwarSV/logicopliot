@@ -5,6 +5,7 @@ import { AppShell } from "../../components/AppShell";
 import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
 import * as emailApi from "../../api/email";
+import { Mail } from "lucide-react";
 
 /** First/last calendar day of a "YYYY-MM" month, as the "YYYY-MM-DD" strings
  *  JobCategoryCountFilters already expects (see JobsPage.tsx's own quickRange usage). */
@@ -63,14 +64,14 @@ export function OperatorDashboard() {
       categoryCountFilters={categoryCountFilters}
       actions={
         <div className="flex gap-2">
-          <Button size="sm" variant="secondary" onClick={checkEmail} isLoading={checkingMail}>✉ Check Email</Button>
+          <Button size="sm" variant="secondary" onClick={checkEmail} isLoading={checkingMail}><Mail className="h-4 w-4" /> Check Email</Button>
           <Button size="sm" onClick={() => navigate("/jobs")}>Go to Jobs</Button>
         </div>
       }
     >
       {error && <div className="mb-6"><Alert>{error}</Alert></div>}
       {mailMsg && (
-        <div className="mb-6 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800 dark:border-indigo-500/20 dark:bg-indigo-500/10 dark:text-indigo-300">
+        <div className="mb-6 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-800 dark:border-brand-500/20 dark:bg-brand-500/10 dark:text-brand-300">
           {mailMsg}
         </div>
       )}

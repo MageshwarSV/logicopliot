@@ -238,7 +238,7 @@ export function CreateUserModal({
               <select
                 value={selection}
                 onChange={(e) => setSelection(e.target.value as TypeSelection)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               >
                 {editUser?.user_type_id && selectedCustom && <option value={selection}>{selectedCustom.name}</option>}
                 {ROLE_OPTIONS.map((opt) => (
@@ -257,7 +257,7 @@ export function CreateUserModal({
             <select
               value={selection}
               onChange={(e) => setSelection(e.target.value as TypeSelection)}
-              className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             >
               <optgroup label="Built-in">
                 {ROLE_OPTIONS.map((opt) => (
@@ -304,7 +304,7 @@ export function CreateUserModal({
               </div>
               {templates.length > 1 && (
                 <div className="flex shrink-0 gap-2 text-xs font-semibold">
-                  <button type="button" onClick={() => setSelectedTemplates(templates.map((t) => t.id))} className="text-indigo-600 hover:underline dark:text-indigo-400">Select all</button>
+                  <button type="button" onClick={() => setSelectedTemplates(templates.map((t) => t.id))} className="text-brand-600 hover:underline dark:text-brand-400">Select all</button>
                   <button type="button" onClick={() => setSelectedTemplates([])} className="text-slate-500 hover:underline">Clear</button>
                 </div>
               )}
@@ -320,10 +320,10 @@ export function CreateUserModal({
                   return (
                     <button key={t.id} type="button" onClick={() => toggleTemplate(t.id)} aria-pressed={on}
                       className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${on
-                        ? "border-indigo-500 bg-white ring-2 ring-indigo-500/20 dark:bg-slate-900"
+                        ? "border-brand-500 bg-white ring-2 ring-brand-500/20 dark:bg-slate-900"
                         : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900"}`}>
                       <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${air
-                        ? "bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300"
+                        ? "bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-300"
                         : "bg-teal-50 text-teal-600 dark:bg-teal-500/10 dark:text-teal-300"}`}>
                         <Icon className="h-4 w-4" />
                       </span>
@@ -332,7 +332,7 @@ export function CreateUserModal({
                         <span className="block text-xs text-slate-500 dark:text-slate-400">{t.mode || "No shipment mode"}</span>
                       </span>
                       <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[11px] font-bold ${on
-                        ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 text-transparent dark:border-slate-600"}`}>✓</span>
+                        ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 text-transparent dark:border-slate-600"}`}>✓</span>
                     </button>
                   );
                 })}

@@ -26,7 +26,7 @@ export function TvPage() {
   return (
     <div className="min-h-screen bg-[#0b1020] px-[3vw] py-[2.5vh] text-white">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-2xl font-bold">{d?.company || "Cargora"}<span className="ml-3 text-lg font-medium text-indigo-200/80">{d?.screen}</span></div>
+        <div className="text-2xl font-bold">{d?.company || "Cargora"}<span className="ml-3 text-lg font-medium text-brand-200/80">{d?.screen}</span></div>
         <div className="flex items-center gap-5 text-xl">
           <span>{clock.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</span>
           <span className="font-semibold tabular-nums">{clock.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
@@ -35,8 +35,8 @@ export function TvPage() {
           </span>
         </div>
       </header>
-      {off ? <p className="mt-24 text-center text-2xl text-indigo-100">{off}</p>
-        : d ? <LiveBoard d={d} tv /> : <p className="mt-24 text-center text-2xl text-indigo-100">Loading…</p>}
+      {off ? <p className="mt-24 text-center text-2xl text-brand-100">{off}</p>
+        : d ? <LiveBoard d={d} tv /> : <p className="mt-24 text-center text-2xl text-brand-100">Loading…</p>}
     </div>
   );
 }

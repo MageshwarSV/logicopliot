@@ -19,8 +19,8 @@ function errText(e: unknown) {
 }
 
 const STATUS_TONE: Record<string, string> = {
-  queued: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300",
-  printing: "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-300",
+  queued: "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/15 dark:text-cyan-300",
+  printing: "bg-brand-100 text-brand-800 dark:bg-brand-500/15 dark:text-brand-300",
   printed: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
   failed: "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300",
   expired: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
@@ -47,8 +47,8 @@ function Section({ title, hint, action, children }: { title: string; hint?: stri
 }
 
 const btn = "rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800";
-const btnPrimary = "rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50";
-const field = "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20";
+const btnPrimary = "rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50";
+const field = "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20";
 
 export function PrintingSettingsPanel({ tenantId, canAllow }: { tenantId?: string; canAllow: boolean }) {
   const [settings, setSettings] = useState<PrintSettings | null>(null);
@@ -293,8 +293,8 @@ export function PrintingSettingsPanel({ tenantId, canAllow }: { tenantId?: strin
       <Modal open={pairing !== null} onClose={() => setPairing(null)} title={`Pairing code · ${pairing?.name ?? ""}`}>
         {pairing && (
           <div className="space-y-4 text-sm">
-            <div className="rounded-xl bg-indigo-50 py-5 text-center dark:bg-indigo-500/10">
-              <p className="font-mono text-3xl font-bold tracking-[0.3em] text-indigo-700 dark:text-indigo-300">{pairing.code}</p>
+            <div className="rounded-xl bg-brand-50 py-5 text-center dark:bg-brand-500/10">
+              <p className="font-mono text-3xl font-bold tracking-[0.3em] text-brand-700 dark:text-brand-300">{pairing.code}</p>
               <p className="mt-1 text-xs text-slate-500">Works once, for {pairing.minutes} minutes. It is not shown again.</p>
             </div>
             <button type="button" className={btn} onClick={() => navigator.clipboard?.writeText(pairing.code)}>Copy code</button>

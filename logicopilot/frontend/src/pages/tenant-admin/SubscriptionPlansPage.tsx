@@ -18,7 +18,7 @@ function ProgressBar({ used, limit }: { used: number; limit: number }) {
     <div>
       <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
         <div
-          className={`h-full rounded-full ${over ? "bg-rose-500" : "bg-indigo-500"}`}
+          className={`h-full rounded-full ${over ? "bg-rose-500" : "bg-brand-500"}`}
           style={{ width: `${pct}%` }}
         />
       </div>

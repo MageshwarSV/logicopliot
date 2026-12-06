@@ -63,7 +63,7 @@ function Toggle<T extends string>({ value, options, onChange }: { value: T; opti
     <div className="inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
       {options.map(([k, l]) => (
         <button key={k} type="button" onClick={() => onChange(k)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium ${value === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+          className={`rounded-md px-2.5 py-1 text-xs font-medium ${value === k ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
           {l}
         </button>
       ))}
@@ -120,10 +120,10 @@ export function BusinessAnalytics() {
       {/* KPIs */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi label="Revenue this month" value={k?.revenue_month != null ? formatInr(k.revenue_month) : "—"}
-          icon={<CreditCardIcon className="h-5 w-5" />} tint="bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"
+          icon={<CreditCardIcon className="h-5 w-5" />} tint="bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300"
           sub={k?.month_to_date_pct_of_last != null ? <span className="text-xs text-slate-500">So far, {(100 + k.month_to_date_pct_of_last).toFixed(0)}% of last month</span> : undefined} />
         <Kpi label="Last month revenue" value={k?.revenue_prev_month != null ? formatInr(k.revenue_prev_month) : "—"}
-          icon={<ChartBarIcon className="h-5 w-5" />} tint="bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300"
+          icon={<ChartBarIcon className="h-5 w-5" />} tint="bg-cyan-50 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300"
           sub={<Delta pct={k?.mom_pct ?? null} suffix="vs month before" />} />
         <Kpi label="Annual run-rate (ARR)" value={k ? compactInr(k.arr) : "—"}
           icon={<TargetIcon className="h-5 w-5" />} tint="bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300"
@@ -150,7 +150,7 @@ export function BusinessAnalytics() {
         <div className="flex flex-wrap gap-3">
           {ov.milestones.map((m) => (
             <div key={m.key} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-gradient-to-br from-white to-slate-50 px-3.5 py-2 shadow-sm dark:border-slate-800 dark:from-slate-900 dark:to-slate-900">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">{MILESTONE_ICON[m.key] ?? <CheckBadgeIcon className="h-4 w-4" />}</span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">{MILESTONE_ICON[m.key] ?? <CheckBadgeIcon className="h-4 w-4" />}</span>
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-slate-500">{m.label}</p>
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">
@@ -292,7 +292,7 @@ export function BusinessAnalytics() {
             <tbody>
               {cust && cust.length === 0 && <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500">No revenue in this month.</td></tr>}
               {(cust ?? []).map((r, i) => (
-                <tr key={r.tenant_id} className="cursor-pointer border-b border-slate-100 hover:bg-indigo-50/40 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                <tr key={r.tenant_id} className="cursor-pointer border-b border-slate-100 hover:bg-brand-50/40 dark:border-slate-800 dark:hover:bg-slate-800/40"
                   onClick={() => navigate(`/saas-finance/customers/${r.tenant_id}`)}>
                   <td className="px-3 py-2.5 text-center text-slate-500">{i + 1}</td>
                   <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-slate-50">

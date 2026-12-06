@@ -1271,7 +1271,7 @@ export function TemplateCreationWizard() {
                 <span
                   className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${
                     state === "current"
-                      ? "bg-indigo-600 text-white"
+                      ? "bg-brand-600 text-white"
                       : state === "done"
                         ? "bg-emerald-500 text-white"
                         : "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400"
@@ -1290,7 +1290,7 @@ export function TemplateCreationWizard() {
       </div>
 
       {editing && (
-        <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm text-indigo-800 dark:border-indigo-500/20 dark:bg-indigo-500/10 dark:text-indigo-300">
+        <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm text-brand-800 dark:border-brand-500/20 dark:bg-brand-500/10 dark:text-brand-300">
           Editing an existing template — click any step above to jump straight there. No need to re-upload or re-declare. Changes save when you click <b>Done</b>.
         </div>
       )}
@@ -1485,7 +1485,7 @@ export function TemplateCreationWizard() {
                         </svg>
                         Uploaded · {d.page_count} page{d.page_count === 1 ? "" : "s"}
                       </span>
-                      <label className="cursor-pointer text-xs font-medium text-indigo-600 hover:underline">
+                      <label className="cursor-pointer text-xs font-medium text-brand-600 hover:underline">
                         Replace
                         <input
                           type="file"
@@ -1502,12 +1502,12 @@ export function TemplateCreationWizard() {
                       onDrop={(e) => { e.preventDefault(); setDragOverId(null); handleUpload(d.id, e.dataTransfer.files?.[0]); }}
                       className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
                         dragOverId === d.id
-                          ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10"
-                          : "border-slate-300 bg-slate-50 hover:border-indigo-400 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+                          ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10"
+                          : "border-slate-300 bg-slate-50 hover:border-brand-400 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
                       }`}
                     >
                       {isUploading ? (
-                        <span className="flex items-center gap-2 text-sm font-medium text-indigo-600">
+                        <span className="flex items-center gap-2 text-sm font-medium text-brand-600">
                           <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -1559,7 +1559,7 @@ export function TemplateCreationWizard() {
                   onClick={() => setActiveDocId(d.id)}
                   className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
                     d.id === activeDocId
-                      ? "bg-indigo-600 text-white"
+                      ? "bg-brand-600 text-white"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
                   }`}
                 >
@@ -1843,7 +1843,7 @@ export function TemplateCreationWizard() {
                             onClick={() => setEditValidationMode(opt.key)}
                             className={`rounded-lg border px-2 py-1.5 text-left text-xs font-medium ${
                               editValidationMode === opt.key
-                                ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                                ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                                 : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"
                             }`}
                           >
@@ -2040,7 +2040,7 @@ export function TemplateCreationWizard() {
                       )}
                       <span className="block text-xs text-slate-500">{cf.kind === "hardcoded" ? `= ${cf.hardcoded_value}` : cf.ai_prompt}</span>
                     </span>
-                    <button onClick={() => editCustom(cf)} className="text-xs font-medium text-indigo-600 hover:underline">edit</button>
+                    <button onClick={() => editCustom(cf)} className="text-xs font-medium text-brand-600 hover:underline">edit</button>
                     <button onClick={() => removeCustomField(cf.id)} className="text-xs text-rose-600 hover:underline">delete</button>
                   </div>
                 ))}
@@ -2114,7 +2114,7 @@ export function TemplateCreationWizard() {
                   {group.documents.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
               </div>
-              <label className="inline-flex cursor-pointer items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+              <label className="inline-flex cursor-pointer items-center rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500">
                 {testing ? "Extracting…" : "Upload test file"}
                 <input type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden" disabled={testing} onChange={(e) => runTestExtract(e.target.files?.[0])} />
               </label>
@@ -2165,7 +2165,7 @@ export function TemplateCreationWizard() {
                 type="button"
                 onClick={() => setEntryMode("fields")}
                 className={`rounded-lg border p-4 text-left ${entryMode === "fields"
-                  ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10"
+                  ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10"
                   : "border-slate-200 dark:border-slate-700"}`}
               >
                 <span className="block font-semibold text-slate-900 dark:text-slate-50">
@@ -2202,7 +2202,7 @@ export function TemplateCreationWizard() {
                       type="button"
                       onClick={() => setExcelSource("blank")}
                       className={`rounded-lg border p-3 text-left text-sm ${excelSource === "blank"
-                        ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10"
+                        ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10"
                         : "border-slate-200 dark:border-slate-700"}`}
                     >
                       <span className="block font-medium">Create a blank sheet</span>
@@ -2214,7 +2214,7 @@ export function TemplateCreationWizard() {
                       type="button"
                       onClick={() => setExcelSource("template")}
                       className={`rounded-lg border p-3 text-left text-sm ${excelSource === "template"
-                        ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10"
+                        ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10"
                         : "border-slate-200 dark:border-slate-700"}`}
                     >
                       <span className="block font-medium">Use the template I already have</span>
@@ -2595,7 +2595,7 @@ export function TemplateCreationWizard() {
                   key={m.id}
                   onClick={() => { setCorrecting(m); setCorrectionText(m.correction_prompt ?? ""); }}
                   className={`mb-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm ${
-                    correcting?.id === m.id ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10" : "hover:bg-slate-100 dark:hover:bg-slate-800"
+                    correcting?.id === m.id ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10" : "hover:bg-slate-100 dark:hover:bg-slate-800"
                   }`}
                 >
                   <span>{m.label_name} <span className="text-xs text-slate-400">({docNameByMarkId.get(m.id)})</span></span>
@@ -2690,7 +2690,7 @@ export function TemplateCreationWizard() {
                   onClick={() => setValidationMode(opt.key)}
                   className={`rounded-lg border px-2 py-1.5 text-left font-medium ${
                     validationMode === opt.key
-                      ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                      ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                       : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"
                   }`}
                 >
@@ -2855,9 +2855,9 @@ export function TemplateCreationWizard() {
               </span>
             </label>
           )}
-          <label className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm dark:border-sky-500/20 dark:bg-sky-500/10">
+          <label className="flex items-start gap-2 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm dark:border-cyan-500/20 dark:bg-cyan-500/10">
             <input type="checkbox" className="mt-0.5" checked={askOperator} onChange={(e) => setAskOperator(e.target.checked)} />
-            <span className="text-sky-800 dark:text-sky-300">
+            <span className="text-cyan-800 dark:text-cyan-300">
               <b>Ask the operator before ERP entry?</b><br />
               <span className="text-xs">Tick to make the operator enter or confirm this value when they press Submit Entry. The entry is blocked until they do. Choose below whether it blocks Submit Entry or is optional. You can tick this on as many fields as you like.</span>
             </span>
@@ -2879,8 +2879,8 @@ export function TemplateCreationWizard() {
             </label>
           )}
           {askOperator && (
-            <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 dark:border-sky-500/20 dark:bg-sky-500/10">
-              <label className="block text-xs font-medium text-sky-900 dark:text-sky-200">
+            <div className="rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 dark:border-cyan-500/20 dark:bg-cyan-500/10">
+              <label className="block text-xs font-medium text-cyan-900 dark:text-cyan-200">
                 Is this field mandatory or optional?
               </label>
               <select
@@ -2891,7 +2891,7 @@ export function TemplateCreationWizard() {
                 <option value="mandatory">Mandatory — Submit Entry is blocked until it is filled in</option>
                 <option value="optional">Optional — the operator may leave it blank and still submit</option>
               </select>
-              <p className="mt-1 text-xs text-sky-800/80 dark:text-sky-300/80">
+              <p className="mt-1 text-xs text-cyan-800/80 dark:text-cyan-300/80">
                 {askRequired
                   ? "The job cannot be sent to the ERP until the operator supplies this value."
                   : "The operator is still asked for it, but a blank will not hold up the entry — use this for values that arrive late, such as an IGM number."}
@@ -2996,7 +2996,7 @@ export function TemplateCreationWizard() {
             onChange={(e) => setRulingText(e.target.value)}
             rows={9}
             placeholder={`e.g. Find the incoterm, checking IN THIS ORDER and stopping at the first hit:\n  1. the BL   2. the Invoice   3. the Packing List\n\n• If FOB / FCA / EX-WORK → require BL, Invoice, Packing List, Freight Certificate.\n• If CIF / DAP → require only BL, Invoice, Packing List.\n\nIf none of those three documents contains an incoterm, ask the operator:\n"Which incoterm applies to this shipment? Choose one: FCA, EX-WORK, FOB, CIF, DAP"`}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
           <p className="text-[11px] text-slate-400">Available documents in this template: {group?.documents.map((d) => d.name).join(", ")}</p>
           {error && <Alert>{error}</Alert>}
@@ -3039,7 +3039,7 @@ export function TemplateCreationWizard() {
                   onClick={() => setCfInputType(opt.key)}
                   className={`rounded-lg border px-3 py-2 text-left font-medium ${
                     cfInputType === opt.key
-                      ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                      ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                       : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"
                   }`}
                 >
@@ -3122,7 +3122,7 @@ export function TemplateCreationWizard() {
                   onClick={() => setCfValidationMode(opt.key)}
                   className={`rounded-lg border px-2 py-1.5 text-left font-medium ${
                     cfValidationMode === opt.key
-                      ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+                      ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                       : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"
                   }`}
                 >
@@ -3248,7 +3248,7 @@ export function TemplateCreationWizard() {
             <button
               type="button"
               onClick={() => setCfKind("hardcoded")}
-              className={`flex-1 rounded-lg border px-3 py-2 font-medium ${cfKind === "hardcoded" ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+              className={`flex-1 rounded-lg border px-3 py-2 font-medium ${cfKind === "hardcoded" ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
             >
               Hardcoded value
             </button>
@@ -3470,7 +3470,7 @@ export function TemplateCreationWizard() {
             </div>
           )}
 
-          <div className="rounded-lg border border-fuchsia-200 bg-fuchsia-50 p-3 text-sm dark:border-fuchsia-500/20 dark:bg-fuchsia-500/10">
+          <div className="rounded-lg border border-accent-200 bg-accent-50 p-3 text-sm dark:border-accent-500/20 dark:bg-accent-500/10">
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
@@ -3482,7 +3482,7 @@ export function TemplateCreationWizard() {
                   setCfPairedFieldId(first?.id ?? "");
                 }}
               />
-              <span className="text-fuchsia-800 dark:text-fuchsia-300">
+              <span className="text-accent-800 dark:text-accent-300">
                 <b>Pair with another field?</b><br />
                 <span className="text-xs">
                   Tick to let the operator pick between THIS field and another already-configured
@@ -3496,7 +3496,7 @@ export function TemplateCreationWizard() {
             {!!cfPairedFieldId && (
               <div className="mt-3 flex flex-col gap-3 pl-6">
                 <div>
-                  <label className="block text-xs font-medium text-fuchsia-900 dark:text-fuchsia-200">
+                  <label className="block text-xs font-medium text-accent-900 dark:text-accent-200">
                     Pair with
                   </label>
                   <select
@@ -3518,7 +3518,7 @@ export function TemplateCreationWizard() {
                   placeholder='e.g. "CTH — pick which one is right for this line"'
                 />
                 <div>
-                  <label className="block text-xs font-medium text-fuchsia-900 dark:text-fuchsia-200">
+                  <label className="block text-xs font-medium text-accent-900 dark:text-accent-200">
                     Also update these fields when picked (optional)
                   </label>
                   <div className="mt-1 flex flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
@@ -3547,16 +3547,16 @@ export function TemplateCreationWizard() {
             )}
           </div>
 
-          <label className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm dark:border-sky-500/20 dark:bg-sky-500/10">
+          <label className="flex items-start gap-2 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm dark:border-cyan-500/20 dark:bg-cyan-500/10">
             <input type="checkbox" className="mt-0.5" checked={cfAskOperator} onChange={(e) => setCfAskOperator(e.target.checked)} />
-            <span className="text-sky-800 dark:text-sky-300">
+            <span className="text-cyan-800 dark:text-cyan-300">
               <b>Ask the operator before ERP entry?</b><br />
               <span className="text-xs">Tick for values the operator must supply or confirm each job — e.g. the insurance percentage. Any value above becomes the default they confirm. Choose below whether it blocks Submit Entry or is optional.</span>
             </span>
           </label>
           {cfAskOperator && (
-            <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 dark:border-sky-500/20 dark:bg-sky-500/10">
-              <label className="block text-xs font-medium text-sky-900 dark:text-sky-200">
+            <div className="rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 dark:border-cyan-500/20 dark:bg-cyan-500/10">
+              <label className="block text-xs font-medium text-cyan-900 dark:text-cyan-200">
                 Is this field mandatory or optional?
               </label>
               <select
@@ -3567,7 +3567,7 @@ export function TemplateCreationWizard() {
                 <option value="mandatory">Mandatory — Submit Entry is blocked until it is filled in</option>
                 <option value="optional">Optional — the operator may leave it blank and still submit</option>
               </select>
-              <p className="mt-1 text-xs text-sky-800/80 dark:text-sky-300/80">
+              <p className="mt-1 text-xs text-cyan-800/80 dark:text-cyan-300/80">
                 {cfAskRequired
                   ? "The job cannot be sent to the ERP until the operator supplies this value."
                   : "The operator is still asked for it, but a blank will not hold up the entry — use this for values that arrive late, such as an IGM number."}

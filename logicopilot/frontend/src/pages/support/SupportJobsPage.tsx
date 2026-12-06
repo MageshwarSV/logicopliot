@@ -82,7 +82,7 @@ export function SupportJobsPage() {
           </select>
           {viewLabel && (
             <button type="button" onClick={() => setView("")}
-              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">
+              className="inline-flex items-center gap-1.5 rounded-full bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-500">
               Showing: {viewLabel} <span aria-hidden>✕</span>
             </button>
           )}
@@ -123,13 +123,13 @@ export function SupportJobsPage() {
                             <>
                               <span className="font-medium text-slate-800 dark:text-slate-100">{j.user}</span>
                               <span className="mt-0.5 flex items-center gap-1">
-                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">⚡ Auto ERP</span>
+                                <span className="rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">⚡ Auto ERP</span>
                                 <span className="text-[11px] text-slate-500">sent to ERP</span>
                               </span>
                             </>
                           ) : (
                             <>
-                              <span className={`font-medium ${j.auto ? "text-indigo-700 dark:text-indigo-300" : "text-slate-800 dark:text-slate-100"}`}>{j.auto ? "⚡ " : ""}{j.user}</span>
+                              <span className={`font-medium ${j.auto ? "text-brand-700 dark:text-brand-300" : "text-slate-800 dark:text-slate-100"}`}>{j.auto ? "⚡ " : ""}{j.user}</span>
                               {j.user_how && <span className="block text-[11px] text-slate-500">{j.user_how}</span>}
                             </>
                           )}

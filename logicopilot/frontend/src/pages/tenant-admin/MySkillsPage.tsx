@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { useAuth } from "../../auth/useAuth";
 import * as api from "../../api/mySkills";
 import type { MySkill, MySkills, SkillRequest } from "../../api/mySkills";
 import { apiError } from "../../api/onboardingTemplate";
@@ -10,13 +9,15 @@ import { MicGlyph, TestPanel } from "../skills/SkillStudio";
 import { Icon, TeachSkillFlow } from "./TeachSkillFlow";
 import { formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
+import { AppShell } from "../../components/AppShell";
+import { sideCount, sideHead, sideLink, sideSubLink } from "../../components/sideNav";
 
 /** Skills (My Skills): the company's own skills. Operators / GK2 create and send to the Tenant Admin;
  *  the Tenant Admin sends on to Cargora; the Cargora team gives every final approval. A Manager reads.
  *  Shown only once the Cargora team has switched it on (backend app/api/v1/my_skills.py). */
 
 const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
-const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
+const btnPrimary = "rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50";
 const box = "rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900";
 
 type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
@@ -29,8 +30,8 @@ const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live
 /** Live skills, by who they cover - the narrowest wins on a job: client > shipment type > your company > all companies (Cargora's own, for every customer). */
 type Cat = "trade" | "company" | "stream" | "client";
 const CATS: { key: Cat; label: string; icon: string; tile: string; glyph: string; tone: string; sub: string }[] = [
-  { key: "trade", label: "All Companies", tile: "All Companies", glyph: "globe", tone: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300", icon: "🌐", sub: "Every Cargora customer - set by the Cargora team, read-only here." },
-  { key: "company", label: "Your Company", tile: "Your Company", glyph: "building", tone: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300", icon: "🏢", sub: "All of your company's jobs." },
+  { key: "trade", label: "All Companies", tile: "All Companies", glyph: "globe", tone: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300", icon: "🌐", sub: "Every Cargora customer - set by the Cargora team, read-only here." },
+  { key: "company", label: "Your Company", tile: "Your Company", glyph: "building", tone: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300", icon: "🏢", sub: "All of your company's jobs." },
   { key: "stream", label: "Shipment Type", tile: "Shipment Type", glyph: "flight", tone: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300", icon: "✈️", sub: "All jobs of one shipment type, e.g. Air Import." },
   { key: "client", label: "By Client", tile: "One Client", glyph: "users", tone: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300", icon: "👤", sub: "Only one client's jobs (the importer, or an export job's exporter)." },
 ];
@@ -46,7 +47,7 @@ const revOf = (r: MySkill): Rev => (r.origin === "learned" ? "learned" : "team")
 type Kind = "builtin" | "learned" | "team" | "cargora";
 const KINDS: { key: Kind; label: string; tone: string }[] = [
   { key: "builtin", label: "Built-in", tone: "bg-slate-100 text-slate-700 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700" },
-  { key: "learned", label: "Learned by Cargora", tone: "bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200 dark:bg-fuchsia-500/10 dark:text-fuchsia-300 dark:ring-fuchsia-500/30" },
+  { key: "learned", label: "Learned by Cargora", tone: "bg-accent-50 text-accent-700 ring-accent-200 dark:bg-accent-500/10 dark:text-accent-300 dark:ring-accent-500/30" },
   { key: "team", label: "Created by Your Team", tone: "bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/30" },
   { key: "cargora", label: "Cargora team", tone: "bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-500/30" },
 ];
@@ -66,62 +67,41 @@ const STATUS_TEXT: Record<SkillRequest["status"], [string, string]> = {
 /** The customer's Skills studio frame: its own tab, a menu like Skill Studio's, and a way back to Cargora. */
 /** [view, label, icon, sub] - sub = a Live skills category (Cat) or a Skill Review pile (Rev). */
 type MenuItem = [View, string, string, string?];
-function SkillsShell({ view, cat, onGo, menu, title, subtitle, icon, iconTone, action, role, badge, news, children }: {
+function SkillsShell({ view, cat, onGo, menu, title, subtitle, icon, action, role, badge, news, children }: {
   view: View; cat: string | null; onGo: (v: View, sub?: string) => void; menu: { group: string; items: MenuItem[] }[]; title: string; subtitle: string;
   icon?: string; iconTone?: string; action?: ReactNode;
   role: string; badge: (v: View, sub?: string) => number; news: number; children: ReactNode;
 }) {
-  const { user } = useAuth();
+  void role;
   return (
-    <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      <aside className="flex w-[17rem] shrink-0 flex-col bg-[#1d1433] text-white">
-        <button type="button" onClick={() => onGo("overview")} className="flex items-center gap-3 px-5 py-5 text-left">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-600"><MicGlyph className="h-5 w-5" /></span>
-          <span className="leading-tight"><span className="block font-semibold">Cargora</span><span className="text-xs text-violet-200/70">Skills</span></span>
-        </button>
-        <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+    <AppShell title={title} subtitle={subtitle} portalLabel="Skills"
+      icon={icon ? <Icon name={icon} className="h-6 w-6" /> : <MicGlyph className="h-6 w-6" />}
+      actions={<span className="flex items-center gap-4">{action}<a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-brand-600 md:block">Cargora app ↗</a></span>}
+      menu={
+        <div className="space-y-1">
           {menu.map((g) => (
             <div key={g.group || "top"} className="space-y-1">
-              {g.group && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-violet-200/50">{g.group}</p>}
-              {g.items.map(([v, label, icon, c]) => {
+              {g.group && <p className={sideHead}>{g.group}</p>}
+              {g.items.map(([v, label, ic, c]) => {
                 const n = badge(v, c);
                 const on = view === v && (c ? cat === c : !cat);
                 const sub = !!c && v === "live";          // Live skills categories sit indented under All Live Skills
                 return (
-                  <button key={`${v}-${c || ""}`} type="button" onClick={() => onGo(v, c)}
-                    className={`flex items-center gap-2.5 rounded-lg text-left ${sub ? "ml-7 w-[calc(100%-1.75rem)] px-3 py-1.5 text-[13px]" : "w-full px-3 py-2 text-sm font-medium"} ${on ? "bg-violet-600 font-semibold text-white" : view === v && !c ? "text-white" : sub ? "text-violet-200/90 hover:bg-white/5" : "text-violet-100 hover:bg-white/5"}`}>
-                    <span className={`${sub ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{icon}</span>
+                  <button key={`${v}-${c || ""}`} type="button" onClick={() => onGo(v, c)} className={sub ? sideSubLink(on) : sideLink(on)}>
+                    <span className={`${sub ? "w-4 text-[11px]" : "w-5"} text-center`} aria-hidden>{ic}</span>
                     <span className="flex-1">{label}</span>
-                    {v === "requests" && news > 0 && <span className="rounded-full bg-fuchsia-500 px-1.5 text-xs font-semibold" title="New decisions">{news} new</span>}
-                    {n > 0 && <span className={`rounded-full px-1.5 text-xs tabular-nums ${v === "todo" ? "bg-amber-400 font-semibold text-amber-950" : "text-violet-200/70"}`}>{n}</span>}
+                    {v === "requests" && news > 0 && <span className={sideCount(true)} title="New decisions">{news} new</span>}
+                    {n > 0 && <span className={sideCount(v === "todo")}>{n}</span>}
                   </button>
                 );
               })}
             </div>
           ))}
-        </nav>
-        <div className="border-t border-white/10 px-5 py-4 text-xs text-violet-200/70">
-          <p className="truncate font-medium text-slate-100">{user?.full_name || user?.email}</p>
-          <p>{role.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()) || "—"}</p>
-          <a href="/" className="mt-2 inline-block font-semibold text-violet-200 hover:text-white">← Back to Cargora</a>
+          <a href="/" className={`${sideLink(false)} mt-4`}>← Back to Cargora</a>
         </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <header className="sticky top-0 z-20 flex items-center gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-          {icon ? <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${iconTone || "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"}`}><Icon name={icon} className="h-6 w-6" /></span>
-            : <MicGlyph className="h-7 w-7 text-violet-600 dark:text-violet-400" />}
-          <div className="min-w-0">
-            <h1 className={`${icon ? "text-2xl" : "text-lg"} font-bold text-slate-900 dark:text-slate-50`}>{title}</h1>
-            <p className={`${icon ? "text-sm" : "text-xs"} text-slate-500`}>{subtitle}</p>
-          </div>
-          <span className="ml-auto flex items-center gap-4">
-            {action}
-            <a href="/" className="hidden text-xs font-semibold text-slate-500 hover:text-violet-600 md:block">Cargora app ↗</a>
-          </span>
-        </header>
-        <main className="mx-auto w-full max-w-7xl p-8">{children}</main>
-      </div>
-    </div>
+      }>
+      <div className="mx-auto w-full max-w-7xl">{children}</div>
+    </AppShell>
   );
 }
 
@@ -316,7 +296,7 @@ export function MySkillsPage() {
       title={view === "live" ? "Live Skills" : rev ? REVS.find((r) => r.key === rev)!.title : titles[view][0]}
       icon={rev ? REVS.find((r) => r.key === rev)!.glyph : ({ waiting: "send", live: "check", retired: "layers", requests: "chat", use: "refresh" } as Partial<Record<View, string>>)[view]}
       iconTone={view === "live" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" : undefined}
-      action={maker && listView ? <button type="button" className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-700"
+      action={maker && listView ? <button type="button" className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700"
         onClick={() => { setEditing(null); setTab("teach"); }}><Icon name="plus" className="h-5 w-5" />{view === "live" ? "Teach a New Skill" : "Create a New Skill"}</button> : undefined}
       subtitle={view === "live" ? (cat ? `${CATS.find((c) => c.key === cat)!.label}: ${CATS.find((c) => c.key === cat)!.sub}` : "Approved skills that Cargora is using on your jobs.") : rev ? REVS.find((r) => r.key === rev)!.sub : titles[view][1]} role={role}
       badge={(v, c) => (v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
@@ -331,7 +311,7 @@ export function MySkillsPage() {
             {view === "overview" && <div className={box}>
               <ol className="grid gap-2 text-sm sm:grid-cols-4">
                 {(maker ? steps : [["1", "Skills", "What Cargora uses on your jobs."], ["2", "Numbers", "How often each skill was right."], ["3", "Requests", "What your team asked and what Cargora decided."], ["4", "Read-only", "Your Tenant Admin makes changes."]]).map(([n, h, t]) => (
-                  <li key={n} className="flex gap-2"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">{n}</span>
+                  <li key={n} className="flex gap-2"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">{n}</span>
                     <span><b className="text-slate-800 dark:text-slate-100">{h}</b><span className="block text-xs text-slate-500">{t}</span></span></li>
                 ))}
               </ol>
@@ -341,7 +321,7 @@ export function MySkillsPage() {
 
 
             {head && teamWaiting.length > 0 && (view === "overview" || view === "todo" || view === "waiting") && (
-              <div className={`${box} border-violet-200 dark:border-violet-500/30`}>
+              <div className={`${box} border-brand-200 dark:border-brand-500/30`}>
                 <h3 className="font-semibold text-slate-900 dark:text-slate-50">From your team ({teamWaiting.length})</h3>
                 <div className="mt-2 grid gap-2">
                   {teamWaiting.map((q) => (
@@ -366,7 +346,7 @@ export function MySkillsPage() {
 
             {view === "live" && (
               <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                {[{ key: "", tile: "All Skills", glyph: "stack", tone: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300" }, ...CATS].map((c) => {
+                {[{ key: "", tile: "All Skills", glyph: "stack", tone: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" }, ...CATS].map((c) => {
                   const n = c.key ? liveShown.filter((r) => catOf(r) === c.key).length : liveShown.length;
                   const on = (cat || "") === c.key;
                   return (
@@ -398,8 +378,8 @@ export function MySkillsPage() {
                       <option value="active">Status: Active</option><option value="stopped">Status: Stopped</option><option value="all">Status: All</option></select>
                     <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                   </label>
-                  <label className={`flex h-12 cursor-pointer items-center gap-2 rounded-xl border px-4 text-sm font-semibold shadow-sm ${showBuiltin ? "border-violet-400 bg-violet-50 text-violet-800 dark:bg-violet-500/10 dark:text-violet-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
-                    <input type="checkbox" className="h-4 w-4 accent-violet-600" checked={showBuiltin} onChange={() => { if (showBuiltin && fKind === "builtin") setFKind(""); toggleBuiltin(); }} />
+                  <label className={`flex h-12 cursor-pointer items-center gap-2 rounded-xl border px-4 text-sm font-semibold shadow-sm ${showBuiltin ? "border-brand-400 bg-brand-50 text-brand-800 dark:bg-brand-500/10 dark:text-brand-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
+                    <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={showBuiltin} onChange={() => { if (showBuiltin && fKind === "builtin") setFKind(""); toggleBuiltin(); }} />
                     Show built-in skills{showBuiltin && builtin ? ` (${builtin.filter((r) => !cat || catOf(r) === cat).length})` : ""}</label>
                 </> : undefined} />}
               {tab === "live" ? <>
@@ -472,13 +452,13 @@ function FilterBar({ q, setQ, type, setType, client, setClient, types, clients, 
   q: string; setQ: (v: string) => void; type: string; setType: (v: string) => void; client: string; setClient: (v: string) => void;
   types: string[]; clients: string[]; anyNoType: boolean; anyNoClient: boolean; wide?: boolean; extra?: ReactNode;
 }) {
-  const sel = "h-12 appearance-none rounded-xl border border-slate-200 bg-white pl-11 pr-10 text-sm font-semibold text-slate-800 shadow-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
+  const sel = "h-12 appearance-none rounded-xl border border-slate-200 bg-white pl-11 pr-10 text-sm font-semibold text-slate-800 shadow-sm outline-none focus:border-brand-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
   return (
     <div className="flex flex-wrap gap-3">
       <label className="relative min-w-[16rem] flex-1 sm:max-w-md">
         <Icon name="search" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={wide ? "Search by skill name, field or client…" : "Search by skill name…"}
-          className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm shadow-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-900" />
+          className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm shadow-sm outline-none focus:border-brand-400 dark:border-slate-700 dark:bg-slate-900" />
       </label>
       <label className="relative">
         <Icon name="flight" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-600 dark:text-slate-300" />
@@ -521,11 +501,11 @@ function statusBadge(r: MySkill): [string, string] {
     : r.customer_applying ? ["Live", "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200"]
     : ["Approved – checked only", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-200"];
   if (r.waiting?.kind === "approve") return ["Waiting", "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"];
-  return ["Draft", "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"];
+  return ["Draft", "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"];
 }
 
-const cardBtn = "inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:border-violet-300 hover:bg-violet-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
-const cardBtnPrimary = "inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-50";
+const cardBtn = "inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:border-brand-300 hover:bg-brand-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
+const cardBtnPrimary = "inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50";
 
 function Meta({ icon, label, value }: { icon: string; label: string; value: ReactNode }) {
   return (
@@ -567,7 +547,7 @@ function SkillCard({ r, head, busy, shown, onShow, onListen, speaking, onProposa
   return (
     <article className="rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
       <div className="flex items-start gap-4 px-6 pb-4 pt-5">
-        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"><Icon name={fieldGlyph(r)} className="h-7 w-7" /></span>
+        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"><Icon name={fieldGlyph(r)} className="h-7 w-7" /></span>
         <div className="min-w-0 flex-1">
           <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">{r.simple?.title || r.title || r.plain.slice(0, 80)}</h3>
           {what && <p className="mt-1 text-slate-700 dark:text-slate-200">{what}</p>}
@@ -679,21 +659,21 @@ function LiveTable({ rows, card, speaking, onListen, head, busy, onStop, onResum
                 ...(r.own && head && r.status === "approved" && !r.active && !r.waiting ? [{ label: "Ask to switch on", on: () => onResume(r) }] : []),
               ];
               return [
-                <tr key={r.id} className="border-b border-slate-100 align-middle last:border-0 hover:bg-violet-50/40 dark:border-slate-800 dark:hover:bg-violet-500/5">
+                <tr key={r.id} className="border-b border-slate-100 align-middle last:border-0 hover:bg-brand-50/40 dark:border-slate-800 dark:hover:bg-brand-500/5">
                   <td className="px-5 py-4 font-semibold text-slate-700 dark:text-slate-200">{n}</td>
                   <td className="max-w-sm py-4 pr-4">
                     <KindChip r={r} />
-                    <button type="button" className="mt-1 block text-left text-base font-bold text-slate-900 hover:text-violet-700 dark:text-slate-50" onClick={() => setOpen(open === r.id ? null : r.id)}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
+                    <button type="button" className="mt-1 block text-left text-base font-bold text-slate-900 hover:text-brand-700 dark:text-slate-50" onClick={() => setOpen(open === r.id ? null : r.id)}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
                     {what && <p className="text-slate-600 dark:text-slate-300">{what}</p>}
                   </td>
                   <td className="py-4 pr-4">
                     <p className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100"><Icon name={r.stream ? "flight" : "stack"} className="h-5 w-5 text-slate-500" />{r.stream || r.template_name || "All Shipment Types"}</p>
-                    <span className={`${pill} mt-1 max-w-[14rem] truncate bg-violet-50 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200`} title={r.party_name || ""}>{r.party_name ? r.party_name : catOf(r) === "trade" ? "All Companies" : "All Clients"}</span>
+                    <span className={`${pill} mt-1 max-w-[14rem] truncate bg-brand-50 text-brand-800 dark:bg-brand-500/15 dark:text-brand-200`} title={r.party_name || ""}>{r.party_name ? r.party_name : catOf(r) === "trade" ? "All Companies" : "All Clients"}</span>
                   </td>
                   <td className="py-4 pr-4">
                     {r.job_field_display ? <>
                       <p className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100"><Icon name="tag" className="h-5 w-5 text-slate-500" />{r.job_field_display}</p>
-                      {value && <span className={`${pill} mt-1 bg-violet-100 font-mono text-violet-800 dark:bg-violet-500/20 dark:text-violet-200`}>{value}</span>}
+                      {value && <span className={`${pill} mt-1 bg-brand-100 font-mono text-brand-800 dark:bg-brand-500/20 dark:text-brand-200`}>{value}</span>}
                     </> : <span className="text-slate-400">—</span>}
                   </td>
                   <td className="whitespace-nowrap py-4 pr-4 text-slate-700 dark:text-slate-200">
@@ -728,7 +708,7 @@ function LiveTable({ rows, card, speaking, onListen, head, busy, onStop, onResum
         <span className="flex items-center gap-1.5">
           <button type="button" aria-label="Previous page" disabled={page === 1} onClick={() => setPage(page - 1)} className="rounded-lg border border-slate-200 p-2 disabled:opacity-40 dark:border-slate-700"><Icon name="chevL" className="h-4 w-4" /></button>
           {nums.map((x, k) => x === 0 ? <span key={`gap${k}`} className="px-1 text-slate-400">…</span>
-            : <button key={x} type="button" onClick={() => setPage(x)} className={`min-w-9 rounded-lg px-3 py-1.5 font-semibold ${x === page ? "bg-violet-600 text-white" : "border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"}`}>{x}</button>)}
+            : <button key={x} type="button" onClick={() => setPage(x)} className={`min-w-9 rounded-lg px-3 py-1.5 font-semibold ${x === page ? "bg-brand-600 text-white" : "border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"}`}>{x}</button>)}
           <button type="button" aria-label="Next page" disabled={page === pages} onClick={() => setPage(page + 1)} className="rounded-lg border border-slate-200 p-2 disabled:opacity-40 dark:border-slate-700"><Icon name="chevR" className="h-4 w-4" /></button>
         </span>
       </div>

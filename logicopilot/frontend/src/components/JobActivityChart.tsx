@@ -6,7 +6,7 @@ import * as usersApi from "../api/users";
 import type { User } from "../types/auth";
 
 const fieldClass =
-  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
+  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
 
 function currentMonthStr(): string {
   const d = new Date();
@@ -183,15 +183,15 @@ export function JobActivityChart({
 
       <div className="mb-3 flex items-center gap-4 text-sm">
         <span className="flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-sm bg-[#3b82f6]" /> New Jobs
+          <span className="h-3 w-3 rounded-sm bg-brand-600" /> New Jobs
           <span className="font-semibold text-slate-700 dark:text-slate-200">{totalNew}</span>
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-sm bg-[#22c55e]" /> ERP Submitted Jobs
+          <span className="h-3 w-3 rounded-sm bg-emerald-500" /> ERP Submitted Jobs
           <span className="font-semibold text-slate-700 dark:text-slate-200">{totalSubmitted}</span>
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-sm bg-[#f59e0b]" /> Pending Jobs
+          <span className="h-3 w-3 rounded-sm bg-amber-500" /> Pending Jobs
           <span className="font-semibold text-slate-700 dark:text-slate-200">{totalPending}</span>
         </span>
       </div>
@@ -232,7 +232,7 @@ export function JobActivityChart({
                         {d.new_jobs}
                       </text>
                     )}
-                    <rect x={x} y={yNew} width={barWidth} height={hNew} fill="#3b82f6" rx={2}>
+                    <rect x={x} y={yNew} width={barWidth} height={hNew} fill="#0a5bf5" rx={2}>
                       <title>{`${d.date}: ${d.new_jobs} new jobs`}</title>
                     </rect>
                     {d.erp_submitted_jobs > 0 && (

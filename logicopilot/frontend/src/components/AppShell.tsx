@@ -20,6 +20,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
+import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
 
 function initials(name: string): string {
@@ -32,7 +33,7 @@ function initials(name: string): string {
 }
 
 const NAV_ACTIVE =
-  "flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300";
+  "flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300";
 const NAV_INACTIVE =
   "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-50";
 
@@ -102,6 +103,9 @@ export function AppShell({
   subtitle,
   actions,
   sidebar,
+  menu,
+  portal: portalOverride,
+  portalLabel,
   children,
   categoryCountFilters,
 }: {
@@ -115,6 +119,13 @@ export function AppShell({
    *  own links — the job's stages, for instance. A page-specific list floating in the content
    *  area beside a sidebar reads as a second, competing navigation; there should be one. */
   sidebar?: ReactNode;
+  /** A module's own menu (Knowledge Hub, Skill Studio, customer Skills) in place of the role
+   *  menu, in the same coloured sidebar - style it with components/sideNav.ts. */
+  menu?: ReactNode;
+  /** The portal whose colour the sidebar takes, when not the role's own (e.g. "product"). */
+  portal?: Portal;
+  /** The pill under the logo, when not the portal's name (e.g. "Knowledge Hub"). */
+  portalLabel?: string;
   children?: ReactNode;
   /** The Jobs list's OWN currently-applied filters (JobsPage.tsx) - passed down so the five
    *  sidebar badges below count exactly the same filtered population the list itself is
@@ -329,23 +340,24 @@ export function AppShell({
               ? "/jobs"
               : "/operator";
 
-  // Super Admin pages (2026-11-29 redesign): a dark purple sidebar and a breadcrumb. Every other
-  // role - and any page with its own rail (the job screen) - keeps the light sidebar unchanged.
+  // Design system Step 3 (2026-12-06): every portal has the same coloured sidebar; only its colour
+  // (set by the SaaS Admin, utils/portal.ts) and the portal name differ. A page with its own rail
+  // (the job screen) keeps the light rail. `saDark` keeps the Super Admin's breadcrumb.
   const saDark = user?.role === "super_admin" && !sidebar;
-  // Tenant Admin pages get the same dark purple sidebar (2026-12-06), with a port picture at the
-  // bottom; its menu items are unchanged. `dark` is the look, `saDark` the Super Admin extras.
-  const dark = saDark || (user?.role === "tenant_admin" && !sidebar);
+  const dark = !sidebar;
+  const portal = portalOverride ?? portalFor(user?.role, tenantJobsWorkspace);
+  const portalColour = usePortalThemes()[portal] ?? PORTAL_DEFAULT[portal];
   const navA = dark
-    ? "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40"
+    ? "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white/20 text-white shadow-sm"
     : NAV_ACTIVE;
   const navI = dark
-    ? "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-indigo-100 hover:bg-white/10 hover:text-white"
+    ? "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-white/85 hover:bg-white/10 hover:text-white"
     : NAV_INACTIVE;
   const groupHead = dark
-    ? "px-3 text-xs font-semibold uppercase tracking-wider text-indigo-200/70"
+    ? "px-3 text-xs font-semibold uppercase tracking-wider text-white/60"
     : "px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400";
-  const subActive = dark ? "bg-white/15 font-medium text-white" : "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300";
-  const subIdle = dark ? "text-indigo-100/90 hover:bg-white/10 hover:text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50";
+  const subActive = dark ? "bg-white/15 font-medium text-white" : "bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300";
+  const subIdle = dark ? "text-white/80 hover:bg-white/10 hover:text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50";
   // Below lg the dark sidebar is a drawer (the ☰ button in the header), so a phone or tablet gets
   // the whole width for the page. Closes on every navigation.
   const [drawer, setDrawer] = useState(false);
@@ -358,31 +370,22 @@ export function AppShell({
         <div className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden" onClick={() => setDrawer(false)} aria-hidden />
       )}
       <aside className={dark
-        ? `fixed inset-y-0 left-0 z-50 flex h-svh w-64 shrink-0 flex-col overflow-hidden bg-gradient-to-b from-[#2a1f7a] via-[#221a63] to-[#1a1450] text-white transition-transform duration-200 lg:relative lg:z-auto lg:translate-x-0 ${drawer ? "translate-x-0 shadow-2xl" : "-translate-x-full"}`
-        : "flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"}>
+        ? `fixed inset-y-0 left-0 z-50 flex h-svh w-64 shrink-0 flex-col overflow-hidden text-white transition-transform duration-200 lg:relative lg:z-auto lg:translate-x-0 ${drawer ? "translate-x-0 shadow-2xl" : "-translate-x-full"}`
+        : "flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"}
+        style={dark ? { background: `linear-gradient(180deg, ${shade(portalColour, 0.08)} 0%, ${portalColour} 45%, ${shade(portalColour, -0.25)} 100%)` } : undefined}>
         {dark && (
           <svg className="pointer-events-none absolute bottom-0 left-0 h-48 w-full opacity-40" viewBox="0 0 256 190" preserveAspectRatio="none" aria-hidden>
             <path d="M0 120c50-30 110-20 160-50 40-24 70-60 96-70v190H0z" fill="url(#saw)" />
-            <defs><linearGradient id="saw" x1="0" y1="190" x2="256" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#6d5dfc" stopOpacity=".05" /><stop offset="1" stopColor="#8b7bff" stopOpacity=".6" /></linearGradient></defs>
+            <defs><linearGradient id="saw" x1="0" y1="190" x2="256" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#ffffff" stopOpacity=".02" /><stop offset="1" stopColor="#ffffff" stopOpacity=".28" /></linearGradient></defs>
           </svg>
         )}
-        {dark && !saDark && (
-          // A port at dusk - a crane and a container ship - under the Tenant Admin menu.
-          <svg className="pointer-events-none absolute bottom-24 left-0 h-20 w-full opacity-60" viewBox="0 0 256 80" aria-hidden>
-            <g fill="#8b7bff" fillOpacity=".55">
-              <path d="M24 70V22h3v48zM20 22h40v3H20zM44 25l-2 16h2l2-16zM18 18h12v4H18z" />
-              <rect x="14" y="66" width="22" height="4" />
-              <path d="M150 58h96l-10 14h-80z" />
-              <rect x="162" y="46" width="14" height="12" /><rect x="178" y="46" width="14" height="12" />
-              <rect x="194" y="46" width="14" height="12" /><rect x="170" y="34" width="14" height="12" />
-              <rect x="186" y="34" width="14" height="12" /><rect x="212" y="40" width="10" height="18" />
-              <path d="M214 30h6v10h-6zM120 24v46h3V24zM112 24h30v3h-30z" />
-            </g>
-            <path d="M0 74c40-6 80 6 128 0s88-6 128 0v6H0z" fill="#6d5dfc" fillOpacity=".35" />
-          </svg>
-        )}
-        <div className="relative flex items-center px-5 py-4">
+        <div className="relative px-5 pb-2 pt-4">
           <BrandLogo dark={dark} size={dark ? 38 : 52} />
+          {dark && (
+            <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">
+              {portalLabel ?? PORTAL_LABEL[portal]}
+            </span>
+          )}
         </div>
 
         <nav className={`relative flex-1 overflow-y-auto px-3 py-4 ${dark ? "sa-dark-scroll" : ""}`}>
@@ -390,7 +393,7 @@ export function AppShell({
               Inside a job the seven stages are the navigation; leaving Dashboard and Jobs
               above them gave two lists doing different jobs in one column, and the way back
               out is the "← All jobs" link at the top of the page itself. */}
-          {sidebar ?? (
+          {sidebar ?? menu ?? (
             <>
           {/* Tenant Admin / Manager: Productivity & Growth first, then (Tenant Admin) Executive
               Dashboard and Live Job Monitoring. A Manager has no Dashboard; it lands here. */}
@@ -402,7 +405,7 @@ export function AppShell({
           )}
           {user?.role !== "manager" && !tenantJobsWorkspace && (
           <Link to={dashboardPath} className={dark
-            ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white"}`
+            ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-white/20 text-white shadow-sm" : "text-white/85 hover:bg-white/10 hover:text-white"}`
             : navClass(dashboardPath)}>
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
@@ -418,7 +421,7 @@ export function AppShell({
             </Link>
           )}
 
-          {user?.role === "super_admin" && <SuperAdminNav pathname={location.pathname} dark={saDark} />}
+          {user?.role === "super_admin" && <SuperAdminNav pathname={location.pathname} dark={dark} />}
 
           {/* A Tenant Admin's "Jobs" opens in its own tab, and there the jobs screens look
               exactly like an operator's: the Workspace list (New Jobs, Missing Documents, ERP
@@ -430,7 +433,7 @@ export function AppShell({
               <Link to={dashboardPath}
                 className={`mb-6 flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${dark
                   ? "border-white/20 bg-white/10 text-white hover:bg-white/20"
-                  : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"}`}>
+                  : "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300"}`}>
                 <span aria-hidden>←</span> {user?.role === "manager" ? "Back to Manager menu" : "Back to Tenant Admin menu"}
               </Link>
               <h3 className={groupHead}>Workspace</h3>
@@ -455,7 +458,7 @@ export function AppShell({
                     <BriefcaseIcon />
                     <span className="min-w-0 flex-1 truncate">Jobs</span>
                     {totalJobsCount != null && (
-                      <CountBadge count={totalJobsCount} cls="bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" />
+                      <CountBadge count={totalJobsCount} cls="bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" />
                     )}
                   </a>
                   <button
@@ -467,7 +470,7 @@ export function AppShell({
                       <ChartBarIcon /> Reports
                     </span>
                     <ChevronDownIcon
-                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-indigo-200" : "text-slate-400"} transition-transform ${reportsOpen ? "rotate-180" : ""}`}
+                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-white/70" : "text-slate-400"} transition-transform ${reportsOpen ? "rotate-180" : ""}`}
                     />
                   </button>
                   {reportsOpen && (
@@ -485,7 +488,7 @@ export function AppShell({
                               : subIdle
                           }`}
                         >
-                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-indigo-200" : "bg-slate-400"}`} />
+                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-white/70" : "bg-slate-400"}`} />
                           {item.label}
                         </Link>
                       ))}
@@ -534,7 +537,7 @@ export function AppShell({
                       <DatabaseIcon /> Master Data
                     </span>
                     <ChevronDownIcon
-                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-indigo-200" : "text-slate-400"} transition-transform ${masterDataOpen ? "rotate-180" : ""}`}
+                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-white/70" : "text-slate-400"} transition-transform ${masterDataOpen ? "rotate-180" : ""}`}
                     />
                   </button>
                   {masterDataOpen && (
@@ -562,7 +565,7 @@ export function AppShell({
                               : subIdle
                           }`}
                         >
-                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-indigo-200" : "bg-slate-400"}`} />
+                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-white/70" : "bg-slate-400"}`} />
                           {item.label}
                         </Link>
                       ))}
@@ -613,7 +616,7 @@ export function AppShell({
                   <BriefcaseIcon />
                   <span className="min-w-0 flex-1 truncate">Jobs <span className="text-[10px] opacity-60">↗</span></span>
                   {totalJobsCount != null && (
-                    <CountBadge count={totalJobsCount} cls="bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" />
+                    <CountBadge count={totalJobsCount} cls="bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" />
                   )}
                 </a>
                 <Link to="/tenant-admin/reports/user-jobs" className={navClass("/tenant-admin/reports/user-jobs")}>
@@ -676,6 +679,7 @@ export function AppShell({
 
         <UserMenu
           dark={dark}
+          avatarColour={dark ? shade(portalColour, 0.3) : undefined}
           user={user}
           initials={user ? initials(user.full_name) : ""}
           onLogout={() => logout()}
@@ -695,14 +699,14 @@ export function AppShell({
               </button>
             )}
             {icon && (
-              <div className={`h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 ${dark ? "hidden sm:flex" : "flex"}`}>
+              <div className={`h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 ${dark ? "hidden sm:flex" : "flex"}`}>
                 {icon}
               </div>
             )}
             <div className="min-w-0">
               {crumb && (
                 <nav aria-label="Breadcrumb" className="mb-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <Link to="/super-admin" className="hover:text-indigo-600" aria-label="Dashboard">
+                  <Link to="/super-admin" className="hover:text-brand-600" aria-label="Dashboard">
                     <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10" /></svg>
                   </Link>
                   <span aria-hidden>›</span><span>{crumb.group}</span>
@@ -751,13 +755,15 @@ export function AppShell({
  *  the same account page) and the always-visible Log out button. The menu opens upward, since
  *  the card sits at the very bottom of the screen. */
 function UserMenu({
-  user, initials, onLogout, dark = false,
+  user, initials, onLogout, dark = false, avatarColour,
 }: {
   user: ReturnType<typeof useAuth>["user"];
   initials: string;
   onLogout: () => void;
-  /** On the Super Admin's dark purple sidebar. */
+  /** On a coloured portal sidebar. */
   dark?: boolean;
+  /** The portal colour, for the avatar. */
+  avatarColour?: string;
 }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -810,12 +816,12 @@ function UserMenu({
         aria-expanded={open}
         className={`-m-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg p-2 text-left transition-colors ${dark ? "hover:bg-white/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
       >
-        <Avatar name={user?.full_name ?? initials} url={user?.avatar_url} />
+        <Avatar name={user?.full_name ?? initials} url={user?.avatar_url} colour={avatarColour} />
         <div className="min-w-0 flex-1">
           <p className={`truncate text-sm font-medium ${dark ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>{user?.full_name}</p>
-          <p className={`truncate text-xs ${dark ? "text-indigo-200/80" : "text-slate-500 dark:text-slate-400"}`}>{user?.email}</p>
+          <p className={`truncate text-xs ${dark ? "text-white/70" : "text-slate-500 dark:text-slate-400"}`}>{user?.email}</p>
         </div>
-        <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-indigo-200" : "text-slate-500"} ${open ? "rotate-180" : ""}`} />
+        <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-white/70" : "text-slate-500"} ${open ? "rotate-180" : ""}`} />
       </button>
       {user && <div className="mt-3"><RoleBadge role={user.role} /></div>}
 
@@ -869,8 +875,8 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
           return (
             <Link key={g} to={f.path}
               className={`${rowBase} ${dark
-                ? (here ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white")
-                : (here ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}`}>
+                ? (here ? "bg-white/20 text-white shadow-sm" : "text-white/85 hover:bg-white/10 hover:text-white")
+                : (here ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800")}`}>
               <Icon className="h-5 w-5 shrink-0" />{f.navLabel}
             </Link>
           );
@@ -880,12 +886,12 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
           <div key={g}>
             <button type="button" onClick={() => toggle(g)} aria-expanded={isOpen}
               className={`${rowBase} ${dark
-                ? `${here ? "text-white" : "text-indigo-100 hover:bg-white/10 hover:text-white"} ${here && !isOpen ? "bg-white/10" : ""}`
-                : `${here ? "text-indigo-700 dark:text-indigo-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"} ${here && !isOpen ? "bg-indigo-50 dark:bg-indigo-500/10" : ""}`}`}>
+                ? `${here ? "text-white" : "text-white/85 hover:bg-white/10 hover:text-white"} ${here && !isOpen ? "bg-white/10" : ""}`
+                : `${here ? "text-brand-700 dark:text-brand-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"} ${here && !isOpen ? "bg-brand-50 dark:bg-brand-500/10" : ""}`}`}>
               <Icon className="h-5 w-5 shrink-0" />
               <span className="flex-1 text-left">{g}</span>
-              <span className={`rounded-full px-1.5 text-[10px] font-semibold ${dark ? "bg-white/10 text-indigo-100" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{items.length}</span>
-              <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-indigo-200" : "text-slate-400"} ${isOpen ? "rotate-180" : ""}`} />
+              <span className={`rounded-full px-1.5 text-[10px] font-semibold ${dark ? "bg-white/10 text-white/80" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{items.length}</span>
+              <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-white/70" : "text-slate-400"} ${isOpen ? "rotate-180" : ""}`} />
             </button>
             {isOpen && (
               <div className={`mb-2 ml-5 mt-1 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
@@ -895,11 +901,11 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
                   return (
                     <Link key={f.path} to={f.path}
                       className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition ${dark
-                        ? (active ? "bg-gradient-to-r from-indigo-500 to-violet-500 font-semibold text-white shadow-md shadow-violet-950/40" : "text-indigo-100/85 hover:bg-white/10 hover:text-white")
-                        : (active ? "bg-indigo-600 font-semibold text-white shadow-sm dark:bg-indigo-500"
+                        ? (active ? "bg-white/20 font-semibold text-white shadow-sm" : "text-white/80 hover:bg-white/10 hover:text-white")
+                        : (active ? "bg-brand-600 font-semibold text-white shadow-sm dark:bg-brand-500"
                           : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100")}`}>
                       {step && (
-                        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${active ? "bg-white/20 text-white" : dark ? "bg-white/10 text-indigo-100" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{step[1]}</span>
+                        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${active ? "bg-white/20 text-white" : dark ? "bg-white/10 text-white/80" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>{step[1]}</span>
                       )}
                       <span className="truncate">{step ? step[2] : f.navLabel}</span>
                     </Link>
@@ -945,7 +951,7 @@ function AppLauncher({ role }: { role?: string }) {
     <div className="flex items-center gap-1">
       {apps.map((a) => (
         <a key={a.path} href={a.path} target="_blank" rel="noopener" title={`${a.label} (opens in a new tab)`}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-indigo-50 hover:text-indigo-700 dark:text-slate-400 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300">
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-brand-50 hover:text-brand-700 dark:text-slate-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-300">
           {a.glyph}
         </a>
       ))}

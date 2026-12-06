@@ -12,8 +12,8 @@ import { formatTime } from "../../utils/dateTime";
 
 const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   live: { label: "Live", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" },
-  logging_in: { label: "Logging in…", cls: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300" },
-  starting: { label: "Starting…", cls: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300" },
+  logging_in: { label: "Logging in…", cls: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300" },
+  starting: { label: "Starting…", cls: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300" },
   error: { label: "Can't log in", cls: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300" },
   off: { label: "Off", cls: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300" },
 };
@@ -302,7 +302,7 @@ export function BranchLoginsCard({ tenantId, scripts }: { tenantId: string; scri
                     />
                     <span className="truncate">{s.name}</span>
                     {s.branch_field ? (
-                      <span className="ml-auto shrink-0 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">by branch</span>
+                      <span className="ml-auto shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">by branch</span>
                     ) : (
                       <span className="ml-auto shrink-0 text-[11px] text-slate-400">no branch field</span>
                     )}

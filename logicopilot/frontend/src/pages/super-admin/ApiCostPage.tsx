@@ -129,7 +129,7 @@ export function ApiCostPage() {
       <div className="mb-5 flex flex-wrap gap-6 border-b border-slate-200 dark:border-slate-800" role="tablist">
         {([["live", "Overview"], ["daily", "Daily cost & pages"]] as const).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
-            className={`-mb-px border-b-2 px-1 pb-2.5 text-sm font-medium transition-colors ${view === k ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-indigo-300" : "border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"}`}>
+            className={`-mb-px border-b-2 px-1 pb-2.5 text-sm font-medium transition-colors ${view === k ? "border-brand-600 text-brand-700 dark:border-brand-400 dark:text-brand-300" : "border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"}`}>
             {label}
           </button>
         ))}
@@ -140,7 +140,7 @@ export function ApiCostPage() {
           <div className="flex flex-wrap gap-1 rounded-lg border border-slate-200 p-1 dark:border-slate-700">
             {PERIODS.map(([k, label]) => (
               <button key={k} type="button" onClick={() => setPeriod(k)}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium ${period === k ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-200 dark:ring-indigo-500/30" : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                className={`rounded-md px-3 py-1.5 text-sm font-medium ${period === k ? "bg-brand-50 text-brand-700 ring-1 ring-brand-200 dark:bg-brand-500/10 dark:text-brand-200 dark:ring-brand-500/30" : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
                 {label}
               </button>
             ))}
@@ -156,7 +156,7 @@ export function ApiCostPage() {
             </div>
           )}
           <button type="button" disabled={loading || !range} onClick={() => setReload((n) => n + 1)}
-            className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+            className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-100 disabled:opacity-50 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
             {loading ? "Getting from OpenAI…" : "Refresh"}
           </button>
           <p className="ml-auto max-w-md text-xs text-slate-500 dark:text-slate-400">
@@ -169,8 +169,8 @@ export function ApiCostPage() {
 
       {totals && (
         <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Tile label={`OpenAI spend · ${periodLabel}`} value={usd(totals.cost_usd)} sub={inr(totals.cost_inr)} tone="border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-100" />
-          <Tile label="Pages billed" value={num(totals.pages_billed)} sub={`${num(totals.original_pages)} original · ${num(totals.rerun_pages)} re-run`} tone="border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100" />
+          <Tile label={`OpenAI spend · ${periodLabel}`} value={usd(totals.cost_usd)} sub={inr(totals.cost_inr)} tone="border-brand-200 bg-brand-50 text-brand-900 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-100" />
+          <Tile label="Pages billed" value={num(totals.pages_billed)} sub={`${num(totals.original_pages)} original · ${num(totals.rerun_pages)} re-run`} tone="border-cyan-200 bg-cyan-50 text-cyan-900 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-100" />
           <Tile label="Cost per page" value={inr(totals.cost_per_page_inr, 3)} sub={usd(totals.cost_per_page_usd, 4)} tone="border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100" />
           <Tile label="Classified / unclassified pages" value={`${num(totals.classified_pages)} / ${num(totals.unclassified_pages)}`}
             sub={`${num(totals.total_jobs)} jobs${totals.provisional_days ? ` · ${totals.provisional_days} day(s) still settling` : ""}`}
@@ -205,7 +205,7 @@ export function ApiCostPage() {
               {days.map((d) => (
                 <Fragment key={d.usage_date}>
                   <tr onClick={() => setOpen(open === d.usage_date ? null : d.usage_date)}
-                    className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50 ${open === d.usage_date ? "bg-indigo-50/60 dark:bg-indigo-500/10" : ""}`}>
+                    className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50 ${open === d.usage_date ? "bg-brand-50/60 dark:bg-brand-500/10" : ""}`}>
                     <td className="whitespace-nowrap px-5 py-2.5 font-medium">{d.usage_date}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums font-semibold">{num(d.pages_billed)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{num(d.original_pages)}</td>

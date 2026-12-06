@@ -8,13 +8,15 @@ import { DataTable, type Column } from "../../components/ui/DataTable";
 import { StatusBadge } from "../../components/ui/Badge";
 import { Pagination } from "../../components/ui/Pagination";
 import { FloatingPanel } from "../../components/ui/FloatingPanel";
-import { SearchIcon, UsersIcon } from "../../components/ui/icons";
+import { SearchIcon } from "../../components/ui/icons";
 import { CreateUserModal } from "./CreateUserModal";
 import * as usersApi from "../../api/users";
 import * as userTypesApi from "../../api/userTypes";
 import * as printingApi from "../../api/printing";
 import { customTypeIdOf, type TypeSelection, type UserType } from "../../api/userTypes";
 import type { User } from "../../types/auth";
+import { Crown, ShieldCheck, UserCheck, Users } from "lucide-react";
+import { Tabs } from "../../components/ui/Tabs";
 
 type CreatableRole = "operator" | "gk2" | "manager";
 type StatusFilter = "all" | "active" | "disabled";
@@ -30,15 +32,15 @@ const PAGE_SIZES = [5, 10, 25, 50];
 
 const AVATAR_TONES = [
   "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300",
-  "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300",
+  "bg-cyan-100 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-300",
   "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
   "bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300",
-  "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
+  "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
   "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300",
 ];
 
 const SELECT_CLASS =
-  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
+  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
 
 function avatarTone(seed: string): string {
   let h = 0;
@@ -71,22 +73,13 @@ function ShipIcon() {
   );
 }
 
-function CrownIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
-      <path d="m3 7 4.5 4L12 5l4.5 6L21 7l-2 11H5z" />
-      <path d="M5 21h14" />
-    </svg>
-  );
-}
-
 function ModeChip({ mode }: { mode: string }) {
   const isAir = mode.toLowerCase().startsWith("air");
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
         isAir
-          ? "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"
+          ? "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300"
           : "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300"
       }`}
     >
@@ -359,10 +352,10 @@ export function UsersPage() {
     })),
   ];
 
-  const statCards: { value: CreatableRole; label: string; icon: ReactNode; tone: "blue" | "violet" | "amber" }[] = [
-    { value: "operator", label: "Gate Keeper 1 (Operator)", icon: <UsersIcon />, tone: "blue" },
-    { value: "gk2", label: "Gate Keeper 2", icon: <UsersIcon />, tone: "violet" },
-    { value: "manager", label: "Managers", icon: <CrownIcon />, tone: "amber" },
+  const statCards: { value: CreatableRole; label: string; icon: ReactNode; tone: "brand" | "violet" | "amber" }[] = [
+    { value: "operator", label: "Gate Keeper 1 (Operator)", icon: <UserCheck className="h-5 w-5" />, tone: "brand" },
+    { value: "gk2", label: "Gate Keeper 2", icon: <ShieldCheck className="h-5 w-5" />, tone: "violet" },
+    { value: "manager", label: "Managers", icon: <Crown className="h-5 w-5" />, tone: "amber" },
   ];
 
   return (
@@ -378,6 +371,7 @@ export function UsersPage() {
           const list = builtInUsers(c.value);
           return (
             <StatCard
+              tinted
               key={c.value}
               label={c.label}
               value={list.length}
@@ -389,31 +383,11 @@ export function UsersPage() {
             />
           );
         })}
-        <StatCard label="Total Users" value={users.length} icon={<UsersIcon />} tone="blue" valueCaption="All Roles" />
+        <StatCard tinted label="Total Users" value={users.length} icon={<Users className="h-5 w-5" />} tone="cyan" valueCaption="All Roles" />
       </div>
 
-      <div className="mb-6 flex flex-wrap gap-2" role="tablist">
-        {tabs.map((t) => {
-          const active = selectedType === t.value;
-          return (
-            <button
-              key={t.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => selectType(t.value)}
-              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors ${
-                active
-                  ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-300"
-                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <UsersIcon className="h-4 w-4" />
-              {t.label} ({t.count})
-            </button>
-          );
-        })}
-      </div>
+      <Tabs className="mb-6" value={selectedType} onChange={(v) => selectType(v as typeof selectedType)}
+        items={tabs.map((t) => ({ key: t.value, label: t.label, count: t.count }))} />
 
       <Card>
         <div className="flex flex-col gap-4 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800">

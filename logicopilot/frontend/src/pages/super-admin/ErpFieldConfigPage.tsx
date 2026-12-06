@@ -150,7 +150,7 @@ export function ErpFieldConfigPage() {
 
         {!groupId && (
           <Card className="p-10 text-center text-sm text-slate-500">
-            No customer template chosen yet. <Link className="text-indigo-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
+            No customer template chosen yet. <Link className="text-brand-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
           </Card>
         )}
         {loading && <Card className="p-10 text-center text-sm text-slate-500">Loading…</Card>}
@@ -168,7 +168,7 @@ export function ErpFieldConfigPage() {
                     key={t.key}
                     type="button"
                     onClick={() => setTab(t.key)}
-                    className={`flex-1 rounded-lg px-3 py-2 text-left ${on ? "bg-indigo-50 ring-1 ring-indigo-200 dark:bg-indigo-500/10 dark:ring-indigo-500/30" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
+                    className={`flex-1 rounded-lg px-3 py-2 text-left ${on ? "bg-brand-50 ring-1 ring-brand-200 dark:bg-brand-500/10 dark:ring-brand-500/30" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}
                   >
                     <span className={`block text-sm font-semibold ${t.tone}`}>{t.label}</span>
                     <span className="block text-xs text-slate-400">
@@ -186,7 +186,7 @@ export function ErpFieldConfigPage() {
                   className="mb-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" />
                 {list.length === 0 && (
                   <p className="text-sm text-slate-500">
-                    No {tabInfo.label} fields{q ? ` match "${search}"` : ""}. Fields get their category in <Link className="text-indigo-600 underline" to={`/super-admin/onboarding/erp-fields?customer=${groupId}`}>Step 1</Link>.
+                    No {tabInfo.label} fields{q ? ` match "${search}"` : ""}. Fields get their category in <Link className="text-brand-600 underline" to={`/super-admin/onboarding/erp-fields?customer=${groupId}`}>Step 1</Link>.
                   </p>
                 )}
                 <div className="flex max-h-[65vh] flex-col gap-1 overflow-y-auto">
@@ -197,14 +197,14 @@ export function ErpFieldConfigPage() {
                         key={f.id}
                         type="button"
                         onClick={() => setSelected(f.id)}
-                        className={`rounded-lg border px-3 py-2 text-left text-sm ${on ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-500/30" : "border-slate-200 hover:border-slate-300 dark:border-slate-700"}`}
+                        className={`rounded-lg border px-3 py-2 text-left text-sm ${on ? "border-brand-500 ring-2 ring-brand-200 dark:ring-brand-500/30" : "border-slate-200 hover:border-slate-300 dark:border-slate-700"}`}
                       >
                         <span className="flex items-center gap-2">
                           {tabInfo.ready && (configured(f)
                             ? <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-[10px] text-white">✓</span>
                             : <span className="h-3 w-3 shrink-0 rounded-full border-2 border-slate-300" />)}
                           <span className="min-w-0 flex-1 truncate font-medium text-slate-800 dark:text-slate-100">{f.display_label || f.excel_name}{f.mandatory && <span className="text-rose-500">*</span>}</span>
-                          {f.sheet_name === ERP_UI && <span className="shrink-0 rounded bg-indigo-100 px-1.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200">ERP UI</span>}
+                          {f.sheet_name === ERP_UI && <span className="shrink-0 rounded bg-brand-100 px-1.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">ERP UI</span>}
                         </span>
                         <span className="mt-0.5 block truncate text-[11px] text-slate-400">
                           {f.sheet_name}{docName(f.source_document) ? ` · ${docName(f.source_document)}` : ""}
@@ -249,7 +249,7 @@ export function ErpFieldConfigPage() {
 
             <div className="mt-4 flex justify-end gap-2">
               <Link to={`/super-admin/onboarding/prompts?customer=${groupId}`} className="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">← Step 3 Prompts</Link>
-              <Link to={`/super-admin/onboarding/screen-designer?group=${groupId}`} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700">Next: Screen Designer →</Link>
+              <Link to={`/super-admin/onboarding/screen-designer?group=${groupId}`} className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700">Next: Screen Designer →</Link>
             </div>
           </>
         )}
@@ -301,7 +301,7 @@ function FixedPanel({ field, onSave }: { field: ErpField; onSave: (p: erpApi.Erp
         <div className="-mt-2 flex flex-wrap items-center gap-1 text-xs text-slate-500">
           From the Excel:
           {suggestions.map((s) => (
-            <button key={s} type="button" onClick={() => setValue(s)} className="rounded bg-slate-100 px-2 py-0.5 font-mono text-slate-700 hover:bg-indigo-100 dark:bg-slate-800 dark:text-slate-200">{s}</button>
+            <button key={s} type="button" onClick={() => setValue(s)} className="rounded bg-slate-100 px-2 py-0.5 font-mono text-slate-700 hover:bg-brand-100 dark:bg-slate-800 dark:text-slate-200">{s}</button>
           ))}
         </div>
       )}
@@ -317,7 +317,7 @@ function FixedPanel({ field, onSave }: { field: ErpField; onSave: (p: erpApi.Erp
               <button type="button" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} className="px-2 text-slate-400 hover:text-rose-500" title="Remove">✕</button>
             </div>
           ))}
-          <button type="button" onClick={() => setRows((rs) => [...rs, { importer: "", value: "" }])} className="self-start text-xs text-indigo-600 hover:underline">+ Add importer</button>
+          <button type="button" onClick={() => setRows((rs) => [...rs, { importer: "", value: "" }])} className="self-start text-xs text-brand-600 hover:underline">+ Add importer</button>
         </div>
       </div>
 
@@ -485,7 +485,7 @@ function ReferencePanel({ field, fields, onSave }: {
           Where the value is picked from
           <div className="flex flex-col gap-1">
             {SOURCES.map((x) => (
-              <label key={x.key} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 ${source === x.key ? "border-indigo-400 bg-indigo-50/50 dark:bg-indigo-500/10" : "border-slate-200 dark:border-slate-700"}`}>
+              <label key={x.key} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 ${source === x.key ? "border-brand-400 bg-brand-50/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-700"}`}>
                 <input type="radio" className="mt-0.5" checked={source === x.key} onChange={() => setSource(x.key)} />
                 <span>
                   <span className="block text-sm font-medium text-slate-800 dark:text-slate-100">{x.label}</span>
@@ -549,7 +549,7 @@ function ReferencePanel({ field, fields, onSave }: {
             {dependsOn ? `, listing only the rows of the chosen ${shown(dependsOn)}` : ""}.
             {fills ? ` Picking it fills ${shown(fills)}.` : ""}
           </p>
-          {field.sheet_name === ERP_UI && <p className="mt-1 text-[11px] text-indigo-600 dark:text-indigo-300">Selected on the ERP screen by the ERP UI script - not written into the Excel.</p>}
+          {field.sheet_name === ERP_UI && <p className="mt-1 text-[11px] text-brand-600 dark:text-brand-300">Selected on the ERP screen by the ERP UI script - not written into the Excel.</p>}
         </div>
       </div>
     </div>

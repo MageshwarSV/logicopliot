@@ -22,10 +22,10 @@ export const Input = forwardRef<HTMLInputElement, FieldProps & InputHTMLAttribut
           <input
             ref={ref}
             id={inputId}
-            className={`w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-shadow focus:ring-2 focus:ring-indigo-500/40 dark:text-slate-100 dark:placeholder:text-slate-500 ${
+            className={`w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-shadow focus:ring-2 focus:ring-brand-500/30 dark:text-slate-100 dark:placeholder:text-slate-500 ${
               error
                 ? "border-rose-400 focus:border-rose-500"
-                : "border-slate-200 bg-white focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                : "border-slate-200 bg-white focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900"
             } ${trailingAdornment ? "pr-10" : ""} ${className}`}
             {...rest}
           />
@@ -53,7 +53,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectFieldProps>(
         <select
           ref={ref}
           id={selectId}
-          className={`rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-shadow focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${className}`}
+          className={`rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-shadow focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${className}`}
           {...rest}
         >
           {children}

@@ -10,19 +10,31 @@ export function Card({ className = "", ...rest }: HTMLAttributes<HTMLDivElement>
 }
 
 const STAT_CARD_TONES = {
-  indigo: "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400",
-  blue: "bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400",
+  indigo: "bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400",
+  blue: "bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400",
   emerald: "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400",
   amber: "bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400",
   rose: "bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400",
   violet: "bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400",
+  // Design-system tones (logo colours).
+  brand: "bg-brand-50 text-brand-600",
+  cyan: "bg-cyan-50 text-cyan-600",
+  accent: "bg-accent-50 text-accent-600",
 } as const;
 
+// `tinted`: the whole box takes a light wash of its tone (the design system's number box).
+const STAT_CARD_WASH: Record<keyof typeof STAT_CARD_TONES, string> = {
+  indigo: "border-brand-100 bg-brand-50/40", blue: "border-cyan-100 bg-cyan-50/40",
+  emerald: "border-emerald-100 bg-emerald-50/40", amber: "border-amber-100 bg-amber-50/40",
+  rose: "border-rose-100 bg-rose-50/40", violet: "border-violet-100 bg-violet-50/40",
+  brand: "border-brand-100 bg-brand-50/40", cyan: "border-cyan-100 bg-cyan-50/40", accent: "border-accent-100 bg-accent-50/40",
+};
+
 export function StatCard({
-  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active,
+  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active, tinted = false,
 }: {
   label: string;
-  value: string | number;
+  value: ReactNode;
   icon?: ReactNode;
   /** Defaults to indigo - every existing call site keeps its current look unchanged. */
   tone?: keyof typeof STAT_CARD_TONES;
@@ -36,12 +48,14 @@ export function StatCard({
   onClick?: () => void;
   /** Highlights the card as the currently-applied filter. Ignored without onClick. */
   active?: boolean;
+  /** Design-system number box: a light wash of the tone and a round icon. */
+  tinted?: boolean;
 }) {
   return (
     <Card
-      className={`flex h-full min-h-[92px] items-center gap-4 p-5 ${
+      className={`flex h-full min-h-[92px] items-center gap-4 p-5 ${tinted ? STAT_CARD_WASH[tone] : ""} ${
         onClick ? "cursor-pointer transition-colors hover:border-slate-300 dark:hover:border-slate-700" : ""
-      } ${active ? "ring-2 ring-indigo-500 dark:ring-indigo-400" : ""}`}
+      } ${active ? "ring-2 ring-brand-500" : ""}`}
       onClick={onClick}
       role={onClick ? "button" : undefined}
       tabIndex={onClick ? 0 : undefined}
@@ -57,7 +71,7 @@ export function StatCard({
       }
     >
       {icon && (
-        <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${STAT_CARD_TONES[tone]}`}>
+        <div className={`flex h-11 w-11 shrink-0 items-center justify-center ${tinted ? "rounded-full" : "rounded-xl"} ${STAT_CARD_TONES[tone]}`}>
           {icon}
         </div>
       )}

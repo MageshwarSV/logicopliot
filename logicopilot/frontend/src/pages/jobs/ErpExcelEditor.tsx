@@ -174,7 +174,7 @@ function FilterMenu({ values, allowed, onApply, onClose }: {
       <div className="absolute left-0 top-full z-50 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-2 text-left text-xs font-normal text-slate-700 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search"
           onKeyDown={(e) => { if (e.key === "Enter") apply(); }}
-          className="mb-1.5 w-full rounded-md border border-slate-200 bg-white px-2 py-1 outline-none focus:ring-2 focus:ring-indigo-400 dark:border-slate-600 dark:bg-slate-900" />
+          className="mb-1.5 w-full rounded-md border border-slate-200 bg-white px-2 py-1 outline-none focus:ring-2 focus:ring-brand-400 dark:border-slate-600 dark:bg-slate-900" />
         <label className={`${row} font-medium`}>
           <input type="checkbox" checked={allShown} onChange={toggleAll} /> (Select all{needle ? " shown" : ""})
         </label>
@@ -192,7 +192,7 @@ function FilterMenu({ values, allowed, onApply, onClose }: {
             className="rounded px-2 py-1 text-rose-600 hover:bg-rose-50 disabled:opacity-40 dark:hover:bg-rose-500/10">Clear filter</button>
           <span className="flex gap-1.5">
             <button type="button" onClick={onClose} className="rounded border border-slate-200 px-2.5 py-1 hover:bg-slate-50 dark:border-slate-600 dark:hover:bg-slate-700">Cancel</button>
-            <button type="button" onClick={apply} disabled={!chosen.length} className="rounded bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-500 disabled:opacity-40">OK</button>
+            <button type="button" onClick={apply} disabled={!chosen.length} className="rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-500 disabled:opacity-40">OK</button>
           </span>
         </div>
       </div>
@@ -227,7 +227,7 @@ const GridRow = memo(function GridRow({
     <tr>
       <td data-gutter={v} title={beyond ? "A blank row — type in it and it becomes part of the sheet" : "Click to select this row"}
         className={`group sticky left-0 z-10 h-[26px] cursor-pointer border-b border-r border-slate-200 px-1.5 text-right shadow-[2px_0_0_0_rgba(148,163,184,0.25)] dark:border-slate-700 ${
-          rowSelected ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/25 dark:text-indigo-100"
+          rowSelected ? "bg-brand-100 text-brand-800 dark:bg-brand-500/25 dark:text-brand-100"
             : beyond ? "bg-slate-50 text-slate-300 dark:bg-slate-800 dark:text-slate-600"
               : "bg-slate-50 text-slate-400 dark:bg-slate-800"}`}>
         <span className="inline-flex items-center gap-1">
@@ -253,10 +253,10 @@ const GridRow = memo(function GridRow({
             data-v={v}
             data-c={c}
             className={`relative h-[26px] border-b border-r border-slate-200 p-0 dark:border-slate-700 ${
-              inFill ? "bg-indigo-100/70 dark:bg-indigo-500/20"
-                : inSel && !isActive ? "bg-indigo-50 dark:bg-indigo-500/10"
+              inFill ? "bg-brand-100/70 dark:bg-brand-500/20"
+                : inSel && !isActive ? "bg-brand-50 dark:bg-brand-500/10"
                   : ""
-            } ${isCopied ? "outline-1 outline-dashed -outline-offset-1 outline-indigo-400" : ""}`}
+            } ${isCopied ? "outline-1 outline-dashed -outline-offset-1 outline-brand-400" : ""}`}
             style={isActive && !editing ? { boxShadow: "inset 0 0 0 2px rgb(79 70 229)" } : undefined}
           >
             {editing && editInCell ? (
@@ -265,7 +265,7 @@ const GridRow = memo(function GridRow({
                 onBlur={onEditBlur}
                 onKeyDown={onEditKey}
                 onMouseDown={(e) => e.stopPropagation()}
-                className="h-[26px] w-full bg-white px-1.5 text-slate-900 outline-none ring-2 ring-inset ring-indigo-600 dark:bg-slate-900 dark:text-slate-50" />
+                className="h-[26px] w-full bg-white px-1.5 text-slate-900 outline-none ring-2 ring-inset ring-brand-600 dark:bg-slate-900 dark:text-slate-50" />
             ) : (
               <div title={text || undefined}
                 className={`h-[26px] overflow-hidden whitespace-nowrap px-1.5 leading-[26px] text-slate-800 dark:text-slate-100 ${isNumberLike(text) ? "text-right" : ""}`}>
@@ -274,7 +274,7 @@ const GridRow = memo(function GridRow({
             )}
             {c === handleC && !editing && (
               <span data-handle="1" title="Drag to fill down or across"
-                className="absolute -bottom-[3px] -right-[3px] z-20 h-[7px] w-[7px] cursor-crosshair bg-indigo-600 ring-1 ring-white dark:ring-slate-900" />
+                className="absolute -bottom-[3px] -right-[3px] z-20 h-[7px] w-[7px] cursor-crosshair bg-brand-600 ring-1 ring-white dark:ring-slate-900" />
             )}
           </td>
         );
@@ -928,7 +928,7 @@ export function ErpExcelEditor({
             <h3 className="flex items-center gap-2 truncate text-base font-semibold text-slate-900 dark:text-slate-50">
               ERP Excel <span className="font-normal text-slate-400">·</span> <span className="truncate">{file || "…"}</span>
               {dirty && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">Unsaved changes</span>}
-              {!dirty && edited && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200">Edited copy</span>}
+              {!dirty && edited && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-medium text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">Edited copy</span>}
             </h3>
             <p className="truncate text-xs text-slate-500">
               {edited
@@ -954,12 +954,12 @@ export function ErpExcelEditor({
             <>
               <span className="mx-1 h-6 w-px bg-slate-200 dark:bg-slate-700" />
               <button type="button" onClick={save} disabled={busy !== null || (!dirty && !editAt)} title="Save (Ctrl+S)"
-                className={`${btn} border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:bg-slate-800 dark:text-indigo-200 dark:hover:bg-indigo-500/10`}>
+                className={`${btn} border border-brand-200 bg-white text-brand-700 hover:bg-brand-50 dark:border-brand-500/40 dark:bg-slate-800 dark:text-brand-200 dark:hover:bg-brand-500/10`}>
                 {dirty ? <SaveIcon className="h-4 w-4" /> : <CheckCircleIcon className="h-4 w-4" />}
                 {busy === "save" ? "Saving…" : dirty ? "Save" : "Saved"}
               </button>
               <button type="button" onClick={saveAndClose} disabled={busy !== null}
-                className={`${btn} bg-indigo-600 text-white shadow-indigo-600/20 hover:bg-indigo-500`}>
+                className={`${btn} bg-brand-600 text-white shadow-brand-600/20 hover:bg-brand-500`}>
                 <SaveIcon className="h-4 w-4" />
                 Save &amp; Close
               </button>
@@ -982,7 +982,7 @@ export function ErpExcelEditor({
         </p>
       )}
       {!readOnly && submit?.disabled && submit.hint && (
-        <p className="border-b border-sky-200 bg-sky-50 px-5 py-2 text-xs text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+        <p className="border-b border-cyan-200 bg-cyan-50 px-5 py-2 text-xs text-cyan-800 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-200">
           {submit.hint}
         </p>
       )}
@@ -1033,11 +1033,11 @@ export function ErpExcelEditor({
       </div>
 
       {filterCount > 0 && sheet && (
-        <div className="flex items-center gap-3 border-b border-indigo-200 bg-indigo-50 px-5 py-1.5 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+        <div className="flex items-center gap-3 border-b border-brand-200 bg-brand-50 px-5 py-1.5 text-xs text-brand-800 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
           <FunnelIcon className="h-3.5 w-3.5" />
           Filter on {filterCount} column{filterCount > 1 ? "s" : ""} — showing {bodyRows.length} of {Math.max(0, sheet.rows.length - 1)} rows.
           Filters only change what you see; Save and Submit always use every row.
-          <button type="button" onClick={clearFilters} className="ml-auto rounded px-2 py-0.5 font-medium hover:bg-indigo-100 dark:hover:bg-indigo-500/20">Clear filters</button>
+          <button type="button" onClick={clearFilters} className="ml-auto rounded px-2 py-0.5 font-medium hover:bg-brand-100 dark:hover:bg-brand-500/20">Clear filters</button>
         </div>
       )}
 
@@ -1062,7 +1062,7 @@ export function ErpExcelEditor({
               else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelEdit(); focusGrid(); }
             }}
             onBlur={() => { if (editRef.current?.inBar) commitEdit(); }}
-            className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 font-mono text-xs text-slate-800 outline-none read-only:text-slate-500 focus:border-slate-200 focus:bg-white focus:ring-2 focus:ring-indigo-300 dark:text-slate-100 dark:focus:border-slate-600 dark:focus:bg-slate-800"
+            className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 font-mono text-xs text-slate-800 outline-none read-only:text-slate-500 focus:border-slate-200 focus:bg-white focus:ring-2 focus:ring-brand-300 dark:text-slate-100 dark:focus:border-slate-600 dark:focus:bg-slate-800"
           />
         </div>
       )}
@@ -1096,7 +1096,7 @@ export function ErpExcelEditor({
                     const on = !!rect && c >= rect.c0 && c <= rect.c1;
                     return (
                       <th key={c} onMouseDown={() => selectColumn(c)} title={`Column ${colName(c)} — click to select it, drag the edge to resize, double-click the edge to fit`}
-                        className={`sticky top-0 z-20 h-7 cursor-pointer border-b border-r border-slate-200 px-2 py-1 font-medium dark:border-slate-700 ${on ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/25 dark:text-indigo-100" : "bg-slate-100 text-slate-500 dark:bg-slate-800"}`}>
+                        className={`sticky top-0 z-20 h-7 cursor-pointer border-b border-r border-slate-200 px-2 py-1 font-medium dark:border-slate-700 ${on ? "bg-brand-100 text-brand-800 dark:bg-brand-500/25 dark:text-brand-100" : "bg-slate-100 text-slate-500 dark:bg-slate-800"}`}>
                         <span className="relative block">
                           {colName(c)}
                           <span aria-hidden onMouseDown={(e) => startResize(e, c)} onDoubleClick={(e) => { e.stopPropagation(); autoFit(c); }}
@@ -1123,7 +1123,7 @@ export function ErpExcelEditor({
                           <div className="relative flex items-center">
                             <span title={`${head} (header - locked)`} className="min-w-0 flex-1 truncate px-1.5 py-1 font-semibold text-slate-800 dark:text-slate-100">{head}</span>
                             <button type="button" onClick={() => setMenuCol(menuCol === c ? null : c)} title={on ? "Filtered - change or clear" : "Filter this column"}
-                              className={`mr-1 shrink-0 rounded p-0.5 ${on ? "bg-indigo-600 text-white" : "text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"}`}>
+                              className={`mr-1 shrink-0 rounded p-0.5 ${on ? "bg-brand-600 text-white" : "text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"}`}>
                               <FunnelIcon className="h-3.5 w-3.5" />
                             </button>
                             {menuCol === c && (
@@ -1177,7 +1177,7 @@ export function ErpExcelEditor({
             </table>
             {!readOnly && (
               <button type="button" onClick={addRow}
-                className="m-3 inline-flex items-center gap-1 rounded-md border border-dashed border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-600 dark:text-slate-300">
+                className="m-3 inline-flex items-center gap-1 rounded-md border border-dashed border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-600 dark:text-slate-300">
                 + Add row
               </button>
             )}

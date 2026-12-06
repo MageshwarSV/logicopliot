@@ -34,7 +34,7 @@ export function useQueues(auto = true) {
 
 const LOOK: Record<string, { title: string; icon: ReactNode; box: string; tile: string }> = {
   mail: { title: "Mail", icon: <MailIcon className="h-6 w-6" />, box: "border-violet-100 bg-violet-50/60 dark:border-slate-800 dark:bg-violet-500/5", tile: "bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300" },
-  mail_large: { title: "Large Mail", icon: <FolderIcon className="h-6 w-6" />, box: "border-sky-100 bg-sky-50/60 dark:border-slate-800 dark:bg-sky-500/5", tile: "bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300" },
+  mail_large: { title: "Large Mail", icon: <FolderIcon className="h-6 w-6" />, box: "border-cyan-100 bg-cyan-50/60 dark:border-slate-800 dark:bg-cyan-500/5", tile: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300" },
   extract: { title: "Extraction", icon: <SparklesIcon className="h-6 w-6" />, box: "border-emerald-100 bg-emerald-50/60 dark:border-slate-800 dark:bg-emerald-500/5", tile: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300" },
   erp: { title: "ERP Entry", icon: <MonitorIcon className="h-6 w-6" />, box: "border-orange-100 bg-orange-50/60 dark:border-slate-800 dark:bg-orange-500/5", tile: "bg-orange-100 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300" },
 };

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
-import { TargetIcon, UsersIcon, ClockIcon, ArrowRightIcon } from "../../components/ui/icons";
+import { ArrowRight, Clock, Target, Users } from "lucide-react";
 import { DashboardFilterBar, defaultDashboardRange, type DashboardRange } from "../../components/tenant-admin/DashboardFilterBar";
 import { useAuth } from "../../auth/useAuth";
 import * as tenantsApi from "../../api/tenants";
@@ -37,118 +37,69 @@ function ExecutiveOverview() {
 
   return (
     <div className="mb-8">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Executive Dashboard</h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Key performance overview</p>
-        </div>
-      </div>
       <DashboardFilterBar value={range} onChange={setRange} tenantId={user?.tenant_id ?? ""} />
-
       <div className="flex flex-col gap-4">
-        <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3 sm:w-48 sm:shrink-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400">
-              <TargetIcon />
-            </div>
-            <span className="font-semibold text-slate-900 dark:text-slate-50">Data Accuracy</span>
-          </div>
-          <div className="flex min-w-[140px] flex-col items-start rounded-xl bg-emerald-50 px-4 py-2.5 dark:bg-emerald-500/10">
-            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">AI Data Accuracy</span>
-            <span className="text-xl font-bold text-emerald-700 dark:text-emerald-300">
-              {accuracy?.accuracy_pct != null ? `${accuracy.accuracy_pct}%` : "—"}
-            </span>
-          </div>
-          <div className="grid flex-1 grid-cols-4 gap-4">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Total Completed Jobs</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{(accuracy?.jobs_completed ?? 0).toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Documents Processed</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{(accuracy?.documents_processed ?? 0).toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Fields Extracted by AI</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{(accuracy?.fields_extracted_by_ai ?? 0).toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Fields Manually Edited</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{(accuracy?.fields_manually_edited ?? 0).toLocaleString()}</p>
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => navigate("/tenant-admin/dashboard/accuracy")}>
-            See More Details <ArrowRightIcon className="h-4 w-4" />
-          </Button>
-        </Card>
-
-        <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3 sm:w-48 sm:shrink-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400">
-              <UsersIcon />
-            </div>
-            <span className="font-semibold text-slate-900 dark:text-slate-50">Workforce Productivity</span>
-          </div>
-          <div className="flex min-w-[140px] flex-col items-start rounded-xl bg-violet-50 px-4 py-2.5 dark:bg-violet-500/10">
-            <span className="text-xs font-medium text-violet-700 dark:text-violet-300">Employee Requirement (FTE)</span>
-            <span className="text-xl font-bold text-violet-700 dark:text-violet-300">
-              {workforce?.employee_requirement_fte != null ? `${workforce.employee_requirement_fte} FTE` : "—"}
-            </span>
-          </div>
-          <div className="grid flex-1 grid-cols-3 gap-4">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Total Human Review Hours</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{(workforce?.human_review_hours ?? 0).toLocaleString()} hrs</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Avg. Review Time per Job</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{fmtMinutes(workforce?.avg_review_minutes_per_job)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Total Completed Jobs</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{(workforce?.total_jobs ?? 0).toLocaleString()}</p>
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => navigate("/tenant-admin/dashboard/workforce")}>
-            See More Details <ArrowRightIcon className="h-4 w-4" />
-          </Button>
-        </Card>
-
-        <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3 sm:w-48 sm:shrink-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400">
-              <ClockIcon />
-            </div>
-            <span className="font-semibold text-slate-900 dark:text-slate-50">Job Processing Time</span>
-          </div>
-          <div className="flex min-w-[140px] flex-col items-start rounded-xl bg-sky-50 px-4 py-2.5 dark:bg-sky-500/10">
-            <span className="text-xs font-medium text-sky-700 dark:text-sky-300">Avg. Total TAT (End-to-End)</span>
-            <span className="text-xl font-bold text-sky-700 dark:text-sky-300">{fmtMinutes(processing?.avg_total_tat_minutes)}</span>
-          </div>
-          <div className="grid flex-1 grid-cols-4 gap-4">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Total Completed Jobs</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{(processing?.total_jobs ?? 0).toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Avg. Extraction</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{fmtMinutes(processing?.avg_extraction_minutes)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Avg. Review</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{fmtMinutes(processing?.avg_review_minutes)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Avg. ERP Submission</p>
-              <p className="font-semibold text-slate-900 dark:text-slate-50">{fmtMinutes(processing?.avg_erp_submission_minutes)}</p>
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => navigate("/tenant-admin/dashboard/processing-time")}>
-            See More Details <ArrowRightIcon className="h-4 w-4" />
-          </Button>
-        </Card>
+        <MetricRow icon={<Target className="h-6 w-6" />} title="Data Accuracy" tone="emerald"
+          headline="AI Data Accuracy" headValue={accuracy?.accuracy_pct != null ? `${accuracy.accuracy_pct}%` : "—"}
+          stats={[
+            ["Total Completed Jobs", (accuracy?.jobs_completed ?? 0).toLocaleString()],
+            ["Documents Processed", (accuracy?.documents_processed ?? 0).toLocaleString()],
+            ["Fields Extracted by AI", (accuracy?.fields_extracted_by_ai ?? 0).toLocaleString()],
+            ["Fields Manually Edited", (accuracy?.fields_manually_edited ?? 0).toLocaleString()],
+          ]}
+          onMore={() => navigate("/tenant-admin/dashboard/accuracy")} />
+        <MetricRow icon={<Users className="h-6 w-6" />} title="Workforce Productivity" tone="violet"
+          headline="Employee Requirement (FTE)" headValue={workforce?.employee_requirement_fte != null ? `${workforce.employee_requirement_fte} FTE` : "—"}
+          stats={[
+            ["Total Human Review Hours", `${(workforce?.human_review_hours ?? 0).toLocaleString()} hrs`],
+            ["Avg. Review Time per Job", fmtMinutes(workforce?.avg_review_minutes_per_job)],
+            ["Total Completed Jobs", (workforce?.total_jobs ?? 0).toLocaleString()],
+          ]}
+          onMore={() => navigate("/tenant-admin/dashboard/workforce")} />
+        <MetricRow icon={<Clock className="h-6 w-6" />} title="Job Processing Time" tone="cyan"
+          headline="Avg. Total TAT (End-to-End)" headValue={fmtMinutes(processing?.avg_total_tat_minutes)}
+          stats={[
+            ["Total Completed Jobs", (processing?.total_jobs ?? 0).toLocaleString()],
+            ["Avg. Extraction", fmtMinutes(processing?.avg_extraction_minutes)],
+            ["Avg. Review", fmtMinutes(processing?.avg_review_minutes)],
+            ["Avg. ERP Submission", fmtMinutes(processing?.avg_erp_submission_minutes)],
+          ]}
+          onMore={() => navigate("/tenant-admin/dashboard/processing-time")} />
       </div>
     </div>
+  );
+}
+
+const ROW_TONE = {
+  emerald: { tile: "bg-emerald-50 text-emerald-600", head: "bg-emerald-50 text-emerald-700" },
+  violet: { tile: "bg-violet-50 text-violet-600", head: "bg-violet-50 text-violet-700" },
+  cyan: { tile: "bg-cyan-50 text-cyan-600", head: "bg-cyan-50 text-cyan-700" },
+} as const;
+
+/** One summary row of the Executive Dashboard: icon + title, the headline number, the supporting
+ *  numbers and a link to the full dashboard (design system: Card, tokens, Lucide). */
+function MetricRow({ icon, title, tone, headline, headValue, stats, onMore }: {
+  icon: React.ReactNode; title: string; tone: keyof typeof ROW_TONE; headline: string; headValue: string;
+  stats: [string, string][]; onMore: () => void;
+}) {
+  const t = ROW_TONE[tone];
+  return (
+    <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
+      <div className="flex items-center gap-3 sm:w-52 sm:shrink-0">
+        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${t.tile}`}>{icon}</span>
+        <span className="font-semibold text-ink">{title}</span>
+      </div>
+      <div className={`flex min-w-[150px] flex-col items-start rounded-xl px-4 py-2.5 ${t.head}`}>
+        <span className="text-xs font-medium">{headline}</span>
+        <span className="text-xl font-bold tabular-nums">{headValue}</span>
+      </div>
+      <div className={`grid flex-1 gap-4 ${stats.length === 4 ? "grid-cols-2 lg:grid-cols-4" : "grid-cols-3"}`}>
+        {stats.map(([l, v]) => (
+          <div key={l}><p className="text-xs text-slate-500">{l}</p><p className="font-semibold tabular-nums text-ink">{v}</p></div>
+        ))}
+      </div>
+      <Button variant="secondary" size="sm" onClick={onMore}>See More Details <ArrowRight className="h-4 w-4" /></Button>
+    </Card>
   );
 }
 

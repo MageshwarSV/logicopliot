@@ -166,7 +166,7 @@ export function SupportHealthPage() {
               ))}
             </div>
             <div className="mt-4 flex items-center gap-2">
-              <button type="button" onClick={save} disabled={busy} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">Save</button>
+              <button type="button" onClick={save} disabled={busy} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-60">Save</button>
               <button type="button" onClick={test} disabled={busy} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:hover:bg-slate-800">Send test email</button>
               {note && <span className="text-sm text-emerald-700 dark:text-emerald-300">{note}</span>}
             </div>

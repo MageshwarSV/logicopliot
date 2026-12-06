@@ -33,7 +33,7 @@ const STATUS: Record<MappingStatus, { label: string; cls: string; dot: string }>
 
 /** A stable colour per document name, so the same document always looks the same. */
 const DOC_TONES = [
-  "bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300",
+  "bg-cyan-50 text-cyan-700 ring-cyan-600/20 dark:bg-cyan-500/10 dark:text-cyan-300",
   "bg-violet-50 text-violet-700 ring-violet-600/20 dark:bg-violet-500/10 dark:text-violet-300",
   "bg-teal-50 text-teal-700 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-300",
   "bg-orange-50 text-orange-700 ring-orange-600/20 dark:bg-orange-500/10 dark:text-orange-300",
@@ -42,7 +42,7 @@ const DOC_TONES = [
 ];
 function docTone(name: string): string {
   if (/fixed value/i.test(name)) return "bg-slate-100 text-slate-600 ring-slate-400/20 dark:bg-slate-800 dark:text-slate-300";
-  if (/job field|lookup|combined/i.test(name)) return "bg-indigo-50 text-indigo-700 ring-indigo-600/20 dark:bg-indigo-500/10 dark:text-indigo-300";
+  if (/job field|lookup|combined/i.test(name)) return "bg-brand-50 text-brand-700 ring-brand-600/20 dark:bg-brand-500/10 dark:text-brand-300";
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return DOC_TONES[h % DOC_TONES.length];
@@ -237,7 +237,7 @@ export function ErpColumnRulesPage() {
     if (c === "refused") setOnlyRefused(true);
   };
 
-  const sel = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20";
+  const sel = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20";
   const input = "rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900";
   let sno = 0;
 
@@ -271,14 +271,14 @@ export function ErpColumnRulesPage() {
                     {cfg.analysis.at ? `Analysed ${formatDateTime(cfg.analysis.at)} · ${cfg.analysis.jobs} jobs` : "Not analysed yet"}
                   </span>
                   <button type="button" onClick={analyse} disabled={!!busy}
-                    className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
+                    className="inline-flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm font-semibold text-brand-700 hover:bg-brand-100 disabled:opacity-60 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300"
                     title="Measure how often each column had a value on recent jobs the ERP accepted - feeds the Filled % and suggestions">
                     <SparklesIcon className="h-4 w-4" />{busy === "analyse" ? "Analysing…" : cfg.analysis.at ? "Analyse again" : "Analyse recent jobs"}
                   </button>
                 </div>
               </>
             )}
-            <button type="button" onClick={() => setHelp((h) => !h)} className="ml-auto text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+            <button type="button" onClick={() => setHelp((h) => !h)} className="ml-auto text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">
               {help ? "Hide help" : "How does this work?"}
             </button>
           </div>
@@ -313,14 +313,14 @@ export function ErpColumnRulesPage() {
 
             {/* ---------- one-click suggestions */}
             {s.suggested_strong > 0 && (
-              <section className="flex flex-wrap items-center gap-4 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-white p-4 dark:border-indigo-500/30 dark:from-indigo-500/10 dark:to-slate-900">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white"><SparklesIcon className="h-5 w-5" /></div>
+              <section className="flex flex-wrap items-center gap-4 rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-50 to-white p-4 dark:border-brand-500/30 dark:from-brand-500/10 dark:to-slate-900">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white"><SparklesIcon className="h-5 w-5" /></div>
                 <div className="min-w-0 flex-1 text-sm text-slate-700 dark:text-slate-200">
                   <b>{s.suggested_strong} column(s) look mandatory</b> - the ERP refused them as empty, the job screen already requires
                   them, or onboarding marks them. Mark them and a job with one empty is stopped before the ERP.
                 </div>
                 <button type="button" onClick={() => pickCard("suggested")} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900">Review them</button>
-                <button type="button" onClick={acceptStrong} disabled={!!busy} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:opacity-60">Mark them mandatory</button>
+                <button type="button" onClick={acceptStrong} disabled={!!busy} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-500 disabled:opacity-60">Mark them mandatory</button>
               </section>
             )}
 
@@ -334,12 +334,12 @@ export function ErpColumnRulesPage() {
                       <div className="min-w-0">
                         <p><span className="text-xs text-slate-500">{sg.sheet}</span> <b>{sg.header}</b>{sg.field ? <span className="text-xs text-slate-500"> ← {sg.field}</span> : null}</p>
                         <p className="text-xs text-slate-600 dark:text-slate-300">ERP said: “{sg.erp_text}” · {sg.count}× · last {sg.last_job}</p>
-                        <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Rule: {sg.rule_text}</p>
+                        <p className="text-xs font-semibold text-brand-700 dark:text-brand-300">Rule: {sg.rule_text}</p>
                       </div>
                       <div className="flex gap-2">
                         {!sg.rule.needs_list
-                          ? <button type="button" disabled={!!busy} onClick={() => decide(sg, true)} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">Add rule</button>
-                          : <button type="button" onClick={() => { setQ(sg.header); setEditing(sg.key); }} className="rounded-lg border border-indigo-300 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">Set list on the column</button>}
+                          ? <button type="button" disabled={!!busy} onClick={() => decide(sg, true)} className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-500 disabled:opacity-60">Add rule</button>
+                          : <button type="button" onClick={() => { setQ(sg.header); setEditing(sg.key); }} className="rounded-lg border border-brand-300 px-3 py-1.5 text-xs font-semibold text-brand-700 dark:text-brand-300">Set list on the column</button>}
                         <button type="button" disabled={!!busy} onClick={() => decide(sg, false)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium disabled:opacity-60 dark:border-slate-700">Dismiss</button>
                       </div>
                     </li>
@@ -353,7 +353,7 @@ export function ErpColumnRulesPage() {
               <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
                 {([["doc", "By document (field view)"], ["col", "By ERP column"]] as const).map(([k, l]) => (
                   <button key={k} type="button" onClick={() => setTab(k)}
-                    className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${tab === k ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 hover:text-slate-900 dark:text-slate-300"}`}>
+                    className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${tab === k ? "bg-white text-brand-700 shadow-sm dark:bg-slate-900 dark:text-brand-300" : "text-slate-600 hover:text-slate-900 dark:text-slate-300"}`}>
                     {l}
                   </button>
                 ))}
@@ -411,7 +411,7 @@ export function ErpColumnRulesPage() {
               {note && <div className="border-b border-emerald-100 bg-emerald-50 px-4 py-2 text-sm text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">✓ {note}</div>}
 
               {shown.length === 0 ? (
-                <div className="p-12 text-center text-sm text-slate-500">No columns match these filters. <button type="button" onClick={clearFilters} className="font-semibold text-indigo-600 hover:underline">Clear filters</button></div>
+                <div className="p-12 text-center text-sm text-slate-500">No columns match these filters. <button type="button" onClick={clearFilters} className="font-semibold text-brand-600 hover:underline">Clear filters</button></div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -440,7 +440,7 @@ export function ErpColumnRulesPage() {
                                   <ChevronDownIcon className={`h-4 w-4 text-slate-500 transition-transform ${isCollapsed ? "-rotate-90" : ""}`} />
                                   <span className="font-bold tracking-wide text-slate-800 dark:text-slate-100">{grp.sheet}</span>
                                   <span className="text-xs text-slate-500">{grp.rows.length} column(s)</span>
-                                  {mandN > 0 && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">{mandN} mandatory</span>}
+                                  {mandN > 0 && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700 dark:bg-brand-500/20 dark:text-brand-300">{mandN} mandatory</span>}
                                   {probN > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">{probN} problem(s)</span>}
                                   {grp.rows[0]?.per_line && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">one row per product line</span>}
                                 </button>
@@ -453,7 +453,7 @@ export function ErpColumnRulesPage() {
                               const changed = changedKeys.includes(r.key);
                               return (
                                 <Fragment key={r.key}>
-                                  <tr className={`border-b border-slate-100 align-top transition-colors hover:bg-indigo-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40 ${changed ? "bg-indigo-50/40 dark:bg-indigo-500/5" : ""}`}>
+                                  <tr className={`border-b border-slate-100 align-top transition-colors hover:bg-brand-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40 ${changed ? "bg-brand-50/40 dark:bg-brand-500/5" : ""}`}>
                                     <td className="px-3 py-3 text-center text-xs tabular-nums text-slate-400">{sno}</td>
                                     <td className="px-3 py-3">
                                       <div className="flex items-center gap-2">
@@ -477,7 +477,7 @@ export function ErpColumnRulesPage() {
                                           <button type="button" onClick={() => setRule(r.key, { required: true, off: false })}
                                             title="Click to make this column mandatory"
                                             className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold transition ${r.suggest_strength === "strong"
-                                              ? "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300"
+                                              ? "bg-brand-50 text-brand-700 hover:bg-brand-100 dark:bg-brand-500/10 dark:text-brand-300"
                                               : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"}`}>
                                             <SparklesIcon className="h-3 w-3" />Suggested: turn on
                                           </button>
@@ -491,11 +491,11 @@ export function ErpColumnRulesPage() {
                                           ? r.rules.map((t, n) => <span key={n} className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-200">{t}</span>)
                                           : <span className="text-xs text-slate-400">No rules</span>}
                                         <button type="button" onClick={() => setEditing(editing === r.key ? null : r.key)} title="Edit rules"
-                                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${editing === r.key ? "bg-indigo-600 text-white" : "text-slate-400 hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-slate-800"}`}>
+                                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${editing === r.key ? "bg-brand-600 text-white" : "text-slate-400 hover:bg-slate-100 hover:text-brand-600 dark:hover:bg-slate-800"}`}>
                                           <PencilIcon className="h-3.5 w-3.5" />
                                         </button>
                                       </div>
-                                      {changed && <p className="mt-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">Changed - not saved yet</p>}
+                                      {changed && <p className="mt-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300">Changed - not saved yet</p>}
                                     </td>
                                     <td className="px-3 py-3">
                                       <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${STATUS[r.status].cls}`}>
@@ -511,7 +511,7 @@ export function ErpColumnRulesPage() {
                                     </td>
                                   </tr>
                                   {editing === r.key && (
-                                    <tr className="border-b border-indigo-100 bg-indigo-50/40 dark:border-indigo-500/20 dark:bg-indigo-500/5">
+                                    <tr className="border-b border-brand-100 bg-brand-50/40 dark:border-brand-500/20 dark:bg-brand-500/5">
                                       <td />
                                       <td colSpan={7} className="px-3 py-4">
                                         <div className="flex flex-wrap items-end gap-4 text-xs">
@@ -537,7 +537,7 @@ export function ErpColumnRulesPage() {
                                               className={`${input} w-56`} placeholder="e.g. PKG, PLT, CTN" />
                                             {r.accepted_values && r.accepted_values.length > 0 && (
                                               <button type="button" onClick={() => setRule(r.key, { allowed: r.accepted_values ?? undefined })}
-                                                className="self-start text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400" title={r.accepted_values.join(", ")}>
+                                                className="self-start text-[11px] font-semibold text-brand-600 hover:underline dark:text-brand-400" title={r.accepted_values.join(", ")}>
                                                 Use the {r.accepted_values.length} value(s) the ERP accepted
                                               </button>
                                             )}
@@ -621,7 +621,7 @@ export function ErpColumnRulesPage() {
           <div className="flex items-center gap-4 rounded-2xl bg-slate-900 px-5 py-3 text-sm text-white shadow-2xl ring-1 ring-black/10 dark:bg-slate-100 dark:text-slate-900">
             <span><b>{changedKeys.length}</b> unsaved change(s)</span>
             <button type="button" onClick={discard} className="rounded-lg px-3 py-1.5 font-medium text-slate-300 hover:text-white dark:text-slate-600 dark:hover:text-slate-900">Discard</button>
-            <button type="button" onClick={save} disabled={!!busy} className="rounded-lg bg-indigo-500 px-4 py-1.5 font-semibold text-white hover:bg-indigo-400 disabled:opacity-60">{busy === "save" ? "Saving…" : "Save changes"}</button>
+            <button type="button" onClick={save} disabled={!!busy} className="rounded-lg bg-brand-500 px-4 py-1.5 font-semibold text-white hover:bg-brand-400 disabled:opacity-60">{busy === "save" ? "Saving…" : "Save changes"}</button>
           </div>
         </div>
       )}
@@ -634,7 +634,7 @@ const SUM_TONE = {
   green: { icon: "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-300", ring: "ring-emerald-500" },
   red: { icon: "bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300", ring: "ring-rose-500" },
   amber: { icon: "bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-300", ring: "ring-amber-500" },
-  indigo: { icon: "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300", ring: "ring-indigo-500" },
+  indigo: { icon: "bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300", ring: "ring-brand-500" },
   violet: { icon: "bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300", ring: "ring-violet-500" },
 } as const;
 
@@ -668,7 +668,7 @@ function Switch({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
 function Toggle({ on, set, label }: { on: boolean; set: (v: boolean) => void; label: string }) {
   return (
     <button type="button" onClick={() => set(!on)}
-      className={`rounded-lg px-3 py-2 text-sm font-medium ring-1 ring-inset transition ${on ? "bg-indigo-600 text-white ring-indigo-600" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700"}`}>
+      className={`rounded-lg px-3 py-2 text-sm font-medium ring-1 ring-inset transition ${on ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700"}`}>
       {label}
     </button>
   );

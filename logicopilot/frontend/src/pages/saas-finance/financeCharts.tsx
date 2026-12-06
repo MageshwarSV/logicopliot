@@ -11,9 +11,6 @@ export function FinanceVizStyles() {
   return (
     <style>{`
       .fin-viz { --fv-s1:#257de0; --fv-s2:#f47230; --fv-s3:#00b894; --fv-s4:#f2a600; --fv-cmp:#9aa3af; --fv-grid:#e5e7eb; --fv-surface:#ffffff; }
-      @media (prefers-color-scheme: dark) {
-        .fin-viz { --fv-s1:#338ced; --fv-s2:#e76624; --fv-s3:#00a888; --fv-s4:#d28e05; --fv-cmp:#6b7280; --fv-grid:#334155; --fv-surface:#0f172a; }
-      }
     `}</style>
   );
 }
@@ -245,7 +242,7 @@ export function ChartCard({ title, icon, extra, children, footer }: {
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
         <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-50">
-          {icon && <span className="text-indigo-600 dark:text-indigo-300">{icon}</span>}{title}
+          {icon && <span className="text-brand-600 dark:text-brand-300">{icon}</span>}{title}
         </h2>
         {extra && <div className="flex flex-wrap items-center gap-2">{extra}</div>}
       </div>

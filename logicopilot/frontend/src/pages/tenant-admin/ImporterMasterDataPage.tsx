@@ -175,7 +175,7 @@ export function ImporterMasterDataPage() {
           </Card>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-indigo-100 bg-indigo-50/60 px-5 py-4 dark:border-indigo-500/20 dark:bg-indigo-500/5">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-brand-100 bg-brand-50/60 px-5 py-4 dark:border-brand-500/20 dark:bg-brand-500/5">
               <label className="flex items-center gap-3 text-sm font-medium text-slate-700 dark:text-slate-200">
                 <GlobeIcon className="h-5 w-5 text-slate-500" />
                 <span>Country<span className="text-rose-500">*</span></span>
@@ -195,7 +195,7 @@ export function ImporterMasterDataPage() {
                   </select>
                 </span>
               </label>
-              <span className="hidden h-8 w-px bg-indigo-200 sm:block dark:bg-indigo-500/20" />
+              <span className="hidden h-8 w-px bg-brand-200 sm:block dark:bg-brand-500/20" />
               <label className="flex items-center gap-3 text-sm font-medium text-slate-700 dark:text-slate-200">
                 <LayersIcon className="h-5 w-5 text-slate-500" />
                 Template
@@ -207,13 +207,13 @@ export function ImporterMasterDataPage() {
                   {templates?.map((t) => <option key={t.group_id} value={t.group_id}>{t.name}</option>)}
                 </select>
               </label>
-              <span className="hidden h-8 w-px bg-indigo-200 sm:block dark:bg-indigo-500/20" />
+              <span className="hidden h-8 w-px bg-brand-200 sm:block dark:bg-brand-500/20" />
               <label className="flex cursor-pointer select-none items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200">
                 <input
                   type="checkbox"
                   checked={includeNoGstin}
                   onChange={(e) => { setIncludeNoGstin(e.target.checked); setPage(1); }}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 accent-indigo-600 focus:ring-indigo-500"
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 accent-brand-600 focus:ring-brand-500"
                 />
                 Include branches without GSTIN
               </label>
@@ -223,7 +223,7 @@ export function ImporterMasterDataPage() {
               <div className="flex flex-col gap-4 px-6 py-5 xl:flex-row xl:items-center xl:justify-between">
                 <div className="flex items-center gap-3">
                   <h2 className="text-2xl font-semibold text-slate-900 dark:text-slate-50">{country ? countryLabel(country) : "—"}</h2>
-                  <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-sm font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+                  <span className="rounded-lg bg-brand-50 px-2.5 py-1 text-sm font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
                     {total.toLocaleString()} {query ? "matching" : ""} {total === 1 ? "Record" : "Records"}
                   </span>
                 </div>
@@ -253,7 +253,7 @@ export function ImporterMasterDataPage() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead>
-                    <tr className="bg-slate-50 text-slate-700 dark:bg-slate-800/60 dark:text-slate-200">
+                    <tr className="bg-slate-50 text-slate-600">
                       <th className="w-16 px-6 py-3 font-semibold">S.No</th>
                       <SortHeader label="ERP Importer Name" active={sort.key === "name"} dir={sort.dir} onClick={() => toggleSort("name")} />
                       <SortHeader label="Branch / GSTIN" active={sort.key === "branch"} dir={sort.dir} onClick={() => toggleSort("branch")} />
@@ -461,7 +461,7 @@ function ImporterFormModal({
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             rows={3}
-            className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
         </div>
         <div className="flex justify-end gap-3 pt-2">

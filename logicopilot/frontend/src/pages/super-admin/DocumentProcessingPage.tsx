@@ -136,7 +136,7 @@ export function DocumentProcessingPage() {
       ? "How this template's documents are read and extracted - applies to every job of the template, email and Smart Upload."
       : "How each template's documents are read and extracted - applies to every job of the template, email and Smart Upload."}>
       {only && (
-        <Link to="/super-admin/template-list" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+        <Link to="/super-admin/template-list" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">
           ← All Templates
         </Link>
       )}
@@ -150,7 +150,7 @@ export function DocumentProcessingPage() {
             <div className="relative mb-3">
               <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a template…"
-                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20" />
+                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20" />
             </div>
             {unsavedCount > 0 && (
               <p className="mb-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
@@ -170,15 +170,15 @@ export function DocumentProcessingPage() {
                       return (
                         <button key={t.id} type="button" onClick={() => setSelected(t.id)}
                           className={`flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${active
-                            ? "bg-indigo-50 ring-1 ring-indigo-200 dark:bg-indigo-500/10 dark:ring-indigo-500/30"
+                            ? "bg-brand-50 ring-1 ring-brand-200 dark:bg-brand-500/10 dark:ring-brand-500/30"
                             : "hover:bg-slate-50 dark:hover:bg-slate-800/60"}`}>
                           <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${air
-                            ? "bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300" : "bg-teal-50 text-teal-600 dark:bg-teal-500/10 dark:text-teal-300"}`}>
+                            ? "bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-300" : "bg-teal-50 text-teal-600 dark:bg-teal-500/10 dark:text-teal-300"}`}>
                             <Icon className="h-3.5 w-3.5" />
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center gap-1.5">
-                              <span className={`truncate text-sm font-medium ${active ? "text-indigo-800 dark:text-indigo-200" : "text-slate-800 dark:text-slate-100"}`}>{t.name}</span>
+                              <span className={`truncate text-sm font-medium ${active ? "text-brand-800 dark:text-brand-200" : "text-slate-800 dark:text-slate-100"}`}>{t.name}</span>
                               {changed(t) && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" title="Unsaved changes" />}
                             </span>
                             {td && (
@@ -270,7 +270,7 @@ export function DocumentProcessingPage() {
                       <p className="text-xs text-slate-500">A file whose name contains one of these goes straight to "not used", without being read by the AI.</p>
                     </div>
                     <button type="button" onClick={() => setPatterns(DEFAULT_EXCEL_IGNORE)}
-                      className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Reset to default</button>
+                      className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">Reset to default</button>
                   </div>
                   <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/40">
                     {patterns.map((p) => (
@@ -285,7 +285,7 @@ export function DocumentProcessingPage() {
                       <input value={newPattern} onChange={(e) => setNewPattern(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addPattern(); } }}
                         placeholder="Add a file name part…"
-                        className="w-48 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-xs focus:border-indigo-400 focus:outline-none dark:border-slate-600 dark:bg-slate-900" />
+                        className="w-48 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-xs focus:border-brand-400 focus:outline-none dark:border-slate-600 dark:bg-slate-900" />
                       <button type="button" onClick={addPattern} disabled={!newPattern.trim()}
                         className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40 dark:bg-slate-100 dark:text-slate-900">Add</button>
                     </span>
@@ -311,7 +311,7 @@ export function DocumentProcessingPage() {
             <button type="button" onClick={() => set(g.id, draftOf(g))}
               className="rounded-lg px-3 py-1.5 font-medium text-slate-300 hover:text-white dark:text-slate-600 dark:hover:text-slate-900">Discard</button>
             <button type="button" onClick={() => save(g)} disabled={saving}
-              className="rounded-lg bg-indigo-500 px-4 py-1.5 font-semibold text-white hover:bg-indigo-400 disabled:opacity-60">{saving ? "Saving…" : "Save"}</button>
+              className="rounded-lg bg-brand-500 px-4 py-1.5 font-semibold text-white hover:bg-brand-400 disabled:opacity-60">{saving ? "Saving…" : "Save"}</button>
           </div>
         </div>
       )}
@@ -323,7 +323,7 @@ function Panel({ title, icon, children }: { title: string; icon: ReactNode; chil
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <h3 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">{icon}</span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">{icon}</span>
         {title}
       </h3>
       <div className="divide-y divide-slate-100 dark:divide-slate-800">{children}</div>
@@ -339,7 +339,7 @@ function SettingRow({ title, text, on, onChange }: { title: string; text: string
         <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{text}</p>
       </div>
       <button type="button" role="switch" aria-checked={on} aria-label={title} onClick={() => onChange(!on)}
-        className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 rounded-full transition-colors ${on ? "bg-indigo-600" : "bg-slate-300 dark:bg-slate-600"}`}>
+        className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 rounded-full transition-colors ${on ? "bg-brand-600" : "bg-slate-300 dark:bg-slate-600"}`}>
         <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? "translate-x-5" : "translate-x-0.5"}`} />
       </button>
     </div>
@@ -349,7 +349,7 @@ function SettingRow({ title, text, on, onChange }: { title: string; text: string
 function Chip({ on, label }: { on: boolean; label: string }) {
   return (
     <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${on
-      ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+      ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
       : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>
       {on ? label : `${label} off`}
     </span>

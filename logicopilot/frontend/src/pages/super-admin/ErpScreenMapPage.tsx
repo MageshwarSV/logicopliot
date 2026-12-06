@@ -21,14 +21,14 @@ function errText(err: unknown, fallback: string): string {
 }
 
 const card = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900";
-const input = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
+const input = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
 const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition disabled:opacity-50";
-const btnPrimary = `${btn} bg-indigo-600 text-white hover:bg-indigo-700`;
+const btnPrimary = `${btn} bg-brand-600 text-white hover:bg-brand-700`;
 const btnGhost = `${btn} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200`;
 const label = "text-xs font-semibold uppercase tracking-wide text-slate-500";
 
 const STATUS: Record<string, { text: string; cls: string }> = {
-  discovered: { text: "Found", cls: "bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300" },
+  discovered: { text: "Found", cls: "bg-cyan-50 text-cyan-700 ring-cyan-600/20 dark:bg-cyan-500/10 dark:text-cyan-300" },
   reviewed: { text: "Reviewed", cls: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300" },
   changed: { text: "Changed in ERP", cls: "bg-amber-50 text-amber-800 ring-amber-600/30 dark:bg-amber-500/10 dark:text-amber-300" },
   missing: { text: "Not seen last visit", cls: "bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-500/10 dark:text-rose-300" },
@@ -146,7 +146,7 @@ function ElementRow({ el, meta, onSaved }: { el: MapElement; meta: MapMeta | nul
         {error && <div className="mt-1 text-xs text-rose-600">{error}</div>}
       </td>
       <td className="px-3 py-2">
-        {el.mandatory && <Chip text="Mandatory" cls="bg-indigo-50 text-indigo-700 ring-indigo-600/20 dark:bg-indigo-500/10 dark:text-indigo-300" />}
+        {el.mandatory && <Chip text="Mandatory" cls="bg-brand-50 text-brand-700 ring-brand-600/20 dark:bg-brand-500/10 dark:text-brand-300" />}
         {el.read_only && <span className="ml-1"><Chip text="Read-only" cls="bg-slate-100 text-slate-600 ring-slate-400/20 dark:bg-slate-800 dark:text-slate-300" /></span>}
         {el.status === "missing" && <span className="ml-1"><Chip {...STATUS.missing} /></span>}
       </td>
@@ -175,7 +175,7 @@ function ElementRow({ el, meta, onSaved }: { el: MapElement; meta: MapMeta | nul
       </td>
       <td className="px-3 py-2 text-right">
         <button type="button" disabled={busy} onClick={() => save({ reviewed: el.status !== "reviewed" })}
-          className={`text-xs font-semibold ${el.status === "reviewed" ? "text-emerald-700 dark:text-emerald-400" : "text-slate-500 hover:text-indigo-600"}`}>
+          className={`text-xs font-semibold ${el.status === "reviewed" ? "text-emerald-700 dark:text-emerald-400" : "text-slate-500 hover:text-brand-600"}`}>
           {el.status === "reviewed" ? "✓ Reviewed" : "Mark reviewed"}
         </button>
       </td>
@@ -234,7 +234,7 @@ function ScreenPanel({ screenId, meta, onOpen, onChanged }: { screenId: string; 
           <Chip {...(STATUS[screen.status] ?? STATUS.discovered)} />
           <Chip text={screen.screen_type} cls="bg-slate-100 text-slate-600 ring-slate-400/20 dark:bg-slate-800 dark:text-slate-300" />
           {screen.needs_job_data && <Chip text="Shows inside a job" cls="bg-violet-50 text-violet-700 ring-violet-600/20 dark:bg-violet-500/10 dark:text-violet-300" />}
-          {screen.streams.map((s) => <Chip key={s} text={s} cls="bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300" />)}
+          {screen.streams.map((s) => <Chip key={s} text={s} cls="bg-cyan-50 text-cyan-700 ring-cyan-600/20 dark:bg-cyan-500/10 dark:text-cyan-300" />)}
         </div>
         <div className="mt-1 text-xs text-slate-400">
           First seen {formatDateTime(screen.first_seen_at) || "—"} · last seen {formatDateTime(screen.last_seen_at) || "—"}
@@ -297,9 +297,9 @@ function ScreenPanel({ screenId, meta, onOpen, onChanged }: { screenId: string; 
           <div>
             <div className={label}>Reached from</div>
             <ul className="mt-1 space-y-1 text-sm">
-              {screen.parent_id && <li><button type="button" className="text-indigo-600 hover:underline" onClick={() => onOpen(screen.parent_id!)}>{screen.parent_title}</button> <span className="text-xs text-slate-400">(part of)</span></li>}
+              {screen.parent_id && <li><button type="button" className="text-brand-600 hover:underline" onClick={() => onOpen(screen.parent_id!)}>{screen.parent_title}</button> <span className="text-xs text-slate-400">(part of)</span></li>}
               {screen.comes_from.map((l, i) => (
-                <li key={i}><button type="button" className="text-indigo-600 hover:underline" onClick={() => onOpen(l.screen_id)}>{l.title}</button> <span className="text-xs text-slate-400">{l.action}{l.label ? ` "${l.label}"` : ""}</span></li>
+                <li key={i}><button type="button" className="text-brand-600 hover:underline" onClick={() => onOpen(l.screen_id)}>{l.title}</button> <span className="text-xs text-slate-400">{l.action}{l.label ? ` "${l.label}"` : ""}</span></li>
               ))}
             </ul>
           </div>
@@ -308,7 +308,7 @@ function ScreenPanel({ screenId, meta, onOpen, onChanged }: { screenId: string; 
             <ul className="mt-1 space-y-1 text-sm">
               {screen.leads_to.length === 0 && <li className="text-slate-400">—</li>}
               {screen.leads_to.map((l, i) => (
-                <li key={i}><button type="button" className="text-indigo-600 hover:underline" onClick={() => onOpen(l.screen_id)}>{l.title}</button> <span className="text-xs text-slate-400">{l.action}{l.label ? ` "${l.label}"` : ""}</span></li>
+                <li key={i}><button type="button" className="text-brand-600 hover:underline" onClick={() => onOpen(l.screen_id)}>{l.title}</button> <span className="text-xs text-slate-400">{l.action}{l.label ? ` "${l.label}"` : ""}</span></li>
               ))}
             </ul>
           </div>
@@ -438,7 +438,7 @@ export function ErpScreenMapView() {
           </div>
         </div>
         {error && <Alert>{error}</Alert>}
-        {notice && <div className="rounded-lg bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800 dark:bg-sky-500/10 dark:text-sky-200">{notice}</div>}
+        {notice && <div className="rounded-lg bg-cyan-50 px-3.5 py-2.5 text-sm text-cyan-800 dark:bg-cyan-500/10 dark:text-cyan-200">{notice}</div>}
 
         <section className={card}>
           <div className="flex flex-wrap items-end gap-4">
@@ -493,8 +493,8 @@ export function ErpScreenMapView() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
             <Stat title="Screens" value={totals.screens} />
             <Stat title="Fields" value={totals.fields} />
-            <Stat title="Mandatory" value={totals.mandatory} tone="text-indigo-700 dark:text-indigo-300" />
-            <Stat title="Linked to Cargora" value={totals.mapped} tone="text-sky-700 dark:text-sky-300" />
+            <Stat title="Mandatory" value={totals.mandatory} tone="text-brand-700 dark:text-brand-300" />
+            <Stat title="Linked to Cargora" value={totals.mapped} tone="text-cyan-700 dark:text-cyan-300" />
             <Stat title="Buttons never pressed" value={totals.blocked} tone="text-rose-700 dark:text-rose-300" />
             <Stat title="Screens reviewed" value={totals.reviewed} tone="text-emerald-700 dark:text-emerald-300" />
             <Stat title="Changed / missing" value={totals.changed} tone="text-amber-700 dark:text-amber-300" />
@@ -530,8 +530,8 @@ export function ErpScreenMapView() {
                     {!collapsed[mod] && rows.map((s) => (
                       <button key={s.id} type="button" onClick={() => setScreenId(s.id)}
                         style={{ paddingLeft: `${0.75 + Math.max(0, s.menu_path.length - 1) * 0.9}rem` }}
-                        className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-sm ${screenId === s.id ? "bg-indigo-50 text-indigo-800 dark:bg-indigo-500/10 dark:text-indigo-200" : "text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${s.status === "reviewed" ? "bg-emerald-500" : s.status === "changed" ? "bg-amber-500" : s.status === "missing" ? "bg-rose-500" : "bg-sky-400"}`} />
+                        className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-sm ${screenId === s.id ? "bg-brand-50 text-brand-800 dark:bg-brand-500/10 dark:text-brand-200" : "text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${s.status === "reviewed" ? "bg-emerald-500" : s.status === "changed" ? "bg-amber-500" : s.status === "missing" ? "bg-rose-500" : "bg-cyan-400"}`} />
                         <span className="min-w-0 flex-1 truncate">{s.title}</span>
                         <span className="text-[11px] text-slate-400">{s.fields}f · {s.actions}b</span>
                       </button>

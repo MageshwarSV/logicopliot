@@ -12,17 +12,20 @@ import { Toaster, toast } from "sonner";
 import { formatDate, formatDateTime, formatTime } from "../../utils/dateTime";
 import {
   AlarmIcon, ArrowLeft, BarsIcon, BoardIcon, BriefIcon, CalIcon, Card, ChartIcon, CheckIcon, ChevronRight, Chip, Empty,
-  ErrorLine, HomeIcon, ListIcon, Loading, Logo, LogoutIcon, MonitorIcon, PageTitle, PencilIcon, PersonIcon, PhoneIcon,
+  ErrorLine, HomeIcon, ListIcon, Loading, LogoutIcon, MonitorIcon, PageTitle, PencilIcon, PersonIcon, PhoneIcon,
   BellIcon, PinIcon, PlaneIcon, XIcon, TargetIcon, StarIcon, PlusIcon, SearchIcon, Sheet, StageBadge, TempBadge, TrophyIcon, UploadIcon, UsersIcon,
   WalletIcon, WhatsAppIcon, btnBad, btnGood, btnOutline, btnPrimary, btnSoft, cx, inputCls, labelCls, money,
 } from "./salesUi";
+import { BrandLogo } from "../../components/BrandLogo";
+import { sideLink } from "../../components/sideNav";
+import { PORTAL_DEFAULT, shade, usePortalThemes } from "../../utils/portal";
 
 // ------------------------------------------------------------------ shared
 
 const OUTCOMES: { key: S.Outcome; label: string; cls: string }[] = [
   { key: "no_answer", label: "No answer", cls: btnSoft },
   { key: "busy", label: "Busy", cls: btnSoft },
-  { key: "call_back", label: "Call back", cls: "inline-flex min-h-12 items-center justify-center rounded-xl bg-violet-50 px-4 text-[15px] font-semibold text-violet-700 hover:bg-violet-100" },
+  { key: "call_back", label: "Call back", cls: "inline-flex min-h-12 items-center justify-center rounded-xl bg-brand-50 px-4 text-[15px] font-semibold text-brand-700 hover:bg-brand-100" },
   { key: "interested", label: "Interested", cls: "inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-600 px-4 text-[15px] font-semibold text-white hover:bg-emerald-700" },
   { key: "not_interested", label: "Not interested", cls: btnBad },
   { key: "wrong_number", label: "Wrong number", cls: btnBad },
@@ -91,7 +94,7 @@ function LeadCard({ lead, hint }: { lead: S.Lead; hint?: string }) {
   const meta = [lead.area || lead.city, lead.erp].filter(Boolean).join(" · ");
   return (
     <div role="link" tabIndex={0} onClick={go} onKeyDown={(e) => e.key === "Enter" && go()}
-         className="flex min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] transition hover:border-violet-200">
+         className="flex min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] transition hover:border-brand-200">
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px] font-semibold text-slate-900">{lead.company}</div>
         <div className="mt-0.5 truncate text-sm text-slate-500">
@@ -103,7 +106,7 @@ function LeadCard({ lead, hint }: { lead: S.Lead; hint?: string }) {
           {lead.do_not_call && <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-600">Do not call</span>}
           {lead.owner_name && <span className="truncate text-xs text-slate-400">{lead.owner_name}</span>}
         </div>
-        {hint && <div className="mt-1.5 truncate text-xs font-medium text-violet-700">{hint}</div>}
+        {hint && <div className="mt-1.5 truncate text-xs font-medium text-brand-700">{hint}</div>}
       </div>
       {lead.phone && !lead.do_not_call && <CallButton phone={lead.phone} />}
     </div>
@@ -114,9 +117,9 @@ function MeetingCard({ m }: { m: S.Appointment }) {
   const status = m.status === "planned" ? null : m.status.replace("_", " ");
   return (
     <Link to={`/sales/lead/${m.lead_id}`}
-          className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-[0_1px_3px_rgba(15,23,42,0.06)] transition hover:border-violet-200">
+          className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-[0_1px_3px_rgba(15,23,42,0.06)] transition hover:border-brand-200">
       <div className={cx("grid w-20 shrink-0 place-items-center self-stretch rounded-xl px-2 py-3 text-center text-sm font-bold",
-        m.status === "planned" ? "bg-violet-50 text-violet-700" : "bg-slate-50 text-slate-500")}>{formatTime(m.at)}</div>
+        m.status === "planned" ? "bg-brand-50 text-brand-700" : "bg-slate-50 text-slate-500")}>{formatTime(m.at)}</div>
       <div className="min-w-0 flex-1">
         <div className="truncate font-semibold text-slate-900">{m.company}</div>
         {(m.place || m.address) && <div className="mt-1 flex items-center gap-1.5 text-sm text-slate-500"><PinIcon className="h-4 w-4 shrink-0" /><span className="truncate">{m.place || m.address}</span></div>}
@@ -139,10 +142,10 @@ function TodayView() {
   if (!data) return <Loading />;
   const when = (l: S.Lead) => (l.next_action_at ? `${formatDateTime(l.next_action_at)} · ${l.next_action_note}` : "");
   const tiles: { key: TodayKey; title: string; count: number; unit: string; icon: ReactNode; tint: string; ic: string }[] = [
-    { key: "meetings", title: "Meetings today", count: data.meetings.length, unit: "meeting", icon: <CalIcon />, tint: "bg-violet-50/70", ic: "bg-violet-100 text-violet-600" },
+    { key: "meetings", title: "Meetings today", count: data.meetings.length, unit: "meeting", icon: <CalIcon />, tint: "bg-brand-50/70", ic: "bg-brand-100 text-brand-600" },
     { key: "late", title: "Late (follow-up)", count: data.late.length, unit: "lead", icon: <AlarmIcon />, tint: "bg-rose-50/70", ic: "bg-rose-100 text-rose-600" },
     { key: "due", title: "Calls due today", count: data.due.length, unit: "lead", icon: <PhoneIcon />, tint: "bg-emerald-50/70", ic: "bg-emerald-100 text-emerald-600" },
-    { key: "new", title: "New leads to call", count: data.new.length, unit: "lead", icon: <UsersIcon />, tint: "bg-sky-50/70", ic: "bg-sky-100 text-sky-600" },
+    { key: "new", title: "New leads to call", count: data.new.length, unit: "lead", icon: <UsersIcon />, tint: "bg-cyan-50/70", ic: "bg-cyan-100 text-cyan-600" },
   ];
   const shown: TodayKey = open ?? (data.late.length ? "late" : data.due.length ? "due" : data.meetings.length ? "meetings" : "new");
   const nextMeeting = data.meetings[0];
@@ -151,12 +154,12 @@ function TodayView() {
     <div>
       <GetAppBanner />
       <PageTitle title="Today" sub="Your calls, meetings and follow-ups."
-                 right={<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-violet-200 bg-white px-3 py-1.5 text-sm font-semibold text-violet-700"><CalIcon className="h-4 w-4" />{WEEKDAY.format(new Date())}</span>} />
+                 right={<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-brand-200 bg-white px-3 py-1.5 text-sm font-semibold text-brand-700"><CalIcon className="h-4 w-4" />{WEEKDAY.format(new Date())}</span>} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {tiles.map((t) => (
           <button key={t.key} type="button" onClick={() => setOpen(t.key)}
                   className={cx("flex items-center gap-3 rounded-2xl p-4 text-left transition", t.tint,
-                    shown === t.key ? "ring-2 ring-violet-500" : "ring-1 ring-transparent hover:ring-slate-200")}>
+                    shown === t.key ? "ring-2 ring-brand-500" : "ring-1 ring-transparent hover:ring-slate-200")}>
             <span className={cx("grid h-11 w-11 shrink-0 place-items-center rounded-xl", t.ic)}>{t.icon}</span>
             <span className="min-w-0 flex-1">
               <span className="block font-semibold text-slate-900">{t.title}</span>
@@ -175,7 +178,7 @@ function TodayView() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-sm font-bold text-slate-800">{formatTime(nextMeeting.at)}</span>
-                  <span className="rounded-lg bg-violet-50 px-2 py-0.5 text-sm font-semibold text-violet-700">Meeting</span>
+                  <span className="rounded-lg bg-brand-50 px-2 py-0.5 text-sm font-semibold text-brand-700">Meeting</span>
                 </div>
                 <div className="mt-2 truncate text-[17px] font-semibold text-slate-900">{nextMeeting.company}</div>
                 {(nextMeeting.place || nextMeeting.address) && <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-500"><PinIcon className="h-4 w-4 shrink-0" /><span className="truncate">{nextMeeting.place || nextMeeting.address}</span></div>}
@@ -189,7 +192,7 @@ function TodayView() {
       <div className="mt-6">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-lg font-bold text-slate-900">{tiles.find((t) => t.key === shown)?.title}</h2>
-          {shown === "new" && <Link to="/sales/new" className="text-sm font-semibold text-violet-700">+ Add lead</Link>}
+          {shown === "new" && <Link to="/sales/new" className="text-sm font-semibold text-brand-700">+ Add lead</Link>}
         </div>
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           {shown === "meetings" && (data.meetings.length ? data.meetings.map((m) => <MeetingCard key={m.id} m={m} />) : <Empty>No meetings today.</Empty>)}
@@ -369,7 +372,7 @@ function LeadView() {
     <div className={cx("mx-auto max-w-3xl", !closed && "pb-20")}>
       <div className="mb-3 flex items-center justify-between">
         <button type="button" onClick={() => nav(-1)} className="grid h-10 w-10 place-items-center rounded-full text-slate-700 hover:bg-slate-100" aria-label="Back"><ArrowLeft /></button>
-        <button type="button" onClick={() => setSheet("edit")} className="inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-violet-700 hover:bg-violet-50"><PencilIcon className="h-4 w-4" />Edit</button>
+        <button type="button" onClick={() => setSheet("edit")} className="inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50"><PencilIcon className="h-4 w-4" />Edit</button>
       </div>
 
       <h1 className="text-2xl font-bold leading-tight tracking-tight text-slate-900">{lead.company}</h1>
@@ -380,7 +383,7 @@ function LeadView() {
         {lead.referred_by && <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Referred by {lead.referred_by}</span>}
         {!closed && (
           <button type="button" onClick={() => act(S.patchLead(lead.id, { focus: !lead.focus }), lead.focus ? "Taken out of Focus" : "Added to Focus")}
-                  className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold", lead.focus ? "bg-violet-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-violet-50")}>
+                  className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold", lead.focus ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-brand-50")}>
             <StarIcon className="h-3.5 w-3.5" />{lead.focus ? "In Focus" : "Add to Focus"}
           </button>
         )}
@@ -391,7 +394,7 @@ function LeadView() {
       <div className="mt-5 grid grid-cols-3 gap-2">
         <QuickAction label="Call" href={lead.phone && !lead.do_not_call ? `tel:${telOf(lead.phone)}` : ""} cls="bg-emerald-600 text-white" icon={<PhoneIcon className="h-6 w-6" />} />
         <QuickAction label="WhatsApp" href={!lead.do_not_call ? wa : ""} cls="bg-emerald-50 text-emerald-600" icon={<WhatsAppIcon className="h-6 w-6" />} external />
-        <QuickAction label="Map" href={map} cls="bg-violet-50 text-violet-600" icon={<PinIcon className="h-6 w-6" />} external />
+        <QuickAction label="Map" href={map} cls="bg-brand-50 text-brand-600" icon={<PinIcon className="h-6 w-6" />} external />
       </div>
 
 
@@ -412,7 +415,7 @@ function LeadView() {
       <div className="mt-5 flex border-b border-slate-200">
         {(["details", "activity", "meetings"] as const).map((t) => (
           <button key={t} type="button" onClick={() => setTab(t)}
-                  className={cx("flex-1 border-b-2 py-3 text-sm font-semibold capitalize", tab === t ? "border-violet-600 text-violet-700" : "border-transparent text-slate-500")}>
+                  className={cx("flex-1 border-b-2 py-3 text-sm font-semibold capitalize", tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500")}>
             {t}{t === "meetings" && lead.appointments.length ? ` (${lead.appointments.length})` : ""}
           </button>
         ))}
@@ -422,7 +425,7 @@ function LeadView() {
         <div className="mt-4 space-y-4">
           <Card title="The 5 questions"
                 action={answered ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700"><CheckIcon className="h-3.5 w-3.5" />Completed</span>
-                  : !closed && <button type="button" className="text-sm font-semibold text-violet-700" onClick={() => setSheet("qualify")}>Ask now</button>}>
+                  : !closed && <button type="button" className="text-sm font-semibold text-brand-700" onClick={() => setSheet("qualify")}>Ask now</button>}>
             <dl className="divide-y divide-slate-100 text-sm">
               <QRow icon={<PlaneIcon className="h-4 w-4" />} label="Shipment types" value={S.STREAMS.filter((s) => lead.streams[s]).join(", ")} />
               <QRow icon={<BarsIcon className="h-4 w-4" />} label="Jobs per month" value={lead.jobs_total ? String(lead.jobs_total) : ""} />
@@ -438,16 +441,16 @@ function LeadView() {
             <div>
               <h3 className="mb-2 text-sm font-semibold text-slate-900">Next step</h3>
               {planned ? (
-                <button type="button" onClick={() => setTab("meetings")} className="flex w-full items-center gap-3 rounded-2xl bg-violet-50 p-4 text-left">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-violet-600"><CalIcon /></span>
-                  <span className="min-w-0 flex-1"><span className="block font-semibold text-violet-800">Meeting booked</span>
+                <button type="button" onClick={() => setTab("meetings")} className="flex w-full items-center gap-3 rounded-2xl bg-brand-50 p-4 text-left">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-brand-600"><CalIcon /></span>
+                  <span className="min-w-0 flex-1"><span className="block font-semibold text-brand-800">Meeting booked</span>
                     <span className="block truncate text-sm text-slate-600">{formatDateTime(planned.at)}{planned.with_name ? ` · ${planned.with_name}` : ""}</span></span>
-                  <ChevronRight className="h-5 w-5 text-violet-400" />
+                  <ChevronRight className="h-5 w-5 text-brand-400" />
                 </button>
               ) : lead.next_action_at ? (
-                <div className="flex items-center gap-3 rounded-2xl bg-violet-50 p-4">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-violet-600"><AlarmIcon /></span>
-                  <span className="min-w-0"><span className="block font-semibold text-violet-800">{lead.next_action_note || "Follow up"}</span>
+                <div className="flex items-center gap-3 rounded-2xl bg-brand-50 p-4">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-brand-600"><AlarmIcon /></span>
+                  <span className="min-w-0"><span className="block font-semibold text-brand-800">{lead.next_action_note || "Follow up"}</span>
                     <span className="block text-sm text-slate-600">{formatDateTime(lead.next_action_at)}</span></span>
                 </div>
               ) : (
@@ -456,7 +459,7 @@ function LeadView() {
             </div>
           )}
 
-          <Card title="Contact details" action={<button type="button" className="text-sm font-semibold text-violet-700" onClick={() => setSheet("edit")}>Edit</button>}>
+          <Card title="Contact details" action={<button type="button" className="text-sm font-semibold text-brand-700" onClick={() => setSheet("edit")}>Edit</button>}>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
               <Info label="Phone" value={lead.phone} />
               <Info label="Other phone" value={lead.alt_phone} />
@@ -482,7 +485,7 @@ function LeadView() {
             {lead.activities.map((a) => (
               <li key={a.id} className="relative">
                 <span className={cx("absolute -left-[27px] top-1 h-3 w-3 rounded-full ring-4 ring-white",
-                  a.kind === "call" ? "bg-emerald-500" : a.kind === "meeting" ? "bg-violet-500" : a.kind === "stage" ? "bg-amber-500" : "bg-slate-300")} />
+                  a.kind === "call" ? "bg-emerald-500" : a.kind === "meeting" ? "bg-brand-500" : a.kind === "stage" ? "bg-amber-500" : "bg-slate-300")} />
                 <div className="text-sm text-slate-900">{a.note || a.outcome || a.kind}</div>
                 <div className="text-xs text-slate-500">{a.by} · {formatDateTime(a.at)}</div>
               </li>
@@ -505,7 +508,7 @@ function LeadView() {
                   {a.outcome_note && <div className="mt-1 text-sm text-slate-800">Result: {a.outcome_note}</div>}
                 </div>
                 <span className={cx("shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize",
-                  a.status === "planned" ? "bg-violet-50 text-violet-700" : a.status === "done" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600")}>{a.status.replace("_", " ")}</span>
+                  a.status === "planned" ? "bg-brand-50 text-brand-700" : a.status === "done" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600")}>{a.status.replace("_", " ")}</span>
               </div>
               {a.status === "planned" && (
                 <div className="mt-3 grid grid-cols-3 gap-2">
@@ -522,7 +525,7 @@ function LeadView() {
       {!closed && (
         <div className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 border-t border-slate-100 bg-white/95 px-4 py-3 backdrop-blur lg:bottom-0 lg:left-64">
           <div className="mx-auto grid max-w-3xl grid-cols-3 gap-2">
-            <button type="button" className={cx(btnSoft, "bg-violet-50 text-violet-700 hover:bg-violet-100")} onClick={() => act(S.setStage(lead.id, { stage: "pilot" }), "Moved to Pilot")}>Pilot</button>
+            <button type="button" className={cx(btnSoft, "bg-brand-50 text-brand-700 hover:bg-brand-100")} onClick={() => act(S.setStage(lead.id, { stage: "pilot" }), "Moved to Pilot")}>Pilot</button>
             <button type="button" className={btnGood} onClick={() => window.confirm(`Mark ${lead.company} as won?`) && act(S.setStage(lead.id, { stage: "won" }), "Won!")}>Won</button>
             <button type="button" className={btnBad} onClick={() => setSheet("lost")}>Lost</button>
           </div>
@@ -600,7 +603,7 @@ function MeetingDone({ onSave }: { onSave: (note: string, interest: string) => v
 }
 
 function TempPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const cls: Record<string, string> = { hot: "bg-rose-600 text-white", warm: "bg-amber-500 text-white", cold: "bg-sky-600 text-white" };
+  const cls: Record<string, string> = { hot: "bg-rose-600 text-white", warm: "bg-amber-500 text-white", cold: "bg-cyan-600 text-white" };
   return (
     <div>
       <span className={labelCls}>How keen are they?</span>
@@ -808,7 +811,7 @@ function PipelineView() {
               <div className="space-y-2">
                 {list.length === 0 && <p className="px-1 py-2 text-xs text-slate-400">None</p>}
                 {list.map((l) => (
-                  <Link key={l.id} to={`/sales/lead/${l.id}`} className="block rounded-xl bg-white p-3 text-sm shadow-sm ring-1 ring-slate-100 hover:ring-violet-200">
+                  <Link key={l.id} to={`/sales/lead/${l.id}`} className="block rounded-xl bg-white p-3 text-sm shadow-sm ring-1 ring-slate-100 hover:ring-brand-200">
                     <div className="truncate font-semibold text-slate-900">{l.company}</div>
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
                       <TempBadge temp={l.interest} />
@@ -827,7 +830,7 @@ function PipelineView() {
 
 // ------------------------------------------------------------------ Analysis
 
-function HBar({ label, value, max, right, color = "bg-violet-500" }: { label: string; value: number; max: number; right: string; color?: string }) {
+function HBar({ label, value, max, right, color = "bg-brand-500" }: { label: string; value: number; max: number; right: string; color?: string }) {
   return (
     <div className="py-1.5">
       <div className="flex items-baseline justify-between gap-3 text-sm"><span className="truncate text-slate-700">{label}</span><span className="shrink-0 font-semibold text-slate-900">{right}</span></div>
@@ -855,7 +858,7 @@ function Stat({ label, value, small }: { label: string; value: string; small?: b
   );
 }
 
-const FUNNEL_COLORS = ["bg-violet-500", "bg-indigo-500", "bg-sky-500", "bg-teal-500", "bg-emerald-500", "bg-lime-500"];
+const FUNNEL_COLORS = ["bg-brand-500", "bg-brand-500", "bg-cyan-500", "bg-teal-500", "bg-emerald-500", "bg-lime-500"];
 type ATab = "overview" | "market" | "funnel" | "team";
 
 function AnalysisView() {
@@ -876,15 +879,15 @@ function AnalysisView() {
       <div className="no-scrollbar -mx-4 mb-4 flex overflow-x-auto border-b border-slate-200 px-4 lg:hidden">
         {(["overview", "market", "funnel", "team"] as const).map((t) => (
           <button key={t} type="button" onClick={() => setTab(t)}
-                  className={cx("shrink-0 border-b-2 px-4 py-3 text-sm font-semibold capitalize", tab === t ? "border-violet-600 text-violet-700" : "border-transparent text-slate-500")}>{t}</button>
+                  className={cx("shrink-0 border-b-2 px-4 py-3 text-sm font-semibold capitalize", tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500")}>{t}</button>
         ))}
       </div>
 
       <div className={cx("grid grid-cols-2 gap-3 xl:grid-cols-4", tab === "overview" ? "" : "hidden lg:grid")}>
-        <Kpi tint="bg-violet-50/70" icon={<UsersIcon className="h-6 w-6 text-violet-600" />} value={String(data.leads)} label="Total leads" />
+        <Kpi tint="bg-brand-50/70" icon={<UsersIcon className="h-6 w-6 text-brand-600" />} value={String(data.leads)} label="Total leads" />
         <Kpi tint="bg-emerald-50/70" icon={<WalletIcon className="h-6 w-6 text-emerald-600" />} value={money(data.open_pipeline_value)} label="Open pipeline (per month)" />
         <Kpi tint="bg-amber-50/70" icon={<TrophyIcon className="h-6 w-6 text-amber-500" />} value={money(data.won_value)} label={`Won (per month) · ${f.won} customer${f.won === 1 ? "" : "s"}`} />
-        <Kpi tint="bg-sky-50/70" icon={<PhoneIcon className="h-6 w-6 text-sky-600" />} value={String(data.calls_last_7_days)} label="Calls (last 7 days)" />
+        <Kpi tint="bg-cyan-50/70" icon={<PhoneIcon className="h-6 w-6 text-cyan-600" />} value={String(data.calls_last_7_days)} label="Calls (last 7 days)" />
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -924,7 +927,7 @@ function AnalysisView() {
         </Card>
 
         <Card title="ERP / software used" className={on("market")}>
-          {data.erps.length === 0 ? <Empty>None yet.</Empty> : data.erps.map((e) => <HBar key={e.erp} label={e.erp} value={e.leads} max={maxErp} right={String(e.leads)} color="bg-sky-500" />)}
+          {data.erps.length === 0 ? <Empty>None yet.</Empty> : data.erps.map((e) => <HBar key={e.erp} label={e.erp} value={e.leads} max={maxErp} right={String(e.leads)} color="bg-cyan-500" />)}
         </Card>
 
         <Card title="Why we lose" className={on("funnel")}>
@@ -1078,9 +1081,9 @@ function SourceToggle({ on, disabled, onClick, title, sub }: { on: boolean; disa
   return (
     <button type="button" onClick={onClick} disabled={disabled}
             className={cx("flex w-full items-start gap-3 rounded-xl border p-3 text-left disabled:opacity-60",
-              on ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white")}>
+              on ? "border-brand-300 bg-brand-50" : "border-slate-200 bg-white")}>
       <span className={cx("mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border",
-        on ? "border-violet-600 bg-violet-600 text-white" : "border-slate-300 bg-white")}>{on && <CheckIcon className="h-3.5 w-3.5" />}</span>
+        on ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white")}>{on && <CheckIcon className="h-3.5 w-3.5" />}</span>
       <span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{title}</span>
         <span className="block text-xs text-slate-500">{sub}</span></span>
     </button>
@@ -1140,7 +1143,7 @@ function CollectCard() {
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className={labelCls}>Google Maps areas ({chosen.length})</span>
-                  <button type="button" className="text-sm font-semibold text-violet-700"
+                  <button type="button" className="text-sm font-semibold text-brand-700"
                           onClick={() => setAreas(chosen.length === data.areas.length ? [] : data.areas)}>
                     {chosen.length === data.areas.length ? "Clear" : "All"}
                   </button>
@@ -1173,7 +1176,7 @@ function CollectCard() {
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-slate-900">{formatDateTime(r.started_at)} · {r.started_by}</span>
                 <span className={cx("rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize",
-                  r.status === "done" ? "bg-emerald-100 text-emerald-700" : r.status === "failed" ? "bg-rose-100 text-rose-700" : "bg-violet-100 text-violet-700")}>{r.status}</span>
+                  r.status === "done" ? "bg-emerald-100 text-emerald-700" : r.status === "failed" ? "bg-rose-100 text-rose-700" : "bg-brand-100 text-brand-700")}>{r.status}</span>
               </div>
               <div className="mt-1 text-slate-600">
                 {(r.sources ?? []).map((x) => (x === "osm" ? "OpenStreetMap" : "Google")).join(" + ")} · {r.searches} searches · {r.found} found · {r.websites_checked} websites · <b>{r.added} added</b> · {r.updated} filled in · {r.skipped} already there
@@ -1212,10 +1215,10 @@ function HomeView() {
 }
 
 function GoalBar({ goal }: { goal: S.Goal | null }) {
-  if (!goal) return <div className="h-[104px] animate-pulse rounded-2xl bg-violet-100" />;
+  if (!goal) return <div className="h-[104px] animate-pulse rounded-2xl bg-brand-100" />;
   const pct = Math.min(100, Math.round((goal.won / Math.max(1, goal.target)) * 100));
   return (
-    <Link to="/sales/goal" className="block rounded-2xl bg-violet-600 p-4 text-white shadow-sm shadow-violet-600/30">
+    <Link to="/sales/goal" className="block rounded-2xl bg-brand-600 p-4 text-white shadow-sm shadow-brand-600/30">
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-2xl font-bold">{goal.won} / {goal.target} <span className="text-base font-medium opacity-90">customers</span></span>
         <span className="shrink-0 text-sm opacity-90">{goal.started ? `${goal.days_left} days left` : `starts ${formatDate(goal.start_date)}`}</span>
@@ -1231,8 +1234,8 @@ function StepStrip({ step }: { step: S.Step }) {
     <div className="grid grid-cols-4 gap-1.5">
       {STEPS4.map((s, i) => (
         <div key={s} className="min-w-0">
-          <div className={cx("h-1.5 rounded-full", i < at ? "bg-emerald-500" : i === at ? "bg-violet-600" : "bg-slate-200")} />
-          <div className={cx("mt-1 truncate text-[11px] font-semibold", i === at ? "text-violet-700" : i < at ? "text-emerald-700" : "text-slate-400")}>{STEP_LABEL[s]}</div>
+          <div className={cx("h-1.5 rounded-full", i < at ? "bg-emerald-500" : i === at ? "bg-brand-600" : "bg-slate-200")} />
+          <div className={cx("mt-1 truncate text-[11px] font-semibold", i === at ? "text-brand-700" : i < at ? "text-emerald-700" : "text-slate-400")}>{STEP_LABEL[s]}</div>
         </div>
       ))}
     </div>
@@ -1356,7 +1359,7 @@ function FocusView() {
         </div>
         {meta && <p className="mt-2 text-sm text-slate-500">{meta}</p>}
         {lead.demo && (
-          <p className="mt-3 flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm font-medium text-violet-800">
+          <p className="mt-3 flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-medium text-brand-800">
             <CalIcon className="h-4 w-4 shrink-0" />Demo {dayLabel(lead.demo.at)} {formatTime(lead.demo.at)}{lead.demo.place ? ` · ${lead.demo.place}` : ""}
           </p>
         )}
@@ -1483,7 +1486,7 @@ function QuickAddView() {
         </div>
       )}
       <button type="button" className={cx(btnPrimary, "w-full")} disabled={busy || !company.trim()} onClick={save}><PlusIcon className="h-5 w-5" />Add & focus</button>
-      <Link to="/sales/new" className="block text-center text-sm font-semibold text-violet-700">Full form (address, email, Google Maps paste)</Link>
+      <Link to="/sales/new" className="block text-center text-sm font-semibold text-brand-700">Full form (address, email, Google Maps paste)</Link>
     </div>
   );
 }
@@ -1494,8 +1497,8 @@ function GoalView() {
   if (error) return <ErrorLine msg={error} />;
   if (!goal) return <Loading />;
   const tiles: { key: keyof S.Goal["steps"]; tint: string }[] = [
-    { key: "hot", tint: "bg-amber-50 text-amber-800" }, { key: "demo", tint: "bg-violet-50 text-violet-800" },
-    { key: "confirm", tint: "bg-sky-50 text-sky-800" }, { key: "won", tint: "bg-emerald-50 text-emerald-800" },
+    { key: "hot", tint: "bg-amber-50 text-amber-800" }, { key: "demo", tint: "bg-brand-50 text-brand-800" },
+    { key: "confirm", tint: "bg-cyan-50 text-cyan-800" }, { key: "won", tint: "bg-emerald-50 text-emerald-800" },
   ];
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -1516,7 +1519,7 @@ function GoalView() {
           <span className="text-slate-600">Demos done</span>
           <span className="text-lg font-bold text-slate-900">{goal.demos_this_week} <span className="text-sm font-medium text-slate-500">/ {goal.demos_week_target}</span></span>
         </div>
-        <div className="mt-2 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-violet-600" style={{ width: `${Math.min(100, (goal.demos_this_week / Math.max(1, goal.demos_week_target)) * 100)}%` }} /></div>
+        <div className="mt-2 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-brand-600" style={{ width: `${Math.min(100, (goal.demos_this_week / Math.max(1, goal.demos_week_target)) * 100)}%` }} /></div>
         <p className="mt-2 text-xs text-slate-500">About 2 demos for every customer won.</p>
       </Card>
       <Card title="Referrals">
@@ -1599,14 +1602,14 @@ function GetAppBanner() {
   const title = installed ? "Turn on notifications" : "Put Axiora Sales on your phone";
   const sub = installed ? "Demos, call-backs and wins - with a number on the app icon." : "Opens like an app, reminds you of calls and meetings.";
   return (
-    <div className="mb-4 flex items-center gap-3 rounded-2xl bg-violet-50 p-3 lg:hidden">
-      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-600 text-white"><BellIcon className="h-5 w-5" /></span>
+    <div className="mb-4 flex items-center gap-3 rounded-2xl bg-brand-50 p-3 lg:hidden">
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><BellIcon className="h-5 w-5" /></span>
       <button type="button" onClick={openAppSheet} className="min-w-0 flex-1 text-left">
         <span className="block text-sm font-semibold text-slate-900">{title}</span>
         <span className="block text-xs text-slate-600">{sub}</span>
       </button>
       <button type="button" aria-label="Hide" onClick={() => { localStorage.setItem(installed ? "sales-notify-banner" : "sales-app-banner", "no"); setHidden(true); }}
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-violet-100"><XIcon className="h-4 w-4" /></button>
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-brand-100"><XIcon className="h-4 w-4" /></button>
     </div>
   );
 }
@@ -1719,38 +1722,43 @@ export function SalesPortal() {
     return () => { window.removeEventListener("sales:app-sheet", open); document.removeEventListener("visibilitychange", seen); };
   }, []);
   const signOut = async () => { await logout(); nav("/login"); };
+  // Design system: the Sales portal colour (set by the SaaS Admin) on the desktop menu and avatar.
+  const colour = usePortalThemes().sales ?? PORTAL_DEFAULT.sales;
   return (
     <div className="min-h-dvh overflow-x-hidden bg-white text-slate-900 lg:bg-slate-50">
       {/* phone / tablet header */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-        <Link to="/sales" className="flex items-center gap-2"><Logo className="h-7 w-7" /><span className="text-[17px] font-bold text-slate-900">Axiora Sales</span></Link>
+        <Link to="/sales" className="flex items-center gap-2"><BrandLogo size={34} /><span className="rounded-full px-2 py-0.5 text-xs font-semibold text-white" style={{ background: colour }}>Sales</span></Link>
         <div className="flex items-center gap-1">
         <button type="button" onClick={() => setAppSheet(true)} aria-label="App and notifications"
                 className="grid h-10 w-10 place-items-center rounded-full text-slate-600 hover:bg-slate-100"><BellIcon className="h-5 w-5" /></button>
         <button type="button" onClick={() => setMenu(true)} aria-label="Menu"
-                className="grid h-10 w-10 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1) || "?"}</button>
+                className="grid h-10 w-10 place-items-center rounded-full text-sm font-bold uppercase text-white" style={{ background: colour }}>{name.slice(0, 1) || "?"}</button>
         </div>
       </header>
 
       {/* desktop side menu */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white px-4 py-5 lg:flex">
-        <Link to="/sales" className="mb-6 flex items-center gap-2.5 px-2"><Logo /><span className="text-lg font-bold text-slate-900">Axiora Sales</span></Link>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col px-3 py-5 text-white lg:flex"
+        style={{ background: `linear-gradient(180deg, ${shade(colour, 0.08)} 0%, ${colour} 45%, ${shade(colour, -0.25)} 100%)` }}>
+        <Link to="/sales" className="mb-6 block px-2">
+          <BrandLogo dark size={38} />
+          <span className="mt-3 inline-flex rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">Sales</span>
+        </Link>
         <nav className="space-y-1">
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/sales"}
-                     className={({ isActive }) => cx("flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition",
-                       isActive ? "bg-violet-50 text-violet-700" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900")}>
+                     className={({ isActive }) => sideLink(isActive)}>
               <n.icon className="h-5 w-5" />{n.label}
             </NavLink>
           ))}
         </nav>
-        <div className="mt-auto border-t border-slate-100 pt-4">
-          <button type="button" onClick={() => setAppSheet(true)} className="mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><BellIcon className="h-5 w-5" />App &amp; notifications</button>
-          {user?.role === "super_admin" && <Link to="/super-admin" className="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"><BriefIcon className="h-5 w-5" />Super Admin</Link>}
+        <div className="mt-auto border-t border-white/15 pt-4">
+          <button type="button" onClick={() => setAppSheet(true)} className={sideLink(false)}><BellIcon className="h-5 w-5" />App &amp; notifications</button>
+          {user?.role === "super_admin" && <Link to="/super-admin" className={sideLink(false)}><BriefIcon className="h-5 w-5" />Super Admin</Link>}
           <div className="flex items-center gap-3 px-3 py-2">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-violet-600 text-sm font-bold uppercase text-white">{name.slice(0, 1)}</span>
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{name}</span>
-            <button type="button" onClick={signOut} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100" aria-label="Sign out"><LogoutIcon className="h-5 w-5" /></button>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold uppercase text-white ring-2 ring-white/40" style={{ background: shade(colour, 0.3) }}>{name.slice(0, 1)}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">{name}</span>
+            <button type="button" onClick={signOut} className="grid h-9 w-9 place-items-center rounded-full text-white/80 hover:bg-white/10" aria-label="Sign out"><LogoutIcon className="h-5 w-5" /></button>
           </div>
         </div>
       </aside>
@@ -1778,15 +1786,15 @@ export function SalesPortal() {
         <div className="mx-auto grid h-[4.5rem] max-w-md grid-cols-3">
           {PHONE_NAV.map((n) => n.to === "/sales/add" ? (
             <NavLink key={n.to} to={n.to} className="flex select-none flex-col items-center justify-center text-[11px] font-semibold text-slate-500 transition active:scale-95 [-webkit-tap-highlight-color:transparent]">
-              <span className="grid h-12 w-12 -translate-y-2 place-items-center rounded-full bg-violet-600 text-white shadow-lg shadow-violet-600/30"><PlusIcon className="h-6 w-6" /></span>
+              <span className="grid h-12 w-12 -translate-y-2 place-items-center rounded-full bg-brand-600 text-white shadow-lg shadow-brand-600/30"><PlusIcon className="h-6 w-6" /></span>
               <span className="-mt-1.5">Add</span>
             </NavLink>
           ) : (
             <NavLink key={n.to} to={n.to} end={n.to === "/sales"}
                      className={({ isActive }) => cx("flex select-none flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition active:scale-95 [-webkit-tap-highlight-color:transparent]",
-                       isActive ? "text-violet-700" : "text-slate-500")}>
+                       isActive ? "text-brand-700" : "text-slate-500")}>
               {({ isActive }) => (<>
-                <span className={cx("grid h-8 w-14 place-items-center rounded-full transition-colors duration-200", isActive && "bg-violet-100")}><n.icon className="h-6 w-6" /></span>
+                <span className={cx("grid h-8 w-14 place-items-center rounded-full transition-colors duration-200", isActive && "bg-brand-100")}><n.icon className="h-6 w-6" /></span>
                 {n.label}
               </>)}
             </NavLink>

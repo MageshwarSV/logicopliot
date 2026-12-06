@@ -10,7 +10,7 @@ import { formatDateTime } from "../../utils/dateTime";
  *  switch a skill on again, a field that is never a skill. */
 
 const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
-const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
+const btnPrimary = "rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50";
 
 /** What yes / no do, per kind - shown on the buttons so the decision is never a guess. */
 function choices(q: SkillRequest): { yes: string; no: string; what: string } {
@@ -54,7 +54,7 @@ export function CustomerRequests({ onChanged }: { onChanged: () => void }) {
         <div className="ml-auto flex gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
           {(["pending", "all"] as const).map((s) => (
             <button key={s} type="button" onClick={() => setStatus(s)}
-              className={`rounded-md px-3 py-1 font-semibold ${status === s ? "bg-white text-violet-700 shadow dark:bg-slate-900" : "text-slate-500"}`}>
+              className={`rounded-md px-3 py-1 font-semibold ${status === s ? "bg-white text-brand-700 shadow dark:bg-slate-900" : "text-slate-500"}`}>
               {s === "pending" ? `Waiting${data && status === "pending" ? ` (${data.waiting})` : ""}` : "All"}</button>
           ))}
         </div>
@@ -71,7 +71,7 @@ export function CustomerRequests({ onChanged }: { onChanged: () => void }) {
           <article key={q.id} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-400">#{i + 1}</span>
-              <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">{q.customer}</span>
+              <span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-800 dark:bg-brand-500/15 dark:text-brand-200">{q.customer}</span>
               <h3 className="font-semibold text-slate-900 dark:text-slate-50">{c.what}</h3>
               {q.status !== "pending" && <span className="ml-auto text-xs text-slate-500">{q.status} by {q.decided_by}{q.decided_at ? `, ${formatDateTime(q.decided_at)}` : ""}</span>}
             </div>
@@ -91,7 +91,7 @@ export function CustomerRequests({ onChanged }: { onChanged: () => void }) {
                   <span>{r.origin === "learned" ? "Cargora learned" : `Taught by ${r.taught_by_name}`}</span>
                 </p>
                 {tr && tr.testable && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Test: {tr.matched} jobs compared ·
-                  <span className="text-emerald-700"> {tr.agrees} agree</span> · <span className="text-rose-700">{tr.differs} differ</span> · <span className="text-sky-700">{tr.fills} would fill</span></p>}
+                  <span className="text-emerald-700"> {tr.agrees} agree</span> · <span className="text-rose-700">{tr.differs} differ</span> · <span className="text-cyan-700">{tr.fills} would fill</span></p>}
                 {u && (u.right || u.wrong) ? <p className="text-xs text-slate-600 dark:text-slate-300">ERP final data: right {u.right} · wrong {u.wrong}{u.applied ? ` · applied ${u.applied}` : ""}</p> : null}
               </div>
             )}

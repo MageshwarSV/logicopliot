@@ -134,7 +134,7 @@ export function WorkforceProductivityDashboardPage() {
       <button
         type="button"
         onClick={() => navigate("/tenant-admin")}
-        className="mt-6 text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+        className="mt-6 text-sm font-medium text-brand-600 hover:underline dark:text-brand-400"
       >
         ← Back to Overview
       </button>

@@ -204,7 +204,7 @@ export function OnboardingStartPage() {
                   type="button"
                   onClick={() => choose(c.group_id)}
                   className={`rounded-xl border p-3 text-left transition-colors ${on
-                    ? "border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200 dark:bg-indigo-500/10 dark:ring-indigo-500/30"
+                    ? "border-brand-500 bg-brand-50 ring-2 ring-brand-200 dark:bg-brand-500/10 dark:ring-brand-500/30"
                     : "border-slate-200 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"}`}
                 >
                   <p className="font-semibold text-slate-900 dark:text-slate-50">{c.name}</p>
@@ -229,9 +229,9 @@ export function OnboardingStartPage() {
               <p className="text-base font-semibold text-slate-900 dark:text-slate-50">2. ERP Excel workbook</p>
               <p className="mb-3 text-xs text-slate-500">The customer's ERP import workbook - every worksheet and column is read from it for Step 1. The file itself is never changed.</p>
               {customer.excel_setup && (
-                <div className="mb-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 dark:border-indigo-500/30 dark:bg-indigo-500/10">
-                  <p className="text-sm font-medium text-indigo-800 dark:text-indigo-200">This template already runs on Excel entry</p>
-                  <p className="mb-2 text-xs text-indigo-700/80 dark:text-indigo-200/80">
+                <div className="mb-3 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 dark:border-brand-500/30 dark:bg-brand-500/10">
+                  <p className="text-sm font-medium text-brand-800 dark:text-brand-200">This template already runs on Excel entry</p>
+                  <p className="mb-2 text-xs text-brand-700/80 dark:text-brand-200/80">
                     Import its current set-up: its ERP workbook, each column's category and document (Step 1), a box per document field from its marks (Step 2),
                     and fixed values, operator settings, AI prompts and formulas (Step 4). The template itself is only read, never changed.
                   </p>
@@ -324,7 +324,7 @@ export function OnboardingStartPage() {
                       </Button>
                     </div>
                   ))}
-                  <button type="button" onClick={() => void addDocument()} className="self-start rounded-lg px-2 py-1 text-sm text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/10">
+                  <button type="button" onClick={() => void addDocument()} className="self-start rounded-lg px-2 py-1 text-sm text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/10">
                     + Add document
                   </button>
                   <p className="text-[11px] text-slate-400">Replacing a sample clears that document's boxes in Step 2.</p>

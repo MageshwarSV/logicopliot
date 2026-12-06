@@ -17,7 +17,7 @@ function ReasonText({ text }: { text: string }) {
     <span>
       <span className={open || !long ? "" : "line-clamp-2"}>{text}</span>
       {long && (
-        <button type="button" onClick={() => setOpen((v) => !v)} className="mt-0.5 text-xs font-medium text-indigo-700 hover:underline dark:text-indigo-300">
+        <button type="button" onClick={() => setOpen((v) => !v)} className="mt-0.5 text-xs font-medium text-brand-700 hover:underline dark:text-brand-300">
           {open ? "less" : "more"}
         </button>
       )}
@@ -90,10 +90,10 @@ export function IssuesTable({
         {(Object.keys(TAB_LABEL) as IssueTab[]).map((t) => (
           <button key={t} type="button" onClick={() => onTab(t)}
             className={`-mb-px border-b-2 px-3 pb-2.5 pt-1 text-sm font-medium transition-colors ${tab === t
-              ? "border-indigo-600 text-indigo-700 dark:text-indigo-300"
+              ? "border-brand-600 text-brand-700 dark:text-brand-300"
               : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"}`}>
             {TAB_LABEL[t]}
-            <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-semibold ${tab === t ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
+            <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-semibold ${tab === t ? "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
               {data?.counts?.[t] ?? 0}
             </span>
           </button>
@@ -148,12 +148,12 @@ export function IssuesTable({
                   <td className={T.td}>
                     <div className="flex justify-end gap-1.5">
                       {r.can_retry_erp && (
-                        <button type="button" disabled={busy === r.job_id} onClick={() => run(r, "erp")} className={`${btn} bg-indigo-600 text-white hover:bg-indigo-500`}>
+                        <button type="button" disabled={busy === r.job_id} onClick={() => run(r, "erp")} className={`${btn} bg-brand-600 text-white hover:bg-brand-500`}>
                           <ArrowPathIcon className="h-3.5 w-3.5" />Retry ERP
                         </button>
                       )}
                       {r.can_retry_extraction && (
-                        <button type="button" disabled={busy === r.job_id} onClick={() => run(r, "extraction")} className={`${btn} bg-indigo-600 text-white hover:bg-indigo-500`}>
+                        <button type="button" disabled={busy === r.job_id} onClick={() => run(r, "extraction")} className={`${btn} bg-brand-600 text-white hover:bg-brand-500`}>
                           <ArrowPathIcon className="h-3.5 w-3.5" />Retry extraction
                         </button>
                       )}

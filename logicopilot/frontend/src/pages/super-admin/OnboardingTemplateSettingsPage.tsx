@@ -32,7 +32,7 @@ import {
 // screens hold (those screens stay exactly as they are).
 
 const INPUT =
-  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
+  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
 const HELP = "text-[11px] leading-snug text-slate-500 dark:text-slate-400";
 
 type SectionKey =
@@ -60,7 +60,7 @@ const SECTIONS: { key: SectionKey; label: string }[] = [
 function Toggle({ checked, onChange, label, help, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; help?: string; disabled?: boolean }) {
   return (
     <label className={`flex items-start gap-3 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-700 ${disabled ? "opacity-60" : "cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60"}`}>
-      <input type="checkbox" className="mt-0.5 h-4 w-4 accent-indigo-600" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span>
         <span className="block text-sm font-medium text-slate-800 dark:text-slate-100">{label}</span>
         {help && <span className={HELP}>{help}</span>}
@@ -147,7 +147,7 @@ export function OnboardingTemplateSettingsPage() {
 
         {!groupId && (
           <Card className="p-10 text-center text-sm text-slate-500">
-            No customer template chosen yet. <Link className="text-indigo-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
+            No customer template chosen yet. <Link className="text-brand-600 underline" to="/super-admin/onboarding/start">Choose one in Step 0</Link>.
           </Card>
         )}
         {groupId && !group && <Card className="p-10 text-center text-sm text-slate-500">Loading…</Card>}
@@ -160,7 +160,7 @@ export function OnboardingTemplateSettingsPage() {
               <nav className="flex flex-col gap-0.5">
                 {SECTIONS.map((s) => (
                   <button key={s.key} type="button" onClick={() => setSection(s.key)}
-                    className={`rounded-lg px-3 py-2 text-left text-sm ${section === s.key ? "bg-indigo-600 font-semibold text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                    className={`rounded-lg px-3 py-2 text-left text-sm ${section === s.key ? "bg-brand-600 font-semibold text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
                     {s.label}
                   </button>
                 ))}
@@ -280,7 +280,7 @@ function GoLiveCard({ group, act }: { group: LiveGroup; act: Act }) {
 
   return (
     <>
-      <Card className={`mb-4 flex flex-wrap items-center gap-4 p-5 ${live ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-500/5" : "border-indigo-300 bg-indigo-50/50 dark:border-indigo-500/30 dark:bg-indigo-500/5"}`}>
+      <Card className={`mb-4 flex flex-wrap items-center gap-4 p-5 ${live ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-500/5" : "border-brand-300 bg-brand-50/50 dark:border-brand-500/30 dark:bg-brand-500/5"}`}>
         <div className="min-w-0 flex-1">
           <p className="text-base font-semibold text-slate-900 dark:text-slate-50">
             {live ? "This template is live" : "Finish setup and make this template live"}
@@ -343,13 +343,13 @@ function DocumentsSection({ group, act }: { group: LiveGroup; act: Act }) {
   const [add, setAdd] = useState({ name: "", type: "Custom", required: true });
   return (
     <Section title="Documents" help="Name, type, whether a job needs it, manual entry when it is missing, its order, and its sample.">
-      <div className="grid gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5 sm:grid-cols-[1fr_10rem_auto_auto]">
+      <div className="grid gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5 sm:grid-cols-[1fr_10rem_auto_auto]">
         <input className={INPUT} placeholder="New document name, e.g. Certificate of Origin" value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} />
         <select className={INPUT} value={add.type} onChange={(e) => setAdd({ ...add, type: e.target.value })}>
           {DOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="accent-indigo-600" checked={add.required} onChange={(e) => setAdd({ ...add, required: e.target.checked })} /> Required
+          <input type="checkbox" className="accent-brand-600" checked={add.required} onChange={(e) => setAdd({ ...add, required: e.target.checked })} /> Required
         </label>
         <Button size="sm" disabled={!add.name.trim()} onClick={() => act(
           () => addTemplateDocument(group.id, { name: add.name.trim(), doc_type: add.type, is_required: add.required })
@@ -359,9 +359,9 @@ function DocumentsSection({ group, act }: { group: LiveGroup; act: Act }) {
       {docs.map((d, i) => (
         <div key={d.id} className="grid items-center gap-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700 md:grid-cols-[auto_1fr_10rem_auto]">
           <div className="flex flex-col">
-            <button type="button" className="text-xs text-slate-400 hover:text-indigo-600 disabled:opacity-30" disabled={i === 0}
+            <button type="button" className="text-xs text-slate-400 hover:text-brand-600 disabled:opacity-30" disabled={i === 0}
               onClick={() => act(() => setDocumentOrder(d.id, i - 1), `Moved ${d.name} up.`)}>▲</button>
-            <button type="button" className="text-xs text-slate-400 hover:text-indigo-600 disabled:opacity-30" disabled={i === docs.length - 1}
+            <button type="button" className="text-xs text-slate-400 hover:text-brand-600 disabled:opacity-30" disabled={i === docs.length - 1}
               onClick={() => act(() => setDocumentOrder(d.id, i + 1), `Moved ${d.name} down.`)}>▼</button>
           </div>
           <input className={INPUT} defaultValue={d.name}
@@ -431,7 +431,7 @@ function FieldsSection({ group, act, openField }: { group: LiveGroup; act: Act; 
   return (
     <Section title="Template fields" help="Every field of the live template - boxes drawn on documents and fields worked out another way. How a field behaves is set in Step 4 Field Configuration; Advanced opens every setting. Add a field here only when it is not an ERP Excel column (e.g. an operator question)."
       actions={<input className={`${INPUT} w-56`} placeholder="Search fields" value={q} onChange={(e) => setQ(e.target.value)} />}>
-      <div className="grid gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5 sm:grid-cols-[1fr_16rem_auto]">
+      <div className="grid gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5 sm:grid-cols-[1fr_16rem_auto]">
         <input className={INPUT} placeholder="New field name, e.g. Duty Payment Method" value={name} onChange={(e) => setName(e.target.value)} />
         <select className={INPUT} value={kind} onChange={(e) => setKind(e.target.value)}>
           {NEW_FIELD_KINDS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
@@ -450,7 +450,7 @@ function FieldsSection({ group, act, openField }: { group: LiveGroup; act: Act; 
               <b>{r.shown || r.label}</b>{r.shown && <span className={`ml-1 ${HELP}`}>({r.label})</span>}
               <span className={`ml-2 ${HELP}`}>{r.where}{r.flags.length ? ` · ${r.flags.join(" · ")}` : ""}</span>
             </span>
-            <Link to={`/super-admin/onboarding/field-config?customer=${group.id}`} className="shrink-0 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-300">Configure in Step 4</Link>
+            <Link to={`/super-admin/onboarding/field-config?customer=${group.id}`} className="shrink-0 text-xs font-medium text-brand-600 hover:underline dark:text-brand-300">Configure in Step 4</Link>
             <Button size="sm" variant="ghost" onClick={() => openField(r.ref)}>Advanced</Button>
           </div>
         ))}
@@ -468,7 +468,7 @@ function NewFieldRow({ group, act, openField, kinds, placeholder }: {
   const [kind, setKind] = useState(kinds[0]);
   const options = NEW_FIELD_KINDS.filter((k) => kinds.includes(k.key));
   return (
-    <div className={`grid gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5 ${options.length > 1 ? "sm:grid-cols-[1fr_16rem_auto]" : "sm:grid-cols-[1fr_auto]"}`}>
+    <div className={`grid gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5 ${options.length > 1 ? "sm:grid-cols-[1fr_16rem_auto]" : "sm:grid-cols-[1fr_auto]"}`}>
       <input className={INPUT} placeholder={placeholder} value={name} onChange={(e) => setName(e.target.value)} />
       {options.length > 1 && (
         <select className={INPUT} value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -565,7 +565,7 @@ function MailSection({ group, act }: { group: LiveGroup; act: Act }) {
             {available.map((b) => <option key={b.id} value={b.id}>{b.email}{b.group_name ? ` (now: ${b.group_name})` : ""}</option>)}
           </select>
         )}
-        <div className="grid gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5 sm:grid-cols-[8rem_1fr_1fr_auto]">
+        <div className="grid gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5 sm:grid-cols-[8rem_1fr_1fr_auto]">
           <select className={INPUT} value={newBox.provider} onChange={(e) => setNewBox({ ...newBox, provider: e.target.value as MailProvider })}>
             <option value="gmail">Gmail</option>
             <option value="zoho">Zoho</option>
@@ -691,7 +691,7 @@ function ErpSection({ group, act }: { group: LiveGroup; act: Act }) {
               <button key={m.mode} type="button" disabled={on}
                 onClick={() => window.confirm(`Switch "${group.name}" to ${m.title}? New ERP entries use it straight away.`)
                   && act(() => onboardingApi.setEntryMode(group.id, m.mode as "excel" | "fields", (group.excel_config ?? undefined) as never), `Entry mode: ${m.title}.`)}
-                className={`rounded-xl border p-3 text-left ${on ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-200 dark:bg-indigo-500/10 dark:ring-indigo-500/30" : "border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"}`}>
+                className={`rounded-xl border p-3 text-left ${on ? "border-brand-500 bg-brand-50 ring-1 ring-brand-200 dark:bg-brand-500/10 dark:ring-brand-500/30" : "border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"}`}>
                 <span className="block text-sm font-semibold">{on ? "● " : ""}{m.title}</span>
                 <span className={HELP}>{m.text}</span>
               </button>
@@ -713,7 +713,7 @@ function ErpSection({ group, act }: { group: LiveGroup; act: Act }) {
             <div key={s.id} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" className="h-4 w-4 accent-indigo-600" checked={on} onChange={(e) => {
+                  <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={on} onChange={(e) => {
                     const ids = new Set(s.template_ids ?? []);
                     if (e.target.checked) ids.add(group.id); else ids.delete(group.id);
                     void act(() => updateErpScript(s.id, { template_ids: [...ids] }).then(load), `${s.name} ${e.target.checked ? "linked to" : "unlinked from"} this template.`);
@@ -745,14 +745,14 @@ function ErpSection({ group, act }: { group: LiveGroup; act: Act }) {
           );
         })}
 
-        <div className="flex flex-col gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+        <div className="flex flex-col gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5">
           <p className="text-sm font-semibold">+ Create a new ERP script for this template</p>
           <div className="grid gap-2 sm:grid-cols-2">
             <input className={INPUT} placeholder="Script name, e.g. SOFTLINK Air Import" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             <input className={INPUT} placeholder="ERP address, e.g. https://erp.example.com/login" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} />
           </div>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="accent-indigo-600" checked={draft.login} onChange={(e) => setDraft({ ...draft, login: e.target.checked })} />
+            <input type="checkbox" className="accent-brand-600" checked={draft.login} onChange={(e) => setDraft({ ...draft, login: e.target.checked })} />
             The ERP needs a login
           </label>
           {draft.login && (
@@ -804,7 +804,7 @@ function ReferenceDataSection({ group, act, openField }: { group: LiveGroup; act
           {sheet?.attached ? <>{sheet.file_name} · <b>{sheet.materials}</b> keys{sheet.processing ? " · processing…" : ""}</> : "No material master uploaded."}
         </p>
         <div className="flex flex-wrap gap-2">
-          <label className="cursor-pointer rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700">
+          <label className="cursor-pointer rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700">
             {sheet?.attached ? "Replace" : "Upload"}
             <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={async (e) => {
               const f = e.target.files?.[0]; e.target.value = "";
@@ -845,7 +845,7 @@ function CrossDocSection({ group, act, openField }: { group: LiveGroup; act: Act
   const [pick, setPick] = useState("");
   return (
     <Section title="Cross-document checks" help="Each pair must hold the same value; a mismatch is flagged on the job.">
-      <div className="grid gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5 sm:grid-cols-[1fr_auto]">
+      <div className="grid gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5 sm:grid-cols-[1fr_auto]">
         <select className={INPUT} value={pick} onChange={(e) => setPick(e.target.value)}>
           <option value="">+ Add a check - pick the field that must match another document…</option>
           {group.documents.flatMap((d) => d.marks.filter((m) => m.width > 0).map((m) => (
@@ -907,7 +907,7 @@ function UsersSection({ group, act }: { group: LiveGroup; act: Act }) {
       {users && !users.some((u) => u.role === "tenant_admin") && <p className={HELP}>This customer has no Tenant Admin yet - create one below.</p>}
       {users?.filter((u) => u.role === "tenant_admin").map((u) => (
         <label key={u.id} className="flex items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700">
-          <input type="checkbox" className="h-4 w-4 accent-indigo-600" checked={u.assigned} onChange={async (e) => {
+          <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={u.assigned} onChange={async (e) => {
             const on = e.target.checked;
             if (on && u.sees_all && !window.confirm(`${u.name} now sees EVERY template. Assigning this one limits ${u.name} to it (plus any others assigned later). Continue?`)) return;
             if (!on && u.assignment_count === 1 && !window.confirm(`This is ${u.name}'s only template - removing it makes ${u.name} see EVERY template of the customer. Continue?`)) return;
@@ -918,7 +918,7 @@ function UsersSection({ group, act }: { group: LiveGroup; act: Act }) {
         </label>
       ))}
       {note && <p className={HELP}>{note}</p>}
-      <div className="flex flex-col gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+      <div className="flex flex-col gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5">
         <p className="text-sm font-semibold">+ New Tenant Admin login for this customer</p>
         <div className="grid gap-2 sm:grid-cols-3">
           <input className={INPUT} placeholder="Full name" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} />
@@ -926,7 +926,7 @@ function UsersSection({ group, act }: { group: LiveGroup; act: Act }) {
           <input className={INPUT} placeholder="Password (min. 8 characters)" type="password" autoComplete="new-password" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />
         </div>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="accent-indigo-600" checked={nu.onlyThis} onChange={(e) => setNu({ ...nu, onlyThis: e.target.checked })} />
+          <input type="checkbox" className="accent-brand-600" checked={nu.onlyThis} onChange={(e) => setNu({ ...nu, onlyThis: e.target.checked })} />
           Only this template (unticked = sees every template of the customer)
         </label>
         <div>
@@ -989,7 +989,7 @@ export function TransformSection({ group, act, openField }: { group: LiveGroup; 
               {marks.map((m) => (
                 <div key={m.id} className="grid gap-2 md:grid-cols-[12rem_1fr_14rem]">
                   <div className="text-sm">
-                    <button type="button" className="font-medium text-indigo-700 hover:underline dark:text-indigo-300" onClick={() => openField(`m:${m.id}`)}>{m.display_label || m.label_name}</button>
+                    <button type="button" className="font-medium text-brand-700 hover:underline dark:text-brand-300" onClick={() => openField(`m:${m.id}`)}>{m.display_label || m.label_name}</button>
                     <p className={`truncate font-mono ${HELP}`}>{m.example_value || "(no example)"}</p>
                   </div>
                   <textarea className={`${INPUT} font-mono text-xs`} rows={2} placeholder="No format rule" value={prompts[m.id] ?? ""}
@@ -1062,7 +1062,7 @@ function EndToEndSection({ group }: { group: LiveGroup }) {
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             {[
-              ["Match rate", s.match_rate == null ? "—" : `${s.match_rate}%`, "text-indigo-700 dark:text-indigo-300"],
+              ["Match rate", s.match_rate == null ? "—" : `${s.match_rate}%`, "text-brand-700 dark:text-brand-300"],
               ["Match", s.match, E2E_TONE.match], ["Differ", s.differs, E2E_TONE.differs],
               ["Empty", s.missing, E2E_TONE.missing], ["Filled on the job", s.on_job, E2E_TONE.on_job],
             ].map(([label, value, tone]) => (
@@ -1143,13 +1143,13 @@ function AutoErpSection({ group }: { group: LiveGroup }) {
                 return (
                   <button key={b} type="button" disabled={busy}
                     onClick={() => void run(() => autoErpApi.setAutoErpTemplate(group.tenant_id, group.id, true, on ? row.branches.filter((x) => x !== b) : [...row.branches, b]))}
-                    className={`rounded-full border px-2.5 py-1 ${on ? "border-indigo-400 bg-indigo-600 text-white" : "border-slate-200 text-slate-600 hover:border-indigo-300 dark:border-slate-600 dark:text-slate-300"}`}>
+                    className={`rounded-full border px-2.5 py-1 ${on ? "border-brand-400 bg-brand-600 text-white" : "border-slate-200 text-slate-600 hover:border-brand-300 dark:border-slate-600 dark:text-slate-300"}`}>
                     {on ? "✓ " : ""}{b}
                   </button>
                 );
               })}
               {row.branches.length > 0 && (
-                <button type="button" className="text-indigo-600 hover:underline" onClick={() => void run(() => autoErpApi.setAutoErpTemplate(group.tenant_id, group.id, true, []))}>All branches</button>
+                <button type="button" className="text-brand-600 hover:underline" onClick={() => void run(() => autoErpApi.setAutoErpTemplate(group.tenant_id, group.id, true, []))}>All branches</button>
               )}
             </div>
           )}

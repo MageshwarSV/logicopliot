@@ -6,7 +6,7 @@ import * as api from "../../api/erpRegister";
 import { apiError } from "../../api/onboardingTemplate";
 import { DATE_PRESETS, presetRange } from "../../utils/dateRanges";
 
-const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-violet-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900";
+const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-brand-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900";
 const pctTone = (p: number) => (p >= 70 ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
   : p >= 40 ? "bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200" : "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300");
 const pct = (c: number, t: number) => (t ? Math.round((c * 100) / t) : 0);
@@ -96,7 +96,7 @@ export function ErpRegister() {
           <select className={field} value={tenant} onChange={(e) => setTenant(e.target.value)} aria-label="Customer">
             {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}{t.rows ? ` (${t.rows})` : ""}</option>)}
           </select>
-          <label className={`cursor-pointer rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 ${busy ? "opacity-60" : ""}`}>
+          <label className={`cursor-pointer rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 ${busy ? "opacity-60" : ""}`}>
             {busy ? "Reading…" : "Upload report Excel"}
             <input type="file" multiple accept=".xls,.xlsx,.csv,.html,.htm" className="hidden" disabled={busy || !tenant}
               onChange={(e) => { void upload(e.target.files); e.target.value = ""; }} />
@@ -106,7 +106,7 @@ export function ErpRegister() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900">
         <span className="font-semibold">🤖 Robot</span>
         <button type="button" disabled={!!going || !tenant} onClick={readNow}
-          className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200">
+          className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 font-semibold text-brand-800 hover:bg-brand-100 disabled:opacity-50 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
           {going ? (going.stopping ? "Stopping…" : `Reading… (${going.status})`) : "Read from Live IMPEX"}
         </button>
         {going && !going.stopping && (
@@ -117,13 +117,13 @@ export function ErpRegister() {
         )}
         {!going && (
           <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300" title="Days already read are skipped. Tick to read them once more.">
-            <input type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300 text-violet-600" checked={again} onChange={(e) => setAgain(e.target.checked)} />
+            <input type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600" checked={again} onChange={(e) => setAgain(e.target.checked)} />
             Read again
           </label>
         )}
         <span className="text-xs text-slate-500">reads Pending + Completed Jobs for the dates below; days already read are skipped (spare read-only login; never beside a learning run)</span>
         <label className="ml-auto flex items-center gap-2">
-          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={!!robot?.scheduled}
+          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={!!robot?.scheduled}
             onChange={(e) => void flipSchedule(e.target.checked)} />
           Every day at {(robot?.hours || [6, 13]).map((h) => `${String(h).padStart(2, "0")}:00`).join(" and ")}
         </label>
@@ -149,7 +149,7 @@ export function ErpRegister() {
             <span>to</span>
             <input type="date" className={field} value={to} min={from} onChange={(e) => { setTo(e.target.value); setPreset("custom"); }} />
             <button type="button" className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold hover:bg-slate-50 dark:border-slate-700" onClick={() => load()}>Show</button>
-            <button type="button" className="text-violet-600 hover:underline" onClick={() => { setPreset("custom"); load(data.latest, data.latest); }}>Latest day ({data.latest})</button>
+            <button type="button" className="text-brand-600 hover:underline" onClick={() => { setPreset("custom"); load(data.latest, data.latest); }}>Latest day ({data.latest})</button>
           </div>
 
           {data.total === 0 ? (
@@ -158,7 +158,7 @@ export function ErpRegister() {
             <>
               <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">Cargora created {data.cargora} of {data.total} ERP jobs ({data.share}%); {data.gap} were made by hand</h3>
               <div className="grid grid-cols-2 gap-0 border-y border-slate-200 sm:grid-cols-4 dark:border-slate-800">
-                {[["Jobs in the ERP", data.total, "text-slate-900 dark:text-slate-50"], ["Created by Cargora", data.cargora, "text-violet-700 dark:text-violet-300"],
+                {[["Jobs in the ERP", data.total, "text-slate-900 dark:text-slate-50"], ["Created by Cargora", data.cargora, "text-brand-700 dark:text-brand-300"],
                   ["Made by hand (the gap)", data.gap, "text-orange-600 dark:text-orange-300"], ["Cargora's share", `${data.share}%`, "text-slate-900 dark:text-slate-50"]].map(([l, v, c]) => (
                   <div key={l as string} className="py-3 pr-3"><p className={`text-3xl font-bold tabular-nums ${c}`}>{v}</p><p className="text-sm text-slate-500">{l}</p></div>
                 ))}
@@ -167,7 +167,7 @@ export function ErpRegister() {
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="font-semibold text-slate-900 dark:text-slate-50">By shipment type</h4>
-                  <span className="flex gap-4 text-xs text-slate-500"><span><i className="mr-1 inline-block h-3 w-3 rounded-sm bg-violet-600 align-[-2px]" />Created by Cargora</span>
+                  <span className="flex gap-4 text-xs text-slate-500"><span><i className="mr-1 inline-block h-3 w-3 rounded-sm bg-brand-600 align-[-2px]" />Created by Cargora</span>
                     <span><i className="mr-1 inline-block h-3 w-3 rounded-sm align-[-2px]" style={{ background: hatch }} />Made by hand</span></span>
                 </div>
                 <div className="mt-3 grid gap-3">
@@ -175,7 +175,7 @@ export function ErpRegister() {
                     <div key={s.name} className="grid grid-cols-[8rem_minmax(0,1fr)_6.5rem] items-center gap-3 text-sm">
                       <span className="font-medium">{s.name}</span>
                       <div className="flex h-7 overflow-hidden rounded-md bg-slate-100 dark:bg-slate-800" style={{ width: `${(s.erp / maxStream) * 100}%` }}>
-                        {s.cargora > 0 && <span className="flex items-center bg-violet-600 pl-2 text-xs font-bold text-white" style={{ flex: s.cargora }}>{s.cargora}</span>}
+                        {s.cargora > 0 && <span className="flex items-center bg-brand-600 pl-2 text-xs font-bold text-white" style={{ flex: s.cargora }}>{s.cargora}</span>}
                         {s.gap > 0 && <span className="flex items-center justify-end pr-2 text-xs font-bold" style={{ flex: s.gap, background: hatch }}><b className="rounded bg-white px-1.5 text-orange-700">{s.gap}</b></span>}
                       </div>
                       <span className="text-right text-xs text-slate-500"><b className="block text-base text-slate-900 dark:text-slate-50">{s.erp}</b>{pct(s.cargora, s.erp)}% Cargora</span>
@@ -194,13 +194,13 @@ export function ErpRegister() {
                         <Fragment key={b.name}>{data.by_branch_stream.filter((x) => x.branch === b.name).map((x) => (
                           <tr key={`${x.branch}-${x.stream}`} className="border-b border-slate-50 dark:border-slate-800">
                             <td className="px-3 py-1.5">{x.branch} · {x.stream}</td><td className="px-3 py-1.5 text-right tabular-nums">{x.erp}</td>
-                            <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-violet-700 dark:text-violet-300">{x.cargora}</td>
+                            <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-brand-700 dark:text-brand-300">{x.cargora}</td>
                             <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-orange-600">{x.gap}</td>
                             <td className="px-3 py-1.5 text-right"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${pctTone(pct(x.cargora, x.erp))}`}>{pct(x.cargora, x.erp)}%</span></td>
                           </tr>))}
                           <tr key={`${b.name}-total`} className="border-b-2 border-slate-300 font-bold dark:border-slate-600">
                             <td className="px-3 py-1.5">{b.name} total</td><td className="px-3 py-1.5 text-right tabular-nums">{b.erp}</td>
-                            <td className="px-3 py-1.5 text-right tabular-nums text-violet-700 dark:text-violet-300">{b.cargora}</td><td className="px-3 py-1.5 text-right tabular-nums text-orange-600">{b.gap}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-brand-700 dark:text-brand-300">{b.cargora}</td><td className="px-3 py-1.5 text-right tabular-nums text-orange-600">{b.gap}</td>
                             <td className="px-3 py-1.5 text-right"><span className={`rounded-full px-2 py-0.5 text-xs ${pctTone(pct(b.cargora, b.erp))}`}>{pct(b.cargora, b.erp)}%</span></td></tr></Fragment>
                       ))}
                     </tbody>

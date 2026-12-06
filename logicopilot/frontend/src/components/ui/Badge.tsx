@@ -2,10 +2,10 @@ import type { Role } from "../../types/auth";
 
 const ROLE_CLASSES: Record<Role, string> = {
   super_admin: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
-  tenant_admin: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+  tenant_admin: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300",
   operator: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
   admin: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
-  gk2: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300",
+  gk2: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300",
   manager: "bg-teal-50 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300",
   saas_finance: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300",
   app_manager: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
