@@ -226,7 +226,7 @@ export function CreateUserModal({
     <Modal open={open} onClose={onClose} title={title}>
       <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
         <div>
-          <p className="mb-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">User type</p>
+          <p className="mb-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Role</p>
           {isEdit ? (
             // A user can be moved between the three built-in types (2026-12-06); a custom type is
             // kept only while its own base role is kept.

@@ -153,7 +153,7 @@ export function MastersPage() {
   const checkboxRow = "flex items-center gap-2.5 rounded-lg border px-3.5 py-3 text-sm";
 
   return (
-    <AppShell title="Masters" subtitle="Pick a user type, then set the rules every account of that type follows.">
+    <AppShell title="Masters" subtitle="Pick a role, then set the rules every account with that role follows.">
       {error && (
         <div className="mb-6 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
           {error}
@@ -162,7 +162,7 @@ export function MastersPage() {
 
       <Card className="max-w-lg p-5">
         <div className="mb-6 flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-slate-700 dark:text-slate-300">User type</label>
+          <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Role</label>
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value as TypeSelection)}

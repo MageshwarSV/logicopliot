@@ -66,7 +66,7 @@ still the base role, so every permission check works unchanged; the type only ad
 write rule. A Tenant Admin can also set operator / gk2 / manager users to read-only for the whole company.
 
 ### Changing a user's role
-On **Users > Edit**, a Tenant Admin can move a user between Gate Keeper 1 (Operator), Gate Keeper 2
+On **Users > Edit** (the **Role** field; screens say "Role", not "User type"), a Tenant Admin can move a user between Gate Keeper 1 (Operator), Gate Keeper 2
 and Manager. What the new role does not use is cleared: a Manager keeps no templates or modes, a
 Gate Keeper 2 must be given at least one template to review. A custom type is dropped with the
 old role. Jobs already assigned to the user stay assigned.
