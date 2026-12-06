@@ -14,7 +14,8 @@ keep the master data that fills ERP fields, and follow usage, reports and invoic
 every job of your company, but only to look: operators and Gate Keeper 2 do the editing and
 submitting.
 
-Your left menu has three groups: **Billing & Finance**, **Administration** and **Operations**.
+Your left menu starts with **Productivity & Growth**, **Executive Dashboard** and **Live Job Monitoring**,
+then three groups: **Operations**, **Billing & Finance** and **Administration**.
 
 ## 1. How to add a user (New User)
 1. Go to **Administration → Users & Access** and press **+ Add New Member**.
