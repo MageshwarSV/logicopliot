@@ -12,6 +12,8 @@ Its own Redis keys - never shared with mail, extraction or the ERP queues:
   wa:sent:<send_id>          STR   "already sent" mark (7 days) - a requeued send never goes twice
   wa:events / :processing    LIST  worker -> backend: connected, waiting_qr, groups, logged_out,
                                    sent, delivered, failed, error
+  bi:render / :processing    LIST  snapshots to build: {schedule_id, cycle} (Batch 2) - built by the
+                                   render loop here (data + browser photo), then queued per group
 
 Durable like the ERP queue: an event stays in wa:events:processing until handled, and is moved
 back at startup. Redis is REQUIRED here (the worker is a separate program); without it the
@@ -29,6 +31,8 @@ logger = logging.getLogger(__name__)
 TENANTS = "wa:tenants"
 EVENTS = "wa:events"
 EVENTS_PROCESSING = "wa:events:processing"
+RENDER = "bi:render"
+RENDER_PROCESSING = "bi:render:processing"
 _POP_TIMEOUT = 5
 
 _client = None
@@ -137,11 +141,73 @@ def waiting(tenant_id: str) -> int:
 def requeue_orphans() -> int:
     c = client()
     n = 0
-    while c is not None:
-        v = c.rpoplpush(EVENTS_PROCESSING, EVENTS)
-        if v is None:
-            break
-        n += 1
+    for src, dst in ((EVENTS_PROCESSING, EVENTS), (RENDER_PROCESSING, RENDER)):
+        while c is not None:
+            v = c.rpoplpush(src, dst)
+            if v is None:
+                break
+            n += 1
+    return n
+
+
+def enqueue_render(schedule_id: str, cycle_key: str, by: str = "") -> bool:
+    c = client()
+    if c is None:
+        return False
+    c.lpush(RENDER, json.dumps({"schedule_id": schedule_id, "cycle": cycle_key, "by": by}))
+    return True
+
+
+def render_one(timeout: int = _POP_TIMEOUT) -> bool:
+    """Build one snapshot and queue its sends. False when there was none waiting."""
+    c = client()
+    if c is None:
+        return False
+    raw = c.brpoplpush(RENDER, RENDER_PROCESSING, timeout=timeout)
+    if raw is None:
+        return False
+    from app.core import bi_whatsapp
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        job = json.loads(raw)
+        bi_whatsapp.run_schedule(db, job["schedule_id"], job["cycle"], by=job.get("by") or "")
+    except Exception:  # noqa: BLE001
+        logger.exception("WhatsApp BI: snapshot could not be built: %s", raw[:300])
+        db.rollback()
+        try:
+            from app.models.bi_whatsapp import BiSchedule
+
+            sch = db.get(BiSchedule, json.loads(raw).get("schedule_id", ""))
+            if sch is not None:
+                sch.last_result = "Not sent: the snapshot picture could not be made (see the server log)."
+                db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+    finally:
+        db.close()
+        c.lrem(RENDER_PROCESSING, 1, raw)
+    return True
+
+
+def schedule_tick() -> int:
+    """Queue every schedule that is due (each cycle once - last_period is stamped first)."""
+    from app.core import bi_snapshots
+    from app.db.session import SessionLocal
+    from app.models.bi_whatsapp import BiSchedule
+
+    db = SessionLocal()
+    n = 0
+    try:
+        for sch in db.query(BiSchedule).filter(BiSchedule.active.is_(True)).all():
+            key = bi_snapshots.is_due(sch)
+            if key:
+                sch.last_period = key
+                db.commit()
+                n += int(enqueue_render(sch.id, key))
+    finally:
+        db.close()
     return n
 
 
@@ -179,6 +245,19 @@ def _loop() -> None:
             _stop.wait(5)
 
 
+def _render_loop() -> None:
+    last_tick = 0.0
+    while not _stop.is_set():
+        try:
+            if time.time() - last_tick >= 30:
+                last_tick = time.time()
+                schedule_tick()
+            render_one(timeout=5)
+        except Exception:  # noqa: BLE001
+            logger.warning("WhatsApp BI: render loop error", exc_info=True)
+            _stop.wait(5)
+
+
 def _sync_wanted() -> None:
     """At startup: the set of running customers = customers allowed and linked (or linking)."""
     from app.db.session import SessionLocal
@@ -209,4 +288,5 @@ def start() -> None:
     _stop.clear()
     _thread = threading.Thread(target=_loop, name="wa-events", daemon=True)
     _thread.start()
-    logger.info("WhatsApp BI: events loop started")
+    threading.Thread(target=_render_loop, name="bi-render", daemon=True).start()
+    logger.info("WhatsApp BI: events + snapshot loops started")

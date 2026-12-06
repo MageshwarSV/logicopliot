@@ -10,6 +10,7 @@ BiDestination  the WhatsApp groups that number is in; only `ticked` ones may eve
 BiRender       a picture made to send (Batch 1: the test picture; Batch 2: snapshots).
 BiSend         one picture to one group: queued -> sent -> delivered, or failed. `dedupe_key` is
                unique, so the same send can never be queued twice.
+BiSchedule     (Batch 2) a snapshot template sent to chosen groups daily / weekly / monthly.
 """
 from datetime import datetime
 
@@ -26,6 +27,9 @@ class BiSettings(Base, TimestampMixin):
     tenant_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     whatsapp_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     daily_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    max_groups: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    max_schedules: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    templates: Mapped[list | None] = mapped_column(JSON, nullable=True)    # allowed template keys; None = all
 
 
 class BiChannel(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -81,5 +85,26 @@ class BiSend(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     message_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     requested_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    schedule_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BiSchedule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "bi_schedules"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    template: Mapped[str] = mapped_column(String(40), nullable=False)          # app/core/bi_snapshots.py TEMPLATES
+    title: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    destination_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    frequency: Mapped[str] = mapped_column(String(10), nullable=False, default="daily")   # daily | weekly | monthly
+    send_time: Mapped[str] = mapped_column(String(5), nullable=False, default="09:00")    # HH:MM, local
+    weekday: Mapped[int | None] = mapped_column(Integer, nullable=True)        # weekly: 0 = Monday
+    monthday: Mapped[int | None] = mapped_column(Integer, nullable=True)       # monthly: 1-28
+    timezone: Mapped[str] = mapped_column(String(40), nullable=False, default="Asia/Kolkata")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_period: Mapped[str] = mapped_column(String(20), nullable=False, default="")   # the cycle last run
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_result: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")

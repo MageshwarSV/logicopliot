@@ -207,6 +207,7 @@ def handle_event(db: Session, ev: dict) -> None:
             s.status, s.delivered_at = "delivered", s.delivered_at or now()
         else:
             s.status, s.error = "failed", str(ev.get("error") or "Not sent")[:2000]
+            retry_failed(db, s)          # tried again, up to MAX_ATTEMPTS, unless refused on purpose
         db.commit()
         return
     if not tid:
@@ -295,5 +296,118 @@ def history(db: Session, tenant_id: str, limit: int = 50) -> list[dict]:
     rows = (db.query(BiSend).filter(BiSend.tenant_id == tenant_id).order_by(BiSend.created_at.desc())
             .limit(limit).all())
     return [{"id": s.id, "group": names.get(s.destination_id, ""), "kind": s.kind, "status": s.status,
+             "render_id": s.render_id, "attempts": s.attempts,
              "error": s.error, "caption": s.caption, "requested_by": s.requested_by_name,
              "created_at": s.created_at, "sent_at": s.sent_at, "delivered_at": s.delivered_at} for s in rows]
+
+
+# ================================================================== Batch 2: schedules
+
+REFUSALS = ("Only WhatsApp groups", "Test mode")
+MAX_ATTEMPTS = 3            # a failed send is tried again twice (the worker's "sent" mark stops doubles)
+
+
+def _ticked_targets(db: Session, tenant_id: str, destination_ids: list | None) -> list[BiDestination]:
+    ch = channel_for(db, tenant_id)
+    if ch is None:
+        return []
+    q = db.query(BiDestination).filter(BiDestination.channel_id == ch.id, BiDestination.ticked.is_(True),
+                                       BiDestination.present.is_(True))
+    if destination_ids is not None:
+        q = q.filter(BiDestination.id.in_(destination_ids or [""]))
+    return q.all()
+
+
+def run_schedule(db: Session, schedule_id: str, cycle_key: str, *, by: str = "") -> str:
+    """Build the snapshot for one schedule and queue it to its groups. Returns what happened (also
+    kept on the schedule as last_result). Safe to run twice: every send's dedupe key holds the cycle."""
+    from app.core import bi_snapshots
+    from app.models.bi_whatsapp import BiSchedule
+    from app.models.tenant import Tenant
+
+    sch = db.get(BiSchedule, schedule_id)
+    if sch is None:
+        return "schedule gone"
+
+    def done(msg: str) -> str:
+        sch.last_result = msg[:2000]
+        sch.last_run_at = now()
+        db.commit()
+        return msg
+
+    if not allowed(db, sch.tenant_id):
+        return done("Not sent: WhatsApp reports are switched off for this customer.")
+    ch = channel_for(db, sch.tenant_id)
+    if ch is None or ch.status != "connected":
+        return done("Not sent: WhatsApp is not connected.")
+    if sch.template not in bi_snapshots.templates_for(settings_for(db, sch.tenant_id)):
+        return done("Not sent: this snapshot is not available for this customer.")
+    targets = _ticked_targets(db, sch.tenant_id, sch.destination_ids or [])
+    allow = test_groups()
+    if allow:
+        targets = [d for d in targets if d.external_id in allow]
+    if not targets:
+        return done("Not sent: none of its groups is ticked" + (" (test mode: only the test group)." if allow else "."))
+    cap = settings_for(db, sch.tenant_id).daily_cap or 50
+    if sent_today(db, sch.tenant_id) + len(targets) > cap:
+        return done(f"Not sent: today's limit of {cap} WhatsApp messages would be passed.")
+    tenant = db.get(Tenant, sch.tenant_id)
+    run_day = bi_snapshots.local_now(sch.timezone).date()
+    render, data, label = bi_snapshots.build(db, tenant_id=sch.tenant_id, tenant_name=tenant.name if tenant else "",
+                                             template=sch.template, title=sch.title or "BI Snapshot",
+                                             frequency=sch.frequency, run_day=run_day, kind="snapshot")
+    if render is None:
+        return done(f"Nothing to send: no jobs in the ERP for {label}.")
+    caption = f"{sch.title or 'BI Snapshot'} · {label}\n{render.meta.get('headline', '')}"
+    n = 0
+    for d in targets:
+        s = queue_send(db, tenant_id=sch.tenant_id, render=render, dest=d, caption=caption, kind="snapshot",
+                       dedupe_key=f"sched:{sch.id}:{cycle_key}:{d.id}", by=by or "Schedule")
+        if s is not None:
+            s.schedule_id = sch.id
+            n += 1
+    return done(f"Sent to {n} group(s) · {label}" if n else f"Already sent for this period · {label}")
+
+
+def retry_failed(db: Session, s: BiSend) -> bool:
+    """Queue a failed send again (up to MAX_ATTEMPTS) unless it was refused on purpose."""
+    if s.attempts + 1 >= MAX_ATTEMPTS or any(s.error.startswith(r) for r in REFUSALS):
+        return False
+    d = db.get(BiDestination, s.destination_id)
+    if d is None or not d.ticked or not d.present:
+        return False
+    s.attempts += 1
+    s.status, s.error = "queued", ""
+    return bi_queue.enqueue_send(s.tenant_id, {"send_id": s.id, "jid": d.external_id, "render_id": s.render_id,
+                                               "caption": s.caption})
+
+
+# ================================================================== Production Support
+
+def support_overview(db: Session) -> dict | None:
+    """For the health page and alerts: None when no customer has WhatsApp reports allowed."""
+    from datetime import timedelta
+
+    from app.models.tenant import Tenant
+
+    allowed_ids = [s.tenant_id for s in db.query(BiSettings).filter(BiSettings.whatsapp_allowed.is_(True))]
+    if not allowed_ids:
+        return None
+    names = dict(db.query(Tenant.id, Tenant.name).filter(Tenant.id.in_(allowed_ids)).all())
+    chans = {c.tenant_id: c for c in db.query(BiChannel).filter(BiChannel.tenant_id.in_(allowed_ids))}
+    start = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    failed = (db.query(BiSend).filter(BiSend.tenant_id.in_(allowed_ids), BiSend.status == "failed",
+                                      BiSend.updated_at >= start).all())
+    stuck = (db.query(BiSend).filter(BiSend.tenant_id.in_(allowed_ids), BiSend.status == "queued",
+                                     BiSend.created_at < now() - timedelta(minutes=30)).count())
+    rows = []
+    for tid in allowed_ids:
+        ch = chans.get(tid)
+        status = ch.status if ch else "off"
+        problem = status in ("logged_out", "reconnecting") or (ch is not None and ch.status == "connected"
+                                                                and not bi_queue.live(tid).get("worker"))
+        rows.append({"tenant_id": tid, "tenant_name": names.get(tid, tid), "status": status,
+                     "phone": ch.phone if ch else "", "problem": problem,
+                     "sent_today": sent_today(db, tid)})
+    return {"customers": rows, "failed_today": len(failed), "stuck_sends": stuck,
+            "failed": [{"tenant_name": names.get(f.tenant_id, ""), "error": f.error[:120]} for f in failed[:5]]}

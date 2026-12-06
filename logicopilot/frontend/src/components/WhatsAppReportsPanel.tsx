@@ -15,6 +15,7 @@ import { EmptyState } from "./ui/EmptyState";
 import { SectionHeading } from "./ui/SectionHeading";
 import { Pill, type Tone } from "./ui/StatusBadge";
 import { Toggle } from "./ui/Toggle";
+import { WhatsAppSchedules } from "./WhatsAppSchedules";
 import { formatDateTime } from "../utils/dateTime";
 
 function errText(e: unknown) {
@@ -102,6 +103,20 @@ export function WhatsAppReportsPanel({ tenantId, canAllow }: { tenantId?: string
             <Toggle checked={s.allowed} disabled={busy === "allow"}
               onChange={() => { void act("allow", () => api.setAllowed(s.tenant_id, !s.allowed)); }} label="Allowed" />
           </div>
+          {s.allowed && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-4">
+              {([["daily_cap", "Messages per day", s.daily_cap], ["max_groups", "Groups", s.max_groups], ["max_schedules", "Schedules", s.max_schedules]] as const).map(([k, label, v]) => (
+                <label key={k} className="text-xs font-medium text-slate-600">{label}
+                  <input type="number" min={1} defaultValue={v}
+                    onBlur={(e) => { const n = Number(e.target.value); if (n && n !== v) void act(k, () => api.setLimits(s.tenant_id, s.allowed, { [k]: n }), "Limit saved."); }}
+                    className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100" />
+                </label>
+              ))}
+              <div className="text-xs font-medium text-slate-600">Snapshot templates
+                <p className="mt-2 text-sm font-normal text-slate-700">Import operations – ERP coverage</p>
+              </div>
+            </div>
+          )}
         </Card>
       )}
 
@@ -205,6 +220,8 @@ export function WhatsAppReportsPanel({ tenantId, canAllow }: { tenantId?: string
             </Card>
           )}
 
+          {linked && <WhatsAppSchedules tenantId={tenantId} groups={groups} maxSchedules={s.max_schedules} onSent={() => { void load(); }} />}
+
           <Card className="p-5">
             <SectionHeading icon={<Send className="h-5 w-5" />} title="Sent" />
             {sends.length === 0 ? (
@@ -214,7 +231,7 @@ export function WhatsAppReportsPanel({ tenantId, canAllow }: { tenantId?: string
                 {sends.map((x) => (
                   <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900">{x.group || "—"} <span className="font-normal text-slate-500">· {x.kind === "test" ? "Test" : x.kind}</span></p>
+                      <p className="font-medium text-slate-900">{x.group || "—"} <span className="font-normal text-slate-500">· {x.kind === "test" ? "Test" : x.kind === "snapshot" ? "Snapshot" : x.kind}{x.attempts ? ` · try ${x.attempts + 1}` : ""}</span></p>
                       <p className="text-xs text-slate-500">
                         {formatDateTime(x.created_at)}{x.requested_by ? ` · by ${x.requested_by}` : ""}{x.error ? ` · ${x.error}` : ""}
                       </p>

@@ -128,7 +128,7 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     health = components(db)
     for b in health["components"]:
-        if b["status"] == DOWN and b["key"] != "printing":   # printing raises its own, per agent (below)
+        if b["status"] == DOWN and b["key"] not in ("printing", "whatsapp"):   # those raise their own (below)
             out.append((f"down:{b['key']}", f"{b['label']} is DOWN - {b['detail']}"))
     for q in health.get("queues") or []:
         if q.get("stale"):
@@ -141,6 +141,7 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
         key = "failed:" + ",".join(sorted(j.reference for j in new_failed))
         out.append((key[:120], f"{len(new_failed)} new failed job(s): {refs}"))
     out += _printing_alerts(db, since)
+    out += _whatsapp_alerts(db, since)
     # Self-healing level 1: stuck jobs the watchdog could not fix by itself need a person.
     from app.models.support_activity import SupportActivity
 
@@ -185,6 +186,28 @@ def _printing_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
         what = "; ".join(f"{j.title.split(' · ')[0]} ({(j.error or 'failed')[:60]})" for j in failed[:5])
         out.append(("print_failed:" + ",".join(sorted(j.id[:8] for j in failed))[:100],
                     f"{len(failed)} print(s) failed after retries: {what}"))
+    return out
+
+
+def _whatsapp_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
+    """WhatsApp BI Snapshots: a customer's WhatsApp logged out / not running (one alert each), and
+    sends that failed after their retries."""
+    from app.core.bi_whatsapp import support_overview
+    from app.models.bi_whatsapp import BiSend
+
+    ov = support_overview(db)
+    if ov is None:
+        return []
+    out: list[tuple[str, str]] = []
+    for c in ov["customers"]:
+        if c["problem"]:
+            why = {"logged_out": "was logged out from the phone - the Tenant Admin must scan the QR again",
+                   "reconnecting": "keeps reconnecting"}.get(c["status"], "is not running on any WhatsApp worker")
+            out.append((f"wa:{c['tenant_id']}:{c['status']}", f"WhatsApp reports for {c['tenant_name']}: the WhatsApp {why}."))
+    failed = db.query(BiSend).filter(BiSend.status == "failed", BiSend.updated_at >= since).all()
+    if failed:
+        out.append(("wa_failed:" + ",".join(sorted(f.id[:8] for f in failed))[:100],
+                    f"{len(failed)} WhatsApp report(s) failed after retries: " + "; ".join(f.error[:60] for f in failed[:3])))
     return out
 
 
