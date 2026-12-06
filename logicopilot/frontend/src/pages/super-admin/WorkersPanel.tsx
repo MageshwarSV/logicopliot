@@ -38,7 +38,7 @@ function StatusPill({ state }: { state: "active" | "paused" | "off" | "auto" }) 
     active: ["bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300", "bg-emerald-500", "Active"],
     paused: ["bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300", "bg-amber-500", "Paused"],
     off: ["bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300", "bg-slate-400", "Off"],
-    auto: ["bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300", "bg-indigo-500", "Auto"],
+    auto: ["bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300", "bg-brand-500", "Auto"],
   }[state];
   return (
     <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${look[0]}`}>
@@ -66,7 +66,7 @@ function WorkerCard(props: {
   return (
     <div className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900" title={props.detail}>
       <div className="flex items-start gap-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">{props.icon}</span>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">{props.icon}</span>
         <div className="min-w-0 flex-1">
           <h4 className="font-semibold text-slate-900 dark:text-slate-50">{props.title}</h4>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{props.help}</p>
@@ -76,7 +76,7 @@ function WorkerCard(props: {
       <div className="mt-4 grid grid-cols-2 divide-x divide-slate-200 border-t border-slate-100 pt-4 text-center dark:divide-slate-700 dark:border-slate-800">
         <div>
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Current Workers</div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-indigo-600 dark:text-indigo-400">{props.current}</div>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-brand-600 dark:text-brand-400">{props.current}</div>
         </div>
         <div>
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{props.maxLabel ?? "Max Allowed"}</div>
@@ -95,14 +95,14 @@ function WorkerCard(props: {
             </div>
             <div className="ml-auto flex gap-2">
               <button type="button" onClick={e.onSave} disabled={e.busy}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50">
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-brand-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50">
                 <SaveIcon /> {e.busy ? "Saving…" : "Save"}
               </button>
               {e.auto && (
                 <button type="button" onClick={e.auto.toggle} disabled={e.busy} aria-pressed={e.auto.on}
                   title="Let the server decide from its free memory, CPU cores and current load"
                   className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold disabled:opacity-50 ${e.auto.on
-                    ? "bg-indigo-600 text-white shadow-sm hover:bg-indigo-700"
+                    ? "bg-brand-600 text-white shadow-sm hover:bg-brand-700"
                     : "border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"}`}>
                   <BoltIcon /> {e.auto.on ? "Auto: ON" : "Auto"}
                 </button>
@@ -123,7 +123,7 @@ function WorkerCard(props: {
 
 const QUEUE_LOOK: Record<string, { icon: ReactNode; box: string; tile: string }> = {
   mail: { icon: <MailIcon className="h-6 w-6" />, box: "border-violet-100 from-violet-50/80 dark:border-slate-800", tile: "bg-violet-100/80 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300" },
-  mail_large: { icon: <LayersIcon className="h-6 w-6" />, box: "border-sky-100 from-sky-50/80 dark:border-slate-800", tile: "bg-sky-100/80 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300" },
+  mail_large: { icon: <LayersIcon className="h-6 w-6" />, box: "border-cyan-100 from-cyan-50/80 dark:border-slate-800", tile: "bg-cyan-100/80 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300" },
   extract: { icon: <DocumentIcon className="h-6 w-6" />, box: "border-emerald-100 from-emerald-50/80 dark:border-slate-800", tile: "bg-emerald-100/80 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300" },
   erp: { icon: <MonitorIcon className="h-6 w-6" />, box: "border-orange-100 from-orange-50/80 dark:border-slate-800", tile: "bg-orange-100/80 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300" },
 };
@@ -181,9 +181,9 @@ export function WorkersPanel({ settings, onChange }: { settings: SystemSettings;
 
   return (
     <div className="space-y-6 p-5">
-      <section className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-indigo-50/40 to-white p-5 dark:border-slate-800 dark:from-slate-900 dark:to-slate-900">
+      <section className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-brand-50/40 to-white p-5 dark:border-slate-800 dark:from-slate-900 dark:to-slate-900">
         <div className="mb-5 flex items-start gap-3">
-          <LayersIcon className="mt-0.5 h-7 w-7 text-indigo-600 dark:text-indigo-400" />
+          <LayersIcon className="mt-0.5 h-7 w-7 text-brand-600 dark:text-brand-400" />
           <div>
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Worker Capacity Management</h3>
             <p className="text-sm text-slate-500 dark:text-slate-400">Configure worker capacity for email processing, ERP submission and document extraction.</p>
@@ -221,7 +221,7 @@ export function WorkersPanel({ settings, onChange }: { settings: SystemSettings;
           <span className="inline-flex items-center gap-1.5 self-center text-sm text-slate-500 dark:text-slate-400"><ArrowPathIcon className="h-4 w-4" /> Auto refresh (5s)</span>
           <button type="button" disabled={refreshing}
             onClick={async () => { setRefreshing(true); await loadQueues(); setRefreshing(false); }}
-            className="inline-flex h-10 items-center gap-1.5 self-center rounded-xl border border-indigo-200 px-4 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/10">
+            className="inline-flex h-10 items-center gap-1.5 self-center rounded-xl border border-brand-200 px-4 text-sm font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-brand-500/30 dark:text-brand-300 dark:hover:bg-brand-500/10">
             <ArrowPathIcon className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> Refresh Now
           </button>
         </div>

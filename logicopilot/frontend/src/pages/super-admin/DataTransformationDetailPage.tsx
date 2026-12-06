@@ -160,7 +160,7 @@ export function DataTransformationDetailPage() {
 
   return (
     <AppShell title={`Data Transformation · ${group.name}`} subtitle="Set how each field's value should be formatted, then approve for operators.">
-      <Link to="/super-admin/data-transformation" className="mb-4 inline-block text-sm text-indigo-600 hover:underline">← All templates</Link>
+      <Link to="/super-admin/data-transformation" className="mb-4 inline-block text-sm text-brand-600 hover:underline">← All templates</Link>
       {error && <div className="mb-6"><Alert>{error}</Alert></div>}
 
       {/* Documents the Super Admin uploaded, with the fields they marked */}

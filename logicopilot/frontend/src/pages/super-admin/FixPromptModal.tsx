@@ -7,7 +7,7 @@ import { formatDateTime } from "../../utils/dateTime";
 import * as api from "../../api/extractionCorrections";
 import type { CorrectedField, FixInfo, FixSuggestion, FixTestResult } from "../../api/extractionCorrections";
 
-const AREA = "w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 font-mono text-xs leading-relaxed shadow-inner focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-200 dark:border-indigo-500/30 dark:bg-slate-950 dark:focus:ring-indigo-500/30";
+const AREA = "w-full rounded-lg border border-brand-200 bg-white px-3 py-2 font-mono text-xs leading-relaxed shadow-inner focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-200 dark:border-brand-500/30 dark:bg-slate-950 dark:focus:ring-brand-500/30";
 const READ = "w-full rounded-lg border border-slate-200 bg-white/70 px-3 py-2 font-mono text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300";
 const SUGGEST_AREA = "w-full rounded-lg border border-violet-200 bg-white px-3 py-2 font-mono text-xs leading-relaxed focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-200 dark:border-violet-500/30 dark:bg-slate-950";
 
@@ -16,7 +16,7 @@ function Chip({ tone, label, value }: { tone: "slate" | "rose" | "sky" | "violet
   const tones = {
     slate: "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200",
     rose: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300",
-    sky: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200",
+    sky: "border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-200",
     violet: "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200",
   };
   return (
@@ -152,9 +152,9 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
                   </label>
                 )}
               </div>
-              <div className="grid min-w-0 content-start gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+              <div className="grid min-w-0 content-start gap-2 rounded-xl border border-brand-200 bg-brand-50/70 p-4 dark:border-brand-500/30 dark:bg-brand-500/10">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">New prompt</h3>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-brand-700 dark:text-brand-300">New prompt</h3>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${changed ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" : "bg-white text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>
                     {changed ? "Edited · not saved" : "Same as current"}
                   </span>
@@ -247,7 +247,7 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
                       {testResult.lines.map((l, i) => (
                         <tr key={i} className="border-t border-slate-100 align-top dark:border-slate-800">
                           <td className="whitespace-nowrap px-3 py-2 font-mono">
-                            <Link to={`/jobs/${l.job_id}`} target="_blank" className="text-indigo-600 hover:underline dark:text-indigo-300">{l.job_reference}</Link>
+                            <Link to={`/jobs/${l.job_id}`} target="_blank" className="text-brand-600 hover:underline dark:text-brand-300">{l.job_reference}</Link>
                           </td>
                           <td className="px-3 py-2 text-slate-500">{l.row_index ?? "—"}</td>
                           <td className="px-3 py-2 font-mono break-all">{l.old_matches ? "✓ " : "✗ "}{l.ai_value || <i className="text-slate-400">blank</i>}</td>
@@ -270,11 +270,11 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">History of this prompt</h3>
                 <ol className="grid gap-2">
                   {info.history.map((h) => (
-                    <li key={h.id} className={`flex flex-wrap items-start justify-between gap-2 rounded-lg border-l-4 bg-slate-50 p-3 text-xs dark:bg-slate-800/40 ${h.action === "revert" ? "border-amber-400" : "border-indigo-400"}`}>
+                    <li key={h.id} className={`flex flex-wrap items-start justify-between gap-2 rounded-lg border-l-4 bg-slate-50 p-3 text-xs dark:bg-slate-800/40 ${h.action === "revert" ? "border-amber-400" : "border-brand-400"}`}>
                       <div className="grid min-w-0 flex-1 gap-1">
                         <span className="text-slate-500">{formatDateTime(h.at)} · {h.by ?? "—"} · {h.action === "revert" ? "Reverted" : "Applied"}</span>
                         <details>
-                          <summary className="cursor-pointer text-indigo-600 dark:text-indigo-300">Show before / after</summary>
+                          <summary className="cursor-pointer text-brand-600 dark:text-brand-300">Show before / after</summary>
                           <div className="mt-2 grid gap-2 md:grid-cols-2">
                             <pre className={`${READ} whitespace-pre-wrap`}>{h.old_prompt}{h.old_format_hint ? `\n\nFormat hint: ${h.old_format_hint}` : ""}</pre>
                             <pre className={`${READ} whitespace-pre-wrap`}>{h.new_prompt}{h.new_format_hint ? `\n\nFormat hint: ${h.new_format_hint}` : ""}</pre>

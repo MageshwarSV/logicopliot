@@ -75,7 +75,7 @@ function VolumeChart({ data }: { data: { day: string; jobs: number; pages: numbe
       <div className="relative flex h-44 items-end gap-[2px] border-b border-slate-200 dark:border-slate-700" onMouseLeave={() => setHover(null)}>
         {data.map((d, i) => (
           <div key={d.day} className="group relative flex h-full flex-1 items-end" onMouseEnter={() => setHover(i)}>
-            <div className={`w-full rounded-t-[4px] transition-colors ${hover === i ? "bg-indigo-600" : "bg-indigo-400/80 dark:bg-indigo-500/70"}`}
+            <div className={`w-full rounded-t-[4px] transition-colors ${hover === i ? "bg-brand-600" : "bg-brand-400/80 dark:bg-brand-500/70"}`}
               style={{ height: `${Math.max(2, (d.jobs / max) * 100)}%` }} />
             {hover === i && (
               <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-white shadow-lg">
@@ -256,7 +256,7 @@ export function SuperAdminDashboard() {
           <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900" role="group">
             {RANGES.map((r) => (
               <button key={r.key} type="button" onClick={() => pickRange(r.key)} aria-pressed={range === r.key}
-                className={`px-3.5 py-2 text-sm font-medium ${range === r.key ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white" : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                className={`px-3.5 py-2 text-sm font-medium ${range === r.key ? "bg-gradient-to-r from-brand-600 to-violet-600 text-white" : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
                 {r.label}
               </button>
             ))}
@@ -266,7 +266,7 @@ export function SuperAdminDashboard() {
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
           <Tile label="Jobs" value={t?.total_jobs ?? "–"} sub={t ? `${t.attachments} files read` : undefined} />
           <Tile label="Pages" value={t?.pages ?? "–"} sub={t?.avg_pages != null ? `${t.avg_pages} per job` : undefined} />
-          <Tile label="Sent to ERP" value={t ? `${t.submitted}` : "–"} sub={t?.submitted_pct != null ? `${t.submitted_pct}% of jobs` : undefined} tone="text-indigo-700 dark:text-indigo-300" />
+          <Tile label="Sent to ERP" value={t ? `${t.submitted}` : "–"} sub={t?.submitted_pct != null ? `${t.submitted_pct}% of jobs` : undefined} tone="text-brand-700 dark:text-brand-300" />
           <Tile label="Auto ERP share" value={t?.auto_submitted_pct != null ? `${t.auto_submitted_pct}%` : "–"} sub={t ? `${t.auto_submitted} auto · ${t.manual_submitted} manual` : undefined} />
           <Tile label="Failed" value={t?.failed ?? "–"} sub={t?.failed_pct != null ? `${t.failed_pct}% of jobs` : undefined} tone={t?.failed ? "text-rose-600 dark:text-rose-400" : undefined} />
           <Tile label="Delayed (past SLA)" value={t?.delayed ?? "–"} sub={t?.delayed_pct != null ? `${t.delayed_pct}% of jobs` : undefined} tone={t?.delayed ? "text-amber-600 dark:text-amber-400" : undefined} />
@@ -280,7 +280,7 @@ export function SuperAdminDashboard() {
                 <div key={p.key} className="flex items-center gap-3 text-sm">
                   <span className="w-40 shrink-0 truncate text-slate-600 dark:text-slate-300">{p.label}</span>
                   <span className="relative h-5 flex-1 overflow-hidden rounded-md bg-slate-100 dark:bg-slate-800">
-                    <span className={`absolute inset-y-0 left-0 rounded-md ${p.key === "failed" ? "bg-rose-500/80" : p.key === "erp_submitted" || p.key === "submitted" ? "bg-emerald-500/80" : "bg-indigo-500/80"}`} style={{ width: `${(p.count / maxStage) * 100}%` }} />
+                    <span className={`absolute inset-y-0 left-0 rounded-md ${p.key === "failed" ? "bg-rose-500/80" : p.key === "erp_submitted" || p.key === "submitted" ? "bg-emerald-500/80" : "bg-brand-500/80"}`} style={{ width: `${(p.count / maxStage) * 100}%` }} />
                   </span>
                   <span className="w-10 text-right font-semibold tabular-nums text-slate-900 dark:text-slate-100">{p.count}</span>
                 </div>
@@ -332,7 +332,7 @@ export function SuperAdminDashboard() {
                       <span className="block text-sm text-slate-800 dark:text-slate-100">{r.reason}</span>
                       <span className="text-xs text-slate-500">
                         {r.jobs.map((j, i) => (
-                          <span key={j.job_id}>{i > 0 && ", "}<Link to={`/jobs/${j.job_id}`} className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">{j.reference}</Link> ({j.client})</span>
+                          <span key={j.job_id}>{i > 0 && ", "}<Link to={`/jobs/${j.job_id}`} className="font-medium text-brand-600 hover:underline dark:text-brand-400">{j.reference}</Link> ({j.client})</span>
                         ))}
                       </span>
                     </span>
@@ -374,7 +374,7 @@ export function SuperAdminDashboard() {
           <section className={card}>
             <div className="mb-3 flex items-baseline justify-between">
               <h3 className={h3}>Recently shipped</h3>
-              <a href="/knowledge/changes" target="_blank" rel="noopener" className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">All changes ↗</a>
+              <a href="/knowledge/changes" target="_blank" rel="noopener" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">All changes ↗</a>
             </div>
             {!changes ? <p className={muted}>Loading…</p> : (
               <ul className="space-y-2.5">

@@ -166,7 +166,7 @@ export function EmailPullerPage() {
           value={row.tenant_id ?? ""}
           disabled={busyRowId === row.id}
           onChange={(e) => setTenant(row, e.target.value)}
-          className="w-44 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          className="w-44 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         >
           <option value="">Unassigned</option>
           {tenants.map((t) => (
@@ -184,7 +184,7 @@ export function EmailPullerPage() {
             value={row.group_id ?? ""}
             disabled={busyRowId === row.id || !row.tenant_id}
             onChange={(e) => setGroup(row, e.target.value)}
-            className="w-44 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="w-44 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           >
             <option value="">{row.tenant_id ? "Any (needs content to identify)" : "Pick a tenant first"}</option>
             {options.map((g) => (

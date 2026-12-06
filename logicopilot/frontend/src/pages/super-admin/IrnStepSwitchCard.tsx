@@ -34,8 +34,8 @@ export function IrnStepSwitchCard() {
           aria-label="Show the IRN Documents Upload step"
           title={on ? "Turn off - hide the IRN Documents Upload step" : "Turn on - show the IRN Documents Upload step"}
           onClick={() => setIrnStepEnabled(!on)}
-          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${on
-            ? "bg-indigo-600"
+          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ${on
+            ? "bg-brand-600"
             : "bg-slate-300 dark:bg-slate-600"}`}
         >
           <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${on ? "translate-x-6" : "translate-x-1"}`} />

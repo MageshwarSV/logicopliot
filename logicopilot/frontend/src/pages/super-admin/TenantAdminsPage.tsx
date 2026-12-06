@@ -121,14 +121,14 @@ export function TenantAdminsPage() {
   const sortHead = (key: SortKey, label: string) => (
     <button type="button" onClick={() => setSort((x) => (x.key === key ? { key, dir: x.dir === 1 ? -1 : 1 } : { key, dir: 1 }))}
       className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100">
-      {label}<SortIcon className={`h-3.5 w-3.5 ${sort.key === key ? "text-indigo-600 dark:text-indigo-400" : "text-slate-300 dark:text-slate-600"}`} />
+      {label}<SortIcon className={`h-3.5 w-3.5 ${sort.key === key ? "text-brand-600 dark:text-brand-400" : "text-slate-300 dark:text-slate-600"}`} />
     </button>
   );
   const cards = [
     { label: "Total Admins", value: kpi.total, Icon: UsersIcon, box: "from-violet-50/70 border-violet-100 dark:border-slate-800", icon: "bg-violet-100/70 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300" },
     { label: "Active Admins", value: kpi.active, Icon: CheckCircleIcon, box: "from-emerald-50/70 border-emerald-100 dark:border-slate-800", icon: "bg-emerald-100/70 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300" },
     { label: "Disabled Admins", value: kpi.disabled, Icon: XCircleIcon, box: "from-rose-50/70 border-rose-100 dark:border-slate-800", icon: "bg-rose-100/70 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300" },
-    { label: "Tenants", value: kpi.tenants, Icon: BuildingIcon, box: "from-sky-50/70 border-sky-100 dark:border-slate-800", icon: "bg-sky-100/70 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300" },
+    { label: "Tenants", value: kpi.tenants, Icon: BuildingIcon, box: "from-cyan-50/70 border-cyan-100 dark:border-slate-800", icon: "bg-cyan-100/70 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300" },
   ];
 
   return (
@@ -154,7 +154,7 @@ export function TenantAdminsPage() {
             <div className="relative min-w-[14rem] flex-1">
               <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or email…" aria-label="Search"
-                className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20" />
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm shadow-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20" />
             </div>
             <select className={select} value={tenantF} onChange={(e) => setTenantF(e.target.value)} aria-label="Tenant">
               <option value={ALL}>Tenant: All</option>{tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -163,12 +163,12 @@ export function TenantAdminsPage() {
               <option value={ALL}>Status: All</option><option value="active">Active</option><option value="disabled">Disabled</option>
             </select>
             <button type="button" onClick={() => { setQ(""); setTenantF(ALL); setStatusF(ALL); }} disabled={!filtersOn}
-              className="inline-flex items-center gap-1.5 px-2 text-sm font-medium text-indigo-600 hover:underline disabled:text-slate-400 disabled:no-underline dark:text-indigo-400">
+              className="inline-flex items-center gap-1.5 px-2 text-sm font-medium text-brand-600 hover:underline disabled:text-slate-400 disabled:no-underline dark:text-brand-400">
               <ResetIcon /> Clear
             </button>
             <button type="button" disabled={tenants.length === 0} title={tenants.length === 0 ? "Create a tenant first" : undefined}
               onClick={() => { setEditUser(null); setModalOpen(true); }}
-              className="ml-auto inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50">
+              className="ml-auto inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-violet-600 px-4 text-sm font-semibold text-white shadow-md shadow-brand-500/20 transition hover:from-brand-700 hover:to-violet-700 disabled:opacity-50">
               <PlusIcon className="h-4 w-4" /> New Tenant Admin
             </button>
           </div>
@@ -193,10 +193,10 @@ export function TenantAdminsPage() {
                 </thead>
                 <tbody>
                   {pageRows.map((u) => (
-                    <tr key={u.id} className="border-b border-slate-100 transition-colors hover:bg-indigo-50/40 dark:border-slate-800 dark:hover:bg-indigo-500/5">
+                    <tr key={u.id} className="border-b border-slate-100 transition-colors hover:bg-brand-50/40 dark:border-slate-800 dark:hover:bg-brand-500/5">
                       <td className="py-3.5 pl-5 pr-4">
                         <div className="flex items-center gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-sm font-semibold text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
                             {(u.full_name.trim()[0] ?? "?").toUpperCase()}
                           </span>
                           <span className="font-semibold text-slate-900 dark:text-slate-100">{u.full_name}</span>
@@ -205,7 +205,7 @@ export function TenantAdminsPage() {
                       <td className="px-4 py-3.5 text-slate-700 dark:text-slate-300">{u.email}</td>
                       <td className="px-4 py-3.5">
                         <span className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300">
-                          <BuildingIcon className="h-4 w-4 text-indigo-500" />{tenantName.get(u.tenant_id ?? "") ?? "—"}
+                          <BuildingIcon className="h-4 w-4 text-brand-500" />{tenantName.get(u.tenant_id ?? "") ?? "—"}
                         </span>
                       </td>
                       <td className="px-4 py-3.5"><RoleBadge role={u.role} /></td>
@@ -248,7 +248,7 @@ export function TenantAdminsPage() {
                   className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">‹</button>
                 {Array.from({ length: lastPage }, (_, i) => i + 1).slice(Math.max(0, current - 3), Math.max(0, current - 3) + 5).map((n) => (
                   <button key={n} type="button" onClick={() => setPage(n)} aria-current={n === current ? "page" : undefined}
-                    className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-3 font-semibold ${n === current ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm" : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"}`}>{n}</button>
+                    className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-3 font-semibold ${n === current ? "bg-gradient-to-r from-brand-600 to-violet-600 text-white shadow-sm" : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"}`}>{n}</button>
                 ))}
                 <button type="button" disabled={current >= lastPage} onClick={() => setPage(current + 1)} aria-label="Next page"
                   className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">›</button>

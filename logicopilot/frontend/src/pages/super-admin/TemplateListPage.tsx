@@ -14,7 +14,7 @@ import type { Tenant } from "../../types/tenant";
 
 const STATUS_STYLE: Record<string, { pill: string; dot: string }> = {
   draft: { pill: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300", dot: "bg-slate-400" },
-  ready: { pill: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300", dot: "bg-indigo-500" },
+  ready: { pill: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300", dot: "bg-brand-500" },
   approved: { pill: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300", dot: "bg-emerald-500" },
   changes_requested: { pill: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300", dot: "bg-amber-500" },
 };
@@ -174,7 +174,7 @@ export function TemplateListPage() {
   const sortHead = (key: SortKey, label: string) => (
     <button type="button" onClick={() => setSort((x) => (x.key === key ? { key, dir: x.dir === 1 ? -1 : 1 } : { key, dir: 1 }))}
       className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100">
-      {label}<SortIcon className={`h-3.5 w-3.5 ${sort.key === key ? "text-indigo-600 dark:text-indigo-400" : "text-slate-300 dark:text-slate-600"}`} />
+      {label}<SortIcon className={`h-3.5 w-3.5 ${sort.key === key ? "text-brand-600 dark:text-brand-400" : "text-slate-300 dark:text-slate-600"}`} />
     </button>
   );
   const openRename = (g: TemplateGroup) => { setRenameTarget(g); setRenameName(g.name); setRenameError(null); };
@@ -191,8 +191,8 @@ export function TemplateListPage() {
         )}
 
         {models && (
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-violet-50/60 px-5 py-4 dark:border-indigo-500/20 dark:from-indigo-500/10 dark:to-violet-500/5">
-            <span className="text-indigo-600 dark:text-indigo-300"><ChipIcon /></span>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-brand-100 bg-gradient-to-r from-brand-50/80 to-violet-50/60 px-5 py-4 dark:border-brand-500/20 dark:from-brand-500/10 dark:to-violet-500/5">
+            <span className="text-brand-600 dark:text-brand-300"><ChipIcon /></span>
             <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-slate-700 dark:text-slate-200">
               <p className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
                 <span className="font-semibold text-slate-900 dark:text-slate-50">AI model used by every template</span>
@@ -202,7 +202,7 @@ export function TemplateListPage() {
               <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span>Text calls (computed fields, helpers): <b className="font-semibold text-slate-900 dark:text-slate-50">{models.text_model}</b></span>
                 <span className="hidden text-slate-300 sm:inline">|</span>
-                <span className="text-xs text-indigo-700/80 dark:text-indigo-300/80">Set per server in .env (OPENAI_MODEL, VISION_ENGINE_MODEL)</span>
+                <span className="text-xs text-brand-700/80 dark:text-brand-300/80">Set per server in .env (OPENAI_MODEL, VISION_ENGINE_MODEL)</span>
               </p>
             </div>
           </div>
@@ -212,7 +212,7 @@ export function TemplateListPage() {
           <div className="relative min-w-[14rem] flex-1">
             <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search template name…" aria-label="Search template name"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20" />
+              className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm shadow-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20" />
           </div>
           <label className="flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
             Tenant
@@ -223,7 +223,7 @@ export function TemplateListPage() {
             </select>
           </label>
           <button type="button" title="Opens in a new window" onClick={() => window.open("/super-admin/template-creation", "_blank", "noopener")}
-            className="ml-auto inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-700 hover:to-violet-700">
+            className="ml-auto inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-violet-600 px-4 text-sm font-semibold text-white shadow-md shadow-brand-500/20 transition hover:from-brand-700 hover:to-violet-700">
             <PlusIcon className="h-4 w-4" /> New Template
           </button>
         </div>
@@ -252,14 +252,14 @@ export function TemplateListPage() {
                   {pageRows.map((g) => {
                     const st = STATUS_STYLE[g.status] ?? STATUS_STYLE.draft;
                     return (
-                      <tr key={g.id} className="border-t border-slate-100 transition-colors hover:bg-indigo-50/40 dark:border-slate-800 dark:hover:bg-indigo-500/5">
+                      <tr key={g.id} className="border-t border-slate-100 transition-colors hover:bg-brand-50/40 dark:border-slate-800 dark:hover:bg-brand-500/5">
                         <td className="px-4 py-3.5">
                           <button type="button" onClick={() => navigate(`/super-admin/template-creation?edit=${g.id}`)} className="flex items-center gap-4 text-left">
-                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
+                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">
                               <DocumentIcon className="h-5 w-5" />
                             </span>
                             <span className="min-w-0">
-                              <span className="block font-semibold text-slate-900 hover:text-indigo-700 dark:text-slate-100 dark:hover:text-indigo-300">{g.name}</span>
+                              <span className="block font-semibold text-slate-900 hover:text-brand-700 dark:text-slate-100 dark:hover:text-brand-300">{g.name}</span>
                               {g.created_at && <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">Created: {formatDayMonYear(g.created_at)}</span>}
                             </span>
                           </button>
@@ -267,7 +267,7 @@ export function TemplateListPage() {
                         <td className="px-4 py-3.5 text-slate-700 dark:text-slate-300">{tenantName.get(g.tenant_id) ?? "—"}</td>
                         <td className="px-4 py-3.5">
                           {models ? (
-                            <span className="inline-flex items-center rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200"
+                            <span className="inline-flex items-center rounded-full border border-brand-100 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200"
                               title={models.reads_page_images ? "Reads the page images" : "Reads the OCR text"}>
                               {models.document_model}
                             </span>
@@ -314,7 +314,7 @@ export function TemplateListPage() {
                   className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">‹</button>
                 {Array.from({ length: lastPage }, (_, i) => i + 1).slice(Math.max(0, current - 3), Math.max(0, current - 3) + 5).map((n) => (
                   <button key={n} type="button" onClick={() => setPage(n)} aria-current={n === current ? "page" : undefined}
-                    className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-3 font-semibold ${n === current ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm" : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"}`}>{n}</button>
+                    className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-3 font-semibold ${n === current ? "bg-gradient-to-r from-brand-600 to-violet-600 text-white shadow-sm" : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"}`}>{n}</button>
                 ))}
                 <button type="button" disabled={current >= lastPage} onClick={() => setPage(current + 1)} aria-label="Next page"
                   className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">›</button>
@@ -391,11 +391,11 @@ export function TemplateListPage() {
               onChange={(e) => setRenameName(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && renameName.trim() && !duplicateName) confirmRename(); }}
               maxLength={200}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 dark:border-slate-600 dark:bg-slate-900"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900"
             />
             {renameTarget?.mode && !renameName.trim().toLowerCase().startsWith(renameTarget.mode.toLowerCase()) && (
               <button type="button" onClick={() => setRenameName(renameTarget.mode ?? "")}
-                className="mt-1 text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
+                className="mt-1 text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">
                 Use "{renameTarget.mode}"
               </button>
             )}

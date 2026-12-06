@@ -225,7 +225,7 @@ export function ExtractionCorrectionsPage() {
                 const ex = f.examples[f.examples.length - 1];
                 return (
                   <tr key={fieldKey(f)} onClick={() => { setSelected(active ? null : f); setOpenHistory(null); }}
-                    className={`cursor-pointer border-b border-slate-100 align-top last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50 ${active ? "bg-indigo-50/60 dark:bg-indigo-500/10" : ""}`}>
+                    className={`cursor-pointer border-b border-slate-100 align-top last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50 ${active ? "bg-brand-50/60 dark:bg-brand-500/10" : ""}`}>
                     <td className="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{f.label_name}
                       {!tenantId && f.tenant && <div className="text-xs font-normal text-slate-400">{f.tenant}</div>}
                     </td>
@@ -246,7 +246,7 @@ export function ExtractionCorrectionsPage() {
                     <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-500">{formatDateTime(f.last_seen)}</td>
                     <td className="px-5 py-3 text-right">
                       <button type="button" onClick={(e) => { e.stopPropagation(); setFixing(f); }}
-                        className="rounded-lg border border-indigo-200 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:text-indigo-300 dark:hover:bg-indigo-500/10">
+                        className="rounded-lg border border-brand-200 px-3 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 dark:border-brand-500/40 dark:text-brand-300 dark:hover:bg-brand-500/10">
                         Fix
                       </button>
                     </td>
@@ -289,14 +289,14 @@ export function ExtractionCorrectionsPage() {
                       <tr className="border-b border-slate-100 align-top dark:border-slate-800">
                         <td className="whitespace-nowrap px-5 py-3 font-mono text-xs">
                           {l.job_exists
-                            ? <Link to={`/jobs/${l.job_id}`} target="_blank" className="text-indigo-600 hover:underline dark:text-indigo-300">{l.job_reference}</Link>
+                            ? <Link to={`/jobs/${l.job_id}`} target="_blank" className="text-brand-600 hover:underline dark:text-brand-300">{l.job_reference}</Link>
                             : <span className="text-slate-400" title="This job has been deleted">{l.job_reference} (deleted)</span>}
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-500">{l.row_index != null ? `Line ${l.row_index}` : "—"}{l.set_index && l.set_index > 1 ? ` · invoice ${l.set_index}` : ""}</td>
                         <td className="min-w-[16rem] px-3 py-3"><Diff before={l.ai_value} after={l.final_value} /></td>
                         <td className="px-3 py-3 text-right tabular-nums">
                           {l.edit_count != null
-                            ? <button type="button" className="text-indigo-600 hover:underline dark:text-indigo-300" onClick={() => setOpenHistory(openHistory === key ? null : key)}>{l.edit_count}</button>
+                            ? <button type="button" className="text-brand-600 hover:underline dark:text-brand-300" onClick={() => setOpenHistory(openHistory === key ? null : key)}>{l.edit_count}</button>
                             : <span className="text-slate-400" title="Corrected before edit history was recorded">1+</span>}
                         </td>
                         <td className="px-3 py-3"><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${KIND_STYLE[l.kind]}`}>{KIND_LABEL[l.kind]}</span></td>

@@ -182,7 +182,7 @@ export function CreateAppLoginModal({
               <button
                 type="button"
                 onClick={() => setModes(allSelected ? [] : [...available])}
-                className="text-xs font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                className="text-xs font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400"
               >
                 {allSelected ? "Clear all" : "Select all"}
               </button>
@@ -199,7 +199,7 @@ export function CreateAppLoginModal({
                   onClick={() => toggleMode(mode)}
                   className={`rounded-full border px-3 py-1.5 text-sm font-medium transition ${
                     on
-                      ? "border-indigo-600 bg-indigo-600 text-white"
+                      ? "border-brand-600 bg-brand-600 text-white"
                       : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
                   }`}
                 >

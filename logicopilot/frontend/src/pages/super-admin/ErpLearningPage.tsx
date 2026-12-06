@@ -22,13 +22,13 @@ function errText(err: unknown, fallback: string): string {
 }
 
 const card = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900";
-const input = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
+const input = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
 const label = "text-xs font-semibold uppercase tracking-wide text-slate-500";
 const th = "px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500";
 const td = "px-3 py-2 align-top text-sm text-slate-700 dark:text-slate-200";
 
 const NATURE: Record<string, { text: string; cls: string; hint: string }> = {
-  business: { text: "Business", cls: "bg-indigo-50 text-indigo-700 ring-indigo-600/20 dark:bg-indigo-500/10 dark:text-indigo-300",
+  business: { text: "Business", cls: "bg-brand-50 text-brand-700 ring-brand-600/20 dark:bg-brand-500/10 dark:text-brand-300",
               hint: "The value itself changed - a skill may be learned from it" },
   format: { text: "Format", cls: "bg-slate-100 text-slate-700 ring-slate-500/20 dark:bg-slate-700/40 dark:text-slate-300",
             hint: "The same value, written the ERP's way - belongs in the ERP map" },
@@ -161,7 +161,7 @@ export function LearningChanges() {
                         <button type="button" disabled={sorting === p.id} onClick={() => sortPair(p, "format")}
                           className="mr-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200">Same value (format)</button>
                         <button type="button" disabled={sorting === p.id} onClick={() => sortPair(p, "business")}
-                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">Real change (business)</button>
+                          className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">Real change (business)</button>
                       </td>
                     </tr>
                   ))}
@@ -296,7 +296,7 @@ export function NightRuns() {
                 const pulled = new Map((r.result?.pulls || []).flatMap((p) => p.jobs.map((j) => [j.job_no, j] as const)));
                 return (
                   <tr key={r.id}>
-                    <td className={td}><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800" : "bg-indigo-100 text-indigo-800"}`}>{r.trigger === "manual" ? "Manual run" : "Night run"}</span>{r.by && <div className="text-xs text-slate-500">{r.by}{r.limit ? ` · ${r.limit} job${r.limit === 1 ? "" : "s"}` : ""}</div>}</td>
+                    <td className={td}><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800" : "bg-brand-100 text-brand-800"}`}>{r.trigger === "manual" ? "Manual run" : "Night run"}</span>{r.by && <div className="text-xs text-slate-500">{r.by}{r.limit ? ` · ${r.limit} job${r.limit === 1 ? "" : "s"}` : ""}</div>}</td>
                     <td className={td}>{formatDateTime(r.started_at || r.requested_at || "")}{r.finished_at && <div className="text-xs text-slate-500">ended {formatDateTime(r.finished_at)}</div>}</td>
                     <td className={td}><span className={`font-semibold ${tone[r.status] || ""}`}>{r.status}</span>
                       {r.status === "running" && r.progress && <div className="text-xs text-amber-700">{r.progress.step}{r.progress.total ? ` · ${r.progress.done ?? 0} of ${r.progress.total}` : ""}{r.progress.job ? ` · ${r.progress.job}` : ""}</div>}{r.error && <div className="max-w-sm break-words text-xs text-rose-600">{r.error.slice(0, 300)}</div>}</td>
@@ -375,7 +375,7 @@ export function ScreenWork({ templateId = "" }: { templateId?: string }) {
           <p className="text-xs text-slate-500">What the team does in the ERP that the ERP Excel cannot carry, from the ERP-only data in the final downloads. Nothing here types into the ERP.</p>
         </div>
         <button type="button" onClick={suggest} disabled={busy === "suggest"}
-          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+          className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
           {busy === "suggest" ? "Matching…" : "Find work paths on the screen map"}
         </button>
       </div>
@@ -392,7 +392,7 @@ export function ScreenWork({ templateId = "" }: { templateId?: string }) {
                   <td className={td}><div className="font-medium">{t.title}</div><div className="text-xs text-slate-500">{t.template} · {t.sheet}</div></td>
                   <td className={td}>{t.kind === "screen_only"
                     ? <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">Screen only</span>
-                    : <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700" title="The upload Excel has this sheet - add the column to the template">Excel gap</span>}</td>
+                    : <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-xs font-semibold text-cyan-700" title="The upload Excel has this sheet - add the column to the template">Excel gap</span>}</td>
                   <td className={td}>{t.jobs}</td>
                   <td className={td}><div className="flex max-w-md flex-wrap gap-1">{t.headers.slice(0, 12).map((h) => (
                     <span key={h.header} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs dark:bg-slate-800" title={`${h.jobs} jobs · e.g. ${h.example}`}>{h.header}</span>
@@ -432,7 +432,7 @@ export function ScreenWork({ templateId = "" }: { templateId?: string }) {
                 {" · "}{r.fields.filter((f) => f.found).length} of {r.fields.length} fields found
                 {r.closed_by_erp === false && <span className="text-amber-600"> · not closed by the ERP</span>}
                 {r.error && <span className="text-rose-600"> · {r.error}</span>}
-                {r.has_screenshot && <> · <a href={api.showMeShotUrl(r.id)} target="_blank" rel="noopener" className="font-semibold text-indigo-600 hover:underline">screenshot ↗</a></>}
+                {r.has_screenshot && <> · <a href={api.showMeShotUrl(r.id)} target="_blank" rel="noopener" className="font-semibold text-brand-600 hover:underline">screenshot ↗</a></>}
               </li>
             ))}
           </ul>

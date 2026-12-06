@@ -85,7 +85,7 @@ export function CreateTenantModal({
               <Input label="Headquarters city" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Chennai" maxLength={120} />
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">State
                 <select value={stateCode} onChange={(e) => setStateCode(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
                   <option value="">— choose —</option>
                   {GST_STATES.map(([code, n]) => <option key={code} value={code}>{n}</option>)}
                 </select>

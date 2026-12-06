@@ -5,7 +5,7 @@ import * as tenantsApi from "../../api/tenants";
 import { GST_STATES } from "../../api/saasFinance";
 import type { Tenant } from "../../types/tenant";
 
-const field = "mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20";
+const field = "mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20";
 const label = "block text-sm font-medium text-slate-700 dark:text-slate-200";
 
 /** Super Admin > Tenants > Edit tenant: the name, head office city, and the address and state.
@@ -74,7 +74,7 @@ export function EditTenantModal({ tenant, onClose, onSaved }: {
           <button type="button" onClick={onClose}
             className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">Cancel</button>
           <button type="submit" disabled={busy || !name.trim()}
-            className="rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50">
+            className="rounded-xl bg-gradient-to-r from-brand-600 to-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:from-brand-700 hover:to-violet-700 disabled:opacity-50">
             {busy ? "Saving…" : "Save"}
           </button>
         </div>

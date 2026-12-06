@@ -81,8 +81,8 @@ function StatusPill({ active }: { active: boolean }) {
   );
 }
 
-const featureCls = "inline-flex items-center gap-1.5 rounded-full border border-indigo-100 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-500/10";
-const selectCls = "h-10 rounded-xl border border-slate-200 bg-white pl-3 pr-8 text-sm text-slate-700 shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:focus:ring-indigo-500/20";
+const featureCls = "inline-flex items-center gap-1.5 rounded-full border border-brand-100 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-brand-500/50 dark:hover:bg-brand-500/10";
+const selectCls = "h-10 rounded-xl border border-slate-200 bg-white pl-3 pr-8 text-sm text-slate-700 shadow-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:focus:ring-brand-500/20";
 
 /** One row's "⋮" menu - opened in a portal at the button's position, so the table's scroll box
  *  never clips it. */
@@ -332,7 +332,7 @@ export function TenantsPage() {
   const sortHead = (key: SortKey, label: string, cls = "") => (
     <th className={`px-4 py-3 ${cls}`}>
       <button type="button" onClick={() => toggleSort(key)} className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100">
-        {label}<SortIcon className={`h-3.5 w-3.5 ${sort.key === key ? "text-indigo-600 dark:text-indigo-400" : "text-slate-300 dark:text-slate-600"}`} />
+        {label}<SortIcon className={`h-3.5 w-3.5 ${sort.key === key ? "text-brand-600 dark:text-brand-400" : "text-slate-300 dark:text-slate-600"}`} />
       </button>
     </th>
   );
@@ -341,7 +341,7 @@ export function TenantsPage() {
     { label: "Total Tenants", value: kpi.total, Icon: UsersIcon, tone: "from-violet-50 text-violet-600 dark:from-violet-500/10 dark:text-violet-300", ring: "from-violet-50/60" },
     { label: "Active", value: kpi.active, Icon: CheckCircleIcon, tone: "from-emerald-50 text-emerald-600 dark:from-emerald-500/10 dark:text-emerald-300", ring: "from-emerald-50/60" },
     { label: "Disabled", value: kpi.disabled, Icon: PauseIcon, tone: "from-slate-100 text-slate-500 dark:from-slate-800 dark:text-slate-300", ring: "from-slate-50" },
-    { label: "Total Users", value: kpi.users, Icon: UserIcon, tone: "from-sky-50 text-sky-600 dark:from-sky-500/10 dark:text-sky-300", ring: "from-sky-50/60" },
+    { label: "Total Users", value: kpi.users, Icon: UserIcon, tone: "from-cyan-50 text-cyan-600 dark:from-cyan-500/10 dark:text-cyan-300", ring: "from-cyan-50/60" },
   ];
 
   return (
@@ -373,7 +373,7 @@ export function TenantsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
             <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50">Tenants</h2>
             <button type="button" onClick={() => setTenantModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-700 hover:to-violet-700">
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-brand-500/20 transition hover:from-brand-700 hover:to-violet-700">
               <PlusIcon className="h-4 w-4" /> New Tenant
             </button>
           </div>
@@ -383,7 +383,7 @@ export function TenantsPage() {
             <div className="relative min-w-[14rem] flex-1">
               <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by tenant name…" aria-label="Search by tenant name"
-                className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-indigo-500/20" />
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm shadow-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20" />
             </div>
             <select className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
               <option value={ALL}>Status: All</option><option value="active">Active</option><option value="disabled">Disabled</option>
@@ -393,13 +393,13 @@ export function TenantsPage() {
             </select>
             {filtersOn && (
               <button type="button" onClick={() => { setQ(""); setStatus(ALL); setStateF(ALL); }}
-                className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">Clear filters</button>
+                className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Clear filters</button>
             )}
             <div className="ml-auto flex items-center gap-2">
               <div className="flex overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700" role="group" aria-label="View">
                 {(["list", "grid"] as const).map((v) => (
                   <button key={v} type="button" onClick={() => setViewSaved(v)} aria-pressed={view === v} title={v === "list" ? "List view" : "Grid view"}
-                    className={`flex h-10 w-11 items-center justify-center ${view === v ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300" : "bg-white text-slate-500 hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800"}`}>
+                    className={`flex h-10 w-11 items-center justify-center ${view === v ? "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" : "bg-white text-slate-500 hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800"}`}>
                     {v === "list" ? <ListIcon /> : <GridIcon />}
                   </button>
                 ))}
@@ -435,11 +435,11 @@ export function TenantsPage() {
                 </thead>
                 <tbody>
                   {pageRows.map((t) => (
-                    <tr key={t.id} className="border-t border-slate-100 transition-colors hover:bg-indigo-50/40 dark:border-slate-800 dark:hover:bg-indigo-500/5">
+                    <tr key={t.id} className="border-t border-slate-100 transition-colors hover:bg-brand-50/40 dark:border-slate-800 dark:hover:bg-brand-500/5">
                       <td className="px-4 py-4 tabular-nums text-slate-500">{indexOf[t.id]}</td>
                       <td className="px-4 py-4">
                         <div className="flex items-center gap-3">
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">
                             <BuildingIcon className="h-5 w-5" />
                           </span>
                           <span className="min-w-0">
@@ -450,7 +450,7 @@ export function TenantsPage() {
                                 <MapPinIcon className="h-3.5 w-3.5 shrink-0" />{location(t)}
                               </span>
                             ) : (
-                              <button type="button" onClick={() => setEditTenant(t)} className="mt-0.5 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+                              <button type="button" onClick={() => setEditTenant(t)} className="mt-0.5 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">
                                 + Add headquarters city &amp; state
                               </button>
                             )}
@@ -474,9 +474,9 @@ export function TenantsPage() {
           ) : (
             <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
               {pageRows.map((t) => (
-                <div key={t.id} className="flex flex-col gap-4 rounded-2xl border border-slate-200 p-4 transition hover:border-indigo-200 hover:shadow-md dark:border-slate-800 dark:hover:border-indigo-500/40">
+                <div key={t.id} className="flex flex-col gap-4 rounded-2xl border border-slate-200 p-4 transition hover:border-brand-200 hover:shadow-md dark:border-slate-800 dark:hover:border-brand-500/40">
                   <div className="flex items-start gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">
                       <BuildingIcon className="h-5 w-5" />
                     </span>
                     <div className="min-w-0 flex-1">
@@ -488,7 +488,7 @@ export function TenantsPage() {
                   </div>
                   <div className="flex items-center justify-between">
                     <StatusPill active={t.is_active} />
-                    <button type="button" onClick={() => setUsersOfTenant(t)} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 hover:text-indigo-700 dark:text-slate-200">
+                    <button type="button" onClick={() => setUsersOfTenant(t)} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 hover:text-brand-700 dark:text-slate-200">
                       <UsersIcon className="h-4 w-4 text-slate-400" />{userCount[t.id] ?? 0} users
                     </button>
                   </div>
@@ -512,7 +512,7 @@ export function TenantsPage() {
                   className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">‹</button>
                 {Array.from({ length: lastPage }, (_, i) => i + 1).slice(Math.max(0, current - 3), Math.max(0, current - 3) + 5).map((n) => (
                   <button key={n} type="button" onClick={() => setPage(n)} aria-current={n === current ? "page" : undefined}
-                    className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-3 font-semibold ${n === current ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm" : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                    className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-3 font-semibold ${n === current ? "bg-gradient-to-r from-brand-600 to-violet-600 text-white shadow-sm" : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
                     {n}
                   </button>
                 ))}

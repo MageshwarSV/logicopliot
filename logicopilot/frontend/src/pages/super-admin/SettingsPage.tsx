@@ -459,11 +459,11 @@ export function SettingsPage() {
       {/* The AI model every document is read with, on top of every tab - so a change (a
           server's .env, a deploy) is seen by whoever opens Settings, not found later in the bill. */}
       {settings?.ai_models && (
-        <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-sky-50 px-5 py-3 dark:border-indigo-500/30 dark:from-indigo-500/10 dark:to-sky-500/10">
+        <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-brand-200 bg-gradient-to-r from-brand-50 to-cyan-50 px-5 py-3 dark:border-brand-500/30 dark:from-brand-500/10 dark:to-cyan-500/10">
           <div className="flex items-center gap-3">
-            <ChipIcon className="h-8 w-8 text-indigo-600 dark:text-indigo-300" />
-            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">AI model in use</span>
-            <span className="rounded-lg bg-indigo-600 px-3 py-1 font-mono text-base font-semibold text-white shadow-sm">
+            <ChipIcon className="h-8 w-8 text-brand-600 dark:text-brand-300" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">AI model in use</span>
+            <span className="rounded-lg bg-brand-600 px-3 py-1 font-mono text-base font-semibold text-white shadow-sm">
               {settings.ai_models.document_model}
             </span>
           </div>
@@ -480,7 +480,7 @@ export function SettingsPage() {
         {SETTINGS_TABS.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${tab === t.key
-              ? "bg-indigo-600 text-white shadow-sm"
+              ? "bg-brand-600 text-white shadow-sm"
               : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
             {(() => { const I = TAB_ICONS[t.key]; return I ? <I className="h-4 w-4" /> : null; })()}
             {t.label}
@@ -491,21 +491,21 @@ export function SettingsPage() {
         {/* Workers draws its own section headings (WorkersPanel). */}
         {tab !== "workers" && (
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-            {tab === "controls" && <MonitorIcon className="h-7 w-7 text-indigo-600 dark:text-indigo-400" />}
+            {tab === "controls" && <MonitorIcon className="h-7 w-7 text-brand-600 dark:text-brand-400" />}
             <div className="min-w-0 flex-1">
               <h2 className={tab === "controls" ? "text-lg font-bold text-slate-900 dark:text-slate-50" : "font-semibold text-slate-900 dark:text-slate-50"}>{activeTab.title}</h2>
               <p className={tab === "controls" ? "text-sm text-slate-500 dark:text-slate-400" : "text-xs text-slate-500 dark:text-slate-400"}>{activeTab.help}</p>
             </div>
             {tab === "controls" && (
               <div className="flex items-center gap-5 text-sm text-slate-600 dark:text-slate-300">
-                <button type="button" onClick={() => void queues.refresh()} className="inline-flex items-center gap-1.5 hover:text-indigo-600" title="Refresh now">
+                <button type="button" onClick={() => void queues.refresh()} className="inline-flex items-center gap-1.5 hover:text-brand-600" title="Refresh now">
                   <ArrowPathIcon className="h-4 w-4" />
                   Last refreshed: {queues.lastAt ? `${Math.max(0, Math.round((now - queues.lastAt) / 1000))}s ago` : "—"}
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2">
                   Auto refresh (5s)
                   <button type="button" role="switch" aria-checked={autoRefresh} aria-label="Auto refresh" onClick={() => setAutoRefresh((v) => !v)}
-                    className={`relative h-6 w-11 rounded-full transition-colors ${autoRefresh ? "bg-indigo-600" : "bg-slate-300 dark:bg-slate-600"}`}>
+                    className={`relative h-6 w-11 rounded-full transition-colors ${autoRefresh ? "bg-brand-600" : "bg-slate-300 dark:bg-slate-600"}`}>
                     <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${autoRefresh ? "left-[22px]" : "left-0.5"}`} />
                   </button>
                 </label>
@@ -554,7 +554,7 @@ export function SettingsPage() {
                   </div>
                   <button type="button" onClick={c.toggle} disabled={c.busy}
                     className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl px-5 text-sm font-semibold disabled:opacity-50 ${c.paused
-                      ? "bg-indigo-600 text-white shadow-sm hover:bg-indigo-700"
+                      ? "bg-brand-600 text-white shadow-sm hover:bg-brand-700"
                       : "border-2 border-rose-400 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"}`}
                     title={c.paused ? `Resume ${c.title}` : `Stop ${c.title}`}>
                     {c.paused ? <PlayCircleIcon /> : <StopIcon />}{c.paused ? "Resume" : "Stop"}
@@ -595,7 +595,7 @@ export function SettingsPage() {
                   Engine
                 </label>
                 <select
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   value={engineInput}
                   onChange={(e) =>
                     setEngineInput(e.target.value as systemSettingsApi.SystemSettings["extraction_engine"])
@@ -639,7 +639,7 @@ export function SettingsPage() {
           <div className="mt-3 sm:max-w-xs">
             <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">Tenant</label>
             <select
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               value={aiTenantId}
               onChange={(e) => setAiTenantId(e.target.value)}
             >
@@ -686,7 +686,7 @@ export function SettingsPage() {
                 </label>
                 <div className="flex flex-col gap-2 sm:max-w-md sm:flex-row sm:items-end">
                   <select
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                     value={aiKeyMode}
                     onChange={(e) => setAiKeyMode(e.target.value as "shared" | "own")}
                   >

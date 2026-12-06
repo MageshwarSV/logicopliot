@@ -85,7 +85,7 @@ export function DataTransformationPage() {
             id="tenant-filter"
             value={tenantId}
             onChange={(e) => setTenantId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           >
             <option value="">All customers</option>
             {withTemplates.map((t) => (

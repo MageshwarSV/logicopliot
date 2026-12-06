@@ -35,10 +35,10 @@ const STATUS_TONE: Record<RuleStatus, string> = {
   paused: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
   retired: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300",
 };
-const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-violet-500/20";
+const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-brand-500/20";
 const input = `w-full ${field}`;
 const btn = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
-const btnPrimary = "rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50";
+const btnPrimary = "rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50";
 
 function whereText(r: SkillRule) {
   return [
@@ -238,9 +238,9 @@ function Overview({ onGo }: { onGo: (v: View) => void }) {
         <p className={small}>Switches</p>
         {apply === null ? <p className="mt-2 text-sm text-slate-400">Loading…</p> : (
           <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700 dark:text-slate-200">
-            <button type="button" onClick={() => onGo("switches")} className="hover:text-violet-700">1 · Learn from the ERP {onOff(apply.learning.on, apply.learning.on ? "On" : "Off")}</button>
-            <button type="button" onClick={() => onGo("apply")} className="inline-flex items-center gap-1.5 hover:text-violet-700"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.created.dot}`} />2 · Apply created skills {onOff(countOn("created") > 0, `${countOn("created")} of ${apply.customers.length} customers`)}</button>
-            <button type="button" onClick={() => onGo("apply")} className="inline-flex items-center gap-1.5 hover:text-violet-700"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.learned.dot}`} />3 · Apply Cargora-learned skills {onOff(countOn("learned") > 0, `${countOn("learned")} of ${apply.customers.length} customers`)}</button>
+            <button type="button" onClick={() => onGo("switches")} className="hover:text-brand-700">1 · Learn from the ERP {onOff(apply.learning.on, apply.learning.on ? "On" : "Off")}</button>
+            <button type="button" onClick={() => onGo("apply")} className="inline-flex items-center gap-1.5 hover:text-brand-700"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.created.dot}`} />2 · Apply created skills {onOff(countOn("created") > 0, `${countOn("created")} of ${apply.customers.length} customers`)}</button>
+            <button type="button" onClick={() => onGo("apply")} className="inline-flex items-center gap-1.5 hover:text-brand-700"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE.learned.dot}`} />3 · Apply Cargora-learned skills {onOff(countOn("learned") > 0, `${countOn("learned")} of ${apply.customers.length} customers`)}</button>
           </div>
         )}
       </div>
@@ -265,7 +265,7 @@ function Overview({ onGo }: { onGo: (v: View) => void }) {
           <p className={`${big} ${pct === null ? "" : pct >= (apply?.watch.min_accuracy ?? 0.8) * 100 ? "!text-emerald-700 dark:!text-emerald-300" : "!text-rose-700 dark:!text-rose-300"}`}>{pct === null ? "–" : `${pct}%`}</p>
           <p className="text-xs text-slate-500">{right + wrong ? `${right} of ${right + wrong} checks` : "not checked yet"}{applied ? ` · applied ${applied}` : ""}</p>
         </div>
-        <button type="button" onClick={() => onGo("runs")} className={`${tile} hover:border-violet-300`}>
+        <button type="button" onClick={() => onGo("runs")} className={`${tile} hover:border-brand-300`}>
           <p className={small}>Last night's run</p>
           {last ? <>
             <p className="mt-1 text-lg font-bold text-slate-800 dark:text-slate-100">{last.status}</p>
@@ -329,10 +329,10 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
           <p className="text-xs text-emerald-700/80 dark:text-emerald-300/80">checked, ready to be used</p>
         </div>
         <span className="hidden self-center text-2xl text-slate-300 md:block">→</span>
-        <div className={`${stage} border-dashed border-violet-300 bg-violet-50/50 dark:border-violet-500/40 dark:bg-violet-500/10`}>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">In action</p>
-          <p className="mt-1 text-3xl font-bold tabular-nums text-violet-800 dark:text-violet-200">{inAction}</p>
-          <p className="text-xs text-violet-700/80 dark:text-violet-300/80">approved, and the customer is switched on</p>
+        <div className={`${stage} border-dashed border-brand-300 bg-brand-50/50 dark:border-brand-500/40 dark:bg-brand-500/10`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">In action</p>
+          <p className="mt-1 text-3xl font-bold tabular-nums text-brand-800 dark:text-brand-200">{inAction}</p>
+          <p className="text-xs text-brand-700/80 dark:text-brand-300/80">approved, and the customer is switched on</p>
         </div>
       </div>
       <p className="text-xs text-slate-500">
@@ -349,7 +349,7 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
           return (
             <article key={s.id} className="flex flex-col rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
               <header className="flex items-start gap-3 border-b border-slate-100 px-4 py-3 dark:border-slate-800">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-100 text-sm font-bold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">{i + 1}</span>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-100 text-sm font-bold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">{i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <h3 className="font-semibold text-slate-900 dark:text-slate-50">{s.name}</h3>
                   <p className="text-xs text-slate-500">{s.description}</p>
@@ -377,14 +377,14 @@ function LibraryOverview({ sets, onPick }: { sets: SkillSetItem[]; onPick: (skil
                 <tbody>
                   {s.skills.map((k) => (
                     <tr key={k.id} onClick={() => onPick(k.id)} title={k.description}
-                      className="cursor-pointer border-t border-slate-50 hover:bg-violet-50/60 dark:border-slate-800/60 dark:hover:bg-violet-500/10">
+                      className="cursor-pointer border-t border-slate-50 hover:bg-brand-50/60 dark:border-slate-800/60 dark:hover:bg-brand-500/10">
                       <td className="px-4 py-1.5">
                         <span className={(k.rules.draft || k.rules.approved) ? "text-slate-800 dark:text-slate-100" : "text-slate-500"}>{k.name}</span>
                         {k.status === "proposed" && <span className="ml-2 rounded-full bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">proposed</span>}
                       </td>
                       <td className="text-center">{num(k.rules.draft || 0, "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200")}</td>
                       <td className="text-center">{num(k.rules.approved || 0, "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300")}</td>
-                      <td className="text-center">{num(acting[k.id] || 0, "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300")}</td>
+                      <td className="text-center">{num(acting[k.id] || 0, "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300")}</td>
                       <td className="pr-3 text-center">{num(k.rules.builtin || 0, "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200")}</td>
                     </tr>
                   ))}
@@ -562,7 +562,7 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
           const state = n < step ? "done" : n === step ? "now" : "todo";
           return (
             <li key={label} className="flex items-center">
-              <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${state === "done" ? "bg-emerald-500 text-white" : state === "now" ? "bg-violet-600 text-white ring-4 ring-violet-100 dark:ring-violet-500/20" : "bg-slate-100 text-slate-400 dark:bg-slate-800"}`}>
+              <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${state === "done" ? "bg-emerald-500 text-white" : state === "now" ? "bg-brand-600 text-white ring-4 ring-brand-100 dark:ring-brand-500/20" : "bg-slate-100 text-slate-400 dark:bg-slate-800"}`}>
                 {state === "done" ? "✓" : n}
               </span>
               <span className={`ml-2 text-sm ${state === "now" ? "font-semibold text-slate-900 dark:text-slate-50" : state === "done" ? "text-slate-600 dark:text-slate-300" : "text-slate-400"}`}>{label}</span>
@@ -585,12 +585,12 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
           </label>
           <div className="mt-5 flex flex-wrap items-center gap-4">
             <button type="button" onClick={recording ? stop : start} disabled={busy !== ""} aria-label={recording ? "Stop recording" : "Start recording"}
-              className={`flex h-16 w-16 items-center justify-center rounded-full text-white shadow-lg transition disabled:opacity-50 ${recording ? "bg-rose-600 ring-8 ring-rose-100 dark:ring-rose-500/20" : "bg-violet-600 ring-8 ring-violet-100 hover:bg-violet-700 dark:ring-violet-500/20"}`}>
+              className={`flex h-16 w-16 items-center justify-center rounded-full text-white shadow-lg transition disabled:opacity-50 ${recording ? "bg-rose-600 ring-8 ring-rose-100 dark:ring-rose-500/20" : "bg-brand-600 ring-8 ring-brand-100 hover:bg-brand-700 dark:ring-brand-500/20"}`}>
               {recording ? <span className="h-5 w-5 rounded-sm bg-white" /> : <MicGlyph className="h-7 w-7" />}
             </button>
             <div className="text-sm">
               {recording ? <p className="font-mono text-rose-600"><span className="animate-pulse">●</span> Recording {mm} · tap to stop</p>
-                : busy === "transcribe" ? <p className="text-violet-600">Turning your voice into text…</p>
+                : busy === "transcribe" ? <p className="text-brand-600">Turning your voice into text…</p>
                   : <p className="text-slate-500">Tap the mic and speak, or type below.</p>}
             </div>
           </div>
@@ -601,14 +601,14 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
                 placeholder={'e.g. "Nokia-ku insurance percentage eppavume 0.018"'} className={`${input} text-[15px]`} />
             </label>
             <label className="grid gap-1">
-              <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300">
+              <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-brand-600 dark:text-brand-300">
                 In English · the skill is built from this
                 {translating ? <span className="font-normal normal-case tracking-normal text-slate-400">translating…</span>
-                  : language && <span className="rounded-full bg-violet-50 px-2 font-normal normal-case tracking-normal text-violet-700 dark:bg-violet-500/10 dark:text-violet-300">from {language}</span>}
-                {text.trim() && !translating && <button type="button" className="ml-auto font-semibold normal-case tracking-normal text-violet-600 hover:underline" onClick={() => void doTranslate(text.trim())}>Translate again</button>}
+                  : language && <span className="rounded-full bg-brand-50 px-2 font-normal normal-case tracking-normal text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">from {language}</span>}
+                {text.trim() && !translating && <button type="button" className="ml-auto font-semibold normal-case tracking-normal text-brand-600 hover:underline" onClick={() => void doTranslate(text.trim())}>Translate again</button>}
               </span>
               <textarea value={english} onChange={(e) => setEnglish(e.target.value)} rows={6} placeholder="The English appears here. Correct it if anything is wrong."
-                className={`${input} border-violet-200 bg-violet-50/40 text-[15px] dark:border-violet-500/30 dark:bg-violet-500/5`} />
+                className={`${input} border-brand-200 bg-brand-50/40 text-[15px] dark:border-brand-500/30 dark:bg-brand-500/5`} />
             </label>
           </div>
           {footer(null, <button type="button" className={btnPrimary} disabled={!(english || text).trim() || recording || translating || busy !== ""}
@@ -619,9 +619,9 @@ function TeachPanel({ sets, meta, onSaved, onOpenRules }: { sets: SkillSetItem[]
           <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Step 2 · Check the skill</h2>
           <p className="text-sm text-slate-500">{cards.length === 1 ? "This is the skill Cargora understood. Check it reads right and correct anything." : `Cargora understood ${cards.length} skills. Check each one; untick any you do not want.`}</p>
           {result.questions.length > 0 && (
-            <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-500/30 dark:bg-sky-500/10">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">Cargora asks</p>
-              <ul className="mt-1 list-disc pl-5 text-sky-900 dark:text-sky-100">{result.questions.map((q) => <li key={q}>{q}</li>)}</ul>
+            <div className="mt-4 rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm dark:border-cyan-500/30 dark:bg-cyan-500/10">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">Cargora asks</p>
+              <ul className="mt-1 list-disc pl-5 text-cyan-900 dark:text-cyan-100">{result.questions.map((q) => <li key={q}>{q}</li>)}</ul>
               <div className="mt-2 flex gap-2">
                 <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer here" className={input} />
                 <button type="button" className={btn} disabled={!answer.trim() || busy !== ""} onClick={() => runUnderstand(`Answer: ${answer.trim()}`)}>Answer</button>
@@ -721,7 +721,7 @@ function CardEditor({ card, sets, meta, single, onChange }: {
     onChange({ rule_type: "default_value", then: { ...card.then, value: card.then.value || num } });
   };
   return (
-    <div className={`rounded-xl border p-5 ${card.keep ? "border-violet-300 bg-white dark:border-violet-500/40 dark:bg-slate-900" : "border-slate-200 bg-slate-50 opacity-60 dark:border-slate-800 dark:bg-slate-900/40"}`}>
+    <div className={`rounded-xl border p-5 ${card.keep ? "border-brand-300 bg-white dark:border-brand-500/40 dark:bg-slate-900" : "border-slate-200 bg-slate-50 opacity-60 dark:border-slate-800 dark:bg-slate-900/40"}`}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className={label}>What Cargora understood</p>
@@ -793,10 +793,10 @@ function CardEditor({ card, sets, meta, single, onChange }: {
                 <button type="button" aria-label="Remove condition" className="px-1 text-slate-400 hover:text-rose-600" onClick={() => onChange({ when: card.when.filter((_, j) => j !== i) })}>×</button>
               </div>
             ))}
-            <button type="button" className="mt-2 text-xs font-semibold text-violet-600" onClick={() => onChange({ when: [...card.when, { field: "importer.name", op: "contains", value: "" }] })}>+ Add a condition</button>
+            <button type="button" className="mt-2 text-xs font-semibold text-brand-600" onClick={() => onChange({ when: [...card.when, { field: "importer.name", op: "contains", value: "" }] })}>+ Add a condition</button>
           </div>
-          <div className="rounded-lg bg-violet-50 p-4 dark:bg-violet-500/10">
-            <p className={`${label} text-violet-600 dark:text-violet-300`}>Then</p>
+          <div className="rounded-lg bg-brand-50 p-4 dark:bg-brand-500/10">
+            <p className={`${label} text-brand-600 dark:text-brand-300`}>Then</p>
             {isCheck && (
               <label className="mt-2 grid gap-1">
                 <span className="text-xs text-slate-600 dark:text-slate-300">What must be true (or what happens)</span>
@@ -827,7 +827,7 @@ function CardEditor({ card, sets, meta, single, onChange }: {
 function Choice({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick}
-      className={`rounded-full border px-3 py-1 text-sm ${on ? "border-violet-500 bg-violet-600 font-semibold text-white" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"}`}>
+      className={`rounded-full border px-3 py-1 text-sm ${on ? "border-brand-500 bg-brand-600 font-semibold text-white" : "border-slate-200 bg-white text-slate-600 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"}`}>
       {label}
     </button>
   );
@@ -885,7 +885,7 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
   };
   const opt = (on: boolean, label: string, sub: string | null, onClick: () => void, key?: string) => (
     <button key={key || label} type="button" onClick={onClick}
-      className={`rounded-xl border px-4 py-2.5 text-left transition ${on ? "border-violet-500 bg-violet-50 ring-2 ring-violet-200 dark:bg-violet-500/10 dark:ring-violet-500/30" : "border-slate-200 bg-white hover:border-violet-300 dark:border-slate-700 dark:bg-slate-900"}`}>
+      className={`rounded-xl border px-4 py-2.5 text-left transition ${on ? "border-brand-500 bg-brand-50 ring-2 ring-brand-200 dark:bg-brand-500/10 dark:ring-brand-500/30" : "border-slate-200 bg-white hover:border-brand-300 dark:border-slate-700 dark:bg-slate-900"}`}>
       <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100">{label}</span>
       {sub && <span className="block text-xs text-slate-500">{sub}</span>}
     </button>
@@ -906,20 +906,20 @@ function WhereEditor({ card, meta, onChange }: { card: RuleCard; meta: SkillMeta
           const isCur = st === current;
           const isDone = Boolean(done[st]) && !isCur;
           return (
-            <li key={st} className={`rounded-lg ${isCur ? "border border-violet-200 bg-white p-3 dark:border-violet-500/30 dark:bg-slate-900" : "px-3 py-1.5"}`}>
+            <li key={st} className={`rounded-lg ${isCur ? "border border-brand-200 bg-white p-3 dark:border-brand-500/30 dark:bg-slate-900" : "px-3 py-1.5"}`}>
               <div className="flex flex-wrap items-center gap-3">
-                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${isDone ? "bg-emerald-500 text-white" : isCur ? "bg-violet-600 text-white" : "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-300"}`}>
+                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${isDone ? "bg-emerald-500 text-white" : isCur ? "bg-brand-600 text-white" : "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-300"}`}>
                   {isDone ? "✓" : i + 1}
                 </span>
                 <span className={`text-sm ${isCur ? "font-semibold text-slate-900 dark:text-slate-50" : isDone ? "text-slate-500" : "text-slate-400"}`}>{question[st]}</span>
                 {isDone && <>
                   <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">{answer[st]}</span>
-                  <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setEditing(st)}>Change</button>
+                  <button type="button" className="text-xs font-semibold text-brand-600 hover:underline" onClick={() => setEditing(st)}>Change</button>
                 </>}
               </div>
               {isCur && <div className="mt-3 grid gap-3 pl-9">
                 {body(st)}
-                {i > 0 && <div><button type="button" className="text-xs font-semibold text-slate-500 hover:text-violet-600" onClick={() => setEditing(steps[i - 1])}>← Back to “{question[steps[i - 1]]}”</button></div>}
+                {i > 0 && <div><button type="button" className="text-xs font-semibold text-slate-500 hover:text-brand-600" onClick={() => setEditing(steps[i - 1])}>← Back to “{question[steps[i - 1]]}”</button></div>}
               </div>}
             </li>
           );
@@ -1031,7 +1031,7 @@ function PartySearch({ value, customerId, templateId, isImport, onPick }: {
         <div className="absolute z-30 mt-1 max-h-64 w-[28rem] overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
           {names.map((n) => (
             <button key={n} type="button" onMouseDown={(e) => { e.preventDefault(); onPick(n); setOpen(false); }}
-              className="block w-full px-3 py-1.5 text-left text-sm hover:bg-violet-50 dark:hover:bg-violet-500/10">{n}</button>
+              className="block w-full px-3 py-1.5 text-left text-sm hover:bg-brand-50 dark:hover:bg-brand-500/10">{n}</button>
           ))}
         </div>
       )}
@@ -1052,8 +1052,8 @@ function ExampleJobPicker({ card, onChange }: { card: RuleCard; onChange: (c: Pa
   if (card.example_job_id) {
     return (
       <span className="flex items-center gap-2 text-sm">
-        <span className="rounded-full bg-violet-600 px-3 py-1 font-semibold text-white">{picked?.reference || "Linked job"}</span>
-        <a href={`/jobs/${card.example_job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">Open job ↗</a>
+        <span className="rounded-full bg-brand-600 px-3 py-1 font-semibold text-white">{picked?.reference || "Linked job"}</span>
+        <a href={`/jobs/${card.example_job_id}`} target="_blank" rel="noopener" className="font-semibold text-brand-600 hover:underline">Open job ↗</a>
         <button type="button" className="text-slate-400 hover:text-rose-600" onClick={() => { setPicked(null); onChange({ example_job_id: null }); }}>Remove</button>
       </span>
     );
@@ -1063,7 +1063,7 @@ function ExampleJobPicker({ card, onChange }: { card: RuleCard; onChange: (c: Pa
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Job number, e.g. JOB-D5EE5A (optional)" className={`${field} w-72`} />
       {jobs.slice(0, 6).map((j) => (
         <button key={j.id} type="button" onClick={() => { setPicked(j); onChange({ example_job_id: j.id }); }}
-          className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs hover:border-violet-400 dark:border-slate-700 dark:bg-slate-900" title={j.template}>
+          className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs hover:border-brand-400 dark:border-slate-700 dark:bg-slate-900" title={j.template}>
           {j.reference}
         </button>
       ))}
@@ -1076,14 +1076,14 @@ function ExampleJobPicker({ card, onChange }: { card: RuleCard; onChange: (c: Pa
 /** The five levels a skill can be kept at (backend: skill_scope.level). The most specific skill
  *  that applies to a job wins: importer > tenant > stream > import/export > trade-wide. */
 const LEVELS: { key: SkillLevel; label: string; sub: string; tile: string; chip: string; path: string }[] = [
-  { key: "trade", label: "Trade-wide", sub: "Every customer", tile: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
-    chip: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
+  { key: "trade", label: "Trade-wide", sub: "Every customer", tile: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300",
+    chip: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300",
     path: "M12 3a9 9 0 100 18 9 9 0 000-18zm0 0c2.5 2.4 3.8 5.4 3.8 9s-1.3 6.6-3.8 9m0-18C9.5 5.4 8.2 8.4 8.2 12s1.3 6.6 3.8 9M3.5 9h17M3.5 15h17" },
-  { key: "tenant", label: "Customer-wise", sub: "One customer", tile: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
-    chip: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+  { key: "tenant", label: "Customer-wise", sub: "One customer", tile: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300",
+    chip: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300",
     path: "M4 21V5a1 1 0 011-1h9a1 1 0 011 1v16m0-11h4a1 1 0 011 1v10M3 21h18M8 8h3m-3 4h3m-3 4h3" },
-  { key: "importer", label: "Importer-wise", sub: "One importer", tile: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
-    chip: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
+  { key: "importer", label: "Importer-wise", sub: "One importer", tile: "bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-300",
+    chip: "bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-300",
     path: "M12 12a4 4 0 100-8 4 4 0 000 8zm-7 9a7 7 0 0114 0" },
   { key: "stream", label: "Shipment Type-wise", sub: "e.g. Air Import", tile: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
     chip: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
@@ -1104,7 +1104,7 @@ const LEVEL_HELP: Record<SkillLevel, string> = {
 type ShownStatus = "draft" | "tested" | "approved" | "paused" | "retired" | "builtin";
 const SHOWN_STATUS: Record<ShownStatus, [string, string]> = {
   draft: ["Draft", "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"],
-  tested: ["Tested", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"],
+  tested: ["Tested", "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300"],
   approved: ["Approved", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
   paused: ["Paused", "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300"],
   retired: ["Retired", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
@@ -1116,10 +1116,10 @@ const ORIGIN_LABEL: Record<Kind, string> = { created: "Created skills", learned:
  *  pink = Cargora-learned (suggested from ERP corrections), grey = built-in (a rule Cargora already
  *  follows in a template setting or the code - read-only). */
 const ORIGIN_TONE: Record<Kind, { text: string; chip: string; bar: string; dot: string; tint: string }> = {
-  created: { text: "Created", chip: "bg-sky-100 text-sky-800 ring-1 ring-inset ring-sky-300 dark:bg-sky-500/15 dark:text-sky-200 dark:ring-sky-500/40",
-             bar: "border-l-sky-500", dot: "bg-sky-500", tint: "bg-sky-50/60 dark:bg-sky-500/5" },
-  learned: { text: "Cargora learned", chip: "bg-fuchsia-100 text-fuchsia-800 ring-1 ring-inset ring-fuchsia-300 dark:bg-fuchsia-500/15 dark:text-fuchsia-200 dark:ring-fuchsia-500/40",
-             bar: "border-l-fuchsia-500", dot: "bg-fuchsia-500", tint: "bg-fuchsia-50/60 dark:bg-fuchsia-500/5" },
+  created: { text: "Created", chip: "bg-cyan-100 text-cyan-800 ring-1 ring-inset ring-cyan-300 dark:bg-cyan-500/15 dark:text-cyan-200 dark:ring-cyan-500/40",
+             bar: "border-l-cyan-500", dot: "bg-cyan-500", tint: "bg-cyan-50/60 dark:bg-cyan-500/5" },
+  learned: { text: "Cargora learned", chip: "bg-accent-100 text-accent-800 ring-1 ring-inset ring-accent-300 dark:bg-accent-500/15 dark:text-accent-200 dark:ring-accent-500/40",
+             bar: "border-l-accent-500", dot: "bg-accent-500", tint: "bg-accent-50/60 dark:bg-accent-500/5" },
   builtin: { text: "Built-in", chip: "bg-slate-200 text-slate-700 ring-1 ring-inset ring-slate-300 dark:bg-slate-700/60 dark:text-slate-200 dark:ring-slate-500/40",
              bar: "border-l-slate-400", dot: "bg-slate-400", tint: "bg-slate-50/60 dark:bg-slate-500/5" },
 };
@@ -1199,11 +1199,11 @@ function CustomerPicker({ value, customers, tradeCount, onChange }: {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = customers.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
   const choose = (v: string) => { onChange(v); setOpen(false); setQ(""); };
-  const row = "flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-violet-50 dark:hover:bg-violet-500/10";
+  const row = "flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-brand-50 dark:hover:bg-brand-500/10";
   return (
     <div ref={ref} className="relative">
       <button type="button" onClick={() => setOpen(!open)} aria-label="Customer"
-        className={`flex min-w-[13rem] items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm ${value ? "border-violet-400 bg-violet-50 font-semibold text-violet-800 dark:bg-violet-500/10 dark:text-violet-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
+        className={`flex min-w-[13rem] items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm ${value ? "border-brand-400 bg-brand-50 font-semibold text-brand-800 dark:bg-brand-500/10 dark:text-brand-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
         <span aria-hidden>🏢</span><span className="flex-1 truncate">{picked || "Every customer"}</span>
         {value ? <span role="button" tabIndex={0} title="Every customer" className="text-slate-400 hover:text-rose-600"
           onClick={(e) => { e.stopPropagation(); choose(""); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); choose(""); } }}>✕</span>
@@ -1221,7 +1221,7 @@ function CustomerPicker({ value, customers, tradeCount, onChange }: {
               <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
             </>}
             {list.map((c) => (
-              <button key={c.id} type="button" className={`${row} ${c.id === value ? "font-semibold text-violet-700 dark:text-violet-300" : ""}`} onClick={() => choose(c.id)}>
+              <button key={c.id} type="button" className={`${row} ${c.id === value ? "font-semibold text-brand-700 dark:text-brand-300" : ""}`} onClick={() => choose(c.id)}>
                 <span className="flex-1 truncate">{c.name}</span>
                 <span className={`text-xs tabular-nums ${c.n ? "text-slate-500" : "text-slate-300"}`}>{c.n ? `${c.n} skill${c.n === 1 ? "" : "s"}` : "none yet"}</span>
               </button>
@@ -1448,7 +1448,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
       {skipFor && <NotForSkillsDialog r={skipFor} onClose={() => setSkipFor(null)} onDone={skipDone} />}
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">{title}</h2>
-        <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-sm font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
+        <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-sm font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
           {list.length === total ? `${total} skill${total === 1 ? "" : "s"}` : `${list.length} of ${total} skills`}
         </span>
         {!category && <span className="ml-auto"><OriginLegend builtin={!review} /></span>}
@@ -1484,7 +1484,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
         <div className="flex rounded-lg border border-slate-200 p-0.5 text-sm dark:border-slate-700">
           {(["list", "cards"] as const).map((v) => (
             <button key={v} type="button" onClick={() => setLayout(v)}
-              className={`rounded-md px-3 py-1 ${layout === v ? "bg-violet-50 font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" : "text-slate-500"}`}>
+              className={`rounded-md px-3 py-1 ${layout === v ? "bg-brand-50 font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" : "text-slate-500"}`}>
               {v === "list" ? "List" : "Cards"}
             </button>
           ))}
@@ -1498,9 +1498,9 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
             return (
               <button key={k || "all"} type="button" onClick={() => setKind(k)}
                 className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${kind === k
-                  ? "border-violet-600 bg-violet-600 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
+                  ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
                 {k && <i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />}{label}
-                <span className={`tabular-nums ${kind === k ? "text-violet-100" : "text-slate-400"}`}>{n}</span>
+                <span className={`tabular-nums ${kind === k ? "text-brand-100" : "text-slate-400"}`}>{n}</span>
               </button>
             );
           })}
@@ -1547,7 +1547,7 @@ function AllSkills({ skillId, title, description, onChanged, onTeach, review = f
                         <td className={`w-12 border-l-4 py-3 pl-4 text-right text-xs tabular-nums text-slate-400 ${toneOf(r).bar}`}>{(page - 1) * PAGE + i + 1}</td>
                         <td className="max-w-md px-4 py-3">
                           <a href={skillHref(r.id)} target="_blank" rel="noopener" className="group block text-left" title="Open this skill in a new tab">
-                            <span className="block font-semibold text-slate-900 group-hover:text-violet-700 dark:text-slate-50">{headingOf(r)} <span className="text-xs text-slate-300 group-hover:text-violet-500">↗</span></span>
+                            <span className="block font-semibold text-slate-900 group-hover:text-brand-700 dark:text-slate-50">{headingOf(r)} <span className="text-xs text-slate-300 group-hover:text-brand-500">↗</span></span>
                             {(r.simple?.what || r.plain) && <span className="line-clamp-2 text-xs text-slate-500">{r.simple?.what || r.plain}</span>}
                           </a>
                           <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
@@ -1722,20 +1722,20 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
   const draftish = r.status === "draft" || r.status === "paused";
   const box = "rounded-xl p-4";
   return (
-    <article className={`rounded-2xl border border-l-4 border-violet-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 ${toneOf(r).bar}`}>
+    <article className={`rounded-2xl border border-l-4 border-brand-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 ${toneOf(r).bar}`}>
       <div className="flex flex-wrap items-center gap-2">
         <OriginChip r={r} />
-        {built ? <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-200">System skill</span>
+        {built ? <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-200">System skill</span>
           : <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${SHOWN_STATUS[shownStatus(r)][1]}`}>{SHOWN_STATUS[shownStatus(r)][0]}</span>}
         {r.status !== "retired" && !built && <span className="-mt-1.5"><ActiveSwitch r={r} onClick={() => a.toggle(r)} /></span>}
         <span className="ml-auto flex flex-wrap items-center gap-2">
-          <span className="rounded-lg bg-violet-50 px-3 py-1 text-xs text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">ⓘ Applied to: {whereText(r)}</span>
-          {!a.single && <a href={skillHref(r.id)} target="_blank" rel="noopener" className="text-xs font-semibold text-violet-600 hover:underline">Open in new tab ↗</a>}
+          <span className="rounded-lg bg-brand-50 px-3 py-1 text-xs text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">ⓘ Applied to: {whereText(r)}</span>
+          {!a.single && <a href={skillHref(r.id)} target="_blank" rel="noopener" className="text-xs font-semibold text-brand-600 hover:underline">Open in new tab ↗</a>}
         </span>
       </div>
 
       <div className="mt-3 flex items-start gap-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-xl dark:bg-violet-500/15" aria-hidden>{built ? "🔒" : "📄"}</span>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-xl dark:bg-brand-500/15" aria-hidden>{built ? "🔒" : "📄"}</span>
         <div className="min-w-0 flex-1">
           <h3 className="text-xl font-bold text-slate-900 dark:text-slate-50">{headingOf(r)}</h3>
           <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-slate-500">
@@ -1750,7 +1750,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
       </div>
 
       {edit ? (
-        <div className="mt-4 grid gap-2 rounded-xl border border-violet-200 bg-violet-50/50 p-4 text-sm dark:border-violet-500/30 dark:bg-violet-500/10">
+        <div className="mt-4 grid gap-2 rounded-xl border border-brand-200 bg-brand-50/50 p-4 text-sm dark:border-brand-500/30 dark:bg-brand-500/10">
           <p className="text-xs text-slate-500">Only the words people read change - the skill itself (field, value, conditions) stays exactly as it is.</p>
           <label className="font-semibold text-slate-700 dark:text-slate-200">Heading
             <input className={`${field} mt-1 w-full`} value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
@@ -1766,16 +1766,16 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
         </div>
       ) : (
       <div className={`mt-4 grid gap-3 ${!built && (why || s?.evidence) ? "md:grid-cols-2" : ""}`}>
-        <div className={`${box} flex gap-3 bg-violet-50/70 dark:bg-violet-500/10`}>
+        <div className={`${box} flex gap-3 bg-brand-50/70 dark:bg-brand-500/10`}>
           <span className="text-2xl" aria-hidden>{built ? "📄" : "🎯"}</span>
           <div>
-            <p className="font-bold text-violet-900 dark:text-violet-200">{built ? "What it does" : learned ? "What Cargora learned" : "What Cargora should do"}</p>
+            <p className="font-bold text-brand-900 dark:text-brand-200">{built ? "What it does" : learned ? "What Cargora learned" : "What Cargora should do"}</p>
             <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{what || "—"}</p>
           </div>
         </div>
         {!built && (why || s?.evidence) && (
-          <div className={`${box} flex gap-3 bg-sky-50/70 dark:bg-sky-500/10`}>
-            <span className="text-xl text-sky-600" aria-hidden>ⓘ</span>
+          <div className={`${box} flex gap-3 bg-cyan-50/70 dark:bg-cyan-500/10`}>
+            <span className="text-xl text-cyan-600" aria-hidden>ⓘ</span>
             <div className="min-w-0 flex-1">
               <p className="font-bold text-slate-900 dark:text-slate-50">Why is this suggested?</p>
               {why && <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{why}</p>}
@@ -1800,11 +1800,11 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
 
       {!built && (
         <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-          {r.example && <span>📄 Example job: <a href={`/jobs/${r.example.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{r.example.reference} ↗</a>
+          {r.example && <span>📄 Example job: <a href={`/jobs/${r.example.job_id}`} target="_blank" rel="noopener" className="font-semibold text-brand-600 hover:underline">{r.example.reference} ↗</a>
             {r.job_field && <> · Current value: <b className="text-slate-700 dark:text-slate-200">{r.example.value ?? "empty"}</b></>}</span>}
           <span>📅 {learned ? "Suggested by Cargora from changes made in ERP" : `Taught by ${r.taught_by_name || "—"}`}{r.created_at ? ` · ${formatDateTime(r.created_at)}` : ""}</span>
           {r.approved_by_name && r.status === "approved" && <span>Approved by {r.approved_by_name}</span>}
-          {r.note && <button type="button" className="font-semibold text-violet-600" onClick={() => a.setSaid(a.said === r.id ? null : r.id)}>
+          {r.note && <button type="button" className="font-semibold text-brand-600" onClick={() => a.setSaid(a.said === r.id ? null : r.id)}>
             {a.said === r.id ? (r.note.source === "erp" ? "Hide the evidence" : "Hide what was said")
               : r.note.source === "erp" ? "Evidence: ERP corrections" : r.note.source === "voice" ? "What was said (voice)" : "What was typed"}
           </button>}
@@ -1843,14 +1843,14 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
           onClick={() => a.notForSkills(r)}>Not for skills</button>}
         {!edit && <button type="button" className={btn} onClick={() => setEdit({ title: headingOf(r), what: what || "", why })}>✎ Edit wording</button>}
         <button type="button" className={`${btn} !border-rose-200 !text-rose-600`} onClick={() => a.remove(r)}>🗑 Delete</button>
-        <button type="button" className="ml-auto text-xs font-semibold text-slate-500 hover:text-violet-600" onClick={() => setTech(!tech)}>{tech ? "Hide technical details" : "Technical details"}</button>
+        <button type="button" className="ml-auto text-xs font-semibold text-slate-500 hover:text-brand-600" onClick={() => setTech(!tech)}>{tech ? "Hide technical details" : "Technical details"}</button>
       </div>
       {tech && (
         <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
           <p className="rounded-md bg-slate-50 px-2 py-1.5 font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
             <b className="font-sans text-slate-400">WHEN </b>{r.when.map(condText).join(" AND ") || "always"}</p>
-          <p className="rounded-md bg-violet-50 px-2 py-1.5 font-mono text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">
-            <b className="font-sans text-violet-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}</p>
+          <p className="rounded-md bg-brand-50 px-2 py-1.5 font-mono text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">
+            <b className="font-sans text-brand-400">THEN </b>{r.then.field ? `${r.then.field} = "${r.then.value ?? ""}"` : ""}{r.then.check ? ` ${r.then.check}` : ""}</p>
           <p className="text-slate-500 md:col-span-2">{r.skill_name} · {TYPE_LABEL[r.rule_type] || r.rule_type} · job-screen field {r.job_field || "—"}{r.plain ? ` · ${r.plain}` : ""}</p>
         </div>
       )}
@@ -1859,7 +1859,7 @@ function SkillCard({ r, a }: { r: SkillRule; a: CardActions }) {
       </>)}
       {r.test_result && a.shown === r.id && <TestPanel res={r.test_result} />}
       {r.test_result && a.shown !== r.id && (
-        <button type="button" className="mt-2 text-xs font-semibold text-violet-600 hover:underline" onClick={() => a.setShown(r.id)}>
+        <button type="button" className="mt-2 text-xs font-semibold text-brand-600 hover:underline" onClick={() => a.setShown(r.id)}>
           Show test result ({r.test_result.matched} job{r.test_result.matched === 1 ? "" : "s"}: {r.test_result.agrees} agree · {r.test_result.differs} differ · {r.test_result.fills} would fill)
         </button>
       )}
@@ -1972,7 +1972,7 @@ function SkillsMailPanel() {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-start gap-4">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-xl dark:bg-violet-500/15">✉</span>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-xl dark:bg-brand-500/15">✉</span>
         <div className="min-w-0 flex-1">
           <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Skills mailbox</h3>
           <p className="text-sm text-slate-500">Emails about skill requests go out from this mailbox: a request waiting for the Cargora team, a skill waiting for a
@@ -2044,7 +2044,7 @@ function ApplyPanel() {
         {SWITCH_TABS.map((t) => (
           <button key={t.key} type="button" onClick={() => setTab(t.key)}
             className={`-mb-px flex items-center gap-2 rounded-t-lg border px-4 py-2.5 text-sm font-semibold ${tab === t.key
-              ? "border-violet-600 bg-violet-600 text-white" : "border-transparent text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+              ? "border-brand-600 bg-brand-600 text-white" : "border-transparent text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
             <span aria-hidden>{t.icon}</span>{t.label}
           </button>
         ))}
@@ -2060,7 +2060,7 @@ function ApplyPanel() {
           {tab === "learn" && (
             <div className={box}>
               <div className="flex flex-wrap items-start gap-4">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-xl dark:bg-violet-500/15">🗄</span>
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-xl dark:bg-brand-500/15">🗄</span>
                 <div className="min-w-0 flex-1">
                   <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Learn from the ERP</h3>
                   <p className="text-sm text-slate-500">Cargora logs in to the ERP on the schedule below with the spare read-only login, downloads the final data of jobs it sent, and suggests skills from corrections that repeat. Nothing in the jobs or the ERP is changed.</p>
@@ -2138,11 +2138,11 @@ function CustomerAccess() {
       {data === null ? <p className="text-sm text-slate-400">Loading…</p> : list.length === 0 ? <p className="text-sm text-slate-400">No customer found.</p> : (
         <div className="grid gap-3 lg:grid-cols-2">
           {list.map((c) => (
-            <article key={c.id} className={`rounded-xl border bg-white p-4 dark:bg-slate-900 ${c.customer_access ? "border-violet-300 dark:border-violet-500/40" : "border-slate-200 dark:border-slate-800"}`}>
+            <article key={c.id} className={`rounded-xl border bg-white p-4 dark:bg-slate-900 ${c.customer_access ? "border-brand-300 dark:border-brand-500/40" : "border-slate-200 dark:border-slate-800"}`}>
               <div className="flex items-center gap-2">
                 <span className="text-lg" aria-hidden>🏢</span>
                 <h3 className="font-bold text-slate-900 dark:text-slate-50">{c.name}</h3>
-                <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold ${c.customer_access ? "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" : "bg-slate-100 text-slate-500 dark:bg-slate-800"}`}>
+                <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold ${c.customer_access ? "bg-brand-100 text-brand-800 dark:bg-brand-500/15 dark:text-brand-200" : "bg-slate-100 text-slate-500 dark:bg-slate-800"}`}>
                   {c.customer_access ? "Manages its skills" : "Cargora team only"}</span>
               </div>
               <div className="mt-3 grid gap-2">
@@ -2218,7 +2218,7 @@ function ApplyToJobs() {
                   <thead><tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-500 dark:border-slate-800">
                     <th className="px-4 py-3">Customer</th>
                     {(["created", "learned"] as const).map((k) => (
-                      <th key={k} className={`border-t-4 px-3 py-3 ${k === "created" ? "border-t-sky-500" : "border-t-fuchsia-500"} ${ORIGIN_TONE[k].tint}`}>
+                      <th key={k} className={`border-t-4 px-3 py-3 ${k === "created" ? "border-t-cyan-500" : "border-t-accent-500"} ${ORIGIN_TONE[k].tint}`}>
                         <span className="inline-flex items-center gap-1.5"><i className={`h-2.5 w-2.5 rounded-sm ${ORIGIN_TONE[k].dot}`} />{ORIGIN_LABEL[k]}</span>
                         <span className="font-normal"> ({k === "created" ? "taught by a person" : "from ERP corrections"})</span>
                       </th>
@@ -2314,7 +2314,7 @@ function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOv
                 return `${st} (${b.length ? b.join(", ") : "every branch"})`;
               }).join(", ") || "no shipment type"}
               {" · "}{sch.sent_from || sch.sent_to ? `sent ${sch.sent_from || "…"} to ${sch.sent_to || "today"}` : "sent in the last 14 days"}
-              {" · "}<button type="button" className="font-semibold text-violet-600 hover:underline" onClick={onEditSchedule}>change</button>
+              {" · "}<button type="button" className="font-semibold text-brand-600 hover:underline" onClick={onEditSchedule}>change</button>
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -2324,7 +2324,7 @@ function EligibleRunNow({ data, onStarted, onEditSchedule }: { data: api.ApplyOv
         </div>
         {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
         <div className="mt-4 grid gap-0 overflow-hidden rounded-xl border border-slate-200 sm:grid-cols-[minmax(12rem,1.3fr)_repeat(auto-fit,minmax(9rem,1fr))] dark:border-slate-800">
-          <div className="flex items-center gap-3 bg-violet-50 p-4 dark:bg-violet-500/10">
+          <div className="flex items-center gap-3 bg-brand-50 p-4 dark:bg-brand-500/10">
             <span className="text-2xl" aria-hidden>🗂</span>
             <div><p className="text-3xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{el ? total : "…"}</p><p className="text-sm text-slate-600 dark:text-slate-300">Eligible jobs</p></div>
           </div>
@@ -2404,9 +2404,9 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
         {mine.map((b) => {
           const info = sch.available_branches.find((x) => x.branch === b);
           return (
-            <span key={b} className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-xs font-medium text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">
-              {b}{info && <span className="text-[10px] font-normal text-violet-500">({sentFor(info)} sent)</span>}
-              <button type="button" aria-label={`Remove ${b} from ${stream}`} className="text-violet-400 hover:text-violet-700" onClick={() => setBranches(stream, mine.filter((x) => x !== b))}>×</button>
+            <span key={b} className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-800 dark:bg-brand-500/15 dark:text-brand-200">
+              {b}{info && <span className="text-[10px] font-normal text-brand-500">({sentFor(info)} sent)</span>}
+              <button type="button" aria-label={`Remove ${b} from ${stream}`} className="text-brand-400 hover:text-brand-700" onClick={() => setBranches(stream, mine.filter((x) => x !== b))}>×</button>
             </span>
           );
         })}
@@ -2440,7 +2440,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
           </select>
         </label>
         <label className="flex items-center gap-1.5" title="Each night run works through every due job: one login per shipment type (50 jobs at most per login), stopping when the hours end">
-          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.continuous}
+          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={v.continuous}
             onChange={(e) => setV({ ...v, continuous: e.target.checked })} />
           All due jobs in one run
         </label>
@@ -2500,7 +2500,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
         <label className="flex items-center gap-1.5">to
           <input type="date" className={field} value={v.sent_to} min={v.sent_from || undefined} onChange={(e) => setV({ ...v, sent_to: e.target.value })} />
         </label>
-        {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-violet-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear (last 14 days)</button>}
+        {(v.sent_from || v.sent_to) && <button type="button" className="text-xs font-semibold text-brand-600 hover:underline" onClick={() => setV({ ...v, sent_from: "", sent_to: "" })}>Clear (last 14 days)</button>}
       </div>
       {(sch.available_customers || []).length > 0 && (
         <div className={row}>
@@ -2523,7 +2523,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
                     </select>
                   )}
                   {p.cadence !== "off" && <span className="text-xs text-slate-500">looks back {c.since_days} days (since its last run)</span>}
-                  {c.tonight && p.cadence !== "off" && <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200">tonight</span>}
+                  {c.tonight && p.cadence !== "off" && <span className="rounded bg-brand-100 px-1.5 py-0.5 text-[11px] font-semibold text-brand-800 dark:bg-brand-500/15 dark:text-brand-200">tonight</span>}
                 </div>
               );
             })}
@@ -2538,7 +2538,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
             {(sch.lanes || []).map((l) => (
               <span key={l.id} className="inline-flex flex-wrap items-center gap-2">
                 <span className="font-medium">{l.label}</span>
-                <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${l.kind === "own" ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200" : l.kind === "branch" ? "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200" : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"}`}>{l.kind}</span>
+                <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${l.kind === "own" ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200" : l.kind === "branch" ? "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/15 dark:text-cyan-200" : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"}`}>{l.kind}</span>
                 {l.branch && <span className="text-xs text-slate-500">branch {l.branch}</span>}
                 {l.kind === "borrowed" && <span className="text-xs text-slate-500">{l.hours}{l.weekdays.length ? `, ${l.weekdays.map((d) => WEEKDAYS[d].slice(0, 3)).join("/")} nights` : ", every night"}</span>}
                 {l.login_set === false ? <span className="text-xs font-semibold text-rose-600">login not set on the server</span>
@@ -2548,13 +2548,13 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
             ))}
             {(sch.lanes || []).some((l) => l.kind === "borrowed") ? (
               <label className="flex items-center gap-2">
-                <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.borrowed_lanes}
+                <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={v.borrowed_lanes}
                   onChange={(e) => setV({ ...v, borrowed_lanes: e.target.checked })} />
                 Borrow the other logins in their hours (a borrowed login never ends anyone's session, and is never a branch login)
               </label>
             ) : <span className="text-xs text-slate-500">Only our own lane. Other logins to borrow at night are added on the server, never here.</span>}
             <label className="flex items-center gap-2">
-              <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.branch_lanes}
+              <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={v.branch_lanes}
                 onChange={(e) => setV({ ...v, branch_lanes: e.target.checked })} />
               Use the branch logins too (from their saved session: no login, no logout; only while no ERP submission uses that login, and it stops the moment one waits)
             </label>
@@ -2571,7 +2571,7 @@ function ScheduleEditor({ sch, onSaved }: { sch: api.LearningSchedule; onSaved: 
         </label>
         <span className="text-xs text-slate-500">In the daytime at most 2; only 1 while ERP submissions are waiting.</span>
         <label className="flex items-center gap-2">
-          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-violet-600" checked={v.daytime_run_now}
+          <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={v.daytime_run_now}
             onChange={(e) => setV({ ...v, daytime_run_now: e.target.checked })} />
           Allow Run now outside the learning hours (testing)
         </label>
@@ -2601,7 +2601,7 @@ function RunLine({ r, live }: { r: api.LearningRun; live?: boolean }) {
     : r.status === "skipped" ? "text-slate-500" : "text-amber-700 dark:text-amber-300";
   const when = r.finished_at || r.started_at || r.requested_at;
   const c = r.counts;
-  const who = <><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${r.trigger === "manual" ? "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200"}`}>{RUN_LABEL(r)}</span>
+  const who = <><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${r.trigger === "manual" ? "bg-brand-100 text-brand-800 dark:bg-brand-500/15 dark:text-brand-200" : "bg-brand-100 text-brand-800 dark:bg-brand-500/15 dark:text-brand-200"}`}>{RUN_LABEL(r)}</span>
     {r.trigger === "manual" && r.by && <span> by {r.by}</span>}
     {r.engine === "queue" && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300" title="Its jobs went through the learning queue: a restart does not lose the run">queue</span>}
     {(r.resumed || 0) > 0 && <span className="ml-1 text-[11px] text-amber-700 dark:text-amber-300">· resumed after a restart</span>}</>;
@@ -2634,7 +2634,7 @@ function RunProgress({ r, who }: { r: api.LearningRun; who: ReactNode }) {
       <div className="flex flex-wrap items-center gap-1.5">{who}<span className="font-semibold text-amber-700 dark:text-amber-300">{text}</span>
         {total > 0 && <span className="text-slate-400">· {done} of {total} jobs</span>}</div>
       <div className="mt-1.5 h-2 w-full max-w-md overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-        <div className={`h-full rounded-full bg-violet-500 transition-all ${r.status === "requested" ? "w-1/12 animate-pulse" : ""}`} style={r.status === "requested" ? undefined : { width: `${Math.max(pct, 4)}%` }} />
+        <div className={`h-full rounded-full bg-brand-500 transition-all ${r.status === "requested" ? "w-1/12 animate-pulse" : ""}`} style={r.status === "requested" ? undefined : { width: `${Math.max(pct, 4)}%` }} />
       </div>
       {(p?.results || []).length > 0 && (
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
@@ -2652,9 +2652,9 @@ function RunProgress({ r, who }: { r: api.LearningRun; who: ReactNode }) {
 function Switch({ on, busy, onClick, label }: { on: boolean; busy?: boolean; onClick: () => void; label?: string }) {
   return (
     <span className="inline-flex items-center gap-2">
-      {label && <span className={`text-sm font-semibold ${on ? "text-violet-700 dark:text-violet-300" : "text-slate-500"}`}>{label}</span>}
+      {label && <span className={`text-sm font-semibold ${on ? "text-brand-700 dark:text-brand-300" : "text-slate-500"}`}>{label}</span>}
       <button type="button" role="switch" aria-checked={on} disabled={busy} onClick={onClick}
-        className={`relative inline-flex h-6 w-11 items-center rounded-full transition disabled:opacity-50 ${on ? "bg-violet-600" : "bg-slate-300 dark:bg-slate-700"}`}>
+        className={`relative inline-flex h-6 w-11 items-center rounded-full transition disabled:opacity-50 ${on ? "bg-brand-600" : "bg-slate-300 dark:bg-slate-700"}`}>
         <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition ${on ? "translate-x-5" : "translate-x-0.5"}`} />
       </button>
     </span>
@@ -2665,9 +2665,9 @@ function Switch({ on, busy, onClick, label }: { on: boolean; busy?: boolean; onC
 function Lifecycle({ r }: { r: SkillRule }) {
   const learned = r.origin === "learned";
   const steps: { label: string; icon: string; state: "done" | "now" | "todo" | "skip"; note: string; tone: string }[] = [
-    { label: learned ? "Suggested" : "Draft", icon: "✨", state: "done", note: "added", tone: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-200" },
+    { label: learned ? "Suggested" : "Draft", icon: "✨", state: "done", note: "added", tone: "bg-brand-100 text-brand-800 dark:bg-brand-500/15 dark:text-brand-200" },
     { label: "Tested", icon: "🧪", state: !r.testable ? "skip" : r.tested_at ? "done" : "now",
-      note: !r.testable ? r.untestable_reason : r.tested_at ? `on ${r.test_result?.matched ?? 0} jobs` : "run Test on jobs", tone: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200" },
+      note: !r.testable ? r.untestable_reason : r.tested_at ? `on ${r.test_result?.matched ?? 0} jobs` : "run Test on jobs", tone: "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/15 dark:text-cyan-200" },
     { label: "Approved", icon: "☑", state: r.status === "approved" ? "done" : (r.tested_at || !r.testable) ? "now" : "todo",
       note: r.status === "approved" ? `by ${r.approved_by_name || "admin"}` : "after the test", tone: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200" },
     { label: "Active", icon: "▷", state: r.status === "approved" && r.customer_applying ? "done" : "todo",
@@ -2698,7 +2698,7 @@ function Lifecycle({ r }: { r: SkillRule }) {
 export function TestPanel({ res }: { res: TestResult }) {
   const verdict = { agrees: ["Agrees", "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"],
     differs: ["Differs", "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"],
-    fills: ["Would fill", "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"],
+    fills: ["Would fill", "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300"],
     keeps: ["Keeps the document's", "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"] } as const;
   const where = res.whole_stream ? "of this shipment type" : "of this template";
   return (
@@ -2707,7 +2707,7 @@ export function TestPanel({ res }: { res: TestResult }) {
         Looked through <b>{res.checked}</b> jobs {where} · compared the <b>{res.matched}</b> newest for this client ·
         <span className="text-emerald-700 dark:text-emerald-300"> {res.agrees} agree</span> ·
         <span className="text-rose-700 dark:text-rose-300"> {res.differs} would change</span> ·
-        <span className="text-sky-700 dark:text-sky-300"> {res.fills} would fill an empty field</span>
+        <span className="text-cyan-700 dark:text-cyan-300"> {res.fills} would fill an empty field</span>
         {res.only_if_empty && <span> · {res.keeps || 0} keep the document's value</span>}. Nothing was changed.
       </p>
       {(res.lines || []).length === 0 ? <p className="px-3 py-3 text-xs text-slate-500">No job {where} is for this client yet, so there is nothing to compare.</p> : (
@@ -2719,7 +2719,7 @@ export function TestPanel({ res }: { res: TestResult }) {
             <tbody>
               {(res.lines || []).map((l) => (
                 <tr key={l.job_id} className="border-t border-slate-50 dark:border-slate-800">
-                  <td className="px-3 py-1.5"><a href={`/jobs/${l.job_id}`} target="_blank" rel="noopener" className="font-semibold text-violet-600 hover:underline">{l.reference}</a>{l.example && <span className="ml-1 text-[10px] text-slate-400">example</span>}</td>
+                  <td className="px-3 py-1.5"><a href={`/jobs/${l.job_id}`} target="_blank" rel="noopener" className="font-semibold text-brand-600 hover:underline">{l.reference}</a>{l.example && <span className="ml-1 text-[10px] text-slate-400">example</span>}</td>
                   <td className="max-w-[16rem] truncate py-1.5" title={l.importer}>{l.importer}</td>
                   <td className="py-1.5 font-mono">{l.now || <span className="text-slate-400">empty</span>}</td>
                   <td className="py-1.5 font-mono">{l.rule}</td>
