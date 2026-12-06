@@ -37,6 +37,7 @@ from app.api.v1.erp_screen_map import router as erp_screen_map_router
 from app.api.v1.erp_learning import router as erp_learning_router
 from app.api.v1.system_info import router as system_info_router
 from app.api.v1.printing import agent_router as print_agent_router, router as printing_router
+from app.api.v1.bi_whatsapp import internal_router as wa_internal_router, router as bi_whatsapp_router
 from app.api.v1.erp_rules import router as erp_rules_router
 from app.api.v1.manual_invoices import router as manual_invoices_router
 from app.api.v1.invoice_email import router as invoice_email_router
@@ -98,6 +99,8 @@ api_router.include_router(erp_screen_map_router)
 api_router.include_router(erp_learning_router)
 api_router.include_router(system_info_router)
 api_router.include_router(printing_router)
+api_router.include_router(bi_whatsapp_router)
+api_router.include_router(wa_internal_router)
 api_router.include_router(print_agent_router)
 api_router.include_router(erp_rules_router)
 api_router.include_router(manual_invoices_router)

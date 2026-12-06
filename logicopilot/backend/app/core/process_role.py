@@ -29,6 +29,7 @@ PART_OWNER = {
     "extraction": "worker",        # website Run / Re-run extraction (via Redis) + restart resume
     "erp": "erp",                   # ERP queue, branch logins, parked browsers, ERP resume
     "printing": "worker",           # automatic printing sweeper (needs Playwright Chromium)
+    "whatsapp": "worker",          # WhatsApp BI Snapshots: the worker's events -> database (app/core/bi_queue.py)
     "learning": "erp",              # self-learning ERP runs: night schedule + "Run now" (spare ERP login, Chromium)
 }
 

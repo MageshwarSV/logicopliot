@@ -1,0 +1,16 @@
+{
+  "name": "cargora-whatsapp-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cargora WhatsApp BI Snapshots worker: holds customers' linked WhatsApp sessions and sends report pictures to ticked groups. Send-only.",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node src/index.js", "check": "node --check src/index.js && node src/selftest.js" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.1.0",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4",
+    "redis": "^4.7.0"
+  }
+}

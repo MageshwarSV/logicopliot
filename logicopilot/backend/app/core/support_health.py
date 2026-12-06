@@ -180,6 +180,26 @@ def components(db: Session) -> dict:
             return _box("printing", "Office printing", WARN, detail)
         return _box("printing", "Office printing", OK, detail)
 
+    def whatsapp_box() -> dict | None:
+        """WhatsApp BI Snapshots - only once some customer has it allowed."""
+        from app.core.bi_whatsapp import support_overview
+
+        ov = support_overview(db)
+        if ov is None:
+            return None
+        bad = [c for c in ov["customers"] if c["problem"]]
+        linked = [c for c in ov["customers"] if c["status"] == "connected"]
+        detail = (f"{len(linked)}/{len(ov['customers'])} customers linked · "
+                  f"{sum(c['sent_today'] for c in ov['customers'])} sent today"
+                  + (f" · {ov['failed_today']} failed" if ov["failed_today"] else "")
+                  + (f" · {ov['stuck_sends']} waiting over 30 min" if ov["stuck_sends"] else ""))
+        if bad:
+            return _box("whatsapp", "WhatsApp reports", DOWN, detail + " - needs attention: "
+                        + ", ".join(f"{c['tenant_name']} ({c['status'].replace('_', ' ')})" for c in bad[:4]))
+        if ov["failed_today"] or ov["stuck_sends"]:
+            return _box("whatsapp", "WhatsApp reports", WARN, detail)
+        return _box("whatsapp", "WhatsApp reports", OK, detail)
+
     boxes.append(_box("web", "Web Application", OK, "Answering (this page loaded)"))
     for fn, key, label in ((servers_box, "servers", "Servers"), (db_box, "database", "Database"),
                            (queues_box, "queues", "Redis / Queues"), (mail_box, "email", "Email Puller"),
@@ -192,6 +212,12 @@ def components(db: Session) -> dict:
         pbox = _box("printing", "Office printing", UNKNOWN, f"Could not check: {exc}")
     if pbox:
         boxes.append(pbox)
+    try:
+        wbox = whatsapp_box()
+    except Exception as exc:  # noqa: BLE001 - one box must never break the page
+        wbox = _box("whatsapp", "WhatsApp reports", UNKNOWN, f"Could not check: {exc}")
+    if wbox:
+        boxes.append(wbox)
     worst = DOWN if any(b["status"] == DOWN for b in boxes) else (
         WARN if any(b["status"] in (WARN, UNKNOWN) for b in boxes) else OK)
     return {"status": worst, "components": boxes, "queues": snap.get("queues") or [],
