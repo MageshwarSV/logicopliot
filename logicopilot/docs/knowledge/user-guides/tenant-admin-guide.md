@@ -15,7 +15,7 @@ every job of your company, but only to look: operators and Gate Keeper 2 do the 
 submitting.
 
 Your left menu starts with **Productivity & Growth**, **Executive Dashboard** and **Live Job Monitoring**,
-then three groups: **Operations**, **Billing & Finance** and **Administration**.
+then three groups: **Operations** (Jobs, Reports, Skills), **Billing & Finance** and **Administration**.
 
 ## 1. How to add a user (New User)
 1. Go to **Administration → Users & Access** and press **+ Add New Member**.

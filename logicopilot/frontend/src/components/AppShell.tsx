@@ -457,6 +457,7 @@ export function AppShell({
                       ))}
                     </div>
                   )}
+                  {skillsLink()}
                 </div>
               </div>
 
@@ -481,7 +482,6 @@ export function AppShell({
                   <Link to="/tenant-admin/users" className={navClass("/tenant-admin/users")}>
                     <UsersIcon /> Users &amp; Access
                   </Link>
-                  {skillsLink()}
                   {printingAllowed && (
                     <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>
                       <PrinterIcon /> <span className="min-w-0 flex-1 truncate">Printers</span>
