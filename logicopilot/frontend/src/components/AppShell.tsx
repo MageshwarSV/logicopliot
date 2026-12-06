@@ -131,7 +131,7 @@ export function AppShell({
   // The page you are actually on is what should be lit up — a nav rail that always shows
   // "Dashboard" as current, even while you are looking at Jobs, is worse than no highlight
   // at all, because it actively tells you the wrong thing.
-  const navClass = (path: string) => (location.pathname === path ? NAV_ACTIVE : NAV_INACTIVE);
+  const navClass = (path: string) => (location.pathname === path ? navA : navI);
 
   // The Jobs list's four screens - New Jobs (Pre-Alert through anything short of the ERP
   // submission actually running), Missing Documents (a mandatory document hasn't arrived yet -
@@ -284,7 +284,7 @@ export function AppShell({
       <Link
         key={key}
         to={`/jobs?category=${key}`}
-        className={activeJobCategory === key ? NAV_ACTIVE : NAV_INACTIVE}
+        className={activeJobCategory === key ? navA : navI}
       >
         <Icon />
         <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -297,7 +297,7 @@ export function AppShell({
       <Link
         key="duplicates"
         to="/duplicate-jobs"
-        className={location.pathname === "/duplicate-jobs" ? NAV_ACTIVE : NAV_INACTIVE}
+        className={location.pathname === "/duplicate-jobs" ? navA : navI}
       >
         <DuplicateEmailsIcon />
         <span className="min-w-0 flex-1 truncate">Duplicate Jobs</span>
@@ -331,6 +331,20 @@ export function AppShell({
   // Super Admin pages (2026-11-29 redesign): a dark purple sidebar and a breadcrumb. Every other
   // role - and any page with its own rail (the job screen) - keeps the light sidebar unchanged.
   const saDark = user?.role === "super_admin" && !sidebar;
+  // Tenant Admin pages get the same dark purple sidebar (2026-12-06), with a port picture at the
+  // bottom; its menu items are unchanged. `dark` is the look, `saDark` the Super Admin extras.
+  const dark = saDark || (user?.role === "tenant_admin" && !sidebar);
+  const navA = dark
+    ? "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40"
+    : NAV_ACTIVE;
+  const navI = dark
+    ? "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-indigo-100 hover:bg-white/10 hover:text-white"
+    : NAV_INACTIVE;
+  const groupHead = dark
+    ? "px-3 text-xs font-semibold uppercase tracking-wider text-indigo-200/70"
+    : "px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400";
+  const subActive = dark ? "bg-white/15 font-medium text-white" : "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300";
+  const subIdle = dark ? "text-indigo-100/90 hover:bg-white/10 hover:text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50";
   // Below lg the dark sidebar is a drawer (the ☰ button in the header), so a phone or tablet gets
   // the whole width for the page. Closes on every navigation.
   const [drawer, setDrawer] = useState(false);
@@ -339,26 +353,41 @@ export function AppShell({
 
   return (
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      {saDark && drawer && (
+      {dark && drawer && (
         <div className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden" onClick={() => setDrawer(false)} aria-hidden />
       )}
-      <aside className={saDark
+      <aside className={dark
         ? `fixed inset-y-0 left-0 z-50 flex h-svh w-64 shrink-0 flex-col overflow-hidden bg-gradient-to-b from-[#2a1f7a] via-[#221a63] to-[#1a1450] text-white transition-transform duration-200 lg:relative lg:z-auto lg:translate-x-0 ${drawer ? "translate-x-0 shadow-2xl" : "-translate-x-full"}`
         : "flex h-svh w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"}>
-        {saDark && (
+        {dark && (
           <svg className="pointer-events-none absolute bottom-0 left-0 h-48 w-full opacity-40" viewBox="0 0 256 190" preserveAspectRatio="none" aria-hidden>
             <path d="M0 120c50-30 110-20 160-50 40-24 70-60 96-70v190H0z" fill="url(#saw)" />
             <defs><linearGradient id="saw" x1="0" y1="190" x2="256" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#6d5dfc" stopOpacity=".05" /><stop offset="1" stopColor="#8b7bff" stopOpacity=".6" /></linearGradient></defs>
           </svg>
         )}
+        {dark && !saDark && (
+          // A port at dusk - a crane and a container ship - under the Tenant Admin menu.
+          <svg className="pointer-events-none absolute bottom-24 left-0 h-20 w-full opacity-60" viewBox="0 0 256 80" aria-hidden>
+            <g fill="#8b7bff" fillOpacity=".55">
+              <path d="M24 70V22h3v48zM20 22h40v3H20zM44 25l-2 16h2l2-16zM18 18h12v4H18z" />
+              <rect x="14" y="66" width="22" height="4" />
+              <path d="M150 58h96l-10 14h-80z" />
+              <rect x="162" y="46" width="14" height="12" /><rect x="178" y="46" width="14" height="12" />
+              <rect x="194" y="46" width="14" height="12" /><rect x="170" y="34" width="14" height="12" />
+              <rect x="186" y="34" width="14" height="12" /><rect x="212" y="40" width="10" height="18" />
+              <path d="M214 30h6v10h-6zM120 24v46h3V24zM112 24h30v3h-30z" />
+            </g>
+            <path d="M0 74c40-6 80 6 128 0s88-6 128 0v6H0z" fill="#6d5dfc" fillOpacity=".35" />
+          </svg>
+        )}
         <div className="relative flex items-center gap-2.5 px-6 py-5">
-          <div className={`flex items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 font-bold text-white ${saDark ? "h-10 w-10 rounded-xl text-base shadow-lg shadow-violet-900/40" : "h-8 w-8 text-sm"}`}>
+          <div className={`flex items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 font-bold text-white ${dark ? "h-10 w-10 rounded-xl text-base shadow-lg shadow-violet-900/40" : "h-8 w-8 text-sm"}`}>
             C
           </div>
-          <span className={saDark ? "text-xl font-semibold tracking-tight text-white" : "text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50"}>Cargora</span>
+          <span className={dark ? "text-xl font-semibold tracking-tight text-white" : "text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50"}>Cargora</span>
         </div>
 
-        <nav className={`relative flex-1 overflow-y-auto px-3 py-4 ${saDark ? "sa-dark-scroll" : ""}`}>
+        <nav className={`relative flex-1 overflow-y-auto px-3 py-4 ${dark ? "sa-dark-scroll" : ""}`}>
           {/* A page with its own rail REPLACES the app links rather than adding to them.
               Inside a job the seven stages are the navigation; leaving Dashboard and Jobs
               above them gave two lists doing different jobs in one column, and the way back
@@ -374,7 +403,7 @@ export function AppShell({
             </Link>
           )}
           {user?.role !== "manager" && (
-          <Link to={dashboardPath} className={saDark
+          <Link to={dashboardPath} className={dark
             ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-violet-950/40" : "text-indigo-100 hover:bg-white/10 hover:text-white"}`
             : navClass(dashboardPath)}>
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -399,7 +428,7 @@ export function AppShell({
               and submitted jobs are one click apart, as they are for the people doing the work. */}
           {tenantJobsWorkspace && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
+              <h3 className={groupHead}>Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
               </div>
@@ -409,14 +438,14 @@ export function AppShell({
           {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
             <>
               <div className="mt-8">
-                <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Operations</h3>
+                <h3 className={groupHead}>Operations</h3>
                 <div className="mt-2 space-y-1">
                   <a
                     href="/jobs?category=new"
                     target="_blank"
                     rel="noopener"
                     title="Opens the jobs workspace in a new tab"
-                    className={NAV_INACTIVE}
+                    className={navI}
                   >
                     <BriefcaseIcon />
                     <span className="min-w-0 flex-1 truncate">Jobs</span>
@@ -427,17 +456,17 @@ export function AppShell({
                   <button
                     type="button"
                     onClick={() => setReportsOpen((v) => !v)}
-                    className={`${location.pathname.startsWith("/tenant-admin/reports") ? NAV_ACTIVE : NAV_INACTIVE} w-full justify-between`}
+                    className={`${location.pathname.startsWith("/tenant-admin/reports") ? navA : navI} w-full justify-between`}
                   >
                     <span className="flex items-center gap-2">
                       <ChartBarIcon /> Reports
                     </span>
                     <ChevronDownIcon
-                      className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${reportsOpen ? "rotate-180" : ""}`}
+                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-indigo-200" : "text-slate-400"} transition-transform ${reportsOpen ? "rotate-180" : ""}`}
                     />
                   </button>
                   {reportsOpen && (
-                    <div className="ml-3 space-y-0.5 border-l border-slate-200 pl-3 dark:border-slate-700">
+                    <div className={`ml-3 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
                       {[
                         { label: "Activity & Billing", to: "/tenant-admin/reports" },
                         { label: "User Job Summary", to: "/tenant-admin/reports/user-jobs" },
@@ -447,11 +476,11 @@ export function AppShell({
                           to={item.to}
                           className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
                             location.pathname === item.to
-                              ? "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
-                              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50"
+                              ? subActive
+                              : subIdle
                           }`}
                         >
-                          <span className="h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-indigo-200" : "bg-slate-400"}`} />
                           {item.label}
                         </Link>
                       ))}
@@ -462,7 +491,7 @@ export function AppShell({
               </div>
 
               <div className="mt-8">
-                <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Billing &amp; Finance</h3>
+                <h3 className={groupHead}>Billing &amp; Finance</h3>
                 <div className="mt-2 space-y-1">
                   <Link to="/tenant-admin/billing" className={navClass("/tenant-admin/billing")}>
                     <LayersIcon /> Usage &amp; Consumption
@@ -477,7 +506,7 @@ export function AppShell({
               </div>
 
               <div className="mt-8">
-                <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Administration</h3>
+                <h3 className={groupHead}>Administration</h3>
                 <div className="mt-2 space-y-1">
                   <Link to="/tenant-admin/users" className={navClass("/tenant-admin/users")}>
                     <UsersIcon /> Users &amp; Access
@@ -494,17 +523,17 @@ export function AppShell({
                   <button
                     type="button"
                     onClick={() => setMasterDataOpen((v) => !v)}
-                    className={`${NAV_INACTIVE} w-full justify-between`}
+                    className={`${navI} w-full justify-between`}
                   >
                     <span className="flex items-center gap-2">
                       <DatabaseIcon /> Master Data
                     </span>
                     <ChevronDownIcon
-                      className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${masterDataOpen ? "rotate-180" : ""}`}
+                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-indigo-200" : "text-slate-400"} transition-transform ${masterDataOpen ? "rotate-180" : ""}`}
                     />
                   </button>
                   {masterDataOpen && (
-                    <div className="ml-3 space-y-0.5 border-l border-slate-200 pl-3 dark:border-slate-700">
+                    <div className={`ml-3 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
                       {[
                         { label: "ERP Master Data – Importer", to: "/tenant-admin/master-data/importer" },
                         { label: "ERP Master Data – Quotation", to: "/tenant-admin/master-data/quotation" },
@@ -524,11 +553,11 @@ export function AppShell({
                           to={item.to}
                           className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
                             location.pathname === item.to && item.to.startsWith("/tenant-admin/master-data")
-                              ? "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
-                              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50"
+                              ? subActive
+                              : subIdle
                           }`}
                         >
-                          <span className="h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-indigo-200" : "bg-slate-400"}`} />
                           {item.label}
                         </Link>
                       ))}
@@ -542,7 +571,7 @@ export function AppShell({
 
           {user?.role === "operator" && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
+              <h3 className={groupHead}>Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
                 {skillsLink()}
@@ -552,7 +581,7 @@ export function AppShell({
 
           {user?.role === "admin" && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
+              <h3 className={groupHead}>Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
               </div>
@@ -561,7 +590,7 @@ export function AppShell({
 
           {user?.role === "gk2" && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
+              <h3 className={groupHead}>Workspace</h3>
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
                 {skillsLink()}
@@ -573,9 +602,9 @@ export function AppShell({
               Operator" at the top, or Jobs below), where the menu is the operator's. */}
           {user?.role === "manager" && !tenantJobsWorkspace && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Operations</h3>
+              <h3 className={groupHead}>Operations</h3>
               <div className="mt-2 space-y-1">
-                <a href="/jobs?category=new" target="_blank" rel="noopener" title="Opens the jobs workspace in a new tab" className={NAV_INACTIVE}>
+                <a href="/jobs?category=new" target="_blank" rel="noopener" title="Opens the jobs workspace in a new tab" className={navI}>
                   <BriefcaseIcon />
                   <span className="min-w-0 flex-1 truncate">Jobs <span className="text-[10px] opacity-60">↗</span></span>
                   {totalJobsCount != null && (
@@ -592,7 +621,7 @@ export function AppShell({
 
           {user?.role === "support" && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Production Support</h3>
+              <h3 className={groupHead}>Production Support</h3>
               <div className="mt-2 space-y-1">
                 {/* The Overview is the Dashboard link above. */}
                 {[
@@ -616,7 +645,7 @@ export function AppShell({
 
           {user?.role === "saas_finance" && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Finance</h3>
+              <h3 className={groupHead}>Finance</h3>
               <div className="mt-2 space-y-1">
                 {[
                   { to: "/saas-finance", label: "Dashboard", Icon: ChartBarIcon },
@@ -641,7 +670,7 @@ export function AppShell({
         </nav>
 
         <UserMenu
-          dark={saDark}
+          dark={dark}
           user={user}
           initials={user ? initials(user.full_name) : ""}
           onLogout={() => logout()}
@@ -652,16 +681,16 @@ export function AppShell({
         {/* Sticky: on a long job screen the title, the status and the way back all scrolled
             away, so which job you were in and how it was doing had to be remembered rather
             than read. z-20 keeps it over the pinned document preview underneath. */}
-        <header className={`sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 py-4 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 ${saDark ? "px-4 sm:px-6 lg:px-8" : "px-8"}`}>
+        <header className={`sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 py-4 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 ${dark ? "px-4 sm:px-6 lg:px-8" : "px-8"}`}>
           <div className="flex min-w-0 items-center gap-4">
-            {saDark && (
+            {dark && (
               <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu"
                 className="-ml-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden dark:border-slate-700 dark:text-slate-300">
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" d="M4 7h16M4 12h16M4 17h16" /></svg>
               </button>
             )}
             {icon && (
-              <div className={`h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 ${saDark ? "hidden sm:flex" : "flex"}`}>
+              <div className={`h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 ${dark ? "hidden sm:flex" : "flex"}`}>
                 {icon}
               </div>
             )}
@@ -675,8 +704,8 @@ export function AppShell({
                   <span aria-hidden>›</span><span className="font-semibold text-slate-700 dark:text-slate-200">{crumb.navLabel}</span>
                 </nav>
               )}
-              <h1 className={`${saDark ? "text-2xl font-bold" : "text-xl font-semibold"} tracking-tight text-slate-900 dark:text-slate-50`}>{title}</h1>
-              {subtitle && <p className={`mt-0.5 text-sm text-slate-500 dark:text-slate-400 ${saDark ? "hidden sm:block" : ""}`}>{subtitle}</p>}
+              <h1 className={`${dark ? "text-2xl font-bold" : "text-xl font-semibold"} tracking-tight text-slate-900 dark:text-slate-50`}>{title}</h1>
+              {subtitle && <p className={`mt-0.5 text-sm text-slate-500 dark:text-slate-400 ${dark ? "hidden sm:block" : ""}`}>{subtitle}</p>}
             </div>
           </div>
           {/* The bell lives in the SHELL, not on any one page: an ERP submission finishes
@@ -705,7 +734,7 @@ export function AppShell({
           </div>
         </header>
         {user?.role === "super_admin" && <SystemAlertBanner />}
-        <main className={saDark ? "p-4 sm:p-6 lg:p-8" : "p-8"}>{children}</main>
+        <main className={dark ? "p-4 sm:p-6 lg:p-8" : "p-8"}>{children}</main>
       </div>
     </div>
   );
