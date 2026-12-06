@@ -279,15 +279,15 @@ def test_quotation_name_comes_from_the_document_forwarder_not_the_first_row(db_s
     assert "AIT" not in job.auto_erp_note
 
 
-def test_nothing_blocks_unmatched_customer_goes_with_the_first_option(db_session):
+def test_unmatched_quotation_is_left_empty_and_the_job_still_goes(db_session):
     job = _quotation_setup(db_session, None)
     with patch("app.core.auto_erp_match.ai_choose", return_value=None), patch(KICK) as kick:
         assert maybe_auto_submit(db_session, job) is True
     kick.assert_called_once()
     v = db_session.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
-                                               JobFieldValue.label_name == "Erp Entry Name").one().value
-    assert v == "AIT WORLDWIDE LOGISTICS INDIA PRIVATE LIMITED"
-    assert "check it in the ERP" in job.auto_erp_note
+                                               JobFieldValue.label_name == "Erp Entry Name").one_or_none()
+    assert v is None or not (v.value or "").strip()
+    assert "Erp Entry Name" not in job.auto_erp_note
 
 
 def test_a_missing_mandatory_document_makes_it_wait_under_missing_documents(db_session):

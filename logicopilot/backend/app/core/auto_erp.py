@@ -219,9 +219,8 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                 names = _quotation_master_names(db, job.group_id)
                 if names is not None:
                     opts = [o for o in opts if _quotation_name_key(o.get("value")) in names]
-                # The billing customer: matched from the forwarder on the documents first; only
-                # when nothing matches does it fall back to the first customer (below) - the
-                # job must still reach the ERP, where 4S corrects it.
+                # The billing customer: learned, else matched from the forwarder on the documents;
+                # nothing matching = left empty (below), 4S picks it in the ERP as today.
                 doc_q = val(_DOC_QUOTATION_LABELS)
                 # History first (party_learning QUOTATION): the quotation people clearly chose for
                 # documents naming this forwarder, when still in the master.
@@ -247,6 +246,10 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                     value, how = match_name(doc_name, opts, country, job.tenant_id)
                     if value:
                         how = f'{how} for "{doc_name}"'
+            if master.get("source") == "quotation_master" and not value:
+                # No learned / matched quotation: left EMPTY (2026-12-06, the user) - the ERP's
+                # quotation is optional, and a "first customer" guess was wrong more often than not.
+                continue
             if opts and not value:
                 value = next((str(o["value"]).strip() for o in opts if not is_junk(o.get("value"))), None)
                 how = ("no match on the documents - first option, check it in the ERP"
