@@ -144,6 +144,18 @@ case, no jargon a customs broker would not use.
 8. Nothing of the page's behaviour, permissions or data changed by a restyle.
 9. Knowledge Hub page updated in the same commit (team rule 1).
 
+## Pages moved onto the design system
+Existing pages move over in batches, most used first; a restyle never changes behaviour.
+
+| Batch | Pages | Status |
+|---|---|---|
+| 1 | Jobs workspace: New Jobs, Missing Documents, ERP Failed, ERP Submitted (Jobs list), Duplicate Jobs | done |
+| 2 | Productivity & Growth, Executive Dashboard, Live Job Monitoring, Manager / Operator dashboards | next |
+| 3 | Users, Masters, Master Data | |
+| 4 | Finance, Support, Sales pages | |
+| 5 | Super Admin pages | |
+| 6 | Job screen (with Mageshwar) | |
+
 ## Where in the code
 | What | Where |
 |---|---|
