@@ -3470,7 +3470,7 @@ export function TemplateCreationWizard() {
             </div>
           )}
 
-          <div className="rounded-lg border border-fuchsia-200 bg-fuchsia-50 p-3 text-sm dark:border-fuchsia-500/20 dark:bg-fuchsia-500/10">
+          <div className="rounded-lg border border-accent-200 bg-accent-50 p-3 text-sm dark:border-accent-500/20 dark:bg-accent-500/10">
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
@@ -3482,7 +3482,7 @@ export function TemplateCreationWizard() {
                   setCfPairedFieldId(first?.id ?? "");
                 }}
               />
-              <span className="text-fuchsia-800 dark:text-fuchsia-300">
+              <span className="text-accent-800 dark:text-accent-300">
                 <b>Pair with another field?</b><br />
                 <span className="text-xs">
                   Tick to let the operator pick between THIS field and another already-configured
@@ -3496,7 +3496,7 @@ export function TemplateCreationWizard() {
             {!!cfPairedFieldId && (
               <div className="mt-3 flex flex-col gap-3 pl-6">
                 <div>
-                  <label className="block text-xs font-medium text-fuchsia-900 dark:text-fuchsia-200">
+                  <label className="block text-xs font-medium text-accent-900 dark:text-accent-200">
                     Pair with
                   </label>
                   <select
@@ -3518,7 +3518,7 @@ export function TemplateCreationWizard() {
                   placeholder='e.g. "CTH — pick which one is right for this line"'
                 />
                 <div>
-                  <label className="block text-xs font-medium text-fuchsia-900 dark:text-fuchsia-200">
+                  <label className="block text-xs font-medium text-accent-900 dark:text-accent-200">
                     Also update these fields when picked (optional)
                   </label>
                   <div className="mt-1 flex flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">

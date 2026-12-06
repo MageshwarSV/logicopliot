@@ -159,6 +159,18 @@ Existing pages move over in batches, most used first; a restyle never changes be
 Every page now uses the logo colours (no indigo or sky as a main colour). Not changed on purpose: the
 printed forms (e-docket, docket forms, bond documents) and the Knowledge Hub's category tags.
 
+## Guardrails - keeping it consistent
+- **Design check** (`logicopilot/deploy/design-check.sh`, warning only): looks at the lines a change
+  ADDS and flags hex colours, old main colours (indigo / sky / fuchsia), `dark:` classes, hand-drawn
+  `<svg>` icons, the old icon set, hand-styled buttons and hand-built tables.
+  - `npm run design-check` - before handing a page over (checks `origin/main..HEAD`).
+  - `npm run design-debt` - what is left in the whole frontend from before the design system.
+  - `deploy.sh` runs it on the incoming commits and lists the warnings, like the docs warning.
+- **Design review (optional)**: for a new or redesigned page, a screenshot with **test data only**
+  is checked against this book and fixed before it is shown. Never real customer jobs.
+- Old hand-built buttons, tables and icons are swapped for the shared pieces when a page is next
+  changed (the "design debt" count goes down over time).
+
 ## Where in the code
 | What | Where |
 |---|---|

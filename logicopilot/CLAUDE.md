@@ -42,3 +42,5 @@ Every page in every portal follows the Cargora design system:
 - Only the sidebar colour, the portal name and the role's menu differ between portals.
 - A restyle never changes a page's behaviour, permissions or data.
 - A better design idea goes into the shared tokens / components, not into one page.
+- Before handing a page over, run `npm run design-check` in `frontend/` (logicopilot/deploy/design-check.sh) and clear its warnings
+  (`deploy.sh` lists the same warnings for incoming commits).

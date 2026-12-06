@@ -144,6 +144,13 @@ if [ -n "$NODOCS" ]; then
   echo "     rule: logicopilot/docs/knowledge/admin/writing-docs.md"
 fi
 
+# Design system team rule (Rule 4): new screen code uses the tokens and shared components.
+# A WARNING only - lists new lines in the incoming commits that break the design system.
+if [ -x logicopilot/deploy/design-check.sh ] || [ -f logicopilot/deploy/design-check.sh ]; then
+  DESIGN=$(bash logicopilot/deploy/design-check.sh "HEAD..origin/$BRANCH" 2>/dev/null)
+  case "$DESIGN" in "design: new lines"*) say "$DESIGN" ;; esac
+fi
+
 if [ "$CHECK" = "--check" ]; then
   say "AI model now: ${MODELS_BEFORE:-unknown}"
   MISSING="$(missing_model_lines)"

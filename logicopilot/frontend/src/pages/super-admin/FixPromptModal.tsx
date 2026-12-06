@@ -192,7 +192,7 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
             )}
 
             {suggestion && (
-              <section className="grid gap-3 rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 to-fuchsia-50/60 p-4 dark:border-violet-500/30 dark:from-violet-500/10 dark:to-fuchsia-500/5">
+              <section className="grid gap-3 rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 to-accent-50/60 p-4 dark:border-violet-500/30 dark:from-violet-500/10 dark:to-accent-500/5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-300">✦ AI suggestion · not saved</h3>
                   <span className="text-xs text-violet-700/80 dark:text-violet-300/80">

@@ -2157,7 +2157,7 @@ export function ErpScriptRecorderPage() {
                     }}
                     disabled={busy || !!branchCapture || !!rowCapture}
                     title="If / Else: look for a value on screen, then run the IF steps when it is there and the ELSE steps when it is not"
-                    className="shrink-0 whitespace-nowrap rounded-lg border border-fuchsia-200 px-2.5 py-1.5 text-xs font-medium text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-40 dark:border-fuchsia-500/40 dark:text-fuchsia-300 dark:hover:bg-fuchsia-500/10"
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-accent-200 px-2.5 py-1.5 text-xs font-medium text-accent-700 hover:bg-accent-50 disabled:opacity-40 dark:border-accent-500/40 dark:text-accent-300 dark:hover:bg-accent-500/10"
                   >
                     ⑂ If / Else
                   </button>
@@ -3025,7 +3025,7 @@ export function ErpScriptRecorderPage() {
               </span>
             </div>
             {s.action === "if_else" && (
-              <div className="ml-9 grid gap-2 rounded-lg border border-fuchsia-200 bg-fuchsia-50/40 p-2 text-xs dark:border-fuchsia-500/30 dark:bg-fuchsia-500/5 sm:grid-cols-2">
+              <div className="ml-9 grid gap-2 rounded-lg border border-accent-200 bg-accent-50/40 p-2 text-xs dark:border-accent-500/30 dark:bg-accent-500/5 sm:grid-cols-2">
                 {(["then", "else"] as const).map((ph) => {
                   const list = (ph === "then" ? s.then_steps : s.else_steps) ?? [];
                   const goto = ph === "then" ? s.then_goto : s.else_goto;
@@ -3517,10 +3517,10 @@ export function ErpScriptRecorderPage() {
         const isThen = branchCapture.phase === "then";
         const n = ((isThen ? bs.then_steps : bs.else_steps) ?? []).length;
         return (
-          <div className="fixed bottom-4 left-1/2 z-50 w-[42rem] -translate-x-1/2 rounded-xl border border-fuchsia-400 bg-white p-4 shadow-xl dark:bg-slate-900">
+          <div className="fixed bottom-4 left-1/2 z-50 w-[42rem] -translate-x-1/2 rounded-xl border border-accent-400 bg-white p-4 shadow-xl dark:bg-slate-900">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-fuchsia-800 dark:text-fuchsia-200">
+                <p className="text-sm font-semibold text-accent-800 dark:text-accent-200">
                   ⑂ Step {branchCapture.index + 1}: recording the {isThen ? "IF (found)" : "ELSE (not found)"} steps
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
@@ -3558,14 +3558,14 @@ export function ErpScriptRecorderPage() {
             <button
               type="button"
               onClick={() => setIfMode("field")}
-              className={`rounded-lg border px-2 py-2 text-xs font-medium ${ifMode === "field" ? "border-fuchsia-500 bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+              className={`rounded-lg border px-2 py-2 text-xs font-medium ${ifMode === "field" ? "border-accent-500 bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
             >
               A data field's value
             </button>
             <button
               type="button"
               onClick={() => setIfMode("literal")}
-              className={`rounded-lg border px-2 py-2 text-xs font-medium ${ifMode === "literal" ? "border-fuchsia-500 bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
+              className={`rounded-lg border px-2 py-2 text-xs font-medium ${ifMode === "literal" ? "border-accent-500 bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-300" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`}
             >
               Fixed text
             </button>
@@ -3590,7 +3590,7 @@ export function ErpScriptRecorderPage() {
             value={ifTimeout}
             onChange={(e) => setIfTimeout(e.target.value)}
           />
-          <p className="rounded-lg bg-fuchsia-50 px-3 py-2 text-[11px] text-fuchsia-900 dark:bg-fuchsia-500/10 dark:text-fuchsia-200">
+          <p className="rounded-lg bg-accent-50 px-3 py-2 text-[11px] text-accent-900 dark:bg-accent-500/10 dark:text-accent-200">
             Exact match: “Chennai” is not found in a list that only has “Chennai FTWZ”. After you
             confirm, the live screen is checked and recording starts on the branch it matches.
           </p>
