@@ -132,12 +132,38 @@ def _add_show_if(group, cfg: dict) -> None:
                     col["show_if"] = cond
 
 
+def _add_value_fixes(group, cfg: dict) -> None:
+    """Self-healing level 3: each column fed by a box with APPROVED value fixes carries them as
+    "value_fix" ({normalised refused value: value to send}), applied by excel_entry."""
+    from sqlalchemy.orm import object_session
+
+    db = object_session(group)
+    if db is None or not getattr(group, "id", None):
+        return
+    try:
+        from app.core.value_fixes import approved
+
+        fixes = approved(db, group.id)
+    except Exception:  # noqa: BLE001 - no fixes table yet (an old database): build as before
+        return
+    if not fixes:
+        return
+    sheets = cfg.get("sheets") if isinstance(cfg.get("sheets"), list) and cfg.get("sheets") else [cfg]
+    for container in sheets:
+        for col in container.get("columns") or []:
+            if isinstance(col, dict):
+                label = str(col.get("field") or "").split("@@")[0].strip()
+                if label in fixes:
+                    col["value_fix"] = fixes[label]
+
+
 def effective_config(group) -> dict:
     """The template's Excel config with the per-column conversions the rules call for."""
     cfg = copy.deepcopy(getattr(group, "excel_config", None) or {})
     if not cfg:
         return cfg
     _add_show_if(group, cfg)
+    _add_value_fixes(group, cfg)
     rules = effective_rules(group)
     if not rules:
         return cfg

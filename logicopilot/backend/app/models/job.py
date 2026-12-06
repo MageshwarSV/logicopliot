@@ -212,6 +212,10 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # listener at the end of this class, so every path that fails a job sets it, and a job that
     # fails again after a retry shows its latest failure. See migration s6erpfail01.
     erp_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Self-healing level 2 (app/core/failure_codes.py): the kind of the last ERP failure (e.g.
+    # value_rejected, login_dropped) and when it was decided - re-decided when erp_failed_at moves.
+    failure_code: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    failure_code_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The FIRST time this job was sent to the ERP - erp_submitted_at above is overwritten by
     # every retry. Stamped once by the listener below, never cleared (Production Support's
     # "delay since first sent to ERP").

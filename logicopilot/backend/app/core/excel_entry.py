@@ -579,6 +579,9 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
             # see _TRANSFORMS. Applied last, after every other source (literal, serial,
             # per-invoice, per-line, job-level), so it works the same regardless of where the
             # raw value came from.
+            if isinstance(col.get("value_fix"), dict):          # approved fixes (self-healing level 3),
+                from app.core.value_fixes import apply_value      # on the box's value as typed
+                val = apply_value(val, col["value_fix"])
             transform = (_TRANSFORMS.get(col.get("transform") or "")
                          or _RULE_TRANSFORMS.get(col.get("transform") or ""))
             if transform is not None:
@@ -617,6 +620,9 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
                 if not (_shown(col.get("show_if"), lbl) and _condition_met(col.get("only_if"))):
                     continue
                 val = str(st.get(lbl) or "")
+                if isinstance(col.get("value_fix"), dict):      # approved fixes (self-healing level 3)
+                    from app.core.value_fixes import apply_value
+                    val = apply_value(val, col["value_fix"])
                 transform = (_TRANSFORMS.get(col.get("transform") or "")
                              or _RULE_TRANSFORMS.get(col.get("transform") or ""))
                 if transform is not None:

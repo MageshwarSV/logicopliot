@@ -104,6 +104,51 @@ Alerts: **Print agent offline** (an agent with printers silent 10+ minutes, offi
 9:00-19:00 IST) and **Print failed** (after its retries). See
 [Office printing](/knowledge/p/modules/office-printing).
 
+## Self-healing level 1: auto-recover stuck jobs
+Switched on per customer in **Application Health > Alerts & SLA > Auto-recover stuck jobs** (off by
+default). Every 5 minutes the watchdog (`backend/app/core/stuck_watchdog.py`) looks for jobs stuck for
+**3 x their SLA** (reading / ERP):
+
+| Stuck where | First time | Again within 24 h |
+|---|---|---|
+| Reading documents, nothing running or waiting | put back on the extraction queue | back to **draft** (press Run extraction) + alert |
+| Reading documents, frozen in a phase | alert only - never a second copy | - |
+| ERP queue (GK2 / Final Approve), not running, not queued | queued again | **failed** with the reason + alert |
+| ERP, job already has its ERP job number | never run again: **failed** for a person | - |
+| ERP entry from the job screen (`processing`), not running | **failed** (as the manual unstick does) | - |
+
+Every action is in Activity as **Auto-recovered** (outcome requeued / gave_up / hung); anything it could
+not fix raises a "stuck job(s) need a person" alert. It never changes a value or the robot code; one
+process per side acts (Redis lock). Restart recovery at startup (`restart_resume.py`) is unchanged.
+
+## Self-healing level 2: failure codes and safe retry
+Every failed ERP job gets a **failure code** (`jobs.failure_code`, `backend/app/core/failure_codes.py`),
+read from what the run already wrote (reason + screen diagnosis) - the robot is not changed. Failures of
+the last 60 days are coded on the first pass; a job that fails again is coded again.
+
+| Kind | Codes | What happens |
+|---|---|---|
+| **Temporary** | ERP login dropped, server restarted mid-entry, ERP pop-up, robot stuck (no message), timeout | Retried by itself up to **2 times** (after 2 and 10 min) - only for customers ticked in **Alerts & SLA > Retry temporary ERP failures**, and only when the job has **no ERP job number** and **no ERP job register row** is matched to it |
+| **Needs a person** | ERP refused a value, entry stayed empty, already in the ERP, quotation not found, mandatory value missing, credit limit, no branch login, Excel could not be built, success not confirmed, stopped by hand | Never retried; the issue list shows the code and what to fix |
+
+A retry is exactly the desk's own **Retry** (same pre-flight checks); it is in Activity as **Auto-retried**
+and on the job's history. The Overview shows **ERP failures by type (last 7 days)**, so the next fix is
+chosen from the numbers.
+
+## Self-healing level 3: fix the data before sending
+Checks before sending were already in place: ERP column rules (country / currency / unit codes, allowed
+values, length by shipment type), the pre-send check and Auto ERP filling. Level 3 adds **value fixes
+learned from people** (`backend/app/core/value_fixes.py`, tables `value_fixes`, `value_fix_watches`):
+
+1. A job the ERP refused is **retried** -> each refused box and its value is noted.
+2. When that job has gone into the ERP (it has its ERP job number) and a person changed the box, a
+   **suggested fix** appears on its template: e.g. *Country of Origin: GERMANY -> DE*. Seen again = count up.
+3. The **SaaS Admin approves or retires** it in **ERP Field Configuration > Value fixes learned from
+   corrections**. Nothing is applied before approval.
+4. An approved fix changes **exactly that value** (case and spaces ignored) in that box's ERP column when
+   the Excel is built - before the column's own conversion and before the rules check - and the job's
+   history says which fixes were used.
+
 ## Business rules
 - **Support sees all customers** - it is a cross-tenant role with no tenant of its own. Reason: one desk supports every customer.
 - **Read-only except Retry.** Reason: the desk should fix stuck runs, not change customer data. Retry rules are enforced on the server, not just by hiding buttons.

@@ -13,7 +13,7 @@ class SupportActivity(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "support_activity"
 
-    # note | customer_call | handled | retry_erp | retry_extraction | alert
+    # note | customer_call | handled | retry_erp | retry_extraction | alert | auto_recover (watchdog)
     kind: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     tenant_id: Mapped[str | None] = mapped_column(
