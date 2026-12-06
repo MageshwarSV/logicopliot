@@ -399,7 +399,7 @@ export function AppRoutes() {
       <Route
         path="/tenant-admin/reports"
         element={
-          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
             <TenantReportsPage />
           </ProtectedRoute>
         }
@@ -407,7 +407,7 @@ export function AppRoutes() {
       <Route
         path="/tenant-admin/reports/user-jobs"
         element={
-          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
             <UserJobSummaryPage />
           </ProtectedRoute>
         }
@@ -765,11 +765,11 @@ export function AppRoutes() {
       {/* The live dashboard on an office TV: a screen link, no login, counts only. */}
       <Route path="/tv/:token" element={<TvPage />} />
       <Route path="/support/coverage" element={<ProtectedRoute allowedRoles={["support"]}><SupportCoveragePage /></ProtectedRoute>} />
-      <Route path="/tenant-admin/coverage" element={<ProtectedRoute allowedRoles={["tenant_admin"]}><TenantCoveragePage /></ProtectedRoute>} />
+      <Route path="/tenant-admin/coverage" element={<ProtectedRoute allowedRoles={["tenant_admin", "manager"]}><TenantCoveragePage /></ProtectedRoute>} />
       <Route
         path="/tenant-admin/live"
         element={
-          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
             <LivePage />
           </ProtectedRoute>
         }

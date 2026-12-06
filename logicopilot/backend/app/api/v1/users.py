@@ -348,6 +348,9 @@ def update_user(
     if actor.role == TENANT_ADMIN and user.role not in (OPERATOR, GK2, MANAGER):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant admins may only manage operator, GK2, or manager accounts")
 
+    if payload.role is not None and payload.role != user.role:
+        _change_tenant_role(db, user, payload, actor)
+
     if payload.email is not None:
         new_email = payload.email.strip()
         if new_email.lower() != user.email.lower():
@@ -464,6 +467,34 @@ def update_user(
     db.commit()
     db.refresh(user)
     return _user_out(user)
+
+
+def _change_tenant_role(db: Session, user: User, payload: UserUpdate, actor: User) -> None:
+    """A Tenant Admin moves one of their users between Gate Keeper 1 (operator), Gate Keeper 2
+    and Manager. Whatever the new role does not use is cleared, so the account behaves exactly
+    like one created with that role: a Manager keeps no modes or template assignments, an
+    Operator no operator list, a Gate Keeper 2 must be given at least one shipment mode. A
+    custom user type belongs to one base role, so it is dropped. Jobs already assigned to the
+    user stay as they are."""
+    from app.models.user_template import UserTemplateAssignment
+
+    new = payload.role
+    if actor.role != TENANT_ADMIN or new not in (OPERATOR, GK2, MANAGER):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="A user can be changed to Gate Keeper 1 (Operator), Gate Keeper 2 or Manager only.")
+    if new == GK2 and not (payload.modes or user.assigned_modes):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="A GK2 user needs at least one shipment mode to review.")
+    user.role = new
+    user.user_type_id = None
+    if new == MANAGER:
+        user.assigned_modes = None
+        user.assigned_operator_ids = None
+        db.query(UserTemplateAssignment).filter(UserTemplateAssignment.user_id == user.id).delete()
+        payload.modes = payload.modes or None                 # an empty list from the form is "none"
+        payload.template_ids = payload.template_ids or None
+    elif new == OPERATOR:
+        user.assigned_operator_ids = None
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

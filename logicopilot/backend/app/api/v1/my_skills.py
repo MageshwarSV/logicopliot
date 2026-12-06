@@ -4,7 +4,7 @@
 Only once the SaaS Admin has switched it on for the customer (Tenant.skills_customer_access, Skill
 Studio > Apply to jobs). Everything here is limited to the user's own company. Who does what:
 
-  Operator / GK2  create skills (typed, any language - the AI reads it), test their own, and send
+  Operator / GK2 / Manager  create skills (typed, any language - the AI reads it), test their own, and send
                   them to the company's Tenant Admin.
   Tenant Admin    creates and tests skills too, reviews the team's (send on to Cargora / send back),
                   asks Cargora to approve a skill, to use approved skills on new jobs, to switch a
@@ -57,7 +57,7 @@ from app.models.user import GK2, MANAGER, OPERATOR, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/my-skills", tags=["my skills"])
 _reader = require_role(TENANT_ADMIN, OPERATOR, GK2, MANAGER)
-_maker = require_role(TENANT_ADMIN, OPERATOR, GK2)
+_maker = require_role(TENANT_ADMIN, OPERATOR, GK2, MANAGER)
 _head = require_role(TENANT_ADMIN)
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ def _view(db: Session, r: SkillRule, t: Tenant, user: User, *, use: dict, notes:
     item = _rule_out(r, {s.id: s for s in db.query(Skill).all()}, {t.id: t.name}, _template_names(db))
     item["own"] = own
     item["mine"] = bool(own and r.taught_by_id == user.id)
-    item["can_work"] = bool(own and user.role in (TENANT_ADMIN, OPERATOR, GK2) and (user.role == TENANT_ADMIN or item["mine"]))
+    item["can_work"] = bool(own and user.role in (TENANT_ADMIN, OPERATOR, GK2, MANAGER) and (user.role == TENANT_ADMIN or item["mine"]))
     item["use"] = use.get(r.id, {"right": 0, "wrong": 0, "waiting": 0, "applied": 0})
     item["customer_applying"] = bool(r.active and item["origin"] in skill_apply.allowed_kinds(t))
     w = waiting.get(r.id)

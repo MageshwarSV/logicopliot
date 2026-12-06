@@ -41,13 +41,15 @@ def test_tenant_admin_sets_role_write_enabled_for_operator(client, db_session):
     assert resp.json()["role_write_enabled"] == {"operator": False}
 
 
-def test_role_write_enabled_rejects_manager_key(client, db_session):
+def test_role_write_enabled_accepts_manager_key(client, db_session):
+    """Since 2026-12-06 a Manager works jobs like Gate Keeper 1, with the same Write switch."""
     tenant = make_tenant(db_session)
     ta = make_user(db_session, role="tenant_admin", tenant=tenant, email="ta-rw2@example.com")
     login(client, ta.email)
 
     resp = client.patch(f"/api/v1/tenants/{tenant.id}", json={"role_write_enabled": {"manager": False}})
-    assert resp.status_code == 400
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["role_write_enabled"]["manager"] is False
 
 
 def test_role_write_enabled_merges_not_replaces(client, db_session):

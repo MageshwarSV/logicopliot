@@ -22,13 +22,14 @@ The full list is `ROLES` in `backend/app/models/user.py`.
 | `tenant_admin` | Tenant Admin | One customer | Super Admin | The customer's own admin: their users, user types, masters, reports | `/tenant-admin` |
 | `operator` | Gate Keeper 1 (Operator) | One customer | Tenant Admin | Works jobs: review, correct, submit; may retry a **failed** ERP run | `/operator` |
 | `gk2` | Gate Keeper 2 | One customer | Tenant Admin | Second approval before the ERP, only for the modes (and operators) assigned | `/jobs` |
-| `manager` | Manager | One customer | Tenant Admin | Reads every job in their company; **no write action anywhere** | `/manager` |
+| `manager` | Manager | One customer | Tenant Admin | Works **every job** of their company as Gate Keeper 1 does (correct, submit to the ERP, assign, Check Email, New Job, teach skills), plus Reports, User Job Summary, ERP Coverage and Live. The jobs open in their own tab (**Work as Operator** icon at the top) | `/manager` |
 | `admin` | Admin | Axiora (no tenant) | Super Admin | Jobs across every customer; no customer, template or user management | `/jobs` |
 | `saas_finance` | SaaS Finance | Axiora (no tenant) | Super Admin | Every customer's usage, billing and invoices, read-only, plus marking an invoice paid | `/saas-finance` |
 | `app_manager` | App login | One customer | Super Admin | The Cargora **Manager phone app** only; reaches no website page; limited to its assigned modes | (refused on the website) |
 | `support` | Production Support | Axiora (no tenant) | Super Admin | Every customer's jobs read-only, plus Retry on a failed job; the Support phone app | `/support` |
+| `sales` | Sales | Axiora (no tenant) | Super Admin | The Sales portal: leads and the free-source collecting agent | `/sales` |
 
-The cross-tenant roles are `super_admin`, `admin`, `saas_finance`, `support`
+The cross-tenant roles are `super_admin`, `admin`, `saas_finance`, `support`, `sales`
 (`CROSS_TENANT_ROLES`). The database enforces it: these roles **must** have no tenant, every
 other role **must** have one.
 
@@ -44,7 +45,7 @@ flowchart TD
     TA("Tenant Admin"):::people
     OP("Gate Keeper 1 - Operator"):::people
     G2("Gate Keeper 2"):::people
-    MG("Manager - read only"):::people
+    MG("Manager - works every job + reports"):::people
     APP("App login - Manager phone app"):::people
   end
   SA -- "creates" --> AD
@@ -62,7 +63,13 @@ flowchart TD
 A Tenant Admin can create their own types on **Masters** (for example "Supervisor"). Each type has
 a base role (operator, gk2 or manager) and its own **write allowed** switch. The user's real role is
 still the base role, so every permission check works unchanged; the type only adds a name and the
-write rule. A Tenant Admin can also set operator / gk2 users to read-only for the whole company.
+write rule. A Tenant Admin can also set operator / gk2 / manager users to read-only for the whole company.
+
+### Changing a user's role
+On **Users > Edit**, a Tenant Admin can move a user between Gate Keeper 1 (Operator), Gate Keeper 2
+and Manager. What the new role does not use is cleared: a Manager keeps no templates or modes, a
+Gate Keeper 2 must be given at least one template to review. A custom type is dropped with the
+old role. Jobs already assigned to the user stay assigned.
 
 ## Templates vs modes - who sees which jobs
 Two different fields, often confused:
@@ -116,14 +123,14 @@ This only hides screens. **The real check is always on the server** (`require_ro
 | SaaS Admin | Allow office printing per customer; everything below for any customer |
 | Tenant Admin | Agents, printers, automatic printing / cover sheet switches, every user's print settings |
 | Operator / GK2 / Admin | Send a job to an office printer from Print pages; see their own print setting |
-| Manager | See the printers in Print pages; cannot send |
+| Manager | Send a job to an office printer from Print pages, as an operator does |
 | Support | See every customer's printing health; Retry a failed print |
 
 ## Business rules
 - **One role per user.** Reason: simple, predictable access.
 - **Creation hierarchy**: Super Admin creates tenant admins, app logins, admins, finance and support users; Tenant Admin creates operators, GK2s and managers (or their custom types) in their own company only. Reason: customers manage their own staff; Axiora issues its own and paid logins.
 - **A tenant id sent by a Tenant Admin is ignored** - their own tenant is always used. Reason: no way to create users in another company.
-- **Manager is read-only everywhere.** Reason: a Manager asks GK1/GK2 to act.
+- **A Manager works jobs as Gate Keeper 1 does, on every job of the company** (since 2026-12-06; before, a Manager was read-only). Reason: in a small team the manager also does the work. Their Write switch on Masters works as for Gate Keeper 1; a custom type built on Manager that was saved before keeps Write off until it is switched on.
 - **GK2 and App logins must have at least one mode.** Reason: the mode list is their only scope; empty would mean nothing visible.
 - **A password set by someone else must be changed at first login** (`must_change_password`).
 - **Support reads only job pages** through admin-readable endpoints - never users, settings, templates or billing.

@@ -256,8 +256,9 @@ export function AppShell({
     return () => { alive = false; };
   }, [user?.role, location.pathname]);
 
+  // The jobs workspace tab (opened from Jobs / "Work as Operator"): an operator's menu, not the admin one.
   const tenantJobsWorkspace =
-    user?.role === "tenant_admin" &&
+    (user?.role === "tenant_admin" || user?.role === "manager") &&
     (location.pathname === "/jobs" || location.pathname === "/duplicate-jobs");
 
   const totalJobsCount = categoryCounts
@@ -373,13 +374,13 @@ export function AppShell({
             Dashboard
           </Link>
 
-          {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
+          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
             <Link to="/tenant-admin/live" className={navClass("/tenant-admin/live")}>
               <span className="relative flex h-4 w-4 items-center justify-center"><span className="h-2 w-2 rounded-full bg-emerald-500" /></span>
               Live
             </Link>
           )}
-          {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
+          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
             <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
               <ChartBarIcon className="h-4 w-4 shrink-0" />
               ERP Coverage
@@ -563,11 +564,25 @@ export function AppShell({
             </div>
           )}
 
-          {user?.role === "manager" && (
+          {/* Manager (2026-12-06): reports here; the job work opens in its own tab ("Work as
+              Operator" at the top, or Jobs below), where the menu is the operator's. */}
+          {user?.role === "manager" && !tenantJobsWorkspace && (
             <div className="mt-8">
-              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Workspace</h3>
+              <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Operations</h3>
               <div className="mt-2 space-y-1">
-                {jobCategoryLinks()}
+                <a href="/jobs?category=new" target="_blank" rel="noopener" title="Opens the jobs workspace in a new tab" className={NAV_INACTIVE}>
+                  <BriefcaseIcon />
+                  <span className="min-w-0 flex-1 truncate">Jobs <span className="text-[10px] opacity-60">↗</span></span>
+                  {totalJobsCount != null && (
+                    <CountBadge count={totalJobsCount} cls="bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" />
+                  )}
+                </a>
+                <Link to="/tenant-admin/reports" className={navClass("/tenant-admin/reports")}>
+                  <ChartBarIcon /> Reports
+                </Link>
+                <Link to="/tenant-admin/reports/user-jobs" className={navClass("/tenant-admin/reports/user-jobs")}>
+                  <ChartBarIcon /> User Job Summary
+                </Link>
                 {skillsLink()}
               </div>
             </div>
@@ -879,6 +894,13 @@ function AppLauncher({ role }: { role?: string }) {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
         <rect x="9" y="2" width="6" height="12" rx="3" />
         <path d="M5 11a7 7 0 0 0 14 0M12 18v4" />
+      </svg>
+    ) },
+    // The Manager works jobs as an operator does, in a tab of its own (2026-12-06).
+    { roles: ["manager"], path: "/jobs?category=new", label: "Work as Operator", glyph: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
+        <rect x="3" y="7" width="18" height="13" rx="2" />
+        <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" />
       </svg>
     ) },
   ].filter((a) => role && a.roles.includes(role));

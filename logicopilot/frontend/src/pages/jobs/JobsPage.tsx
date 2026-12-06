@@ -229,10 +229,10 @@ export function JobsPage() {
   // A Tenant Admin has no personal mode assignment, so the tabs never showed on their jobs
   // workspace (the one their "Jobs" link opens). They oversee every shipment type, so they get
   // all four - the same tab row an operator sees.
-  const modeTabModes =
-    user?.role === "tenant_admin" ? ["Air Export", "Air Import", "Sea Export", "Sea Import"] : assignedModes;
+  const overseesAll = user?.role === "tenant_admin" || user?.role === "manager";
+  const modeTabModes = overseesAll ? ["Air Export", "Air Import", "Sea Export", "Sea Import"] : assignedModes;
   const showModeTabs =
-    user?.role === "tenant_admin" ||
+    overseesAll ||
     ((user?.role === "operator" || user?.role === "gk2") && assignedModes.length > 0);
   const [activeModeTab, setActiveModeTab] = useState<string>("All");
   // A BL / HAWB is an import document. A user who only works export modes - or anyone looking
@@ -242,11 +242,12 @@ export function JobsPage() {
     (assignedModes.length > 0 && assignedModes.every(isExportMode)) ||
     (activeModeTab !== "All" && isExportMode(activeModeTab));
   const [savingEtaId, setSavingEtaId] = useState<string | null>(null);
-  const canEditEta = user?.role === "operator" || user?.role === "super_admin" || user?.role === "admin";
+  // A Manager works jobs as Gate Keeper 1 does (2026-12-06).
+  const canEditEta = ["operator", "manager", "super_admin", "admin"].includes(user?.role ?? "");
   // Who can assign a job to an operator — same roles the backend's PATCH /jobs/{id}/assign
   // accepts. Always editable, even after a job already has someone assigned — reassigning
   // just overwrites the previous value, there is no lock to work around.
-  const canAssign = user?.role === "operator" || user?.role === "super_admin" || user?.role === "admin";
+  const canAssign = ["operator", "manager", "super_admin", "admin"].includes(user?.role ?? "");
   const [operators, setOperators] = useState<User[]>([]);
   const [savingAssignId, setSavingAssignId] = useState<string | null>(null);
   // Quick filter — date range + customer. Lives here, not on the dashboard, so it only ever
@@ -1278,7 +1279,7 @@ export function JobsPage() {
               ))}
             </select>
           )}
-          {user?.role !== "gk2" && user?.role !== "manager" && (
+          {user?.role !== "gk2" && (
             <>
               <Button size="sm" variant="secondary" onClick={checkEmail} isLoading={checkingMail}>
                 <span className="inline-flex items-center gap-1.5"><MailIcon className="h-4 w-4" /> Check Email</span>

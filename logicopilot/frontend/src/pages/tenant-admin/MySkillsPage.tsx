@@ -184,7 +184,7 @@ export function MySkillsPage() {
 
   const role = data?.role || "";
   const head = role === "tenant_admin";
-  const maker = head || role === "operator" || role === "gk2";
+  const maker = head || role === "operator" || role === "gk2" || role === "manager";
   // Opening Skills (/my-skills, from the Cargora app) lands on Teach a skill for those who teach; Overview is /my-skills/overview.
   useEffect(() => {
     if (!seg && data?.allowed) navigate(maker ? "/my-skills/teach" : "/my-skills/overview", { replace: true });

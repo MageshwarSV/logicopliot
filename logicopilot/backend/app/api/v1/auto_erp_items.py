@@ -58,7 +58,7 @@ def item_options(job_id: str, key: str, db: Session = Depends(get_db),
 @router.post("/jobs/{job_id}/auto-erp-items/{key}/confirm")
 def confirm_item(job_id: str, key: str, db: Session = Depends(get_db),
                  scope: TenantScope = Depends(get_tenant_scope),
-                 user: User = Depends(require_write_access(OPERATOR, SUPER_ADMIN, ADMIN, GK2))) -> dict:
+                 user: User = Depends(require_write_access(OPERATOR, MANAGER, SUPER_ADMIN, ADMIN, GK2))) -> dict:
     from app.core.auto_erp_items import mark_confirmed
 
     job = _job(db, job_id, scope, user)

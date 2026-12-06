@@ -16,10 +16,10 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
 from app.models.tenant import Tenant
-from app.models.user import SUPER_ADMIN, SUPPORT, TENANT_ADMIN, User
+from app.models.user import MANAGER, SUPER_ADMIN, SUPPORT, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/coverage", tags=["erp coverage"])
-_who = require_role(SUPPORT, SUPER_ADMIN, TENANT_ADMIN)
+_who = require_role(SUPPORT, SUPER_ADMIN, TENANT_ADMIN, MANAGER)
 
 
 @router.get("")
@@ -27,7 +27,7 @@ def coverage(tenant_id: str | None = None, date_from: date | None = None, date_t
              db: Session = Depends(get_db), user: User = Depends(_who)) -> dict:
     from app.core import erp_job_register as reg
 
-    tid = user.tenant_id if user.role == TENANT_ADMIN else (tenant_id or "")
+    tid = user.tenant_id if user.role in (TENANT_ADMIN, MANAGER) else (tenant_id or "")
     if not tid or db.get(Tenant, tid) is None:
         raise HTTPException(status_code=404, detail="No such customer")
     latest = reg.latest_day(db, tid)

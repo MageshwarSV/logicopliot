@@ -22,7 +22,7 @@ type StatusFilter = "all" | "active" | "disabled";
 const USER_TYPES: { value: CreatableRole; label: string; tabLabel: string; description: string }[] = [
   { value: "operator", label: "Gate Keeper 1 (Operator)", tabLabel: "Gate Keeper 1", description: "Can review, validate and process jobs." },
   { value: "gk2", label: "Gate Keeper 2", tabLabel: "Gate Keeper 2", description: "Gives the final approval before a job goes to the ERP." },
-  { value: "manager", label: "Manager", tabLabel: "Manager", description: "Read-only view of every job across the organization." },
+  { value: "manager", label: "Manager", tabLabel: "Manager", description: "Works every job across the organization, plus reports." },
 ];
 
 const MODE_OPTIONS = ["Air Export", "Air Import", "Sea Export", "Sea Import"];

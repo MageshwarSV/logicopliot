@@ -19,14 +19,14 @@ from app.core import live_dashboard as ld
 from app.core.deps import get_db, require_role
 from app.models.dashboard_screen import DashboardScreen
 from app.models.tenant import Tenant
-from app.models.user import SUPER_ADMIN, TENANT_ADMIN, User
+from app.models.user import MANAGER, SUPER_ADMIN, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/live-dashboard", tags=["live dashboard"])
-_who = require_role(TENANT_ADMIN, SUPER_ADMIN)
+_who = require_role(TENANT_ADMIN, SUPER_ADMIN, MANAGER)
 
 
 def _tenant(db: Session, user: User, tenant_id: str | None) -> str:
-    tid = user.tenant_id if user.role == TENANT_ADMIN else (tenant_id or "")
+    tid = user.tenant_id if user.role in (TENANT_ADMIN, MANAGER) else (tenant_id or "")
     if not tid or db.get(Tenant, tid) is None:
         raise HTTPException(status_code=404, detail="No such customer")
     return tid

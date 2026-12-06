@@ -25,7 +25,7 @@ const USER_TYPES: { value: CreatableRole; label: string }[] = [
  *  accounts lives here (see the separate "Users" page for that). Every account of a type
  *  follows that type's rules; there is no per-account override. A custom type always borrows
  *  one of the three built-ins' underlying job access (own-job for Gate Keeper 1, the
- *  approval queue for Gate Keeper 2, tenant-wide read-only for Manager) — it only carries its
+ *  approval queue for Gate Keeper 2, every job of the company for Manager) — it only carries its
  *  own name and its own Write rule on top. */
 export function MastersPage() {
   const { user } = useAuth();
@@ -70,17 +70,14 @@ export function MastersPage() {
 
   const customId = customTypeIdOf(selectedType);
   const selectedCustom = customId ? userTypes.find((t) => t.id === customId) : undefined;
-  const baseRole: CreatableRole = selectedCustom ? selectedCustom.base_role : (selectedType as CreatableRole);
-  const isManager = baseRole === "manager";
   // Read is unconditional for every type - there is no "cannot even view" account here, so
   // that checkbox is always ticked and never editable. Write is the one real switch.
   const isWriteEnabled = selectedCustom
     ? selectedCustom.write_enabled
-    : !isManager && (roleWriteEnabled[selectedType] ?? true);
+    : (roleWriteEnabled[selectedType] ?? true);
   const typeLabel = selectedCustom ? selectedCustom.name : USER_TYPES.find((t) => t.value === selectedType)?.label ?? "";
 
   async function setWrite(write: boolean) {
-    if (isManager) return;
     setSaving(true);
     setError(null);
     try {
@@ -127,7 +124,7 @@ export function MastersPage() {
       const created = await userTypesApi.createUserType({
         name: newName.trim(),
         base_role: newBase,
-        write_enabled: newBase === "manager" ? false : newWrite,
+        write_enabled: newWrite,
       });
       setUserTypes((prev) => [...prev, created]);
       setSelectedType(`custom:${created.id}`);
@@ -201,16 +198,12 @@ export function MastersPage() {
                 </span>
               </label>
               <label
-                className={`${checkboxRow} ${
-                  isManager
-                    ? "border-slate-200 text-slate-400 dark:border-slate-700 dark:text-slate-500"
-                    : "border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300"
-                }`}
+                className={`${checkboxRow} border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300`}
               >
                 <input
                   type="checkbox"
                   checked={isWriteEnabled}
-                  disabled={isManager || saving}
+                  disabled={saving}
                   onChange={(e) => setWrite(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 disabled:opacity-60"
                 />
@@ -220,11 +213,9 @@ export function MastersPage() {
               </label>
             </div>
             <p className="mt-3 text-xs text-slate-400">
-              {isManager
-                ? "This type is always Read only, by design — it can never approve, edit, upload, or submit anything, and this cannot be changed here."
-                : isWriteEnabled
-                  ? `${typeLabel} accounts can view and act on jobs normally.`
-                  : `${typeLabel} accounts are locked to Read only in this tenant — every approve/upload/submit action is blocked, same as Manager.`}
+              {isWriteEnabled
+                ? `${typeLabel} accounts can view and act on jobs normally.`
+                : `${typeLabel} accounts are locked to Read only in this tenant — every approve/upload/submit action is blocked.`}
             </p>
             {selectedCustom && (
               <div className="mt-4 flex justify-end">
@@ -270,11 +261,10 @@ export function MastersPage() {
                 Decides how this type's accounts actually access jobs — the name is just a label on top.
               </p>
             </div>
-            <label className={`${checkboxRow} ${newBase === "manager" ? "border-slate-200 text-slate-400 dark:border-slate-700 dark:text-slate-500" : "border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300"}`}>
+            <label className={`${checkboxRow} border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300`}>
               <input
                 type="checkbox"
-                checked={newBase === "manager" ? false : newWrite}
-                disabled={newBase === "manager"}
+                checked={newWrite}
                 onChange={(e) => setNewWrite(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 disabled:opacity-60"
               />
