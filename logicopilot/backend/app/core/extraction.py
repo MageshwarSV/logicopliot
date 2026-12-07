@@ -26,10 +26,16 @@ from app.core.tariff_codes import TARIFF_CODE_SYNONYMS, is_tariff_code_field
 logger = logging.getLogger(__name__)
 
 MAX_VISION_PAGES = 6
-#: How many page pictures go into ONE line-item call. One, because a call holding several
-#: pages reads the first item table it finds and stops - see
-#: extract_document_rows_from_images for the measurement that settled this.
-VISION_PAGES_PER_CALL = 1
+#: How many page pictures go into ONE line-item call.
+#:
+#: This was 1 for a few hours on 7 Dec 2026, on a measurement that a repeat run destroyed.
+#: Reading a page at a time looked like it recovered a 4-page Allison invoice's lost rows
+#: (15 -> 46). Run three times on the SAME four pages it gives 91, 15 and 93 rows - and one
+#: call gives 30, 34 and 33. The model simply does not read that document the same way twice,
+#: and splitting the pages makes the swing WIDER, not narrower. A reading that lands anywhere
+#: between 15 and 93 rows is not a reading to build on, so this is back where it was until
+#: something actually steadies it.
+VISION_PAGES_PER_CALL = MAX_VISION_PAGES
 
 
 def _normalize(value: str | None) -> str:

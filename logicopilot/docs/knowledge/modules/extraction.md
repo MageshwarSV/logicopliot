@@ -165,32 +165,30 @@ The job narrows (1) to THIS customer once the consignee is known. The consignee 
 in the same run, so the first document read may not have it yet; until then any rule on the
 template is enough.
 
-### A multi-page item table is read a page at a time
+### This reading is not steady, and that is the real problem
 
-A document's line-item table is read from the page pictures. Sending several pages in ONE call
-looks cheaper, and is - but the model reads the first item table it finds and **stops**, and
-the continuation pages come back as nothing at all.
+A 4-page Allison invoice (JOB-F48C5F, and its copy on SIT) does not read the same way twice.
+The SAME four page images, through the SAME reader, three runs each (7 Dec 2026):
 
-Measured on JOB-F48C5F's 4-page Allison invoice (production, 7 Dec 2026, no Document AI
-involved):
+| | rows | with a material | with a quantity |
+|---|---|---|---|
+| one call, every page | 30 / 34 / 33 | 15 / 24 / 33 | 15 / 15 / 23 |
+| a page at a time | 91 / 15 / 93 | 44 / 15 / 92 | 42 / 15 / 42 |
 
-| how the pages are sent | rows |
-|---|---|
-| all 4 pages in one call | **15** - exactly what the job had |
-| page 3 on its own | 15 |
-| page 4 on its own | **31** - never returned by the one-call read |
-| a page at a time | **46** |
+Reading a page at a time was tried because one call looked like it stopped after the first
+item table (15 rows against 46 added up page by page). A repeat run destroyed that: splitting
+the pages makes the swing **wider**, 15 to 93. `VISION_PAGES_PER_CALL` is back to
+`MAX_VISION_PAGES` until something actually steadies this.
 
-Page 4 is the continuation of page 3's table. On its own it reads perfectly.
+Two things make this document hard, and both are measured:
 
-**It is not an orientation problem.** Page 4 is scanned sideways and still gives those 31 rows
-exactly as it is; turned, it gives 35 and starts misreading `SAE#3N` as `SAF#3N`. Turning the
-page helps the single-field reading (see `page_turn.py`), not this.
-
-So `VISION_PAGES_PER_CALL = 1`: a multi-page document is read a page at a time and the rows
-accumulate, which is what the over-6-page path already did. The same page images are sent
-either way and the images are what the call is charged for - only the instruction is repeated.
-A one-page document is unchanged.
+- **It is scanned sideways.** Read as it is, page 4 puts the PO number in the material column
+  (`86182453` instead of `29566063`) and misses most quantities; turned upright the same page
+  gives 28 of 28 rows with the right material and quantity. `page_turn.py` turns a page it can
+  judge, but its pixel check cannot read this one (ratio 1.137, inside its unsure band).
+- **Nothing cross-checks the count any more.** Document AI's own table row count used to say
+  "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
+  2026, so that signal is gone - along with the document text the crate rule depends on.
 
 ### ERP Branch: FTWZ decides itself
 

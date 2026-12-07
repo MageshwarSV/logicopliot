@@ -11409,19 +11409,13 @@ def run_extraction(
             # and used below as a third, independent source of truth for "how many rows are
             # there really" - the two LLM reads otherwise only ever argue with each other.
             detected_row_count = doc_table_row_count_cache.get(jd.id, 0)
-            # Whether to tell the reader about returnable-packaging crate lines. It used to be
-            # decided from the document's own text ("returnable packaging" printed on it), and
-            # that stopped working on 7 Dec 2026 when Document AI was switched off: a scanned
-            # invoice has no text layer, so the rule could never fire again and the crate rows
-            # quietly stopped being read. The customer's own Tenant Admin rules say it instead
-            # - a human stating this customer ships crates, which needs nothing read off the
-            # page. Narrowed to THIS customer once the consignee is known (it is extracted in
-            # this same run, so the first document may not have it yet); until then, any rule
-            # on the template is enough.
-            _who = returnable_defaults.job_consignee(db, job.id)
-            _returnable_expected = bool(
-                returnable_defaults.rules_for(_returnable_rules, _who) if _who
-                else _returnable_rules)
+            # The crate rule is decided by the document's own text (extraction._crates_expected).
+            # With Document AI off that text is empty on a scanned invoice, so the crate lines
+            # are NOT being read at the moment. Switching the rule on per CUSTOMER instead was
+            # tried on 7 Dec 2026 and withdrawn: it reaches every page, and a rule naming a
+            # MATERIAL column and a CONTAINER column wrecked an ordinary product page (31
+            # products read without it, 0 with it). To aim it at the crate page alone, the page
+            # reading has to be steady first - and today it is not (see VISION_PAGES_PER_CALL).
             if is_excel_doc:
                 # A long sheet is read in parts, each repeating the heading rows, then joined in
                 # order - one huge table in one call is where rows get dropped.
@@ -11441,7 +11435,7 @@ def run_extraction(
                                        job.reference, tdoc.name, len(rows), _items)
             elif not used_vision:
                 rows = _pf_rows(ocr_text, row_specs, detected_row_count or None,
-                                tenant_id=job.tenant_id, returnable=_returnable_expected)
+                                tenant_id=job.tenant_id)
                 # Line-item tables are the highest-error part of extraction: a table whose OCR
                 # text doesn't preserve visual column order can make the model silently drop or
                 # merge rows (see ROW_IS_A_PRODUCT in extraction.py) no matter how the prompt is
@@ -11454,8 +11448,7 @@ def run_extraction(
                 if image_paths and not is_standalone_group:
                     vision_rows = _pf_rows_img(
                         image_paths, row_specs, detected_row_count or None,
-                        tenant_id=job.tenant_id, doc_text=ocr_text,
-                        returnable=_returnable_expected)
+                        tenant_id=job.tenant_id, doc_text=ocr_text)
                     vision_broken = _row_read_looks_broken(vision_rows, row_labels)
                     text_broken = _row_read_looks_broken(rows, row_labels)
                     # Row counts can agree while the VALUES don't - see _row_sums_disagree for
@@ -11590,8 +11583,7 @@ def run_extraction(
                 # come back with a supplier and a total but no products at all.
                 rows = _pf_rows_img(
                     image_paths, row_specs, detected_row_count or None, model=model_override,
-                    tenant_id=job.tenant_id, doc_text=ocr_text,
-                    returnable=_returnable_expected)
+                    tenant_id=job.tenant_id, doc_text=ocr_text)
             if is_standalone_group and multi_marks[0].label_name == "container_number":
                 for r in rows:
                     if r.get("container_number"):
