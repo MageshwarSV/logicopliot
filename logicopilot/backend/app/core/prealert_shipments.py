@@ -253,7 +253,11 @@ def read_shipments(subject: str, body: str, hawbs: list[str], *,
                         "for anything the email does not state - never guess, never copy a "
                         "value from another shipment's row):\n"
                         "  hawb               House Air Waybill number (HAWB / HOUSEBILL_NO / House)\n"
-                        "  file_no            the forwarder's file / job number (FILE_NO)\n"
+                        "  file_no            the forwarder's file / job / document reference for THIS "
+                        "shipment (FILE_NO, INVOICE #, REF, DOC NO ...). When attachment names are "
+                        "listed, a value in this shipment's row that is an attachment's name "
+                        "(without .pdf) IS this field, whatever its column is called - e.g. INVOICE # "
+                        "22H0525778 with attachment 22H0525778.pdf\n"
                         "  mawb               Master Air Waybill number (MAWB / MASTERBILL_NO)\n"
                         "  origin             origin airport or place, exactly as written (e.g. HAN)\n"
                         "  destination        destination airport or place, exactly as written (e.g. BLR)\n"
@@ -312,8 +316,58 @@ def _first_text(blob: bytes, name: str, limit: int = 4000) -> str:
         return ""
 
 
+def _row_links(shipments: list[dict], files: list[tuple[str, bytes]], body: str, html: str) -> dict[int, str]:
+    """{attachment index: hawb} read straight off the mail's own table: a row that holds a
+    shipment's HAWB AND a value that is an attachment's name (without the extension) ties that
+    file to that shipment - whatever the column is called (INVOICE #, FILE NO, REF ...).
+
+    7 Dec 2026, Juniper pre-alerts (Expeditors): rows "22H0525778 | ... | 41L0156849", the
+    attachments 22H0525778.pdf / 22H0525777.pdf - the model did not take INVOICE # as the file
+    number, the PDFs print the HAWB only on later pages, so both were left out of both jobs.
+    Plain-text bodies are read a line at a time the same way."""
+    stems = {}
+    for i, (name, _blob) in enumerate(files):
+        stem = norm(re.sub(r"\.[A-Za-z0-9]{1,5}$", "", name or ""))
+        if len(stem) >= 6:
+            stems[i] = stem
+    if not stems:
+        return {}
+    hawb_keys = {norm(s["hawb"]): s["hawb"] for s in shipments if len(norm(s["hawb"])) >= 6}
+    rows: list[list[str]] = [[norm(c) for c in row] for table in _html_tables(html or "") for row in table]
+    rows += [[norm(tok) for tok in re.split(r"[\s|,;/]+", line)] for line in (body or "").splitlines()]
+    links: dict[int, str] = {}
+    for cells in rows:
+        cells = [c for c in cells if c]
+        row_hawbs = {hawb_keys[c] for c in cells if c in hawb_keys}
+        if len(row_hawbs) != 1:
+            continue
+        hawb = next(iter(row_hawbs))
+        for i, stem in stems.items():
+            if stem in cells and links.get(i, hawb) == hawb:
+                links[i] = hawb
+            elif stem in cells:
+                links[i] = ""            # two shipments claim it: not placed by this rule
+    return {i: h for i, h in links.items() if h}
+
+
+def _all_text(blob: bytes, name: str, max_pages: int = 60) -> str:
+    """The embedded text of the WHOLE PDF (up to max_pages) - for finding a shipment's number,
+    which a commercial invoice often prints only on a later page (the Juniper invoices: the HAWB
+    first appears past page 2). Free and instant like _first_text; "" for a scan or an image."""
+    if not name.lower().endswith(".pdf"):
+        return ""
+    try:
+        import fitz
+
+        with fitz.open(stream=blob, filetype="pdf") as doc:
+            return " ".join(doc[i].get_text() for i in range(min(max_pages, doc.page_count)))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def assign_attachments(shipments: list[dict], files: list[tuple[str, bytes]], *,
-                       tenant_id: str | None = None) -> tuple[dict[str, list[int]], list[int]]:
+                       tenant_id: str | None = None, body: str = "",
+                       html: str = "") -> tuple[dict[str, list[int]], list[int]]:
     """({hawb: [index into files]}, [indexes nobody could place]).
 
     Cheapest evidence first: the shipment's file / HAWB / MAWB number in the attachment's NAME,
@@ -324,11 +378,20 @@ def assign_attachments(shipments: list[dict], files: list[tuple[str, bytes]], *,
             for s in shipments}
     placed: dict[str, list[int]] = {s["hawb"]: [] for s in shipments}
     texts = [_first_text(blob, name) for name, blob in files]
+    row_links = _row_links(shipments, files, body, html)
     loose: list[int] = []
     for i, (name, _blob) in enumerate(files):
+        if i in row_links:                       # the mail's own table says whose it is
+            placed[row_links[i]].append(i)
+            continue
         hits = [h for h, ks in keys.items() if any(k in norm(name) for k in ks)]
         if len(hits) != 1:
             hits = [h for h, ks in keys.items() if any(k in norm(texts[i]) for k in ks)]
+        if len(hits) != 1:
+            # Not in the first pages: the whole document, still only when exactly ONE shipment's
+            # number is printed in it (an invoice naming both HAWBs stays for the model).
+            whole = norm(_all_text(files[i][1], name))
+            hits = [h for h, ks in keys.items() if any(k in whole for k in ks)]
         if len(hits) == 1:
             placed[hits[0]].append(i)
         else:
@@ -571,7 +634,8 @@ def plan_split(msg: email.message.Message, subject: str, body: str,
         return None
     hawbs, body_only = named_hawbs(msg, subject, body)
     if len(hawbs) >= 2:
-        shipments = read_shipments(subject, body, hawbs, tenant_id=tenant_id)
+        shipments = read_shipments(subject, body, hawbs, tenant_id=tenant_id,
+                                   file_names=[n for n, _ in files])
     elif len(files) >= 2:
         names = [n for n, _ in files]
         recs = read_shipments(subject, body, [], tenant_id=tenant_id, discover=True, file_names=names)
@@ -595,7 +659,8 @@ def plan_split(msg: email.message.Message, subject: str, body: str,
         logger.info("pre-alert %r names %d HAWBs but %d could be read from the body - not split",
                     (subject or "")[:80], len(hawbs), len(shipments))
         return None
-    placed, loose = assign_attachments(shipments, files, tenant_id=tenant_id)
+    placed, loose = assign_attachments(shipments, files, tenant_id=tenant_id, body=body,
+                                       html=_html_of(msg))
     if body_only:
         only = {norm(h) for h in body_only}
         dropped = [s["hawb"] for s in shipments if norm(s["hawb"]) in only and not placed.get(s["hawb"])]

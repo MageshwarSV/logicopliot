@@ -117,7 +117,10 @@ never shown again.
 
 **Pre-alert split.** One air pre-alert can list several HAWBs (in the subject after `//`, or in
 a table in the body). The AI reads one record per shipment. Each attachment is matched to its
-shipment by the number in its file name, then by its text, then by asking the model. Each
+shipment, in this order: **the mail's own table** (a row holding the shipment's HAWB and a value
+that is the attachment's name - INVOICE #, FILE NO, REF, whatever the column is called); the
+number in its file name; its text (first pages, then the whole PDF); and last, the model. An
+attachment none of these can place is left out rather than put in the wrong job. Each
 shipment then runs as if it were a separate mail. If a shipment has no Air Waybill attached, a
 one-page **Air Waybill (Pre-Alert)** PDF is built from the mail's own data.
 
