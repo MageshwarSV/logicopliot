@@ -20,6 +20,9 @@ SCREENS = ("Import Job", "Tracking", "ICEGATE Communicator")
 # own postback check of what was pressed - are let through for this one address.
 SEARCH_ONLY_PAGES = ("/modules/customclearing/icegatecommunicationnew.aspx",)
 MENU_PATH = {"Tracking": ("Custom Clearing", "Import"), "Import Job": ("Custom Clearing", "Import")}
+# Filters set before Search, per screen: ICEGATE Communicator opens on ONE of the customer's ICEGATE IDs (4S: the
+# air one); the blank first option = every ID (sea and air).
+SELECTS = {"ICEGATE Communicator": {"ddlIceGateId": "-1"}}
 # Import > Tracking is a stage diagram: a stage box opens the jobs at that stage
 THEN_CLICK = {"Tracking": "Assessment"}
 MODULE = "Customs - IMP"
@@ -137,15 +140,18 @@ READY_JS = r"""() => {
   const rows = [...document.querySelectorAll('td')].some(e => vis(e) && /\d{2}[-.][A-Za-z]{3}[-.]\d{4}/.test(e.innerText || ''));
   const pager = [...document.querySelectorAll('span, td, div')].some(e => vis(e) && e.children.length === 0
       && /^\s*Page\s*$/.test(e.innerText || ''));
-  return {spinner, ready: rows || pager}; }"""
+  return {spinner, ready: rows || pager, count: document.querySelectorAll('tr').length}; }"""
 
 
 def _wait_loaded(page, max_s: int = 60) -> float:
-    """Waits until the list is ready (READY_JS) - in any frame of any window; seconds waited."""
+    """Waits until the list is ready (READY_JS) AND its number of rows has stopped changing (the old list stays
+    on screen while the new one loads) - in any frame of any window; seconds waited."""
     t0 = time.time()
     page.wait_for_timeout(2000)
+    last, same = -1, 0
     while time.time() - t0 < max_s:
         spinner = ready = False
+        count = 0
         for pg in page.context.pages:
             for fr in pg.frames:
                 try:
@@ -153,10 +159,33 @@ def _wait_loaded(page, max_s: int = 60) -> float:
                 except Exception:  # noqa: BLE001
                     continue
                 spinner, ready = spinner or got.get("spinner"), ready or got.get("ready")
-        if ready and not spinner:
+                count += got.get("count") or 0
+        same = same + 1 if count == last else 0
+        last = count
+        if ready and not spinner and same >= 2:
             break
         page.wait_for_timeout(2000)
     return round(time.time() - t0, 1)
+
+
+def _set_selects(page, wanted: dict) -> dict:
+    """A filter drop-down to the given option value (filters only - a read)."""
+    done = {}
+    for sel_id, value in wanted.items():
+        for pg in page.context.pages:
+            for fr in pg.frames:
+                try:
+                    loc = fr.locator(f"select#{sel_id}")
+                    if loc.count() and loc.first.is_visible():
+                        loc.first.select_option(value=value, timeout=5000)
+                        done[sel_id] = value
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+            if sel_id in done:
+                break
+        page.wait_for_timeout(1500)                 # a drop-down may post back to refresh the screen
+    return done
 
 
 def _press_search(page) -> bool:
@@ -268,6 +297,9 @@ def look_lists(screens=SCREENS, *, branch: str = "Chennai", end_other_session: b
                     got["clicked"] = _click_menu(page, name)
                     page.wait_for_timeout(4000)
                     if got["clicked"]:
+                        if SELECTS.get(name):
+                            got["selects"] = _set_selects(page, SELECTS[name])
+                            _wait_loaded(page, 20)
                         if from_days:
                             got["from_date"] = _set_from_date(page, from_days)
                         got["searched"] = _press_search(page)
