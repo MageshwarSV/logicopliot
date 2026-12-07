@@ -1402,35 +1402,37 @@ _EXPORTER_LABELS = (
 )
 
 
-def _importer_label_keys(db: Session, group_id: str | None) -> tuple[str, ...]:
-    """The label names of the fields this IMPORT template shows as "Importer" on the job screen
-    (display_label), normalised the way _customer_name keys them - cached for the request.
+def _norm_label(text: str | None) -> str:
+    """A label the way _customer_name keys job values: lower case, letters and single spaces."""
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z ]+", " ", (text or "").lower())).strip()
 
-    The list column used to read the document's consignee, which is usually the importer but not
-    always (JOB-F48C5F: consignee "ALLISON TRANSMISSION INDIA PVT LTD", Importer "ALLISON
-    TRANSMISSION INDIA (EOU)"); the user wants the Importer the job screen shows (2026-12-07).
-    Air Import stores that box as "Consignee" shown as "Importer", so it is found by display name."""
-    cache = db.info.setdefault("_importer_keys_by_group", {})
-    if group_id not in cache:
+
+def _fields_shown_as(db: Session, group_id: str | None, shown: tuple[str, ...]) -> dict[str, str]:
+    """{label key: the template's own default value} for every field of this template whose
+    on-screen name (display_label, else its label) is one of `shown` - cached for the request.
+
+    Fields are found by what the job screen SHOWS, not their stored label: Air Import stores its
+    "Importer" box as "Consignee" and its "ERP Importer Name" box as "ERP Consignee Name"."""
+    cache = db.info.setdefault("_fields_shown_as", {})
+    ck = (group_id, shown)
+    if ck not in cache:
         from app.models.custom_field import CustomField
         from app.models.field_mark import FieldMark
         from app.models.template_document import TemplateDocument
 
-        def norm(text: str | None) -> str:
-            return re.sub(r"\s+", " ", re.sub(r"[^a-z ]+", " ", (text or "").lower())).strip()
-
-        keys: list[str] = []
+        found: dict[str, str] = {}
         if group_id:
-            cfs = db.query(CustomField.label_name, CustomField.display_label).filter(
+            cfs = db.query(CustomField.label_name, CustomField.display_label, CustomField.hardcoded_value).filter(
                 CustomField.group_id == group_id).all()
             doc_ids = [d for (d,) in db.query(TemplateDocument.id).filter(TemplateDocument.group_id == group_id).all()]
             marks = (db.query(FieldMark.label_name, FieldMark.display_label)
                      .filter(FieldMark.document_id.in_(doc_ids)).all() if doc_ids else [])
-            for label, shown in list(cfs) + list(marks):
-                if norm(shown) in ("importer", "importer name") and norm(label) not in keys:
-                    keys.append(norm(label))
-        cache[group_id] = tuple(keys)
-    return cache[group_id]
+            rows = [(lb, sh, dv) for lb, sh, dv in cfs] + [(lb, sh, None) for lb, sh in marks]
+            for label, display, default in rows:
+                if _norm_label(display or label) in shown:
+                    found.setdefault(_norm_label(label), (default or "").strip())
+        cache[ck] = found
+    return cache[ck]
 
 
 def _is_export_template(db: Session, group_id: str | None) -> bool:
@@ -1497,12 +1499,22 @@ def _customer_name(
     # Import template) should show nothing here until its consignee is a genuine per-job
     # reading (a mark or an AI field), rather than repeat a constant that tells two jobs
     # apart no better than a blank would.
-    if _is_export_template(db, job.group_id):
+    export = _is_export_template(db, job.group_id)
+    # 1. The ERP's own name chosen on this job - one spelling per customer (user, 2026-12-07:
+    # "ERP name first, if it cannot be found then the document name"). These boxes are hardcoded
+    # fields, so they count only when the job holds a value of its own, not the template default.
+    erp_shown = ("erp exporter name",) if export else ("erp importer name",)
+    for want, default in _fields_shown_as(db, job.group_id, erp_shown).items():
+        hit = by_label.get(want)
+        if hit and hit[0].strip().lower() != default.lower():
+            return _just_the_name(hit[0])
+    # 2. Else the name read off the documents.
+    if export:
         wanted = _EXPORTER_LABELS
     else:
         # The box the job screen shows as "Importer" first, exact match only; the consignee
         # fields below stay the fallback for a template without one.
-        for want in _importer_label_keys(db, job.group_id):
+        for want in _fields_shown_as(db, job.group_id, ("importer", "importer name")):
             hit = by_label.get(want)
             if hit and not hit[1]:
                 return _just_the_name(hit[0])
