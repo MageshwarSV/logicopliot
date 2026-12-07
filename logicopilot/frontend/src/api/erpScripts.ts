@@ -318,12 +318,15 @@ export async function recorderType(
   y: number,
   value: string,
   fieldLabel?: string,
+  sample?: string,
 ): Promise<RecorderResult> {
   const { data } = await apiClient.post<RecorderResult>(`/erp-scripts/${scriptId}/recorder/${sid}/type`, {
     x,
     y,
     value,
     field_label: fieldLabel ?? null,
+    // Typed when the template has no example for this field (a script with no template).
+    sample: sample || null,
   });
   return data;
 }
