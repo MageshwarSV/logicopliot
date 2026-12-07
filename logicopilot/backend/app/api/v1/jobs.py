@@ -11615,9 +11615,16 @@ def run_extraction(
             # and it needs no text on the page - which matters, since OCR_ENGINE=pdftext
             # leaves a scanned invoice with none. Whatever it returns, the product rows above
             # are already read and cannot be touched by it.
+            # The consignee is a COMPUTED field: at this point in the run, reading the
+            # documents, it usually does not exist yet, so narrowing to this customer here
+            # would skip the call on the very first document - which is what happened the
+            # first time this was wired. Any crate rule on the template is enough to ask;
+            # the call cannot hurt the product rows, so the cost of asking once too often is
+            # a call, not a wrong job.
             _who = returnable_defaults.job_consignee(db, job.id)
-            if (image_paths and not is_standalone_group
-                    and returnable_defaults.rules_for(_returnable_rules, _who)):
+            _crate_rules = (returnable_defaults.rules_for(_returnable_rules, _who) if _who
+                            else _returnable_rules)
+            if image_paths and not is_standalone_group and _crate_rules:
                 _crates = extract_returnable_rows_from_images(
                     image_paths, row_specs, model=model_override, tenant_id=job.tenant_id)
                 if _crates:
