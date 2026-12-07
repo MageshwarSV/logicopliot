@@ -50,6 +50,7 @@ from app.core.custom_page_filter import filter_pages_with_custom, get_active_cus
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
     better_rows,
+    rows_from_turned_pages,
     extract_returnable_rows_from_images,
     rows_look_thin,
     compare_values,
@@ -11628,7 +11629,22 @@ def run_extraction(
                     logger.warning("job %s, %s: first read was thin (%d row(s)) - read again, "
                                    "keeping %d row(s)", job.reference, tdoc.name, len(rows),
                                    len(picked))
-                    rows = picked
+                rows = picked
+                # STILL without its numbers after a second ask: the pages are lying on their
+                # side and telling the reader so (SIDEWAYS_PAGES, free) was not enough. Turn
+                # them and read once more - measured on JOB-F48C5F page 4, 21 quantities of
+                # 32 rows as it is against 28 of 28 turned. This is the only paid step in the
+                # chain and the last one: a document that reads cleanly never reaches it.
+                if rows_look_thin(rows, row_labels):
+                    turned = rows_from_turned_pages(
+                        image_paths, row_specs, detected_row_count or None,
+                        model=model_override, tenant_id=job.tenant_id)
+                    best = better_rows(turned, rows, row_labels)
+                    if best is turned:
+                        logger.warning("job %s, %s: read again with the pages turned - "
+                                       "%d row(s) instead of %d", job.reference, tdoc.name,
+                                       len(turned), len(rows))
+                    rows = best
 
             # The returnable-packaging crates, in a call of their own - never mixed into the
             # product prompt, which is what wrecked the product read when it was tried (31

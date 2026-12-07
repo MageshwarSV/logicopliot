@@ -995,6 +995,27 @@ def extract_returnable_rows_from_images(
     return out
 
 
+def rows_from_turned_pages(
+    image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
+    model: str | None = None, tenant_id: str | None = None,
+) -> list[dict[str, str | None]]:
+    """Read the line items again with every page turned a quarter.
+
+    The last resort for a page lying on its side, and it costs a call - so it is only ever
+    reached after a read that came back without its numbers, which is what that failure looks
+    like. Telling the reader about sideways pages (SIDEWAYS_PAGES) is tried first and is free.
+
+    Measured on JOB-F48C5F page 4: 32 rows with 21 quantities as it is, 28 rows with 28
+    quantities turned. ROW_RETRY_TURN is the one turn tried; a page lying the other way simply
+    does not read better, and the caller keeps what it already had.
+    """
+    turned = [t for t in (_turned_copy(p, ROW_RETRY_TURN) for p in image_paths) if t]
+    if not turned:
+        return []
+    return extract_document_rows_from_images(
+        turned, fields, expected_row_count, model=model, tenant_id=tenant_id)
+
+
 def rows_look_thin(rows: list[dict], labels: list[str]) -> bool:
     """Did this read come back too poor to trust?
 
