@@ -29,6 +29,8 @@
 !/logicopilot/whatsapp-worker/
 # The Cargora ERP extension (Chrome, on Live IMPEX) - load unpacked / packed for 4S's PCs.
 !/logicopilot/erp-extension/
+# Container Tracking - a self-contained module (its own database), liftable as a separate product.
+!/logicopilot/tracking/
 # Knowledge Hub pages (read by the backend, shown in Super Admin > Knowledge Hub).
 !/logicopilot/docs/
 # Team rules (docs-with-code etc.) read by every developer and Claude session.

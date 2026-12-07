@@ -15,6 +15,12 @@ CONF="${CARGORA_BACKUP_CONF:-/etc/cargora-backup.env}"
 # shellcheck disable=SC1090
 source "$CONF"
 : "${ENV_NAME:?}" "${DB_NAME:?}" "${S3_BUCKET:?}" "${S3_PREFIX:?}" "${DAILY_DAYS:?}"
+# A second database on the same server (e.g. Container Tracking's `tracking`): run the same script with
+# BACKUP_DB=tracking - same bucket and rules, its own file names and health key (<env>-<db>).
+if [[ -n "${BACKUP_DB:-}" && "${BACKUP_DB}" != "$DB_NAME" ]]; then
+  DB_NAME="$BACKUP_DB"
+  ENV_NAME="${ENV_NAME}-${BACKUP_DB}"
+fi
 MONTHLY_DAYS="${MONTHLY_DAYS:-0}"
 KEEP_LOCAL="${KEEP_LOCAL:-3}"
 LOCAL_DIR="${LOCAL_DIR:-/var/backups/cargora}"

@@ -213,6 +213,11 @@ if [ "$RUN_MIGRATIONS" = "1" ]; then
   say "4/6  database migrations"
   # Before the restart, never after: the new code must not start against an old schema.
   PYTHONPATH=. ./venv/bin/python -m alembic upgrade head 2>&1 | tail -4
+  # Container Tracking keeps its own database (logicopilot/tracking): migrated only once it is set up.
+  if grep -q "^TRACKING_DATABASE_URL=." "$APP/backend/.env" 2>/dev/null; then
+    echo "     tracking database:"
+    (cd "$APP/tracking/backend" && "$APP/backend/venv/bin/python" -m alembic -c alembic.ini upgrade head 2>&1 | tail -3)
+  fi
 else
   say "4/6  database migrations - skipped here (RUN_MIGRATIONS=0; another server runs them)"
 fi

@@ -1,0 +1,154 @@
+"""Tracking tables (the `tracking` database). Phase 1 = India side.
+
+tracked_containers   ONE row per real container + BL, shared by every customer tracking it - checked
+                     once, events fanned out (stage, next check, failures, ETA + where it came from)
+shipments            per customer (tenant_id): ERP job no., Cargora job id, BL / MBL, port, vessel,
+                     where it came from (cargora / erp_extension / register / manual / excel)
+shipment_containers  shipment <-> tracked container (size / type)
+events               IGM (no., date, line), INWARD, PORT_IN, PORT_OUT, CFS_IN, CFS_OUT (+ CFS code,
+                     terminal), source site, raw details; dedupe_key unique = never twice
+cfs_codes            CFS name <-> code
+site_checks          every site check: site, result, time taken, error (health + alerts)
+erp_writebacks       what to write into the ERP (IGM no./date, inward ...): only into an EMPTY box;
+                     pending | done | skipped | mismatch | failed
+tenant_settings      Container tracking on / off per customer (off by default)
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from tracking.db import Base
+
+EVENT_TYPES = ("IGM", "INWARD", "PORT_IN", "PORT_OUT", "CFS_IN", "CFS_OUT")
+STAGES = ("NEW", "WAIT_IGM", "WAIT_INWARD", "WAIT_PORT_IN", "WAIT_PORT_OUT", "WAIT_CFS_IN", "WAIT_CFS_OUT",
+          "DONE", "STOPPED")
+
+
+def _uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class _Stamps:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+
+class TrackedContainer(Base, _Stamps):
+    __tablename__ = "tracked_containers"
+    __table_args__ = (UniqueConstraint("container_no", "bl_key", name="uq_tracked_container_bl"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    container_no: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    bl_key: Mapped[str] = mapped_column(String(80), nullable=False, default="")       # normalised MBL or BL
+    bl_no: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    mbl_no: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    pod_code: Mapped[str] = mapped_column(String(10), nullable=False, default="")    # e.g. INMAA1
+    vessel: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    voyage: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    eta: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    eta_source: Mapped[str] = mapped_column(String(20), nullable=False, default="")   # document|user|vessel|estimate|carrier|igm
+    stage: Mapped[str] = mapped_column(String(20), nullable=False, default="NEW", index=True)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fail_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class Shipment(Base, _Stamps):
+    __tablename__ = "shipments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    erp_job_no: Mapped[str] = mapped_column(String(60), nullable=False, default="", index=True)
+    cargora_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    bl_no: Mapped[str] = mapped_column(String(80), nullable=False, default="", index=True)
+    mbl_no: Mapped[str] = mapped_column(String(80), nullable=False, default="", index=True)
+    pod_code: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    vessel: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    voyage: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    eta: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    eta_source: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    party_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")  # active | done | stopped
+    created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class ShipmentContainer(Base, _Stamps):
+    __tablename__ = "shipment_containers"
+    __table_args__ = (UniqueConstraint("shipment_id", "tracked_container_id", name="uq_shipment_container"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    shipment_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    tracked_container_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    size_type: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+
+
+class Event(Base, _Stamps):
+    __tablename__ = "events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tracked_container_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(12), nullable=False)
+    event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    igm_no: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    igm_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    line_no: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    cfs_code: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    terminal: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    source_site: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+
+
+class CfsCode(Base, _Stamps):
+    __tablename__ = "cfs_codes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    code: Mapped[str] = mapped_column(String(30), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    port_code: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class SiteCheck(Base):
+    __tablename__ = "site_checks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False, index=True)
+    site: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    tracked_container_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    result: Mapped[str] = mapped_column(String(12), nullable=False)          # found | not_yet | error
+    seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class ErpWriteback(Base, _Stamps):
+    __tablename__ = "erp_writebacks"
+    __table_args__ = (UniqueConstraint("shipment_id", "field", "value", name="uq_erp_writeback"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    shipment_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    erp_job_no: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    field: Mapped[str] = mapped_column(String(30), nullable=False)          # igm_no | igm_date | line_no | inward_date
+    value: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class TenantSettings(Base, _Stamps):
+    __tablename__ = "tenant_settings"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

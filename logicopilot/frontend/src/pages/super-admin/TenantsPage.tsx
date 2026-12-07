@@ -15,7 +15,8 @@ import { AutoErpSettingsPanel } from "../../components/AutoErpSettingsPanel";
 import { PrintingSettingsPanel } from "../../components/PrintingSettingsPanel";
 import { WhatsAppReportsPanel } from "../../components/WhatsAppReportsPanel";
 import { ErpExtensionPanel } from "../../components/ErpExtensionPanel";
-import { MessageCircle, Puzzle } from "lucide-react";
+import { TrackingSettingsPanel } from "../../modules/tracking/TrackingSettingsPanel";
+import { Container, MessageCircle, Puzzle } from "lucide-react";
 import * as tenantsApi from "../../api/tenants";
 import * as usersApi from "../../api/users";
 import type { Tenant } from "../../types/tenant";
@@ -89,9 +90,9 @@ const selectCls = "h-10 rounded-xl border border-slate-200 bg-white pl-3 pr-8 te
 
 /** One row's "⋮" menu - opened in a portal at the button's position, so the table's scroll box
  *  never clips it. */
-function RowMenu({ tenant, busy, onEdit, onUsers, onIrn, onAutoErp, onPrinting, onWhatsApp, onExtension, onToggle, onDelete }: {
+function RowMenu({ tenant, busy, onEdit, onUsers, onIrn, onAutoErp, onPrinting, onWhatsApp, onExtension, onTracking, onToggle, onDelete }: {
   tenant: Tenant; busy: boolean; onEdit: () => void; onUsers: () => void; onIrn: () => void; onAutoErp: () => void;
-  onPrinting: () => void; onWhatsApp: () => void; onExtension: () => void; onToggle: () => void; onDelete: () => void;
+  onPrinting: () => void; onWhatsApp: () => void; onExtension: () => void; onTracking: () => void; onToggle: () => void; onDelete: () => void;
 }) {
   const [pos, setPos] = useState<{ top: number; right: number; up: boolean } | null>(null);
   const btn = useRef<HTMLButtonElement | null>(null);
@@ -131,6 +132,7 @@ function RowMenu({ tenant, busy, onEdit, onUsers, onIrn, onAutoErp, onPrinting, 
             <button role="menuitem" className={item} onClick={act(onPrinting)}><PrinterIcon className="h-4 w-4 text-slate-400" /> Printing settings</button>
             <button role="menuitem" className={item} onClick={act(onWhatsApp)}><MessageCircle className="h-4 w-4 text-slate-400" /> WhatsApp reports</button>
             <button role="menuitem" className={item} onClick={act(onExtension)}><Puzzle className="h-4 w-4 text-slate-400" /> ERP extension</button>
+            <button role="menuitem" className={item} onClick={act(onTracking)}><Container className="h-4 w-4 text-slate-400" /> Container tracking</button>
             <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
             <button role="menuitem" className={`${item} ${tenant.is_active ? "text-amber-700 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`} onClick={act(onToggle)}>
               {tenant.is_active ? <PauseIcon className="h-4 w-4" /> : <CheckCircleIcon className="h-4 w-4" />} {tenant.is_active ? "Disable tenant" : "Enable tenant"}
@@ -162,6 +164,7 @@ export function TenantsPage() {
   const [printTenant, setPrintTenant] = useState<Tenant | null>(null);
   const [waTenant, setWaTenant] = useState<Tenant | null>(null);
   const [extTenant, setExtTenant] = useState<Tenant | null>(null);
+  const [trkTenant, setTrkTenant] = useState<Tenant | null>(null);
   const [irnLinkBusy, setIrnLinkBusy] = useState(false);
   const [irnLinkCopied, setIrnLinkCopied] = useState(false);
 
@@ -333,7 +336,7 @@ export function TenantsPage() {
   );
   const menu = (t: Tenant) => (
     <RowMenu tenant={t} busy={irnLinkBusy} onEdit={() => setEditTenant(t)} onUsers={() => setUsersOfTenant(t)} onIrn={() => handleShowIrnLink(t)}
-      onAutoErp={() => setAutoErpTenant(t)} onPrinting={() => setPrintTenant(t)} onWhatsApp={() => setWaTenant(t)} onExtension={() => setExtTenant(t)}
+      onAutoErp={() => setAutoErpTenant(t)} onPrinting={() => setPrintTenant(t)} onWhatsApp={() => setWaTenant(t)} onExtension={() => setExtTenant(t)} onTracking={() => setTrkTenant(t)}
       onToggle={() => handleToggleActive(t)} onDelete={() => handleDeleteTenant(t)} />
   );
   const sortHead = (key: SortKey, label: string, cls = "") => (
@@ -566,6 +569,11 @@ export function TenantsPage() {
       <Modal open={extTenant !== null} onClose={() => setExtTenant(null)}
         title={`ERP extension${extTenant ? ` · ${extTenant.name}` : ""}`} maxWidth="max-w-3xl">
         {extTenant && <ErpExtensionPanel tenantId={extTenant.id} canAllow />}
+      </Modal>
+
+      <Modal open={trkTenant !== null} onClose={() => setTrkTenant(null)}
+        title={`Container tracking${trkTenant ? ` · ${trkTenant.name}` : ""}`} maxWidth="max-w-2xl">
+        {trkTenant && <TrackingSettingsPanel tenantId={trkTenant.id} />}
       </Modal>
 
       <Modal open={irnLinkTenant !== null} onClose={() => setIrnLinkTenant(null)} title="IRN Pending link">
