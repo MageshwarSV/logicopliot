@@ -476,6 +476,8 @@ def tracking_erp_look(
     older_than_days: int = typer.Option(0, help="The job list's date range: jobs older than this"),
     span_days: int = typer.Option(60, help="... over this many days"),
     accept_portal_prompt: bool = typer.Option(False, "--accept-portal-prompt", help="OK on the spare user's own other-session prompt"),
+    end_other_session: bool = typer.Option(False, "--end-other-session",
+                                           help="At login: OK on 'kill the other session?' (the spare user's own old session)"),
 ) -> None:
     """Container Tracking T12: with the spare read-only login, open the job, click its Tracking (milestones)
     and Icegate (ICEGATE messages) tabs, keep a screenshot + the lists' text of each, close the job with its
@@ -489,6 +491,7 @@ def tracking_erp_look(
     try:
         rep = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
                              discover=False, accept_portal_prompt=accept_portal_prompt, branch=branch,
+                             end_other_session=end_other_session,
                              show_me=look_step([x.strip() for x in tabs.split(",") if x.strip()]))
         look = rep.get("show_me") or {}
         for tab in look.get("tabs", []):
