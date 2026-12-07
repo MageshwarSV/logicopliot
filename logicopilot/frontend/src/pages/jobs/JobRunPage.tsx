@@ -8,6 +8,7 @@ import { ErpFixCard } from "./ErpFixCard";
 import { LiveErpCheck } from "./LiveErpCheck";
 import { getJobErpCheck, getMasterList, type MasterEntry } from "../../api/erpRules";
 import { formatDateTime } from "../../utils/dateTime";
+import { Pill } from "../../components/ui/StatusBadge";
 import { createPortal } from "react-dom";
 import { ModeIcon } from "../../components/ModeIcon";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -3960,6 +3961,27 @@ export function JobRunPage() {
           {/* The last entry failed. Say what was rejected, point at the red field, and make the
               retry obvious — it re-runs the ERP script with the corrected values, WITHOUT
               re-extracting the documents, so a fixed value is all that changes. */}
+          {/* ERP error code (Production Support's failure codes, 2026-12-07): the run that failed
+              now, for every kind of failure - the fix card and the red box below say what to
+              correct - and every earlier ERP failure, which stays after the job went through. */}
+          {entryFailed && job.erp_failure_label && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+              <span className="font-medium">ERP error code:</span>
+              <Pill tone="rose">{job.erp_failure_label}</Pill>
+              {job.erp_failure_fix && <span className="text-xs text-slate-500">{job.erp_failure_fix}</span>}
+            </div>
+          )}
+          {(job.erp_failure_history?.length ?? 0) > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="font-medium text-slate-600">Earlier ERP failures:</span>
+              {job.erp_failure_history!.map((f, i) => (
+                <span key={i} className="inline-flex items-center gap-1" title={f.reason}>
+                  <Pill tone="slate">{f.label}</Pill>
+                  {f.at ? formatDateTime(f.at) : ""}
+                </span>
+              ))}
+            </div>
+          )}
           {!job.erp_help?.items?.length && liveErpItems.length > 0 && (
             <LiveErpCheck items={liveErpItems} onFix={canEditValues ? fixErpItem : undefined} />
           )}

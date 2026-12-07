@@ -454,6 +454,12 @@ class JobDetailOut(BaseModel):
     erp_diagnosis: str | None = None
     # The ERP refused the Excel import: what to fix, per Cargora box (erp_rejection.build_help).
     erp_help: dict | None = None
+    # ERP error code (Production Support's failure codes) of the run that failed now, and every
+    # earlier ERP failure of this job with its code - see jobs._erp_failure_codes.
+    erp_failure_code: str | None = None
+    erp_failure_label: str | None = None
+    erp_failure_fix: str | None = None
+    erp_failure_history: list[dict] = []
     # See JobOut.category.
     category: str = "new"
     # A human confirming the AI/ERP automation actually submitted this job - see
