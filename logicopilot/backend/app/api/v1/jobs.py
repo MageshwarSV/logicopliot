@@ -11615,6 +11615,17 @@ def run_extraction(
                         "a real standalone container number",
                         tdoc.name, before - len(rows),
                     )
+            # A row with nothing in ANY field is not a line item - it is the reader padding
+            # out a table it could not read. Dropping them here, before they are written, is
+            # what keeps them off the declaration: a page of a packing list that holds no
+            # table at all came back as 46 blank rows on SIT (7 Dec 2026), and every one of
+            # them would have been a line on the job. Counted in the log so a document that
+            # produces a lot of them is still visible.
+            _blank = [r for r in rows if not any((v or "").strip() for v in r.values())]
+            if _blank:
+                rows = [r for r in rows if any((v or "").strip() for v in r.values())]
+                logger.warning("job %s, %s: dropped %d empty row(s) the reader returned",
+                               job.reference, tdoc.name, len(_blank))
             logger.warning(
                 "multi-value on %s: %d row(s) from %s",
                 tdoc.name, len(rows), "page images" if used_vision else "OCR text",
