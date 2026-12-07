@@ -876,14 +876,28 @@ RETURNABLE_PACKAGING_ROWS = (
 _RETURNABLE_TABLE = re.compile(r"returnable\s+(?:packaging|packing|crates?|containers?)", re.I)
 
 
-def _returnable_rows_rule(doc_text: str | None) -> str:
-    """RETURNABLE_PACKAGING_ROWS, but only for a document that actually prints such a table.
+def _returnable_rows_rule(doc_text: str | None, configured: bool = False) -> str:
+    """RETURNABLE_PACKAGING_ROWS, but only where such a table is actually expected.
 
-    doc_text is the document's own OCR / PDF text. Empty or None - what a caller with no text
-    at all passes - gives "", leaving the prompt exactly as it was before this rule existed.
-    That way the worst case is the old behaviour (the crates are missed, as they always were)
-    rather than a rule about a table that may not be there reaching an ordinary line-item read.
+    TWO ways to know, and either is enough:
+
+    `configured` - this job's customer has returnable-packaging rules set up for them in
+    Tenant Admin. That is a deliberate statement by a human that this customer ships crates,
+    and it needs nothing read off the page at all.
+
+    `doc_text` - the document's own text prints "returnable packaging". This was the only
+    test until 7 Dec 2026, and on that day it silently stopped working everywhere: Document AI
+    was switched off (OCR_ENGINE=pdftext), and a scanned invoice has no text layer, so 92% of
+    documents now arrive with no text whatsoever. The rule could never fire again, and the
+    crate lines quietly stopped being read.
+
+    Still deliberately NOT unconditional. This is one shared row prompt, and adding a rule
+    about a table that is not there costs real accuracy on ordinary line items - measured when
+    it was first written: the live prompt read 9 of 9 product rows stably, the always-on
+    candidate swapped material codes on 4 of 9.
     """
+    if configured:
+        return RETURNABLE_PACKAGING_ROWS
     return RETURNABLE_PACKAGING_ROWS if doc_text and _RETURNABLE_TABLE.search(doc_text) else ""
 
 
@@ -902,7 +916,7 @@ def _row_count_hint(expected_row_count: int | None) -> str:
 
 def extract_document_rows(
     ocr_text: str, fields: list[dict], expected_row_count: int | None = None,
-    model: str | None = None, tenant_id: str | None = None,
+    model: str | None = None, tenant_id: str | None = None, returnable: bool = False,
 ) -> list[dict[str, str | None]]:
     """Pull a REPEATING table out of a document: one dict per row, aligned across fields.
 
@@ -984,7 +998,7 @@ def extract_document_rows(
                         "Each row object uses exactly the requested field names. "
                         "CRITICAL: one object per PHYSICAL ROW of the table — values in the same "
                         "object must come from the same row. " + ROW_IS_A_PRODUCT
-                        + _returnable_rows_rule(ocr_text)
+                        + _returnable_rows_rule(ocr_text, returnable)
                         + "Use null for a field a row does not "
                         "have. Do NOT include the TOTAL/summary row. Do NOT merge rows. Do NOT "
                         "invent rows. If the document has no repeating table, return an empty list."
@@ -1163,6 +1177,7 @@ def extract_document_fields_from_images(
 def extract_document_rows_from_images(
     image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
     model: str | None = None, tenant_id: str | None = None, doc_text: str | None = None,
+    returnable: bool = False,
 ) -> list[dict[str, str | None]]:
     """Vision fallback for a LINE-ITEM TABLE. Same contract as extract_document_rows, including
     expected_row_count (see its docstring there) - None reproduces the exact prompt this
@@ -1214,7 +1229,8 @@ def extract_document_rows_from_images(
             # many of those rows are its own, so (like the text path) it is not passed down.
             collected.extend(
                 extract_document_rows_from_images(batch, fields, model=model,
-                                                 tenant_id=tenant_id, doc_text=doc_text)
+                                                 tenant_id=tenant_id, doc_text=doc_text,
+                                                 returnable=returnable)
             )
         return collected
 
@@ -1230,7 +1246,7 @@ def extract_document_rows_from_images(
                     'appear, as a JSON object: {"rows": [ {field: value}, ... ]}. CRITICAL: one object per '
                     "PHYSICAL ROW — values in the same object must come from the same row. "
                     + ROW_IS_A_PRODUCT
-                    + _returnable_rows_rule(doc_text)
+                    + _returnable_rows_rule(doc_text, returnable)
                     + "Use null for a field a row does not have. Do NOT include the TOTAL/summary "
                     "row. Do NOT merge rows. Do NOT invent rows."
                     + LETTERS_ARE_NOT_DIGITS

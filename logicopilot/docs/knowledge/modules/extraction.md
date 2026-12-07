@@ -143,6 +143,28 @@ new description without a rule of its own.
 **Preview a crate line** on that screen runs the rules through the same code a job runs them
 through, so the screen cannot show one thing and the job produce another.
 
+### Returnable crates: the customer's own setup switches the rule on
+
+The crate rows (above) are read only where such a table is expected - this is one shared row
+prompt, and a rule naming a MATERIAL and a CONTAINER column costs real accuracy on ordinary
+line items when it is not wanted (measured: 9 of 9 product rows stable with the live prompt,
+4 of 9 swapped with the rule always on).
+
+Two ways to know it is wanted, and **either is enough**:
+
+1. the customer has **returnable-packaging rules set up in Tenant Admin** - a human stating
+   this customer ships crates, which needs nothing read off the page;
+2. the document's own text prints "returnable packaging".
+
+(2) was the only test until 7 Dec 2026, and on that day it silently stopped working
+everywhere. Document AI was switched off (`OCR_ENGINE=pdftext`) and a scanned invoice has no
+text layer, so **92% of documents arrive with no text at all** (101 documents checked, 8 still
+had text). The rule could never fire again and the crate lines quietly stopped being read.
+
+The job narrows (1) to THIS customer once the consignee is known. The consignee is extracted
+in the same run, so the first document read may not have it yet; until then any rule on the
+template is enough.
+
 ### A multi-page item table is read a page at a time
 
 A document's line-item table is read from the page pictures. Sending several pages in ONE call

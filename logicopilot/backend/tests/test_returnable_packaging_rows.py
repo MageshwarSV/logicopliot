@@ -8,8 +8,9 @@ on 9 runs out of 9, while the same prompt carrying the paragraph swapped item_ma
 Customer Part code on 4 of 9 runs of that same document - a rule naming a MATERIAL column and a
 CONTAINER column does not stay inside its own table.
 
-So the paragraph is not in the shared constant. It is added to the prompt only for a document
-whose own text prints such a table, and these tests hold that line.
+So the paragraph is not in the shared constant. It is added only where such a table is
+actually expected - the customer's own Tenant Admin rules say so, or the document's own
+text prints one - and these tests hold that line.
 """
 from app.core.extraction import (
     RETURNABLE_PACKAGING_ROWS,
@@ -80,3 +81,26 @@ def test_each_column_is_claimed_by_its_own_heading():
     assert "never the crate row's quantity" in rule
     # ...and the main table must be left untouched by all of it.
     assert "MAIN item table is never read using this paragraph" in rule
+
+
+# ------------------- the customer's own setup decides it, not the document's text (7 Dec 2026)
+
+def test_a_configured_customer_gets_the_crate_rule_with_no_text_at_all():
+    """Document AI off means a scanned invoice has NO text - the rule must still fire."""
+    assert _returnable_rows_rule(None, configured=True)
+    assert _returnable_rows_rule("", configured=True)
+    assert _returnable_rows_rule("nothing about crates here", configured=True)
+
+
+def test_the_document_text_still_decides_it_when_nobody_configured_anything():
+    """Unchanged for every customer with no rules set up."""
+    assert _returnable_rows_rule("DETAILS OF RETURNABLE PACKAGING:", configured=False)
+    assert _returnable_rows_rule("an ordinary invoice", configured=False) == ""
+    assert _returnable_rows_rule(None, configured=False) == ""
+
+
+def test_the_rule_is_still_not_unconditional():
+    """One shared row prompt: an unconfigured customer with no such table is left alone, which
+    is what kept ordinary product rows accurate (9 of 9 stable, vs 4 of 9 swapped when the
+    rule was always on)."""
+    assert _returnable_rows_rule("", False) == ""
