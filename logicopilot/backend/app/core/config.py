@@ -174,6 +174,9 @@ class Settings(BaseSettings):
     # WhatsApp BI Snapshots (app/core/bi_queue.py, logicopilot/whatsapp-worker/). The worker
     # authenticates to /internal/wa with this secret (empty = the feature cannot connect).
     whatsapp_worker_secret: str = ""
+    # Container Tracking module (logicopilot/tracking): its OWN database - the `tracking` database on the
+    # same server (never Cargora's). Empty = the module reports "not set up" and does nothing.
+    tracking_database_url: str = ""
     # Test mode: comma-separated WhatsApp group ids (…@g.us). When set, nothing is ever sent to any
     # other group - set on SIT; empty on production (ticked groups only).
     whatsapp_test_groups: str = ""

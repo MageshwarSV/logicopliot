@@ -61,6 +61,10 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     app.include_router(api_router)
+    # Container Tracking: a self-contained module in logicopilot/tracking, mounted through its adapter.
+    from app.integrations.tracking_host import mount as _mount_tracking
+
+    _mount_tracking(app)
 
     @app.on_event("startup")
     async def _raise_request_thread_ceiling() -> None:
