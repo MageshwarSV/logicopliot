@@ -72,3 +72,15 @@ def test_module_never_imports_cargora():
             if re.match(r"\s*(from|import)\s+app(\.|\s|$)", line):
                 bad.append(f"{f.relative_to(PKG)}:{n}")
     assert not bad, f"tracking must use tracking.host, not Cargora code: {bad}"
+
+
+def test_unmigrated_database_says_so(client, db_session):
+    from tracking import config
+
+    config.configure("sqlite://")                      # reachable, but no tables yet
+    sa = make_user(db_session, role=SUPER_ADMIN, email=f"sa-{uuid.uuid4().hex[:6]}@x.com")
+    t = make_tenant(db_session, name=f"T-{uuid.uuid4().hex[:5]}")
+    assert login(client, sa.email).status_code == 200
+    s = client.get(f"/api/v1/tracking/status?tenant_id={t.id}").json()
+    assert s["ready"] is False and "not migrated" in s["not_ready_reason"]
+    config.configure(None)

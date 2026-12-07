@@ -52,9 +52,14 @@ def ready() -> tuple[bool, str]:
     try:
         with e.connect() as c:
             c.execute(text("SELECT 1"))
-        return True, ""
     except Exception as exc:  # noqa: BLE001
         return False, f"The tracking database cannot be reached: {type(exc).__name__}"
+    try:
+        with e.connect() as c:
+            c.execute(text("SELECT 1 FROM tenant_settings LIMIT 1"))
+    except Exception:  # noqa: BLE001
+        return False, "The tracking database is not migrated yet (run the tracking migrations - deploy.sh does it)."
+    return True, ""
 
 
 def session() -> Session:
