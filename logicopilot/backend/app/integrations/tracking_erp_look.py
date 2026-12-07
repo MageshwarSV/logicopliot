@@ -13,12 +13,12 @@ from pathlib import Path
 
 TABS = ("Tracking", "Icegate")
 
-# Every innermost table of the page: rows of cell texts; a text box's value and a tick box's state included
+# Every VISIBLE innermost table of the page (the job page holds many hidden templates): rows of cell texts; a text box's value and a tick box's state included
 # (the milestone dates are text boxes, "done" is a tick box).
 TABLES_JS = r"""
 () => [...document.querySelectorAll('table')]
-  .filter(t => !t.querySelector('table') && t.rows.length > 1)
-  .slice(0, 20)
+  .filter(t => !t.querySelector('table') && t.rows.length > 1 && t.offsetParent !== null)
+  .slice(0, 40)
   .map(t => [...t.rows].slice(0, 60).map(r => [...r.cells].map(c => {
       let s = (c.innerText || '').replace(/\s+/g, ' ').trim();
       const box = c.querySelector('input[type=text], input:not([type])');
