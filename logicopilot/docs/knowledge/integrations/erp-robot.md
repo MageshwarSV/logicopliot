@@ -101,6 +101,9 @@ submit.
   A script with **no template** (SOFTLINK Ex-Bond - its data comes from a mail, not a job) has no
   field to keep a Manual Entry example on, so since 8 Dec 2026 the example is kept on the step
   itself (`sample`) and the recorder and its replay type that. A real run never reads `sample`.
+  A replay gives every step the examples saved on ANY step of the draft, so walking with Next
+  still has the BE No for a later IF or double-click, and an AI rule step can carry its input's
+  example too (SOFTLINK Ex-Bond's branch steps: Custom House `INMAA1`).
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did
