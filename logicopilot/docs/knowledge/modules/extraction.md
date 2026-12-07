@@ -176,9 +176,15 @@ The SAME four page images, through the SAME reader, three runs each (7 Dec 2026)
 | a page at a time | 91 / 15 / 93 | 44 / 15 / 92 | 42 / 15 / 42 |
 
 Reading a page at a time was tried because one call looked like it stopped after the first
-item table (15 rows against 46 added up page by page). A repeat run destroyed that: splitting
-the pages makes the swing **wider**, 15 to 93. `VISION_PAGES_PER_CALL` is back to
-`MAX_VISION_PAGES` until something actually steadies this.
+item table (15 rows against 46 added up page by page). It was tried twice, and withdrawn
+twice. Page by page genuinely does find lines the single call never returns - 92 against 15 -
+but it does not find the **same** ones twice: 49, 95 and 32 rows on three runs, and that is
+with the turn retry below already helping the numbers along.
+
+One call gives 15 complete rows nearly every time. Short - the invoice has about 46 lines -
+but the same every time, which is what an operator can actually check. **Short and steady
+beats long and different**, so `VISION_PAGES_PER_CALL` stays at `MAX_VISION_PAGES` until
+something makes the long read repeatable.
 
 Two things make this document hard, and both are measured:
 

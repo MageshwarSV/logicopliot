@@ -35,7 +35,13 @@ MAX_VISION_PAGES = 6
 #: and splitting the pages makes the swing WIDER, not narrower. A reading that lands anywhere
 #: between 15 and 93 rows is not a reading to build on, so this is back where it was until
 #: something actually steadies it.
-VISION_PAGES_PER_CALL = 1
+#: Tried at 1 on 7 Dec 2026 and withdrawn twice. Reading a page at a time DOES find lines the
+#: single call never returns (92 of them against 15), but it does not find the same ones twice:
+#: three runs on the same four pages gave 49, 95 and 32 rows, and that is with the turn retry
+#: below helping. One call gives 15 complete rows nearly every time - short, but the same
+#: every time, which is what an operator can actually check. Short and steady beats long and
+#: different, until something makes the long read repeatable.
+VISION_PAGES_PER_CALL = MAX_VISION_PAGES
 #: The numeric columns a real line item carries. A page that returns rows which almost all
 #: LACK these has not been read properly - the values are on the page, the reader just could
 #: not line them up. Measured on a sideways Allison page: 32 rows, 21 quantities as it is;
