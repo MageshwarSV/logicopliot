@@ -16,15 +16,18 @@ LOCK = "trk:scheduler"
 GAP_MS = {"icegate": 5000, "ldb": 5000, "dpw": 5000, "citpl": 8000, "adani_kattupalli": 5000, "adani_ennore": 5000}
 
 
-def enqueue(r, site: str, tc_id: str) -> bool:
-    if not r.set(QUEUED.format(site, tc_id), "1", nx=True, ex=3600):
+def enqueue(r, site: str, tc_id: str, mark: str = "") -> bool:
+    """mark: what makes a check unique on that site - the container no. for the terminals / LDB (one check
+    per box however many lines it carries), the tracked line for ICEGATE."""
+    mark = mark or tc_id
+    if not r.set(QUEUED.format(site, mark), "1", nx=True, ex=3600):
         return False
-    r.lpush(QUEUE.format(site), json.dumps({"site": site, "tc_id": tc_id}))
+    r.lpush(QUEUE.format(site), json.dumps({"site": site, "tc_id": tc_id, "mark": mark}))
     return True
 
 
-def done(r, site: str, tc_id: str) -> None:
-    r.delete(QUEUED.format(site, tc_id))
+def done(r, site: str, mark: str) -> None:
+    r.delete(QUEUED.format(site, mark))
 
 
 def take(r, sites: list[str], timeout: int = 5) -> dict | None:

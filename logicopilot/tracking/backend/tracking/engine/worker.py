@@ -48,14 +48,14 @@ def tick(s: Session, r, *, at=None, limit: int = 200) -> int:
                 tc.active = tc.stage != "STOPPED"
                 continue
         has_bl = bool(tc.mbl_no or tc.bl_no)
+        if tc.stage in ("WAIT_IGM", "NEW", "WAIT_INWARD") and not has_bl and tc.container_no:
+            tc.stage, tc.stage_since = "WAIT_PORT_IN", at       # a box with no BL: ICEGATE cannot be asked
         sites = rules.sites_for(tc.stage, has_container=bool(tc.container_no), terminal_site=tc.terminal_site)
-        if sites == ["icegate"] and not has_bl:
-            sites = []
         if not sites:
             tc.next_check_at = None        # nothing to check until a container no. / BL is added (intake, T4)
             continue
         for site in sites:
-            queued += queue.enqueue(r, site, tc.id)
+            queued += queue.enqueue(r, site, tc.id, mark="" if site == "icegate" else f"c:{tc.container_no}")
         tc.next_check_at = at + LEASE
     s.commit()
     return queued
@@ -71,24 +71,37 @@ def reader_kwargs(s: Session, tc: TrackedContainer) -> dict:
     return {"mbl": mbl, "hbl": hbl or None, "container_no": tc.container_no, "pod": pod or None}
 
 
+def _needs(tc: TrackedContainer, site: str) -> bool:
+    return tc.active and site in rules.sites_for(tc.stage, has_container=bool(tc.container_no),
+                                                  terminal_site=tc.terminal_site)
+
+
 def work_one(s: Session, r, job: dict, run_reader) -> str:
-    """Check one container on one site. run_reader(site, kwargs) -> ReaderResult (never raises)."""
+    """Check one container on one site. run_reader(site, kwargs) -> ReaderResult (never raises).
+    A terminal / LDB answer is about the box, so it goes to every tracked line with that container no."""
     site, tc_id = job["site"], job["tc_id"]
     try:
         tc = s.get(TrackedContainer, tc_id)
         if tc is None or not tc.active:
             return "gone"
-        if site not in rules.sites_for(tc.stage, has_container=bool(tc.container_no), terminal_site=tc.terminal_site):
+        if not _needs(tc, site):
             return "skipped"           # the stage moved on since it was queued (another site found it)
+        lines = [tc]
+        if site != "icegate" and tc.container_no:
+            lines += [x for x in s.query(TrackedContainer).filter(TrackedContainer.container_no == tc.container_no,
+                                                                  TrackedContainer.id != tc.id,
+                                                                  TrackedContainer.active.is_(True)) if _needs(x, site)]
         started = time.time()
         try:
             res = run_reader(site, reader_kwargs(s, tc))
         except Exception as e:  # noqa: BLE001 - a reader must never stop the worker
             res = ReaderResult(site=site, status="error", error=str(e)[:500])
-        apply_result(s, tc, res, at=rules.now(), seconds=int(time.time() - started))
+        took, at = int(time.time() - started), rules.now()
+        for x in lines:
+            apply_result(s, x, res, at=at, seconds=took)
         return res.status
     finally:
-        queue.done(r, site, tc_id)
+        queue.done(r, site, job.get("mark") or tc_id)
 
 
 class Browser:

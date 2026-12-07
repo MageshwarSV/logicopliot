@@ -38,6 +38,10 @@ class ErpJobRegister(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     invoice_no: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     load_port: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     dest_port: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # MBL / HBL ("MBL / MAWB Number", "HBL / HAWB Number" in the Pending Jobs report) - Container
+    # Tracking follows a Sea Import job made by hand in the ERP by these.
+    mbl_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    hbl_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     report: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="excel")
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

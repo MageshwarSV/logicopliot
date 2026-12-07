@@ -430,6 +430,24 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start the ERP learning scheduler")
 
     @app.on_event("startup")
+    def _start_tracking_intake() -> None:
+        """Container Tracking intake (app/integrations/tracking_host.py): jobs, ERP register rows and
+        extension saves of customers with tracking on -> the tracking module, every 10 min. Worker
+        process only, singleton; nothing where the tracking database is not set up."""
+        from app.core.config import get_settings as _gs
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not _gs().tracking_database_url or not runs("mail") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.integrations.tracking_host import start_sync
+
+            start_sync()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start tracking intake")
+
+    @app.on_event("startup")
     def _start_api_cost_scheduler() -> None:
         """Nightly OpenAI cost collection (app/core/api_cost.py) - worker process only, singleton,
         and only where API_COST_RECORDING is on."""
