@@ -25,11 +25,12 @@ def _import_tracking():
 
 
 def _principal(user=None):
-    from app.models.user import SUPER_ADMIN, TENANT_ADMIN
+    from app.models.user import MANAGER, SUPER_ADMIN, TENANT_ADMIN
     from tracking.host import Principal
 
     return Principal(user_id=user.id, name=user.full_name or user.email, tenant_id=user.tenant_id,
-                     is_platform_admin=user.role == SUPER_ADMIN, can_manage=user.role == TENANT_ADMIN)
+                     is_platform_admin=user.role == SUPER_ADMIN, can_manage=user.role == TENANT_ADMIN,
+                     is_lead=user.role in (SUPER_ADMIN, TENANT_ADMIN, MANAGER))
 
 
 def mount(app: FastAPI, prefix: str = "/api/v1") -> bool:
@@ -99,11 +100,12 @@ def sync_tenant(db, ts, row, now) -> dict:
     tid = row.tenant_id
     since = row.intake_since or (now - timedelta(days=FIRST_SYNC_DAYS))
     out = {"register": 0, "jobs": 0, "extension": 0}
-    regs = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tid, ErpJobRegister.updated_at > since,
-                                           (ErpJobRegister.mbl_no != "") | (ErpJobRegister.hbl_no != "")).all()
-    out["register"] = intake.from_register(ts, tid, [
-        {k: getattr(r, k) for k in ("erp_job_no", "trans_mode", "job_type", "report", "party_name", "dest_port",
-                                    "mbl_no", "hbl_no")} for r in regs], commit=False)
+    regs = db.query(ErpJobRegister).filter(
+        ErpJobRegister.tenant_id == tid, ErpJobRegister.updated_at > since,
+        (ErpJobRegister.mbl_no != "") | (ErpJobRegister.hbl_no != "") | (ErpJobRegister.be_sb_no != "")).all()
+    reg_rows = [{k: getattr(r, k) for k in ("erp_job_no", "trans_mode", "job_type", "report", "party_name", "dest_port",
+                                           "mbl_no", "hbl_no", "be_sb_no", "be_sb_date")} for r in regs]
+    out["register"] = intake.from_register(ts, tid, reg_rows, commit=False)
     groups = [g for (g,) in db.query(TemplateGroup.id).filter(TemplateGroup.tenant_id == tid,
                                                                  TemplateGroup.mode.in_(TRACKED_TYPES))]
     jobs = (db.query(Job.id, Job.erp_captured, Job.extracted_keyouted_data, Job.eta_date)
@@ -115,13 +117,33 @@ def sync_tenant(db, ts, row, now) -> dict:
             out["jobs"] += 1
             if eta and not sh.eta:
                 sh.eta, sh.eta_source = parse_dt(eta), "email"
+    from tracking.services import set_be
+
+    ids_for: dict = {}
     for o in db.query(ErpObservation).filter(ErpObservation.tenant_id == tid, ErpObservation.created_at > since,
                                              ErpObservation.mapped.isnot(None)).all():
         if _sea_import_job_no(o.erp_job_no) and intake.from_values(ts, tid, o.mapped or {}, erp_job_no=o.erp_job_no,
                                                                    cargora_job_id=o.job_id, source="extension",
                                                                    commit=False):
             out["extension"] += 1
+        if not _sea_import_job_no(o.erp_job_no):
+            continue
+        if "_" not in ids_for:
+            ids_for["_"] = writeback_ids(db, tid, ts)
+        be = _box(o.fields, ids_for["_"], "be_no")
+        if be and set_be(ts, tid, o.erp_job_no, be, _box(o.fields, ids_for["_"], "be_date"), commit=False):
+            out["extension"] += 1
+    # the register's BE again, now that this round's jobs may have made the shipment it belongs to
+    for r in reg_rows:
+        if r["be_sb_no"]:
+            set_be(ts, tid, r["erp_job_no"], r["be_sb_no"], r["be_sb_date"], commit=False)
     return out
+
+
+def _box(frames, ids_for: dict, field: str) -> str:
+    """The value of a configured ERP box in a saved form (frame -> {element id: value})."""
+    flat = {k: v for f in (frames or {}).values() if isinstance(f, dict) for k, v in f.items()}
+    return next((str(flat[i]).strip() for i in ids_for.get(field, []) if str(flat.get(i, "")).strip()), "")
 
 
 def sync_intake() -> dict:
@@ -186,12 +208,16 @@ def _on(tenant_id: str) -> bool:
         return bool(row and row.enabled)
 
 
-def writeback_ids(db, tenant_id: str) -> dict[str, list[str]]:
+def writeback_ids(db, tenant_id: str, ts=None) -> dict[str, list[str]]:
+    """ts: an open tracking session to read the settings with (the sync's own - never a second one inside it)."""
     from app.core.erp_extension import field_map
     from tracking import db as tdb, writeback
 
-    with tdb.session() as ts:
+    if ts is not None:
         targets = writeback.settings(ts, tenant_id)["targets"]
+    else:
+        with tdb.session() as own:
+            targets = writeback.settings(own, tenant_id)["targets"]
     by_label: dict[str, list[str]] = {}
     for eid, labels in field_map(db, tenant_id)["ids"].items():
         for lab in labels:

@@ -64,7 +64,7 @@ def customer(s: Session, tenant_id: str) -> dict:
               .filter(ShipmentContainer.tenant_id == tenant_id, TrackedContainer.container_no == "",
                       TrackedContainer.active.is_(True)).scalar())
     no_job = s.query(func.count(Shipment.id)).filter(Shipment.tenant_id == tenant_id, Shipment.erp_job_no == "").scalar()
-    return {"shipments": len(rows), "by_source": by_source,
+    return {"shipments": len(rows), "by_source": by_source, "no_be": sum(1 for r in rows if r["needs_be"]),
             "by_group": {g: sum(1 for r in rows if r["group"] == g) for g in views.GROUPS},
             "writebacks": wb, "without_container_no": no_box or 0, "without_erp_job_no": no_job or 0}
 

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import axios from "axios";
 import {
-  AlertTriangle, Anchor, CircleCheck, CircleStop, Clock, Container, FileCheck, Plus, Search, Settings2, Ship, Upload,
+  AlertTriangle, Anchor, CircleCheck, FileX, CircleStop, Clock, Container, FileCheck, Plus, Search, Settings2, Ship, Upload,
   Warehouse,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
@@ -21,30 +22,38 @@ import { STAGE, fmtDate } from "./trackingText";
 import { TrackingStatusLine } from "./TrackingHealth";
 
 const PAGE_SIZE = 50;
-const GROUPS: { key: api.TrackingGroup; label: string; tone: "amber" | "brand" | "cyan" | "violet" | "emerald" | "rose" | "accent"; icon: ReactNode }[] = [
+const GROUPS: { key: api.TrackingGroup | "no_be"; label: string; tone: "amber" | "brand" | "cyan" | "violet" | "emerald" | "rose" | "accent"; icon: ReactNode }[] = [
   { key: "igm", label: "Waiting for IGM", tone: "amber", icon: <Clock size={20} strokeWidth={1.75} /> },
   { key: "inward", label: "IGM filed", tone: "brand", icon: <FileCheck size={20} strokeWidth={1.75} /> },
   { key: "port", label: "At the port", tone: "cyan", icon: <Anchor size={20} strokeWidth={1.75} /> },
   { key: "cfs", label: "At the CFS", tone: "violet", icon: <Warehouse size={20} strokeWidth={1.75} /> },
   { key: "done", label: "Delivered", tone: "emerald", icon: <CircleCheck size={20} strokeWidth={1.75} /> },
   { key: "attention", label: "Needs a look", tone: "rose", icon: <AlertTriangle size={20} strokeWidth={1.75} /> },
+  // across the stages: arrived (inward) but the ERP has no Bill of Entry yet - late BE filing charges are near
+  { key: "no_be", label: "Inward, no BE", tone: "accent", icon: <FileX size={20} strokeWidth={1.75} /> },
 ];
 
-/** Tenant Admin / Manager > Container Tracking: every Sea Import shipment followed from the IGM to the CFS
- *  (logicopilot/tracking). Shipments arrive by themselves from jobs, the ERP job register and the ERP
- *  extension; a person can add one or upload a list. */
+/** Container Tracking (/tracking): every Sea Import shipment followed from the IGM to the CFS
+ *  (logicopilot/tracking). Tenant Admin, Manager and GK1. Shipments arrive by themselves from jobs, the ERP
+ *  job register and the ERP extension; anyone here can add one; uploading a list and stopping tracking are
+ *  for the Tenant Admin / Manager, the field labels for the Tenant Admin.
+ *  A direct link opens one shipment: /tracking?job=MAA/SI/04084/26-27 (or ?id=<shipment id>). */
 export function TrackingPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "tenant_admin";
+  const isLead = isAdmin || user?.role === "manager";
+  const [params] = useSearchParams();
+  const linkJob = (params.get("job") || "").trim();
+  const opened = useRef(false);
   const [status, setStatus] = useState<api.TrackingStatus | null>(null);
   const [group, setGroup] = useState<string>("");
-  const [q, setQ] = useState("");
-  const [applied, setApplied] = useState("");
+  const [q, setQ] = useState(linkJob);
+  const [applied, setApplied] = useState(linkJob);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<api.ShipmentList | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(params.get("id"));
   const [adding, setAdding] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [labels, setLabels] = useState(false);
@@ -59,6 +68,13 @@ export function TrackingPage() {
       .finally(() => setLoading(false));
   }, [group, applied, page]);
   useEffect(() => { if (status?.enabled) load(); }, [status?.enabled, load]);
+  // a direct link to a job opens its shipment once (the list stays searched for it)
+  useEffect(() => {
+    if (!linkJob || opened.current || !data) return;
+    opened.current = true;
+    const hit = data.rows.find((r) => r.erp_job_no.toUpperCase() === linkJob.toUpperCase()) ?? (data.rows.length === 1 ? data.rows[0] : null);
+    if (hit) setOpenId(hit.id);
+  }, [data, linkJob]);
 
   const columns: Column<api.ShipmentRow>[] = [
     { header: "Job no.", render: (r) => (
@@ -81,9 +97,16 @@ export function TrackingPage() {
           {r.containers.length > 2 && <p className="text-slate-500">+{r.containers.length - 2} more</p>}
         </div>
       ) },
-    { header: "IGM", render: (r) => r.igm_no
-      ? <div className="text-xs"><p className="text-slate-700">{r.igm_no}{r.line_no ? ` / ${r.line_no}` : ""}</p><p className="text-slate-500">{fmtDate(r.igm_date)}</p></div>
-      : <span className="text-xs text-slate-500">{r.eta ? `ETA ${fmtDate(r.eta)}` : "—"}</span> },
+    { header: "IGM / BE", render: (r) => (
+      <div className="text-xs">
+        {r.igm_no
+          ? <p className="text-slate-700">IGM {r.igm_no}{r.line_no ? ` / ${r.line_no}` : ""} · {fmtDate(r.igm_date)}</p>
+          : <p className="text-slate-500">{r.eta ? `ETA ${fmtDate(r.eta)}` : "—"}</p>}
+        {r.be_no
+          ? <p className="text-slate-500">BE {r.be_no}{r.be_date ? ` · ${fmtDate(r.be_date)}` : ""}</p>
+          : r.needs_be && <p className="font-medium text-accent-700">Inward done, no BE yet</p>}
+      </div>
+    ) },
     { header: "Where it is", render: (r) => r.group === "stopped"
       ? <Pill tone="slate">Not tracked</Pill>
       : <Pill tone={STAGE[r.stage]?.tone ?? "slate"}>{STAGE[r.stage]?.label ?? r.stage}</Pill> },
@@ -97,7 +120,7 @@ export function TrackingPage() {
     <>
       <TrackingStatusLine />
       {isAdmin && <Button variant="ghost" size="sm" onClick={() => setLabels(true)}><Settings2 size={16} /> Field labels</Button>}
-      <Button variant="secondary" size="sm" onClick={() => setUploading(true)}><Upload size={16} /> Upload list</Button>
+      {isLead && <Button variant="secondary" size="sm" onClick={() => setUploading(true)}><Upload size={16} /> Upload list</Button>}
       <Button size="sm" onClick={() => setAdding(true)}><Plus size={16} /> Add shipment</Button>
     </>
   ) : undefined;
@@ -115,13 +138,13 @@ export function TrackingPage() {
             <FilterField label="Search" width="w-80">
               <input value={q} onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") { setApplied(q); setPage(1); } }}
-                placeholder="Job no., MBL, HBL, container or IGM no."
+                placeholder="Job no., MBL, HBL, container, IGM or BE no."
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30" />
             </FilterField>
             <Button size="sm" onClick={() => { setApplied(q); setPage(1); }}><Search size={16} /> Search</Button>
           </FilterBar>
 
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-7">
             {GROUPS.map((g) => (
               <StatCard key={g.key} tinted tone={g.tone} icon={g.icon} label={g.label}
                 value={(data?.counts[g.key] ?? 0).toLocaleString("en-IN")}
@@ -158,7 +181,7 @@ export function TrackingPage() {
         </div>
       )}
 
-      {openId && <ShipmentDetailModal id={openId} onClose={() => setOpenId(null)} onChanged={load} />}
+      {openId && <ShipmentDetailModal id={openId} canStop={isLead} onClose={() => setOpenId(null)} onChanged={load} />}
       {adding && <AddShipmentModal onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
       {uploading && <UploadListModal onClose={() => setUploading(false)} onDone={load} />}
       {labels && <FieldLabelsModal onClose={() => setLabels(false)} />}

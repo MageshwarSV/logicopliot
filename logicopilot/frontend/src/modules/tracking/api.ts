@@ -17,9 +17,10 @@ export interface ShipmentRow {
   vessel: string; source: string; eta: string | null; eta_source: string; stage: string; status: string;
   group: TrackingGroup; containers: TrackedBox[]; igm_no: string; igm_date: string | null; line_no: string;
   last_checked_at: string | null; next_check_at: string | null; created_at: string | null;
+  be_no: string; be_date: string | null; needs_be: boolean;
 }
 export interface ShipmentList {
-  total: number; all: number; counts: Record<TrackingGroup, number>; rows: ShipmentRow[];
+  total: number; all: number; counts: Record<TrackingGroup | "no_be", number>; rows: ShipmentRow[];
 }
 export interface TrackEvent {
   type: string; at: string | null; igm_no: string; line_no: string; cfs_code: string; cfs_name: string;

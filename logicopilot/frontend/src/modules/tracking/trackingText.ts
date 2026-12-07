@@ -24,11 +24,12 @@ export const SITE: Record<string, string> = {
 
 export const WRITEBACK: Record<string, string> = {
   igm_no: "IGM no.", igm_date: "IGM date", line_no: "Line no.", inward_date: "Inward date",
+  be_no: "BE no. (read from the ERP)", be_date: "BE date (read from the ERP)",
 };
 
 export const FIELD: Record<string, string> = {
   mbl: "MBL", hbl: "HBL", containers: "Container numbers", container_types: "Container size / type", pod: "Port of discharge",
-  vessel: "Vessel", voyage: "Voyage", eta: "ETA", mode: "Mode (air is left out)",
+  vessel: "Vessel", voyage: "Voyage", eta: "ETA", mode: "Mode (air is left out)", be_no: "BE no.", be_date: "BE date",
 };
 
 const IST = "Asia/Kolkata";

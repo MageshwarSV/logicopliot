@@ -82,6 +82,9 @@ class Shipment(Base, _Stamps):
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")  # active | done | stopped
     created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # The Bill of Entry, read from the ERP (job register / the extension) - the ERP gets it from ICEGATE mail.
+    be_no: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    be_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")       # ISO date
 
 
 class ShipmentContainer(Base, _Stamps):

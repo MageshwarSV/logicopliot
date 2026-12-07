@@ -489,6 +489,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/tracking"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager", "operator"]}>
+            <TrackingPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/tenant-admin/tracking"
         element={
           <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>

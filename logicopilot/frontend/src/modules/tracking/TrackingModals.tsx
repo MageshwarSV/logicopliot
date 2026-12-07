@@ -20,7 +20,9 @@ const errText = (e: unknown, fallback: string) =>
   axios.isAxiosError(e) ? (typeof e.response?.data?.detail === "string" ? e.response.data.detail : fallback) : fallback;
 
 /** One shipment: where each container is, its events, and what goes back into the ERP. */
-export function ShipmentDetailModal({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+export function ShipmentDetailModal({ id, canStop, onClose, onChanged }: {
+  id: string; canStop: boolean; onClose: () => void; onChanged: () => void;
+}) {
   const [d, setD] = useState<api.ShipmentDetail | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -43,6 +45,7 @@ export function ShipmentDetailModal({ id, onClose, onChanged }: { id: string; on
             {[["Party", d.party_name], ["MBL", d.mbl_no], ["HBL", d.hbl_no], ["Port", d.pod_code], ["Vessel", d.vessel],
               ["ETA", d.eta ? `${fmtDate(d.eta)}${d.eta_source ? ` (${d.eta_source})` : ""}` : ""],
               ["IGM", d.igm_no ? `${d.igm_no}${d.line_no ? ` / line ${d.line_no}` : ""} · ${fmtDate(d.igm_date)}` : ""],
+              ["BE", d.be_no ? `${d.be_no}${d.be_date ? ` · ${fmtDate(d.be_date)}` : ""}` : d.needs_be ? "Inward done, no BE in the ERP yet" : ""],
               ["Added from", d.source.replace("_", " ")]].map(([k, v]) => (
               <div key={k}><p className="text-xs font-medium text-slate-600">{k}</p><p className="text-slate-700">{v || "—"}</p></div>
             ))}
@@ -94,7 +97,7 @@ export function ShipmentDetailModal({ id, onClose, onChanged }: { id: string; on
           </Card>
 
           <div className="flex justify-end gap-2">
-            {d.group !== "stopped" && (
+            {canStop && d.group !== "stopped" && (
               <Button variant="ghost" size="sm" isLoading={busy === "stop"} onClick={() => act("stop")}><CircleStop size={16} /> Stop tracking</Button>
             )}
             <Button variant="secondary" size="sm" onClick={onClose}>Close</Button>

@@ -4,7 +4,8 @@
   GET  /tracking/settings          the customer's settings (?tenant_id= for platform admins)
   PUT  /tracking/settings/enabled  platform admin only: switch Container tracking on / off for a customer
   GET  /tracking/cfs-codes         CFS name <-> code list
-  GET  /tracking/shipments         the customer's shipments: ?group= igm|inward|port|cfs|done|attention,
+  GET  /tracking/shipments         the customer's shipments: ?group= igm|inward|port|cfs|done|attention|stopped
+                                   or no_be (inward done, no Bill of Entry in the ERP yet),
                                    ?q= job / BL / container / IGM no., page + page_size; counts per group
   GET  /tracking/shipments/{id}    one shipment: containers, events, ERP write-backs
   POST /tracking/shipments/{id}/check   check again now (also restarts a stopped one)
@@ -130,9 +131,12 @@ def build_router() -> APIRouter:
         with db.session() as s:
             rows = [r for r in views.rows_for(s, tid) if views.matches(r, q)]
         counts = {g: sum(1 for r in rows if r["group"] == g) for g in views.GROUPS}
-        if group:
+        counts["no_be"] = sum(1 for r in rows if r["needs_be"])
+        if group == "no_be":
+            rows = [r for r in rows if r["needs_be"]]
+        elif group:
             rows = [r for r in rows if r["group"] == group]
-        return {"total": len(rows), "all": sum(counts.values()), "counts": counts,
+        return {"total": len(rows), "all": sum(counts[g] for g in views.GROUPS), "counts": counts,
                 "rows": rows[(page - 1) * page_size: page * page_size]}
 
     def own(s, tid: str, sid: str) -> Shipment:
@@ -173,6 +177,8 @@ def build_router() -> APIRouter:
 
     @router.post("/shipments/{sid}/stop")
     def stop(sid: str, tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:
+        if not (p.is_platform_admin or p.can_manage or p.is_lead):
+            raise HTTPException(status_code=403, detail="Only a Tenant Admin or Manager can stop tracking.")
         tid = tenant_of(p, tenant_id)
         need_db()
         with db.session() as s:
@@ -205,6 +211,8 @@ def build_router() -> APIRouter:
     async def upload(tenant_id: str | None = None, file: UploadFile = File(...), p: Principal = Depends(who)) -> dict:
         tid = tenant_of(p, tenant_id)
         need_db()
+        if not (p.is_platform_admin or p.can_manage or p.is_lead):
+            raise HTTPException(status_code=403, detail="Only a Tenant Admin or Manager can upload a list.")
         data = await file.read()
         if len(data) > 10 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="The file is over 10 MB.")

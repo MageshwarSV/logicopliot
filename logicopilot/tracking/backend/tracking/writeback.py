@@ -25,10 +25,14 @@ DEFAULTS = {
         "igm_date": ["IGM Date"],
         "line_no": ["Line No", "IGM Line No", "Line No.", "Item No"],
         "inward_date": ["Inward Date", "Inward Entry Date"],
+        # read only (never filled): where the ERP keeps the Bill of Entry, read from the extension's saves
+        "be_no": ["BE No", "BE Number", "Bill of Entry No"],
+        "be_date": ["BE Date", "Bill of Entry Date"],
     },
     "date_format": "%d-%b-%Y",          # 26-Nov-2026, as Live IMPEX prints dates
 }
-DATE_FIELDS = ("igm_date", "inward_date")
+DATE_FIELDS = ("igm_date", "inward_date", "be_date")
+READ_ONLY = ("be_no", "be_date")
 OPEN = ("pending", "filled")
 
 
