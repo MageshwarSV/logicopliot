@@ -78,6 +78,37 @@ def ext_observe(body: ObserveIn, d: ExtDevice = Depends(_device), db: Session = 
     return ex.observe(db, d, event=body.event, erp_job_no=body.erp_job_no, page=body.page, fields=body.fields)
 
 
+class FillResultItem(BaseModel):
+    id: str = Field(max_length=36)
+    outcome: str = Field(pattern="^(filled|same|different|missing)$")
+    existing: str = Field(default="", max_length=200)
+
+
+class FillResultIn(BaseModel):
+    results: list[FillResultItem] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/tracking/offer")
+def ext_tracking_offer(erp_job_no: str = "", d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """Container Tracking values still to fill for the job open in the ERP (IGM no. / date / line,
+    inward date), with the ERP boxes they go into. Empty when tracking is off for the company."""
+    from app.integrations.tracking_host import fill_offer
+
+    no = ex.find_job_no(erp_job_no, {}, [])
+    try:
+        return {"erp_job_no": no, "items": fill_offer(db, d.tenant_id, no)}
+    except Exception:  # noqa: BLE001 - the ERP page must never wait on tracking
+        return {"erp_job_no": no, "items": []}
+
+
+@router.post("/tracking/result")
+def ext_tracking_result(body: FillResultIn, d: ExtDevice = Depends(_device)) -> dict:
+    """What the extension did with each value: filled (empty box) / same / different (not changed) / missing."""
+    from app.integrations.tracking_host import fill_result
+
+    return fill_result(d.tenant_id, [r.model_dump() for r in body.results], d.user_name)
+
+
 @router.post("/logout")
 def ext_logout(d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
     d.revoked = True

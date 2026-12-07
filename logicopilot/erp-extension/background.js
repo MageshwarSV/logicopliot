@@ -1,6 +1,6 @@
 // Cargora for Live IMPEX - background worker: sign-in token, config, sending what was saved
 // (queued and retried when the network or Cargora is down).
-import { SERVERS, collectFrame, findJobNo, mergeFrames } from "./lib/core.js";
+import { SERVERS, collectFrame, fillFrame, findJobNo, mergeFill, mergeFrames } from "./lib/core.js";
 
 const VERSION = chrome.runtime.getManifest().version;
 const CONFIG_TTL = 10 * 60 * 1000;
@@ -80,6 +80,42 @@ async function rememberFrame(tabId, frame, fields) {
   const { [key]: frames = {} } = await chrome.storage.session.get(key);
   frames[frame] = fields;
   await chrome.storage.session.set({ [key]: frames });
+  await maybeOffer(tabId, frames);
+}
+
+// Container Tracking (T6): a job open in the ERP that has values to fill (IGM no. / date / line, inward
+// date) -> a small panel in the page; the operator decides. Asked once per job per tab.
+async function maybeOffer(tabId, frames) {
+  const cfg = await config();
+  if (!cfg.enabled) return;
+  const jobNo = findJobNo(frames, cfg.job_no_ids);
+  if (!jobNo) return;
+  const key = `o:${tabId}`;
+  const { [key]: last } = await chrome.storage.session.get(key);
+  if (last && last.jobNo === jobNo && Date.now() - last.at < 10 * 60 * 1000) return;
+  await chrome.storage.session.set({ [key]: { jobNo, at: Date.now(), items: [] } });
+  let items = [];
+  try { items = (await api("GET", `/ext/tracking/offer?erp_job_no=${encodeURIComponent(jobNo)}`)).items || []; } catch (e) { return; }
+  if (!items.length) return;
+  await chrome.storage.session.set({ [key]: { jobNo, at: Date.now(), items } });
+  chrome.tabs.sendMessage(tabId, { type: "fill-offer", jobNo, items }, { frameId: 0 }).catch(() => {});
+}
+
+async function doFill(tabId) {
+  const key = `o:${tabId}`;
+  const { [key]: offer } = await chrome.storage.session.get(key);
+  if (!offer || !offer.items || !offer.items.length) return { ok: false, error: "Nothing to fill." };
+  const targets = offer.items.filter((x) => (x.ids || []).length);
+  const ran = targets.length
+    ? await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: fillFrame, args: [targets] }).catch(() => [])
+    : [];
+  const got = mergeFill(ran);
+  const seen = new Set(got.map((x) => x.id));
+  for (const x of offer.items) if (!seen.has(x.id)) got.push({ id: x.id, outcome: "missing", existing: "" });
+  try { await api("POST", "/ext/tracking/result", { results: got }); } catch (e) { /* shown below anyway */ }
+  await chrome.storage.session.set({ [key]: { ...offer, items: [] } });
+  const n = (o) => got.filter((x) => x.outcome === o).length;
+  return { ok: true, filled: n("filled"), same: n("same"), different: n("different"), missing: n("missing") };
 }
 
 async function freshRead(tabId, cfg) {
@@ -109,6 +145,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "config") return config();
     if (msg.type === "frame" && sender.tab) return rememberFrame(sender.tab.id, msg.frame || "frame", msg.fields || {});
     if (msg.type === "save" && sender.tab) return onSave(sender.tab.id, msg.page || "", msg.frame, msg.fields);
+    if (msg.type === "fill" && sender.tab) return doFill(sender.tab.id);
     if (msg.type === "status") {
       const s = await store.get(["user", "server", "count", "queue"]);
       return { user: s.user || "", server: s.server || "production", today: (s.count && s.count.day === new Date().toISOString().slice(0, 10)) ? s.count.n : 0,
@@ -132,6 +169,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true;   // answer asynchronously
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(`f:${tabId}`));
+chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([`f:${tabId}`, `o:${tabId}`]));
 chrome.alarms.create("flush", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "flush") flushQueue(); });

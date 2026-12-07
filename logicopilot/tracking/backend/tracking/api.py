@@ -13,13 +13,15 @@
   POST /tracking/shipments/upload  a person adds an Excel / CSV list
   GET  /tracking/settings/job-fields   the labels read from Cargora jobs / extension saves per field
   PUT  /tracking/settings/job-fields   change them (Tenant Admin / SaaS Admin)
+  GET  /tracking/settings/writeback    which ERP box each found value goes into + the ERP date format
+  PUT  /tracking/settings/writeback    change them (Tenant Admin / SaaS Admin)
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from tracking import db, intake, views
+from tracking import db, intake, views, writeback
 from tracking.engine import rules
 from tracking.host import Principal, get as host
 from tracking.models import CfsCode, Shipment, ShipmentContainer, TenantSettings, TrackedContainer
@@ -40,6 +42,12 @@ class ShipmentIn(BaseModel):
     eta: str = ""
     pod_code: str = ""
     party_name: str = ""
+
+
+class WritebackIn(BaseModel):
+    tenant_id: str | None = None
+    targets: dict[str, list[str]] | None = None          # None = back to the defaults
+    date_format: str = ""
 
 
 class JobFieldsIn(BaseModel):
@@ -233,5 +241,36 @@ def build_router() -> APIRouter:
                               if body.job_fields else None)
             s.commit()
         return get_job_fields(tid, p)
+
+    @router.get("/settings/writeback")
+    def get_writeback(tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:
+        need_manager(p)
+        tid = tenant_of(p, tenant_id)
+        need_db()
+        with db.session() as s:
+            row = s.get(TenantSettings, tid)
+            return {"tenant_id": tid, **writeback.settings(s, tid), "defaults": writeback.DEFAULTS,
+                    "customised": bool(row and row.writeback)}
+
+    @router.put("/settings/writeback")
+    def set_writeback(body: WritebackIn, p: Principal = Depends(who)) -> dict:
+        need_manager(p)
+        tid = tenant_of(p, body.tenant_id)
+        need_db()
+        unknown = set(body.targets or {}) - set(writeback.DEFAULTS["targets"])
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Unknown field(s): {', '.join(sorted(unknown))}")
+        fmt = body.date_format.strip()
+        if fmt and "%" not in fmt:
+            raise HTTPException(status_code=422, detail="Date format like %d-%b-%Y (26-Nov-2026) or %d/%m/%Y (26/11/2026).")
+        with db.session() as s:
+            row = s.get(TenantSettings, tid)
+            if row is None:
+                row = TenantSettings(tenant_id=tid)
+                s.add(row)
+            clean = {k: [x.strip() for x in v if x.strip()] for k, v in (body.targets or {}).items()}
+            row.writeback = {"targets": clean, "date_format": fmt} if (clean or fmt) else None
+            s.commit()
+        return get_writeback(tid, p)
 
     return router
