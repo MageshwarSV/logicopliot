@@ -12,6 +12,8 @@ site_checks          every site check: site, result, time taken, error (health +
 erp_writebacks       what to write into the ERP (IGM no./date, inward ...): only into an EMPTY box;
                      pending | done | skipped | mismatch | failed
 tenant_settings      Container tracking on / off per customer (off by default)
+be_events            Bill of Entry progress (T12) read from the ERP's ICEGATE message log: filed, BE no., rejected,
+                     query, assessed, examination order, out of charge, gate pass; dedupe_key unique
 alerts               phone alerts (T11): one row per (customer, key) = never sent twice; who it went to
 """
 from __future__ import annotations
@@ -86,6 +88,11 @@ class Shipment(Base, _Stamps):
     # The Bill of Entry, read from the ERP (job register / the extension) - the ERP gets it from ICEGATE mail.
     be_no: Mapped[str] = mapped_column(String(30), nullable=False, default="")
     be_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")       # ISO date
+    # T12: how far the Bill of Entry is (be_status.STAGES: filed | ack | assessed | exam | ooc | gate_pass), from the
+    # ERP's ICEGATE messages, and the ERP job list's own Status column (its latest milestone, e.g. "Out of charge")
+    be_status: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    be_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    erp_status: Mapped[str] = mapped_column(String(40), nullable=False, default="")
 
 
 class ShipmentContainer(Base, _Stamps):
@@ -165,6 +172,9 @@ class TenantSettings(Base, _Stamps):
     # ERP write-back (T6): {"targets": {field: [Cargora label | "#element-id", ...]}, "date_format": "%d-%b-%Y"}
     # None = writeback.DEFAULTS. Which ERP box each found value goes into, and how the ERP writes dates.
     writeback: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # BE status from the ERP (T12): {"on": bool, "branch": "Chennai", "last_run": iso, "last_result": {...}}.
+    # None = off. The host also needs its own per-server switch (only one server may log in with the spare user).
+    be_reader: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Alert(Base, _Stamps):
@@ -178,7 +188,7 @@ class Alert(Base, _Stamps):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     key: Mapped[str] = mapped_column(String(160), nullable=False)
-    kind: Mapped[str] = mapped_column(String(20), nullable=False)        # igm | no_be | late_igm | attention | mismatch | summary
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)        # igm | no_be | late_igm | attention | mismatch | be_* | summary
     shipment_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
     erp_job_no: Mapped[str] = mapped_column(String(60), nullable=False, default="")
     cargora_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -188,3 +198,21 @@ class Alert(Base, _Stamps):
     owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     sent_to: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BeEvent(Base, _Stamps):
+    """One Bill of Entry message for a shipment (T12), from the ERP's ICEGATE log. kind: be_status.KINDS.
+    text = ICEGATE's remarks (BE no., query text, rejection reason, duty amount ...)."""
+
+    __tablename__ = "be_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    shipment_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    erp_job_no: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    transaction: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error_code: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    dedupe_key: Mapped[str] = mapped_column(String(250), nullable=False, unique=True)

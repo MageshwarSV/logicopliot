@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from tracking.engine import rules
-from tracking.models import CfsCode, ErpWriteback, Event, Shipment, ShipmentContainer, TrackedContainer
+from tracking.models import BeEvent, CfsCode, ErpWriteback, Event, Shipment, ShipmentContainer, TrackedContainer
 
 RANK = {"NEW": 0, "WAIT_IGM": 0, "WAIT_INWARD": 1, "WAIT_PORT_IN": 2, "WAIT_PORT_OUT": 3, "WAIT_CFS_IN": 4,
         "WAIT_CFS_OUT": 5, "DONE": 6}
@@ -66,6 +66,8 @@ def rows_for(s: Session, tenant_id: str) -> list[dict]:
             "next_check_at": _iso(min((tc.next_check_at for _, tc in boxes if tc.next_check_at and tc.active), default=None)),
             "created_at": _iso(sh.created_at),
             "be_no": sh.be_no, "be_date": sh.be_date or None,
+            # T12: how far the BE is (from the ERP's ICEGATE messages) and the ERP job list's own Status
+            "be_status": sh.be_status, "be_status_at": _iso(sh.be_status_at), "erp_status": sh.erp_status,
             # inward done and the ERP has no Bill of Entry yet: late BE filing charges are near
             "needs_be": arrived and not sh.be_no and sh.status != "stopped" and stage != "DONE",
         })
@@ -101,5 +103,9 @@ def detail(s: Session, sh: Shipment) -> dict:
         })
     wbs = s.query(ErpWriteback).filter(ErpWriteback.shipment_id == sh.id).order_by(ErpWriteback.created_at).all()
     rows = [r for r in rows_for(s, sh.tenant_id) if r["id"] == sh.id]
+    bes = (s.query(BeEvent).filter(BeEvent.shipment_id == sh.id)
+           .order_by(BeEvent.event_at.desc().nullslast(), BeEvent.created_at.desc()).limit(50).all())
     return {**(rows[0] if rows else {}), "containers": containers,
-            "writebacks": [{"field": w.field, "value": w.value, "status": w.status} for w in wbs]}
+            "writebacks": [{"field": w.field, "value": w.value, "status": w.status} for w in wbs],
+            "be_events": [{"kind": e.kind, "at": _iso(e.event_at), "transaction": e.transaction, "text": e.text,
+                           "error_code": e.error_code} for e in bes]}

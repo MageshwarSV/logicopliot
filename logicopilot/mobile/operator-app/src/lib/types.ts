@@ -37,6 +37,8 @@ export type ShipmentItem = {
   be_no: string;
   needs_be: boolean;
   last_checked_at: string | null;
+  be_status: string;
+  erp_status: string;
   containers: string[];
 };
 

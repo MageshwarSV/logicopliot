@@ -94,7 +94,7 @@ def shipments(group: str = "", q: str = "", db: Session = Depends(get_db), user:
 
     rows = [r for r in rows if (not group or _in_group(r, group)) and views.matches(r, q)] if on else []
     keep = ("id", "erp_job_no", "party_name", "mbl_no", "hbl_no", "eta", "stage", "group", "igm_no", "igm_date",
-            "line_no", "be_no", "needs_be", "last_checked_at")
+            "line_no", "be_no", "needs_be", "last_checked_at", "be_status", "erp_status")
     return {"tracking_on": on, "total": len(rows),
             "items": [{**{k: r[k] for k in keep}, "containers": [c["container_no"] for c in r["containers"]]}
                       for r in rows[:200]]}

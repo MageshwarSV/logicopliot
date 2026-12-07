@@ -18,6 +18,7 @@ export interface ShipmentRow {
   group: TrackingGroup; containers: TrackedBox[]; igm_no: string; igm_date: string | null; line_no: string;
   last_checked_at: string | null; next_check_at: string | null; created_at: string | null;
   be_no: string; be_date: string | null; needs_be: boolean;
+  be_status: string; be_status_at: string | null; erp_status: string;
 }
 export interface ShipmentList {
   total: number; all: number; counts: Record<TrackingGroup | "no_be", number>; rows: ShipmentRow[];
@@ -32,6 +33,7 @@ export interface ShipmentDetail extends Omit<ShipmentRow, "containers"> {
     fail_count: number; events: TrackEvent[];
   })[];
   writebacks: { field: string; value: string; status: string }[];
+  be_events: { kind: string; at: string | null; transaction: string; text: string; error_code: string }[];
 }
 export interface ShipmentIn {
   erp_job_no: string; mbl_no: string; hbl_no: string; containers: string[]; eta: string; pod_code: string;
@@ -83,3 +85,13 @@ export interface TrackingHealth {
 }
 export const getHealth = (tenantId?: string) =>
   apiClient.get<TrackingHealth>("/tracking/health", { params: t(tenantId) }).then((r) => r.data);
+
+/** BE status from the ERP (T12): the customer's switch (SaaS Admin) and its last read. */
+export interface BeReader {
+  tenant_id: string; on: boolean; branch: string; last_run?: string | null; last_try?: string | null;
+  last_result?: { messages?: number; new_events?: number; status_changed?: number; seconds?: number; error?: string } | null;
+}
+export const getBeReader = (tenantId?: string) =>
+  apiClient.get<BeReader>("/tracking/settings/be-reader", { params: t(tenantId) }).then((r) => r.data);
+export const setBeReader = (tenantId: string, on: boolean, branch: string) =>
+  apiClient.put<BeReader>("/tracking/settings/be-reader", { tenant_id: tenantId, on, branch }).then((r) => r.data);

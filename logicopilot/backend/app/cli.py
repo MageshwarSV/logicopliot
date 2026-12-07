@@ -537,6 +537,18 @@ def tracking_erp_lists(
                                                                         "folder")}, default=str)[:1500])
 
 
+@cli.command("tracking-be-read")
+def tracking_be_read() -> None:
+    """Container Tracking T12: read BE status from the ERP NOW for every customer with "BE status from the
+    ERP" switched on (whatever the slot): Import Job list + ICEGATE Communicator, spare read-only login,
+    never opens a job (app/integrations/tracking_be_reader.py)."""
+    import json
+
+    from app.integrations.tracking_be_reader import run_once
+
+    typer.echo(json.dumps(run_once(force=True), indent=2, default=str))
+
+
 @cli.command("erp-learn-cleanup")
 def erp_learn_cleanup(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),

@@ -18,7 +18,7 @@ import { Alert } from "../../components/ui/Alert";
 import { useAuth } from "../../auth/useAuth";
 import * as api from "./api";
 import { AddShipmentModal, FieldLabelsModal, ShipmentDetailModal, UploadListModal } from "./TrackingModals";
-import { STAGE, fmtDate } from "./trackingText";
+import { BE, STAGE, fmtDate } from "./trackingText";
 import { TrackingStatusLine } from "./TrackingHealth";
 
 const PAGE_SIZE = 50;
@@ -105,6 +105,7 @@ export function TrackingPage() {
         {r.be_no
           ? <p className="text-slate-500">BE {r.be_no}{r.be_date ? ` · ${fmtDate(r.be_date)}` : ""}</p>
           : r.needs_be && <p className="font-medium text-accent-700">Inward done, no BE yet</p>}
+        {r.be_status && <p className="mt-0.5"><Pill tone={BE[r.be_status]?.tone ?? "slate"}>{BE[r.be_status]?.label ?? r.be_status}</Pill></p>}
       </div>
     ) },
     { header: "Where it is", render: (r) => r.group === "stopped"
