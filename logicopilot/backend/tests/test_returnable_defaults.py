@@ -212,3 +212,24 @@ def test_two_genuinely_different_names_are_never_merged():
     else's declaration."""
     assert consignee_match_key("FLOWSERVE INDIA") != consignee_match_key("FLOWERVE INDIA")
     assert consignee_match_key("FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED") !=         consignee_match_key("FOXCONN TECHNOLOGY INDIA PVT LTD (SEZ)")
+
+
+def test_the_document_s_own_consignee_label_is_one_of_the_names_tried():
+    """ERP Consignee Name is picked by an operator, so during extraction it is usually still
+    empty and the document's own spelling is all the job has. One name missing the rule is
+    not the customer missing the rule - see apply_to_job, which tries them all."""
+    from app.core.returnable_defaults import _CONSIGNEE_LABELS
+
+    assert "Consignee" in _CONSIGNEE_LABELS
+    assert "ERP Consignee Name" in _CONSIGNEE_LABELS
+    # the ERP's own name still answers first where it exists
+    assert _CONSIGNEE_LABELS[0] == "ERP Consignee Name"
+
+
+def test_a_rule_is_found_by_the_name_it_was_written_against():
+    """The live case: the rules say PVT LTD, the document says (EOU)."""
+    rule = type("R", (), {"label_name": "product_description", "value_pattern": "CRATE",
+                          "consignee_key": "ALLISON TRANSMISSION INDIA PVT LTD",
+                          "always_apply": True})()
+    assert rules_for([rule], "ALLISON TRANSMISSION INDIA PVT LTD")
+    assert not rules_for([rule], "ALLISON TRANSMISSION INDIA (EOU)")

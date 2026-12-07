@@ -113,7 +113,8 @@ def apply(rows: list[dict], rules: list[ReturnableRowDefault]) -> int:
 # the Combined Description formats are keyed on. It is a hardcoded field on every template here
 # and is still empty, so the document's own consignee name is the one that actually answers
 # today; both are read, best first, and whichever answers is matched as exact text.
-_CONSIGNEE_LABELS = ("ERP Consignee Name", "consignee_full_name", "CONSIGNEE NAME")
+_CONSIGNEE_LABELS = ("ERP Consignee Name", "consignee_full_name", "CONSIGNEE NAME",
+                     "Consignee")
 
 
 def job_consignee(db: Session, job_id: str) -> str:
@@ -132,6 +133,25 @@ def job_consignee(db: Session, job_id: str) -> str:
             if fv.label_name == label and value:
                 return value
     return ""
+
+
+def consignee_candidates(db: Session, job_id: str) -> list[str]:
+    """Every name this job carries for its customer, best first - see apply_to_job."""
+    from app.models.job import JobFieldValue
+
+    db.flush()
+    rows = (db.query(JobFieldValue)
+            .filter(JobFieldValue.job_id == job_id,
+                    JobFieldValue.row_index.is_(None),
+                    JobFieldValue.label_name.in_(_CONSIGNEE_LABELS))
+            .all())
+    out: list[str] = []
+    for label in _CONSIGNEE_LABELS:
+        for fv in rows:
+            value = (fv.corrected_value or fv.extracted_value or "").strip()
+            if fv.label_name == label and value and value not in out:
+                out.append(value)
+    return out
 
 
 def consignee_match_key(name: str) -> str:
@@ -201,6 +221,19 @@ def apply_to_job(db: Session, job_id: str, rules: list, consignee: str) -> int:
     from app.models.job import JobFieldValue
 
     picked = rules_for(rules, consignee)
+    if not picked:
+        # The name this job is filed under is not always the name the rules were written
+        # against, and WHEN this runs decides which one is available: "ERP Consignee Name" is
+        # chosen by an operator, so during extraction it is usually still empty and the
+        # document's own spelling answers instead ("ALLISON TRANSMISSION INDIA (EOU)" where
+        # the rule says "ALLISON TRANSMISSION INDIA PVT LTD"). One name missing the rule is
+        # not the customer missing the rule, so every name this job carries is tried before
+        # giving up - the first that matches wins.
+        for other in consignee_candidates(db, job_id):
+            picked = rules_for(rules, other)
+            if picked:
+                logger.info("returnable rules matched on %r rather than %r", other, consignee)
+                break
     if not picked:
         return 0
     stored = (db.query(JobFieldValue)
