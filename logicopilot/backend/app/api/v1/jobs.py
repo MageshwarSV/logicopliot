@@ -50,7 +50,12 @@ from app.core.custom_page_filter import filter_pages_with_custom, get_active_cus
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
     better_rows,
+    closer_to_total,
+    document_total,
+    rows_fall_short,
     rows_from_turned_pages,
+    rows_page_by_page,
+    rows_value,
     extract_returnable_rows_from_images,
     rows_look_thin,
     compare_values,
@@ -11655,6 +11660,44 @@ def run_extraction(
                                        "%d row(s) instead of %d", job.reference, tdoc.name,
                                        len(turned), len(rows))
                     rows = best
+
+            # THE DOCUMENT CHECKS THE READ. An invoice prints what its lines add up to, and
+            # that total is already on this job as an ordinary field, so asking whether the
+            # lines reach it costs nothing - no call, no OCR, no setting. Nothing has checked
+            # a row read since Document AI's table row count went with OCR_ENGINE=pdftext.
+            #
+            # Short of it, the pages are read ONE AT A TIME, which finds lines a single call
+            # never returns (103 against 11 on JOB-2BE49C's invoice) but does not find the
+            # same ones twice. Judged against the printed total it does not have to: whichever
+            # read lands nearer that total is kept, and a worse page-by-page read is thrown
+            # away. Deliberately OUTSIDE the retry above, so a single-page document that reads
+            # short is caught too - production has four of those, each with one line against a
+            # whole invoice.
+            if (used_vision and image_paths and not is_standalone_group
+                    and rows_fall_short(rows, all_values)):
+                printed = document_total(all_values)
+                logger.warning(
+                    "job %s, %s: the lines add up to %.2f but the document says %.2f - "
+                    "reading it a page at a time", job.reference, tdoc.name,
+                    rows_value(rows), printed)
+                by_page = rows_page_by_page(
+                    image_paths, row_specs, model=model_override,
+                    tenant_id=job.tenant_id, doc_text=ocr_text)
+                rows = closer_to_total(by_page, rows, all_values)
+                # Still short, and now it has been asked every way there is. Say so loudly: a
+                # half-read invoice looks exactly like a whole one on the job screen, and that
+                # is how 15 lines of 43 reached a customer.
+                if rows_fall_short(rows, all_values):
+                    logger.error(
+                        "job %s, %s: LINES DO NOT ADD UP - %d row(s) worth %.2f against the "
+                        "%.2f this document prints (%.0f%%). Products are missing from this "
+                        "job.", job.reference, tdoc.name, len(rows), rows_value(rows),
+                        printed, 100 * rows_value(rows) / printed if printed else 0)
+                else:
+                    logger.warning(
+                        "job %s, %s: a page at a time settled it - %d row(s) worth %.2f "
+                        "against %.2f", job.reference, tdoc.name, len(rows),
+                        rows_value(rows), printed)
 
             # The returnable-packaging crates, in a call of their own - never mixed into the
             # product prompt, which is what wrecked the product read when it was tried (31

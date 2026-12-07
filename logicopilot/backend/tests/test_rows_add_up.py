@@ -1,0 +1,72 @@
+"""The document checks the read: line amounts against the total the document prints.
+
+Nothing had checked a row read since Document AI's table row count went away with
+OCR_ENGINE=pdftext (7 Dec 2026). The invoice prints its own total and extraction already
+pulls it out, so the check is free - and on production it separates the 622 jobs whose lines
+add up from the 13 that silently filed part of an invoice.
+"""
+from app.core.extraction import (
+    closer_to_total,
+    document_total,
+    rows_fall_short,
+    rows_value,
+)
+
+
+def _line(amount):
+    return {"product_description": "PART", "product_amount": amount}
+
+
+def test_the_lines_are_added_up_however_the_amount_is_printed():
+    rows = [_line("1,024.00"), _line("903.00"), _line("$ 22.62")]
+    assert round(rows_value(rows), 2) == 1949.62
+
+
+def test_a_line_with_no_amount_is_worth_nothing_and_never_raises():
+    assert rows_value([_line(None), _line(""), _line("n/a")]) == 0.0
+    assert rows_value([]) == 0.0
+    assert rows_value(None) == 0.0
+
+
+def test_the_printed_total_is_read_off_the_job():
+    assert document_total({"Product Value": "295,981.85"}) == 295981.85
+    assert document_total({}) == 0.0
+    assert document_total({"Product Value": ""}) == 0.0
+
+
+def test_a_read_that_reaches_the_printed_total_is_not_short():
+    values = {"Product Value": "1000.00"}
+    assert not rows_fall_short([_line("1000.00")], values)
+    assert not rows_fall_short([_line("980.00")], values)      # 2% out is rounding, not loss
+
+
+def test_a_read_that_misses_half_the_invoice_is_short():
+    """JOB-835CE0: 17 lines worth 147,802 against the 295,982 its invoice prints."""
+    assert rows_fall_short([_line("147802.54")], {"Product Value": "295981.85"})
+
+
+def test_a_document_printing_no_total_can_never_be_short():
+    """Nothing to be short OF. Guessing a total would condemn perfectly good reads."""
+    assert not rows_fall_short([], {})
+    assert not rows_fall_short([_line("5.00")], {"Product Value": "0"})
+
+
+def test_the_read_nearer_the_printed_total_wins():
+    values = {"Product Value": "1000.00"}
+    poor = [_line("10.00")]
+    good = [_line("990.00")]
+    assert closer_to_total(poor, good, values) is good
+    assert closer_to_total(good, poor, values) is good
+
+
+def test_overshooting_the_total_is_not_rewarded():
+    """A read running past the printed total has begun inventing or double-counting."""
+    values = {"Product Value": "1000.00"}
+    right = [_line("1000.00")]
+    doubled = [_line("1000.00"), _line("1000.00")]
+    assert closer_to_total(doubled, right, values) is right
+    assert closer_to_total(right, doubled, values) is right
+
+
+def test_with_no_printed_total_the_fuller_read_wins():
+    assert closer_to_total([_line("5.00")], [], {}) == [_line("5.00")]

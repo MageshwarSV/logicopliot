@@ -1016,6 +1016,32 @@ def rows_from_turned_pages(
         turned, fields, expected_row_count, model=model, tenant_id=tenant_id)
 
 
+def rows_page_by_page(
+    image_paths: list[Path], fields: list[dict], model: str | None = None,
+    tenant_id: str | None = None, doc_text: str | None = None,
+) -> list[dict[str, str | None]]:
+    """Read every page on its own and add the lines up.
+
+    This finds lines a single call never returns. On JOB-2BE49C's 7-page invoice, the same
+    pages, minutes apart: 49 rows sent as one call, 22 as the 6+1 batches the pipeline sends,
+    and 103 read a page at a time - against the 11 the live job actually filed.
+
+    It is NOT the default, and was twice withdrawn as one, because it does not find the same
+    lines twice. It is reached only when the lines do not add up to the total the document
+    prints, and what it returns is kept only if it lands nearer that total - so it never has
+    to be repeatable, only better than what it is replacing.
+
+    A page that gives nothing is simply a page with no table on it; its own read already
+    turns it and asks again if its rows came back without their numbers.
+    """
+    collected: list[dict[str, str | None]] = []
+    for path in image_paths:
+        collected.extend(extract_document_rows_from_images(
+            [path], fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
+            returnable=False))
+    return collected
+
+
 def rows_look_thin(rows: list[dict], labels: list[str]) -> bool:
     """Did this read come back too poor to trust?
 
@@ -1057,6 +1083,83 @@ def better_rows(a: list[dict], b: list[dict], labels: list[str]) -> list[dict]:
     if whole_a != whole_b:
         return a if whole_a > whole_b else b
     return a if len(filled(a)) >= len(filled(b)) else b
+
+
+#: The column a line carries its money in, and the document's own total for that column.
+#:
+#: These let a row read be checked against the page it came from, which nothing has done
+#: since Document AI's table row count went away. An invoice prints what its lines add up to
+#: and extraction already pulls that out as an ordinary scalar field, so the check costs
+#: nothing at all - no call, no OCR, no setting.
+#:
+#: It is not an Allison thing. On production, 7 Dec 2026: of the 755 jobs that have line
+#: items, 754 carry this total, 622 of them already add up to within 3% of it, and 13 fall
+#: short of it - and those 13 are exactly the jobs operators have complained about, JOB-F48C5F
+#: (64% of its invoice) and JOB-2BE49C (1%) among them.
+ROW_AMOUNT_LABELS = ("product_amount",)
+ROW_TOTAL_LABELS = ("Product Value",)
+#: How close the lines must come to the document's own total before the read is believed.
+#: Deliberately loose: rounding, a freight line and the returnable crates all move the sum a
+#: little, and a read that is 3% out is not the failure this guards against - the failures
+#: measured run from 64% down to 1%.
+ROWS_VALUE_FLOOR = 0.97
+
+
+def _money(value) -> float:
+    """A printed amount as a number. Anything unreadable is worth nothing, never an error."""
+    try:
+        return float(re.sub(r"[^0-9.]", "", str(value or "")) or 0) or 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def rows_value(rows: list[dict]) -> float:
+    """What these line items add up to, in whichever column carries a row's money."""
+    total = 0.0
+    for row in rows or []:
+        for label in ROW_AMOUNT_LABELS:
+            if str(row.get(label) or "").strip():
+                total += _money(row.get(label))
+                break
+    return total
+
+
+def document_total(values: dict) -> float:
+    """The total this document prints for its own line items, 0.0 if it prints none."""
+    for label in ROW_TOTAL_LABELS:
+        if str((values or {}).get(label) or "").strip():
+            return _money(values.get(label))
+    return 0.0
+
+
+def rows_fall_short(rows: list[dict], values: dict) -> bool:
+    """Do these rows add up to materially less than the document says they should?
+
+    A document that prints no total of its own can never be short - there is nothing to be
+    short OF, and guessing one would condemn good reads.
+    """
+    printed = document_total(values)
+    if printed <= 0:
+        return False
+    return rows_value(rows) < printed * ROWS_VALUE_FLOOR
+
+
+def closer_to_total(a: list[dict], b: list[dict], values: dict) -> list[dict]:
+    """Of two reads of one document, whichever lands nearer the total it prints.
+
+    Neither read has to be repeatable for this to work, which is the whole point. Reading a
+    page at a time finds lines a single call never returns - 103 against 11 on JOB-2BE49C's
+    invoice - but it does not find the SAME ones twice, and that is what sank it as a default
+    (7 Dec 2026). Judged against the document's own total it no longer has to be repeatable,
+    only checkable.
+
+    Overshooting is not rewarded: a read that runs past the printed total has started
+    inventing or double-counting lines, and is scored by how far past it went.
+    """
+    printed = document_total(values)
+    if printed <= 0:
+        return a if rows_value(a) >= rows_value(b) else b
+    return a if abs(printed - rows_value(a)) <= abs(printed - rows_value(b)) else b
 
 
 def _numeric_share(rows: list[dict], labels: list[str]) -> float:

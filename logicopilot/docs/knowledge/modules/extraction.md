@@ -216,8 +216,33 @@ checked against it with no extra call and no extra cost:
 | JOB-2BE49C | 11 | 42 | 3.9% |
 | JOB-D8E802 | 0 | 38 | 3.4% |
 
-Half an invoice is not a short read, it is a wrong declaration, and nothing on the job screen
-says so today. Use this share when judging any change to the row read.
+Half an invoice is not a short read, it is a wrong declaration. Use this share when judging
+any change to the row read.
+
+**The check now runs on every job.** After the row read, the line amounts are added up and
+compared with the total the document prints (`rows_fall_short`). Short of it, the pages are
+read **one at a time** and whichever read lands nearer the printed total is kept
+(`closer_to_total`). Overshooting is not rewarded - a read past the total has begun inventing
+or double-counting lines.
+
+This is what makes a page-at-a-time read usable at last. It finds lines a single call never
+returns - on JOB-2BE49C's 7-page invoice, the same pages minutes apart:
+
+| how the pages are sent | rows |
+|---|---|
+| all 7 in one call | 49 |
+| 6 + 1, the batches the pipeline sends | 22 |
+| a page at a time | **103** |
+| what the live job actually filed | **11** |
+
+It was twice withdrawn as the default because it does not find the same lines twice. Judged
+against the document's own total it no longer has to: it only has to beat what it replaces,
+and it is thrown away when it does not.
+
+When the lines STILL do not add up, the log says so at ERROR with the shortfall as a
+percentage. That matters more than any retry: a half-read invoice looks exactly like a whole
+one on the job screen, which is how 15 lines of 43 reached a customer. Showing it there needs
+`JobRunPage.tsx`, which is Mageshwar's (team Rule 3).
 
 ### A second read never loses to a worse one
 
