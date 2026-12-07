@@ -34,12 +34,12 @@ def test_icegate_ports_and_search_bl():
 
 
 def test_icegate_detail_gives_igm_and_inward():
-    tables = [{"headers": ["Container No", "IGM No", "IGM Date", "Line No", "Inward Date"],
-               "rows": [["TGHU1234567", "2345678", "16-Jul-2026", "12", "02-Aug-2026 00:00:00"]]}]
+    tables = [{"headers": ["Container No", "IGM No", "IGM Date", "Line No", "Sub Line No", "Inward Date"],
+               "rows": [["TGHU1234567", "2345678", "16-Jul-2026", "12", "3", "02-Aug-2026 00:00:00"]]}]
     r = icegate.to_result(icegate.parse_detail(tables), "INMAA1 CHENNAI SEA")
     assert r.status == "found" and r.found_port == "INMAA1 CHENNAI SEA"
     igm, inward = r.events
-    assert (igm.event_type, igm.igm_no, igm.igm_date) == ("IGM", "2345678", utc(2026, 7, 16))
+    assert (igm.event_type, igm.igm_no, igm.igm_date, igm.line_no) == ("IGM", "2345678", utc(2026, 7, 16), "12/3")
     assert (inward.event_type, inward.event_at) == ("INWARD", utc(2026, 8, 2))
     nothing = icegate.to_result(icegate.parse_detail([{"headers": ["IGM No"], "rows": [["N.A."]]}]), "")
     assert nothing.status == "not_yet" and not nothing.events
