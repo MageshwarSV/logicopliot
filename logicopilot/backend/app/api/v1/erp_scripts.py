@@ -939,14 +939,24 @@ def recorder_replay(
         needed = all_steps[:max(0, min(int(body.index or 0), len(all_steps)))]
     else:
         needed = all_steps
+    # Recording examples kept on the steps themselves (ErpStep.sample - a script with no template),
+    # from the WHOLE draft, not only the steps about to run: walking with Next performs one step,
+    # and an IF or a double-click that looks for [BE No] had no value at all - the BE No example
+    # sits on the earlier step that typed it. Free: no model call, nothing to look up.
+    step_samples: dict[str, str] = {}
+    for st in all_steps:
+        get = st.get if isinstance(st, dict) else (lambda k, _s=st: getattr(_s, k, None))
+        lab, smp = get("field_label"), (get("sample") or "").strip()
+        if lab and smp and lab not in step_samples:
+            step_samples[lab] = smp
+    for lab, smp in step_samples.items():
+        values.setdefault(lab, smp)
     if script is not None:
         for st in needed:
             label = (st.get("field_label") if isinstance(st, dict) else getattr(st, "field_label", None))
             if not label or values.get(label):
                 continue
             sample, _why = _sample_for_label(db, script, label)
-            # No template example (a script with no template): the step's own recorded example.
-            sample = sample or ((st.get("sample") if isinstance(st, dict) else getattr(st, "sample", None)) or "").strip()
             if sample:
                 values[label] = sample
     body.values = values
