@@ -1,6 +1,6 @@
 # Expo (EAS) build upload - read INSTEAD of .gitignore, whose allow-list style ("/*" then
 # "!/logicopilot/...") the EAS uploader does not follow (it uploaded nothing but deploy.sh).
-# Only the phone app (logicopilot/mobile/support-app) is needed for a build.
+# Only the phone apps (logicopilot/mobile/support-app, logicopilot/mobile/operator-app) are needed for a build.
 /*.xlsx
 /*.zip
 /CLAUDE.md
