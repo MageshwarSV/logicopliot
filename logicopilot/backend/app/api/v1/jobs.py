@@ -12364,20 +12364,6 @@ def run_extraction(
                     job.reference, _cpf.hits, _cpf.hits + _cpf.misses)
     if not _rp_applied:                 # no composite field on this template
         _apply_returnable_defaults()
-    elif _returnable_rules:
-        # ASK AGAIN NOW THE CUSTOMER IS KNOWN. The rules are written against the ERP's own
-        # spelling ("ALLISON TRANSMISSION INDIA PVT LTD"); while the documents were being read
-        # the job knew only the document's ("ALLISON TRANSMISSION INDIA (EOU)"), so nothing
-        # matched and the crate lines kept the reader's marker. By here the ERP name has been
-        # resolved, so the same call finds the rules - 138 values on the SIT job that the
-        # earlier pass left untouched.
-        #
-        # The composites built from those values were joined BEFORE this, so a Combined
-        # Description on a crate line still reads "RETURNABLE PACKAGING" - rebuilt right
-        # after, by the same function the party-format screen uses.
-        if _apply_returnable_defaults() and rebuild_party_composites(db, job):
-            logger.warning("job %s: Combined Description rebuilt after the crate rules landed",
-                           job.reference)
     _backfill_missing_per_row_slots(db, job, custom_fields)
     # The same guarantee for standalone tables (Container Detail): every container row gets a
     # box for every container column, so a container number filtered away by the ISO 6346
@@ -12526,6 +12512,44 @@ def run_extraction(
 
     safe_maybe_auto_submit(db, job)
     _suggest_importer_for_review(db, job)
+    _apply_returnable_defaults_late(db, job)
+
+
+def _apply_returnable_defaults_late(db: Session, job: Job) -> None:
+    """Fill the crate lines from the customer's rules, once the ERP importer name exists.
+
+    The rules are written against the ERP's own spelling ("ALLISON TRANSMISSION INDIA PVT
+    LTD"). While the documents are being read the job knows only the document's ("ALLISON
+    TRANSMISSION INDIA (EOU)"), which is neither the same string nor close enough for
+    consignee_match_key - that folds punctuation and company forms, not a unit name. So the
+    pass during extraction has nothing to match on, and the crate lines keep the reader's
+    marker: 46 of them on the SIT job, each with its material and quantity and none of its
+    wording.
+
+    _suggest_importer_for_review, which runs immediately before this, is what resolves the ERP
+    name - which is why this is here and not with the earlier pass.
+
+    The composites were joined before this, so a Combined Description on a crate line still
+    reads the marker; it is rebuilt right after, by the same function the party-format screen
+    uses for exactly this. Never raises: crate wording improves a job, it never fails one.
+    """
+    try:
+        rules = returnable_defaults.load_rules(db, job.group_id)
+        if not rules:
+            return
+        who = returnable_defaults.job_consignee(db, job.id)
+        filled = returnable_defaults.apply_to_job(db, job.id, rules, who)
+        if not filled:
+            return
+        rebuilt = rebuild_party_composites(db, job)
+        db.commit()
+        logger.warning("job %s: returnable packaging - %d value(s) from the rules for %r, "
+                       "%d composite(s) rebuilt", job.reference, filled,
+                       who or "(every customer)", rebuilt)
+    except Exception:  # noqa: BLE001
+        logger.exception("job %s: could not apply the returnable rules after the importer "
+                         "was resolved", job.reference)
+        db.rollback()
 
 
 def _suggest_importer_for_review(db: Session, job: Job) -> None:
@@ -12666,6 +12690,7 @@ def resolve_duplicate(
 
     safe_maybe_auto_submit(db, job)
     _suggest_importer_for_review(db, job)
+    _apply_returnable_defaults_late(db, job)
     db.refresh(job)
     return _build_detail(db, job)
 
