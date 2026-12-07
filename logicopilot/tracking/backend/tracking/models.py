@@ -154,3 +154,7 @@ class TenantSettings(Base, _Stamps):
 
     tenant_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Intake (T4): the labels the customer's templates use for the tracking fields (None = intake.DEFAULT_JOB_FIELDS),
+    # and how far the host's sync has read (jobs / register / extension saves changed after this).
+    job_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    intake_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

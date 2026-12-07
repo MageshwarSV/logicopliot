@@ -61,7 +61,7 @@ def test_switch_is_saas_admin_only_and_customers_are_kept_apart(client, db_sessi
     assert login(client, op.email).status_code == 200
     # an operator sees only its own customer's shipments, whatever tenant_id it asks for
     got = client.get(f"/api/v1/tracking/shipments?tenant_id={t2.id}").json()
-    assert [x["bl_no"] for x in got] == ["BL-ONE"]
+    assert [x["hbl_no"] for x in got] == ["BL-ONE"]
     assert client.get("/api/v1/tracking/settings").status_code == 403                 # settings: admins only
 
 

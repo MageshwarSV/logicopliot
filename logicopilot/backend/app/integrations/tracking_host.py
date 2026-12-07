@@ -59,3 +59,110 @@ def mount(app: FastAPI, prefix: str = "/api/v1") -> bool:
     thost.register(thost.Host(principal_dependency=principal, tenant_name=tenant_name))
     app.include_router(build_router(), prefix=prefix)
     return True
+
+
+# ------------------------------------------------------------------ intake sync (T4)
+# Every SYNC_EVERY_S, for each customer with tracking switched on: what changed in Cargora since the
+# last read goes to the tracking module, which merges it (same ERP job / MBL + HBL = one shipment):
+#   - ERP register rows: Sea Import, pending, with an MBL or HBL (jobs made by hand in the ERP)
+#   - Cargora jobs of a Sea Import template: their keyed-out values (+ the ETA from the mail, if read)
+#   - ERP extension saves on a Sea Import job
+# The worker process runs it (one process, singleton) - see main.py.
+TRACKED_TYPES = ("Sea Import",)
+SYNC_EVERY_S = 600
+FIRST_SYNC_DAYS = 15
+
+
+def _erp_no(cap) -> str:
+    from app.core.erp_job_register import job_key
+
+    v = (cap or {}).get("ERP_Job_No") if isinstance(cap, dict) else None
+    return job_key((v.get("value") if isinstance(v, dict) else v) or "")
+
+
+def _sea_import_job_no(no: str) -> bool:
+    parts = (no or "").split("/")
+    return len(parts) >= 3 and parts[1].upper() == "SI"
+
+
+def sync_tenant(db, ts, row, now) -> dict:
+    """One customer: db = Cargora session, ts = tracking session, row = its TenantSettings."""
+    from datetime import timedelta
+
+    from app.models.erp_extension import ErpObservation
+    from app.models.erp_job_register import ErpJobRegister
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+    from tracking import intake
+    from tracking.readers.base import parse_dt
+
+    tid = row.tenant_id
+    since = row.intake_since or (now - timedelta(days=FIRST_SYNC_DAYS))
+    out = {"register": 0, "jobs": 0, "extension": 0}
+    regs = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tid, ErpJobRegister.updated_at > since,
+                                           (ErpJobRegister.mbl_no != "") | (ErpJobRegister.hbl_no != "")).all()
+    out["register"] = intake.from_register(ts, tid, [
+        {k: getattr(r, k) for k in ("erp_job_no", "trans_mode", "job_type", "report", "party_name", "dest_port",
+                                    "mbl_no", "hbl_no")} for r in regs], commit=False)
+    groups = [g for (g,) in db.query(TemplateGroup.id).filter(TemplateGroup.tenant_id == tid,
+                                                                 TemplateGroup.mode.in_(TRACKED_TYPES))]
+    jobs = (db.query(Job.id, Job.erp_captured, Job.extracted_keyouted_data, Job.eta_date)
+            .filter(Job.tenant_id == tid, Job.group_id.in_(groups or [""]), Job.updated_at > since,
+                    Job.extracted_keyouted_data.isnot(None)).all())
+    for jid, cap, values, eta in jobs:
+        sh = intake.from_values(ts, tid, values or {}, erp_job_no=_erp_no(cap), cargora_job_id=jid, commit=False)
+        if sh is not None:
+            out["jobs"] += 1
+            if eta and not sh.eta:
+                sh.eta, sh.eta_source = parse_dt(eta), "email"
+    for o in db.query(ErpObservation).filter(ErpObservation.tenant_id == tid, ErpObservation.created_at > since,
+                                             ErpObservation.mapped.isnot(None)).all():
+        if _sea_import_job_no(o.erp_job_no) and intake.from_values(ts, tid, o.mapped or {}, erp_job_no=o.erp_job_no,
+                                                                   cargora_job_id=o.job_id, source="extension",
+                                                                   commit=False):
+            out["extension"] += 1
+    return out
+
+
+def sync_intake() -> dict:
+    """Every customer with tracking on. Returns {tenant_id: counts}. Never raises for one customer."""
+    from datetime import datetime, timezone
+
+    from app.db.session import SessionLocal
+    from tracking import db as tdb
+    from tracking.models import TenantSettings
+
+    ok, _ = tdb.ready()
+    if not ok:
+        return {}
+    done = {}
+    with tdb.session() as ts:
+        for row in ts.query(TenantSettings).filter(TenantSettings.enabled.is_(True)).all():
+            now = datetime.now(timezone.utc)
+            try:
+                with SessionLocal() as db:
+                    done[row.tenant_id] = sync_tenant(db, ts, row, now)
+                row.intake_since = now
+                ts.commit()
+            except Exception:  # noqa: BLE001 - one customer must not stop the others
+                ts.rollback()
+                logger.exception("tracking intake failed for %s", row.tenant_id)
+    return done
+
+
+def start_sync() -> None:
+    import threading
+    import time
+
+    def _loop() -> None:
+        time.sleep(45)
+        while True:
+            try:
+                got = sync_intake()
+                if any(sum(v.values()) for v in got.values()):
+                    logger.info("tracking intake: %s", got)
+            except Exception:  # noqa: BLE001 - the loop must survive anything
+                logger.exception("tracking intake loop failed")
+            time.sleep(SYNC_EVERY_S)
+
+    threading.Thread(target=_loop, daemon=True, name="tracking-intake").start()
