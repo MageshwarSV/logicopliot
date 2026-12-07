@@ -143,6 +143,45 @@ new description without a rule of its own.
 **Preview a crate line** on that screen runs the rules through the same code a job runs them
 through, so the screen cannot show one thing and the job produce another.
 
+### An item table printed as columns
+
+Allison's commercial invoice prints its item table with no ruling lines and wide gaps between
+the columns. Document AI sees no table there at all - it hands back each **column** as one
+paragraph:
+
+    29548558
+29531116
+29531127...        every material, stacked
+    BEARING-ROLLER
+PAN ASSEMBLY-OIL...     every description, stacked
+    3,933
+800
+144...                      every quantity, stacked
+
+Nothing downstream can pair a material with its own quantity from that, so most products never
+became rows: **JOB-D8E802 got one product out of thirty, JOB-F48C5F fifteen out of forty-three**
+(production, 4 Dec 2026).
+
+**Turning the page is not the fix**, though several of these pages are also scanned sideways.
+Measured on the real pages: with the image turned to its correct upright orientation Document
+AI *still* returns the table as columns. The layout defeats its table detector whichever way up
+the page is, so `page_turn.py` - which is right, and does help the field reading - cannot fix
+this one.
+
+`core/column_tables.py` rebuilds the rows from the **token boxes already in the OCR response**:
+the paragraphs say where the table is, the tokens' own x-gaps say where its columns are, and
+their y-centres say which row each belongs to. **No OCR call, no AI call** - the tokens are
+already paid for, so this costs nothing but arithmetic.
+
+Measured over the six Allison jobs on production: **9 product rows before, 354 after**. Over
+1,094 cached pages of every template it touches 107 (9.8%) and makes **no page worse** - a page
+without the symptom, and any failure, is returned exactly as it came.
+
+Guards, so an ordinary page is never taken apart: three stacked columns side by side before a
+band counts as a table (two is a label/value pair, which `structure_engine` already reads
+correctly), values must be short (prose with line breaks is not a column), and a rebuild that
+finds fewer rows than a column already listed is refused.
+
 ### ERP Branch: FTWZ decides itself
 
 A consignment that lands in a **Free Trade Warehousing Zone** is filed under the FTWZ branch,

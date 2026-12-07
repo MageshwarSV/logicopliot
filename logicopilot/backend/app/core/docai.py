@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from app.core.config import get_settings
+from app.core.column_tables import rebuild as rebuild_column_tables
 from app.core.structure_engine import build_structured_text
 
 logger = logging.getLogger(__name__)
@@ -377,6 +378,10 @@ def ocr_page_image(image_path: Path) -> dict:
     structured_text: str | None = None
     debug_blocks: list[dict] = []
     for page in doc.pages:
+        # This page's own tokens, kept apart from the running list: column_tables rebuilds
+        # THIS page's band from THIS page's boxes, and normalized vertices are per page, so
+        # another page's tokens would land on top of it.
+        page_tokens: list[dict] = []
         for token in page.tokens:
             text = _layout_text(token.layout, doc.text).strip()
             if not text:
@@ -386,9 +391,10 @@ def ocr_page_image(image_path: Path) -> dict:
             ys = [v.y for v in verts]
             if not xs or not ys:
                 continue
-            tokens.append(
+            page_tokens.append(
                 {"text": text, "x0": min(xs), "y0": min(ys), "x1": max(xs), "y1": max(ys)}
             )
+        tokens.extend(page_tokens)
         # One page is rendered per call here, so at most one page's worth of layout text -
         # still written inside the loop rather than assuming pages[0], in case a future
         # caller ever passes a multi-page image through.
@@ -399,6 +405,11 @@ def ocr_page_image(image_path: Path) -> dict:
         # case); a caller reading this must fall back to layout_text in that case, exactly as
         # documented there.
         page_blocks = _page_blocks(page, doc.text)
+        # An item table printed without ruling lines comes back as one paragraph per COLUMN,
+        # which no amount of reordering can pair up again. Rebuilt from the token boxes we
+        # already have - see core/column_tables.py. A page without that symptom, and any
+        # failure, returns the blocks exactly as they came.
+        page_blocks = rebuild_column_tables(page_blocks, page_tokens)
         debug_blocks.extend(page_blocks)
         page_structured = build_structured_text(page_blocks)
         if page_structured:
