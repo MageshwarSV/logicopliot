@@ -322,6 +322,27 @@ ONLY_THE_VALUE = (
 # digit 0'), and it still happened. The same confusion recurs on any alphanumeric code, not
 # only a voyage number, and repeating the warning inside one field's own prompt text was not
 # enough to make it reliable - it needed to be said once, with authority, for every field.
+# Said to the readers that look at a PICTURE of the page. A scanned invoice often lies on its
+# side, and the failure that causes is specific and measurable: the reader follows the IMAGE
+# down instead of the table across, so one "row" ends up holding values from several different
+# rows. On JOB-F48C5F page 4 it put the PO number 86182453 into the material column where
+# 29566063 belonged and lost most of the quantities - 14 of 32 rows had a material, 21 a
+# quantity; the same page turned upright gave 28 of 28 with both.
+#
+# A few words in a call that is made anyway, so it costs nothing - tried before spending a
+# second call on turning the page.
+SIDEWAYS_PAGES = (
+    "A PAGE MAY BE LYING ON ITS SIDE. A scanned page is often turned a quarter, so its "
+    "printing runs from the bottom of the image to the top, or from the top to the bottom, "
+    "instead of left to right. Read such a page as if you had turned it upright first. Its "
+    "table still has rows, and a row's values still sit beside each other ALONG that row - "
+    "they are simply drawn down the image instead of across it. Never take a line of the "
+    "IMAGE for a row of the table: on a page lying on its side that collects one value from "
+    "each of several different rows and returns them as though they belonged together. "
+    "Follow the table's own rows, whichever way up the page is, and keep each row's values "
+    "with each other. "
+)
+
 LETTERS_ARE_NOT_DIGITS = (
     "IN ANY CODE OR REFERENCE NUMBER, NEVER SWAP A LETTER FOR A DIGIT THAT LOOKS SIMILAR, OR "
     "BACK. The letter O is not the digit 0, the letter I is not the digit 1, the letter S is "
@@ -937,6 +958,7 @@ def extract_returnable_rows_from_images(
         '{"rows": [ {field: value}, ... ]}. One object per PHYSICAL ROW of that table. '
         "If no page carries such a table, return an empty list. Do NOT return rows from the "
         "document's ordinary item table - those are read separately and must not appear here."
+        + SIDEWAYS_PAGES
         + LETTERS_ARE_NOT_DIGITS
         + "\n\nFields:\n" + lines
     )
@@ -1292,6 +1314,7 @@ def extract_document_fields_from_images(
                     # guessing - and it had the weaker wording of the two.
                     + ABSENT_MEANS_NULL
                     + ONLY_THE_VALUE
+                    + SIDEWAYS_PAGES
                     + LETTERS_ARE_NOT_DIGITS
                     + DATE_DAY_FIRST_ISO
                     + NUMBERS_IN_STANDARD_FORM
@@ -1440,6 +1463,7 @@ def extract_document_rows_from_images(
                     + _returnable_rows_rule(doc_text, returnable)
                     + "Use null for a field a row does not have. Do NOT include the TOTAL/summary "
                     "row. Do NOT merge rows. Do NOT invent rows."
+                    + SIDEWAYS_PAGES
                     + LETTERS_ARE_NOT_DIGITS
                     + DATE_DAY_FIRST_ISO
                     + NUMBERS_IN_STANDARD_FORM
