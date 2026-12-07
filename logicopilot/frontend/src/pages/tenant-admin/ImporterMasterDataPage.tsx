@@ -367,7 +367,7 @@ export function ImporterMasterDataPage() {
           row={editRow}
           onClose={() => setEditRow(null)}
           onSave={async (v) => {
-            await api.updateImporterRow(groupId, editRow.id, { address: v.address, gstin: v.gstin });
+            await api.updateImporterRow(groupId, editRow.id, { name: v.name, branch: v.branch, address: v.address, gstin: v.gstin });
             setEditRow(null);
             setNotice("Record updated.");
             await loadRows();
@@ -397,8 +397,8 @@ export function ImporterMasterDataPage() {
 }
 
 
-/** Add (no `row`) or edit (`row` given). Editing changes only the GSTIN and address - the
- *  name, branch and country identify the record; delete and add again to change those. */
+/** Add (no `row`) or edit (`row` given). Editing can change the name, branch, GSTIN and address
+ *  of this one record (the server keeps the job-screen pick lists in step); the country is fixed. */
 function ImporterFormModal({
   open, country, row, onClose, onSave,
 }: {
@@ -450,10 +450,10 @@ function ImporterFormModal({
         <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600 dark:bg-slate-800/50 dark:text-slate-300">
           <GlobeIcon className="h-4 w-4" /> Country: <span className="font-medium text-slate-900 dark:text-slate-100">{flag} {countryLabel(country)}</span>
         </div>
-        <Input id="imp-name" label="ERP Importer Name" value={name} onChange={(e) => setName(e.target.value)} disabled={editing} autoFocus={!editing} maxLength={255} />
-        <Input id="imp-branch" label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} disabled={editing} maxLength={255} />
-        {editing && <p className="-mt-2 text-xs text-slate-500 dark:text-slate-400">To change the name or branch, delete this record and add a new one.</p>}
-        <Input id="imp-gstin" label="GSTIN (optional)" value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="33AABCT3125D1ZZ" maxLength={20} autoFocus={editing} className="font-mono" />
+        <Input id="imp-name" label="ERP Importer Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={255} />
+        <Input id="imp-branch" label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} maxLength={255} />
+        {editing && <p className="-mt-2 text-xs text-slate-500 dark:text-slate-400">Renaming changes only this branch's record. Jobs pick the new name and branch from now on.</p>}
+        <Input id="imp-gstin" label="GSTIN (optional)" value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="33AABCT3125D1ZZ" maxLength={20} className="font-mono" />
         <div className="flex flex-col gap-1.5">
           <label htmlFor="imp-address" className="text-sm font-medium text-slate-700 dark:text-slate-300">Branch Address</label>
           <textarea

@@ -10,8 +10,9 @@ The job screen resolves the importer through three tables per template, in a cas
   ERP Branch Address                  (name, branch, country)  -> address
 Adding a branch here writes all three, so it becomes pickable on a job. Nothing is deleted from
 here: a branch is made Inactive (see set_active), which hides it from jobs without losing it.
-Editing changes only the address and GSTIN; the key (name, branch, country) is fixed - delete
-and add again to change it.
+Editing changes the address and GSTIN, and can rename the record's ERP importer name and/or
+branch (see _rename): the new name and branch become pickable on jobs, the old ones are retired
+only when no other active record uses them. The country stays fixed.
 """
 import io
 
@@ -187,6 +188,58 @@ def add_row(group_id: str, payload: NewImporterRow, db: Session = Depends(get_db
 class ImporterRowUpdate(BaseModel):
     address: str | None = None
     gstin: str | None = None
+    # Renaming (2026-12-07, asked for by the 4S team): the name and/or branch of THIS record.
+    name: str | None = Field(default=None, max_length=255)
+    branch: str | None = Field(default=None, max_length=255)
+
+
+def _retire_unused(db: Session, fields: dict, name: str, branch: str, country: str) -> None:
+    """After a record moved off (name, branch): the old branch row stops being offered once no
+    ACTIVE address row needs it, and the old name row once no active address row is left for that
+    name in that country - the same rule set_active uses. Never deleted."""
+    addr_id = fields["address"].id
+    active_addr = db.query(Ref.id).filter(Ref.custom_field_id == addr_id, Ref.match_value_1 == name,
+                                          Ref.is_active.is_(True))
+    if "branch" in fields and active_addr.filter(Ref.match_value_2 == branch).first() is None:
+        for r in db.query(Ref).filter(Ref.custom_field_id == fields["branch"].id, Ref.match_value_1 == name,
+                                      Ref.match_value_2 == branch).all():
+            r.is_active = False
+    if "name" in fields and active_addr.filter(Ref.match_value_3 == country).first() is None:
+        for r in db.query(Ref).filter(Ref.custom_field_id == fields["name"].id, Ref.match_value_2 == country).all():
+            if r.match_value_1 == name or normalize_key(r.resolved_value) == name:
+                r.is_active = False
+
+
+def _rename(db: Session, fields: dict, row: Ref, name: str, branch: str) -> None:
+    """Move this record to a new ERP importer name and/or branch, keeping the job-screen cascade
+    (name -> branch -> address) in step: the new name and branch become pickable, the old ones are
+    retired only if no other active record still uses them. Other branches of the old name are
+    not touched - rename those one by one."""
+    new_name, new_branch = normalize_key(name), normalize_key(branch)
+    if not new_name or not new_branch:
+        raise HTTPException(status_code=422, detail="ERP Importer Name and Branch cannot be empty.")
+    old_name, old_branch, country = row.match_value_1, row.match_value_2, row.match_value_3
+    if (new_name, new_branch) == (old_name, old_branch):
+        return
+    clash = db.query(Ref.id).filter(Ref.custom_field_id == fields["address"].id, Ref.id != row.id,
+                                    Ref.match_value_1 == new_name, Ref.match_value_2 == new_branch,
+                                    Ref.match_value_3 == country).first()
+    if clash is not None:
+        raise HTTPException(status_code=409, detail=(
+            "Another record already has this ERP Importer Name and Branch for this country. "
+            "Edit that record, or make this one Inactive."))
+    row.match_value_1, row.match_value_2 = new_name, new_branch
+    db.flush()
+    if row.is_active:
+        # Pickable on a job under the new name / branch - reactivated if an old row was retired.
+        for fid, keys, value in (("name", [name, country], name.strip()),
+                                 ("branch", [name, branch], branch.strip())):
+            if fid in fields:
+                staged = stage_upload_row(db, fields[fid].id, keys, value)
+                if staged is not None:
+                    staged["row"].is_active = True
+        db.flush()
+    _retire_unused(db, fields, old_name, old_branch, country)
 
 
 @router.patch("/{group_id}/rows/{row_id}")
@@ -194,6 +247,10 @@ def update_row(group_id: str, row_id: int, payload: ImporterRowUpdate, db: Sessi
                user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
     fields = _fields(db, user, group_id)
     row = _address_row(db, fields["address"].id, row_id)
+    if payload.name is not None or payload.branch is not None:
+        _rename(db, fields, row,
+                payload.name if payload.name is not None else row.match_value_1,
+                payload.branch if payload.branch is not None else row.match_value_2)
     if payload.address is not None:
         if not payload.address.strip():
             raise HTTPException(status_code=422, detail="Address cannot be empty.")
