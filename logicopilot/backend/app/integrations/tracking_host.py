@@ -166,3 +166,73 @@ def start_sync() -> None:
             time.sleep(SYNC_EVERY_S)
 
     threading.Thread(target=_loop, daemon=True, name="tracking-intake").start()
+
+
+# ------------------------------------------------------------------ ERP write-back via the extension (T6)
+# The extension (app/api/v1/erp_extension.py) asks what to fill when a job is open in the ERP, reports
+# what it did, and every Save it sees confirms. The ERP boxes: the tracking setting's target labels
+# turned into element ids by the ERP scripts' recorded steps (erp_extension.field_map), or "#id" given
+# directly. Never presses Save; never overwrites a box that has a value.
+
+
+def _on(tenant_id: str) -> bool:
+    from tracking import db as tdb
+    from tracking.models import TenantSettings
+
+    if not tdb.ready()[0]:
+        return False
+    with tdb.session() as ts:
+        row = ts.get(TenantSettings, tenant_id)
+        return bool(row and row.enabled)
+
+
+def writeback_ids(db, tenant_id: str) -> dict[str, list[str]]:
+    from app.core.erp_extension import field_map
+    from tracking import db as tdb, writeback
+
+    with tdb.session() as ts:
+        targets = writeback.settings(ts, tenant_id)["targets"]
+    by_label: dict[str, list[str]] = {}
+    for eid, labels in field_map(db, tenant_id)["ids"].items():
+        for lab in labels:
+            by_label.setdefault(lab.strip().lower(), []).append(eid)
+    out: dict[str, list[str]] = {}
+    for field, items in targets.items():
+        ids: list[str] = []
+        for it in items:
+            it = it.strip()
+            got = [it[1:]] if it.startswith("#") else by_label.get(it.lower(), [])
+            ids += [x for x in got if x and x not in ids]
+        out[field] = ids
+    return out
+
+
+def fill_offer(db, tenant_id: str, erp_job_no: str) -> list[dict]:
+    if not erp_job_no or not _on(tenant_id):
+        return []
+    from tracking import db as tdb, writeback
+
+    ids = writeback_ids(db, tenant_id)
+    with tdb.session() as ts:
+        return writeback.offer(ts, tenant_id, erp_job_no, ids)
+
+
+def fill_result(tenant_id: str, results: list[dict], by: str) -> dict:
+    if not _on(tenant_id):
+        return {}
+    from tracking import db as tdb, writeback
+
+    with tdb.session() as ts:
+        return writeback.record(ts, tenant_id, results, by=by)
+
+
+def confirm_saved(db, tenant_id: str, erp_job_no: str, frames: dict) -> int:
+    """frames: the saved form, frame -> {element id: value}."""
+    if not erp_job_no or not _on(tenant_id):
+        return 0
+    from tracking import db as tdb, writeback
+
+    saved = {k: str(v) for f in (frames or {}).values() if isinstance(f, dict) for k, v in f.items()}
+    ids = writeback_ids(db, tenant_id)
+    with tdb.session() as ts:
+        return writeback.confirm_saved(ts, tenant_id, erp_job_no, saved, ids)

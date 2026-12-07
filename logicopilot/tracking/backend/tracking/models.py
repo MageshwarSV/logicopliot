@@ -158,3 +158,6 @@ class TenantSettings(Base, _Stamps):
     # and how far the host's sync has read (jobs / register / extension saves changed after this).
     job_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     intake_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # ERP write-back (T6): {"targets": {field: [Cargora label | "#element-id", ...]}, "date_format": "%d-%b-%Y"}
+    # None = writeback.DEFAULTS. Which ERP box each found value goes into, and how the ERP writes dates.
+    writeback: Mapped[dict | None] = mapped_column(JSON, nullable=True)

@@ -1,5 +1,6 @@
 """Cargora ERP extension, X0 + X1 (2026-12-07): the Chrome extension on the customer's ERP site
-(logicopilot/erp-extension/). Learns while people work; never presses Save, never changes ERP data.
+(logicopilot/erp-extension/). Learns while people work; never presses Save. Fills only Container Tracking
+values (IGM / inward) into EMPTY boxes, when the operator clicks "Fill empty boxes".
 
 X1 - capture on Save: when an operator presses Save in the ERP, the extension sends the job number and
 the job form's fields as saved (every frame: element id -> value). Here they are:
@@ -15,6 +16,8 @@ Off by default per customer (ExtSettings, SaaS Admin). Work data only: the ERP s
 Save - no keystrokes, no screenshots, no other sites.
 """
 from __future__ import annotations
+
+import logging
 
 import hashlib
 import re
@@ -215,6 +218,13 @@ def observe(db: Session, device: ExtDevice, *, event: str, erp_job_no: str | Non
         snapshot.fields = {"job": job_vals, "header": header}
         snapshot.note = f"Seen on Save by {device.user_name} ({now():%d %b %Y %H:%M} UTC)"
     db.commit()
+    if event == "save" and no:
+        try:                                    # Container Tracking: values it filled are now saved
+            from app.integrations.tracking_host import confirm_saved
+
+            confirm_saved(db, device.tenant_id, no, clean)
+        except Exception:  # noqa: BLE001 - tracking must never break the capture
+            logging.getLogger(__name__).exception("tracking write-back confirm failed")
     return {"erp_job_no": no, "cargora_job": bool(job), "mapped": len(job_vals) + len(header),
             "snapshot": snapshot.id if snapshot is not None else None}
 

@@ -59,3 +59,11 @@ export const uploadList = (file: File) => {
 export const getJobFields = () => apiClient.get<JobFields>("/tracking/settings/job-fields").then((r) => r.data);
 export const setJobFields = (job_fields: Record<string, string[]> | null) =>
   apiClient.put<JobFields>("/tracking/settings/job-fields", { job_fields }).then((r) => r.data);
+
+export interface WritebackSettings {
+  tenant_id: string; targets: Record<string, string[]>; date_format: string;
+  defaults: { targets: Record<string, string[]>; date_format: string }; customised: boolean;
+}
+export const getWriteback = () => apiClient.get<WritebackSettings>("/tracking/settings/writeback").then((r) => r.data);
+export const setWriteback = (targets: Record<string, string[]> | null, date_format: string) =>
+  apiClient.put<WritebackSettings>("/tracking/settings/writeback", { targets, date_format }).then((r) => r.data);

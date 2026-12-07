@@ -70,3 +70,45 @@ export function isSaveTarget(el, saveIds) {
   }
   return false;
 }
+
+// ---------------------------------------------------------------- Container Tracking fill (T6)
+// Runs INSIDE each ERP frame (executeScript serialises it). targets: [{id, field, value, ids: [element ids]}].
+// Types a value only into an EMPTY box, fires the events the ERP listens to, never clicks Save.
+// Returns [{id, outcome: filled|same|different|missing, existing}] for this frame.
+export function fillFrame(targets) {
+  const norm = (v) => String(v || "").replace(/\s+/g, "").toUpperCase();
+  const out = [];
+  for (const t of targets || []) {
+    let res = { id: t.id, outcome: "missing", existing: "" };
+    for (const eid of t.ids || []) {
+      const el = document.getElementById(eid);
+      if (!el || !("value" in el)) continue;
+      const now = String(el.value || "").trim();
+      if (!now) {
+        if (el.disabled || el.readOnly) { res = { id: t.id, outcome: "missing", existing: "" }; continue; }
+        el.focus();
+        el.value = t.value;
+        for (const ev of ["input", "change", "blur"]) el.dispatchEvent(new Event(ev, { bubbles: true }));
+        res = { id: t.id, outcome: "filled", existing: "" };
+      } else {
+        res = { id: t.id, outcome: norm(now) === norm(t.value) ? "same" : "different", existing: now.slice(0, 200) };
+      }
+      break;
+    }
+    out.push(res);
+  }
+  return out;
+}
+
+// executeScript results of fillFrame -> one outcome per value (a box is in one frame only):
+// filled > same > different > missing.
+export function mergeFill(results) {
+  const rank = { filled: 4, same: 3, different: 2, missing: 1 };
+  const best = {};
+  for (const r of results || []) {
+    for (const x of (r && r.result) || []) {
+      if (!best[x.id] || rank[x.outcome] > rank[best[x.id].outcome]) best[x.id] = x;
+    }
+  }
+  return Object.values(best);
+}

@@ -1,6 +1,6 @@
 // Self-test without Chrome: node selftest.js
 import assert from "node:assert/strict";
-import { collectFrame, findJobNo, isSaveTarget, mergeFrames } from "./lib/core.js";
+import { collectFrame, fillFrame, findJobNo, isSaveTarget, mergeFill, mergeFrames } from "./lib/core.js";
 
 // a tiny fake DOM for collectFrame
 const el = (tag, props) => ({ tagName: tag, ...props });
@@ -35,4 +35,23 @@ assert.equal(findJobNo({ top: { txtJobNo: "" } }), "");
 const btn = { id: "", parentElement: { id: "TaskButtons1_dvSave", parentElement: null } };
 assert.equal(isSaveTarget(btn, ["TaskButtons1_dvSave"]), true);
 assert.equal(isSaveTarget({ id: "other", parentElement: null }, ["TaskButtons1_dvSave"]), false);
+// Container Tracking fill: empty box filled (events fired), a box with a value never changed
+const fired = [];
+const box = (id, value, extra = {}) => ({ id, value, dispatchEvent: (e) => fired.push(`${id}:${e.type}`), focus() {}, ...extra });
+const page = { txtIGMNo: box("txtIGMNo", ""), txtIGMDate: box("txtIGMDate", "26-Nov-2026"), txtLine: box("txtLine", "99"),
+               txtRO: box("txtRO", "", { readOnly: true }) };
+globalThis.document.getElementById = (id) => page[id] || null;
+const filled = fillFrame([
+  { id: "a", field: "igm_no", value: "1224002", ids: ["nope", "txtIGMNo"] },
+  { id: "b", field: "igm_date", value: "26-Nov-2026", ids: ["txtIGMDate"] },
+  { id: "c", field: "line_no", value: "143/1", ids: ["txtLine"] },
+  { id: "d", field: "inward_date", value: "05-Dec-2026", ids: ["txtRO"] },
+  { id: "e", field: "inward_date", value: "05-Dec-2026", ids: [] },
+]);
+assert.deepEqual(filled.map((x) => x.outcome), ["filled", "same", "different", "missing", "missing"]);
+assert.equal(page.txtIGMNo.value, "1224002");
+assert.equal(page.txtLine.value, "99");                                   // never overwritten
+assert.deepEqual(fired, ["txtIGMNo:input", "txtIGMNo:change", "txtIGMNo:blur"]);
+const m = mergeFill([{ result: [{ id: "a", outcome: "missing" }] }, { result: [{ id: "a", outcome: "filled" }] }, { result: null }]);
+assert.deepEqual(m, [{ id: "a", outcome: "filled" }]);
 console.log("selftest ok");

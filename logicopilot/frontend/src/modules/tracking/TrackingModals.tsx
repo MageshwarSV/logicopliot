@@ -11,6 +11,11 @@ import { Pill } from "../../components/ui/StatusBadge";
 import * as api from "./api";
 import { EVENT, FIELD, SITE, STAGE, WRITEBACK, fmtDate } from "./trackingText";
 
+const WB_STATUS: Record<string, string> = {
+  pending: "to fill", filled: "filled, waits for Save", done: "in the ERP", mismatch: "ERP has another value", skipped: "skipped",
+  failed: "failed",
+};
+
 const errText = (e: unknown, fallback: string) =>
   axios.isAxiosError(e) ? (typeof e.response?.data?.detail === "string" ? e.response.data.detail : fallback) : fallback;
 
@@ -80,8 +85,8 @@ export function ShipmentDetailModal({ id, onClose, onChanged }: { id: string; on
             ) : (
               <div className="flex flex-wrap gap-2">
                 {d.writebacks.map((w) => (
-                  <Pill key={`${w.field}-${w.value}`} tone={w.status === "done" ? "emerald" : w.status === "pending" ? "amber" : w.status === "mismatch" || w.status === "failed" ? "rose" : "slate"}>
-                    {WRITEBACK[w.field] ?? w.field}: {w.value} · {w.status === "pending" ? "to fill" : w.status}
+                  <Pill key={`${w.field}-${w.value}`} tone={w.status === "done" ? "emerald" : w.status === "pending" || w.status === "filled" ? "amber" : w.status === "mismatch" || w.status === "failed" ? "rose" : "slate"}>
+                    {WRITEBACK[w.field] ?? w.field}: {w.value} · {WB_STATUS[w.status] ?? w.status}
                   </Pill>
                 ))}
               </div>
@@ -177,39 +182,61 @@ export function UploadListModal({ onClose, onDone }: { onClose: () => void; onDo
   );
 }
 
-/** Tenant Admin: which template labels are read for each tracking field (first filled one wins). */
+/** Tenant Admin: which template labels are read for each tracking field (first filled one wins), and
+ *  which ERP box each found value is filled into by the ERP extension. */
 export function FieldLabelsModal({ onClose }: { onClose: () => void }) {
   const [d, setD] = useState<api.JobFields | null>(null);
+  const [wb, setWb] = useState<api.WritebackSettings | null>(null);
   const [edit, setEdit] = useState<Record<string, string>>({});
+  const [boxes, setBoxes] = useState<Record<string, string>>({});
+  const [dateFormat, setDateFormat] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const fill = (x: api.JobFields) => {
-    setD(x);
-    setEdit(Object.fromEntries(Object.entries(x.job_fields).map(([k, v]) => [k, v.join(", ")])));
-  };
-  useEffect(() => { api.getJobFields().then(fill).catch((e) => setError(errText(e, "Could not load."))); }, []);
+  const join = (m: Record<string, string[]>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.join(", ")]));
+  const split = (m: Record<string, string>) =>
+    Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.split(",").map((x) => x.trim()).filter(Boolean)]));
+  useEffect(() => {
+    api.getJobFields().then((x) => { setD(x); setEdit(join(x.job_fields)); }).catch((e) => setError(errText(e, "Could not load.")));
+    api.getWriteback().then((x) => { setWb(x); setBoxes(join(x.targets)); setDateFormat(x.date_format); }).catch(() => {});
+  }, []);
   const save = (reset = false) => {
     setBusy(true);
-    const body = reset ? null : Object.fromEntries(Object.entries(edit).map(([k, v]) => [k, v.split(",").map((x) => x.trim()).filter(Boolean)]));
-    api.setJobFields(body).then(fill).then(onClose).catch((e) => setError(errText(e, "Could not save."))).finally(() => setBusy(false));
+    Promise.all([
+      api.setJobFields(reset ? null : split(edit)),
+      wb ? api.setWriteback(reset ? null : split(boxes), reset ? "" : dateFormat) : Promise.resolve(null),
+    ]).then(onClose).catch((e) => setError(errText(e, "Could not save."))).finally(() => setBusy(false));
   };
   return (
     <Modal open onClose={onClose} title="Field labels" maxWidth="max-w-xl">
       <div className="flex flex-col gap-4">
         {error && <Alert>{error}</Alert>}
-        <p className="text-sm text-slate-700">
-          The labels your templates use for each value, read from Sea Import jobs and ERP extension saves.
-          The first label with a value wins. Separate labels with commas.
-        </p>
         {!d ? <p className="text-sm text-slate-500">Loading…</p> : (
-          <div className="flex max-h-[55vh] flex-col gap-3 overflow-y-auto">
+          <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
+            <p className="text-sm text-slate-700">
+              The labels your templates use for each value, read from Sea Import jobs and ERP extension saves.
+              The first label with a value wins. Separate labels with commas.
+            </p>
             {Object.keys(d.defaults).map((k) => (
               <Input key={k} label={FIELD[k] ?? k} value={edit[k] ?? ""} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
             ))}
+            {wb && (
+              <>
+                <SectionHeading icon={<FileCheck />} title="Boxes in the ERP" className="mt-2" />
+                <p className="text-sm text-slate-700">
+                  Where the ERP extension fills each found value: the label the ERP script uses for the box, or the
+                  box's id written as #id. Only empty boxes are filled; the operator presses Save.
+                </p>
+                {Object.keys(wb.defaults.targets).map((k) => (
+                  <Input key={k} label={WRITEBACK[k] ?? k} value={boxes[k] ?? ""} onChange={(e) => setBoxes({ ...boxes, [k]: e.target.value })} />
+                ))}
+                <Input label="ERP date format" value={dateFormat} onChange={(e) => setDateFormat(e.target.value)}
+                  placeholder="%d-%b-%Y (26-Nov-2026)" />
+              </>
+            )}
           </div>
         )}
         <div className="flex justify-end gap-2">
-          {d?.customised && <Button variant="ghost" onClick={() => save(true)}>Back to defaults</Button>}
+          {(d?.customised || wb?.customised) && <Button variant="ghost" onClick={() => save(true)}>Back to defaults</Button>}
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button isLoading={busy} disabled={!d} onClick={() => save()}>Save</Button>
         </div>
