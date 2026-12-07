@@ -11986,14 +11986,16 @@ def run_extraction(
     # (_per_line_values), so writing the values is enough to be picked up.
     _rp_applied = False
 
-    def _apply_returnable_defaults() -> None:
+    def _apply_returnable_defaults() -> int:
+        """How many values the customer's crate rules filled in. 0 when none applied."""
         if not _returnable_rules:
-            return
+            return 0
         who = returnable_defaults.job_consignee(db, job.id)
         filled = returnable_defaults.apply_to_job(db, job.id, _returnable_rules, who)
         if filled:
             logger.warning("job %s: returnable packaging - %d value(s) from the rules for %r",
                            job.reference, filled, who or "(every customer)")
+        return filled
 
     for cf in custom_fields:
         if not _rp_applied and getattr(cf, "kind", None) == "composite":
@@ -12362,6 +12364,20 @@ def run_extraction(
                     job.reference, _cpf.hits, _cpf.hits + _cpf.misses)
     if not _rp_applied:                 # no composite field on this template
         _apply_returnable_defaults()
+    elif _returnable_rules:
+        # ASK AGAIN NOW THE CUSTOMER IS KNOWN. The rules are written against the ERP's own
+        # spelling ("ALLISON TRANSMISSION INDIA PVT LTD"); while the documents were being read
+        # the job knew only the document's ("ALLISON TRANSMISSION INDIA (EOU)"), so nothing
+        # matched and the crate lines kept the reader's marker. By here the ERP name has been
+        # resolved, so the same call finds the rules - 138 values on the SIT job that the
+        # earlier pass left untouched.
+        #
+        # The composites built from those values were joined BEFORE this, so a Combined
+        # Description on a crate line still reads "RETURNABLE PACKAGING" - rebuilt right
+        # after, by the same function the party-format screen uses.
+        if _apply_returnable_defaults() and rebuild_party_composites(db, job):
+            logger.warning("job %s: Combined Description rebuilt after the crate rules landed",
+                           job.reference)
     _backfill_missing_per_row_slots(db, job, custom_fields)
     # The same guarantee for standalone tables (Container Detail): every container row gets a
     # box for every container column, so a container number filtered away by the ISO 6346
