@@ -14,8 +14,46 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCREENS = ("ICEGATE Communicator", "Tracking", "Import Job")
+SCREENS = ("Import Job", "Tracking", "ICEGATE Communicator")
+# ICEGATE Communicator's address ends in "New" (ICEGATECommunicationNew.aspx), which the standard guard blocks
+# (an address with "new" could create a job). Its Search / filter posts - and only those, judged by the guard's
+# own postback check of what was pressed - are let through for this one address.
+SEARCH_ONLY_PAGES = ("/modules/customclearing/icegatecommunicationnew.aspx",)
+MENU_PATH = {"Tracking": ("Custom Clearing", "Import"), "Import Job": ("Custom Clearing", "Import")}
+# Import > Tracking is a stage diagram: a stage box opens the jobs at that stage
+THEN_CLICK = {"Tracking": "Assessment"}
 MODULE = "Customs - IMP"
+
+
+def _guard_class():
+    from dataclasses import dataclass
+    from urllib.parse import urlparse
+
+    from app.core import erp_explorer as ex
+
+    @dataclass
+    class ListGuard(ex.RequestGuard):
+        def handle(self, route) -> None:
+            req = route.request
+            if req.method.upper() == "POST" and self.logged_in and \
+                    urlparse(req.url).path.lower() in SEARCH_ONLY_PAGES:
+                try:
+                    body = req.post_data or ""
+                except Exception:  # noqa: BLE001
+                    body = ""
+                ok, why = ex.postback_verdict(body)
+                trigger = (dict(__import__("urllib.parse").parse.parse_qsl(body, keep_blank_values=True))
+                           .get("__EVENTTARGET", "") if body else "")
+                if ok and (not trigger or "search" in trigger.lower() or "filter" in trigger.lower()
+                           or "btnsearch" in body.lower()):
+                    if len(self.posts) < 300:
+                        self.posts.append({"method": "POST", "url": ex._short_url(req.url), "allowed": True,
+                                           "why": "ICEGATE Communicator search (read only)"})
+                    route.continue_()
+                    return
+            super().handle(route)
+
+    return ListGuard
 
 
 def _click_menu(page, text: str) -> bool:
@@ -32,6 +70,71 @@ def _click_menu(page, text: str) -> bool:
                 except Exception:  # noqa: BLE001 - a frame that went away
                     continue
     return False
+
+
+# The list's "From Date" filter box: the first visible text box holding today's date (dd-Mon-yyyy) - a filter,
+# like the register pull's date range; nothing in a job.
+FROM_DATE_JS = r"""
+(v) => { const today = new Date().toLocaleDateString('en-GB', {day: '2-digit', month: 'short', year: 'numeric'}).replace(/ /g, '-');
+  const box = [...document.querySelectorAll('input[type=text], input:not([type])')]
+    .find(e => e.offsetParent !== null && e.value && e.value.toLowerCase() === today.toLowerCase());
+  if (!box) return '';
+  box.removeAttribute('readonly'); box.value = v;
+  box.dispatchEvent(new Event('change', {bubbles: true})); box.dispatchEvent(new Event('blur', {bubbles: true}));
+  return box.id || box.name || 'set'; }
+"""
+
+
+def _set_from_date(page, days: int) -> str:
+    from datetime import date, timedelta
+
+    v = (date.today() - timedelta(days=days)).strftime("%d-%b-%Y")
+    for pg in page.context.pages:
+        for fr in pg.frames:
+            try:
+                got = fr.evaluate(FROM_DATE_JS, v)
+                if got:
+                    return f"{got}={v}"
+            except Exception:  # noqa: BLE001
+                continue
+    return ""
+
+
+def _visible_text(page, text: str) -> bool:
+    for pg in page.context.pages:
+        for fr in pg.frames:
+            try:
+                loc = fr.get_by_text(text, exact=True)
+                if any(loc.nth(i).is_visible() for i in range(min(loc.count(), 5))):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+    return False
+
+
+# The list's spinner: a visible "Loading..." text, or a visible loading image / box (Live IMPEX draws an image)
+LOADING_JS = r"""() => [...document.querySelectorAll('*')].some(e => e.offsetParent !== null && (
+    (e.children.length < 3 && /^\s*Loading\.*\s*$/i.test(e.innerText || '')) ||
+    (/load|progress|wait/i.test((e.id || '') + ' ' + (typeof e.className === 'string' ? e.className : '') + ' ' + (e.getAttribute('src') || ''))
+     && e.getBoundingClientRect().width > 20)))"""
+
+
+def _wait_loaded(page, max_s: int = 90) -> float:
+    """Waits until no visible "Loading..." remains (the list's own spinner); seconds waited."""
+    t0 = time.time()
+    page.wait_for_timeout(2000)
+    while time.time() - t0 < max_s:
+        busy = False
+        for pg in page.context.pages:
+            for fr in pg.frames:
+                try:
+                    busy = busy or bool(fr.evaluate(LOADING_JS))
+                except Exception:  # noqa: BLE001
+                    continue
+        if not busy:
+            break
+        page.wait_for_timeout(2000)
+    return round(time.time() - t0, 1)
 
 
 def _press_search(page) -> bool:
@@ -64,7 +167,7 @@ def _tables(page) -> list:
 
 
 def look_lists(screens=SCREENS, *, branch: str = "Chennai", end_other_session: bool = False,
-               headless: bool = True) -> dict:
+               from_days: int = 4, headless: bool = True) -> dict:
     from playwright.sync_api import sync_playwright
 
     from app.core import erp_explorer as ex
@@ -77,7 +180,7 @@ def look_lists(screens=SCREENS, *, branch: str = "Chennai", end_other_session: b
     folder = Path(st.uploads_dir) / "erp_learning" / "lists" / stamp
     folder.mkdir(parents=True, exist_ok=True)
     report: dict = {"folder": str(folder), "login": "", "dialogs": [], "screens": []}
-    guard = ex.RequestGuard()
+    guard = _guard_class()()
     with ex._run_lock(Path(st.uploads_dir) / "erp_screen_map"):      # never beside a learning / explorer run
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
@@ -121,11 +224,20 @@ def look_lists(screens=SCREENS, *, branch: str = "Chennai", end_other_session: b
                     got: dict = {"screen": name}
                     report["screens"].append(got)
                     t0 = time.time()
+                    for parent in MENU_PATH.get(name, ()):
+                        if not _visible_text(page, name):     # open the menu above it only while it is shut
+                            _click_menu(page, parent)
+                            page.wait_for_timeout(1200)
                     got["clicked"] = _click_menu(page, name)
                     page.wait_for_timeout(4000)
                     if got["clicked"]:
+                        if from_days:
+                            got["from_date"] = _set_from_date(page, from_days)
                         got["searched"] = _press_search(page)
-                        page.wait_for_timeout(8000 if got["searched"] else 1000)
+                        got["waited"] = _wait_loaded(page) if got["searched"] else 0
+                        if THEN_CLICK.get(name):
+                            got["then"] = {THEN_CLICK[name]: _click_menu(page, THEN_CLICK[name])}
+                            got["waited_then"] = _wait_loaded(page)
                     got["windows"] = len(ctx.pages)
                     safe = re.sub(r"[^A-Za-z0-9]+", "_", name)
                     shots = []
@@ -143,6 +255,7 @@ def look_lists(screens=SCREENS, *, branch: str = "Chennai", end_other_session: b
                 report["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
             finally:
                 report["blocked"] = guard.blocked[:30]
+                report["allowed_searches"] = [p for p in guard.posts if p.get("why", "").startswith("ICEGATE")][:10]
                 try:
                     if guard.logged_in:
                         state["signing_out"] = True
