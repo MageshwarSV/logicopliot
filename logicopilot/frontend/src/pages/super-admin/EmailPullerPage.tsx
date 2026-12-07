@@ -14,6 +14,8 @@ import * as tenantsApi from "../../api/tenants";
 import type { MailProvider } from "../../types/auth";
 import type { Tenant } from "../../types/tenant";
 import { HeldEmailsCard } from "./HeldEmailsCard";
+import { ExbondDrawer } from "./ExbondDrawer";
+import { ChevronDown, ChevronRight } from "lucide-react";
 
 const PROVIDER_LABEL: Record<string, string> = { gmail: "Google", zoho: "Zoho" };
 
@@ -28,6 +30,8 @@ export function EmailPullerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
+  // The mailbox whose drawer (Ex-Bond subjects) is open.
+  const [openRowId, setOpenRowId] = useState<string | null>(null);
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [connectEmail, setConnectEmail] = useState("");
@@ -149,6 +153,19 @@ export function EmailPullerPage() {
 
   const columns: Column<emailPullerApi.ConnectedMailbox>[] = [
     {
+      header: " ",
+      render: (row) => (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={openRowId === row.id ? `Close ${row.email} settings` : `Open ${row.email} settings`}
+          onClick={() => setOpenRowId(openRowId === row.id ? null : row.id)}
+        >
+          {openRowId === row.id ? <ChevronDown size={16} strokeWidth={1.75} /> : <ChevronRight size={16} strokeWidth={1.75} />}
+        </Button>
+      ),
+    },
+    {
       header: "Mailbox",
       render: (row) => (
         <div className="min-w-0">
@@ -236,6 +253,16 @@ export function EmailPullerPage() {
             columns={columns}
             rows={mailboxes}
             keyFor={(row) => row.id}
+            renderExpanded={(row) =>
+              openRowId === row.id ? (
+                <ExbondDrawer
+                  mailbox={row}
+                  onSaved={(updated) =>
+                    setMailboxes((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
+                  }
+                />
+              ) : null
+            }
             emptyMessage="No mailbox connected yet — press + Connect mailbox to add one."
           />
         )}

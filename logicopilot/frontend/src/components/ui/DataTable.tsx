@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 export interface Column<T> {
   /** Also the column's key - keep it unique. */
@@ -21,6 +21,9 @@ interface DataTableProps<T> {
   onRowClick?: (row: T) => void;
   /** Extra classes for the header row (e.g. a tinted background). */
   headClassName?: string;
+  /** A drawer under a row: drawn across the full width right below it whenever this returns
+   *  something (the page keeps which rows are open). */
+  renderExpanded?: (row: T) => ReactNode;
 }
 
 export function DataTable<T>({
@@ -30,6 +33,7 @@ export function DataTable<T>({
   emptyMessage = "Nothing here yet.",
   onRowClick,
   headClassName = "",
+  renderExpanded,
 }: DataTableProps<T>) {
   if (rows.length === 0) {
     return (
@@ -52,9 +56,11 @@ export function DataTable<T>({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-          {rows.map((row) => (
+          {rows.map((row) => {
+            const drawer = renderExpanded ? renderExpanded(row) : null;
+            return (
+            <Fragment key={keyFor(row)}>
             <tr
-              key={keyFor(row)}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
               className={`transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
                 onRowClick ? "cursor-pointer" : ""
@@ -66,7 +72,16 @@ export function DataTable<T>({
                 </td>
               ))}
             </tr>
-          ))}
+            {drawer && (
+              <tr>
+                <td colSpan={columns.length} className="bg-slate-50 px-5 py-4">
+                  {drawer}
+                </td>
+              </tr>
+            )}
+            </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>

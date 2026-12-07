@@ -10,6 +10,16 @@ export interface ConnectedMailbox {
   group_id: string | null;
   group_name: string | null;
   paused: boolean;
+  /** Subjects of mails that are not pre-alerts (Ex-Bond) - never made into jobs. */
+  exbond_subjects: string[];
+}
+
+/** A mail set aside as Ex-Bond (no job made). */
+export interface ExbondMail {
+  sender: string | null;
+  subject: string | null;
+  note: string | null;
+  seen_at: string | null;
 }
 
 /** Every mailbox connected anywhere on the platform - independent of any operator user. A
@@ -37,7 +47,7 @@ export async function connectMailbox(payload: {
  *  automatically if the tenant actually changed (a template belongs to one tenant). */
 export async function updateMailbox(
   mailboxId: string,
-  payload: { tenant_id?: string | null; group_id?: string | null; paused?: boolean },
+  payload: { tenant_id?: string | null; group_id?: string | null; paused?: boolean; exbond_subjects?: string[] },
 ): Promise<ConnectedMailbox> {
   const { data } = await apiClient.patch<ConnectedMailbox>(`/email-puller/mailboxes/${mailboxId}`, payload);
   return data;
@@ -45,4 +55,10 @@ export async function updateMailbox(
 
 export async function disconnectMailbox(mailboxId: string): Promise<void> {
   await apiClient.delete(`/email-puller/mailboxes/${mailboxId}`);
+}
+
+/** The last 20 mails this mailbox set aside as Ex-Bond. */
+export async function listExbondMails(mailboxId: string): Promise<ExbondMail[]> {
+  const { data } = await apiClient.get<ExbondMail[]>(`/email-puller/mailboxes/${mailboxId}/exbond-mails`);
+  return data;
 }

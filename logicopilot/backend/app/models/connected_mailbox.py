@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, ForeignKey, String, Text
+from sqlalchemy import JSON, Boolean, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -42,3 +42,7 @@ class ConnectedMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
     paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # Subjects of mails this mailbox receives that are NOT pre-alerts (Ex-Bond checklist
+    # approvals). A mail whose subject matches one is set aside - no job - see app/core/exbond.py.
+    exbond_subjects: Mapped[list | None] = mapped_column(JSON, nullable=True)
