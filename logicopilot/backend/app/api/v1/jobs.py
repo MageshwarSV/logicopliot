@@ -2291,7 +2291,9 @@ def _job_passes_extra_filters(
         return False
     if shipment_type and _shipment_mode(db, job) != shipment_type:
         return False
-    if erp_branch and (_erp_branch(db, job) or "") != erp_branch:
+    # Case-insensitive: the filter's list now also offers the names typed in ERP Scripts > Branch
+    # logins ("CHENNAI"), which must still match a job's own "Chennai".
+    if erp_branch and (_erp_branch(db, job) or "").strip().lower() != erp_branch.strip().lower():
         return False
     return True
 
