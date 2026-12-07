@@ -258,6 +258,23 @@ def set_user_branch_access(user_id: str, payload: UserBranchAccessIn, db: Sessio
     return _access_out(db, user)
 
 
+@router.get("/names", response_model=list[str])
+def branch_names(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[str]:
+    """Just the branch NAMES set up under ERP Scripts > Branch logins, for the Jobs list's ERP
+    Branch filter - every branch is offered there, not only the ones today's jobs happen to use.
+    Names only (no logins, users or status), so any signed-in user may read them; the user's own
+    company's, or every company's for a user with none (Super Admin)."""
+    q = db.query(ErpBranchSession.branch)
+    if user.tenant_id:
+        q = q.filter(ErpBranchSession.tenant_id == user.tenant_id)
+    seen: dict[str, str] = {}
+    for (name,) in q.all():
+        clean = " ".join((name or "").split())
+        if clean and clean.lower() not in seen:
+            seen[clean.lower()] = clean
+    return sorted(seen.values(), key=str.lower)
+
+
 @router.get("/mine", response_model=list[BranchSwitchOut])
 def my_branch_switches(db: Session = Depends(get_db),
                        user: User = Depends(get_current_user)) -> list[BranchSwitchOut]:

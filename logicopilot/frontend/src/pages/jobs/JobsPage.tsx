@@ -20,6 +20,7 @@ import { Alert } from "../../components/ui/Alert";
 import * as jobsApi from "../../api/jobs";
 import * as emailApi from "../../api/email";
 import * as tenantsApi from "../../api/tenants";
+import { listBranchNames } from "../../api/erpBranchSessions";
 import { displayStatusLabel } from "../../utils/statusDisplay";
 import { formatDate, formatDateTime, formatTime } from "../../utils/dateTime";
 import * as usersApi from "../../api/users";
@@ -735,13 +736,24 @@ export function JobsPage() {
 
   // Exactly the same string the Status column itself shows — filtering by anything else
   // would let a person pick a status they can never actually match against a row.
-  // ERP Branch filter: the branches the loaded jobs are entered on (their template's ERP script
-  // branch field, e.g. Bangalore / Chennai).
+  // ERP Branch filter: every branch set up under ERP Scripts > Branch logins, plus any other
+  // branch the loaded jobs are entered on (their template's ERP script branch field) - so a
+  // branch shows even on a day it has no jobs. One entry per name, whatever its letter case.
+  const [configuredBranches, setConfiguredBranches] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    listBranchNames().then((names) => { if (alive) setConfiguredBranches(names); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   const branches = useMemo(() => {
-    const s = new Set<string>();
-    for (const j of jobs) if (j.erp_branch) s.add(j.erp_branch);
-    return [...s].sort((a, b) => a.localeCompare(b));
-  }, [jobs]);
+    const byKey = new Map<string, string>();
+    for (const b of configuredBranches) if (b.trim()) byKey.set(b.trim().toLowerCase(), b.trim());
+    for (const j of jobs) {
+      const b = (j.erp_branch ?? "").trim();
+      if (b && !byKey.has(b.toLowerCase())) byKey.set(b.toLowerCase(), b);
+    }
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+  }, [jobs, configuredBranches]);
 
   // Matches the Assigned To column's own display rule (operator name, else who it was pulled
   // from, else nothing) when filtering - never a raw operator id, which the operator picking
@@ -919,7 +931,7 @@ export function JobsPage() {
         return key(j.reference).includes(searchKey) || key(j.hbl_no).includes(searchKey);
       }
       if (customer !== QUICK_ALL && (j.customer_name ?? "") !== customer) return false;
-      if (erpBranch !== QUICK_ALL && (j.erp_branch ?? "") !== erpBranch) return false;
+      if (erpBranch !== QUICK_ALL && (j.erp_branch ?? "").trim().toLowerCase() !== erpBranch.trim().toLowerCase()) return false;
       if (assignedTo === UNASSIGNED) {
         if (j.operator_name) return false;
       } else if (assignedTo !== QUICK_ALL && assignedToLabel(j) !== assignedTo) return false;

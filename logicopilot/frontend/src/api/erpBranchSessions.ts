@@ -30,6 +30,13 @@ export interface BranchLoginInput {
   script_ids?: string[];
 }
 
+/** Just the branch names set up under ERP Scripts > Branch logins (any signed-in user) - the
+ *  Jobs list's ERP Branch filter offers every one of them. */
+export async function listBranchNames(): Promise<string[]> {
+  const { data } = await apiClient.get<string[]>("/erp-branch-sessions/names");
+  return data;
+}
+
 export async function listBranchLogins(tenantId: string): Promise<BranchLogin[]> {
   const { data } = await apiClient.get<BranchLogin[]>("/erp-branch-sessions", { params: { tenant_id: tenantId } });
   return data;
