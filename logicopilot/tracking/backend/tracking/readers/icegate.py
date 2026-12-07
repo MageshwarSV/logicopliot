@@ -51,7 +51,7 @@ def search_bl(hbl: str | None, container_no: str) -> str:
 def parse_detail(tables: list[dict]) -> dict:
     """tables = [{"headers": [...], "rows": [[...], ...]}] as taken off the detail view ->
     {"igm_no", "igm_date", "inward_date"} (first data row of the table that has them)."""
-    out = {"igm_no": "", "igm_date": None, "inward_date": None}
+    out = {"igm_no": "", "igm_date": None, "inward_date": None, "line_no": "", "sub_line_no": ""}
     for t in tables or []:
         heads = [clean(h).lower() for h in t.get("headers") or []]
         rows = t.get("rows") or []
@@ -67,14 +67,20 @@ def parse_detail(tables: list[dict]) -> dict:
         out["igm_no"] = out["igm_no"] or col(lambda h: "igm" in h and "no" in h)
         out["igm_date"] = out["igm_date"] or parse_dt(col(lambda h: "igm" in h and "date" in h))
         out["inward_date"] = out["inward_date"] or parse_dt(col(lambda h: "inw" in h))
+        # the BE needs the IGM line (and sub-line) next to the IGM no.
+        out["line_no"] = out["line_no"] or col(lambda h: "line" in h and "sub" not in h)
+        out["sub_line_no"] = out["sub_line_no"] or col(lambda h: "sub" in h and "line" in h)
     return out
 
 
 def to_result(found: dict, found_port: str) -> ReaderResult:
     events = []
     if found.get("igm_no") or found.get("igm_date"):
+        line = found.get("line_no", "")
+        if line and found.get("sub_line_no"):
+            line = f"{line}/{found['sub_line_no']}"
         events.append(ReadEvent("IGM", event_at=found.get("igm_date"), igm_no=found.get("igm_no", ""),
-                                igm_date=found.get("igm_date"), terminal=found_port))
+                                igm_date=found.get("igm_date"), line_no=line, terminal=found_port))
     if found.get("inward_date"):
         events.append(ReadEvent("INWARD", event_at=found["inward_date"], terminal=found_port))
     if not events:
