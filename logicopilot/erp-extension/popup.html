@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body{font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;width:290px;margin:0;color:#1e1b4b}
+header{display:flex;align-items:center;gap:8px;background:#3730a3;color:#fff;padding:12px 14px;font-weight:700;font-size:15px}
+header img{height:22px} main{padding:14px} label{display:block;margin:8px 0 3px;font-weight:600;font-size:12px}
+input,select{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
+button{margin-top:12px;width:100%;padding:8px;border:0;border-radius:8px;background:#3730a3;color:#fff;font-weight:700;cursor:pointer}
+button.ghost{background:#eef2ff;color:#3730a3} .muted{color:#64748b;font-size:12px} .err{color:#be123c;margin-top:8px}
+.row{display:flex;justify-content:space-between;margin:4px 0} .ok{color:#047857;font-weight:700}
+</style></head><body>
+<header><img src="icons/icon128.png" alt="">Cargora</header>
+<main>
+  <section id="out" hidden>
+    <label for="server">Cargora</label>
+    <select id="server"><option value="production">Production</option><option value="sit">SIT (testing)</option></select>
+    <label for="email">Email</label><input id="email" type="email" autocomplete="username">
+    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password">
+    <button id="login">Sign in</button>
+    <p class="muted">Cargora reads the Live IMPEX job form only when you press Save. It never types or saves anything, and works on no other website.</p>
+  </section>
+  <section id="in" hidden>
+    <p class="ok" id="state"></p>
+    <div class="row"><span>Signed in</span><b id="user"></b></div>
+    <div class="row"><span>Saves learned today</span><b id="today">0</b></div>
+    <div class="row"><span>Waiting to send</span><b id="waiting">0</b></div>
+    <div class="row muted"><span>Server</span><span id="srv"></span></div>
+    <button class="ghost" id="logout">Sign out</button>
+  </section>
+  <p class="err" id="err"></p>
+  <p class="muted" id="ver"></p>
+</main>
+<script src="popup.js" type="module"></script>
+</body></html>

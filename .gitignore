@@ -27,6 +27,8 @@
 /logicopilot/print-agent/*.exe
 # The WhatsApp BI worker (pm2 app <prefix>-whatsapp). Its own .gitignore keeps node_modules out.
 !/logicopilot/whatsapp-worker/
+# The Cargora ERP extension (Chrome, on Live IMPEX) - load unpacked / packed for 4S's PCs.
+!/logicopilot/erp-extension/
 # Knowledge Hub pages (read by the backend, shown in Super Admin > Knowledge Hub).
 !/logicopilot/docs/
 # Team rules (docs-with-code etc.) read by every developer and Claude session.

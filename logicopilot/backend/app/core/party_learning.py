@@ -92,7 +92,8 @@ def build(db, tenant_id: str, *, fresh: bool = False, spec: Spec = IMPORTER) -> 
             by_person.add(fv.job_id)
     finals: dict[str, dict] = {}
     section = spec.final_keys[0] if spec.final_keys else ""
-    for s in db.query(ErpJobSnapshot).filter(ErpJobSnapshot.tenant_id == tenant_id, ErpJobSnapshot.kind == "final",
+    # "final" = the learning robot's download; "seen" = what the ERP extension saw on Save (2026-12-07)
+    for s in db.query(ErpJobSnapshot).filter(ErpJobSnapshot.tenant_id == tenant_id, ErpJobSnapshot.kind.in_(("final", "seen")),
                                              ErpJobSnapshot.job_id.in_(list(jobs) or [""])).all():
         part = (s.fields or {}).get(section) if isinstance(s.fields, dict) and section else None
         if isinstance(part, dict) and str(part.get(spec.final_keys[1]) or "").strip():
