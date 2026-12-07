@@ -15,7 +15,7 @@ def _url() -> str:
     url = (os.environ.get("TRACKING_DATABASE_URL") or "").strip()
     if url:
         return url
-    env = Path(__file__).resolve().parents[3] / "backend" / ".env"     # logicopilot/backend/.env
+    env = Path(__file__).resolve().parents[4] / "backend" / ".env"     # logicopilot/backend/.env
     if env.exists():
         for line in env.read_text().splitlines():
             if line.startswith("TRACKING_DATABASE_URL="):
