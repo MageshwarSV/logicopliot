@@ -8,6 +8,8 @@ Search BL: the HBL, or the container number when there is no HBL.
 """
 from __future__ import annotations
 
+import re
+
 import time
 
 from tracking.readers.base import ReaderResult, ReadEvent, clean, parse_dt
@@ -48,28 +50,56 @@ def search_bl(hbl: str | None, container_no: str) -> str:
     return h if h and h.upper() not in ("NONE", "-") else container_no
 
 
-def parse_detail(tables: list[dict]) -> dict:
+def _key(v) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+
+def parse_detail(tables: list[dict], bl: str | None = None) -> dict:
     """tables = [{"headers": [...], "rows": [[...], ...]}] as taken off the detail view ->
-    {"igm_no", "igm_date", "inward_date"} (first data row of the table that has them)."""
-    out = {"igm_no": "", "igm_date": None, "inward_date": None, "line_no": "", "sub_line_no": ""}
+    {"igm_no", "igm_date", "inward_date", "line_no", "sub_line_no", ...}.
+
+    The IGM table (IGM No / Date / INW Date) is one row for the whole master BL. The line table lists EVERY
+    house BL of the master (a consolidation has dozens: MBL SITGSHCEVZ20066 = line 143, sub-lines 1..33),
+    so the line and sub-line come from the row whose House BL No (or BL No) is ours - never the first
+    row, which is another importer's line. No matching row and more than one row: no line (never a guess).
+    Also kept from our row: cargo movement (LC = cleared here, TI = moves on to an ICD), its destination,
+    gross weight and packages."""
+    out = {"igm_no": "", "igm_date": None, "inward_date": None, "line_no": "", "sub_line_no": "",
+           "cargo_movement": "", "port_destination": "", "gross_weight": "", "packages": ""}
+    want = _key(bl)
     for t in tables or []:
         heads = [clean(h).lower() for h in t.get("headers") or []]
         rows = t.get("rows") or []
         if not heads or not rows:
             continue
+
+        def idx(pred):
+            return next((i for i, h in enumerate(heads) if pred(h)), None)
+
+        house, master = idx(lambda h: "house" in h and "bl" in h and "date" not in h), \
+            idx(lambda h: h.startswith("bl no") or h == "bl no")
         row = rows[0]
+        if house is not None or master is not None:              # the line table
+            mine = [r for r in rows if want and ((house is not None and house < len(r) and _key(r[house]) == want)
+                                                  or (master is not None and master < len(r) and _key(r[master]) == want))]
+            if mine:
+                row = mine[0]
+            elif len(rows) > 1:
+                continue
 
         def col(pred):
-            for i, h in enumerate(heads):
-                if pred(h) and i < len(row):
-                    return clean(row[i])
-            return ""
+            i = idx(pred)
+            return clean(row[i]) if i is not None and i < len(row) else ""
         out["igm_no"] = out["igm_no"] or col(lambda h: "igm" in h and "no" in h)
         out["igm_date"] = out["igm_date"] or parse_dt(col(lambda h: "igm" in h and "date" in h))
         out["inward_date"] = out["inward_date"] or parse_dt(col(lambda h: "inw" in h))
         # the BE needs the IGM line (and sub-line) next to the IGM no.
         out["line_no"] = out["line_no"] or col(lambda h: "line" in h and "sub" not in h)
         out["sub_line_no"] = out["sub_line_no"] or col(lambda h: "sub" in h and "line" in h)
+        out["cargo_movement"] = out["cargo_movement"] or col(lambda h: "cargo movement" in h)
+        out["port_destination"] = out["port_destination"] or col(lambda h: "port destination" in h)
+        out["gross_weight"] = out["gross_weight"] or col(lambda h: "gross weight" in h)
+        out["packages"] = out["packages"] or col(lambda h: "total package" in h)
     return out
 
 
@@ -198,7 +228,7 @@ def read(context, *, mbl: str, hbl: str | None, container_no: str, pod: str | No
                     pass
                 page.wait_for_selector("mat-table, table", timeout=20_000)
                 tables = page.evaluate(_TABLES_JS)
-                found = parse_detail(tables)
+                found = parse_detail(tables, bl)
                 result = to_result(found, terminal)
                 if dump:
                     seen.append({"view": "container details", "tables": tables, "text": page.evaluate(_TEXT_JS)})

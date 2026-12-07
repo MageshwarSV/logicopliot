@@ -45,6 +45,29 @@ def test_icegate_detail_gives_igm_and_inward():
     assert nothing.status == "not_yet" and not nothing.events
 
 
+def test_icegate_consolidation_line_is_our_hbl_not_the_first_row():
+    """Real ICEGATE page, 8 Dec 2026: MBL SITGSHCEVZ20066 has 33 house BLs on IGM line 143; 4S's job
+    MAA/SI/04084 is HBL 1078638957 = sub-line 12 (the reader used to take row 1 and say 143/1)."""
+    heads = ["Sl. No", "Line Number", "Subline Number", "BL No", "BL Date", "House BL No", "House BL Date",
+             "Cargo Movement", "Gross Weight", "Unit Of Weight", "Total Package", "Package Code", "Port Destination",
+             "Desc Of Goods", "View"]
+    lines = {"headers": heads, "rows": [
+        ["1", "143", "1", "SITGSHCEVZ20066", "22-Nov-2026", "1078672176", "22-Nov-2026", "LC", "347", "KGS", "20", "CTN", "INMAA1", "SPRING", "View"],
+        ["2", "143", "2", "SITGSHCEVZ20066", "22-Nov-2026", "1078671646", "22-Nov-2026", "TI", "40", "KGS", "1", "PKG", "INWFD6", "COVER", "View"],
+        ["12", "143", "12", "SITGSHCEVZ20066", "22-Nov-2026", "1078638957", "22-Nov-2026", "LC", "109", "KGS", "1", "PKG", "INMAA1", "LMI CAP", "View"]]}
+    igm = {"headers": ["Sl. No", "IGM No", "IGM Date", "INW Date", "File Name", "Gateway Port", "Voyage Number", "IMO No",
+                       "Vessel Code", "Container Details"],
+           "rows": [["1", "1224002", "26-Nov-2026", "05-Dec-2026", "1309215", "INMAA1", "2619", "9845726", "VRSV2", "Container Details"]]}
+    got = icegate.parse_detail([lines, igm], "1078638957")
+    assert (got["igm_no"], got["line_no"], got["sub_line_no"]) == ("1224002", "143", "12")
+    assert (got["cargo_movement"], got["port_destination"], got["gross_weight"], got["packages"]) == ("LC", "INMAA1", "109", "1")
+    r = icegate.to_result(got, "INMAA1")
+    assert r.events[0].line_no == "143/12" and r.events[1].event_at == utc(2026, 12, 5)
+    assert icegate.parse_detail([lines, igm], "1078671646")["cargo_movement"] == "TI"     # moves on to an ICD
+    unknown = icegate.parse_detail([lines, igm], "9999")                     # not our line: no guessed line
+    assert unknown["igm_no"] == "1224002" and unknown["line_no"] == ""
+
+
 def test_ldb_port_and_cfs_events():
     strings = ["Home", "Inland Transit Information", "05-08-2026", "CHENNAI CONTAINER TERMINAL", "05-08-2026 10:15:00 IST",
                "PORT IN", "LADEN", "06-08-2026", "CHENNAI CONTAINER TERMINAL", "06-08-2026 18:40:00 IST", "PORT OUT",
