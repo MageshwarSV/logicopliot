@@ -28,8 +28,10 @@ from app.models.erp_extension import ErpObservation, ExtDevice, ExtSettings
 VERSION_MIN = "1.0.0"
 ERP_HOSTS = ["liveimpex.pro"]
 JOB_NO = re.compile(r"\b[A-Z]{2,5}/[A-Z]{1,4}/\d{2,6}/\d{2}-\d{2}\b")
-# Live IMPEX ids recorded by the ERP scripts (2026-12-07): job number, Save buttons, quotation, branch.
-DEFAULT_IDS = {"txtJobNo": "ERP_Job_No"}
+# Live IMPEX ids recorded by the ERP scripts (2026-12-07): job number, Save buttons, quotation, branch;
+# and seen on the first real Save (Import Document, ImpDoc.aspx): the Importer box.
+DEFAULT_IDS = {"txtJobNo": "ERP_Job_No", "puOrgName_txtName": "ERP Consignee Name",
+               "puOrgAddress_ddlCodeTop": "ERP Importer Address / Branch Code"}
 HEADER_IDS = {"puQuotationPopup_txtName": "quotation_name", "puOrgAddress_ddlCodeTop": "quotation_branch"}
 DEFAULT_SAVE_IDS = ["TaskButtons1_dvSave", "TaskButtons1_dvSaveClose"]
 MAX_FIELDS = 2000
@@ -133,7 +135,8 @@ def _clean(fields: dict) -> dict:
         part = {}
         for k, v in vals.items():
             k = str(k)[:120]
-            if not k or k.startswith("__") or n >= MAX_FIELDS:
+            # "__" = ASP.NET state; "h_" = Live IMPEX's window layout (position, size, visible) - noise
+            if not k or k.startswith(("__", "h_")) or n >= MAX_FIELDS:
                 continue
             part[k] = str(v if v is not None else "")[:MAX_VALUE]
             n += 1
@@ -162,6 +165,8 @@ def map_fields(fields: dict, ids: dict) -> tuple[dict, dict]:
                 job.setdefault(label, v)
             if eid in HEADER_IDS and not v.lower().startswith(("select", "--")):
                 header.setdefault(HEADER_IDS[eid], v)
+    if not header.get("quotation_name"):
+        header = {}          # a branch alone is the importer's branch, not a quotation
     return job, header
 
 
