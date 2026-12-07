@@ -4,7 +4,11 @@
   GET  /tracking/settings          the customer's settings (?tenant_id= for platform admins)
   PUT  /tracking/settings/enabled  platform admin only: switch Container tracking on / off for a customer
   GET  /tracking/cfs-codes         CFS name <-> code list
-  GET  /tracking/shipments         the customer's shipments with their containers and stage
+  GET  /tracking/shipments         the customer's shipments: ?group= igm|inward|port|cfs|done|attention,
+                                   ?q= job / BL / container / IGM no., page + page_size; counts per group
+  GET  /tracking/shipments/{id}    one shipment: containers, events, ERP write-backs
+  POST /tracking/shipments/{id}/check   check again now (also restarts a stopped one)
+  POST /tracking/shipments/{id}/stop    stop tracking it
   POST /tracking/shipments         a person adds one shipment (BL and / or container numbers)
   POST /tracking/shipments/upload  a person adds an Excel / CSV list
   GET  /tracking/settings/job-fields   the labels read from Cargora jobs / extension saves per field
@@ -15,7 +19,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from tracking import db, intake
+from tracking import db, intake, views
+from tracking.engine import rules
 from tracking.host import Principal, get as host
 from tracking.models import CfsCode, Shipment, ShipmentContainer, TenantSettings, TrackedContainer
 from tracking.readers.base import parse_dt
@@ -108,24 +113,70 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=403, detail="Not allowed")
 
     @router.get("/shipments")
-    def shipments(tenant_id: str | None = None, p: Principal = Depends(who)) -> list[dict]:
+    def shipments(tenant_id: str | None = None, group: str = "", q: str = "", page: int = 1, page_size: int = 50,
+                  p: Principal = Depends(who)) -> dict:
+        tid = tenant_of(p, tenant_id)
+        need_db()
+        page, page_size = max(page, 1), min(max(page_size, 1), 200)
+        with db.session() as s:
+            rows = [r for r in views.rows_for(s, tid) if views.matches(r, q)]
+        counts = {g: sum(1 for r in rows if r["group"] == g) for g in views.GROUPS}
+        if group:
+            rows = [r for r in rows if r["group"] == group]
+        return {"total": len(rows), "all": sum(counts.values()), "counts": counts,
+                "rows": rows[(page - 1) * page_size: page * page_size]}
+
+    def own(s, tid: str, sid: str) -> Shipment:
+        sh = s.get(Shipment, sid)
+        if sh is None or sh.tenant_id != tid:
+            raise HTTPException(status_code=404, detail="Shipment not found")
+        return sh
+
+    def boxes(s, sid: str) -> list[TrackedContainer]:
+        return (s.query(TrackedContainer).join(ShipmentContainer, ShipmentContainer.tracked_container_id == TrackedContainer.id)
+                .filter(ShipmentContainer.shipment_id == sid).all())
+
+    @router.get("/shipments/{sid}")
+    def shipment(sid: str, tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:
         tid = tenant_of(p, tenant_id)
         need_db()
         with db.session() as s:
-            rows = (s.query(Shipment).filter(Shipment.tenant_id == tid).order_by(Shipment.created_at.desc())
-                    .limit(500).all())
-            links = (s.query(ShipmentContainer.shipment_id, ShipmentContainer.size_type, TrackedContainer)
-                     .join(TrackedContainer, TrackedContainer.id == ShipmentContainer.tracked_container_id)
-                     .filter(ShipmentContainer.shipment_id.in_([r.id for r in rows] or [""])).all())
-            by: dict[str, list] = {}
-            for sid, size, tc in links:
-                by.setdefault(sid, []).append({"container_no": tc.container_no, "size_type": size, "stage": tc.stage,
-                                               "active": tc.active, "next_check_at": tc.next_check_at,
-                                               "last_checked_at": tc.last_checked_at, "terminal": tc.terminal_site})
-            return [{"id": r.id, "erp_job_no": r.erp_job_no, "hbl_no": r.bl_no, "mbl_no": r.mbl_no,
-                     "pod_code": r.pod_code, "party_name": r.party_name, "vessel": r.vessel, "eta": r.eta,
-                     "eta_source": r.eta_source, "status": r.status, "source": r.source,
-                     "containers": by.get(r.id, [])} for r in rows]
+            return views.detail(s, own(s, tid, sid))
+
+    @router.post("/shipments/{sid}/check")
+    def check_now(sid: str, tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:
+        tid = tenant_of(p, tenant_id)
+        need_db()
+        with db.session() as s:
+            need_on(s, tid)
+            sh = own(s, tid, sid)
+            now = rules.now()
+            for tc in boxes(s, sid):
+                if tc.stage == "DONE":
+                    continue
+                if tc.stage == "STOPPED":           # a person asks again: back to where its events say it is
+                    seen = {t for (t,) in s.query(views.Event.event_type).filter(views.Event.tracked_container_id == tc.id)}
+                    tc.stage, tc.stage_since, tc.created_at = rules.stage_for(seen), now, now
+                tc.active, tc.next_check_at, tc.fail_count = True, now, 0
+            sh.status = "active"
+            s.commit()
+            return views.detail(s, sh)
+
+    @router.post("/shipments/{sid}/stop")
+    def stop(sid: str, tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:
+        tid = tenant_of(p, tenant_id)
+        need_db()
+        with db.session() as s:
+            sh = own(s, tid, sid)
+            sh.status = "stopped"
+            for tc in boxes(s, sid):
+                others = (s.query(Shipment.id).join(ShipmentContainer, ShipmentContainer.shipment_id == Shipment.id)
+                          .filter(ShipmentContainer.tracked_container_id == tc.id, Shipment.id != sid,
+                                  Shipment.status == "active").first())
+                if not others and tc.stage not in ("DONE",):    # still wanted by another customer / job: keep checking
+                    tc.active, tc.stage, tc.next_check_at = False, "STOPPED", None
+            s.commit()
+            return views.detail(s, sh)
 
     @router.post("/shipments")
     def add_one(body: ShipmentIn, tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:

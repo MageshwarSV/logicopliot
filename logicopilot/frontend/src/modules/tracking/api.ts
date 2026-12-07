@@ -9,3 +9,53 @@ export const getStatus = (tenantId?: string) =>
   apiClient.get<TrackingStatus>("/tracking/status", { params: t(tenantId) }).then((r) => r.data);
 export const setEnabled = (tenantId: string, enabled: boolean) =>
   apiClient.put<TrackingStatus>("/tracking/settings/enabled", { tenant_id: tenantId, enabled }).then((r) => r.data);
+
+export type TrackingGroup = "igm" | "inward" | "port" | "cfs" | "done" | "attention" | "stopped";
+export interface TrackedBox { container_no: string; size_type: string; stage: string }
+export interface ShipmentRow {
+  id: string; erp_job_no: string; party_name: string; mbl_no: string; hbl_no: string; pod_code: string;
+  vessel: string; source: string; eta: string | null; eta_source: string; stage: string; status: string;
+  group: TrackingGroup; containers: TrackedBox[]; igm_no: string; igm_date: string | null; line_no: string;
+  last_checked_at: string | null; next_check_at: string | null; created_at: string | null;
+}
+export interface ShipmentList {
+  total: number; all: number; counts: Record<TrackingGroup, number>; rows: ShipmentRow[];
+}
+export interface TrackEvent {
+  type: string; at: string | null; igm_no: string; line_no: string; cfs_code: string; cfs_name: string;
+  terminal: string; site: string;
+}
+export interface ShipmentDetail extends Omit<ShipmentRow, "containers"> {
+  containers: (TrackedBox & {
+    active: boolean; terminal: string; last_checked_at: string | null; next_check_at: string | null;
+    fail_count: number; events: TrackEvent[];
+  })[];
+  writebacks: { field: string; value: string; status: string }[];
+}
+export interface ShipmentIn {
+  erp_job_no: string; mbl_no: string; hbl_no: string; containers: string[]; eta: string; pod_code: string;
+  party_name: string;
+}
+export interface JobFields {
+  tenant_id: string; job_fields: Record<string, string[]>; defaults: Record<string, string[]>; customised: boolean;
+}
+
+export const listShipments = (p: { group?: string; q?: string; page?: number; page_size?: number }) =>
+  apiClient.get<ShipmentList>("/tracking/shipments", { params: p }).then((r) => r.data);
+export const getShipment = (id: string) =>
+  apiClient.get<ShipmentDetail>(`/tracking/shipments/${id}`).then((r) => r.data);
+export const checkNow = (id: string) =>
+  apiClient.post<ShipmentDetail>(`/tracking/shipments/${id}/check`).then((r) => r.data);
+export const stopTracking = (id: string) =>
+  apiClient.post<ShipmentDetail>(`/tracking/shipments/${id}/stop`).then((r) => r.data);
+export const addShipment = (body: ShipmentIn) =>
+  apiClient.post<{ id: string }>("/tracking/shipments", body).then((r) => r.data);
+export const uploadList = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return apiClient.post<{ rows: number; added: number; skipped: number; errors: string[] }>(
+    "/tracking/shipments/upload", form).then((r) => r.data);
+};
+export const getJobFields = () => apiClient.get<JobFields>("/tracking/settings/job-fields").then((r) => r.data);
+export const setJobFields = (job_fields: Record<string, string[]> | null) =>
+  apiClient.put<JobFields>("/tracking/settings/job-fields", { job_fields }).then((r) => r.data);

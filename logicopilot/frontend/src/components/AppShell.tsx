@@ -21,7 +21,8 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { MessageCircle, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { MessageCircle, PanelLeftClose, PanelLeftOpen, Ship } from "lucide-react";
+import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
 
@@ -253,6 +254,15 @@ export function AppShell({
     return () => { alive = false; };
   }, [user?.role]);
 
+  // Container Tracking: the link only once the SaaS Admin has switched it on for the customer.
+  const [trackingOn, setTrackingOn] = useState(false);
+  useEffect(() => {
+    if (user?.role !== "tenant_admin" && user?.role !== "manager") return;
+    let alive = true;
+    trackingApi.getStatus().then((s) => { if (alive) setTrackingOn(s.enabled); }).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.role]);
+
   // Office printing: the Tenant Admin's "Printers" link only once the SaaS Admin has allowed it.
   const [printingAllowed, setPrintingAllowed] = useState(false);
   const [printingProblems, setPrintingProblems] = useState(0);
@@ -450,6 +460,13 @@ export function AppShell({
             </svg>
             {user?.role === "tenant_admin" ? "Executive Dashboard" : "Dashboard"}
           </Link>
+          )}
+
+          {trackingOn && !tenantJobsWorkspace && (
+            <Link to="/tenant-admin/tracking" className={navClass("/tenant-admin/tracking")}>
+              <Ship className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Container Tracking</span>
+            </Link>
           )}
 
           {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
