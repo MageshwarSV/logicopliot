@@ -1,13 +1,16 @@
 """erp_job_register: mbl_no + hbl_no (from the Pending Jobs report, for Container Tracking)
 
+Revises zlerpext01 - the newest migration on BOTH main and production (as znexbond01) - so it can go to
+production without zmengine01 (2026-12-08; it revised zmengine01 before). zqmerge02 joins zmengine01 back on main.
+
 Revision ID: znregbl01
-Revises: zmengine01
+Revises: zlerpext01
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "znregbl01"
-down_revision = "zmengine01"
+down_revision = "zlerpext01"
 branch_labels = None
 depends_on = None
 
