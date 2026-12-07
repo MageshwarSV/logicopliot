@@ -49,7 +49,9 @@ from app.core.page_turn import turn_document, turns_for, turns_for_whole
 from app.core.custom_page_filter import filter_pages_with_custom, get_active_custom_filter_texts
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
+    better_rows,
     extract_returnable_rows_from_images,
+    rows_look_thin,
     compare_values,
     extract_document_fields,
     field_spec,
@@ -11608,6 +11610,25 @@ def run_extraction(
                         "a real standalone container number",
                         tdoc.name, before - len(rows),
                     )
+            # ASK AGAIN WHEN THE READ CAME BACK POOR. The model does not read a dense,
+            # sideways, multi-page table the same way twice: one Allison invoice, same pages,
+            # runs minutes apart, returned anywhere from 0 to 95 rows. A read with no rows at
+            # all, or rows carrying no numbers, is the bad end of that spread, and asking once
+            # more draws a fresh answer. The better of the two is kept - better meaning more
+            # COMPLETE rows, since a long read of half-filled lines is worse than a short one
+            # that is right. One extra call, only after a read that was already unusable.
+            if (used_vision and image_paths and not is_standalone_group
+                    and rows_look_thin(rows, row_labels)):
+                again = _pf_rows_img(
+                    image_paths, row_specs, detected_row_count or None, model=model_override,
+                    tenant_id=job.tenant_id, doc_text=ocr_text)
+                picked = better_rows(again, rows, row_labels)
+                if picked is not rows:
+                    logger.warning("job %s, %s: first read was thin (%d row(s)) - read again, "
+                                   "keeping %d row(s)", job.reference, tdoc.name, len(rows),
+                                   len(picked))
+                    rows = picked
+
             # The returnable-packaging crates, in a call of their own - never mixed into the
             # product prompt, which is what wrecked the product read when it was tried (31
             # products to 0). Only for a customer whose Tenant Admin rules say they ship
@@ -11627,6 +11648,16 @@ def run_extraction(
             if image_paths and not is_standalone_group and _crate_rules:
                 _crates = extract_returnable_rows_from_images(
                     image_paths, row_specs, model=model_override, tenant_id=job.tenant_id)
+                # Same spread as the product read: this call found 43 crate lines on one run
+                # of a job and none at all on the next. A customer whose rules say they ship
+                # crates has them on the paper, so nothing found is a failed read, not an
+                # answer - asked once more before being believed.
+                if not _crates:
+                    _crates = extract_returnable_rows_from_images(
+                        image_paths, row_specs, model=model_override, tenant_id=job.tenant_id)
+                    if _crates:
+                        logger.warning("job %s, %s: crates found only on the second ask",
+                                       job.reference, tdoc.name)
                 if _crates:
                     logger.warning("job %s, %s: %d returnable crate row(s) added",
                                    job.reference, tdoc.name, len(_crates))

@@ -138,3 +138,44 @@ def test_empty_rows_do_not_drag_the_share_down():
     # two of the three are blank ROWS, not rows missing a number
     rows = [rows[0], {}, {}]
     assert _numeric_share(rows, ["item_quantity"]) == 1.0
+
+
+# ------------------------------- asking again after a poor read (7 Dec 2026)
+
+def test_a_read_with_no_rows_is_thin():
+    from app.core.extraction import rows_look_thin
+    assert rows_look_thin([], ["item_quantity"])
+    assert rows_look_thin([{}, {}], ["item_quantity"])
+
+
+def test_a_read_whose_rows_carry_no_numbers_is_thin():
+    from app.core.extraction import rows_look_thin
+    rows = [{"product_description": "WIDGET", "item_quantity": ""},
+            {"product_description": "GASKET", "item_quantity": None}]
+    assert rows_look_thin(rows, ["product_description", "item_quantity"])
+
+
+def test_a_good_read_is_not_asked_again():
+    from app.core.extraction import rows_look_thin
+    rows = [{"product_description": "WIDGET", "item_quantity": "252"},
+            {"product_description": "GASKET", "item_quantity": "150"}]
+    assert not rows_look_thin(rows, ["product_description", "item_quantity"])
+
+
+def test_the_better_read_is_the_one_with_more_COMPLETE_rows():
+    """A longer read full of half-filled lines is worse than a short one that is right."""
+    from app.core.extraction import better_rows
+    labels = ["product_description", "item_quantity"]
+    short_good = [{"product_description": "A", "item_quantity": "1"},
+                  {"product_description": "B", "item_quantity": "2"}]
+    long_poor = [{"product_description": "A"}, {"product_description": "B"},
+                 {"product_description": "C"}, {"product_description": "D"}]
+    assert better_rows(long_poor, short_good, labels) is short_good
+    assert better_rows(short_good, long_poor, labels) is short_good
+
+
+def test_a_tie_keeps_the_first_read():
+    from app.core.extraction import better_rows
+    a = [{"item_quantity": "1"}]
+    b = [{"item_quantity": "2"}]
+    assert better_rows(a, b, ["item_quantity"]) is a

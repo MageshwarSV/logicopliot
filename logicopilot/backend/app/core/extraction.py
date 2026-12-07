@@ -973,6 +973,36 @@ def extract_returnable_rows_from_images(
     return out
 
 
+def rows_look_thin(rows: list[dict], labels: list[str]) -> bool:
+    """Did this read come back too poor to trust?
+
+    The model does not read a dense, sideways, multi-page table the same way twice. On ONE
+    Allison invoice, same pages, same code, runs minutes apart returned 0, 15, 31, 32, 33, 48,
+    67, 75, 92 and 95 rows. A read that comes back with nothing, or with rows carrying no
+    numbers, is the bad end of that spread - and asking again is the only thing that has
+    actually helped, because the next answer is drawn fresh.
+    """
+    real = [r for r in rows if any(str(v or "").strip() for v in r.values())]
+    if not real:
+        return True
+    return _numeric_share(real, labels) < ROW_NUMERIC_FLOOR
+
+
+def better_rows(a: list[dict], b: list[dict], labels: list[str]) -> list[dict]:
+    """Whichever of two reads of the same pages carries more COMPLETE rows.
+
+    Complete, not merely more: a longer read full of half-filled lines is worse than a short
+    one that is right, because every half-filled line is a line an operator must chase.
+    """
+    def complete(rows):
+        wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]
+        return len([r for r in rows
+                    if any(str(v or "").strip() for v in r.values())
+                    and (not wanted or any(str(r.get(l) or "").strip() for l in wanted))])
+
+    return a if complete(a) >= complete(b) else b
+
+
 def _numeric_share(rows: list[dict], labels: list[str]) -> float:
     """What share of these rows carry one of their numeric columns."""
     wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]
