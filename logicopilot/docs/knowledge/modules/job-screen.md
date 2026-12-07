@@ -34,8 +34,9 @@ value beside the document, corrects it, and submits. Where the customer wants a 
 - A plain `/jobs` visit shows every category. The old separate "ERP Verified Jobs" screen was
   removed on 2026-11-10; "completed" is now the same as "submitted".
 - The **Importer/Exporter** column (and the customer filter, the print cover sheet) names the
-  job's own party, read off its documents: the importer (the consignee) on an import template,
-  the **exporter** on an export template (mode Sea / Air Export) - never the buyer abroad.
+  job's own party, read off its documents: on an import template the field the job screen
+  shows as **Importer** (falling back to the consignee when the template has none), the
+  **exporter** on an export template (mode Sea / Air Export) - never the buyer abroad.
   A hardcoded field never counts; nothing read leaves it blank.
 - Filters: quick date range, customer, ERP branch, assignee, shipment type, from / to dates.
   They are remembered per screen in the browser, so opening a job (a new tab) and coming back

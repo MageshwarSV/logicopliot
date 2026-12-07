@@ -1402,6 +1402,37 @@ _EXPORTER_LABELS = (
 )
 
 
+def _importer_label_keys(db: Session, group_id: str | None) -> tuple[str, ...]:
+    """The label names of the fields this IMPORT template shows as "Importer" on the job screen
+    (display_label), normalised the way _customer_name keys them - cached for the request.
+
+    The list column used to read the document's consignee, which is usually the importer but not
+    always (JOB-F48C5F: consignee "ALLISON TRANSMISSION INDIA PVT LTD", Importer "ALLISON
+    TRANSMISSION INDIA (EOU)"); the user wants the Importer the job screen shows (2026-12-07).
+    Air Import stores that box as "Consignee" shown as "Importer", so it is found by display name."""
+    cache = db.info.setdefault("_importer_keys_by_group", {})
+    if group_id not in cache:
+        from app.models.custom_field import CustomField
+        from app.models.field_mark import FieldMark
+        from app.models.template_document import TemplateDocument
+
+        def norm(text: str | None) -> str:
+            return re.sub(r"\s+", " ", re.sub(r"[^a-z ]+", " ", (text or "").lower())).strip()
+
+        keys: list[str] = []
+        if group_id:
+            cfs = db.query(CustomField.label_name, CustomField.display_label).filter(
+                CustomField.group_id == group_id).all()
+            doc_ids = [d for (d,) in db.query(TemplateDocument.id).filter(TemplateDocument.group_id == group_id).all()]
+            marks = (db.query(FieldMark.label_name, FieldMark.display_label)
+                     .filter(FieldMark.document_id.in_(doc_ids)).all() if doc_ids else [])
+            for label, shown in list(cfs) + list(marks):
+                if norm(shown) in ("importer", "importer name") and norm(label) not in keys:
+                    keys.append(norm(label))
+        cache[group_id] = tuple(keys)
+    return cache[group_id]
+
+
 def _is_export_template(db: Session, group_id: str | None) -> bool:
     """The template's own mode says export (Sea Export / Air Export) - cached for the request."""
     cache = db.info.setdefault("_export_by_group", {})
@@ -1466,7 +1497,16 @@ def _customer_name(
     # Import template) should show nothing here until its consignee is a genuine per-job
     # reading (a mark or an AI field), rather than repeat a constant that tells two jobs
     # apart no better than a blank would.
-    wanted = _EXPORTER_LABELS if _is_export_template(db, job.group_id) else _CUSTOMER_LABELS
+    if _is_export_template(db, job.group_id):
+        wanted = _EXPORTER_LABELS
+    else:
+        # The box the job screen shows as "Importer" first, exact match only; the consignee
+        # fields below stay the fallback for a template without one.
+        for want in _importer_label_keys(db, job.group_id):
+            hit = by_label.get(want)
+            if hit and not hit[1]:
+                return _just_the_name(hit[0])
+        wanted = _CUSTOMER_LABELS
     for want in wanted:
         for key, (val, is_fixed) in by_label.items():
             if key == want and not is_fixed:
