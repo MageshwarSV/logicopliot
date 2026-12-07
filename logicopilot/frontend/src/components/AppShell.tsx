@@ -280,10 +280,11 @@ export function AppShell({
     return () => { alive = false; };
   }, [user?.role]);
 
-  // Skills: the Tenant Admin's "Skills" link only once the Cargora team has allowed it (My Skills).
+  // Skills: the Tenant Admin's / Manager's "Skills" link only once the Cargora team has allowed it (My Skills).
+  // Not for operators (GK1 / GK2) - 2026-12-08: Skills is for the Tenant Admin, Manager and SaaS Admin only.
   const [mySkills, setMySkills] = useState<{ allowed: boolean; to_check: number; news: number }>({ allowed: false, to_check: 0, news: 0 });
   useEffect(() => {
-    if (!["tenant_admin", "operator", "gk2", "manager"].includes(user?.role || "")) return;
+    if (!["tenant_admin", "manager"].includes(user?.role || "")) return;
     let alive = true;
     mySkillsApi.getMySkillsAllowed().then((s) => alive && setMySkills(s)).catch(() => {});
     return () => { alive = false; };
