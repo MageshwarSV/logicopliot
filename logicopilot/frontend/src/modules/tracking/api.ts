@@ -67,3 +67,18 @@ export interface WritebackSettings {
 export const getWriteback = () => apiClient.get<WritebackSettings>("/tracking/settings/writeback").then((r) => r.data);
 export const setWriteback = (targets: Record<string, string[]> | null, date_format: string) =>
   apiClient.put<WritebackSettings>("/tracking/settings/writeback", { targets, date_format }).then((r) => r.data);
+
+export interface SiteHealth {
+  site: string; checks: number; found: number; not_yet: number; errors: number; avg_seconds: number;
+  state: "ok" | "slow" | "down" | "idle"; last_ok_at: string | null; last_error: string; last_error_at: string | null;
+}
+export interface TrackingHealth {
+  sites: SiteHealth[];
+  worker: { last_check_at: string | null; active: number; overdue: number };
+  customer?: {
+    shipments: number; by_source: Record<string, number>; by_group: Record<string, number>;
+    writebacks: Record<string, number>; without_container_no: number; without_erp_job_no: number;
+  };
+}
+export const getHealth = (tenantId?: string) =>
+  apiClient.get<TrackingHealth>("/tracking/health", { params: t(tenantId) }).then((r) => r.data);
