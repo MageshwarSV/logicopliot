@@ -506,6 +506,37 @@ def tracking_erp_look(
         db.close()
 
 
+@cli.command("tracking-erp-lists")
+def tracking_erp_lists(
+    screens: str = typer.Option("ICEGATE Communicator,Tracking,Import Job", help="Customs - IMP menu screens, comma separated"),
+    branch: str = typer.Option("Chennai", help="The ERP branch to log in to"),
+    end_other_session: bool = typer.Option(False, "--end-other-session",
+                                           help="At login: OK on 'kill the other session?' (the spare user's own old session)"),
+    rows: int = typer.Option(25, help="Rows to print per list"),
+) -> None:
+    """Container Tracking T12: with the spare read-only login, open Live IMPEX list screens (ICEGATE
+    Communicator, Import > Tracking, Import Job), press only Search, keep screenshots + the lists' text, log
+    out. Never opens a job (app/integrations/tracking_erp_lists.py)."""
+    import json
+
+    from app.integrations.tracking_erp_lists import look_lists
+
+    rep = look_lists([x.strip() for x in screens.split(",") if x.strip()], branch=branch,
+                     end_other_session=end_other_session)
+    for sc in rep.get("screens", []):
+        typer.echo(f"\n===== {sc['screen']}  clicked={sc.get('clicked')} searched={sc.get('searched')} "
+                   f"windows={sc.get('windows')} {sc.get('seconds')}s")
+        typer.echo("screenshots: " + ", ".join(sc.get("screenshots") or []))
+        for i, table in enumerate(sc.get("tables") or []):
+            if len(table) < 2:
+                continue
+            typer.echo(f"--- list {i + 1} ({len(table)} rows)")
+            for row in table[:rows]:
+                typer.echo("  | " + " | ".join(row))
+    typer.echo("\n----- run: " + json.dumps({k: rep.get(k) for k in ("login", "module", "logged_out", "error", "dialogs",
+                                                                        "folder")}, default=str)[:1500])
+
+
 @cli.command("erp-learn-cleanup")
 def erp_learn_cleanup(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),
