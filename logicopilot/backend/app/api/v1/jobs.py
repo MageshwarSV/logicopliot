@@ -11619,16 +11619,26 @@ def run_extraction(
             # more draws a fresh answer. The better of the two is kept - better meaning more
             # COMPLETE rows, since a long read of half-filled lines is worse than a short one
             # that is right. One extra call, only after a read that was already unusable.
+            # A MULTI-PAGE TABLE IS ALWAYS READ TWICE. Asking only after a read "looked
+            # thin" was not enough, and JOB-845C0E showed why: one run gave 72 rows and the
+            # next 25, and the 25 did not look thin at all - 88% of them carried their
+            # numbers. It was complete and SHORT, and nothing about it said so. There is no
+            # longer any count to check it against either: Document AI's own table row count
+            # went with OCR_ENGINE=pdftext.
+            #
+            # So the only reference for one reading of these pages is another reading of
+            # them. Two asks, keep whichever found more COMPLETE rows. One page is left
+            # alone - the spread is a long-table problem, and a single page has not shown it.
             if (used_vision and image_paths and not is_standalone_group
-                    and rows_look_thin(rows, row_labels)):
+                    and (len(image_paths) > 1 or rows_look_thin(rows, row_labels))):
                 again = _pf_rows_img(
                     image_paths, row_specs, detected_row_count or None, model=model_override,
                     tenant_id=job.tenant_id, doc_text=ocr_text)
                 picked = better_rows(again, rows, row_labels)
                 if picked is not rows:
-                    logger.warning("job %s, %s: first read was thin (%d row(s)) - read again, "
-                                   "keeping %d row(s)", job.reference, tdoc.name, len(rows),
-                                   len(picked))
+                    logger.warning("job %s, %s: read twice - %d row(s) then %d, keeping the "
+                                   "fuller read", job.reference, tdoc.name, len(rows),
+                                   len(again))
                 rows = picked
                 # STILL without its numbers after a second ask: the pages are lying on their
                 # side and telling the reader so (SIDEWAYS_PAGES, free) was not enough. Turn
