@@ -119,6 +119,11 @@ class ErpStep(BaseModel):
     match: str | None = None
     # Switched off in the script editor (eye closed): kept in the script, never performed.
     disabled: bool | None = None
+    # RECORDING ONLY: the example value typed for a Manual Entry field while recording, kept on
+    # the step for a script with no template (Ex-Bond) - there is no template field to hold it.
+    # The recorder and replay type it when the template has no example; a real run never reads
+    # it (the value comes from the job, or the mail), so it can never land in a real entry.
+    sample: str | None = None
     then_steps: list["ErpStep"] | None = None
     else_steps: list["ErpStep"] | None = None
     then_goto: int | None = None

@@ -313,6 +313,8 @@ class TypeAt(BaseModel):
     y: float
     value: str = ""
     field_label: str | None = None
+    # The Manual Entry popup's example value - typed when the template has none (see ErpStep.sample).
+    sample: str | None = None
 
 
 class SelectAt(BaseModel):
@@ -580,6 +582,8 @@ def recorder_type(
             db, script, body.field_label)
         # Fall back to the label only when there is genuinely no sample. It is still wrong for
         # the ERP, but it is what the recorder has always done and it keeps the mapping visible.
+        if not sample and (body.sample or "").strip():
+            sample, source = body.sample.strip(), "example value on the step"
         typed = sample or body.field_label
         if not sample:
             source = f"no sample ({source}) - typed the field name instead"
@@ -831,6 +835,7 @@ def recorder_apply_step(
         label = step.get("field_label")
         if label:
             sample, _why = _sample_for_label(db, script, label)
+            sample = sample or (step.get("sample") or "").strip()  # see ErpStep.sample
             if sample:
                 values[label] = sample
         if step.get("prompt"):
@@ -940,6 +945,8 @@ def recorder_replay(
             if not label or values.get(label):
                 continue
             sample, _why = _sample_for_label(db, script, label)
+            # No template example (a script with no template): the step's own recorded example.
+            sample = sample or ((st.get("sample") if isinstance(st, dict) else getattr(st, "sample", None)) or "").strip()
             if sample:
                 values[label] = sample
     body.values = values

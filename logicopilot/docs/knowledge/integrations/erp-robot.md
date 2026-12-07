@@ -96,6 +96,11 @@ submit.
   switched off in the script"), and it never counts as "not done" in a run's result. A click
   after which the ERP closes the page itself (SOFTLINK's Save & Close) counts as done; a closed "if this alert comes"
   step is not armed either.
+- **What is typed while recording.** A field step types a real sample, never the field's name:
+  the template's hardcoded value, its example value or a marked example (format rule applied).
+  A script with **no template** (SOFTLINK Ex-Bond - its data comes from a mail, not a job) has no
+  field to keep a Manual Entry example on, so since 8 Dec 2026 the example is kept on the step
+  itself (`sample`) and the recorder and its replay type that. A real run never reads `sample`.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did

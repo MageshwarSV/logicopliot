@@ -1329,7 +1329,11 @@ export function ErpScriptRecorderPage() {
           } else if (!fieldForDropdown) {
             setError("Pick a data field, or choose a fixed option."); setBusy(false); return;
           }
-          const selStep: ErpStep = { action: "select", selector: sel, frames, field_label: fieldForDropdown, options: element.options, description: desc };
+          const selStep: ErpStep = {
+            action: "select", selector: sel, frames, field_label: fieldForDropdown, options: element.options, description: desc,
+            // Recording only: picked while recording when the template has no example (ErpStep.sample).
+            ...(popMode === "manual" && manualExample.trim() ? { sample: manualExample.trim() } : {}),
+          };
           pushStep(selStep);
           // Same reason as the AI rule above: a dropdown left unset stops the ERP validating.
           const sr = await erpApi.recorderApplyStep(scriptId, sid, selStep);
@@ -1354,10 +1358,16 @@ export function ErpScriptRecorderPage() {
         const label = manualLabel.trim();
         if (!label) { setError("Name this field — it's what the operator will see."); setBusy(false); return; }
         if (!(await ensureManualField(label, manualExample, manualScreen, manualOptions))) { setBusy(false); return; }
-        const res = await erpApi.recorderType(scriptId, sid, x, y, label, label);
+        // The example is sent along: a script with no template (Ex-Bond) has no field to keep it
+        // on, so without it the recorder typed the field's NAME into the ERP box.
+        const example = manualExample.trim();
+        const res = await erpApi.recorderType(scriptId, sid, x, y, label, label, example);
         absorbDialogs(res.dialogs);
         if (res.screenshot) setShot(res.screenshot);
-        pushStep({ action: isTypeahead ? "autocomplete" : "fill", selector: sel, frames, field_label: label, description: desc });
+        pushStep({
+          action: isTypeahead ? "autocomplete" : "fill", selector: sel, frames, field_label: label, description: desc,
+          ...(example ? { sample: example } : {}),
+        });
         setStatus(`"${label}" is now on ${manualScreen} — the operator types it in there before Submit Entry.`);
         setManualLabel("");
         setManualExample("");

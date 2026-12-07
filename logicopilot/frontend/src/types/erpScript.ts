@@ -56,6 +56,9 @@ export interface ErpStep {
   ai_zone?: boolean | null;
   /** Switched off (eye closed): kept in the script, skipped on every run. */
   disabled?: boolean | null;
+  /** Recording only: the Manual Entry example, typed while recording / replaying when the
+   *  template has none (a script with no template). Never used on a real run. */
+  sample?: string | null;
   /** This step is THE success signal — the text/element proving the ERP accepted the entry.
    *  Passes -> job completed. Fails -> the screen is diagnosed by AI and the job is failed. */
   is_success_check?: boolean | null;
