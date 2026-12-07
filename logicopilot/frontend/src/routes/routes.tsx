@@ -483,7 +483,7 @@ export function AppRoutes() {
       <Route
         path="/my-skills/*"
         element={
-          <ProtectedRoute allowedRoles={["tenant_admin", "operator", "gk2", "manager"]}>
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
             <MySkillsPage />
           </ProtectedRoute>
         }
