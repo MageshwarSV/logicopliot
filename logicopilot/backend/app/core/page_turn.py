@@ -118,7 +118,17 @@ def agreed_turn(answer, pre_turn: int = 0, lines: str | None = None) -> int:
     only on upright (0) against upside down (180):
       - a sideways page (pre_turn 90): 0 -> 90, 180 -> 270; any other answer -> 0 (left alone);
       - lines running across (pre_turn 0): 180 -> 180, anything else -> 0;
-      - lines unclear: 0, whatever the AI says."""
+      - lines unclear (pre_turn 0): 180 -> 180, anything else -> 0.
+
+    The unclear case used to return 0 whatever the AI said, which threw away a correct answer
+    for no benefit. The reason this function distrusts the AI is that it cannot tell LEFT from
+    right - inside the classification call it called a page needing 270 degrees "90" 7 times in
+    27. Upside down has no left or right in it: 180 is 180 whichever way you turn. So a page
+    the pixel check cannot read is still turned when the AI says it is upside down, and still
+    left alone when the AI claims it is sideways - which is the answer that was never safe.
+
+    The pixel check reads "unclear" on about a third of real pages (129 of 421 measured on
+    production intake), so this is not a rare corner."""
     try:
         said = int(float(answer)) % 360
     except (TypeError, ValueError):
@@ -128,7 +138,10 @@ def agreed_turn(answer, pre_turn: int = 0, lines: str | None = None) -> int:
             return (90 + said) % 360
         logger.info("page turn: a sideways page still looked sideways to the AI (%s) - left as it is", said)
         return 0
-    if pre_turn == 0 and lines == "across" and said == 180:
+    # "across" and "cannot tell" are treated alike here on purpose - see the docstring. Both
+    # are pages shown to the AI exactly as they are, and 180 is the one answer with no left or
+    # right in it.
+    if pre_turn == 0 and lines in ("across", None) and said == 180:
         return 180
     return 0
 

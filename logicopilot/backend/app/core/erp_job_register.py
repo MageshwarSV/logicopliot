@@ -259,13 +259,26 @@ def match(db: Session, tenant_id: str) -> int:
     return n
 
 
-def summary(db: Session, tenant_id: str, date_from: date, date_to: date, *, gap_limit: int = 200) -> dict:
-    """Jobs in the ERP with a job date in [date_from, date_to]: total, created by Cargora, the gap
-    (made by hand in the ERP), by shipment type and by branch, and the gap jobs (newest first)."""
+def _rows(db: Session, tenant_id: str, date_from: date, date_to: date, branch: str | None = None,
+          stream: str | None = None) -> list:
+    """Register rows in the date range, narrowed to one branch / shipment type when given."""
     from app.models.erp_job_register import ErpJobRegister
 
-    rows = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.job_date >= date_from,
-                                           ErpJobRegister.job_date <= date_to).all()
+    q = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.job_date >= date_from,
+                                        ErpJobRegister.job_date <= date_to)
+    if branch:
+        q = q.filter(ErpJobRegister.branch == branch)
+    if stream:
+        q = q.filter(ErpJobRegister.stream == stream)
+    return q.all()
+
+
+def summary(db: Session, tenant_id: str, date_from: date, date_to: date, *, gap_limit: int = 200,
+            branch: str | None = None, stream: str | None = None) -> dict:
+    """Jobs in the ERP with a job date in [date_from, date_to]: total, created by Cargora, the gap
+    (made by hand in the ERP), by shipment type and by branch, and the gap jobs (newest first).
+    branch / stream: only that branch / shipment type (Productivity & Growth filters)."""
+    rows = _rows(db, tenant_id, date_from, date_to, branch, stream)
 
     def tally(key) -> list[dict]:
         acc: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -312,7 +325,8 @@ def default_range(db: Session, tenant_id: str) -> tuple[date, date]:
     return d, d
 
 
-def coverage(db: Session, tenant_id: str, date_from: date, date_to: date) -> dict:
+def coverage(db: Session, tenant_id: str, date_from: date, date_to: date, *, branch: str | None = None,
+             stream: str | None = None) -> dict:
     """The ERP coverage report (Production Support > ERP Coverage, Tenant Admin > ERP Coverage): the
     register's summary plus by client, day by day, what reached Cargora, and the jobs typed by hand in
     the ERP although Cargora had them (same invoice number). Updated whenever the robot reads the ERP."""
@@ -320,9 +334,13 @@ def coverage(db: Session, tenant_id: str, date_from: date, date_to: date) -> dic
     from app.models.erp_learning import ErpLearningRun
     from app.models.job import Job, JobFieldValue
 
-    out = summary(db, tenant_id, date_from, date_to, gap_limit=300)
-    rows = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.job_date >= date_from,
-                                           ErpJobRegister.job_date <= date_to).all()
+    out = summary(db, tenant_id, date_from, date_to, gap_limit=300, branch=branch, stream=stream)
+    everything = _rows(db, tenant_id, date_from, date_to)
+    # the filter choices: every branch / shipment type in these dates (not narrowed by the filters)
+    out["branches"] = sorted({r.branch for r in everything if r.branch})
+    out["streams"] = sorted({r.stream for r in everything if r.stream})
+    out["filtered"] = bool(branch or stream)
+    rows = [r for r in everything if (not branch or r.branch == branch) and (not stream or r.stream == stream)]
     clients: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     days: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for r in rows:

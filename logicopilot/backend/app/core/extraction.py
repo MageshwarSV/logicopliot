@@ -26,6 +26,33 @@ from app.core.tariff_codes import TARIFF_CODE_SYNONYMS, is_tariff_code_field
 logger = logging.getLogger(__name__)
 
 MAX_VISION_PAGES = 6
+#: How many page pictures go into ONE line-item call.
+#:
+#: This was 1 for a few hours on 7 Dec 2026, on a measurement that a repeat run destroyed.
+#: Reading a page at a time looked like it recovered a 4-page Allison invoice's lost rows
+#: (15 -> 46). Run three times on the SAME four pages it gives 91, 15 and 93 rows - and one
+#: call gives 30, 34 and 33. The model simply does not read that document the same way twice,
+#: and splitting the pages makes the swing WIDER, not narrower. A reading that lands anywhere
+#: between 15 and 93 rows is not a reading to build on, so this is back where it was until
+#: something actually steadies it.
+#: Tried at 1 on 7 Dec 2026 and withdrawn twice. Reading a page at a time DOES find lines the
+#: single call never returns (92 of them against 15), but it does not find the same ones twice:
+#: three runs on the same four pages gave 49, 95 and 32 rows, and that is with the turn retry
+#: below helping. One call gives 15 complete rows nearly every time - short, but the same
+#: every time, which is what an operator can actually check. Short and steady beats long and
+#: different, until something makes the long read repeatable.
+VISION_PAGES_PER_CALL = MAX_VISION_PAGES
+#: The numeric columns a real line item carries. A page that returns rows which almost all
+#: LACK these has not been read properly - the values are on the page, the reader just could
+#: not line them up. Measured on a sideways Allison page: 32 rows, 21 quantities as it is;
+#: turned upright, 28 rows and 28 quantities.
+ROW_NUMERIC_LABELS = ("item_quantity", "product_quantity", "quantity", "item_unit_price")
+#: Below this share of rows carrying a number, a page is read again turned.
+ROW_NUMERIC_FLOOR = 0.5
+#: The quarter turn tried on such a page. Both sideways pages measured here (JOB-F48C5F page
+#: 4, JOB-D8E802 page 1) needed this one. Only ONE turn is tried, and it is kept only if it
+#: reads better, so a page that lies the other way costs one call and changes nothing.
+ROW_RETRY_TURN = 270
 
 
 def _normalize(value: str | None) -> str:
@@ -872,15 +899,61 @@ RETURNABLE_PACKAGING_ROWS = (
 _RETURNABLE_TABLE = re.compile(r"returnable\s+(?:packaging|packing|crates?|containers?)", re.I)
 
 
-def _returnable_rows_rule(doc_text: str | None) -> str:
-    """RETURNABLE_PACKAGING_ROWS, but only for a document that actually prints such a table.
+def _numeric_share(rows: list[dict], labels: list[str]) -> float:
+    """What share of these rows carry one of their numeric columns."""
+    wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]
+    real = [r for r in rows if any(str(v or "").strip() for v in r.values())]
+    if not wanted or not real:
+        return 1.0        # nothing to judge by - never call such a page badly read
+    got = [r for r in real
+           if any(str(r.get(l) or "").strip() for l in wanted)]
+    return len(got) / len(real)
 
-    doc_text is the document's own OCR / PDF text. Empty or None - what a caller with no text
-    at all passes - gives "", leaving the prompt exactly as it was before this rule existed.
-    That way the worst case is the old behaviour (the crates are missed, as they always were)
-    rather than a rule about a table that may not be there reaching an ordinary line-item read.
+
+def _turned_copy(path: Path, degrees: int):
+    """The same page turned, written beside the originals. None if it cannot be made."""
+    try:
+        import tempfile
+
+        from PIL import Image
+
+        out = Path(tempfile.gettempdir()) / "row_turn"
+        out.mkdir(exist_ok=True)
+        target = out / ("%s_t%d.png" % (path.stem, degrees))
+        with Image.open(path) as im:
+            im.rotate(-degrees, expand=True).save(target)   # negative = clockwise
+        return target
+    except Exception:  # noqa: BLE001 - a turn that cannot be made simply is not tried
+        logger.exception("row read: could not turn %s", path)
+        return None
+
+
+def _crates_expected(doc_text: str | None, configured: bool = False) -> bool:
+    """Whether a returnable-packaging table is expected on this document at all."""
+    return bool(configured or (doc_text and _RETURNABLE_TABLE.search(doc_text)))
+
+
+def _returnable_rows_rule(doc_text: str | None, configured: bool = False) -> str:
+    """RETURNABLE_PACKAGING_ROWS, but only where such a table is actually expected.
+
+    TWO ways to know, and either is enough:
+
+    `configured` - this job's customer has returnable-packaging rules set up for them in
+    Tenant Admin. That is a deliberate statement by a human that this customer ships crates,
+    and it needs nothing read off the page at all.
+
+    `doc_text` - the document's own text prints "returnable packaging". This was the only
+    test until 7 Dec 2026, and on that day it silently stopped working everywhere: Document AI
+    was switched off (OCR_ENGINE=pdftext), and a scanned invoice has no text layer, so 92% of
+    documents now arrive with no text whatsoever. The rule could never fire again, and the
+    crate lines quietly stopped being read.
+
+    Still deliberately NOT unconditional. This is one shared row prompt, and adding a rule
+    about a table that is not there costs real accuracy on ordinary line items - measured when
+    it was first written: the live prompt read 9 of 9 product rows stably, the always-on
+    candidate swapped material codes on 4 of 9.
     """
-    return RETURNABLE_PACKAGING_ROWS if doc_text and _RETURNABLE_TABLE.search(doc_text) else ""
+    return RETURNABLE_PACKAGING_ROWS if _crates_expected(doc_text, configured) else ""
 
 
 def _row_count_hint(expected_row_count: int | None) -> str:
@@ -898,7 +971,7 @@ def _row_count_hint(expected_row_count: int | None) -> str:
 
 def extract_document_rows(
     ocr_text: str, fields: list[dict], expected_row_count: int | None = None,
-    model: str | None = None, tenant_id: str | None = None,
+    model: str | None = None, tenant_id: str | None = None, returnable: bool = False,
 ) -> list[dict[str, str | None]]:
     """Pull a REPEATING table out of a document: one dict per row, aligned across fields.
 
@@ -980,7 +1053,7 @@ def extract_document_rows(
                         "Each row object uses exactly the requested field names. "
                         "CRITICAL: one object per PHYSICAL ROW of the table — values in the same "
                         "object must come from the same row. " + ROW_IS_A_PRODUCT
-                        + _returnable_rows_rule(ocr_text)
+                        + _returnable_rows_rule(ocr_text, returnable)
                         + "Use null for a field a row does not "
                         "have. Do NOT include the TOTAL/summary row. Do NOT merge rows. Do NOT "
                         "invent rows. If the document has no repeating table, return an empty list."
@@ -1159,6 +1232,7 @@ def extract_document_fields_from_images(
 def extract_document_rows_from_images(
     image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
     model: str | None = None, tenant_id: str | None = None, doc_text: str | None = None,
+    returnable: bool = False,
 ) -> list[dict[str, str | None]]:
     """Vision fallback for a LINE-ITEM TABLE. Same contract as extract_document_rows, including
     expected_row_count (see its docstring there) - None reproduces the exact prompt this
@@ -1169,14 +1243,32 @@ def extract_document_rows_from_images(
     returned nothing, every line item was dropped with no error anywhere, while the single
     fields on the same document still came back. A partly-filled job looked like a complete one.
 
-    image_paths beyond MAX_VISION_PAGES are batched, not dropped - found live on JOB-C9A21E
-    under the gpt5_mini_vision engine (every document read by image regardless of OCR text):
-    a 12-page invoice and an 18-page packing list each silently lost every page past the 6th,
-    no matter how many times the job was rerun, since this function used to just slice
-    image_paths[:MAX_VISION_PAGES] and never look at the rest. Rows ACCUMULATE across batches
-    (same reasoning as extract_document_rows' own text chunking) - no overlap/dedup needed
-    here, since a page is either sent whole or not at all, never split mid-row the way text can
-    be.
+    image_paths beyond MAX_VISION_PAGES used to be dropped - found live on JOB-C9A21E under
+    the gpt5_mini_vision engine (every document read by image regardless of OCR text): a
+    12-page invoice and an 18-page packing list each silently lost every page past the 6th, no
+    matter how many times the job was rerun, since this function used to just slice
+    image_paths[:MAX_VISION_PAGES] and never look at the rest.
+
+    A MULTI-PAGE DOCUMENT IS READ A PAGE AT A TIME (7 Dec 2026). Several pages in one call look
+    like they should be cheaper, and they are - but the model reads the first item table it
+    finds and stops, and the continuation pages come back as nothing at all. Measured on
+    JOB-F48C5F's 4-page Allison invoice, production, with no Document AI involved:
+
+        all 4 pages in one call   15 rows   <- exactly what the job had
+        page 3 on its own         15 rows
+        page 4 on its own         31 rows   <- never returned by the one-call read
+        a page at a time          46 rows
+
+    Page 4 is the continuation of page 3's table, and on its own it reads perfectly. It is not
+    an orientation problem: page 4 is scanned sideways and still gives those 31 rows as it is
+    (turned, it gives 35 and starts misreading SAE#3N as SAF#3N).
+
+    The same page images are sent either way, and the images are what the call is charged for;
+    only the instruction is repeated per page. A one-page document is unchanged.
+
+    Rows ACCUMULATE across pages (same reasoning as extract_document_rows' own text chunking) -
+    no overlap/dedup, since a page is either sent whole or not at all, never split mid-row the
+    way text can be, and two pages of one table hold different rows of it.
     """
     settings = get_settings()
     effective_model = model or settings.openai_model
@@ -1184,16 +1276,49 @@ def extract_document_rows_from_images(
     if not settings.openai_api_key or not fields or not image_paths:
         return []
 
-    if len(image_paths) > MAX_VISION_PAGES:
+    if len(image_paths) > VISION_PAGES_PER_CALL:
         collected: list[dict[str, str | None]] = []
-        for i in range(0, len(image_paths), MAX_VISION_PAGES):
-            batch = image_paths[i: i + MAX_VISION_PAGES]
-            # expected_row_count names the WHOLE document's count - no single batch knows how
+        for i in range(0, len(image_paths), VISION_PAGES_PER_CALL):
+            batch = image_paths[i: i + VISION_PAGES_PER_CALL]
+            # expected_row_count names the WHOLE document's count - no single page knows how
             # many of those rows are its own, so (like the text path) it is not passed down.
-            collected.extend(
-                extract_document_rows_from_images(batch, fields, model=model,
-                                                 tenant_id=tenant_id, doc_text=doc_text)
-            )
+            #
+            # The crate rule is kept OUT of this first read, whatever the caller asked for.
+            # It names a MATERIAL column and a CONTAINER column and does not stay inside its
+            # own table: carried into an ordinary product page it does real damage. Measured
+            # on SIT, 7 Dec 2026, on JOB-F48C5F's invoice - page 4 read 31 products without
+            # it and 0 with it, and page 2 turned into 42 crate rows with nothing in them.
+            rows = extract_document_rows_from_images(
+                batch, fields, model=model, tenant_id=tenant_id, doc_text=None,
+                returnable=False)
+            # A page that gave rows but almost no NUMBERS has not been read properly: on a
+            # sideways scan the reader lines the columns up wrongly - it put a PO number in
+            # the material column and lost the quantities (JOB-F48C5F page 4: 32 rows, 21
+            # quantities as it is; 28 rows and 28 quantities turned upright). page_turn.py
+            # cannot help here - its pixel check reads this page at 1.137, inside its unsure
+            # band - so the page itself is asked again, turned. ONE extra read, only for a
+            # page that already came back unusable, and only kept if it reads better.
+            if rows and _numeric_share(rows, labels) < ROW_NUMERIC_FLOOR:
+                turned = _turned_copy(batch[0], ROW_RETRY_TURN) if len(batch) == 1 else None
+                if turned is not None:
+                    other = extract_document_rows_from_images(
+                        [turned], fields, model=model, tenant_id=tenant_id, doc_text=None,
+                        returnable=False)
+                    if _numeric_share(other, labels) > _numeric_share(rows, labels):
+                        logger.info("row read: %s read again turned %d - numbers on %.0f%% of "
+                                    "rows instead of %.0f%%", batch[0].name, ROW_RETRY_TURN,
+                                    100 * _numeric_share(other, labels),
+                                    100 * _numeric_share(rows, labels))
+                        rows = other
+            # A page that holds no ordinary product line is where a crate table can be -
+            # Allison prints theirs on a page of its own. Only such a page is read again with
+            # the rule, so a page that did find products is never put at risk, and the extra
+            # call only ever happens on a page that returned nothing at all.
+            if not rows and _crates_expected(doc_text, returnable):
+                rows = extract_document_rows_from_images(
+                    batch, fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
+                    returnable=True)
+            collected.extend(rows)
         return collected
 
     try:
@@ -1208,7 +1333,7 @@ def extract_document_rows_from_images(
                     'appear, as a JSON object: {"rows": [ {field: value}, ... ]}. CRITICAL: one object per '
                     "PHYSICAL ROW — values in the same object must come from the same row. "
                     + ROW_IS_A_PRODUCT
-                    + _returnable_rows_rule(doc_text)
+                    + _returnable_rows_rule(doc_text, returnable)
                     + "Use null for a field a row does not have. Do NOT include the TOTAL/summary "
                     "row. Do NOT merge rows. Do NOT invent rows."
                     + LETTERS_ARE_NOT_DIGITS

@@ -3,7 +3,7 @@ Coverage (the customer's own): jobs in the customer's ERP against the jobs Cargo
 shipment type, client and day, and what reached Cargora. Read from the ERP job register, which the
 robot fills every morning and midday (Skill Studio > ERP job register).
 
-  GET /coverage            ?tenant_id (support / Super Admin) &date_from &date_to
+  GET /coverage            ?tenant_id (support / Super Admin) &date_from &date_to &branch &stream
   GET /coverage/tenants    customers with register data (support / Super Admin)
 """
 from __future__ import annotations
@@ -24,6 +24,7 @@ _who = require_role(SUPPORT, SUPER_ADMIN, TENANT_ADMIN, MANAGER)
 
 @router.get("")
 def coverage(tenant_id: str | None = None, date_from: date | None = None, date_to: date | None = None,
+             branch: str | None = None, stream: str | None = None,
              db: Session = Depends(get_db), user: User = Depends(_who)) -> dict:
     from app.core import erp_job_register as reg
 
@@ -40,7 +41,8 @@ def coverage(tenant_id: str | None = None, date_from: date | None = None, date_t
         raise HTTPException(status_code=400, detail="'From' must be before 'to'.")
     if (hi - lo).days > 92:
         raise HTTPException(status_code=400, detail="Show at most 3 months at a time.")
-    return {**reg.coverage(db, tid, lo, hi), "latest": latest.isoformat() if latest else None}
+    return {**reg.coverage(db, tid, lo, hi, branch=(branch or "").strip() or None, stream=(stream or "").strip() or None),
+            "latest": latest.isoformat() if latest else None}
 
 
 @router.get("/tenants")

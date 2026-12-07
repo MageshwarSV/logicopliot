@@ -10,8 +10,11 @@ export interface Coverage extends Omit<RegisterSummary, "latest"> {
   typed_although_in_cargora: { erp_job_no: string; job_date: string | null; stream: string; branch: string; party_name: string; cargora_job_id: string }[];
   typed_although_in_cargora_count: number;
   last_read: string | null; latest: string | null;
+  /** Filter choices (every branch / shipment type in these dates) and whether a filter is on. */
+  branches: string[]; streams: string[]; filtered: boolean;
 }
-export const getCoverage = (tenantId?: string, from?: string, to?: string) =>
-  apiClient.get<Coverage>("/coverage", { params: { tenant_id: tenantId || undefined, date_from: from || undefined, date_to: to || undefined } }).then((r) => r.data);
+export const getCoverage = (tenantId?: string, from?: string, to?: string, branch?: string, stream?: string) =>
+  apiClient.get<Coverage>("/coverage", { params: { tenant_id: tenantId || undefined, date_from: from || undefined, date_to: to || undefined,
+    branch: branch || undefined, stream: stream || undefined } }).then((r) => r.data);
 export const getCoverageTenants = () =>
   apiClient.get<{ tenants: { id: string; name: string; rows: number }[] }>("/coverage/tenants").then((r) => r.data.tenants);
