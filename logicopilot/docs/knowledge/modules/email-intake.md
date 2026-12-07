@@ -195,3 +195,11 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
   their normal speed.
 - **Pre-alert split happens before any job exists**, in the task list, so the shipments run side
   by side instead of one after another.
+
+## A mail that fails while being read
+- A PDF's own text (`OCR_ENGINE=pdftext`) can hold control characters such as NUL, which the
+  database refuses. They are removed when the text layer is read (`core/docai.py` `_clean_text`),
+  so such a PDF reads like any other (7 Dec 2026: three pre-alerts failed 15 times on this).
+- Any other unexpected error while a mail is read no longer leaves an empty job in "Document
+  Classifying" with the mail stuck at "being read": the half-made job is removed and the mail is
+  set aside (verdict `error`, with the reason) - not read again by itself; Reexamine can retry it.
