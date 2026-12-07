@@ -1,0 +1,115 @@
+"""LDB container search (ldb.co.in): port in / out and CFS in / out with the place's name, by container
+number. Site knowledge from the old Track Container reader; one difference - when the page has no
+events this says "not_yet" (the old reader always said success)."""
+from __future__ import annotations
+
+import re
+
+from tracking.readers.base import ReaderResult, ReadEvent, parse_dt
+from tracking.readers.cfs import match_cfs
+
+SITE = "ldb"
+URL = "https://www.ldb.co.in/ldb/containersearch"
+DATE = re.compile(r"^\d{2}-\d{2}-\d{4}$")
+TIME = re.compile(r"\d{2}:\d{2}:\d{2}")
+STATUS_WORDS = ("PORT IN", "PORT OUT", "CFS IN", "CFS OUT", "TEU", "LADEN", "EMPTY", "VESSEL", "VOYAGE", "DISCHARGE")
+
+
+def _slice(strings: list[str]) -> list[str]:
+    """The texts between 'Inland Transit Information' / 'Import Voyage Information' and the page footer."""
+    s = [x.strip() for x in strings if x and x.strip()]
+    start = next((i for i, x in enumerate(s) if "Inland Transit Information" in x or "Import Voyage Information" in x), 0)
+    end = next((i for i, x in enumerate(s[start:], start) if any(w in x for w in ("Disclaimer", "Copyright", "Site Map"))), len(s))
+    return s[start:end]
+
+
+def parse_events(strings: list[str]) -> list[dict]:
+    """[{date, time, location, details[]}] in date order, from the page's text strings."""
+    events: list[dict] = []
+    cur = None
+    for x in _slice(strings):
+        if DATE.match(x):
+            cur = {"date": x, "time": "", "location": "", "details": []}
+            events.append(cur)
+            continue
+        if cur is None:
+            continue
+        if "IST" in x or TIME.search(x):
+            if cur["time"]:
+                cur = {"date": cur["date"], "time": "", "location": cur["location"], "details": []}
+                events.append(cur)
+            m = re.search(r"\d{2}-\d{2}-\d{4}", x)
+            if m:
+                cur["date"] = m.group(0)
+            cur["time"] = x
+        elif any(w in x.upper() for w in STATUS_WORDS):
+            cur["details"].append(x)
+        elif not cur["location"]:
+            cur["location"] = x
+    seen, out = set(), []
+    for e in events:
+        key = (e["date"], e["location"], e["time"], tuple(e["details"][:2]))
+        if key not in seen:
+            seen.add(key)
+            out.append(e)
+    return sorted(out, key=lambda e: (e["date"][6:], e["date"][3:5], e["date"][:2]))
+
+
+def _when(e: dict):
+    t = re.sub(r"\s*IST\s*$", "", e["time"]).strip()
+    return parse_dt(t) if re.match(r"\d{2}-\d{2}-\d{4}", t) else parse_dt(f"{e['date']} {t}".strip()) or parse_dt(e["date"])
+
+
+def to_result(strings: list[str]) -> ReaderResult:
+    evs = parse_events(strings)
+    found: list[ReadEvent] = []
+    for word, etype in (("PORT IN", "PORT_IN"), ("PORT OUT", "PORT_OUT"), ("CFS IN", "CFS_IN"), ("CFS OUT", "CFS_OUT")):
+        e = next((e for e in evs if any(word in d.upper() for d in e["details"])), None)
+        if e:
+            code = ""
+            if etype.startswith("CFS"):
+                m = match_cfs(e["location"])
+                code = m[0] if m else ""
+            found.append(ReadEvent(etype, event_at=_when(e), terminal=e["location"], cfs_code=code))
+    if not found:
+        return ReaderResult(site=SITE, status="not_yet")
+    return ReaderResult(site=SITE, status="found", events=found)
+
+
+def read(context, *, container_no: str, **_) -> ReaderResult:
+    page = context.new_page()
+    try:
+        for attempt in range(3):
+            try:
+                page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
+                break
+            except Exception:  # noqa: BLE001
+                if attempt == 2:
+                    raise
+        for _ in range(16):                      # ~5 s: cookie banner, tabs, the container box
+            page.evaluate("""() => { const b = [...document.querySelectorAll('button')].find(x => x.innerText.includes('Accept'));
+                                     if (b) b.click(); }""")
+            for tab in ("Container", "Single"):
+                t = page.locator(".nav-link, button").filter(has_text=tab).first
+                if t.count():
+                    t.click()
+            box = page.locator("#cntrNo, input[placeholder*='Container']").first
+            if box.count():
+                box.fill(container_no)
+                if (box.input_value() or "").strip().upper() == container_no.upper():
+                    break
+            page.wait_for_timeout(300)
+        btn = page.locator("button:has(.fa-search), button:has(img[src*='search']), .search-btn, #myHeader > div > button").first
+        btn.click() if btn.count() else page.keyboard.press("Enter")
+        page.wait_for_timeout(5000)
+        voyage = page.get_by_text("Import Voyage Information").first
+        if voyage.count():
+            voyage.click()
+            page.wait_for_timeout(3000)
+        strings = page.evaluate("""() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const out = [];
+                                           while (w.nextNode()) { const t = w.currentNode.textContent.trim(); if (t) out.push(t); } return out; }""")
+        return to_result(strings)
+    except Exception as exc:  # noqa: BLE001
+        return ReaderResult.error_(SITE, f"{type(exc).__name__}: {exc}")
+    finally:
+        page.close()
