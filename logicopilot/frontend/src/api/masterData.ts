@@ -60,7 +60,7 @@ export async function addImporterRow(
 }
 
 export async function updateImporterRow(
-  groupId: string, rowId: number, patch: { address?: string; gstin?: string },
+  groupId: string, rowId: number, patch: { name?: string; branch?: string; address?: string; gstin?: string },
 ): Promise<ImporterRow> {
   const { data } = await apiClient.patch<ImporterRow>(`${IMP}/${groupId}/rows/${rowId}`, patch);
   return data;

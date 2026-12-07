@@ -66,8 +66,9 @@ the same **Masters** page).
 Under **Administration → Master Data**:
 - **ERP Master Data – Importer**: importer names, branches (with GSTIN) and addresses used to fill
   the ERP importer fields. Choose the country, then **Add record**, **Edit**, or make a record
-  **Inactive** (it is no longer offered on jobs). To change a name or branch, delete the record
-  and add a new one.
+  **Inactive** (it is no longer offered on jobs). **Edit** can also rename a record's ERP Importer
+  Name or Branch: only that branch's record moves, jobs pick the new name and branch from then
+  on, and the old name / branch stop being offered once no other active record uses them.
 - **ERP Master Data – Quotation**: quotation names, branches and addresses per template. Same
   actions; to change a name or branch, make the record Inactive and add a new one.
 - **CTH Master**: part codes and descriptions with the CTH used on a job, per template. Search,
