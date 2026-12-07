@@ -135,14 +135,43 @@ def test_host_sync_reads_register_jobs_and_extension(db_session, s):
     db_session.add(Job(tenant_id=t.id, group_id=air.id, reference="J2", status="extracted",
                        extracted_keyouted_data={"Custom": {"MBL No": "AIRX"}}))
     db_session.add(ErpObservation(tenant_id=t.id, device_id="d", user_id="u", erp_job_no="MAA/SI/05000/26-27",
-                                  mapped={"MBL No": "EXT-MBL", "container_number": "MSCU7654321"}))
+                                  mapped={"MBL No": "EXT-MBL", "container_number": "MSCU7654321"},
+                                  fields={"#ifrmInfo": {"txtBENo": "5490001", "txtBEDt": "06-Dec-2026"}}))
     db_session.commit()
-    row = TenantSettings(tenant_id=t.id, enabled=True)
+    row = TenantSettings(tenant_id=t.id, enabled=True,
+                         writeback={"targets": {"be_no": ["#txtBENo"], "be_date": ["#txtBEDt"]}, "date_format": ""})
     s.add(row)
     s.commit()
     got = sync_tenant(db_session, s, row, datetime.now(timezone.utc))
     s.commit()
-    assert got == {"register": 1, "jobs": 1, "extension": 1}
+    assert got == {"register": 1, "jobs": 1, "extension": 2}                  # the save also brought a BE
     jobs = {sh.erp_job_no: sh for sh in s.query(Shipment).filter(Shipment.tenant_id == t.id)}
     assert set(jobs) == {"MAA/SI/04084/26-27", "MAA/SI/05000/26-27"}          # register + job merged; air out
     assert jobs["MAA/SI/04084/26-27"].eta_source == "email"
+    assert (jobs["MAA/SI/05000/26-27"].be_no, jobs["MAA/SI/05000/26-27"].be_date) == ("5490001", "2026-12-06")
+
+
+def test_be_from_register_and_values_and_the_no_be_flag(s):
+    from datetime import date
+
+    from tracking import views
+    from tracking.engine.apply import apply_result as _apply
+
+    intake.from_register(s, "t1", REG[:2])
+    lines = {t.bl_key: t for t in s.query(TrackedContainer)}
+    for t in lines.values():                                         # both arrived
+        _apply(s, t, ReaderResult(site="icegate", status="found", events=[
+            ReadEvent("IGM", event_at=T0, igm_no="1", igm_date=T0, line_no="1"), ReadEvent("INWARD", event_at=T0)]), at=T0)
+    rows = {r["erp_job_no"]: r for r in views.rows_for(s, "t1")}
+    assert all(r["needs_be"] for r in rows.values())
+    # the register (job completed since) brings the BE for the first job; a BE alone never starts tracking
+    intake.from_register(s, "t1", [dict(REG[0], report="completed", mbl_no="", hbl_no="", be_sb_no="5489127.0",
+                                        be_sb_date=date(2026, 12, 4)),
+                                   dict(REG[2], be_sb_no="1", be_sb_date=None, mbl_no="", hbl_no="")])
+    assert s.query(Shipment).count() == 2
+    # the extension's save (label -> value) brings the second job's BE
+    intake.from_values(s, "t1", {"job": {"BE No": "5488872", "BE Date": "04-Dec-2026"}}, erp_job_no=REG[1]["erp_job_no"])
+    rows = {r["erp_job_no"]: r for r in views.rows_for(s, "t1")}
+    assert rows[REG[0]["erp_job_no"]]["be_no"] == "5489127" and rows[REG[0]["erp_job_no"]]["be_date"] == "2026-12-04"
+    assert rows[REG[1]["erp_job_no"]]["be_no"] == "5488872" and rows[REG[1]["erp_job_no"]]["be_date"] == "2026-12-04"
+    assert not any(r["needs_be"] for r in rows.values())

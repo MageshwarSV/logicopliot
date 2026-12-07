@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from tracking.models import Shipment, TenantSettings
 from tracking.readers.base import parse_dt
-from tracking.services import add_shipment
+from tracking.services import add_shipment, set_be
 
 DEFAULT_JOB_FIELDS: dict[str, list[str]] = {
     "mbl": ["MBL No", "MBL Number", "Master BL No", "MBL / MAWB Number"],
@@ -34,6 +34,8 @@ DEFAULT_JOB_FIELDS: dict[str, list[str]] = {
     "voyage": ["voyage_number", "Voyage", "Voyage No"],
     "eta": ["ETA", "ETA Date", "Expected Arrival"],
     "mode": ["mode_of_transport", "TransportModeCode", "Mode"],
+    "be_no": ["BE No", "BE Number", "Bill of Entry No", "BE/SB No."],
+    "be_date": ["BE Date", "Bill of Entry Date", "BE/SB Date"],
 }
 CONTAINER_RE = re.compile(r"\b([A-Z]{4})\s?-?(\d{6})\s?-?(\d)\b")
 PORT_CODE_RE = re.compile(r"\b(IN[A-Z]{3}\d?)\b")
@@ -108,26 +110,34 @@ def from_values(s: Session, tenant_id: str, values: dict, *, erp_job_no: str = "
         return None
     mbl, hbl = pick(values, f["mbl"]), pick(values, f["hbl"])
     conts = containers_in(pick(values, f["containers"]), pick(values, f["container_types"]))
+    be_no, be_date = pick(values, f["be_no"]), pick(values, f["be_date"])
     if not (mbl or hbl or conts):
+        if be_no and erp_job_no:                                 # a BE alone updates a tracked job
+            set_be(s, tenant_id, erp_job_no, be_no, be_date, commit=commit)
         return None
     return add_shipment(s, tenant_id, mbl_no=mbl, bl_no=hbl, containers=conts, pod_code=pod_of(pick(values, f["pod"])),
                         vessel=pick(values, f["vessel"]), voyage=pick(values, f["voyage"]),
                         eta=parse_dt(pick(values, f["eta"])), eta_source="document", erp_job_no=erp_job_no,
-                        cargora_job_id=cargora_job_id, party_name=party_name, source=source, by=by, commit=commit)
+                        cargora_job_id=cargora_job_id, party_name=party_name, source=source, by=by, commit=commit,
+                        be_no=be_no, be_date=be_date)
 
 
 def from_register(s: Session, tenant_id: str, rows: list[dict], *, commit: bool = True) -> int:
-    """ERP register rows (app's erp_job_register as dicts). Only Sea Import jobs still pending, with an
-    MBL or HBL. Returns how many shipments were added / updated."""
+    """ERP register rows (app's erp_job_register as dicts). Sea Import jobs: pending ones with an MBL or
+    HBL are tracked; the BE no. / date (the ERP has it from ICEGATE mail) is copied to a tracked job,
+    pending or completed. Returns how many shipments were added / updated."""
     n = 0
     for r in rows:
         if str(r.get("trans_mode", "")).lower() != "sea" or str(r.get("job_type", "")).lower() != "import":
             continue
-        if str(r.get("report", "")).lower() == "completed":
-            continue
-        if add_shipment(s, tenant_id, erp_job_no=r.get("erp_job_no", ""), mbl_no=r.get("mbl_no", ""),
-                        bl_no=r.get("hbl_no", ""), pod_code=pod_of(r.get("dest_port", "")),
-                        party_name=r.get("party_name", ""), source="erp_register", commit=False):
+        no = r.get("erp_job_no", "")
+        if str(r.get("report", "")).lower() != "completed" and (r.get("mbl_no") or r.get("hbl_no")):
+            if add_shipment(s, tenant_id, erp_job_no=no, mbl_no=r.get("mbl_no", ""), bl_no=r.get("hbl_no", ""),
+                            pod_code=pod_of(r.get("dest_port", "")), party_name=r.get("party_name", ""),
+                            source="erp_register", commit=False, be_no=r.get("be_sb_no", ""),
+                            be_date=r.get("be_sb_date")):
+                n += 1
+        elif r.get("be_sb_no") and set_be(s, tenant_id, no, r.get("be_sb_no", ""), r.get("be_sb_date"), commit=False):
             n += 1
     if commit:
         s.commit()

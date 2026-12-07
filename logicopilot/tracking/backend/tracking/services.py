@@ -65,11 +65,39 @@ def _copy_line_events(s: Session, src: TrackedContainer, dst: TrackedContainer) 
     dst.stage = rules.stage_for(seen)
 
 
+def _be_date(v) -> str:
+    if not v:
+        return ""
+    if hasattr(v, "isoformat"):
+        return (v.date() if hasattr(v, "date") and callable(v.date) else v).isoformat()[:10]
+    from tracking.readers.base import IST, parse_dt
+
+    d = parse_dt(str(v))
+    return d.astimezone(IST).date().isoformat() if d else ""
+
+
+def set_be(s: Session, tenant_id: str, erp_job_no: str, be_no: str, be_date=None, *, commit: bool = True) -> bool:
+    """The ERP's Bill of Entry for a job (the ERP is the master: a new value replaces the old one).
+    Only for a shipment already tracked - a BE alone never starts tracking. Returns True when changed."""
+    be_no = re.sub(r"\.0$", "", str(be_no or "").strip())[:30]
+    if not erp_job_no or not be_no:
+        return False
+    sh = s.query(Shipment).filter(Shipment.tenant_id == tenant_id, Shipment.erp_job_no == erp_job_no).first()
+    if sh is None:
+        return False
+    d = _be_date(be_date) or sh.be_date
+    changed = (sh.be_no, sh.be_date) != (be_no, d)
+    sh.be_no, sh.be_date = be_no, d
+    if commit:
+        s.commit()
+    return changed
+
+
 def add_shipment(s: Session, tenant_id: str, *, bl_no: str = "", mbl_no: str = "", pod_code: str = "",
                  containers: list[tuple[str, str]] | None = None, eta: datetime | None = None, eta_source: str = "",
                  erp_job_no: str = "", cargora_job_id: str | None = None, party_name: str = "", vessel: str = "",
                  voyage: str = "", source: str = "manual", by: str = "", at: datetime | None = None,
-                 commit: bool = True) -> Shipment | None:
+                 commit: bool = True, be_no: str = "", be_date=None) -> Shipment | None:
     """Create or update a shipment and its tracked lines / containers. bl_no = the HBL (house), mbl_no =
     the master. Returns None when there is nothing to track by (no BL and no container no.).
     A shipment with no container number yet is tracked by its BL as far as inward; when its containers
@@ -97,6 +125,9 @@ def add_shipment(s: Session, tenant_id: str, *, bl_no: str = "", mbl_no: str = "
         sh.cargora_job_id = cargora_job_id
     if eta and not sh.eta:
         sh.eta, sh.eta_source = eta, eta_source or "document"
+    be_no = re.sub(r"\.0$", "", str(be_no or "").strip())[:30]
+    if be_no:
+        sh.be_no, sh.be_date = be_no, _be_date(be_date) or sh.be_date
     s.flush()
     key = bl_key(sh.mbl_no, sh.bl_no) or key
     linked = (s.query(TrackedContainer).join(ShipmentContainer, ShipmentContainer.tracked_container_id == TrackedContainer.id)

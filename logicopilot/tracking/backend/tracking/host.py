@@ -18,6 +18,8 @@ class Principal:
     tenant_id: str | None         # the caller's own customer (None for platform staff)
     is_platform_admin: bool       # may act for any customer (?tenant_id=) and switch tracking on / off
     can_manage: bool              # customer admin: may change the customer's tracking settings
+    is_lead: bool = False         # customer admin / manager: may upload lists and stop tracking (operators view,
+                                  # search, check now and add one shipment)
 
 
 @dataclass

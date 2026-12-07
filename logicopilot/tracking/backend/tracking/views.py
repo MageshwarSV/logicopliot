@@ -41,13 +41,18 @@ def rows_for(s: Session, tenant_id: str) -> list[dict]:
         by.setdefault(sid, []).append((size, tc))
         tc_ids.add(tc.id)
     igm: dict[str, Event] = {}
-    for e in s.query(Event).filter(Event.event_type == "IGM", Event.tracked_container_id.in_(tc_ids or {""})):
-        igm.setdefault(e.tracked_container_id, e)
+    inward: set[str] = set()
+    for e in s.query(Event).filter(Event.event_type.in_(("IGM", "INWARD")), Event.tracked_container_id.in_(tc_ids or {""})):
+        if e.event_type == "IGM":
+            igm.setdefault(e.tracked_container_id, e)
+        else:
+            inward.add(e.tracked_container_id)
     out = []
     for sh in ships:
         boxes = by.get(sh.id, [])
         stage = overall([tc.stage for _, tc in boxes])
         ev = next((igm[tc.id] for _, tc in boxes if tc.id in igm), None)
+        arrived = any(tc.id in inward for _, tc in boxes)
         out.append({
             "id": sh.id, "erp_job_no": sh.erp_job_no, "party_name": sh.party_name, "mbl_no": sh.mbl_no,
             "hbl_no": sh.bl_no, "pod_code": sh.pod_code, "vessel": sh.vessel, "source": sh.source,
@@ -60,6 +65,9 @@ def rows_for(s: Session, tenant_id: str) -> list[dict]:
             "last_checked_at": _iso(max((tc.last_checked_at for _, tc in boxes if tc.last_checked_at), default=None)),
             "next_check_at": _iso(min((tc.next_check_at for _, tc in boxes if tc.next_check_at and tc.active), default=None)),
             "created_at": _iso(sh.created_at),
+            "be_no": sh.be_no, "be_date": sh.be_date or None,
+            # inward done and the ERP has no Bill of Entry yet: late BE filing charges are near
+            "needs_be": arrived and not sh.be_no and sh.status != "stopped" and stage != "DONE",
         })
     return out
 
@@ -68,7 +76,7 @@ def matches(row: dict, q: str) -> bool:
     q = q.strip().upper().replace(" ", "")
     if not q:
         return True
-    hay = [row["erp_job_no"], row["mbl_no"], row["hbl_no"], row["party_name"], row["igm_no"]] + \
+    hay = [row["erp_job_no"], row["mbl_no"], row["hbl_no"], row["party_name"], row["igm_no"], row["be_no"]] + \
           [c["container_no"] for c in row["containers"]]
     return any(q in str(x or "").upper().replace(" ", "") for x in hay)
 

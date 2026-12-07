@@ -257,7 +257,7 @@ export function AppShell({
   // Container Tracking: the link only once the SaaS Admin has switched it on for the customer.
   const [trackingOn, setTrackingOn] = useState(false);
   useEffect(() => {
-    if (user?.role !== "tenant_admin" && user?.role !== "manager") return;
+    if (user?.role !== "tenant_admin" && user?.role !== "manager" && user?.role !== "operator") return;
     let alive = true;
     trackingApi.getStatus().then((s) => { if (alive) setTrackingOn(s.enabled); }).catch(() => {});
     return () => { alive = false; };
@@ -462,8 +462,8 @@ export function AppShell({
           </Link>
           )}
 
-          {trackingOn && !tenantJobsWorkspace && (
-            <Link to="/tenant-admin/tracking" className={navClass("/tenant-admin/tracking")}>
+          {trackingOn && !tenantJobsWorkspace && user?.role !== "operator" && (
+            <Link to="/tracking" className={navClass("/tracking")}>
               <Ship className="h-4 w-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">Container Tracking</span>
             </Link>
@@ -643,6 +643,13 @@ export function AppShell({
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
                 {skillsLink()}
+                {/* GK1 follows its Sea Import shipments (Container Tracking, once switched on for the company). */}
+                {trackingOn && (
+                  <Link to="/tracking" className={navClass("/tracking")}>
+                    <Ship className="h-4 w-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">Container Tracking</span>
+                  </Link>
+                )}
               </div>
             </div>
           )}

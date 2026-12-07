@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models.user import OPERATOR, SUPER_ADMIN, TENANT_ADMIN
+from app.models.user import MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN
 from tests.conftest import login, make_tenant, make_user
 
 PKG = Path(__file__).resolve().parents[2] / "tracking" / "backend" / "tracking"
@@ -90,12 +90,17 @@ def test_screens_list_detail_add_check_stop(client, db_session, tracking_db):
     assert client.get("/api/v1/tracking/shipments?group=done").json()["total"] == 0
     d = client.get(f"/api/v1/tracking/shipments/{sid}").json()
     assert d["containers"][0]["stage"] == "WAIT_IGM" and d["writebacks"] == []
+    assert client.post(f"/api/v1/tracking/shipments/{sid}/stop").status_code == 403         # GK1: leads stop
+    assert client.post("/api/v1/tracking/shipments/upload", files={"file": ("l.csv", b"MBL\nM9\n")}).status_code == 403
+    mgr = make_user(db_session, role=MANAGER, tenant=t, email=f"mg-{uuid.uuid4().hex[:6]}@x.com")
+    assert login(client, mgr.email).status_code == 200
     assert client.post(f"/api/v1/tracking/shipments/{sid}/stop").json()["group"] == "stopped"
     d = client.post(f"/api/v1/tracking/shipments/{sid}/check").json()
     assert d["group"] == "igm" and d["containers"][0]["active"] is True
     up = client.post("/api/v1/tracking/shipments/upload", files={"file": ("l.csv", b"MBL,Container No\nM9,MSCU7654321\n")})
     assert up.status_code == 200 and up.json()["added"] == 1
     assert client.get("/api/v1/tracking/settings/job-fields").status_code == 403       # admins only
+    assert client.get("/api/v1/tracking/shipments?group=no_be").json()["total"] == 0
 
 
 def test_module_never_imports_cargora():
