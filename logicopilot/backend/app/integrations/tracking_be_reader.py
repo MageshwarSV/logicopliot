@@ -82,14 +82,23 @@ def run_once(now: datetime | None = None, *, read=read_erp, force: bool = False)
     from app.integrations.tracking_host import _import_tracking
 
     _import_tracking()
-    from tracking import be_status, db as tdb
+    from tracking import be_status, config as tconfig, db as tdb
 
-    if not tdb.ready()[0]:
-        return {}
+    if tdb.engine() is None:                   # a command run on its own (not inside the app): connect here
+        from app.core.config import get_settings
+
+        tconfig.configure(get_settings().tracking_database_url)
+    ok, why = tdb.ready()
+    if not ok:
+        logger.warning("tracking BE reader: %s", why)
+        return {"_": why} if force else {}
     now = now or datetime.now(timezone.utc)
     done = {}
     with tdb.session() as ts:
-        for tid, cfg in be_status.tenants_on(ts):
+        on = be_status.tenants_on(ts)
+        if force and not on:
+            return {"_": "No customer has both Container tracking and \"BE status from the ERP\" switched on."}
+        for tid, cfg in on:
             if not force and slot_due(cfg, now) is None:
                 continue
             be_status.set_settings(ts, tid, last_try=now.isoformat())
