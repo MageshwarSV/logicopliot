@@ -150,10 +150,17 @@ def _search(page, terminal: str, mbl: str) -> str:
     return "timeout"
 
 
+_TEXT_JS = "() => document.body.innerText.replace(/\\n{3,}/g, '\\n\\n').slice(0, 8000)"
+
+
 def read(context, *, mbl: str, hbl: str | None, container_no: str, pod: str | None = None,
-         city: str | None = None) -> ReaderResult:
-    """Live read with a Playwright BrowserContext. Never raises: errors come back as status error."""
+         city: str | None = None, dump: bool = False) -> ReaderResult:
+    """Live read with a Playwright BrowserContext. Never raises: errors come back as status error.
+    dump=True (tools/read.py --dump only, never the worker): everything the pages showed goes into
+    result.raw["dump"] - the result list, the IGM detail and the container details - to see what else
+    ICEGATE gives (e.g. a Bill of Entry against the line)."""
     bl = search_bl(hbl, container_no)
+    seen: list[dict] = []
     page = context.new_page()
     try:
         page.goto(URL, wait_until="networkidle", timeout=60_000)
@@ -174,11 +181,15 @@ def read(context, *, mbl: str, hbl: str | None, container_no: str, pod: str | No
                     if page.locator("mat-option:has-text('100')").count():
                         page.locator("mat-option:has-text('100')").first.click()
                         page.wait_for_timeout(3000)
+                if dump:
+                    seen.append({"view": f"result list ({terminal})", "tables": page.evaluate(_TABLES_JS)})
                 row = page.locator("#tablerecords mat-row, #tablerecords tr").filter(has_text=bl).first
                 if not row.count():
                     continue
                 row.locator("button, a, .mat-button").first.click()
                 page.wait_for_timeout(6000)
+                if dump:
+                    seen.append({"view": "IGM detail", "tables": page.evaluate(_TABLES_JS), "text": page.evaluate(_TEXT_JS)})
                 btn = page.locator("button:has-text('Container Details')").first
                 try:
                     btn.wait_for(timeout=8000)
@@ -186,8 +197,12 @@ def read(context, *, mbl: str, hbl: str | None, container_no: str, pod: str | No
                 except Exception:  # noqa: BLE001 - some views show the table directly
                     pass
                 page.wait_for_selector("mat-table, table", timeout=20_000)
-                found = parse_detail(page.evaluate(_TABLES_JS))
+                tables = page.evaluate(_TABLES_JS)
+                found = parse_detail(tables)
                 result = to_result(found, terminal)
+                if dump:
+                    seen.append({"view": "container details", "tables": tables, "text": page.evaluate(_TEXT_JS)})
+                    result.raw = {**(result.raw or {}), "dump": seen}
                 if result.status == "found":
                     return result
         if timeouts:
