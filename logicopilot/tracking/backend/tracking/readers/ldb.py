@@ -102,10 +102,17 @@ def read(context, *, container_no: str, **_) -> ReaderResult:
         btn = page.locator("button:has(.fa-search), button:has(img[src*='search']), .search-btn, #myHeader > div > button").first
         btn.click() if btn.count() else page.keyboard.press("Enter")
         page.wait_for_timeout(5000)
-        voyage = page.get_by_text("Import Voyage Information").first
-        if voyage.count():
-            voyage.click()
+        # Expand "Import Voyage Information". A promo banner ("Digitwin") can lie over the tab and swallow
+        # a normal click (seen on SIT, 7 Dec 2026) - so the click is done in the page itself (as the old
+        # reader did), and if expanding fails the page is read as it is.
+        try:
+            page.evaluate("""() => { document.querySelectorAll('img[alt*="Banner" i], .modal-backdrop').forEach(e => e.remove());
+                                     const t = [...document.querySelectorAll('span, a, button, div')]
+                                       .find(e => (e.innerText || '').trim() === 'Import Voyage Information');
+                                     if (t) t.click(); }""")
             page.wait_for_timeout(3000)
+        except Exception:  # noqa: BLE001
+            pass
         strings = page.evaluate("""() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const out = [];
                                            while (w.nextNode()) { const t = w.currentNode.textContent.trim(); if (t) out.push(t); } return out; }""")
         return to_result(strings)
