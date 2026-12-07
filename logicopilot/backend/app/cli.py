@@ -472,6 +472,7 @@ def tracking_erp_look(
     job_no: str = typer.Option(..., help="The ERP job number, e.g. MAA/SI/04084/26-27"),
     tabs: str = typer.Option("Tracking,Icegate", help="Job tabs to open, comma separated"),
     mode: str = typer.Option("Sea", help="Air / Sea (the job list's Mode)"),
+    branch: str = typer.Option("Chennai", help="The ERP branch whose job list to search (MAA jobs = Chennai)"),
     older_than_days: int = typer.Option(0, help="The job list's date range: jobs older than this"),
     span_days: int = typer.Option(60, help="... over this many days"),
     accept_portal_prompt: bool = typer.Option(False, "--accept-portal-prompt", help="OK on the spare user's own other-session prompt"),
@@ -487,7 +488,7 @@ def tracking_erp_look(
     db = SessionLocal()
     try:
         rep = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
-                             discover=False, accept_portal_prompt=accept_portal_prompt,
+                             discover=False, accept_portal_prompt=accept_portal_prompt, branch=branch,
                              show_me=look_step([x.strip() for x in tabs.split(",") if x.strip()]))
         look = rep.get("show_me") or {}
         for tab in look.get("tabs", []):
