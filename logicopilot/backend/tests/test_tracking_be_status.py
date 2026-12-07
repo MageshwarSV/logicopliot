@@ -111,8 +111,8 @@ def test_reader_slots_switch_and_run(s, monkeypatch):
     intake.from_register(s, "t1", REG)
     reads = []
 
-    def fake_read(branch):
-        reads.append(branch)
+    def fake_read(branch, days):
+        reads.append((branch, days))
         comm = [[r[0], JOB] + r[1:] for r in JOB_TAB[:3]]            # Communicator rows carry the job no.
         return {"icegate": [comm], "jobs": [[["", "", "", "13-Nov-2026", JOB, "ASP", "In-Bond", "x", "Chennai Sea",
                                                       "Out of charge", "No", "No"]]], "seconds": 3}
@@ -120,12 +120,15 @@ def test_reader_slots_switch_and_run(s, monkeypatch):
     assert r.run_once(at(11), read=fake_read) == {} and reads == []                 # switched off for the customer
     be_status.set_settings(s, "t1", on=True, branch="Chennai")
     got = r.run_once(at(11), read=fake_read)
-    assert got["t1"] == {"messages": 2, "new_events": 2, "status_changed": 1, "seconds": 3} and reads == ["Chennai"]
+    assert got["t1"] == {"messages": 2, "new_events": 2, "status_changed": 1, "seconds": 3} and reads == [("Chennai", 7)]   # the first read: a week back
     assert r.run_once(at(11, 30), read=fake_read) == {}                              # slot done
     cfg = be_status.settings(s, "t1")
     assert cfg["last_result"]["new_events"] == 2 and cfg["last_run"]
     # a failed read: kept as the result, tried again after 15 min
     be_status.set_settings(s, "t1", last_run=None)
-    got = r.run_once(at(13), read=lambda b: {"error": "Another explorer run is already going"})
+    got = r.run_once(at(13), read=lambda b, d: {"error": "Another explorer run is already going"})
     assert "already going" in got["t1"]["error"] and be_status.settings(s, "t1")["last_result"]["error"]
     assert r.run_once(at(13, 10), read=fake_read) == {}
+    be_status.set_settings(s, "t1", last_run=at(11).isoformat())
+    r.run_once(at(13, 20), read=fake_read)
+    assert reads[-1] == ("Chennai", 1)                                              # later reads: yesterday + today

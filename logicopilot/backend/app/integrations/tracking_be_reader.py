@@ -2,8 +2,8 @@
 
 At SLOTS (India time: 9, 11, 13, 15, 17, 19 and 21 o'clock) for each customer with tracking AND "BE status
 from the ERP" switched on (tracking settings be_reader): the spare read-only login opens two LIST screens -
-the Import Job list (its Status column per job) and ICEGATE Communicator (today's ICEGATE messages for every
-job) - and the tracking module records them (tracking/be_status.py); the operator alerts loop then tells the
+the Import Job list (its Status column per job) and ICEGATE Communicator (every job's ICEGATE messages since
+yesterday - a week back on the first read) - and the tracking module records them (tracking/be_status.py); the operator alerts loop then tells the
 job's operator about a customs query, a rejected BE, an examination order or out of charge.
 
 Never opens a job (opening one locks it in Live IMPEX), never types into a job, never saves; never a branch
@@ -51,11 +51,16 @@ def _dt(v):
         return None
 
 
-def read_erp(branch: str) -> dict:
-    """One login: the Import Job list and ICEGATE Communicator (today), every row ("Show: All")."""
+FIRST_DAYS = 7                            # the first read goes back a week; every later one yesterday + today
+NEXT_DAYS = 1
+
+
+def read_erp(branch: str, days: int = NEXT_DAYS) -> dict:
+    """One login: the Import Job list and ICEGATE Communicator from `days` ago to today, every row ("Show: All").
+    (The Import Job list keeps its own date range: the date filter is set only where a box shows today's date.)"""
     from app.integrations.tracking_erp_lists import look_lists
 
-    rep = look_lists(["Import Job", "ICEGATE Communicator"], branch=branch, end_other_session=True, from_days=0,
+    rep = look_lists(["Import Job", "ICEGATE Communicator"], branch=branch, end_other_session=True, from_days=days,
                      show_all=True)
     screens = {sc["screen"]: sc for sc in rep.get("screens", [])}
     return {"jobs": (screens.get("Import Job") or {}).get("tables") or [],
@@ -103,7 +108,7 @@ def run_once(now: datetime | None = None, *, read=read_erp, force: bool = False)
                 continue
             be_status.set_settings(ts, tid, last_try=now.isoformat())
             try:
-                got = read(cfg.get("branch") or "Chennai")
+                got = read(cfg.get("branch") or "Chennai", FIRST_DAYS if not cfg.get("last_run") else NEXT_DAYS)
                 if got.get("error"):
                     raise RuntimeError(got["error"])
                 res = apply(ts, tid, got, now)
