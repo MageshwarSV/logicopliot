@@ -196,6 +196,32 @@ Two things make this document hard, and both are measured:
   "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
   2026, so that signal is gone - along with the document text the crate rule depends on.
 
+### The returnable crates, and why they come and go
+
+The crate lines are read in a **call of their own** (`extract_returnable_rows_from_images`),
+never mixed into the product prompt. That separation is not tidiness: the crate paragraph
+names a MATERIAL column and a CONTAINER column and does not stay inside its own table - put
+in front of the product pages it took an Allison page from 31 products to 0.
+
+The call is made whenever the TEMPLATE has crate rules, never narrowed to the customer at
+that point: the only name available while the documents are being read is the document's own
+spelling, and narrowing on it switched the feature off completely (7 Dec 2026). Which
+customer's wording to use is settled later by `returnable_defaults.apply_to_job`, which tries
+every name the job carries.
+
+**The reading itself is unreliable, and turning the page does not mend it.** The same crate
+table, same pages, asks minutes apart:
+
+| | crate rows found |
+|---|---|
+| pages as they are | 0, 0, 3, 0, 46, 47 |
+| pages turned 270 | 4, 7, 33 |
+
+When it lands it is complete - 46 rows, every one with its material and quantity, and
+`apply_to_job` then fills the customer's wording, NOS and US (129 values across 43 lines on
+the SIT job). When it does not land there is nothing to fill. The call is asked twice before
+nothing is believed, which helps and does not cure.
+
 ### ERP Branch: FTWZ decides itself
 
 A consignment that lands in a **Free Trade Warehousing Zone** is filed under the FTWZ branch,
