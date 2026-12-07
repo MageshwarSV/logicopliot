@@ -149,3 +149,25 @@ def test_worker_checks_one_job_and_skips_a_stage_that_moved_on(s):
     assert work_one(s, r, {"site": "dpw", "tc_id": job["tc_id"]}, fake) == "skipped"   # still WAIT_INWARD
     boom = work_one(s, r, job, lambda *_: (_ for _ in ()).throw(RuntimeError("site down")))
     assert boom == "error"
+
+
+def test_health_sites_worker_customer_and_prune(s):
+    from tracking import health
+    from tracking.models import SiteCheck
+
+    add_shipment(s, "t1", mbl_no="M1", erp_job_no="MAA/SI/1/26-27", source="erp_register", at=T0)
+    now = rules.now()
+    for res in ("error", "error", "error"):
+        s.add(SiteCheck(site="citpl", result=res, error="timeout", created_at=now))
+    s.add_all([SiteCheck(site="icegate", result="found", seconds=40, created_at=now),
+               SiteCheck(site="icegate", result="not_yet", seconds=20, created_at=now),
+               SiteCheck(site="ldb", result="found", created_at=now - timedelta(days=100))])
+    s.commit()
+    by = {x["site"]: x for x in health.sites(s)}
+    assert by["citpl"]["state"] == "down" and by["icegate"]["state"] == "ok" and by["icegate"]["avg_seconds"] == 30
+    assert by["ldb"]["state"] == "idle"
+    w = health.worker(s)
+    assert w["active"] == 1 and w["overdue"] == 1                  # due at T0, long ago
+    c = health.customer(s, "t1")
+    assert c["by_source"] == {"erp_register": 1} and c["without_container_no"] == 1
+    assert health.prune(s) == 1

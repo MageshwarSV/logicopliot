@@ -18,6 +18,7 @@ import { useAuth } from "../../auth/useAuth";
 import * as api from "./api";
 import { AddShipmentModal, FieldLabelsModal, ShipmentDetailModal, UploadListModal } from "./TrackingModals";
 import { STAGE, fmtDate } from "./trackingText";
+import { TrackingStatusLine } from "./TrackingHealth";
 
 const PAGE_SIZE = 50;
 const GROUPS: { key: api.TrackingGroup; label: string; tone: "amber" | "brand" | "cyan" | "violet" | "emerald" | "rose" | "accent"; icon: ReactNode }[] = [
@@ -94,6 +95,7 @@ export function TrackingPage() {
 
   const actions = status?.enabled ? (
     <>
+      <TrackingStatusLine />
       {isAdmin && <Button variant="ghost" size="sm" onClick={() => setLabels(true)}><Settings2 size={16} /> Field labels</Button>}
       <Button variant="secondary" size="sm" onClick={() => setUploading(true)}><Upload size={16} /> Upload list</Button>
       <Button size="sm" onClick={() => setAdding(true)}><Plus size={16} /> Add shipment</Button>

@@ -133,6 +133,37 @@ class Browser:
                 pass
 
 
+def _round(r, me: str, browser: "Browser", last_tick: float, last_prune: float, turn: int) -> tuple[float, float, int]:
+    """One turn of the loop: schedule (once a minute, if this process leads), then one queued check."""
+    from tracking import db, health
+
+    if time.time() - last_tick >= 60:
+        last_tick = time.time()
+        if queue.lead(r, me):
+            with db.session() as s:
+                n = tick(s, r)
+            if n:
+                log.info("queued %d site checks", n)
+            if time.time() - last_prune >= 86400:
+                last_prune = time.time()
+                with db.session() as s:
+                    gone = health.prune(s)
+                if gone:
+                    log.info("removed %d site checks older than %d days", gone, health.KEEP_CHECKS_DAYS)
+    turn = (turn + 1) % len(SITES)                 # rotate so no site starves the others
+    job = queue.take(r, SITES[turn:] + SITES[:turn], timeout=5)
+    if not job:
+        return last_tick, last_prune, turn
+    if not queue.may_run(r, job["site"]):
+        queue.put_back(r, job)
+        time.sleep(1)
+        return last_tick, last_prune, turn
+    with db.session() as s:
+        status = work_one(s, r, job, browser.run)
+    log.info("%s %s -> %s", job["site"], job["tc_id"], status)
+    return last_tick, last_prune, turn
+
+
 def main() -> None:
     import redis
 
@@ -145,29 +176,22 @@ def main() -> None:
         log.error("not starting: %s", why)
         time.sleep(300)                 # pm2 restarts us; do not spin
         return
-    r = redis.Redis.from_url(config.env_value("REDIS_URL") or "redis://127.0.0.1:6379/0", decode_responses=True)
+    # Its own read timeout, longer than the queue wait (take() waits up to 5 s): a host REDIS_URL may carry
+    # a short socket_timeout, which made every quiet wait a crash (SIT, 7 Dec 2026).
+    r = redis.Redis.from_url(config.env_value("REDIS_URL") or "redis://127.0.0.1:6379/0", decode_responses=True,
+                             socket_timeout=30, socket_connect_timeout=10, health_check_interval=30)
     me = f"{socket.gethostname()}:{os.getpid()}"
-    browser, last_tick, turn = Browser(), 0.0, 0
+    browser, last_tick, last_prune, turn = Browser(), 0.0, 0.0, 0
     log.info("tracking worker started (%s)", me)
     try:
         while True:
-            if time.time() - last_tick >= 60:
-                last_tick = time.time()
-                if queue.lead(r, me):
-                    with db.session() as s:
-                        n = tick(s, r)
-                    if n:
-                        log.info("queued %d site checks", n)
-            turn = (turn + 1) % len(SITES)                 # rotate so no site starves the others
-            job = queue.take(r, SITES[turn:] + SITES[:turn], timeout=5)
-            if not job:
-                continue
-            if not queue.may_run(r, job["site"]):
-                queue.put_back(r, job)
-                time.sleep(1)
-                continue
-            with db.session() as s:
-                status = work_one(s, r, job, browser.run)
-            log.info("%s %s -> %s", job["site"], job["tc_id"], status)
+            try:
+                last_tick, last_prune, turn = _round(r, me, browser, last_tick, last_prune, turn)
+            except (redis.exceptions.ConnectionError, redis.exceptions.TimeoutError) as e:
+                log.warning("redis: %s - trying again in 10 s", e)
+                time.sleep(10)
+            except Exception:  # noqa: BLE001 - one bad round must not stop tracking
+                log.exception("tracking round failed - trying again in 30 s")
+                time.sleep(30)
     finally:
         browser.close()

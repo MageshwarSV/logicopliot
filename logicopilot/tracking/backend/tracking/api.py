@@ -13,6 +13,7 @@
   POST /tracking/shipments/upload  a person adds an Excel / CSV list
   GET  /tracking/settings/job-fields   the labels read from Cargora jobs / extension saves per field
   PUT  /tracking/settings/job-fields   change them (Tenant Admin / SaaS Admin)
+  GET  /tracking/health            sites' last 24 h, worker keeping up, this customer's numbers
   GET  /tracking/settings/writeback    which ERP box each found value goes into + the ERP date format
   PUT  /tracking/settings/writeback    change them (Tenant Admin / SaaS Admin)
 """
@@ -21,7 +22,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from tracking import db, intake, views, writeback
+from tracking import db, health, intake, views, writeback
 from tracking.engine import rules
 from tracking.host import Principal, get as host
 from tracking.models import CfsCode, Shipment, ShipmentContainer, TenantSettings, TrackedContainer
@@ -241,6 +242,16 @@ def build_router() -> APIRouter:
                               if body.job_fields else None)
             s.commit()
         return get_job_fields(tid, p)
+
+    @router.get("/health")
+    def get_health(tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:
+        tid = tenant_of(p, tenant_id)
+        need_db()
+        with db.session() as s:
+            out = {"sites": health.sites(s), "worker": health.worker(s)}
+            if p.is_platform_admin or p.can_manage:
+                out["customer"] = health.customer(s, tid)
+            return out
 
     @router.get("/settings/writeback")
     def get_writeback(tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:

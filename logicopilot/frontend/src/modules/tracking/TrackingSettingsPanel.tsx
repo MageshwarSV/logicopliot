@@ -8,6 +8,7 @@ import type { TrackingStatus } from "./api";
 import { Card } from "../../components/ui/Card";
 import { Pill } from "../../components/ui/StatusBadge";
 import { Toggle } from "../../components/ui/Toggle";
+import { TrackingHealthView } from "./TrackingHealth";
 
 function errText(e: unknown) {
   return axios.isAxiosError(e) && typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Could not save. Try again.";
@@ -36,6 +37,7 @@ export function TrackingSettingsPanel({ tenantId }: { tenantId: string }) {
       </div>
       {!s.ready && <p className="mt-3 text-sm text-amber-800">{s.not_ready_reason}</p>}
       {error && <p className="mt-3 text-sm text-rose-700">{error}</p>}
+      {s.ready && s.enabled && <TrackingHealthView tenantId={tenantId} />}
     </Card>
   );
 }
