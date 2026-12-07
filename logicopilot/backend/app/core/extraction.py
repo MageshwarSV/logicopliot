@@ -899,6 +899,80 @@ RETURNABLE_PACKAGING_ROWS = (
 _RETURNABLE_TABLE = re.compile(r"returnable\s+(?:packaging|packing|crates?|containers?)", re.I)
 
 
+def extract_returnable_rows_from_images(
+    image_paths: list[Path], fields: list[dict], model: str | None = None,
+    tenant_id: str | None = None,
+) -> list[dict[str, str | None]]:
+    """The returnable-packaging crate lines ONLY, read in a call of their own.
+
+    WHY A SEPARATE CALL. The crate paragraph cannot go into the product prompt. It names a
+    MATERIAL column and a CONTAINER column and does not stay inside its own table: carried
+    into the ordinary line-item read it swapped material codes on 4 runs of 9 when it was
+    first written, and on 7 Dec 2026 it took an Allison page from 31 products to 0. Asking
+    for the crates on their own removes that risk completely - whatever this call returns,
+    the product rows are already read and cannot be touched by it.
+
+    Used only for a customer whose Tenant Admin rules say they ship crates, so it is one
+    extra call on that customer's documents and none at all on anybody else's. That gating
+    also means it does not depend on the document carrying any TEXT, which matters since
+    OCR_ENGINE=pdftext leaves a scanned invoice with none.
+
+    Returns [] on anything unexpected - a document with no such table, a model that answers
+    with nothing. The crate rows are an addition to the job; failing to find them leaves the
+    job exactly as the product read left it.
+    """
+    settings = get_settings()
+    effective_model = model or settings.openai_model
+    if not settings.openai_api_key or not fields or not image_paths:
+        return []
+    lines = "\n".join("- %s: %s" % (f["label"], f.get("description") or f["label"])
+                      for f in fields)
+    instruction = (
+        "These are the pages of one shipping document. SOME of them may carry a RETURNABLE "
+        "PACKAGING table - the crates, pallets or containers the goods travel in, which are "
+        "sent on a returnable basis and are usually printed under a heading such as \"DETAILS "
+        "OF RETURNABLE PACKAGING\". "
+        + RETURNABLE_PACKAGING_ROWS +
+        "Return ONLY that table's rows, as a JSON object: "
+        '{"rows": [ {field: value}, ... ]}. One object per PHYSICAL ROW of that table. '
+        "If no page carries such a table, return an empty list. Do NOT return rows from the "
+        "document's ordinary item table - those are read separately and must not appear here."
+        + LETTERS_ARE_NOT_DIGITS
+        + "\n\nFields:\n" + lines
+    )
+    content: list[dict] = [{"type": "text", "text": instruction}]
+    for path in image_paths[:MAX_VISION_PAGES]:
+        try:
+            content.append({"type": "image_url", "image_url": {
+                "url": "data:image/png;base64,%s"
+                       % base64.b64encode(Path(path).read_bytes()).decode()}})
+        except Exception:  # noqa: BLE001
+            logger.exception("crate read: could not attach %s", path)
+    if len(content) == 1:
+        return []
+    try:
+        from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
+
+        resp = create_chat_completion_with_retry(
+            timeout=180, model=effective_model, response_format={"type": "json_object"},
+            messages=[{"role": "user", "content": content}], tenant_id=tenant_id,
+            **reasoning_safe_chat_params(effective_model, temperature=0, max_tokens=12000))
+        data = json.loads(resp.choices[0].message.content or "{}")
+    except Exception:  # noqa: BLE001 - the crates are an addition; never fail the job for them
+        logger.exception("crate read: could not read the returnable table")
+        return []
+    rows = [r for r in (data.get("rows") or []) if isinstance(r, dict)]
+    labels = {f["label"] for f in fields}
+    out: list[dict[str, str | None]] = []
+    for row in rows:
+        kept = {k: (str(v).strip() if v is not None else None)
+                for k, v in row.items() if k in labels}
+        if any((v or "").strip() for v in kept.values()):
+            out.append(kept)
+    logger.info("crate read: %d returnable row(s)", len(out))
+    return out
+
+
 def _numeric_share(rows: list[dict], labels: list[str]) -> float:
     """What share of these rows carry one of their numeric columns."""
     wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Cargora for Live IMPEX",
+  "version": "1.0.0",
+  "description": "Cargora learns from the jobs you save in Live IMPEX. Reads the job form when you press Save - never types, never saves, nothing on other websites.",
+  "icons": { "128": "icons/icon128.png" },
+  "action": { "default_title": "Cargora", "default_popup": "popup.html", "default_icon": { "128": "icons/icon128.png" } },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["storage", "alarms", "scripting"],
+  "host_permissions": [
+    "https://*.liveimpex.pro/*",
+    "https://cargora.axioralabs.ai/*",
+    "https://cargorasit.axioralabs.ai/*"
+  ],
+  "content_scripts": [{
+    "matches": ["https://*.liveimpex.pro/*"],
+    "js": ["content.js"],
+    "all_frames": true,
+    "run_at": "document_idle"
+  }]
+}

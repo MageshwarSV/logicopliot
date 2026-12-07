@@ -49,6 +49,7 @@ from app.core.page_turn import turn_document, turns_for, turns_for_whole
 from app.core.custom_page_filter import filter_pages_with_custom, get_active_custom_filter_texts
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
+    extract_returnable_rows_from_images,
     compare_values,
     extract_document_fields,
     field_spec,
@@ -11607,6 +11608,23 @@ def run_extraction(
                         "a real standalone container number",
                         tdoc.name, before - len(rows),
                     )
+            # The returnable-packaging crates, in a call of their own - never mixed into the
+            # product prompt, which is what wrecked the product read when it was tried (31
+            # products to 0). Only for a customer whose Tenant Admin rules say they ship
+            # crates, so it is one extra call on their documents and none on anyone else's,
+            # and it needs no text on the page - which matters, since OCR_ENGINE=pdftext
+            # leaves a scanned invoice with none. Whatever it returns, the product rows above
+            # are already read and cannot be touched by it.
+            _who = returnable_defaults.job_consignee(db, job.id)
+            if (image_paths and not is_standalone_group
+                    and returnable_defaults.rules_for(_returnable_rules, _who)):
+                _crates = extract_returnable_rows_from_images(
+                    image_paths, row_specs, model=model_override, tenant_id=job.tenant_id)
+                if _crates:
+                    logger.warning("job %s, %s: %d returnable crate row(s) added",
+                                   job.reference, tdoc.name, len(_crates))
+                    rows = list(rows) + _crates
+
             # A row with nothing in ANY field is not a line item - it is the reader padding
             # out a table it could not read. Dropping them here, before they are written, is
             # what keeps them off the declaration: a page of a packing list that holds no
