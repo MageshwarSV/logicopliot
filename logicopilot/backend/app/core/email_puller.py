@@ -252,6 +252,7 @@ def _connected_mailboxes(db: Session, tenant_id: str | None = None) -> list[dict
             # had it) falls back to the provider's global default.
             "host": mb.host or _imap_host_for(mb.provider),
             "tenant_id": mb.tenant_id, "group_id": mb.group_id,
+            "exbond_subjects": list(mb.exbond_subjects or []),
         })
     return out
 
@@ -1168,6 +1169,8 @@ def _pull_inbox(
             ctx, early = _mailbox_setup(worker_db, src["tenant_id"], src["group_id"])
             if early is not None:
                 return {"early": early}
+            # This mailbox's Ex-Bond subjects ride with every mail it hands out (app/core/exbond.py).
+            ctx = {**ctx, "exbond_subjects": src.get("exbond_subjects") or []}
             # Mails held up by the AI service are fetched by their own id as well (see
             # _harvest_mailbox) - not while still waiting, when nothing would be opened anyway.
             held: list[str] = []
@@ -1476,6 +1479,9 @@ def _split_into_shipment_tasks(db: Session, base: dict, reexamine: bool) -> tupl
 
         msg = email.message_from_bytes(base["raw"])
         subject = _decode(msg.get("Subject")) or "(no subject)"
+        # An Ex-Bond mail is never split (no model call): the worker sets it aside.
+        if _exbond_hit(db, base["ctx"], (base.get("src") or {}).get("email"), subject):
+            return [{**base, "split_checked": True}], None
         body = max(_body_text(msg) or "", _body_html_as_text(msg) or "", key=len)
         files = _extract_attachments(msg)
         # Worth checking: several HAWBs found by the rules (subject or body), or - for any other
@@ -1884,6 +1890,26 @@ def _file_prealert_awb(db: Session, group_id: str, job: Job, slots: dict, shipme
     return True
 
 
+def _exbond_hit(db: Session, ctx: dict | None, mail_email: str | None, subject: str) -> str | None:
+    """The saved Ex-Bond subject this mail's subject matches, or None (app/core/exbond.py).
+    The poll hands the mailbox's subjects in ctx; any other caller (a single-mailbox pull, a
+    re-read) has them looked up by the mailbox's address."""
+    from app.core.exbond import matching_phrase
+
+    try:
+        phrases = (ctx or {}).get("exbond_subjects")
+        if phrases is None and mail_email:
+            from app.models.connected_mailbox import ConnectedMailbox
+
+            mb = db.query(ConnectedMailbox).filter(ConnectedMailbox.email == mail_email).first()
+            phrases = list(mb.exbond_subjects or []) if mb is not None else []
+        return matching_phrase(subject, phrases)
+    except Exception:  # noqa: BLE001 - a failed check must never stop a real pre-alert
+        logger.exception("could not check the Ex-Bond subjects")
+        db.rollback()
+        return None
+
+
 def _process_one_message(
     db: Session, uid: bytes, raw: bytes, ctx: dict,
     mail_email: str | None, mail_app_password: str | None, mail_host: str | None,
@@ -1949,6 +1975,21 @@ def _process_one_message(
     if not claimed:
         return {"from": sender, "subject": subject, "matched": None,
                 "reason": why_not, "skipped_by_log": True}
+
+    # ---- an Ex-Bond mail, not a pre-alert? (app/core/exbond.py)
+    #
+    # By its subject alone, against the subjects saved on this mailbox (Email Puller > the
+    # mailbox's drawer). Before anything is split, downloaded, OCR'd, sent to the AI or billed:
+    # no job is made, and the record keeps it from being read again.
+    if resume_job is None:
+        hit = _exbond_hit(db, ctx, mail_email, subject)
+        if hit:
+            _record(db, mid, sender, subject, "exbond",
+                    f"Ex-Bond mail on {mail_email or 'the shared inbox'} - subject matches "
+                    f"\"{hit}\". Not a pre-alert: no job made.",
+                    group_id=single_group.id if single_group is not None else None)
+            return {"from": sender, "subject": subject, "matched": None,
+                    "reason": "Ex-Bond mail - not a pre-alert, no job made", "exbond": True}
 
     # ---- one pre-alert covering several shipments? (app/core/prealert_shipments.py)
     #

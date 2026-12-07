@@ -92,7 +92,8 @@ def update_mailbox(
     db: Session = Depends(get_db),
     _: User = Depends(require_role(SUPER_ADMIN)),
 ) -> ConnectedMailboxOut:
-    """Assign (or change) the tenant and/or template, or toggle paused. Changing tenant_id
+    """Assign (or change) the tenant and/or template, toggle paused, or replace the Ex-Bond
+    subjects (app/core/exbond.py). Changing tenant_id
     to a genuinely different tenant clears group_id - a template belongs to ONE tenant, so an
     old group assignment from before the change can never still be valid."""
     from app.models.template_group import TemplateGroup
@@ -129,9 +130,42 @@ def update_mailbox(
     if "paused" in updates:
         mb.paused = bool(updates["paused"])
 
+    if "exbond_subjects" in updates:
+        from app.core.exbond import clean_phrases
+
+        mb.exbond_subjects = clean_phrases(updates["exbond_subjects"] or [])
+
     db.commit()
     db.refresh(mb)
     return _with_names(db, mb)
+
+
+@router.get("/{mailbox_id}/exbond-mails")
+def exbond_mails(
+    mailbox_id: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> list[dict]:
+    """The last 20 mails set aside as Ex-Bond (no job made), so a Super Admin can check that
+    nothing real was caught. Mails are not stored per mailbox, so these are matched to this
+    mailbox by the note the puller writes (it names the mailbox)."""
+    from app.models.email_seen import EmailSeen
+
+    mb = db.get(ConnectedMailbox, mailbox_id)
+    if mb is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mailbox not found")
+    rows = (
+        db.query(EmailSeen)
+        .filter(EmailSeen.verdict == "exbond", EmailSeen.note.ilike(f"%{mb.email}%"))
+        .order_by(EmailSeen.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    return [
+        {"sender": r.sender, "subject": r.subject, "note": r.note,
+         "seen_at": r.created_at.isoformat() if r.created_at else None}
+        for r in rows
+    ]
 
 
 @router.delete("/{mailbox_id}", status_code=status.HTTP_204_NO_CONTENT)

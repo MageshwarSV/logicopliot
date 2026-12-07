@@ -67,9 +67,20 @@ flowchart TD
 3. **Claim.** Each mail is "claimed" by its Message-ID in the `email_seen` table before any work
    starts. That way two runs never process the same mail, and a mail that was already examined
    is never paid for again.
-4. **Split pre-alerts (optional).** If the template has *pre-alert shipments* switched on, a mail
+4. **Ex-Bond mails are set aside (since 7 Dec 2026).** Right after the claim, the subject is
+   compared with the mailbox's **Ex-Bond subjects** (Email Puller > the arrow on the mailbox's
+   row). A mail that matches, or almost matches, is recorded as `exbond` and **no job is made** -
+   nothing is split, downloaded, OCR'd, sent to the AI or billed, and it is not read again.
+   Example: `EX BOND CHECKLIST APPROVAL __ FATP -MAR MONTH WK -3 APR - DEMAND __ 4S SEA` on the
+   Air Import and Sea Import mailboxes. Matching ignores capitals, spaces and punctuation
+   (`EX-BOND` = `Ex Bond` = `EXBOND`) and the parts that change every time - numbers, words with
+   digits, month names, WK / WEEK, RE / FW - so the whole subject of one real mail can be saved
+   as it is. Every other word must be in the subject, in any order; a word of 4+ letters may be
+   slightly misspelt, and a saved subject of 5+ words may miss one word. The drawer also lists the
+   last 20 mails set aside, to check nothing real was caught.
+5. **Split pre-alerts (optional).** If the template has *pre-alert shipments* switched on, a mail
    that covers several HAWBs is split into one task per shipment (see below).
-5. **Duplicate check.** The house BL / HAWB number is read from the **subject** (free, no OCR):
+6. **Duplicate check.** The house BL / HAWB number is read from the **subject** (free, no OCR):
    sea labels (`BL NO`, `HBL`, `HB#`, `CBL`, `B/L`) and, since 30 Nov 2026, air labels (`HAWB`,
    `HAWB No`, `House AWB`; `_HB#K695105_` counts). A master bill (`MAWB`, `MBL`, `MB#`) and a
    number with no label are never used. If the same sender already sent the same number in the
@@ -77,17 +88,17 @@ flowchart TD
    second job. If another copy of the same number from the same sender is being read at that
    moment (no job yet), the later copy is released and checked again on the next poll, when it is
    held (`duplicate_bl.copy_being_read`) - two copies arriving together no longer make two jobs.
-6. **Unpack attachments.** Zips are opened at any depth (see rules below). Images that are not
+7. **Unpack attachments.** Zips are opened at any depth (see rules below). Images that are not
    PDF/PNG/JPG (TIFF, BMP, WebP …) are turned into PDFs. Word (`.doc` / `.docx`) becomes one
    PDF - attached straight to the mail or inside a zip. Excel becomes one PDF per sheet when it
    comes inside a zip, or is read sheet by sheet from its cells on an *Excel by sheet* template.
-7. **Create the job early.** A mailbox routed to one template creates the job and its empty
+8. **Create the job early.** A mailbox routed to one template creates the job and its empty
    document slots straight away, so the operator sees it while OCR is still running.
-8. **OCR + classify.** Every page is read and matched to a template slot. Pages that cannot be
+9. **OCR + classify.** Every page is read and matched to a template slot. Pages that cannot be
    placed are kept as **Unclassified** - they are never thrown away.
-9. **Extract.** If the template has *Start extraction automatically* on, extraction starts once
+10. **Extract.** If the template has *Start extraction automatically* on, extraction starts once
    every required slot is filled.
-10. **Record.** The outcome (matched, split, duplicate, held, no match …) is written to
+11. **Record.** The outcome (matched, split, duplicate, held, no match …) is written to
     `email_seen`. The mail is deliberately left **unread** in the inbox; `email_seen` is what
     stops it from being processed again.
 
@@ -147,6 +158,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 | Rule | Why |
 |---|---|
 | A mail is claimed by Message-ID before any OCR | OCR and AI cost money; a mail must never be paid for twice or made into two jobs |
+| An Ex-Bond mail (subject matches the mailbox's Ex-Bond list) never becomes a job, checked before the split and before anything is downloaded | Ex-Bond checklist approvals reach the same Air / Sea Import mailboxes but are not pre-alerts; read as one, each became a job nobody wanted |
 | Duplicate BL check runs before anything is downloaded | A re-sent pre-alert would otherwise cost a full OCR + AI run and give the operator two identical jobs |
 | Duplicate check is per sender, 30-day window | Two customers can legitimately quote the same carrier number |
 | Nothing a duplicate mail contains is thrown away | A person decides on **Duplicate Jobs**: **Archive** (no job; the mail is kept and can still be processed from Archived) or **Process Anyway** (the full pipeline, a new job) |
@@ -178,6 +190,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 | Optional Redis mail queue | `core/mail_queue.py` |
 | Smart Upload | `api/v1/jobs.py` - `smart_upload`, `_classify_and_place_files` |
 | Mailbox management | `api/v1/email_puller_mailboxes.py`; screen `frontend/src/pages/super-admin/EmailPullerPage.tsx` |
+| Ex-Bond mails | `core/exbond.py` (matching), `email_puller._exbond_hit`; drawer `pages/super-admin/ExbondDrawer.tsx` |
 | Screens | `pages/jobs/DuplicateEmailsPage.tsx`, `pages/jobs/HeldPasswordPanel.tsx`, `pages/super-admin/PendingMailPage.tsx`, `pages/super-admin/HeldEmailsCard.tsx`, `pages/tenant-admin/ZipPasswordsPage.tsx` |
 
 ## Settings
@@ -185,7 +198,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 - Platform (system settings): `email_pull_paused`, `email_poll_workers`, `large_job_parallel_calls`.
 - Per template (Document Processing / Template Settings): `prealert_shipments`, `auto_extract`,
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
-- Per mailbox (Email Puller): tenant, template, paused.
+- Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
 
 ## Design decisions
 - **Harvest then process.** Fetching is cheap and runs one thread per mailbox. The expensive

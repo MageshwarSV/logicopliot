@@ -14,6 +14,13 @@ class ConnectedMailboxOut(BaseModel):
     group_id: str | None
     group_name: str | None = None
     paused: bool
+    # Ex-Bond subjects - mails matching one never become jobs (app/core/exbond.py).
+    exbond_subjects: list[str] = []
+
+    @field_validator("exbond_subjects", mode="before")
+    @classmethod
+    def _none_is_empty(cls, v):
+        return v or []
 
 
 class ConnectMailboxIn(BaseModel):
@@ -39,3 +46,5 @@ class UpdateMailboxIn(BaseModel):
     tenant_id: str | None = None
     group_id: str | None = None
     paused: bool | None = None
+    # The whole list, replacing the saved one (app/core/exbond.clean_phrases tidies it).
+    exbond_subjects: list[str] | None = None
