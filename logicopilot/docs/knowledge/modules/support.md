@@ -135,6 +135,22 @@ A retry is exactly the desk's own **Retry** (same pre-flight checks); it is in A
 and on the job's history. The Overview shows **ERP failures by type (last 7 days)**, so the next fix is
 chosen from the numbers.
 
+
+### Error code numbers
+Every failure code also has a **number** (`failure_codes.NUMBERS`), HTTP-style: the hundreds say
+**where** the problem is, so the number alone says whose turn it is. Shown with the meaning beside
+it on the job screen (and its "All error codes" list, `GET /erp-error-codes`).
+
+| Group | Where | Codes |
+|---|---|---|
+| 1xx | Job data in Cargora - fix the values on the job | 101 ERP refused a value, 102 Mandatory value missing, 103 ERP entry stayed empty, 104 Excel could not be built |
+| 2xx | Data inside the ERP - fix it in the ERP | 201 Quotation not found, 202 Credit limit, 203 Already in the ERP |
+| 3xx | ERP login / setup | 301 No ERP login for the branch, 302 ERP login dropped |
+| 4xx | Robot on the ERP screen | 401 ERP pop-up blocked the robot, 402 Robot stuck, 403 ERP too slow / timed out, 404 Success not confirmed |
+| 5xx | Cargora server | 501 Server restarted mid-entry |
+| 6xx | Person action | 601 Stopped by hand |
+| 900 | Unknown | 900 Other |
+
 ## Self-healing level 3: fix the data before sending
 Checks before sending were already in place: ERP column rules (country / currency / unit codes, allowed
 values, length by shipment type), the pre-send check and Auto ERP filling. Level 3 adds **value fixes

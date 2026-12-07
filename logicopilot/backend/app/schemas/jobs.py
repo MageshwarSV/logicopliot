@@ -457,6 +457,7 @@ class JobDetailOut(BaseModel):
     # ERP error code (Production Support's failure codes) of the run that failed now, and every
     # earlier ERP failure of this job with its code - see jobs._erp_failure_codes.
     erp_failure_code: str | None = None
+    erp_failure_number: int | None = None
     erp_failure_label: str | None = None
     erp_failure_fix: str | None = None
     erp_failure_history: list[dict] = []

@@ -80,6 +80,42 @@ def classify(reason: str | None, diagnosis: object = None) -> str:
     return "other"
 
 
+# A NUMBER per code (added 2026-12-07 at the user's request), HTTP-style: the hundreds say WHERE
+# the problem is, so a person knows whose turn it is from the number alone.
+GROUPS: dict[int, str] = {
+    100: "Job data in Cargora - fix the values on the job",
+    200: "Data inside the ERP - fix it in the ERP",
+    300: "ERP login / setup",
+    400: "Robot on the ERP screen",
+    500: "Cargora server",
+    600: "Person action",
+    900: "Unknown",
+}
+NUMBERS: dict[str, int] = {
+    "value_rejected": 101, "mandatory_missing": 102, "empty_entry": 103, "excel_build": 104,
+    "quotation_not_found": 201, "credit_limit": 202, "record_exists": 203,
+    "no_login_setup": 301, "login_dropped": 302,
+    "popup": 401, "robot_stuck": 402, "timeout": 403, "not_confirmed": 404,
+    "interrupted": 501,
+    "stopped_by_hand": 601,
+    "other": 900,
+}
+
+
+def number(code: str | None) -> int:
+    return NUMBERS.get(code or "other", 900)
+
+
+def group(code: str | None) -> str:
+    return GROUPS.get(number(code) // 100 * 100, GROUPS[900])
+
+
+def catalogue() -> list[dict]:
+    """Every code with its number, group, meaning and what to do - in number order."""
+    return [{"number": number(c), "code": c, "group": group(c), "label": v[0], "temporary": v[1], "fix": v[2]}
+            for c, v in sorted(CODES.items(), key=lambda kv: number(kv[0]))]
+
+
 def label(code: str | None) -> str:
     return CODES.get(code or "other", CODES["other"])[0]
 
@@ -206,5 +242,5 @@ def counts(db, days: int = 7, tenant_id: str | None = None) -> list[dict]:
     if tenant_id:
         q = q.filter(Job.tenant_id == tenant_id)
     rows = q.group_by(Job.failure_code).all()
-    return sorted(({"code": c, "label": label(c), "temporary": is_temporary(c), "fix": fix_text(c), "count": n}
+    return sorted(({"code": c, "number": number(c), "label": label(c), "temporary": is_temporary(c), "fix": fix_text(c), "count": n}
                    for c, n in rows), key=lambda x: -x["count"])

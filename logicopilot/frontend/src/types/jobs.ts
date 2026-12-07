@@ -370,10 +370,11 @@ export interface JobDetail {
   erp_help?: ErpHelp | null;
   /** ERP error code (Production Support's failure codes) while the last ERP run failed. */
   erp_failure_code?: string | null;
+  erp_failure_number?: number | null;
   erp_failure_label?: string | null;
   erp_failure_fix?: string | null;
   /** Every earlier ERP failure of this job with its code - kept after a successful retry. */
-  erp_failure_history?: { at: string | null; code: string; label: string; reason: string }[];
+  erp_failure_history?: { at: string | null; code: string; number?: number; label: string; reason: string }[];
   /** See Job.category. */
   category?: "new" | "submitted" | "completed";
   /** A human confirmed the AI/ERP automation actually submitted this job - see verifyJob.

@@ -1135,3 +1135,12 @@ export async function getAutoErpItemOptions(jobId: string, key: string): Promise
 export async function confirmAutoErpItem(jobId: string, key: string): Promise<void> {
   await apiClient.post(`/jobs/${jobId}/auto-erp-items/${key}/confirm`);
 }
+
+/** One ERP error code: the number (its hundreds say where the problem is), meaning and what to do. */
+export interface ErpErrorCode { number: number; code: string; group: string; label: string; temporary: boolean; fix: string }
+
+/** Every ERP error code, for the job screen's "All error codes" list. */
+export async function getErpErrorCodes(): Promise<{ groups: { number: number; label: string }[]; codes: ErpErrorCode[] }> {
+  const { data } = await apiClient.get("/erp-error-codes");
+  return data;
+}
