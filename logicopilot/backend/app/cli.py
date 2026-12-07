@@ -467,6 +467,41 @@ def erp_learn_show_me(
         db.close()
 
 
+@cli.command("tracking-erp-look")
+def tracking_erp_look(
+    job_no: str = typer.Option(..., help="The ERP job number, e.g. MAA/SI/04084/26-27"),
+    tabs: str = typer.Option("Tracking,Icegate", help="Job tabs to open, comma separated"),
+    mode: str = typer.Option("Sea", help="Air / Sea (the job list's Mode)"),
+    older_than_days: int = typer.Option(0, help="The job list's date range: jobs older than this"),
+    span_days: int = typer.Option(60, help="... over this many days"),
+    accept_portal_prompt: bool = typer.Option(False, "--accept-portal-prompt", help="OK on the spare user's own other-session prompt"),
+) -> None:
+    """Container Tracking T12: with the spare read-only login, open the job, click its Tracking (milestones)
+    and Icegate (ICEGATE messages) tabs, keep a screenshot + the lists' text of each, close the job with its
+    own Close and log out. Types nothing, saves nothing (app/integrations/tracking_erp_look.py)."""
+    import json
+
+    from app.core.erp_final_pull import run_final_pull
+    from app.integrations.tracking_erp_look import look_step
+
+    db = SessionLocal()
+    try:
+        rep = run_final_pull(db, job_no=job_no, mode=mode, older_than_days=older_than_days, span_days=span_days,
+                             discover=False, accept_portal_prompt=accept_portal_prompt,
+                             show_me=look_step([x.strip() for x in tabs.split(",") if x.strip()]))
+        look = rep.get("show_me") or {}
+        for tab in look.get("tabs", []):
+            typer.echo(f"\n===== {tab.get('tab')}  clicked={tab.get('clicked')}  {tab.get('error', '')}")
+            typer.echo(f"screenshot: {tab.get('screenshot', '')}")
+            for i, table in enumerate(tab.get("tables") or []):
+                typer.echo(f"--- table {i + 1}")
+                for row in table:
+                    typer.echo("  | " + " | ".join(row))
+        typer.echo("\n----- run: " + json.dumps({k: rep.get(k) for k in ("job_no", "login", "close", "error")}, default=str))
+    finally:
+        db.close()
+
+
 @cli.command("erp-learn-cleanup")
 def erp_learn_cleanup(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would go, delete nothing"),
