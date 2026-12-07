@@ -1036,14 +1036,27 @@ def better_rows(a: list[dict], b: list[dict], labels: list[str]) -> list[dict]:
 
     Complete, not merely more: a longer read full of half-filled lines is worse than a short
     one that is right, because every half-filled line is a line an operator must chase.
+
+    A TIE IS NOT A WIN FOR THE NEWCOMER. Both reads of a sideways table can come back with
+    no numbers on any row - that is the very state the turned-pages retry exists to rescue -
+    and then both score zero COMPLETE rows. Handing the tie to `a` threw a real read away:
+    on JOB-D8E802 (7 Dec 2026) a turned read that returned nothing replaced 57 product
+    lines, and the job finished with no products at all, only its crates. So a tie is
+    settled on the number of lines each read carries, and a read that came back SHORTER
+    never wins one - an empty read least of all.
     """
+    def filled(rows):
+        return [r for r in rows if any(str(v or "").strip() for v in r.values())]
+
     def complete(rows):
         wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]
-        return len([r for r in rows
-                    if any(str(v or "").strip() for v in r.values())
-                    and (not wanted or any(str(r.get(l) or "").strip() for l in wanted))])
+        return len([r for r in filled(rows)
+                    if not wanted or any(str(r.get(l) or "").strip() for l in wanted)])
 
-    return a if complete(a) >= complete(b) else b
+    whole_a, whole_b = complete(a), complete(b)
+    if whole_a != whole_b:
+        return a if whole_a > whole_b else b
+    return a if len(filled(a)) >= len(filled(b)) else b
 
 
 def _numeric_share(rows: list[dict], labels: list[str]) -> float:

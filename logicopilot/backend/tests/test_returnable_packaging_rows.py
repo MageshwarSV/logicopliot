@@ -179,3 +179,29 @@ def test_a_tie_keeps_the_first_read():
     a = [{"item_quantity": "1"}]
     b = [{"item_quantity": "2"}]
     assert better_rows(a, b, ["item_quantity"]) is a
+
+
+def test_an_empty_turned_read_never_replaces_real_rows():
+    """JOB-D8E802, 7 Dec 2026: a turned read of nothing wiped out 57 product lines.
+
+    Both reads of a sideways table scored ZERO complete rows - the 57 carried descriptions
+    but no numbers, which is the whole reason the turned retry runs - so the two tied, and
+    the tie went to the newcomer. The job finished with no products at all, only its crates.
+    """
+    from app.core.extraction import better_rows
+    labels = ["product_description", "item_quantity"]
+    real = [{"product_description": "PART-%d" % i} for i in range(57)]
+    nothing = []
+    assert better_rows(nothing, real, labels) is real
+    assert better_rows(real, nothing, labels) is real
+
+
+def test_a_shorter_numberless_read_never_replaces_a_longer_one():
+    """The same tie, less extreme: both reads numberless, so keep the one with more lines."""
+    from app.core.extraction import better_rows
+    labels = ["product_description", "item_quantity"]
+    long_read = [{"product_description": "A"}, {"product_description": "B"},
+                 {"product_description": "C"}]
+    short_read = [{"product_description": "A"}]
+    assert better_rows(short_read, long_read, labels) is long_read
+    assert better_rows(long_read, short_read, labels) is long_read

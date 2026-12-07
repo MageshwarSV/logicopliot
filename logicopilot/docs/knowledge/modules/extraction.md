@@ -196,6 +196,42 @@ Two things make this document hard, and both are measured:
   "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
   2026, so that signal is gone - along with the document text the crate rule depends on.
 
+### Judging a read: the invoice totals itself
+
+Row COUNT is a poor judge of a row read, and on a crate customer it actively lies. Allison's
+jobs carry two kinds of line - the products, which have a price, and the returnable crates,
+which do not - so a job can gain forty rows and lose nothing but value. SIT's copy of
+JOB-2BE49C showed 53 rows against production's 11 and looked like a fivefold win; 42 of the
+53 were crates and the product read was the same 11 lines.
+
+The document settles it. An Allison commercial invoice prints its own total, and the
+extraction already pulls it out as **`Product Value`**, so the sum of the line amounts can be
+checked against it with no extra call and no extra cost:
+
+| | product rows | crate rows | share of the invoice total |
+|---|---|---|---|
+| JOB-845C0E | 69 | 0 | 100.0% |
+| JOB-F932D3 | 31 | 35 | 102.1% |
+| JOB-835CE0 | 17 | 0 | 49.9% |
+| JOB-2BE49C | 11 | 42 | 3.9% |
+| JOB-D8E802 | 0 | 38 | 3.4% |
+
+Half an invoice is not a short read, it is a wrong declaration, and nothing on the job screen
+says so today. Use this share when judging any change to the row read.
+
+### A second read never loses to a worse one
+
+`better_rows` keeps whichever of two reads carries more COMPLETE rows - rows that actually
+carry one of their numeric columns. Two reads of a sideways table can both come back with
+descriptions and no numbers at all, which is precisely the state the turned-pages retry
+exists to rescue, and then both score zero. That tie used to fall to the newcomer. On
+JOB-D8E802 (7 Dec 2026) the newcomer was a turned read that returned **nothing**, it replaced
+57 product lines, and the job finished with no products at all - only its crates, which are
+read by a separate call and so survived to make the job look populated.
+
+A tie is now settled on the number of lines each read carries, and a read that came back
+shorter never wins one.
+
 ### The returnable crates, and why they come and go
 
 The crate lines are read in a **call of their own** (`extract_returnable_rows_from_images`),
