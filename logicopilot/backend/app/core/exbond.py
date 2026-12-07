@@ -62,19 +62,21 @@ def matches(subject: str, phrase: str) -> bool:
     # "EX BOND" saved, "EXBOND" written (or the other way round): compare without spaces too.
     if _compact(need) in _compact(subject_words):
         return True
-    # Joined words in the subject are also offered split, and split ones joined.
+    # Saved "EX BOND", subject "EXBOND": the two saved words count as one.
+    joined_in_subject = set(subject_words)
+    need_words: list[str] = []
+    i = 0
+    while i < len(need):
+        if i + 1 < len(need) and need[i] + need[i + 1] in joined_in_subject:
+            need_words.append(need[i] + need[i + 1])
+            i += 2
+        else:
+            need_words.append(need[i])
+            i += 1
+    # Saved "EXBOND", subject "EX BOND": the subject's neighbouring words are also tried joined.
     pool = list(subject_words) + [a + b for a, b in zip(subject_words, subject_words[1:])]
-    pool += [a + b for a, b in zip(need, need[1:]) if a + b in subject_words]
-    missing = [w for w in need if not _word_found(w, pool)]
-    if not missing:
-        return True
-    if len(need) >= 5 and len(missing) == 1:
-        return True
-    # A saved word written joined ("EXBOND") whose halves the subject has apart.
-    return all(
-        _word_found(w, pool) or any(w == a + b for a, b in zip(subject_words, subject_words[1:]))
-        for w in need
-    )
+    missing = [w for w in need_words if not _word_found(w, pool)]
+    return not missing or (len(need_words) >= 5 and len(missing) == 1)
 
 
 def matching_phrase(subject: str, phrases) -> str | None:
