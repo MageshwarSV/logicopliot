@@ -466,6 +466,26 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start operator alerts")
 
     @app.on_event("startup")
+    def _start_tracking_be_reader() -> None:
+        """Container Tracking T12 (app/integrations/tracking_be_reader.py): BE status from the ERP's list
+        screens at 9, 11 ... 21 o'clock - where the learning run runs (same spare login, same lock), singleton,
+        and only with TRACKING_BE_READER=1 on this server."""
+        from app.core.config import get_settings as _gs
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        st = _gs()
+        if not (st.tracking_database_url and st.tracking_be_reader) or not runs("learning") \
+                or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.integrations.tracking_be_reader import start_loop
+
+            start_loop()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start the tracking BE reader")
+
+    @app.on_event("startup")
     def _start_api_cost_scheduler() -> None:
         """Nightly OpenAI cost collection (app/core/api_cost.py) - worker process only, singleton,
         and only where API_COST_RECORDING is on."""

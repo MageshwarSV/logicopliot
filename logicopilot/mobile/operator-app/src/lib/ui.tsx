@@ -109,11 +109,21 @@ export const KIND_LABEL: Record<string, string> = {
   late_igm: "IGM late",
   attention: "Needs a look",
   mismatch: "ERP value differs",
+  be_query: "Customs query",
+  be_rejected: "BE rejected",
+  be_exam: "Examination",
+  be_ooc: "Out of charge",
   summary: "Daily summary",
+};
+
+export const BE_LABEL: Record<string, string> = {
+  filed: "BE filed", ack: "BE no. received", assessed: "Assessed", exam: "Examination ordered",
+  ooc: "Out of charge", gate_pass: "Gate pass",
 };
 
 export const KIND_TONE: Record<string, "red" | "amber" | "green" | "blue"> = {
   igm: "blue", no_be: "red", late_igm: "amber", attention: "amber", mismatch: "amber", summary: "green",
+  be_query: "red", be_rejected: "red", be_exam: "amber", be_ooc: "green",
 };
 
 export function day(iso: string | null | undefined): string {

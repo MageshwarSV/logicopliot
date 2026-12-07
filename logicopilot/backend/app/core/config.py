@@ -177,6 +177,9 @@ class Settings(BaseSettings):
     # Container Tracking module (logicopilot/tracking): its OWN database - the `tracking` database on the
     # same server (never Cargora's). Empty = the module reports "not set up" and does nothing.
     tracking_database_url: str = ""
+    # Container Tracking T12: this server reads BE status from the ERP (spare read-only login, list screens only).
+    # ONE server only - the spare user has one session. Off by default.
+    tracking_be_reader: bool = False
     # Test mode: comma-separated WhatsApp group ids (…@g.us). When set, nothing is ever sent to any
     # other group - set on SIT; empty on production (ticked groups only).
     whatsapp_test_groups: str = ""

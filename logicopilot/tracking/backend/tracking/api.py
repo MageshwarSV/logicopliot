@@ -17,13 +17,15 @@
   GET  /tracking/health            sites' last 24 h, worker keeping up, this customer's numbers
   GET  /tracking/settings/writeback    which ERP box each found value goes into + the ERP date format
   PUT  /tracking/settings/writeback    change them (Tenant Admin / SaaS Admin)
+  GET  /tracking/settings/be-reader    BE status from the ERP (T12): on?, branch, last run, last result
+  PUT  /tracking/settings/be-reader    switch it / change the branch (SaaS Admin only)
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from tracking import db, health, intake, views, writeback
+from tracking import be_status, db, health, intake, views, writeback
 from tracking.engine import rules
 from tracking.host import Principal, get as host
 from tracking.models import CfsCode, Shipment, ShipmentContainer, TenantSettings, TrackedContainer
@@ -50,6 +52,12 @@ class WritebackIn(BaseModel):
     tenant_id: str | None = None
     targets: dict[str, list[str]] | None = None          # None = back to the defaults
     date_format: str = ""
+
+
+class BeReaderIn(BaseModel):
+    tenant_id: str
+    on: bool
+    branch: str = "Chennai"
 
 
 class JobFieldsIn(BaseModel):
@@ -291,5 +299,24 @@ def build_router() -> APIRouter:
             row.writeback = {"targets": clean, "date_format": fmt} if (clean or fmt) else None
             s.commit()
         return get_writeback(tid, p)
+
+    @router.get("/settings/be-reader")
+    def get_be_reader(tenant_id: str | None = None, p: Principal = Depends(who)) -> dict:
+        need_manager(p)
+        tid = tenant_of(p, tenant_id)
+        need_db()
+        with db.session() as s:
+            return {"tenant_id": tid, **be_status.settings(s, tid)}
+
+    @router.put("/settings/be-reader")
+    def set_be_reader(body: BeReaderIn, p: Principal = Depends(who)) -> dict:
+        if not p.is_platform_admin:
+            raise HTTPException(status_code=403, detail="Only the SaaS Admin can switch BE status from the ERP.")
+        branch = body.branch.strip()
+        if not branch:
+            raise HTTPException(status_code=422, detail="Give the ERP branch (e.g. Chennai).")
+        need_db()
+        with db.session() as s:
+            return {"tenant_id": body.tenant_id, **be_status.set_settings(s, body.tenant_id, on=body.on, branch=branch[:40])}
 
     return router

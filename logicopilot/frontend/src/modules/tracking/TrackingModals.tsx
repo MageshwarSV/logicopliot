@@ -9,7 +9,7 @@ import { Modal } from "../../components/ui/Modal";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { Pill } from "../../components/ui/StatusBadge";
 import * as api from "./api";
-import { EVENT, FIELD, SITE, STAGE, WRITEBACK, fmtDate } from "./trackingText";
+import { BE, EVENT, FIELD, SITE, STAGE, WRITEBACK, fmtDate } from "./trackingText";
 
 const WB_STATUS: Record<string, string> = {
   pending: "to fill", filled: "filled, waits for Save", done: "in the ERP", mismatch: "ERP has another value", skipped: "skipped",
@@ -80,6 +80,29 @@ export function ShipmentDetailModal({ id, canStop, onClose, onChanged }: {
               </p>
             </Card>
           ))}
+
+          <Card className="p-4">
+            <SectionHeading icon={<FileCheck />} title="Bill of Entry"
+              actions={d.be_status ? <Pill tone={BE[d.be_status]?.tone ?? "slate"}>{BE[d.be_status]?.label ?? d.be_status}</Pill> : undefined} />
+            {d.be_events.length === 0 ? (
+              <p className="text-sm text-slate-500">
+                {d.erp_status ? `The ERP shows: ${d.erp_status}. ` : ""}No ICEGATE messages read from the ERP yet.
+              </p>
+            ) : (
+              <ol className="flex flex-col gap-2 border-l border-slate-200 pl-4">
+                {d.be_events.map((e, i) => (
+                  <li key={i} className="text-sm">
+                    <span className={e.kind === "query" || e.kind === "rejected" ? "font-medium text-rose-700" : "font-medium text-ink"}>
+                      {BE[e.kind]?.label ?? e.transaction}
+                    </span>
+                    <span className="text-slate-700"> · {fmtDate(e.at, true)}</span>
+                    {e.text && <p className="text-xs text-slate-500">{e.text}{e.error_code ? ` (code ${e.error_code})` : ""}</p>}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {d.erp_status && d.be_events.length > 0 && <p className="mt-2 text-xs text-slate-500">The ERP job list shows: {d.erp_status}</p>}
+          </Card>
 
           <Card className="p-4">
             <SectionHeading icon={<FileCheck />} title="Into the ERP" />

@@ -8,23 +8,34 @@ works out the alerts from the tracking data and remembers them (the `alerts` tab
   late_igm   no IGM 3 days after the ETA           ask the shipping line / agent
   attention  tracking stopped by itself            a person should look
   mismatch   the ERP box has a different value     check which one is right
+  be_query / be_rejected / be_exam / be_ooc   (T12) from the ERP's ICEGATE messages in the last 2 days:
+             customs raised a query (with its text), ICEGATE rejected the BE (with the reason), examination
+             ordered, out of charge
   summary    the managers' daily summary (one per customer per India day)
 
 Quiet hours (QUIET_FROM..QUIET_TO, India time): nothing is sent; alerts wait and go out at QUIET_TO.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
 from tracking import views
-from tracking.models import Alert, ErpWriteback, Event, ShipmentContainer
+from tracking.models import Alert, BeEvent, ErpWriteback, Event, ShipmentContainer
 from tracking.readers.base import IST
 
 QUIET_FROM, QUIET_TO = 22, 7          # 10 PM - 7 AM India time
 SUMMARY_HOUR = 9                      # managers' daily summary from 9 AM India time
-IGM_FRESH = timedelta(days=2)         # older IGMs (e.g. on the day alerts are switched on) are not announced
+IGM_FRESH = timedelta(days=2)
+BE_FRESH = timedelta(days=2)          # BE messages older than this (e.g. the first read) are not announced
+BE_ALERTS = {
+    "query": ("be_query", "Customs query - {job}", "{text} Reply in the ERP."),
+    "rejected": ("be_rejected", "BE rejected - {job}", "ICEGATE: {text}. Correct and file again."),
+    "exam": ("be_exam", "Examination ordered - {job}", "Customs ordered an examination of the cargo."),
+    "ooc": ("be_ooc", "Out of charge - {job}", "Customs gave out of charge. {text}"),
+}         # older IGMs (e.g. on the day alerts are switched on) are not announced
 LATE_IGM = timedelta(days=3)
 KEEP_DAYS = 90
 
@@ -63,6 +74,12 @@ def wanted(s: Session, tenant_id: str, now: datetime) -> list[dict]:
              .join(Event, Event.tracked_container_id == ShipmentContainer.tracked_container_id)
              .filter(ShipmentContainer.shipment_id.in_(ids), Event.event_type == "IGM"))
         fresh = {sid for sid, at in q if _aware(at) and _aware(at) >= now - IGM_FRESH}
+    be_events: dict[str, list] = {}
+    if ids:
+        for ev in s.query(BeEvent).filter(BeEvent.shipment_id.in_(ids), BeEvent.kind.in_(tuple(BE_ALERTS))):
+            when = _aware(ev.event_at) or _aware(ev.created_at)          # ICEGATE's own time of the message
+            if when and when >= now - BE_FRESH:
+                be_events.setdefault(ev.shipment_id, []).append(ev)
     mismatch = {w.shipment_id for w in s.query(ErpWriteback).filter(
         ErpWriteback.tenant_id == tenant_id, ErpWriteback.status == "mismatch")}
     out = []
@@ -87,6 +104,10 @@ def wanted(s: Session, tenant_id: str, now: datetime) -> list[dict]:
         if r["group"] == "attention":
             add(r, "attention", f"attention:{r['id']}", f"Needs a look - {job}",
                 "Tracking stopped: the sites gave no answer for a long time. Open it and check.")
+        for ev in be_events.get(r["id"], []):
+            kind, title, body = BE_ALERTS[ev.kind]
+            text = re.sub(r"\s+", " ", ev.text or "").strip()[:180]
+            add(r, kind, f"be:{ev.id}", title.format(job=job), body.format(text=text).strip())
         if r["id"] in mismatch:
             add(r, "mismatch", f"mismatch:{r['id']}", f"ERP value differs - {job}",
                 "The ERP has a different IGM / inward value from ICEGATE. Check which one is right.")
@@ -136,10 +157,16 @@ def summary(s: Session, tenant_id: str, now: datetime) -> dict:
                         and now > _aware(datetime.fromisoformat(r["eta"])) + LATE_IGM),
         "attention": sum(1 for r in rows if r["group"] == "attention"),
         "no_owner": sum(1 for a in recent if a.status == "no_owner"),
+        "be_query": sum(1 for a in recent if a.kind == "be_query"),
+        "be_ooc": sum(1 for a in recent if a.kind == "be_ooc"),
         "tracking": len(rows),
     }
     parts = [f"{counts['new_igm']} new IGM", f"{counts['no_be']} arrived without BE",
              f"{counts['late_igm']} IGM late", f"{counts['attention']} need a look"]
+    if counts["be_query"]:
+        parts.append(f"{counts['be_query']} customs queries")
+    if counts["be_ooc"]:
+        parts.append(f"{counts['be_ooc']} out of charge")
     if counts["no_owner"]:
         parts.append(f"{counts['no_owner']} alerts had no operator")
     return {"counts": counts, "title": f"Tracking today - {counts['tracking']} shipments",

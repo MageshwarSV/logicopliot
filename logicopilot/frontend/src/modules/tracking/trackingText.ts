@@ -32,6 +32,20 @@ export const FIELD: Record<string, string> = {
   vessel: "Vessel", voyage: "Voyage", eta: "ETA", mode: "Mode (air is left out)", be_no: "BE no.", be_date: "BE date",
 };
 
+/** Bill of Entry progress (T12, from the ERP's ICEGATE messages). */
+export const BE: Record<string, { label: string; tone: Tone }> = {
+  filed: { label: "BE filed", tone: "brand" },
+  ack: { label: "BE no. received", tone: "brand" },
+  assessed: { label: "Assessed", tone: "violet" },
+  exam: { label: "Examination ordered", tone: "amber" },
+  ooc: { label: "Out of charge", tone: "emerald" },
+  gate_pass: { label: "Gate pass", tone: "emerald" },
+  rejected: { label: "BE rejected", tone: "rose" },
+  query: { label: "Customs query", tone: "rose" },
+  amend_filed: { label: "Amendment filed", tone: "slate" },
+  amend_ack: { label: "Amendment accepted", tone: "slate" },
+};
+
 const IST = "Asia/Kolkata";
 
 /** A date (India time) as 26-Nov-2026, with the time when asked. */
