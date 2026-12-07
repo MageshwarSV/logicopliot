@@ -112,3 +112,29 @@ def test_crates_expected_from_either_signal():
     assert _crates_expected("DETAILS OF RETURNABLE PACKAGING:", configured=False)
     assert not _crates_expected(None, configured=False)
     assert not _crates_expected("an ordinary invoice", configured=False)
+
+
+# ------------------------------------ a page that comes back without its numbers (7 Dec 2026)
+
+def test_numeric_share_counts_rows_carrying_a_number():
+    from app.core.extraction import _numeric_share
+    labels = ["item_material_code", "item_quantity"]
+    rows = [{"item_material_code": "29536522", "item_quantity": "252"},
+            {"item_material_code": "29531035", "item_quantity": ""},
+            {"item_material_code": "29546702", "item_quantity": None}]
+    assert abs(_numeric_share(rows, labels) - 1 / 3) < 0.01
+
+
+def test_a_table_with_no_numeric_column_is_never_called_badly_read():
+    """Nothing to judge by must mean "leave it alone", never "read it again"."""
+    from app.core.extraction import _numeric_share
+    rows = [{"product_description": "WIDGET"}, {"product_description": "GASKET"}]
+    assert _numeric_share(rows, ["product_description"]) == 1.0
+
+
+def test_empty_rows_do_not_drag_the_share_down():
+    from app.core.extraction import _numeric_share
+    rows = [{"item_quantity": "252"}, {"item_quantity": ""}, {"item_quantity": ""}]
+    # two of the three are blank ROWS, not rows missing a number
+    rows = [rows[0], {}, {}]
+    assert _numeric_share(rows, ["item_quantity"]) == 1.0

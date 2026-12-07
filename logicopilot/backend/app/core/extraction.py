@@ -35,7 +35,18 @@ MAX_VISION_PAGES = 6
 #: and splitting the pages makes the swing WIDER, not narrower. A reading that lands anywhere
 #: between 15 and 93 rows is not a reading to build on, so this is back where it was until
 #: something actually steadies it.
-VISION_PAGES_PER_CALL = MAX_VISION_PAGES
+VISION_PAGES_PER_CALL = 1
+#: The numeric columns a real line item carries. A page that returns rows which almost all
+#: LACK these has not been read properly - the values are on the page, the reader just could
+#: not line them up. Measured on a sideways Allison page: 32 rows, 21 quantities as it is;
+#: turned upright, 28 rows and 28 quantities.
+ROW_NUMERIC_LABELS = ("item_quantity", "product_quantity", "quantity", "item_unit_price")
+#: Below this share of rows carrying a number, a page is read again turned.
+ROW_NUMERIC_FLOOR = 0.5
+#: The quarter turn tried on such a page. Both sideways pages measured here (JOB-F48C5F page
+#: 4, JOB-D8E802 page 1) needed this one. Only ONE turn is tried, and it is kept only if it
+#: reads better, so a page that lies the other way costs one call and changes nothing.
+ROW_RETRY_TURN = 270
 
 
 def _normalize(value: str | None) -> str:
@@ -882,6 +893,35 @@ RETURNABLE_PACKAGING_ROWS = (
 _RETURNABLE_TABLE = re.compile(r"returnable\s+(?:packaging|packing|crates?|containers?)", re.I)
 
 
+def _numeric_share(rows: list[dict], labels: list[str]) -> float:
+    """What share of these rows carry one of their numeric columns."""
+    wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]
+    real = [r for r in rows if any(str(v or "").strip() for v in r.values())]
+    if not wanted or not real:
+        return 1.0        # nothing to judge by - never call such a page badly read
+    got = [r for r in real
+           if any(str(r.get(l) or "").strip() for l in wanted)]
+    return len(got) / len(real)
+
+
+def _turned_copy(path: Path, degrees: int):
+    """The same page turned, written beside the originals. None if it cannot be made."""
+    try:
+        import tempfile
+
+        from PIL import Image
+
+        out = Path(tempfile.gettempdir()) / "row_turn"
+        out.mkdir(exist_ok=True)
+        target = out / ("%s_t%d.png" % (path.stem, degrees))
+        with Image.open(path) as im:
+            im.rotate(-degrees, expand=True).save(target)   # negative = clockwise
+        return target
+    except Exception:  # noqa: BLE001 - a turn that cannot be made simply is not tried
+        logger.exception("row read: could not turn %s", path)
+        return None
+
+
 def _crates_expected(doc_text: str | None, configured: bool = False) -> bool:
     """Whether a returnable-packaging table is expected on this document at all."""
     return bool(configured or (doc_text and _RETURNABLE_TABLE.search(doc_text)))
@@ -1245,6 +1285,25 @@ def extract_document_rows_from_images(
             rows = extract_document_rows_from_images(
                 batch, fields, model=model, tenant_id=tenant_id, doc_text=None,
                 returnable=False)
+            # A page that gave rows but almost no NUMBERS has not been read properly: on a
+            # sideways scan the reader lines the columns up wrongly - it put a PO number in
+            # the material column and lost the quantities (JOB-F48C5F page 4: 32 rows, 21
+            # quantities as it is; 28 rows and 28 quantities turned upright). page_turn.py
+            # cannot help here - its pixel check reads this page at 1.137, inside its unsure
+            # band - so the page itself is asked again, turned. ONE extra read, only for a
+            # page that already came back unusable, and only kept if it reads better.
+            if rows and _numeric_share(rows, labels) < ROW_NUMERIC_FLOOR:
+                turned = _turned_copy(batch[0], ROW_RETRY_TURN) if len(batch) == 1 else None
+                if turned is not None:
+                    other = extract_document_rows_from_images(
+                        [turned], fields, model=model, tenant_id=tenant_id, doc_text=None,
+                        returnable=False)
+                    if _numeric_share(other, labels) > _numeric_share(rows, labels):
+                        logger.info("row read: %s read again turned %d - numbers on %.0f%% of "
+                                    "rows instead of %.0f%%", batch[0].name, ROW_RETRY_TURN,
+                                    100 * _numeric_share(other, labels),
+                                    100 * _numeric_share(rows, labels))
+                        rows = other
             # A page that holds no ordinary product line is where a crate table can be -
             # Allison prints theirs on a page of its own. Only such a page is read again with
             # the rule, so a page that did find products is never put at risk, and the extra
