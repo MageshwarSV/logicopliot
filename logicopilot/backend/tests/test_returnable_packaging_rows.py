@@ -104,3 +104,11 @@ def test_the_rule_is_still_not_unconditional():
     is what kept ordinary product rows accurate (9 of 9 stable, vs 4 of 9 swapped when the
     rule was always on)."""
     assert _returnable_rows_rule("", False) == ""
+
+
+def test_crates_expected_from_either_signal():
+    from app.core.extraction import _crates_expected
+    assert _crates_expected(None, configured=True)
+    assert _crates_expected("DETAILS OF RETURNABLE PACKAGING:", configured=False)
+    assert not _crates_expected(None, configured=False)
+    assert not _crates_expected("an ordinary invoice", configured=False)

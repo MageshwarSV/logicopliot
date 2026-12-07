@@ -876,6 +876,11 @@ RETURNABLE_PACKAGING_ROWS = (
 _RETURNABLE_TABLE = re.compile(r"returnable\s+(?:packaging|packing|crates?|containers?)", re.I)
 
 
+def _crates_expected(doc_text: str | None, configured: bool = False) -> bool:
+    """Whether a returnable-packaging table is expected on this document at all."""
+    return bool(configured or (doc_text and _RETURNABLE_TABLE.search(doc_text)))
+
+
 def _returnable_rows_rule(doc_text: str | None, configured: bool = False) -> str:
     """RETURNABLE_PACKAGING_ROWS, but only where such a table is actually expected.
 
@@ -896,9 +901,7 @@ def _returnable_rows_rule(doc_text: str | None, configured: bool = False) -> str
     it was first written: the live prompt read 9 of 9 product rows stably, the always-on
     candidate swapped material codes on 4 of 9.
     """
-    if configured:
-        return RETURNABLE_PACKAGING_ROWS
-    return RETURNABLE_PACKAGING_ROWS if doc_text and _RETURNABLE_TABLE.search(doc_text) else ""
+    return RETURNABLE_PACKAGING_ROWS if _crates_expected(doc_text, configured) else ""
 
 
 def _row_count_hint(expected_row_count: int | None) -> str:
@@ -1227,11 +1230,24 @@ def extract_document_rows_from_images(
             batch = image_paths[i: i + VISION_PAGES_PER_CALL]
             # expected_row_count names the WHOLE document's count - no single page knows how
             # many of those rows are its own, so (like the text path) it is not passed down.
-            collected.extend(
-                extract_document_rows_from_images(batch, fields, model=model,
-                                                 tenant_id=tenant_id, doc_text=doc_text,
-                                                 returnable=returnable)
-            )
+            #
+            # The crate rule is kept OUT of this first read, whatever the caller asked for.
+            # It names a MATERIAL column and a CONTAINER column and does not stay inside its
+            # own table: carried into an ordinary product page it does real damage. Measured
+            # on SIT, 7 Dec 2026, on JOB-F48C5F's invoice - page 4 read 31 products without
+            # it and 0 with it, and page 2 turned into 42 crate rows with nothing in them.
+            rows = extract_document_rows_from_images(
+                batch, fields, model=model, tenant_id=tenant_id, doc_text=None,
+                returnable=False)
+            # A page that holds no ordinary product line is where a crate table can be -
+            # Allison prints theirs on a page of its own. Only such a page is read again with
+            # the rule, so a page that did find products is never put at risk, and the extra
+            # call only ever happens on a page that returned nothing at all.
+            if not rows and _crates_expected(doc_text, returnable):
+                rows = extract_document_rows_from_images(
+                    batch, fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
+                    returnable=True)
+            collected.extend(rows)
         return collected
 
     try:
