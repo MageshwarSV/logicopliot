@@ -19,7 +19,7 @@ TABLES_JS = r"""
 () => [...document.querySelectorAll('table')]
   .filter(t => !t.querySelector('table') && t.rows.length > 1 && t.offsetParent !== null)
   .slice(0, 40)
-  .map(t => [...t.rows].slice(0, 60).map(r => [...r.cells].map(c => {
+  .map(t => [...t.rows].slice(0, 10000).map(r => [...r.cells].map(c => {
       let s = (c.innerText || '').replace(/\s+/g, ' ').trim();
       const box = c.querySelector('input[type=text], input:not([type])');
       if (box && box.value && !s.includes(box.value)) s = (s + ' ' + box.value).trim();

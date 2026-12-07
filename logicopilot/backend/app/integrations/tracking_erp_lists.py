@@ -44,13 +44,18 @@ def _guard_class():
                 ok, why = ex.postback_verdict(body)
                 trigger = (dict(__import__("urllib.parse").parse.parse_qsl(body, keep_blank_values=True))
                            .get("__EVENTTARGET", "") if body else "")
-                if ok and (not trigger or any(w in trigger.lower() for w in ("search", "filter", "page", "showall", "show_all", "lnkall", "grid"))
+                if ok and (not trigger or any(w in trigger.lower() for w in ("search", "filter", "page", "showall", "show_all", "lnkall", "grid", "listmode"))
                            or "btnsearch" in body.lower()):
                     if len(self.posts) < 300:
                         self.posts.append({"method": "POST", "url": ex._short_url(req.url), "allowed": True,
                                            "why": "ICEGATE Communicator search (read only)"})
                     route.continue_()
                     return
+                if len(self.posts) < 300:                  # what was refused here, to see its trigger
+                    self.posts.append({"method": "POST", "url": ex._short_url(req.url), "allowed": False,
+                                       "why": f"ICEGATE Communicator refused: trigger={trigger!r} verdict={why!r}",
+                                       "fields": sorted({k for k, _ in __import__("urllib.parse").parse.parse_qsl(body)
+                                                         if not k.startswith("__")})[:40]})
             super().handle(route)
 
     return ListGuard
@@ -73,28 +78,38 @@ def _click_menu(page, text: str) -> bool:
 
 
 # The list's "From Date" filter box: the first visible text box holding today's date (dd-Mon-yyyy) - a filter,
-# like the register pull's date range; nothing in a job.
+# like the register pull's date range; nothing in a job. Live IMPEX's date box is a calendar control: what the
+# server reads is its hidden <id>_hdnDate ("2026,12,8,1,56,8" = year, month, day, hour, minute, second), so
+# that is set too, and the control told (its handler object, named in the box's "handler" attribute).
 FROM_DATE_JS = r"""
-(v) => { const today = new Date().toLocaleDateString('en-GB', {day: '2-digit', month: 'short', year: 'numeric'}).replace(/ /g, '-');
+([v, y, m, d]) => { const today = new Date().toLocaleDateString('en-GB', {day: '2-digit', month: 'short', year: 'numeric'}).replace(/ /g, '-');
   const box = [...document.querySelectorAll('input[type=text], input:not([type])')]
     .find(e => e.offsetParent !== null && e.value && e.value.toLowerCase() === today.toLowerCase());
   if (!box) return '';
   box.removeAttribute('readonly'); box.value = v;
+  const hdn = document.getElementById(box.id + '_hdnDate');
+  if (hdn) hdn.value = `${y},${m},${d},0,0,0`;
+  const h = window[box.getAttribute('handler') || ''];
+  let told = '';
+  if (h) { for (const f of ['SetDate', 'setDate', 'SetValue', 'setValue', 'set_Date']) {
+             if (typeof h[f] === 'function') { try { h[f](new Date(y, m - 1, d)); told = f; break; } catch (x) {} } } }
+  if (hdn) hdn.value = `${y},${m},${d},0,0,0`;
+  if (box.value !== v) box.value = v;
   box.dispatchEvent(new Event('change', {bubbles: true})); box.dispatchEvent(new Event('blur', {bubbles: true}));
-  return box.id || box.name || 'set'; }
+  return (box.id || 'set') + (hdn ? '+hdn' : '') + (told ? '+' + told : ''); }
 """
 
 
 def _set_from_date(page, days: int) -> str:
     from datetime import date, timedelta
 
-    v = (date.today() - timedelta(days=days)).strftime("%d-%b-%Y")
+    when = date.today() - timedelta(days=days)
     for pg in page.context.pages:
         for fr in pg.frames:
             try:
-                got = fr.evaluate(FROM_DATE_JS, v)
+                got = fr.evaluate(FROM_DATE_JS, [when.strftime("%d-%b-%Y"), when.year, when.month, when.day])
                 if got:
-                    return f"{got}={v}"
+                    return f"{got}={when.isoformat()}"
             except Exception:  # noqa: BLE001
                 continue
     return ""
