@@ -86,21 +86,35 @@ def read(context, *, container_no: str, **_) -> ReaderResult:
             except Exception:  # noqa: BLE001
                 if attempt == 2:
                     raise
-        for _ in range(16):                      # ~5 s: cookie banner, tabs, the container box
-            page.evaluate("""() => { const b = [...document.querySelectorAll('button')].find(x => x.innerText.includes('Accept'));
-                                     if (b) b.click(); }""")
-            for tab in ("Container", "Single"):
-                t = page.locator(".nav-link, button").filter(has_text=tab).first
-                if t.count():
-                    t.click()
-            box = page.locator("#cntrNo, input[placeholder*='Container']").first
-            if box.count():
-                box.fill(container_no)
-                if (box.input_value() or "").strip().upper() == container_no.upper():
-                    break
+        # Everything is done INSIDE the page (as the old reader did): LDB's promo banner ("Digitwin") lies
+        # over the tabs / Search button and swallows normal clicks (seen on SIT, 7 Dec 2026).
+        clear_js = """() => { document.querySelectorAll('img[alt*="Banner" i], .modal-backdrop, .cdk-overlay-backdrop')
+                                  .forEach(e => e.remove());
+                              const a = [...document.querySelectorAll('button')].find(x => x.innerText.includes('Accept'));
+                              if (a) a.click(); }"""
+        fill_js = """(no) => {
+            for (const tab of ['Container', 'Single']) {
+              const t = [...document.querySelectorAll('.nav-link, button')].find(e => (e.innerText || '').trim() === tab);
+              if (t && !t.classList.contains('active')) t.click(); }
+            const box = document.querySelector('#cntrNo') || document.querySelector('input[placeholder*="Container"]');
+            if (!box) return false;
+            box.focus(); box.value = no;
+            box.dispatchEvent(new Event('input', {bubbles: true})); box.dispatchEvent(new Event('change', {bubbles: true}));
+            return box.value.trim().toUpperCase() === no.toUpperCase(); }"""
+        filled = False
+        for _ in range(16):                      # ~5 s: banner, cookie, tabs, the container box
+            page.evaluate(clear_js)
+            if page.evaluate(fill_js, container_no):
+                filled = True
+                break
             page.wait_for_timeout(300)
-        btn = page.locator("button:has(.fa-search), button:has(img[src*='search']), .search-btn, #myHeader > div > button").first
-        btn.click() if btn.count() else page.keyboard.press("Enter")
+        if not filled:
+            return ReaderResult.error_(SITE, "LDB: the container number box was not found")
+        searched = page.evaluate("""() => { const b = document.querySelector(
+              "button.search__btn, button:has(.fa-search), button:has(img[src*='search']), .search-btn, #myHeader > div > button");
+            if (b) { b.click(); return true; } return false; }""")
+        if not searched:
+            page.keyboard.press("Enter")
         page.wait_for_timeout(5000)
         # Expand "Import Voyage Information". A promo banner ("Digitwin") can lie over the tab and swallow
         # a normal click (seen on SIT, 7 Dec 2026) - so the click is done in the page itself (as the old
