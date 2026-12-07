@@ -143,6 +143,33 @@ new description without a rule of its own.
 **Preview a crate line** on that screen runs the rules through the same code a job runs them
 through, so the screen cannot show one thing and the job produce another.
 
+### A multi-page item table is read a page at a time
+
+A document's line-item table is read from the page pictures. Sending several pages in ONE call
+looks cheaper, and is - but the model reads the first item table it finds and **stops**, and
+the continuation pages come back as nothing at all.
+
+Measured on JOB-F48C5F's 4-page Allison invoice (production, 7 Dec 2026, no Document AI
+involved):
+
+| how the pages are sent | rows |
+|---|---|
+| all 4 pages in one call | **15** - exactly what the job had |
+| page 3 on its own | 15 |
+| page 4 on its own | **31** - never returned by the one-call read |
+| a page at a time | **46** |
+
+Page 4 is the continuation of page 3's table. On its own it reads perfectly.
+
+**It is not an orientation problem.** Page 4 is scanned sideways and still gives those 31 rows
+exactly as it is; turned, it gives 35 and starts misreading `SAE#3N` as `SAF#3N`. Turning the
+page helps the single-field reading (see `page_turn.py`), not this.
+
+So `VISION_PAGES_PER_CALL = 1`: a multi-page document is read a page at a time and the rows
+accumulate, which is what the over-6-page path already did. The same page images are sent
+either way and the images are what the call is charged for - only the instruction is repeated.
+A one-page document is unchanged.
+
 ### An item table printed as columns
 
 Allison's commercial invoice prints its item table with no ruling lines and wide gaps between

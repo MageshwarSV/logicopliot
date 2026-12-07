@@ -26,6 +26,10 @@ from app.core.tariff_codes import TARIFF_CODE_SYNONYMS, is_tariff_code_field
 logger = logging.getLogger(__name__)
 
 MAX_VISION_PAGES = 6
+#: How many page pictures go into ONE line-item call. One, because a call holding several
+#: pages reads the first item table it finds and stops - see
+#: extract_document_rows_from_images for the measurement that settled this.
+VISION_PAGES_PER_CALL = 1
 
 
 def _normalize(value: str | None) -> str:
@@ -1169,14 +1173,32 @@ def extract_document_rows_from_images(
     returned nothing, every line item was dropped with no error anywhere, while the single
     fields on the same document still came back. A partly-filled job looked like a complete one.
 
-    image_paths beyond MAX_VISION_PAGES are batched, not dropped - found live on JOB-C9A21E
-    under the gpt5_mini_vision engine (every document read by image regardless of OCR text):
-    a 12-page invoice and an 18-page packing list each silently lost every page past the 6th,
-    no matter how many times the job was rerun, since this function used to just slice
-    image_paths[:MAX_VISION_PAGES] and never look at the rest. Rows ACCUMULATE across batches
-    (same reasoning as extract_document_rows' own text chunking) - no overlap/dedup needed
-    here, since a page is either sent whole or not at all, never split mid-row the way text can
-    be.
+    image_paths beyond MAX_VISION_PAGES used to be dropped - found live on JOB-C9A21E under
+    the gpt5_mini_vision engine (every document read by image regardless of OCR text): a
+    12-page invoice and an 18-page packing list each silently lost every page past the 6th, no
+    matter how many times the job was rerun, since this function used to just slice
+    image_paths[:MAX_VISION_PAGES] and never look at the rest.
+
+    A MULTI-PAGE DOCUMENT IS READ A PAGE AT A TIME (7 Dec 2026). Several pages in one call look
+    like they should be cheaper, and they are - but the model reads the first item table it
+    finds and stops, and the continuation pages come back as nothing at all. Measured on
+    JOB-F48C5F's 4-page Allison invoice, production, with no Document AI involved:
+
+        all 4 pages in one call   15 rows   <- exactly what the job had
+        page 3 on its own         15 rows
+        page 4 on its own         31 rows   <- never returned by the one-call read
+        a page at a time          46 rows
+
+    Page 4 is the continuation of page 3's table, and on its own it reads perfectly. It is not
+    an orientation problem: page 4 is scanned sideways and still gives those 31 rows as it is
+    (turned, it gives 35 and starts misreading SAE#3N as SAF#3N).
+
+    The same page images are sent either way, and the images are what the call is charged for;
+    only the instruction is repeated per page. A one-page document is unchanged.
+
+    Rows ACCUMULATE across pages (same reasoning as extract_document_rows' own text chunking) -
+    no overlap/dedup, since a page is either sent whole or not at all, never split mid-row the
+    way text can be, and two pages of one table hold different rows of it.
     """
     settings = get_settings()
     effective_model = model or settings.openai_model
@@ -1184,11 +1206,11 @@ def extract_document_rows_from_images(
     if not settings.openai_api_key or not fields or not image_paths:
         return []
 
-    if len(image_paths) > MAX_VISION_PAGES:
+    if len(image_paths) > VISION_PAGES_PER_CALL:
         collected: list[dict[str, str | None]] = []
-        for i in range(0, len(image_paths), MAX_VISION_PAGES):
-            batch = image_paths[i: i + MAX_VISION_PAGES]
-            # expected_row_count names the WHOLE document's count - no single batch knows how
+        for i in range(0, len(image_paths), VISION_PAGES_PER_CALL):
+            batch = image_paths[i: i + VISION_PAGES_PER_CALL]
+            # expected_row_count names the WHOLE document's count - no single page knows how
             # many of those rows are its own, so (like the text path) it is not passed down.
             collected.extend(
                 extract_document_rows_from_images(batch, fields, model=model,

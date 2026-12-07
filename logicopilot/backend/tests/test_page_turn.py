@@ -266,3 +266,30 @@ def test_an_upside_down_page_is_turned_a_half(tmp_path):
          patch("openai.OpenAI", return_value=client):
         classify_page_image("x.pdf", 1, img, CANDIDATES, "gpt-6-luna", None)
     assert turn_of(img) == 180
+
+
+# ------------------------------- a page the pixel check cannot read (added 7 Dec 2026)
+
+def test_an_unreadable_page_is_turned_when_the_ai_says_upside_down():
+    """180 has no left or right in it, so the one thing the AI is trusted on still counts."""
+    assert page_turn.agreed_turn(180, pre_turn=0, lines=None) == 180
+
+
+def test_an_unreadable_page_is_left_alone_when_the_ai_claims_sideways():
+    """Left against right is exactly what the AI cannot be trusted with - nothing changes."""
+    assert page_turn.agreed_turn(90, pre_turn=0, lines=None) == 0
+    assert page_turn.agreed_turn(270, pre_turn=0, lines=None) == 0
+
+
+def test_an_unreadable_page_with_no_answer_is_left_alone():
+    assert page_turn.agreed_turn(None, pre_turn=0, lines=None) == 0
+    assert page_turn.agreed_turn("", pre_turn=0, lines=None) == 0
+    assert page_turn.agreed_turn("sideways", pre_turn=0, lines=None) == 0
+
+
+def test_the_settled_cases_are_unchanged():
+    assert page_turn.agreed_turn(0, pre_turn=90, lines="updown") == 90
+    assert page_turn.agreed_turn(180, pre_turn=90, lines="updown") == 270
+    assert page_turn.agreed_turn(90, pre_turn=90, lines="updown") == 0
+    assert page_turn.agreed_turn(180, pre_turn=0, lines="across") == 180
+    assert page_turn.agreed_turn(0, pre_turn=0, lines="across") == 0
