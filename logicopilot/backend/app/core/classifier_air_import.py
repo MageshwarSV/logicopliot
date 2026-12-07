@@ -23,6 +23,7 @@ from pathlib import Path
 from app.core.classifier_common import AIServiceUnavailable, headed_packing_list_only
 from app.core.config import get_settings
 from app.core.page_turn import TURN_QUESTION, image_for_ai, record as record_turn
+from app.core.extraction_engines import DOCUMENT_TEXT, reads_page_images
 
 logger = logging.getLogger(__name__)
 
@@ -736,7 +737,7 @@ def classify_document_from_image(filename: str, image_path: Path | None,
                                  candidates: list[dict], model: str) -> list[dict]:
     """Vision-engine counterpart to classify_document - decides which document types are
     PRESENT in this file from its PAGE-1 IMAGE ALONE, never OCR text. Used only when the
-    `extraction_engine` system setting is "gpt5_mini_vision" (see
+    `extraction_engine` system setting reads the page images (see
     app/models/system_setting.py); classify_document itself is untouched and keeps running
     for the default engine.
 
@@ -1080,7 +1081,7 @@ def classify_pages_from_images(filename: str, page_images: list[tuple[int, Path]
 
 def assign_documents_detailed(
     files: list[dict], candidates: list[dict],
-    engine: str = "ocr_gpt4o_mini", vision_model: str | None = None,
+    engine: str = DOCUMENT_TEXT, vision_model: str | None = None,
     per_page_vision: bool = False,
     # Accepted and deliberately unused. Smart Upload and the email puller both pass it (see
     # their own calls) because the newer classifier this file replaced used it to pick that
@@ -1103,18 +1104,18 @@ def assign_documents_detailed(
     needs to translate through whatever page-drop list it used to build that text (see
     page_filter.extract_pdf_pages and its callers).
 
-    `engine`/`vision_model` select which reader classifies each file - "ocr_gpt4o_mini"
+    `engine`/`vision_model` select which reader classifies each file - "document_text"
     (the default, every existing caller) keeps using classify_document (OCR text) exactly as
-    before; "gpt5_mini_vision" switches to classify_document_from_image (the page-1 image)
+    before; "page_images" switches to classify_document_from_image (the page-1 image)
     instead, with `vision_model` as the model it reads with. Passing neither is completely
     unaffected by this parameter's existence.
 
     `per_page_vision` (passed by both Smart Upload and email_puller) additionally switches
-    the gpt5_mini_vision engine from page-1-only to classifying every one of a file's own
+    the page_images engine from page-1-only to classifying every one of a file's own
     `page_images` independently (classify_pages_from_images) - see that function's own
     docstring for the trade-off this makes. Ignored under the default engine.
     """
-    per_page = engine == "gpt5_mini_vision" and per_page_vision
+    per_page = reads_page_images(engine) and per_page_vision
     if per_page:
         claims: list[list[dict]] = [
             classify_pages_from_images(f.get("name") or "", f.get("page_images") or [],
@@ -1122,7 +1123,7 @@ def assign_documents_detailed(
                                        page_texts=f.get("kept_pages"))
             for f in files
         ]
-    elif engine == "gpt5_mini_vision":
+    elif reads_page_images(engine):
         claims = [
             classify_document_from_image(f.get("name") or "", f.get("image"), candidates,
                                          vision_model)

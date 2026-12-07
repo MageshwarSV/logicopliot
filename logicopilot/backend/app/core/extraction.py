@@ -1348,7 +1348,7 @@ def extract_document_rows_from_images(
     fields on the same document still came back. A partly-filled job looked like a complete one.
 
     image_paths beyond MAX_VISION_PAGES used to be dropped - found live on JOB-C9A21E under
-    the gpt5_mini_vision engine (every document read by image regardless of OCR text): a
+    the page_images engine (every document read by image regardless of OCR text): a
     12-page invoice and an 18-page packing list each silently lost every page past the 6th, no
     matter how many times the job was rerun, since this function used to just slice
     image_paths[:MAX_VISION_PAGES] and never look at the rest.

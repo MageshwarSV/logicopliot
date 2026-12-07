@@ -22,6 +22,7 @@ from app.core.openai_pool import (
     set_api_key_active,
 )
 from app.core.ai_practice import allowed as ai_practice_allowed
+from app.core.extraction_engines import reads_page_images
 from app.core.system_settings import (
     VALID_EXTRACTION_ENGINES,
     auto_erp_script_workers,
@@ -96,7 +97,7 @@ def read_system_settings(
 ) -> dict:
     row = get_system_settings(db)
     settings = get_settings()
-    reads_images = row.extraction_engine == "gpt5_mini_vision"
+    reads_images = reads_page_images(row.extraction_engine)
     return {
         # Which AI model every template's documents are read with right now - per server, from
         # .env (OPENAI_MODEL / VISION_ENGINE_MODEL), the same on app / ai / erp. Shown on
@@ -807,7 +808,7 @@ def set_extraction_engine_endpoint(
     _: User = Depends(require_role(SUPER_ADMIN)),
 ) -> dict:
     """Which engine production document classification and field extraction use -
-    "ocr_gpt4o_mini" (Document AI OCR text + gpt-4o-mini) or "gpt5_mini_vision" (the page
+    "document_text" (the document's own text) or "page_images" (the page
     image, read directly by gpt-5-mini). Takes effect on the very next job, no restart.
     Never affects the Template Wizard's own training flow, which always stays on OCR text +
     gpt-4o-mini - see app/models/system_setting.py's extraction_engine column docstring.

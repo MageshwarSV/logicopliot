@@ -19,6 +19,7 @@ from app.core.email_puller import _document_name
 from app.core.page_filter import extract_pdf_pages, kept_page_to_original
 from app.core.page_turn import turn_document, turns_for, turns_for_whole
 from app.core.system_settings import get_extraction_engine
+from app.core.extraction_engines import reads_page_images
 from app.models.job import Job, JobDocument
 from app.models.pending_email import PendingEmail
 from app.models.template_group import TemplateGroup
@@ -113,7 +114,7 @@ def resolve_pending_email(
         page_count = a.get("page_count") or 0
         drop_pages = a.get("drop_pages") or []
         page_images: list[tuple[int, Path]] = []
-        if extraction_engine == "gpt5_mini_vision" and page_count:
+        if reads_page_images(extraction_engine) and page_count:
             import fitz  # PyMuPDF
 
             fdir = render_dir / a["path"] / "pages"

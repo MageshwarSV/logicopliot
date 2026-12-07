@@ -3,6 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import JSON, Boolean, Date, DateTime, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.extraction_engines import PAGE_IMAGES
 from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
@@ -83,21 +84,25 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     openai_balance_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # Which engine production document classification and field extraction use:
-    # "ocr_gpt4o_mini" (default - Document AI OCR text, read by gpt-4o-mini) or
-    # "gpt5_mini_vision" (the page image, read directly by gpt-5-mini, skipping OCR text for
+    # "document_text" (the document's own text, read by OPENAI_MODEL) or
+    # "page_images" (the page image, read by VISION_ENGINE_MODEL, skipping the text for
     # the classification/extraction DECISION itself - Document AI still runs underneath for
     # page rendering and table-row-count hints). Never affects the Template Wizard's own
     # demo-extract/prompt-generation flow, which always uses OCR text + gpt-4o-mini - those
     # call sites never read this setting at all, by construction (see app/core/llm.py's
     # build_field_profile and app/api/v1/field_marks.py's demo_extract/test-extract).
-    # Default changed from "ocr_gpt4o_mini" to "gpt5_mini_vision" once real-traffic testing
+    # These two were called "ocr_gpt4o_mini" and "gpt5_mini_vision" until 7 Dec 2026, after
+    # the models they were named for had long since been replaced (VISION_ENGINE_MODEL is a
+    # setting of its own, on gpt-6-luna). Either name is still accepted wherever this column
+    # is read - see app/core/extraction_engines.py.
+    # Default changed from the text engine to the page-image one once real-traffic testing
     # (this session) showed the vision engine both cheaper and more accurate per page, AND a
     # real classification bug was found in the OCR-text path's keyword-signature backstop
     # (see classifier.py's _keyword_signature_match) that the vision path doesn't share. Only
     # affects a FRESH install's first-ever row - an already-running server's existing row
     # keeps whatever a Super Admin has it set to; flip it from Settings if you want the new
     # default applied there too.
-    extraction_engine: Mapped[str] = mapped_column(Text, nullable=False, default="gpt5_mini_vision")
+    extraction_engine: Mapped[str] = mapped_column(Text, nullable=False, default=PAGE_IMAGES)
     # Production Support settings: {"sla": {...minutes}, "alert_emails": [...]}. NULL = the
     # agreed defaults (app/api/v1/support.py DEFAULT_SLA) and no alert emails.
     support_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)

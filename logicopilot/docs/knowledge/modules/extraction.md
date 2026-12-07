@@ -19,7 +19,7 @@ CTH from the customer's material master or the ICEGATE tariff) and combined fiel
 Combined Description). The operator then reviews everything on the job screen.
 
 The AI model is a server setting (`OPENAI_MODEL`, and `VISION_ENGINE_MODEL` when the
-platform's `extraction_engine` is `gpt5_mini_vision`). The Template List shows which model is
+platform's `extraction_engine` is `page_images`). The Template List shows which model is
 live.
 
 ## How it works
@@ -294,6 +294,24 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
   Importer Branch) - is never overwritten by a save: a branch already on file needs nothing, a
   new one is added, and the company's own name is never learned as its branch. A key with one
   answer is still replaced by a correction (`reference_cache.remember_reference`).
+
+### The two reading modes, and their old names
+
+A document is read one of two ways, and the Super Admin's Settings page chooses which:
+
+| setting | what it does | which model |
+|---|---|---|
+| `page_images` | reads the page as a picture | `VISION_ENGINE_MODEL` |
+| `document_text` | reads the document's own text | `OPENAI_MODEL` |
+
+They were called `gpt5_mini_vision` and `ocr_gpt4o_mini` until 7 Dec 2026, after the models
+they were named for had been replaced - the setting read as though the system ran on
+gpt-5-mini when it had been on gpt-6-luna for months, and that cost real time twice in one
+day. **The mode and the model are separate settings**; renaming the mode changed no behaviour.
+
+Either name is still accepted wherever the setting is read (`core/extraction_engines.py`), so
+a stored value, a request in flight or an old script keeps working. Ask
+`reads_page_images(engine)` rather than comparing the string, so the next rename is one edit.
 
 ## Business rules
 | Rule | Why |

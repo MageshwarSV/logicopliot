@@ -36,10 +36,12 @@ export interface SystemSettings {
   /** YYYY-MM-DD, or null if never set / no expiry entered. */
   openai_balance_expiry: string | null;
   /** Which engine production document classification and field extraction use -
-   *  "ocr_gpt4o_mini" (Document AI OCR text + gpt-4o-mini, the default) or
-   *  "gpt5_mini_vision" (the page image, read directly by gpt-5-mini). Never affects the
+   *  "document_text" (the document's own text) or "page_images" (the page image, read by
+   *  the vision model). These were named after the models of the day until 7 Dec 2026
+   *  ("ocr_gpt4o_mini" / "gpt5_mini_vision"); the model is a separate setting and had long
+   *  since moved on, so they are named after what they do. Never affects the
    *  Template Wizard's own training flow, which always stays on OCR text + gpt-4o-mini. */
-  extraction_engine: "ocr_gpt4o_mini" | "gpt5_mini_vision";
+  extraction_engine: "document_text" | "page_images";
   /** How many pooled keys (see listOpenAIKeyPool) are actually in rotation right now. 0
    *  means every OpenAI call still uses the single key above. */
   openai_key_pool_active_count: number;
@@ -55,8 +57,8 @@ export interface SystemSettings {
 }
 
 export const EXTRACTION_ENGINE_OPTIONS: { value: SystemSettings["extraction_engine"]; label: string }[] = [
-  { value: "ocr_gpt4o_mini", label: "Document OCR + AI text" },
-  { value: "gpt5_mini_vision", label: "AI Vision (page images)" },
+  { value: "document_text", label: "The document's own text" },
+  { value: "page_images", label: "The page images (AI vision)" },
 ];
 
 export async function getSystemSettings(): Promise<SystemSettings> {

@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     # Any gpt-6* model works: llm.create_chat_completion_with_retry translates the parameters.
     openai_model: str = "gpt-4o-mini"
     # The model production document classification/extraction use when a Super Admin flips
-    # the "extraction_engine" Settings toggle to "gpt5_mini_vision" (see
+    # the "extraction_engine" Settings toggle to "page_images" (see
     # app/models/system_setting.py) - kept as its own env-overridable setting, not shared
     # with openai_model above, so it can be pointed at a different model without a code
     # change if this one ever needs more plumbing than expected. Never read by the Template

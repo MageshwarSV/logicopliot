@@ -8649,6 +8649,7 @@ def delete_job_document_row(
 CLASSIFY_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 # Any other image (TIFF, BMP, GIF, WebP ...) becomes a PDF first - app/core/image_convert.py.
 from app.core.image_convert import CONVERT_EXTS as _IMAGE_CONVERT_EXTS  # noqa: E402
+from app.core.extraction_engines import reads_page_images
 # Word/Excel files are converted to PDF before classification ever sees them (see
 # app.core.office_convert) - accepted at the upload boundary alongside CLASSIFY_EXTS, but never
 # themselves passed to the classifier.
@@ -11127,7 +11128,7 @@ def run_extraction(
             _multi = [m for m in _t.marks if m.is_multi_value]
             _fields = _fold(_t.id, [field_spec(m, inline_format=True) for m in _single])
             _excel = getattr(_d, "source_kind", "pdf") == "excel"
-            _force = extraction_engine == "gpt5_mini_vision" and not _excel
+            _force = reads_page_images(extraction_engine) and not _excel
             _vision = _force or (not _text.strip() and not _excel)
             _model = vision_engine_model if _force else None
             _imgs: list = [] if _excel else [_job_doc_dir(_d.id) / "pages" / f"page_{p}.png"
@@ -11205,7 +11206,7 @@ def run_extraction(
         # engine was deliberately chosen.
         is_excel_doc = getattr(jd, "source_kind", "pdf") == "excel"
         # Never vision for an Excel sheet: it has no page image, and its text is exact.
-        engine_forces_vision = extraction_engine == "gpt5_mini_vision" and not is_excel_doc
+        engine_forces_vision = reads_page_images(extraction_engine) and not is_excel_doc
         used_vision = engine_forces_vision or (not ocr_text.strip() and not is_excel_doc)
         model_override = vision_engine_model if engine_forces_vision else None
         # Computed unconditionally (cheap - just a filesystem check): the row cross-check below
@@ -11223,7 +11224,7 @@ def run_extraction(
             )
         elif engine_forces_vision:
             logger.info(
-                "job doc %s (%s): extraction_engine=gpt5_mini_vision — reading %d page "
+                "job doc %s (%s): extraction engine reads the page images — reading %d page "
                 "image(s) directly with %s, regardless of whether OCR text is available",
                 jd.id, tdoc.name, len(image_paths), vision_engine_model,
             )
@@ -14464,7 +14465,8 @@ def recompute_mark(
         # Same "deliberate engine choice" vs. "OCR genuinely found nothing" distinction as
         # run_extraction - see its own comment for why model_override stays None in the
         # fallback case.
-        engine_forces_vision = extraction_engine == "gpt5_mini_vision" and getattr(jd, "source_kind", "pdf") != "excel"
+        engine_forces_vision = (reads_page_images(extraction_engine)
+                                and getattr(jd, "source_kind", "pdf") != "excel")
         used_vision = engine_forces_vision or not ocr_text.strip()
         model_override = vision_engine_model if engine_forces_vision else None
         if not used_vision:
