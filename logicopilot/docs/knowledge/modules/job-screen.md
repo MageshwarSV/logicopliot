@@ -161,6 +161,10 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   it is changed. A column no box feeds says it needs Cargora support.
 - After fixing, **Retry & Proceed** runs the approval again. GK1 can retry a failed run; GK2
   can retry from its own screen. No admin step is needed in between.
+- **ERP error code on the job.** While the last ERP run is failed, the job shows its **ERP error
+  code** (Production Support's failure codes - e.g. "ERP refused a value") with what to fix. Every
+  earlier ERP failure of the job is listed as **Earlier ERP failures** with its code and time - it
+  stays after the job went through. Coded live from the failure reason, never stored.
 - **A job number means success.** The Air and Sea Import scripts read the ERP Job No right after
   Save. A run that read a real job number is **AI - ERP Submitted**, even if a later step
   (Standard Documents, CheckList, print tabs) does not finish - the job is already in the ERP, and

@@ -4951,7 +4951,33 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
         erp_verified_by_name=_verified_by_name(db, job),
         screen_layouts=_screen_layouts(db, job),
         line_extra_sets=job.line_extra_sets or None,
+        **_erp_failure_codes(db, job),
     )
+
+
+def _erp_failure_codes(db: Session, job: Job) -> dict:
+    """The ERP error code on the job screen (user, 2026-12-07): the code of the run that failed
+    NOW (only while the last ERP run failed), and every earlier ERP failure of this job with its
+    code - kept after a successful retry, which is when the support desk's own code is gone.
+    Coded live by Production Support's rules (app/core/failure_codes.classify), never stored."""
+    from app.core import failure_codes as fc
+    from app.models.job_failure import JobFailureReport
+
+    out: dict = {"erp_failure_code": None, "erp_failure_label": None, "erp_failure_fix": None,
+                 "erp_failure_history": []}
+    try:
+        if (job.erp_status or "") in ("failed", "error", "duplicated", "stopped") and job.status != "completed":
+            code = fc.classify(job.erp_reason, job.erp_diagnosis)
+            out.update(erp_failure_code=code, erp_failure_label=fc.label(code), erp_failure_fix=fc.fix_text(code))
+        for r in (db.query(JobFailureReport).filter(JobFailureReport.job_id == job.id)
+                  .order_by(JobFailureReport.created_at.desc()).limit(10).all()):
+            code = fc.classify(r.reason)
+            out["erp_failure_history"].append({
+                "at": r.created_at.isoformat() if r.created_at else None, "code": code,
+                "label": fc.label(code), "reason": (r.reason or "")[:300]})
+    except Exception:  # noqa: BLE001 - a label is never worth failing the job screen over
+        logger.exception("job %s: could not code its ERP failures", job.id)
+    return out
 
 
 def _screen_layouts(db: Session, job: Job) -> dict | None:
