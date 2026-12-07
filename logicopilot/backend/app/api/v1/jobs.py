@@ -11642,10 +11642,15 @@ def run_extraction(
             # first time this was wired. Any crate rule on the template is enough to ask;
             # the call cannot hurt the product rows, so the cost of asking once too often is
             # a call, not a wrong job.
-            _who = returnable_defaults.job_consignee(db, job.id)
-            _crate_rules = (returnable_defaults.rules_for(_returnable_rules, _who) if _who
-                            else _returnable_rules)
-            if image_paths and not is_standalone_group and _crate_rules:
+            # Asked whenever the TEMPLATE has crate rules at all - never narrowed to this
+            # customer here. Narrowing it was tried and it silently switched the whole thing
+            # off: the name available this early is the document's own spelling ("ALLISON
+            # TRANSMISSION INDIA (EOU)"), the rules are written against the ERP's ("ALLISON
+            # TRANSMISSION INDIA PVT LTD"), nothing matched, and no crate call was ever made.
+            # Which customer's wording to use is settled later, by apply_to_job, which tries
+            # every name the job carries. Asking once too often costs a call; not asking costs
+            # the crate lines.
+            if image_paths and not is_standalone_group and _returnable_rules:
                 _crates = extract_returnable_rows_from_images(
                     image_paths, row_specs, model=model_override, tenant_id=job.tenant_id)
                 # Same spread as the product read: this call found 43 crate lines on one run
