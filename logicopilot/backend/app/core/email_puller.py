@@ -2910,6 +2910,23 @@ def _process_one_message(
                       "automatically on a later poll",
             "deferred": True,
         }
+    except Exception as exc:  # noqa: BLE001
+        # Anything else (7 Dec 2026: a PDF whose text held a NUL character the database refused)
+        # used to escape to the queue worker with the early-created job left behind as an empty
+        # shell in "Document Classifying" and the mail stuck at "being read" - three pre-alerts,
+        # read and failed 15 times. Now: the shell goes, and the mail is set aside with the
+        # reason ("error" - not retried by itself, a same-cause loop; Reexamine can retry it once
+        # fixed), exactly like a mail the AI refused. The full traceback is still logged.
+        logger.exception("email %s: reading failed - the half-made job is removed and the mail set "
+                         "aside", mid[:60])
+        db.rollback()
+        _discard_pre_created_job(db, job, unbill=True)
+        _record(db, mid, sender, subject, "error",
+                note=f"Reading this mail failed ({type(exc).__name__}: {str(exc)[:300]}) - set aside, "
+                     "not read again by itself.",
+                group_id=single_group.id if single_group is not None else None)
+        return {"from": sender, "subject": subject, "matched": None,
+                "reason": "reading this mail failed - set aside"}
     finally:
         # The temporary pages and OCR output go, whatever happened. Anything the job
         # needs has already been copied into the job's own folder.

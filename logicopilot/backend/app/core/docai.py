@@ -298,6 +298,17 @@ def text_layer_path(image_path: Path) -> Path:
     return image_path.with_name(image_path.stem + TEXT_LAYER_SUFFIX)
 
 
+# Control characters a PDF's own text can carry (NUL most of all) - the database refuses a string
+# holding a NUL ("A string literal cannot contain NUL (0x00) characters"), so one such page made
+# the whole mail fail to save, every time it was read (7 Dec 2026: three BFS pre-alerts, 15
+# failures). Document AI never returned them; the PDF text layer can. Tab / newline / CR stay.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _clean_text(value) -> str:
+    return _CONTROL_CHARS.sub("", str(value or ""))
+
+
 def save_text_layer(page, image_path: Path) -> None:
     """OCR_ENGINE=pdftext only: the page's OWN text and word positions (a digital PDF carries
     them; a scan has none), read locally by PyMuPDF, saved next to its rendered image in the
@@ -308,9 +319,9 @@ def save_text_layer(page, image_path: Path) -> None:
     try:
         w, h = float(page.rect.width) or 1.0, float(page.rect.height) or 1.0
         words = page.get_text("words") or []
-        tokens = [{"text": str(t[4]), "x0": t[0] / w, "y0": t[1] / h, "x1": t[2] / w, "y1": t[3] / h}
-                  for t in words if str(t[4]).strip()]
-        text = page.get_text("text") or ""
+        tokens = [{"text": _clean_text(t[4]), "x0": t[0] / w, "y0": t[1] / h, "x1": t[2] / w, "y1": t[3] / h}
+                  for t in words if _clean_text(t[4]).strip()]
+        text = _clean_text(page.get_text("text"))
         data = {"text": text, "tokens": tokens, "layout_text": text, "table_row_counts": [],
                 "structured_text": None, "debug_blocks": [], "source": "pdf_text_layer"}
         tmp = text_layer_path(image_path).with_suffix(".tmp")
@@ -325,6 +336,10 @@ def _text_layer_result(image_path: Path) -> dict:
     if p.exists():
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
+            # Also on read: a text layer saved before _clean_text existed is cleaned here.
+            for key in ("text", "layout_text"):
+                data[key] = _clean_text(data.get(key))
+            data["tokens"] = [dict(t, text=_clean_text(t.get("text"))) for t in (data.get("tokens") or [])]
             if (data.get("text") or "").strip():
                 return data
         except (OSError, ValueError):
