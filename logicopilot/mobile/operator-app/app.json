@@ -19,7 +19,8 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "ai.axioralabs.cargora.operator",
-      "versionCode": 1
+      "versionCode": 1,
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -39,11 +40,19 @@
     "extra": {
       "defaultServer": "https://cargora.axioralabs.ai",
       "router": {},
-      "buildLabel": "1.0.0 · OTA"
+      "buildLabel": "1.0.0 · OTA",
+      "eas": {
+        "projectId": "a2d2162b-9979-4e48-841b-8fcd10de4b41"
+      }
     },
     "owner": "axioralabs",
     "runtimeVersion": {
       "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/a2d2162b-9979-4e48-841b-8fcd10de4b41",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }

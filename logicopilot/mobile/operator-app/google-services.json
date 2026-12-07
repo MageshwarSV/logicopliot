@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "959224956092",
+    "project_id": "cargora-operator",
+    "storage_bucket": "cargora-operator.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:959224956092:android:bf0552336018d371223cb9",
+        "android_client_info": {
+          "package_name": "ai.axioralabs.cargora.operator"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBGwFzXe_QQHHBuv59XjOedM6lwm5C_3uI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

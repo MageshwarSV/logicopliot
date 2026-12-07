@@ -11,7 +11,7 @@ from backend/app/core/operator_app.py + tracking/alerts.py.
 - Tapping an alert or a shipment opens the website's tracking page for it.
 - Kept apart from the Support app on purpose: own Expo project, own Firebase project, own phones table.
 
-## One-time setup (needs the Expo account `axioralabs` and a Google login for Firebase)
+## One-time setup - DONE 2026-12-08 (Expo project a2d2162b-..., Firebase project cargora-operator)
 
 Run eas-cli installed globally (`npm i -g eas-cli`), not `npx` - this folder's `.npmrc` breaks `npx eas-cli`.
 
