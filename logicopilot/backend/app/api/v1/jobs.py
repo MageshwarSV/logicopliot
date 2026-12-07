@@ -10264,7 +10264,32 @@ def _composite_piece_value(piece, piece_values: dict[str, dict], key) -> str:
     return ""
 
 
-def _join_composite_pieces(pieces: list[str], separators: list[str] | None) -> str:
+_OPEN_TO_CLOSE = {"(": ")", "[": "]", "{": "}"}
+
+
+def _drop_empty_wrappers(cfg: list, values: list[str]) -> list[str]:
+    """A field piece this line has nothing for takes the brackets wrapped round it with it.
+    "(" + Customer Part code + ")" on a line with no part code gave "() DESCRIPTION" (4S,
+    2026-12-07). Only a fixed piece right before it that OPENS a bracket ("(", "(P/N :", "[")
+    and a fixed piece right after it that is just the matching closing bracket are dropped - any
+    other fixed text (a suffix such as "(TRANSMISSION PARTS)") stays."""
+    out = list(values)
+    for i, piece in enumerate(cfg):
+        if not isinstance(piece, str) or out[i] or i == 0 or i + 1 >= len(cfg):
+            continue
+        before, after = cfg[i - 1], cfg[i + 1]
+        if not (isinstance(before, dict) and isinstance(after, dict)):
+            continue
+        b = str(before.get("fixed") or "").strip()
+        a = str(after.get("fixed") or "").strip()
+        opener = next((ch for ch in b if ch in _OPEN_TO_CLOSE), None)
+        if opener and a == _OPEN_TO_CLOSE[opener] and b.count(opener) > b.count(a):
+            out[i - 1] = out[i + 1] = ""
+    return out
+
+
+def _join_composite_pieces(pieces: list[str], separators: list[str] | None,
+                           cfg: list | None = None) -> str:
     """Joins a composite field's already-resolved per-piece values (see _composite_piece_value)
     for one line, inserting each piece's OWN configured separator immediately before it -
     never before the first piece this line actually HAS something for.
@@ -10274,7 +10299,12 @@ def _join_composite_pieces(pieces: list[str], separators: list[str] | None) -> s
     piece - this line has nothing for it - is skipped entirely, along with its own separator,
     so two real pieces either side of one blank one still join with exactly ONE separator
     between them, never two stray ones.
+
+    cfg (the pieces as configured, same order as `pieces`): when given, an empty field's own
+    brackets go with it - see _drop_empty_wrappers.
     """
+    if cfg is not None and len(cfg) == len(pieces):
+        pieces = _drop_empty_wrappers(cfg, pieces)
     out = ""
     for i, value in enumerate(pieces):
         if not value:
@@ -10394,6 +10424,49 @@ def _effective_composite_config(db: Session, job: Job, cf: "CustomField") -> tup
         if override is not None:
             return list(override.source_labels or []), override.separators
     return (getattr(cf, "composite_source_labels", None) or []), getattr(cf, "composite_separators", None)
+
+
+def rebuild_party_composites(db: Session, job: Job) -> int:
+    """Rebuild this job's Combined Description (every per-row composite field) with the format
+    saved for ITS ERP importer / exporter, once that party has been filled in.
+
+    The format is keyed on "ERP Consignee Name" (since 2026-12-01), but run_extraction builds the
+    composite BEFORE anything fills that field - Auto ERP (fill_operator_defaults) and the
+    importer suggestion for review (importer_suggest) both run after it. So a new job always got
+    the template's own format, never the party's: 122 jobs went to the ERP that way in the first
+    week, MAA/AI/36532 among them. 4S, 2026-12-07: "first extract the importer, fill it, then move
+    to the combined description" - both callers run this right after the party is filled.
+
+    Only extracted_value is rewritten: a line a person typed keeps its correction. No party, or a
+    party with no format of its own, rebuilds to exactly what the line already holds. Flushes,
+    does not commit. Returns how many lines changed."""
+    from app.models.custom_field import CustomField
+
+    if not _job_consignee_key(db, job):
+        return 0
+    changed = 0
+    composites = db.query(CustomField).filter(
+        CustomField.group_id == job.group_id, CustomField.kind == "composite",
+        CustomField.per_row.is_(True)).all()
+    for cf in composites:
+        pieces_cfg, separators_cfg = _effective_composite_config(db, job, cf)
+        if not pieces_cfg:
+            continue
+        piece_values = {p: _per_line_values(db, job, p) for p in pieces_cfg if isinstance(p, str)}
+        for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
+                                                 JobFieldValue.custom_field_id == cf.id,
+                                                 JobFieldValue.row_index.isnot(None)).all():
+            key = ((fv.set_index or 1), fv.row_index)
+            value = _join_composite_pieces(
+                [_composite_piece_value(p, piece_values, key) for p in pieces_cfg], separators_cfg, pieces_cfg)
+            if (fv.extracted_value or "") != value:
+                fv.extracted_value = value
+                changed += 1
+    if changed:
+        db.flush()
+        logger.info("job %s: Combined Description rebuilt with the ERP party's format (%d line(s))",
+                    job.reference, changed)
+    return changed
 
 
 def _standalone_table_key(mark) -> str:
@@ -12040,7 +12113,7 @@ def run_extraction(
                 piece_values = {label: _line_values(label) for label in field_labels}
                 for key in line_keys:
                     pieces = [_composite_piece_value(p, piece_values, key) for p in pieces_cfg]
-                    looked_up[key] = _join_composite_pieces(pieces, separators_cfg)
+                    looked_up[key] = _join_composite_pieces(pieces, separators_cfg, pieces_cfg)
             for key in field_keys:
                 value = looked_up.get(key) or cf.hardcoded_value or ""
                 # Idempotent on purpose: the top-of-function delete means this is normally a
@@ -12369,6 +12442,13 @@ def _suggest_importer_for_review(db: Session, job: Job) -> None:
     from app.core.importer_suggest import safe_suggest_importer
 
     safe_suggest_importer(db, job)
+    # The importer is filled now: the Combined Description takes ITS saved format.
+    try:
+        if rebuild_party_composites(db, job):
+            db.commit()
+    except Exception:  # noqa: BLE001 - can never fail the extraction itself
+        logger.exception("job %s: rebuilding the Combined Description failed", job.reference)
+        db.rollback()
 
 
 @router.post("/jobs/{job_id}/extract", response_model=JobDetailOut)
@@ -13576,7 +13656,7 @@ def _recompute_per_row_custom_field(
         piece_values = {label: _row_values(label) for label in field_labels}
         for key in line_keys:
             pieces = [_composite_piece_value(p, piece_values, key) for p in pieces_cfg]
-            computed[key] = _join_composite_pieces(pieces, separators_cfg)
+            computed[key] = _join_composite_pieces(pieces, separators_cfg, pieces_cfg)
 
     rows: list[JobFieldValue] = []
     for set_index, row_index in field_keys:

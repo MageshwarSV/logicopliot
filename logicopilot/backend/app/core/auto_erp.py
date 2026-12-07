@@ -337,6 +337,15 @@ def maybe_auto_submit(db: Session, job) -> bool:
     from app.core.auto_erp_complete import fill_job_values
 
     filled += fill_job_values(db, job, items=items)
+    # The importer is filled now: the Combined Description takes ITS saved format before anything
+    # is sent (jobs.rebuild_party_composites). A failure leaves the description as it was read.
+    from app.api.v1.jobs import rebuild_party_composites
+
+    try:
+        with db.begin_nested():
+            rebuild_party_composites(db, job)
+    except Exception:  # noqa: BLE001
+        logger.exception("job %s: rebuilding the Combined Description failed", job.reference)
     # Indian Customs Tariff (template switch on): each line's tariff code goes without a tick.
     from app.core.customs_tariff_jobs import auto_apply as _tariff_auto
 
