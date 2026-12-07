@@ -32,7 +32,11 @@ JOB_NO = re.compile(r"\b[A-Z]{2,5}/[A-Z]{1,4}/\d{2,6}/\d{2}-\d{2}\b")
 # and seen on the first real Save (Import Document, ImpDoc.aspx): the Importer box.
 DEFAULT_IDS = {"txtJobNo": "ERP_Job_No", "puOrgName_txtName": "ERP Consignee Name",
                "puOrgAddress_ddlCodeTop": "ERP Importer Address / Branch Code"}
-HEADER_IDS = {"puQuotationPopup_txtName": "quotation_name", "puOrgAddress_ddlCodeTop": "quotation_branch"}
+# The Quotation box shows the quotation NUMBER ("1"; internal id in puQuotationPopup_hdnId), not its
+# name - seen on the second real Save, 7 Dec 2026. So it is kept as quotation_no / quotation_id and
+# never as quotation_name (the name the learning uses is not on this screen).
+HEADER_IDS = {"puQuotationPopup_txtName": "quotation_no", "puQuotationPopup_hdnId": "quotation_id"}
+NO_VALUE = {"0", "0 (0)", "select", "-- select --", "--select--"}
 DEFAULT_SAVE_IDS = ["TaskButtons1_dvSave", "TaskButtons1_dvSaveClose"]
 MAX_FIELDS = 2000
 MAX_VALUE = 500
@@ -159,14 +163,14 @@ def map_fields(fields: dict, ids: dict) -> tuple[dict, dict]:
     for vals in fields.values():
         for eid, v in vals.items():
             v = (v or "").strip()
-            if not v:
-                continue
+            if not v or v.lower() in NO_VALUE:
+                continue                     # "0 (0)" = Live IMPEX's "no branch"
             for label in ids.get(eid, []):
                 job.setdefault(label, v)
-            if eid in HEADER_IDS and not v.lower().startswith(("select", "--")):
+            if eid in HEADER_IDS:
                 header.setdefault(HEADER_IDS[eid], v)
-    if not header.get("quotation_name"):
-        header = {}          # a branch alone is the importer's branch, not a quotation
+    if not header.get("quotation_no"):
+        header = {}
     return job, header
 
 
