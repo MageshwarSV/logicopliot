@@ -61,17 +61,19 @@ def test_save_becomes_evidence_and_a_seen_snapshot_for_learning(client, db_sessi
               erp_captured={"ERP_Job_No": {"value": "MAA/AI/36484/26-27"}})
     db_session.add(job)
     db_session.commit()
-    fields = {"top": {"txtJobNo": "MAA/AI/36484/26-27", "__VIEWSTATE": "x" * 9000},
+    fields = {"top": {"txtJobNo": "MAA/AI/36484/26-27", "__VIEWSTATE": "x" * 9000, "h_winImportJob_top": "100"},
               "#ifrmInfo": {"puQuotationPopup_txtName": "KUEHNE+NAGEL PVT LTD", "puOrgAddress_ddlCodeTop": "CHENNAI NEW",
-                            "txtOther": "kept raw"}}
+                            "puOrgName_txtName": "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", "txtOther": "kept raw"}}
     out = ex.observe(db_session, d, event="save", erp_job_no=None, page="/Jobs/AirImport.aspx", fields=fields)
     assert out["erp_job_no"] == "MAA/AI/36484/26-27" and out["cargora_job"] is True and out["snapshot"]
     obs = db_session.query(ErpObservation).one()
-    assert "__VIEWSTATE" not in obs.fields["top"] and obs.fields["#ifrmInfo"]["txtOther"] == "kept raw"
+    assert "__VIEWSTATE" not in obs.fields["top"] and "h_winImportJob_top" not in obs.fields["top"]
+    assert obs.fields["#ifrmInfo"]["txtOther"] == "kept raw"
     snap = db_session.get(ErpJobSnapshot, out["snapshot"])
     assert snap.kind == "seen" and snap.fields["header"] == {"quotation_name": "KUEHNE+NAGEL PVT LTD",
                                                                "quotation_branch": "CHENNAI NEW"}
     assert snap.fields["job"]["ERP Importer Address / Branch Code"] == "CHENNAI NEW"
+    assert snap.fields["job"]["ERP Consignee Name"] == "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED"
     # a second Save updates the same snapshot, never a new one; robot logic ("final") is untouched
     ex.observe(db_session, d, event="save", erp_job_no="MAA/AI/36484/26-27", page="", fields=fields)
     assert db_session.query(ErpJobSnapshot).filter(ErpJobSnapshot.kind == "seen").count() == 1
@@ -96,3 +98,9 @@ def test_manual_erp_job_is_kept_as_evidence_only(client, db_session):
                      fields={"top": {"txtJobNo": "BLR/SE/2111/26-27"}})
     assert out["cargora_job"] is False and out["snapshot"] is None
     assert db_session.query(ErpObservation).filter(ErpObservation.erp_job_no == "BLR/SE/2111/26-27").count() == 1
+
+
+def test_branch_without_a_quotation_is_not_a_quotation():
+    job, header = ex.map_fields({"#ifrmInfo": {"puOrgAddress_ddlCodeTop": "ORAGADAM (8)", "puQuotationPopup_txtName": ""}},
+                                {"puOrgAddress_ddlCodeTop": ["ERP Importer Address / Branch Code"]})
+    assert header == {} and job == {"ERP Importer Address / Branch Code": "ORAGADAM (8)"}
