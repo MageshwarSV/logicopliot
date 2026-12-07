@@ -60,6 +60,8 @@ class TrackedContainer(Base, _Stamps):
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     fail_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    terminal_site: Mapped[str] = mapped_column(String(30), nullable=False, default="")   # the terminal seen for it
+    stage_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Shipment(Base, _Stamps):

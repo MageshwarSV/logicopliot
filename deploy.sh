@@ -29,6 +29,9 @@
 #   RUN_WHATSAPP=1     this server runs the WhatsApp BI worker (logicopilot/whatsapp-worker/,
 #                      pm2 app <prefix>-whatsapp). Needs REDIS_URL, WHATSAPP_WORKER_SECRET and
 #                      WHATSAPP_BACKEND_URL in backend/.env.
+#   RUN_TRACKING=1     this server runs the Container Tracking worker (logicopilot/tracking/backend/
+#                      worker.py, pm2 app <prefix>-tracking). Needs TRACKING_DATABASE_URL and
+#                      REDIS_URL in backend/.env, and Playwright Chromium (as the ERP robot).
 #
 set -euo pipefail
 
@@ -63,6 +66,7 @@ RUN_MIGRATIONS="${RUN_MIGRATIONS:-1}"
 BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
 BUILD_FRONTEND="${BUILD_FRONTEND:-1}"
 RUN_WHATSAPP="${RUN_WHATSAPP:-0}"
+RUN_TRACKING="${RUN_TRACKING:-0}"
 
 # Which pm2 apps THIS checkout owns. Derived from the checkout's own directory name, not
 # hardcoded - /root/logicopilot gives logicopilot-backend/-frontend exactly as before, and
@@ -78,6 +82,7 @@ APP_PREFIX="${APP_PREFIX:-$(basename "$ROOT")}"
 BACKEND_APP="${BACKEND_APP:-$APP_PREFIX-backend}"
 FRONTEND_APP="${FRONTEND_APP:-$APP_PREFIX-frontend}"
 WHATSAPP_APP="${WHATSAPP_APP:-$APP_PREFIX-whatsapp}"
+TRACKING_APP="${TRACKING_APP:-$APP_PREFIX-tracking}"
 CHECK=${1:-}
 
 cd "$ROOT"
@@ -281,6 +286,19 @@ if [ "$RUN_WHATSAPP" = "1" ]; then
   sleep 3
   pm2 list --no-color | grep -E "$WHATSAPP_APP" | sed 's/^/     /'
   cd "$ROOT"
+fi
+
+if [ "$RUN_TRACKING" = "1" ]; then
+  say "Container Tracking worker ($TRACKING_APP)"
+  if pm2 describe "$TRACKING_APP" >/dev/null 2>&1; then
+    pm2 restart "$TRACKING_APP" --update-env >/dev/null
+  else
+    pm2 start worker.py --name "$TRACKING_APP" --cwd "$APP/tracking/backend" \
+      --interpreter "$APP/backend/venv/bin/python" --kill-timeout 15000 >/dev/null
+    pm2 save >/dev/null 2>&1 || true
+  fi
+  sleep 3
+  pm2 list --no-color | grep -E "$TRACKING_APP" | sed 's/^/     /'
 fi
 
 MODELS_AFTER="$(ai_models)"
