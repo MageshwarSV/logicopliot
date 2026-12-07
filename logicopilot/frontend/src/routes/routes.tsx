@@ -44,6 +44,7 @@ import { CustomerListPage } from "../pages/tenant-admin/CustomerListPage";
 import { ZipPasswordsPage } from "../pages/tenant-admin/ZipPasswordsPage";
 import { PrintersPage } from "../pages/tenant-admin/PrintersPage";
 import { WhatsAppReportsPage } from "../pages/tenant-admin/WhatsAppReportsPage";
+import { TrackingPage } from "../modules/tracking/TrackingPage";
 import { MySkillsPage } from "../pages/tenant-admin/MySkillsPage";
 import { DataTransformationPage } from "../pages/super-admin/DataTransformationPage";
 import { DataTransformationDetailPage } from "../pages/super-admin/DataTransformationDetailPage";
@@ -484,6 +485,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["tenant_admin", "operator", "gk2", "manager"]}>
             <MySkillsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tenant-admin/tracking"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
+            <TrackingPage />
           </ProtectedRoute>
         }
       />
