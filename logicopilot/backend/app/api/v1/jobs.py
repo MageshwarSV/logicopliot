@@ -4955,6 +4955,16 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     )
 
 
+@router.get("/erp-error-codes")
+def erp_error_codes(_user: User = Depends(get_current_user)) -> dict:
+    """Every ERP error code: number, where the problem is (the hundreds), meaning and what to do -
+    the job screen's "All error codes" list."""
+    from app.core import failure_codes as fc
+
+    return {"groups": [{"number": n, "label": t} for n, t in sorted(fc.GROUPS.items())],
+            "codes": fc.catalogue()}
+
+
 def _erp_failure_codes(db: Session, job: Job) -> dict:
     """The ERP error code on the job screen (user, 2026-12-07): the code of the run that failed
     NOW (only while the last ERP run failed), and every earlier ERP failure of this job with its
@@ -4963,17 +4973,18 @@ def _erp_failure_codes(db: Session, job: Job) -> dict:
     from app.core import failure_codes as fc
     from app.models.job_failure import JobFailureReport
 
-    out: dict = {"erp_failure_code": None, "erp_failure_label": None, "erp_failure_fix": None,
-                 "erp_failure_history": []}
+    out: dict = {"erp_failure_code": None, "erp_failure_number": None, "erp_failure_label": None,
+                 "erp_failure_fix": None, "erp_failure_history": []}
     try:
         if (job.erp_status or "") in ("failed", "error", "duplicated", "stopped") and job.status != "completed":
             code = fc.classify(job.erp_reason, job.erp_diagnosis)
-            out.update(erp_failure_code=code, erp_failure_label=fc.label(code), erp_failure_fix=fc.fix_text(code))
+            out.update(erp_failure_code=code, erp_failure_number=fc.number(code),
+                       erp_failure_label=fc.label(code), erp_failure_fix=fc.fix_text(code))
         for r in (db.query(JobFailureReport).filter(JobFailureReport.job_id == job.id)
                   .order_by(JobFailureReport.created_at.desc()).limit(10).all()):
             code = fc.classify(r.reason)
             out["erp_failure_history"].append({
-                "at": r.created_at.isoformat() if r.created_at else None, "code": code,
+                "at": r.created_at.isoformat() if r.created_at else None, "code": code, "number": fc.number(code),
                 "label": fc.label(code), "reason": (r.reason or "")[:300]})
     except Exception:  # noqa: BLE001 - a label is never worth failing the job screen over
         logger.exception("job %s: could not code its ERP failures", job.id)

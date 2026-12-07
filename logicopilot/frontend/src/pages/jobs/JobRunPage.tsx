@@ -3967,20 +3967,23 @@ export function JobRunPage() {
           {entryFailed && job.erp_failure_label && (
             <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
               <span className="font-medium">ERP error code:</span>
-              <Pill tone="rose">{job.erp_failure_label}</Pill>
+              <Pill tone="rose">{job.erp_failure_number ? `${job.erp_failure_number} · ` : ""}{job.erp_failure_label}</Pill>
               {job.erp_failure_fix && <span className="text-xs text-slate-500">{job.erp_failure_fix}</span>}
             </div>
           )}
           {(job.erp_failure_history?.length ?? 0) > 0 && (
-            <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span className="font-medium text-slate-600">Earlier ERP failures:</span>
               {job.erp_failure_history!.map((f, i) => (
                 <span key={i} className="inline-flex items-center gap-1" title={f.reason}>
-                  <Pill tone="slate">{f.label}</Pill>
+                  <Pill tone="slate">{f.number ? `${f.number} · ` : ""}{f.label}</Pill>
                   {f.at ? formatDateTime(f.at) : ""}
                 </span>
               ))}
             </div>
+          )}
+          {((entryFailed && job.erp_failure_label) || (job.erp_failure_history?.length ?? 0) > 0) && (
+            <ErpErrorCodeList />
           )}
           {!job.erp_help?.items?.length && liveErpItems.length > 0 && (
             <LiveErpCheck items={liveErpItems} onFix={canEditValues ? fixErpItem : undefined} />
@@ -9771,5 +9774,50 @@ function SupportingDocFileThumb({
         </div>
       )}
     </>
+  );
+}
+
+
+/** "All error codes": every ERP error code with its number and meaning, grouped by where the
+ *  problem is (the hundreds) - so a code on the job can be understood without asking anyone.
+ *  Loaded only when opened. */
+function ErpErrorCodeList() {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<Awaited<ReturnType<typeof jobsApi.getErpErrorCodes>> | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!open || data) return;
+    jobsApi.getErpErrorCodes().then(setData).catch(() => setFailed(true));
+  }, [open, data]);
+  return (
+    <div className="mb-4 text-xs">
+      <button type="button" className="font-medium text-brand-600 hover:underline" onClick={() => setOpen((v) => !v)}>
+        {open ? "Hide error codes" : "All error codes"}
+      </button>
+      {open && (
+        <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
+          {failed && <p className="text-rose-600">Could not load the error codes.</p>}
+          {!data && !failed && <p className="text-slate-500">Loading...</p>}
+          {data?.groups.map((g) => {
+            const codes = data.codes.filter((c) => Math.floor(c.number / 100) * 100 === g.number);
+            if (!codes.length) return null;
+            return (
+              <div key={g.number} className="mb-2 last:mb-0">
+                <p className="font-semibold text-slate-700">{g.number === 900 ? "900" : `${g.number / 100}xx`} - {g.label}</p>
+                <ul className="mt-1 space-y-0.5">
+                  {codes.map((c) => (
+                    <li key={c.code} className="flex gap-2 text-slate-600">
+                      <span className="w-8 shrink-0 font-mono font-semibold text-slate-800">{c.number}</span>
+                      <span className="font-medium text-slate-700">{c.label}</span>
+                      <span className="text-slate-500">- {c.fix}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

@@ -162,7 +162,8 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 - After fixing, **Retry & Proceed** runs the approval again. GK1 can retry a failed run; GK2
   can retry from its own screen. No admin step is needed in between.
 - **ERP error code on the job.** While the last ERP run is failed, the job shows its **ERP error
-  code** (Production Support's failure codes - e.g. "ERP refused a value") with what to fix. Every
+  code** - its number and meaning, e.g. **101 · ERP refused a value** (Production Support's
+  failure codes; numbers in the support page) - with what to fix, and an **All error codes** list. Every
   earlier ERP failure of the job is listed as **Earlier ERP failures** with its code and time - it
   stays after the job went through. Coded live from the failure reason, never stored.
 - **A job number means success.** The Air and Sea Import scripts read the ERP Job No right after

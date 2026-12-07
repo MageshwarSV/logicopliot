@@ -258,6 +258,7 @@ def _issues(db: Session, include_handled: bool = False) -> list[dict]:
             # Self-healing level 2: the kind of failure and what to do about it.
             "failure_code": j.failure_code if kind == "erp_failed" else None,
             "failure_label": _fc.label(j.failure_code) if kind == "erp_failed" and j.failure_code else None,
+            "failure_number": _fc.number(j.failure_code) if kind == "erp_failed" and j.failure_code else None,
             "failure_fix": _fc.fix_text(j.failure_code) if kind == "erp_failed" and j.failure_code else None,
             "auto_retry": kind == "erp_failed" and _fc.is_temporary(j.failure_code),
             "can_retry_extraction": kind == "extraction_failed",
