@@ -8,7 +8,7 @@ import { apiError } from "../../api/onboardingTemplate";
 import { Button } from "../../components/ui/Button";
 import { DataTable } from "../../components/ui/DataTable";
 import { StatCard } from "../../components/ui/Card";
-import { DateRangeFilter, FilterBar } from "../../components/ui/FilterBar";
+import { DateRangeFilter, FilterBar, FilterSelect } from "../../components/ui/FilterBar";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { formatDateTime } from "../../utils/dateTime";
 import { presetRange } from "../../utils/dateRanges";
@@ -50,15 +50,17 @@ export function CoverageReport({ tenantId, onSynced }: {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [preset, setPreset] = useState("custom");
+  const [branch, setBranch] = useState("");
+  const [stream, setStream] = useState("");
   const [error, setError] = useState("");
-  const load = (f = from, t = to) => api.getCoverage(tenantId, f, t)
+  const load = (f = from, t = to, b = branch, s = stream) => api.getCoverage(tenantId, f, t, b, s)
     .then((x) => { setD(x); setFrom(x.from); setTo(x.to); setError(""); onSynced?.(x.last_read ? formatDateTime(x.last_read) : "not yet"); })
     .catch((e) => setError(apiError(e, "Could not load the coverage report.")));
   // Opens on This Month (the 1st to today).
   useEffect(() => {
-    setD(null); setPreset("this_month");
+    setD(null); setPreset("this_month"); setBranch(""); setStream("");
     const [f, t] = presetRange("this_month")!;
-    void load(f, t);
+    void load(f, t, "", "");
   }, [tenantId]);          // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -66,6 +68,18 @@ export function CoverageReport({ tenantId, onSynced }: {
       <FilterBar>
         <DateRangeFilter inline from={from} to={to} preset={preset}
           onChange={(f, t, p) => { setPreset(p); if (p !== "custom") void load(f, t); else { setFrom(f); setTo(t); } }} />
+        <label className="flex items-center gap-2 text-sm font-semibold text-ink">Branch
+          <FilterSelect className="w-32" value={branch} onChange={(e) => { setBranch(e.target.value); void load(from, to, e.target.value, stream); }}>
+            <option value="">All</option>
+            {(d?.branches ?? []).map((b) => <option key={b} value={b}>{b}</option>)}
+          </FilterSelect>
+        </label>
+        <label className="flex items-center gap-2 text-sm font-semibold text-ink">Shipment type
+          <FilterSelect className="w-40" value={stream} onChange={(e) => { setStream(e.target.value); void load(from, to, branch, e.target.value); }}>
+            <option value="">All</option>
+            {(d?.streams ?? []).map((s) => <option key={s} value={s}>{s}</option>)}
+          </FilterSelect>
+        </label>
         <Button onClick={() => load()}>Show</Button>
         {d?.latest && <button type="button" className="text-sm font-semibold text-brand-600 hover:text-brand-700" onClick={() => { setPreset("custom"); void load(d.latest!, d.latest!); }}>Latest day ({d.latest})</button>}
         {!onSynced && d && <span className="ml-auto self-center text-xs text-slate-500">Last synced: {d.last_read ? formatDateTime(d.last_read) : "not yet"} · updates every morning and midday</span>}
@@ -80,7 +94,7 @@ export function CoverageReport({ tenantId, onSynced }: {
             <StatCard tinted tone="brand" icon={<Zap className="h-6 w-6" />} label="Created by Cargora" value={d.cargora} badge={<span className="text-brand-700">{d.share}%</span>} />
             <StatCard tinted tone="accent" icon={<Hand className="h-6 w-6" />} label="Typed by hand" value={d.gap} badge={<span className="text-accent-700">{pct(d.gap, d.total)}%</span>} />
             <StatCard tinted tone="violet" icon={<Users className="h-6 w-6" />} label="Clients never on Cargora" value={`${num(d.clients_never)} of ${num(d.clients_total)}`} />
-            <StatCard tinted tone="emerald" icon={<Target className="h-6 w-6" />} label="Reached Cargora" value={d.cargora_received} />
+            <StatCard tinted tone="emerald" icon={<Target className="h-6 w-6" />} label={d.filtered ? "Reached Cargora (all branches & types)" : "Reached Cargora"} value={d.cargora_received} />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
@@ -93,9 +107,10 @@ export function CoverageReport({ tenantId, onSynced }: {
             <div className={`${card} overflow-x-auto`}>
               <SectionHeading icon={<Users />} title="Clients - most typed by hand first" className="mb-2" />
               <table className="w-full text-sm">
-                <thead><tr className="bg-slate-50 text-left"><th className={`${th} rounded-l-lg`}>Client</th><th className={`${th} text-right`}>In ERP</th><th className={`${th} text-right`}>Cargora</th><th className={`${th} text-right`}>By hand</th><th className={`${th} rounded-r-lg text-right`}>Share</th></tr></thead>
-                <tbody>{d.by_client.slice(0, 20).map((c) => (
+                <thead><tr className="bg-slate-50 text-left"><th className={`${th} w-12 rounded-l-lg text-right`}>Sl. No.</th><th className={th}>Client</th><th className={`${th} text-right`}>In ERP</th><th className={`${th} text-right`}>Cargora</th><th className={`${th} text-right`}>By hand</th><th className={`${th} rounded-r-lg text-right`}>Share</th></tr></thead>
+                <tbody>{d.by_client.slice(0, 20).map((c, i) => (
                   <tr key={c.name} className="border-t border-slate-100">
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-500">{i + 1}</td>
                     <td className="max-w-[18rem] truncate px-3 py-2" title={c.name}>{c.name}</td><td className="px-3 text-right tabular-nums">{num(c.erp)}</td>
                     <td className="px-3 text-right font-semibold tabular-nums text-brand-700">{num(c.cargora)}</td><td className="px-3 text-right font-semibold tabular-nums text-accent-600">{num(c.gap)}</td>
                     <td className="px-3 text-right"><Pill c={c.cargora} t={c.erp} /></td></tr>))}</tbody>
