@@ -53,6 +53,7 @@ from app.core.extraction import (
     closer_to_total,
     document_total,
     rows_fall_short,
+    rows_overshoot,
     rows_from_turned_pages,
     rows_page_by_page,
     rows_value,
@@ -11673,9 +11674,16 @@ def run_extraction(
             # away. Deliberately OUTSIDE the retry above, so a single-page document that reads
             # short is caught too - production has four of those, each with one line against a
             # whole invoice.
+            # `extracted`, NOT all_values: a document's lines are checked against the total
+            # THAT document prints. all_values is keyed by label across every document on the
+            # job, so a packing list's rows were being measured against the invoice's total,
+            # found short, and read again page by page - a second full set of lines on top of
+            # the invoice's own. That is what made JOB-2BE49C read 138% of its invoice and
+            # JOB-D8E802 155%. A document that prints no total of its own is simply never
+            # checked, which is exactly right for a packing list.
             if (used_vision and image_paths and not is_standalone_group
-                    and rows_fall_short(rows, all_values)):
-                printed = document_total(all_values)
+                    and rows_fall_short(rows, extracted)):
+                printed = document_total(extracted)
                 logger.warning(
                     "job %s, %s: the lines add up to %.2f but the document says %.2f - "
                     "reading it a page at a time", job.reference, tdoc.name,
@@ -11683,16 +11691,26 @@ def run_extraction(
                 by_page = rows_page_by_page(
                     image_paths, row_specs, model=model_override,
                     tenant_id=job.tenant_id, doc_text=ocr_text)
-                rows = closer_to_total(by_page, rows, all_values)
+                rows = closer_to_total(by_page, rows, extracted)
                 # Still short, and now it has been asked every way there is. Say so loudly: a
                 # half-read invoice looks exactly like a whole one on the job screen, and that
                 # is how 15 lines of 43 reached a customer.
-                if rows_fall_short(rows, all_values):
+                if rows_fall_short(rows, extracted):
                     logger.error(
                         "job %s, %s: LINES DO NOT ADD UP - %d row(s) worth %.2f against the "
                         "%.2f this document prints (%.0f%%). Products are missing from this "
                         "job.", job.reference, tdoc.name, len(rows), rows_value(rows),
                         printed, 100 * rows_value(rows) / printed if printed else 0)
+                elif rows_overshoot(rows, extracted):
+                    # The rescue read landed NEARER the printed total but past it, which means
+                    # it has read some lines twice. Nearer is still the better of the two, so
+                    # it is kept - but a declaration carrying doubled lines is as wrong as one
+                    # missing them, and nobody would see it otherwise.
+                    logger.error(
+                        "job %s, %s: LINES ADD UP TO MORE THAN THE DOCUMENT PRINTS - %d row(s) "
+                        "worth %.2f against %.2f (%.0f%%). Some lines have been read twice.",
+                        job.reference, tdoc.name, len(rows), rows_value(rows), printed,
+                        100 * rows_value(rows) / printed if printed else 0)
                 else:
                     logger.warning(
                         "job %s, %s: a page at a time settled it - %d row(s) worth %.2f "

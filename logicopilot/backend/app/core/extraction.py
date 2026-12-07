@@ -1144,6 +1144,20 @@ def rows_fall_short(rows: list[dict], values: dict) -> bool:
     return rows_value(rows) < printed * ROWS_VALUE_FLOOR
 
 
+def rows_overshoot(rows: list[dict], values: dict) -> bool:
+    """Do these rows add up to materially MORE than the document says they should?
+
+    Past the printed total means lines have been read twice - a page-by-page rescue can
+    return the same table from two pages, and a combined invoice/packing list can have its
+    lines claimed by both slots. A declaration carrying doubled lines is as wrong as one
+    missing them, so this is reported, not quietly accepted.
+    """
+    printed = document_total(values)
+    if printed <= 0:
+        return False
+    return rows_value(rows) > printed * (2 - ROWS_VALUE_FLOOR)
+
+
 def closer_to_total(a: list[dict], b: list[dict], values: dict) -> list[dict]:
     """Of two reads of one document, whichever lands nearer the total it prints.
 

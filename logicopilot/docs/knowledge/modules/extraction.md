@@ -239,6 +239,16 @@ It was twice withdrawn as the default because it does not find the same lines tw
 against the document's own total it no longer has to: it only has to beat what it replaces,
 and it is thrown away when it does not.
 
+**Each document is checked against the total IT prints**, not against the job's. The job's
+field values are keyed by label across every document on it, so checking a packing list's
+rows against the invoice's total made the packing list look short, sent it to be read page by
+page, and laid a second full set of lines on top of the invoice's own - JOB-2BE49C came out at
+138% of its invoice and JOB-D8E802 at 155%. A document that prints no total of its own is
+never checked at all, which is right for a packing list.
+
+A read that lands past the printed total is still kept when it is the nearer of the two, but
+it is reported: doubled lines on a declaration are as wrong as missing ones.
+
 When the lines STILL do not add up, the log says so at ERROR with the shortfall as a
 percentage. That matters more than any retry: a half-read invoice looks exactly like a whole
 one on the job screen, which is how 15 lines of 43 reached a customer. Showing it there needs

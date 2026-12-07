@@ -70,3 +70,19 @@ def test_overshooting_the_total_is_not_rewarded():
 
 def test_with_no_printed_total_the_fuller_read_wins():
     assert closer_to_total([_line("5.00")], [], {}) == [_line("5.00")]
+
+
+def test_a_read_past_the_printed_total_is_an_overshoot():
+    """JOB-2BE49C read 138% of its invoice: the packing list's rows were checked against the
+    INVOICE's total, judged short, re-read page by page, and added on top."""
+    from app.core.extraction import rows_overshoot
+    values = {"Product Value": "1000.00"}
+    assert rows_overshoot([_line("1385.00")], values)
+    assert not rows_overshoot([_line("1000.00")], values)
+    assert not rows_overshoot([_line("1020.00")], values)     # 2% over is rounding
+    assert not rows_overshoot([_line("500.00")], values)
+
+
+def test_a_document_printing_no_total_can_never_overshoot():
+    from app.core.extraction import rows_overshoot
+    assert not rows_overshoot([_line("99999.00")], {})
