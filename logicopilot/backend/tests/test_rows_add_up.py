@@ -86,3 +86,10 @@ def test_a_read_past_the_printed_total_is_an_overshoot():
 def test_a_document_printing_no_total_can_never_overshoot():
     from app.core.extraction import rows_overshoot
     assert not rows_overshoot([_line("99999.00")], {})
+
+
+def test_the_page_by_page_rescue_is_off():
+    """It finds lines but returns some of them twice - JOB-2BE49C came to 128% of its invoice
+    and JOB-845C0E to 126%. The CHECK stays on; only the rescue is off."""
+    from app.core.extraction import ROWS_RESCUE_PAGE_BY_PAGE
+    assert ROWS_RESCUE_PAGE_BY_PAGE is False

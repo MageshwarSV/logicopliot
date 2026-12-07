@@ -220,10 +220,20 @@ Half an invoice is not a short read, it is a wrong declaration. Use this share w
 any change to the row read.
 
 **The check now runs on every job.** After the row read, the line amounts are added up and
-compared with the total the document prints (`rows_fall_short`). Short of it, the pages are
-read **one at a time** and whichever read lands nearer the printed total is kept
-(`closer_to_total`). Overshooting is not rewarded - a read past the total has begun inventing
-or double-counting lines.
+compared with the total the document prints (`rows_fall_short`), and a read that is short -
+or past it - is reported at ERROR.
+
+**The page-by-page rescue is OFF** (`ROWS_RESCUE_PAGE_BY_PAGE = False`), and it is off because
+it was measured, not because it was never tried. Reading the pages one at a time when a read
+falls short does find lines - JOB-2BE49C went from 11 products to 98 - but it returns some of
+them twice: those 98 add up to 538,951 against the 421,119 the invoice prints (128%), and
+JOB-845C0E came to 126%. The extra lines are not a second document slot claiming the same
+pages; they are one invoice's own lines read twice, because a page carries part of a table the
+page before it already carried.
+
+Lines counted twice on a declaration are as wrong as lines missing, and a job that LOOKS full
+is more dangerous than one that is visibly sparse - nobody goes looking at a full-looking job.
+Switch the rescue back on when the page-by-page read stops returning a line twice.
 
 This is what makes a page-at-a-time read usable at last. It finds lines a single call never
 returns - on JOB-2BE49C's 7-page invoice, the same pages minutes apart:

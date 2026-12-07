@@ -1103,6 +1103,23 @@ ROW_TOTAL_LABELS = ("Product Value",)
 #: little, and a read that is 3% out is not the failure this guards against - the failures
 #: measured run from 64% down to 1%.
 ROWS_VALUE_FLOOR = 0.97
+#: Whether a read that falls short of the document's printed total is rescued by reading the
+#: pages one at a time. **OFF**, and measured off.
+#:
+#: The rescue does find lines - JOB-2BE49C went from 11 products to 98 - but it does not stop
+#: at the right ones. Those 98 add up to 538,951 against the 421,119 the invoice prints
+#: (128%), and JOB-845C0E came to 126%. The extra lines are not from a second document slot;
+#: they are the same lines read twice inside one invoice, because a page carries a table the
+#: page before it already carried part of.
+#:
+#: Lines counted twice on a customs declaration are as wrong as lines missing, and a job that
+#: LOOKS full is more dangerous than one that is visibly sparse - nobody goes looking.
+#:
+#: Turning this off does NOT turn the check off. A read that is short, or over, is still
+#: reported at ERROR, and that is the part that was actually missing: until now a half-read
+#: invoice looked exactly like a whole one, which is how 15 lines of 43 reached a customer.
+#: Switch this back on when the page-by-page read stops returning a line twice.
+ROWS_RESCUE_PAGE_BY_PAGE = False
 
 
 def _money(value) -> float:

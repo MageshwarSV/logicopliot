@@ -54,6 +54,7 @@ from app.core.extraction import (
     document_total,
     rows_fall_short,
     rows_overshoot,
+    ROWS_RESCUE_PAGE_BY_PAGE,
     rows_from_turned_pages,
     rows_page_by_page,
     rows_value,
@@ -11684,17 +11685,18 @@ def run_extraction(
             if (used_vision and image_paths and not is_standalone_group
                     and rows_fall_short(rows, extracted)):
                 printed = document_total(extracted)
-                logger.warning(
-                    "job %s, %s: the lines add up to %.2f but the document says %.2f - "
-                    "reading it a page at a time", job.reference, tdoc.name,
-                    rows_value(rows), printed)
-                by_page = rows_page_by_page(
-                    image_paths, row_specs, model=model_override,
-                    tenant_id=job.tenant_id, doc_text=ocr_text)
-                rows = closer_to_total(by_page, rows, extracted)
-                # Still short, and now it has been asked every way there is. Say so loudly: a
-                # half-read invoice looks exactly like a whole one on the job screen, and that
-                # is how 15 lines of 43 reached a customer.
+                if ROWS_RESCUE_PAGE_BY_PAGE:
+                    logger.warning(
+                        "job %s, %s: the lines add up to %.2f but the document says %.2f - "
+                        "reading it a page at a time", job.reference, tdoc.name,
+                        rows_value(rows), printed)
+                    by_page = rows_page_by_page(
+                        image_paths, row_specs, model=model_override,
+                        tenant_id=job.tenant_id, doc_text=ocr_text)
+                    rows = closer_to_total(by_page, rows, extracted)
+                # Say so loudly either way. This is the part that was missing: a half-read
+                # invoice looks exactly like a whole one on the job screen, and that is how 15
+                # lines of 43 reached a customer.
                 if rows_fall_short(rows, extracted):
                     logger.error(
                         "job %s, %s: LINES DO NOT ADD UP - %d row(s) worth %.2f against the "
