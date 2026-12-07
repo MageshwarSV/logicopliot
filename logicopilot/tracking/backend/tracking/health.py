@@ -70,7 +70,10 @@ def customer(s: Session, tenant_id: str) -> dict:
 
 
 def prune(s: Session) -> int:
-    """Site checks older than KEEP_CHECKS_DAYS go (events and write-backs are kept)."""
+    """Site checks older than KEEP_CHECKS_DAYS and phone alerts older than alerts.KEEP_DAYS go (events and
+    write-backs are kept)."""
+    from tracking import alerts
+
     n = s.query(SiteCheck).filter(SiteCheck.created_at < rules.now() - timedelta(days=KEEP_CHECKS_DAYS)).delete()
     s.commit()
-    return n
+    return n + alerts.prune(s, rules.now())

@@ -12,6 +12,7 @@ site_checks          every site check: site, result, time taken, error (health +
 erp_writebacks       what to write into the ERP (IGM no./date, inward ...): only into an EMPTY box;
                      pending | done | skipped | mismatch | failed
 tenant_settings      Container tracking on / off per customer (off by default)
+alerts               phone alerts (T11): one row per (customer, key) = never sent twice; who it went to
 """
 from __future__ import annotations
 
@@ -164,3 +165,26 @@ class TenantSettings(Base, _Stamps):
     # ERP write-back (T6): {"targets": {field: [Cargora label | "#element-id", ...]}, "date_format": "%d-%b-%Y"}
     # None = writeback.DEFAULTS. Which ERP box each found value goes into, and how the ERP writes dates.
     writeback: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class Alert(Base, _Stamps):
+    """A phone alert (T11) - tracking decides WHAT to say (alerts.py), the host decides WHO gets it and
+    sends it. key unique per customer = each alert once (e.g. "igm:<shipment>:<igm no>", "summary:<day>").
+    status: pending | sent | no_owner | no_phone | failed. owner_id = the host's user id it was meant for."""
+
+    __tablename__ = "alerts"
+    __table_args__ = (UniqueConstraint("tenant_id", "key", name="uq_alert_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(160), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)        # igm | no_be | late_igm | attention | mismatch | summary
+    shipment_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    erp_job_no: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    cargora_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    title: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="pending", index=True)
+    owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    sent_to: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

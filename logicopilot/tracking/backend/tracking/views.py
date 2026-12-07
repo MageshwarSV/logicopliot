@@ -54,7 +54,7 @@ def rows_for(s: Session, tenant_id: str) -> list[dict]:
         ev = next((igm[tc.id] for _, tc in boxes if tc.id in igm), None)
         arrived = any(tc.id in inward for _, tc in boxes)
         out.append({
-            "id": sh.id, "erp_job_no": sh.erp_job_no, "party_name": sh.party_name, "mbl_no": sh.mbl_no,
+            "id": sh.id, "erp_job_no": sh.erp_job_no, "cargora_job_id": sh.cargora_job_id, "party_name": sh.party_name, "mbl_no": sh.mbl_no,
             "hbl_no": sh.bl_no, "pod_code": sh.pod_code, "vessel": sh.vessel, "source": sh.source,
             "eta": _iso(sh.eta), "eta_source": sh.eta_source, "stage": stage, "status": sh.status,
             "group": "stopped" if sh.status == "stopped" else GROUP.get(stage, "igm"),

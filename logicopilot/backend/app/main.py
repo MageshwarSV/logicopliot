@@ -448,6 +448,24 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start tracking intake")
 
     @app.on_event("startup")
+    def _start_operator_alerts() -> None:
+        """Container Tracking phone alerts (app/core/operator_app.py): each new alert to the job's
+        operator's phone, the managers' daily summary, quiet 10 PM - 7 AM. Worker process only,
+        singleton; nothing where the tracking database is not set up."""
+        from app.core.config import get_settings as _gs
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not _gs().tracking_database_url or not runs("mail") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.operator_app import start_loop
+
+            start_loop()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start operator alerts")
+
+    @app.on_event("startup")
     def _start_api_cost_scheduler() -> None:
         """Nightly OpenAI cost collection (app/core/api_cost.py) - worker process only, singleton,
         and only where API_COST_RECORDING is on."""
