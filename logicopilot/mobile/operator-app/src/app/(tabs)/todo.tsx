@@ -6,7 +6,7 @@ import { Animated, FlatList, Linking, PanResponder, Pressable, RefreshControl, T
 
 import { api, webUrl } from "../../lib/api";
 import type { Todo, TodoJob } from "../../lib/types";
-import { Card, Chip, Empty, ErrorLine, agoIso, s, useColors, when } from "../../lib/ui";
+import { Card, Chip, Empty, ErrorLine, agoIso, s, shortClient, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 const SWIPE_AT = 110;          // px to the right that counts as "sent"
@@ -40,7 +40,7 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
             <Text selectable style={[s.h2, { color: c.text, flexShrink: 1 }]}>{j.erp_job_no}</Text>
             <Text style={{ color: old ? c.amber : c.sub, fontSize: 12 }}>{agoIso(j.in_erp_at)}</Text>
           </View>
-          <Text style={{ color: c.text, marginTop: 4 }} numberOfLines={1}>{j.client || "Client not read"}</Text>
+          <Text style={{ color: c.text, marginTop: 4 }} numberOfLines={1}>{shortClient(j.client) || "Client not read"}</Text>
           <Text style={{ color: c.sub, marginTop: 2, fontSize: 13 }} numberOfLines={1}>
             {[j.stream, j.invoice_no && `Inv ${j.invoice_no}`, sees_all && j.owner].filter(Boolean).join(" · ")}
           </Text>
@@ -55,7 +55,7 @@ function Stopped({ j }: { j: TodoJob }) {
   return (
     <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))}>
       <Card tone="red">
-        <Text style={[s.h2, { color: c.text }]}>⚠ {j.client || j.reference}</Text>
+        <Text style={[s.h2, { color: c.text }]}>⚠ {shortClient(j.client) || j.reference}</Text>
         <Text style={{ color: c.sub, marginTop: 2, fontSize: 13 }}>{[j.stream, j.reference].filter(Boolean).join(" · ")}</Text>
         <Text style={{ color: c.red, marginTop: 6 }}>{j.reason}</Text>
         <Text style={{ color: c.sub, marginTop: 4, fontSize: 11 }}>Tap to open on the website</Text>
@@ -155,7 +155,7 @@ export default function TodoScreen() {
                 <Text selectable style={[s.h2, { color: c.text, flexShrink: 1 }]}>{j.erp_job_no}</Text>
                 <Pressable onPress={() => void mark(j, false)} hitSlop={8}><Text style={{ color: c.brand, fontWeight: "700" }}>Undo</Text></Pressable>
               </View>
-              <Text style={{ color: c.text, marginTop: 4 }} numberOfLines={1}>{j.client}</Text>
+              <Text style={{ color: c.text, marginTop: 4 }} numberOfLines={1}>{shortClient(j.client)}</Text>
               <Text style={{ color: c.sub, marginTop: 2, fontSize: 12 }}>Sent {when(j.checklist_sent_at)}{data?.sees_all && j.owner ? ` · ${j.owner}` : ""}</Text>
             </Card>
           )}

@@ -4,7 +4,7 @@ import { FlatList, Linking, Pressable, RefreshControl, Text, TextInput, View } f
 
 import { webUrl } from "../../lib/api";
 import type { ShipmentItem, Shipments } from "../../lib/types";
-import { BE_LABEL, Card, Chip, Empty, ErrorLine, agoIso, day, s, useColors } from "../../lib/ui";
+import { BE_LABEL, Card, Chip, Empty, ErrorLine, agoIso, day, s, shortClient, useColors } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 const GROUPS: { key: string; label: string }[] = [
@@ -31,7 +31,7 @@ function Row({ r }: { r: ShipmentItem }) {
           <Text style={[s.h2, { color: c.text, flexShrink: 1 }]}>{r.erp_job_no || r.hbl_no || r.mbl_no}</Text>
           {r.needs_be && <Chip label="No BE" tone="red" />}
         </View>
-        {!!r.party_name && <Text style={{ color: c.sub, marginTop: 2 }}>{r.party_name}</Text>}
+        {!!r.party_name && <Text style={{ color: c.sub, marginTop: 2 }} numberOfLines={1}>{shortClient(r.party_name)}</Text>}
         <Text style={{ color: c.text, marginTop: 6 }}>{STAGE[r.stage] ?? r.stage}</Text>
         {!!r.igm_no && (
           <Text style={{ color: c.sub, marginTop: 2 }}>

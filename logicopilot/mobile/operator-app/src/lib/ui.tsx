@@ -130,3 +130,19 @@ export function day(iso: string | null | undefined): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleDateString("en-IN", { timeZone: IST, day: "2-digit", month: "short", year: "numeric" });
 }
+
+// A client's name, short and readable for a phone line: legal words (Private Limited, Pvt Ltd, LLP...)
+// left out, AND as &, and an ALL-CAPS name in normal capitals.
+// "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED" -> "Nokia Solutions & Networks India".
+const LEGAL = /\b(private|pvt|limited|ltd|llp|inc|incorporated|co|company|corporation|corp|plc|gmbh)\b\.?/gi;
+const KEEP_UPPER = new Set(["INDIA", "USA", "UK", "UAE"].map((w) => w.toLowerCase()));
+export function shortClient(name: string | null | undefined): string {
+  const caps = !!name && name === name.toUpperCase();
+  let n = (name ?? "").replace(/\(\s*i\s*\)/gi, "India").replace(/privatelimited/gi, "Private Limited");
+  n = n.replace(LEGAL, " ").replace(/\s+and\s+/gi, " & ").replace(/[.,\s]+$/g, "").replace(/\s{2,}/g, " ").trim();
+  if (n && caps) {
+    n = n.toLowerCase().replace(/\b([a-z])([a-z]*)/g, (_m, a: string, b: string) =>
+      (a + b).length <= 3 && !KEEP_UPPER.has(a + b) ? (a + b).toUpperCase() : a.toUpperCase() + b);
+  }
+  return n || (name ?? "");
+}
