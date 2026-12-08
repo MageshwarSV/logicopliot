@@ -118,7 +118,7 @@ export function SettingsPage() {
   const [adminKeyError, setAdminKeyError] = useState<string | null>(null);
   const [adminKeySaved, setAdminKeySaved] = useState(false);
   const [engineInput, setEngineInput] =
-    useState<systemSettingsApi.SystemSettings["extraction_engine"]>("ocr_gpt4o_mini");
+    useState<systemSettingsApi.SystemSettings["extraction_engine"]>("document_text");
   const [busyEngine, setBusyEngine] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [engineSaved, setEngineSaved] = useState(false);

@@ -49,6 +49,17 @@ from app.core.page_turn import turn_document, turns_for, turns_for_whole
 from app.core.custom_page_filter import filter_pages_with_custom, get_active_custom_filter_texts
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
+    better_rows,
+    closer_to_total,
+    document_total,
+    rows_fall_short,
+    rows_overshoot,
+    ROWS_RESCUE_PAGE_BY_PAGE,
+    rows_from_turned_pages,
+    rows_page_by_page,
+    rows_value,
+    extract_returnable_rows_from_images,
+    rows_look_thin,
     compare_values,
     extract_document_fields,
     field_spec,
@@ -8646,6 +8657,7 @@ def delete_job_document_row(
 CLASSIFY_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 # Any other image (TIFF, BMP, GIF, WebP ...) becomes a PDF first - app/core/image_convert.py.
 from app.core.image_convert import CONVERT_EXTS as _IMAGE_CONVERT_EXTS  # noqa: E402
+from app.core.extraction_engines import reads_page_images
 # Word/Excel files are converted to PDF before classification ever sees them (see
 # app.core.office_convert) - accepted at the upload boundary alongside CLASSIFY_EXTS, but never
 # themselves passed to the classifier.
@@ -11233,7 +11245,7 @@ def run_extraction(
             _multi = [m for m in _t.marks if m.is_multi_value]
             _fields = _fold(_t.id, [field_spec(m, inline_format=True) for m in _single])
             _excel = getattr(_d, "source_kind", "pdf") == "excel"
-            _force = extraction_engine == "gpt5_mini_vision" and not _excel
+            _force = reads_page_images(extraction_engine) and not _excel
             _vision = _force or (not _text.strip() and not _excel)
             _model = vision_engine_model if _force else None
             _imgs: list = [] if _excel else [_job_doc_dir(_d.id) / "pages" / f"page_{p}.png"
@@ -11311,7 +11323,7 @@ def run_extraction(
         # engine was deliberately chosen.
         is_excel_doc = getattr(jd, "source_kind", "pdf") == "excel"
         # Never vision for an Excel sheet: it has no page image, and its text is exact.
-        engine_forces_vision = extraction_engine == "gpt5_mini_vision" and not is_excel_doc
+        engine_forces_vision = reads_page_images(extraction_engine) and not is_excel_doc
         used_vision = engine_forces_vision or (not ocr_text.strip() and not is_excel_doc)
         model_override = vision_engine_model if engine_forces_vision else None
         # Computed unconditionally (cheap - just a filesystem check): the row cross-check below
@@ -11329,7 +11341,7 @@ def run_extraction(
             )
         elif engine_forces_vision:
             logger.info(
-                "job doc %s (%s): extraction_engine=gpt5_mini_vision — reading %d page "
+                "job doc %s (%s): extraction engine reads the page images — reading %d page "
                 "image(s) directly with %s, regardless of whether OCR text is available",
                 jd.id, tdoc.name, len(image_paths), vision_engine_model,
             )
@@ -11716,6 +11728,145 @@ def run_extraction(
                         "a real standalone container number",
                         tdoc.name, before - len(rows),
                     )
+            # ASK AGAIN WHEN THE READ CAME BACK POOR. The model does not read a dense,
+            # sideways, multi-page table the same way twice: one Allison invoice, same pages,
+            # runs minutes apart, returned anywhere from 0 to 95 rows. A read with no rows at
+            # all, or rows carrying no numbers, is the bad end of that spread, and asking once
+            # more draws a fresh answer. The better of the two is kept - better meaning more
+            # COMPLETE rows, since a long read of half-filled lines is worse than a short one
+            # that is right. One extra call, only after a read that was already unusable.
+            # A MULTI-PAGE TABLE IS ALWAYS READ TWICE. Asking only after a read "looked
+            # thin" was not enough, and JOB-845C0E showed why: one run gave 72 rows and the
+            # next 25, and the 25 did not look thin at all - 88% of them carried their
+            # numbers. It was complete and SHORT, and nothing about it said so. There is no
+            # longer any count to check it against either: Document AI's own table row count
+            # went with OCR_ENGINE=pdftext.
+            #
+            # So the only reference for one reading of these pages is another reading of
+            # them. Two asks, keep whichever found more COMPLETE rows. One page is left
+            # alone - the spread is a long-table problem, and a single page has not shown it.
+            if (used_vision and image_paths and not is_standalone_group
+                    and (len(image_paths) > 1 or rows_look_thin(rows, row_labels))):
+                again = _pf_rows_img(
+                    image_paths, row_specs, detected_row_count or None, model=model_override,
+                    tenant_id=job.tenant_id, doc_text=ocr_text)
+                picked = better_rows(again, rows, row_labels)
+                if picked is not rows:
+                    logger.warning("job %s, %s: read twice - %d row(s) then %d, keeping the "
+                                   "fuller read", job.reference, tdoc.name, len(rows),
+                                   len(again))
+                rows = picked
+                # STILL without its numbers after a second ask: the pages are lying on their
+                # side and telling the reader so (SIDEWAYS_PAGES, free) was not enough. Turn
+                # them and read once more - measured on JOB-F48C5F page 4, 21 quantities of
+                # 32 rows as it is against 28 of 28 turned. This is the only paid step in the
+                # chain and the last one: a document that reads cleanly never reaches it.
+                if rows_look_thin(rows, row_labels):
+                    turned = rows_from_turned_pages(
+                        image_paths, row_specs, detected_row_count or None,
+                        model=model_override, tenant_id=job.tenant_id)
+                    best = better_rows(turned, rows, row_labels)
+                    if best is turned:
+                        logger.warning("job %s, %s: read again with the pages turned - "
+                                       "%d row(s) instead of %d", job.reference, tdoc.name,
+                                       len(turned), len(rows))
+                    rows = best
+
+            # THE DOCUMENT CHECKS THE READ. An invoice prints what its lines add up to, and
+            # that total is already on this job as an ordinary field, so asking whether the
+            # lines reach it costs nothing - no call, no OCR, no setting. Nothing has checked
+            # a row read since Document AI's table row count went with OCR_ENGINE=pdftext.
+            #
+            # Short of it, the pages are read ONE AT A TIME, which finds lines a single call
+            # never returns (103 against 11 on JOB-2BE49C's invoice) but does not find the
+            # same ones twice. Judged against the printed total it does not have to: whichever
+            # read lands nearer that total is kept, and a worse page-by-page read is thrown
+            # away. Deliberately OUTSIDE the retry above, so a single-page document that reads
+            # short is caught too - production has four of those, each with one line against a
+            # whole invoice.
+            # `extracted`, NOT all_values: a document's lines are checked against the total
+            # THAT document prints. all_values is keyed by label across every document on the
+            # job, so a packing list's rows were being measured against the invoice's total,
+            # found short, and read again page by page - a second full set of lines on top of
+            # the invoice's own. That is what made JOB-2BE49C read 138% of its invoice and
+            # JOB-D8E802 155%. A document that prints no total of its own is simply never
+            # checked, which is exactly right for a packing list.
+            if (used_vision and image_paths and not is_standalone_group
+                    and rows_fall_short(rows, extracted)):
+                printed = document_total(extracted)
+                if ROWS_RESCUE_PAGE_BY_PAGE:
+                    logger.warning(
+                        "job %s, %s: the lines add up to %.2f but the document says %.2f - "
+                        "reading it a page at a time", job.reference, tdoc.name,
+                        rows_value(rows), printed)
+                    by_page = rows_page_by_page(
+                        image_paths, row_specs, model=model_override,
+                        tenant_id=job.tenant_id, doc_text=ocr_text, printed_total=printed)
+                    rows = closer_to_total(by_page, rows, extracted)
+                # Say so loudly either way. This is the part that was missing: a half-read
+                # invoice looks exactly like a whole one on the job screen, and that is how 15
+                # lines of 43 reached a customer.
+                if rows_fall_short(rows, extracted):
+                    logger.error(
+                        "job %s, %s: LINES DO NOT ADD UP - %d row(s) worth %.2f against the "
+                        "%.2f this document prints (%.0f%%). Products are missing from this "
+                        "job.", job.reference, tdoc.name, len(rows), rows_value(rows),
+                        printed, 100 * rows_value(rows) / printed if printed else 0)
+                elif rows_overshoot(rows, extracted):
+                    # The rescue read landed NEARER the printed total but past it, which means
+                    # it has read some lines twice. Nearer is still the better of the two, so
+                    # it is kept - but a declaration carrying doubled lines is as wrong as one
+                    # missing them, and nobody would see it otherwise.
+                    logger.error(
+                        "job %s, %s: LINES ADD UP TO MORE THAN THE DOCUMENT PRINTS - %d row(s) "
+                        "worth %.2f against %.2f (%.0f%%). Some lines have been read twice.",
+                        job.reference, tdoc.name, len(rows), rows_value(rows), printed,
+                        100 * rows_value(rows) / printed if printed else 0)
+                else:
+                    logger.warning(
+                        "job %s, %s: a page at a time settled it - %d row(s) worth %.2f "
+                        "against %.2f", job.reference, tdoc.name, len(rows),
+                        rows_value(rows), printed)
+
+            # The returnable-packaging crates, in a call of their own - never mixed into the
+            # product prompt, which is what wrecked the product read when it was tried (31
+            # products to 0). Only for a customer whose Tenant Admin rules say they ship
+            # crates, so it is one extra call on their documents and none on anyone else's,
+            # and it needs no text on the page - which matters, since OCR_ENGINE=pdftext
+            # leaves a scanned invoice with none. Whatever it returns, the product rows above
+            # are already read and cannot be touched by it.
+            # The consignee is a COMPUTED field: at this point in the run, reading the
+            # documents, it usually does not exist yet, so narrowing to this customer here
+            # would skip the call on the very first document - which is what happened the
+            # first time this was wired. Any crate rule on the template is enough to ask;
+            # the call cannot hurt the product rows, so the cost of asking once too often is
+            # a call, not a wrong job.
+            # Asked whenever the TEMPLATE has crate rules at all - never narrowed to this
+            # customer here. Narrowing it was tried and it silently switched the whole thing
+            # off: the name available this early is the document's own spelling ("ALLISON
+            # TRANSMISSION INDIA (EOU)"), the rules are written against the ERP's ("ALLISON
+            # TRANSMISSION INDIA PVT LTD"), nothing matched, and no crate call was ever made.
+            # Which customer's wording to use is settled later, by apply_to_job, which tries
+            # every name the job carries. Asking once too often costs a call; not asking costs
+            # the crate lines.
+            if image_paths and not is_standalone_group and _returnable_rules:
+                _crates = extract_returnable_rows_from_images(
+                    image_paths, row_specs, model=model_override, tenant_id=job.tenant_id)
+                # Same spread as the product read: this call found 43 crate lines on one run
+                # of a job and none at all on the next. A customer whose rules say they ship
+                # crates has them on the paper, so nothing found is a failed read, not an
+                # answer - asked once more before being believed.
+                if not _crates:
+                    _crates = extract_returnable_rows_from_images(
+                        image_paths, row_specs, model=model_override, tenant_id=job.tenant_id)
+                    if _crates:
+                        logger.warning("job %s, %s: crates found only on the second ask",
+                                       job.reference, tdoc.name)
+                if _crates:
+                    logger.warning("job %s, %s: %d returnable crate row(s) added",
+                                   job.reference, tdoc.name, len(_crates))
+                    rows = list(rows) + _crates
+
             # A row with nothing in ANY field is not a line item - it is the reader padding
             # out a table it could not read. Dropping them here, before they are written, is
             # what keeps them off the declaration: a page of a packing list that holds no
@@ -12033,14 +12184,16 @@ def run_extraction(
     # (_per_line_values), so writing the values is enough to be picked up.
     _rp_applied = False
 
-    def _apply_returnable_defaults() -> None:
+    def _apply_returnable_defaults() -> int:
+        """How many values the customer's crate rules filled in. 0 when none applied."""
         if not _returnable_rules:
-            return
+            return 0
         who = returnable_defaults.job_consignee(db, job.id)
         filled = returnable_defaults.apply_to_job(db, job.id, _returnable_rules, who)
         if filled:
             logger.warning("job %s: returnable packaging - %d value(s) from the rules for %r",
                            job.reference, filled, who or "(every customer)")
+        return filled
 
     for cf in custom_fields:
         if not _rp_applied and getattr(cf, "kind", None) == "composite":
@@ -12561,6 +12714,44 @@ def run_extraction(
 
     safe_maybe_auto_submit(db, job)
     _suggest_importer_for_review(db, job)
+    _apply_returnable_defaults_late(db, job)
+
+
+def _apply_returnable_defaults_late(db: Session, job: Job) -> None:
+    """Fill the crate lines from the customer's rules, once the ERP importer name exists.
+
+    The rules are written against the ERP's own spelling ("ALLISON TRANSMISSION INDIA PVT
+    LTD"). While the documents are being read the job knows only the document's ("ALLISON
+    TRANSMISSION INDIA (EOU)"), which is neither the same string nor close enough for
+    consignee_match_key - that folds punctuation and company forms, not a unit name. So the
+    pass during extraction has nothing to match on, and the crate lines keep the reader's
+    marker: 46 of them on the SIT job, each with its material and quantity and none of its
+    wording.
+
+    _suggest_importer_for_review, which runs immediately before this, is what resolves the ERP
+    name - which is why this is here and not with the earlier pass.
+
+    The composites were joined before this, so a Combined Description on a crate line still
+    reads the marker; it is rebuilt right after, by the same function the party-format screen
+    uses for exactly this. Never raises: crate wording improves a job, it never fails one.
+    """
+    try:
+        rules = returnable_defaults.load_rules(db, job.group_id)
+        if not rules:
+            return
+        who = returnable_defaults.job_consignee(db, job.id)
+        filled = returnable_defaults.apply_to_job(db, job.id, rules, who)
+        if not filled:
+            return
+        rebuilt = rebuild_party_composites(db, job)
+        db.commit()
+        logger.warning("job %s: returnable packaging - %d value(s) from the rules for %r, "
+                       "%d composite(s) rebuilt", job.reference, filled,
+                       who or "(every customer)", rebuilt)
+    except Exception:  # noqa: BLE001
+        logger.exception("job %s: could not apply the returnable rules after the importer "
+                         "was resolved", job.reference)
+        db.rollback()
 
 
 def _suggest_importer_for_review(db: Session, job: Job) -> None:
@@ -12701,6 +12892,7 @@ def resolve_duplicate(
 
     safe_maybe_auto_submit(db, job)
     _suggest_importer_for_review(db, job)
+    _apply_returnable_defaults_late(db, job)
     db.refresh(job)
     return _build_detail(db, job)
 
@@ -14569,7 +14761,8 @@ def recompute_mark(
         # Same "deliberate engine choice" vs. "OCR genuinely found nothing" distinction as
         # run_extraction - see its own comment for why model_override stays None in the
         # fallback case.
-        engine_forces_vision = extraction_engine == "gpt5_mini_vision" and getattr(jd, "source_kind", "pdf") != "excel"
+        engine_forces_vision = (reads_page_images(extraction_engine)
+                                and getattr(jd, "source_kind", "pdf") != "excel")
         used_vision = engine_forces_vision or not ocr_text.strip()
         model_override = vision_engine_model if engine_forces_vision else None
         if not used_vision:

@@ -12,6 +12,8 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from app.core import extraction_engines
+
 from app.core.config import get_settings
 from app.core.mail_crypto import decrypt_secret, encrypt_secret
 from app.models.system_setting import SystemSetting
@@ -279,21 +281,26 @@ class InvalidExtractionEngine(Exception):
     the system in an unrecognized state."""
 
 
-# "ocr_gpt4o_mini" (today's default: Document AI OCR text, read by gpt-4o-mini) or
-# "gpt5_mini_vision" (the page image, read directly by gpt-5-mini - see
+# "document_text" (the document's own text, read by OPENAI_MODEL) or
+# "page_images" (the page image, read by VISION_ENGINE_MODEL - see
 # app/models/system_setting.py's extraction_engine column docstring for exactly what this
 # does and does not change).
-VALID_EXTRACTION_ENGINES = ("ocr_gpt4o_mini", "gpt5_mini_vision")
+# The two modes and their old, model-shaped names live in core/extraction_engines.py - see
+# that module for why they were renamed. Re-exported here so the many callers that already
+# import this name keep working.
+VALID_EXTRACTION_ENGINES = extraction_engines.VALID_EXTRACTION_ENGINES
 
 
 def get_extraction_engine(db: Session) -> str:
-    return get_system_settings(db).extraction_engine
+    """Today's name for the mode, whichever name is stored."""
+    return extraction_engines.normalise(get_system_settings(db).extraction_engine)
 
 
 def set_extraction_engine(db: Session, engine: str) -> None:
-    if engine not in VALID_EXTRACTION_ENGINES:
+    """Accepts either name and always stores today's one."""
+    if not extraction_engines.is_valid(engine):
         raise InvalidExtractionEngine(
             f"'{engine}' is not a known engine - expected one of {VALID_EXTRACTION_ENGINES}.")
     row = get_system_settings(db)
-    row.extraction_engine = engine
+    row.extraction_engine = extraction_engines.normalise(engine)
     db.commit()

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import logging
+
+from app.core.extraction_engines import reads_page_images
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,7 +82,7 @@ def extraction_model(db: Session) -> tuple[str, bool]:
     from app.core.system_settings import get_extraction_engine
 
     settings = get_settings()
-    if get_extraction_engine(db) == "gpt5_mini_vision":
+    if reads_page_images(get_extraction_engine(db)):
         return settings.vision_engine_model, True
     return settings.openai_model, False
 

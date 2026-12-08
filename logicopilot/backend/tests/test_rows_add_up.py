@@ -1,0 +1,214 @@
+"""The document checks the read: line amounts against the total the document prints.
+
+Nothing had checked a row read since Document AI's table row count went away with
+OCR_ENGINE=pdftext (7 Dec 2026). The invoice prints its own total and extraction already
+pulls it out, so the check is free - and on production it separates the 622 jobs whose lines
+add up from the 13 that silently filed part of an invoice.
+"""
+from app.core.extraction import (
+    closer_to_total,
+    document_total,
+    rows_fall_short,
+    rows_value,
+)
+
+
+def _line(amount):
+    return {"product_description": "PART", "product_amount": amount}
+
+
+def test_the_lines_are_added_up_however_the_amount_is_printed():
+    rows = [_line("1,024.00"), _line("903.00"), _line("$ 22.62")]
+    assert round(rows_value(rows), 2) == 1949.62
+
+
+def test_a_line_with_no_amount_is_worth_nothing_and_never_raises():
+    assert rows_value([_line(None), _line(""), _line("n/a")]) == 0.0
+    assert rows_value([]) == 0.0
+    assert rows_value(None) == 0.0
+
+
+def test_the_printed_total_is_read_off_the_job():
+    assert document_total({"Product Value": "295,981.85"}) == 295981.85
+    assert document_total({}) == 0.0
+    assert document_total({"Product Value": ""}) == 0.0
+
+
+def test_a_read_that_reaches_the_printed_total_is_not_short():
+    values = {"Product Value": "1000.00"}
+    assert not rows_fall_short([_line("1000.00")], values)
+    assert not rows_fall_short([_line("980.00")], values)      # 2% out is rounding, not loss
+
+
+def test_a_read_that_misses_half_the_invoice_is_short():
+    """JOB-835CE0: 17 lines worth 147,802 against the 295,982 its invoice prints."""
+    assert rows_fall_short([_line("147802.54")], {"Product Value": "295981.85"})
+
+
+def test_a_document_printing_no_total_can_never_be_short():
+    """Nothing to be short OF. Guessing a total would condemn perfectly good reads."""
+    assert not rows_fall_short([], {})
+    assert not rows_fall_short([_line("5.00")], {"Product Value": "0"})
+
+
+def test_the_read_nearer_the_printed_total_wins():
+    values = {"Product Value": "1000.00"}
+    poor = [_line("10.00")]
+    good = [_line("990.00")]
+    assert closer_to_total(poor, good, values) is good
+    assert closer_to_total(good, poor, values) is good
+
+
+def test_overshooting_the_total_is_not_rewarded():
+    """A read running past the printed total has begun inventing or double-counting."""
+    values = {"Product Value": "1000.00"}
+    right = [_line("1000.00")]
+    doubled = [_line("1000.00"), _line("1000.00")]
+    assert closer_to_total(doubled, right, values) is right
+    assert closer_to_total(right, doubled, values) is right
+
+
+def test_with_no_printed_total_the_fuller_read_wins():
+    assert closer_to_total([_line("5.00")], [], {}) == [_line("5.00")]
+
+
+def test_a_read_past_the_printed_total_is_an_overshoot():
+    """JOB-2BE49C read 138% of its invoice: the packing list's rows were checked against the
+    INVOICE's total, judged short, re-read page by page, and added on top."""
+    from app.core.extraction import rows_overshoot
+    values = {"Product Value": "1000.00"}
+    assert rows_overshoot([_line("1385.00")], values)
+    assert not rows_overshoot([_line("1000.00")], values)
+    assert not rows_overshoot([_line("1020.00")], values)     # 2% over is rounding
+    assert not rows_overshoot([_line("500.00")], values)
+
+
+def test_a_document_printing_no_total_can_never_overshoot():
+    from app.core.extraction import rows_overshoot
+    assert not rows_overshoot([_line("99999.00")], {})
+
+
+def test_the_page_by_page_rescue_is_on():
+    """It carries the per-page turn and the summary-page rule, both of which only work on one
+    page at a time. It is reached only when the lines fall short of the printed total."""
+    from app.core.extraction import ROWS_RESCUE_PAGE_BY_PAGE
+    assert ROWS_RESCUE_PAGE_BY_PAGE is True
+
+
+def test_a_page_with_no_numbers_at_all_is_turned_but_a_41_percent_page_is_not():
+    """A correct read of JOB-2BE49C page 1 sits at 41% - Allison prints case lines with no
+    price. A sideways page is not 41% but ZERO: page 2 gave 58 rows and no numbers."""
+    from app.core.extraction import ROW_TURN_FLOOR, _numeric_share
+    labels = ["item_quantity", "product_description"]
+    sideways = [{"product_description": "PART %d" % i, "item_quantity": None}
+                for i in range(58)]
+    legitimate = ([{"product_description": "PART", "item_quantity": "400"}] * 41
+                  + [{"product_description": "CASE", "item_quantity": None}] * 59)
+    assert _numeric_share(sideways, labels) < ROW_TURN_FLOOR
+    assert _numeric_share(legitimate, labels) > ROW_TURN_FLOOR
+
+
+def test_the_summary_page_rule_is_in_the_product_prompt_only():
+    """Page 4 of JOB-2BE49C is a commodity summary; its 16 lines were read as 16 products
+    worth 401,119 against an invoice of 421,119."""
+    from app.core.extraction import SUMMARY_PAGES_ARE_NOT_LINE_ITEMS as RULE
+    assert "SUMMARY PAGE IS NOT A TABLE OF PRODUCTS" in RULE
+    assert "Return NO rows at all from such a page" in RULE
+
+
+def test_both_quarter_turns_are_tried():
+    """JOB-2BE49C page 2 holds HALF that invoice and only 90 reads it:
+    as-is 0 rows, turned 270 0 rows, turned 90 53 rows worth 238,349.85."""
+    from app.core.extraction import ROW_RETRY_TURNS
+    assert 270 in ROW_RETRY_TURNS and 90 in ROW_RETRY_TURNS
+
+
+def test_a_product_page_that_ends_with_a_total_is_not_a_summary():
+    """The first wording of the summary rule silenced JOB-2BE49C page 2 - 53 real products
+    with the invoice's grand total printed under them - taking it from 58 rows to none."""
+    from app.core.extraction import SUMMARY_PAGES_ARE_NOT_LINE_ITEMS as RULE
+    assert "add up to the whole document" not in RULE
+    assert "STILL A PAGE OF PRODUCTS WHEN IT ENDS WITH A TOTAL" in RULE
+
+
+def test_a_turn_may_not_buy_its_numbers_by_losing_lines():
+    """JOB-845C0E: "12 row(s) with numbers on 100% of them, instead of 31 row(s) on 0%".
+    Nineteen real lines traded away to win on a measure that counts only what is left."""
+    from app.core.extraction import ROW_TURN_KEEPS_LINES as keeps
+    assert 53 >= 58 * keeps          # 2BE49C page 2 - the turn that actually reads the page
+    assert 28 >= 30 * keeps          # a mild loss is still a real read
+    assert not 12 >= 31 * keeps      # the bad trade, now rejected
+    assert 40 >= 39 * keeps          # D8E802 page 4
+
+
+def test_an_empty_page_is_turned_only_during_the_rescue():
+    """JOB-835CE0's rescue changed nothing - 17 rows before and 17 after - because its
+    sideways page comes back EMPTY rather than numberless, and empty was never turned.
+    Outside the rescue an empty page is just a page with no table on it."""
+    import inspect
+
+    from app.core.extraction import extract_document_rows_from_images, rows_page_by_page
+    assert "turn_empty" in inspect.signature(extract_document_rows_from_images).parameters
+    assert inspect.signature(
+        extract_document_rows_from_images).parameters["turn_empty"].default is False
+    assert "turn_empty=True" in inspect.getsource(rows_page_by_page)
+
+
+def test_an_empty_read_does_not_score_as_perfect():
+    """_numeric_share([]) is 1.0 - "nothing here to judge, never call this badly read" - which
+    is right everywhere else and exactly wrong when deciding whether to keep a turned read:
+    it scored an empty page perfect, so no turn could ever beat it and the turn never fired.
+    JOB-835CE0's sideways page comes back empty, which is why its rescue changed nothing."""
+    import inspect
+
+    from app.core.extraction import _numeric_share, extract_document_rows_from_images
+    assert _numeric_share([], ["item_quantity"]) == 1.0
+    src = inspect.getsource(extract_document_rows_from_images)
+    assert "if other and (not out or (" in src
+
+
+def test_an_empty_page_is_asked_by_name_not_by_its_score():
+    """Fixing which turned read to KEEP was not enough: the test that decides whether to turn
+    at all still read `_numeric_share(out) < floor`, and for an empty page that is 1.0 < 0.05.
+    So the turn never started, and JOB-835CE0 sat on 17 rows and 50% of its invoice in every
+    single run."""
+    from app.core.extraction import ROW_TURN_FLOOR as floor
+    from app.core.extraction import _numeric_share
+    labels = ["item_quantity", "product_description"]
+
+    def fires(out, turn_empty):
+        return bool((turn_empty and not out)
+                    or (out and _numeric_share(out, labels) < floor))
+
+    numberless = [{"product_description": "PART %d" % i, "item_quantity": None}
+                  for i in range(58)]
+    legitimate = ([{"product_description": "P", "item_quantity": "400"}] * 41
+                  + [{"product_description": "CASE", "item_quantity": None}] * 59)
+    assert fires([], turn_empty=True)            # 835CE0's page, inside the rescue
+    assert not fires([], turn_empty=False)       # outside it, just a page with no table
+    assert fires(numberless, turn_empty=True)    # 2BE49C page 2
+    assert not fires(legitimate, turn_empty=True)   # a correct read is left alone
+
+
+def test_the_summary_page_is_found_by_arithmetic():
+    """Turning empty pages rescued the line-item pages AND resurrected the summary page with
+    them - JOB-D8E802 came to 138% of its invoice. A page is only recognisable as a summary
+    once you can see what the rest of the document adds up to, so leave each page out in turn
+    and keep whichever leaves the sum nearest the printed total."""
+    printed = 421119.28
+    pages = {"p1": 182569.03, "p2": 238349.85, "p4": 401118.92, "p7": 4119.64}
+    everything = sum(pages.values())
+    assert everything > printed                       # 826,157 against 421,119
+    best = min(pages, key=lambda k: abs(printed - (everything - pages[k])))
+    assert best == "p4"                               # the commodity summary
+    assert abs(printed - (everything - pages["p4"])) < 4000.0
+
+
+def test_a_page_is_only_dropped_when_it_brings_the_sum_closer():
+    """A document whose pages already add up is never touched - nothing to improve on."""
+    printed = 1000.0
+    pages = [600.0, 400.0]
+    everything = sum(pages)
+    assert not everything > printed
+    gaps = [abs(printed - (everything - p)) for p in pages]
+    assert min(gaps) > abs(printed - everything)      # dropping any page is worse

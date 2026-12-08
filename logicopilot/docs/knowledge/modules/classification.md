@@ -42,8 +42,8 @@ from that.
    - the text of the slot's sample document;
    - **classifier samples** learned from pages operators placed by hand.
 4. **Ask the AI.** The reader depends on the platform's `extraction_engine` setting:
-   - `ocr_gpt4o_mini` - the AI reads each file's OCR text (`classify_document`);
-   - `gpt5_mini_vision` - the AI looks at the page images. With per-page vision, every page is
+   - `document_text` - the AI reads each file's OCR text (`classify_document`);
+   - `page_images` - the AI looks at the page images. With per-page vision, every page is
      judged on its own (`classify_pages_from_images`) in three passes:
      1. each page alone; the answer must clear the confidence bar;
      2. pages still unsure are asked again, told what the page before them turned out to be
@@ -131,7 +131,7 @@ mailbox routed to one template skips this step.
 | Screens | Filter Pages `pages/super-admin/FilterPagesPage.tsx`; classifier samples on Template Settings (Step 6) |
 
 ## Settings
-- Platform: `extraction_engine` (`ocr_gpt4o_mini` or `gpt5_mini_vision`) - picks the reader for
+- Platform: `extraction_engine` (`document_text` or `page_images`) - picks the reader for
   classification as well as extraction.
 - Server (`.env`): `OPENAI_MODEL`, `VISION_ENGINE_MODEL`, `VISION_CLASSIFICATION_CONFIDENCE_THRESHOLD`,
   `OCR_ENGINE`, `EXTRACTION_WORKERS` (classification shares the extraction worker cap).

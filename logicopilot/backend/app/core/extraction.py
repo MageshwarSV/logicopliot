@@ -49,10 +49,37 @@ VISION_PAGES_PER_CALL = MAX_VISION_PAGES
 ROW_NUMERIC_LABELS = ("item_quantity", "product_quantity", "quantity", "item_unit_price")
 #: Below this share of rows carrying a number, a page is read again turned.
 ROW_NUMERIC_FLOOR = 0.5
-#: The quarter turn tried on such a page. Both sideways pages measured here (JOB-F48C5F page
-#: 4, JOB-D8E802 page 1) needed this one. Only ONE turn is tried, and it is kept only if it
-#: reads better, so a page that lies the other way costs one call and changes nothing.
-ROW_RETRY_TURN = 270
+#: Below this share, a SINGLE page is read again turned. Far stricter than the floor above,
+#: and deliberately so: a correct read of an Allison page sits at 41%, because the invoice
+#: genuinely prints case-breakdown lines that carry no price or quantity of their own. Judging
+#: one page by the 50% floor would turn a page that was read perfectly well. What a sideways
+#: page actually looks like is not 41% but ZERO - measured on JOB-2BE49C, page 2 came back
+#: with 58 rows and not one number on any of them, page 5 with 10 rows and the same. A page
+#: that returns rows and NO numbers at all has been read down the image instead of along the
+#: table, and that is the only case worth paying a call to turn.
+ROW_TURN_FLOOR = 0.05
+#: A turned read must keep at least this share of the lines it replaces. Numbers alone used to
+#: decide, and on JOB-845C0E that bought them at the price of the page: "12 row(s) with numbers
+#: on 100% of them, instead of 31 row(s) on 0%". Nineteen real lines traded away to win on a
+#: measure that only counts the ones still standing. A turn that genuinely reads the page keeps
+#: its lines - page 2 of JOB-2BE49C goes from 58 rows to 53, not to 12.
+ROW_TURN_KEEPS_LINES = 0.8
+#: The quarter turns tried on such a page, in order. BOTH directions, because a scanned page
+#: can lie either way and only one of them reads:
+#:
+#:     JOB-2BE49C invoice page 2      as-is   0 rows,   0% numbers
+#:                                    270     0 rows,   0% numbers
+#:                                    90     53 rows, 100% numbers, 238,349.85
+#:
+#: That page holds HALF that invoice - page 1 reads 182,569 and page 2 another 238,350
+#: against the 421,119 the invoice prints. Trying only 270, as this did until 8 Dec 2026, left
+#: every page that lies the other way unread, and the job filed about half its goods.
+#:
+#: The second turn costs a call only on a page that returned NO numbers at all and was not
+#: rescued by the first, and each turn is kept only if it reads better than what it replaces.
+ROW_RETRY_TURNS = (270, 90)
+#: Kept as the name the older call sites use.
+ROW_RETRY_TURN = ROW_RETRY_TURNS[0]
 
 
 def _normalize(value: str | None) -> str:
@@ -322,6 +349,46 @@ ONLY_THE_VALUE = (
 # digit 0'), and it still happened. The same confusion recurs on any alphanumeric code, not
 # only a voyage number, and repeating the warning inside one field's own prompt text was not
 # enough to make it reliable - it needed to be said once, with authority, for every field.
+# Said to the readers that look at a PICTURE of the page. A scanned invoice often lies on its
+# side, and the failure that causes is specific and measurable: the reader follows the IMAGE
+# down instead of the table across, so one "row" ends up holding values from several different
+# rows. On JOB-F48C5F page 4 it put the PO number 86182453 into the material column where
+# 29566063 belonged and lost most of the quantities - 14 of 32 rows had a material, 21 a
+# quantity; the same page turned upright gave 28 of 28 with both.
+#
+# A few words in a call that is made anyway, so it costs nothing - tried before spending a
+# second call on turning the page.
+SIDEWAYS_PAGES = (
+    "A PAGE MAY BE LYING ON ITS SIDE. A scanned page is often turned a quarter, so its "
+    "printing runs from the bottom of the image to the top, or from the top to the bottom, "
+    "instead of left to right. Read such a page as if you had turned it upright first. Its "
+    "table still has rows, and a row's values still sit beside each other ALONG that row - "
+    "they are simply drawn down the image instead of across it. Never take a line of the "
+    "IMAGE for a row of the table: on a page lying on its side that collects one value from "
+    "each of several different rows and returns them as though they belonged together. "
+    "Follow the table's own rows, whichever way up the page is, and keep each row's values "
+    "with each other. "
+)
+
+SUMMARY_PAGES_ARE_NOT_LINE_ITEMS = (
+    "A SUMMARY PAGE IS NOT A TABLE OF PRODUCTS. A shipping document often ends with pages "
+    "that TOTAL the goods rather than list them - a commodity summary adding each tariff code "
+    "up, a weight summary, a list of purchase order numbers, a grand total. Their lines look "
+    "like table rows and carry codes, weights and prices, but each one is the SUM of many "
+    "products, not a product. Return NO rows at all from such a page. Tell them apart by what "
+    "a line stands for: a product line names ONE article - a part number with its description "
+    "- while a summary line names a CATEGORY (a tariff or commodity code, 'Foreign'/'Domestic', "
+    "a weight class) and gives its total. "
+    # The first wording of this rule also said "or if its lines add up to the whole
+    # document's value". That silenced a page of REAL line items: JOB-2BE49C page 2 lists 53
+    # products AND prints the invoice's grand total underneath them, and it went from 58 rows
+    # to none at all. Nearly every line-item page of these invoices ends with a total.
+    "A PAGE OF PRODUCTS IS STILL A PAGE OF PRODUCTS WHEN IT ENDS WITH A TOTAL. Most line-item "
+    "pages print a running or grand total under the last row. Return that page's product rows "
+    "as usual and leave only the total line out. A page is a summary ONLY when it has no "
+    "product rows on it at all - when every line on it is a category and its total. "
+)
+
 LETTERS_ARE_NOT_DIGITS = (
     "IN ANY CODE OR REFERENCE NUMBER, NEVER SWAP A LETTER FOR A DIGIT THAT LOOKS SIMILAR, OR "
     "BACK. The letter O is not the digit 0, the letter I is not the digit 1, the letter S is "
@@ -899,6 +966,319 @@ RETURNABLE_PACKAGING_ROWS = (
 _RETURNABLE_TABLE = re.compile(r"returnable\s+(?:packaging|packing|crates?|containers?)", re.I)
 
 
+def extract_returnable_rows_from_images(
+    image_paths: list[Path], fields: list[dict], model: str | None = None,
+    tenant_id: str | None = None,
+) -> list[dict[str, str | None]]:
+    """The returnable-packaging crate lines ONLY, read in a call of their own.
+
+    WHY A SEPARATE CALL. The crate paragraph cannot go into the product prompt. It names a
+    MATERIAL column and a CONTAINER column and does not stay inside its own table: carried
+    into the ordinary line-item read it swapped material codes on 4 runs of 9 when it was
+    first written, and on 7 Dec 2026 it took an Allison page from 31 products to 0. Asking
+    for the crates on their own removes that risk completely - whatever this call returns,
+    the product rows are already read and cannot be touched by it.
+
+    Used only for a customer whose Tenant Admin rules say they ship crates, so it is one
+    extra call on that customer's documents and none at all on anybody else's. That gating
+    also means it does not depend on the document carrying any TEXT, which matters since
+    OCR_ENGINE=pdftext leaves a scanned invoice with none.
+
+    Returns [] on anything unexpected - a document with no such table, a model that answers
+    with nothing. The crate rows are an addition to the job; failing to find them leaves the
+    job exactly as the product read left it.
+    """
+    settings = get_settings()
+    effective_model = model or settings.openai_model
+    if not settings.openai_api_key or not fields or not image_paths:
+        return []
+    lines = "\n".join("- %s: %s" % (f["label"], f.get("description") or f["label"])
+                      for f in fields)
+    instruction = (
+        "These are the pages of one shipping document. SOME of them may carry a RETURNABLE "
+        "PACKAGING table - the crates, pallets or containers the goods travel in, which are "
+        "sent on a returnable basis and are usually printed under a heading such as \"DETAILS "
+        "OF RETURNABLE PACKAGING\". "
+        + RETURNABLE_PACKAGING_ROWS +
+        "Return ONLY that table's rows, as a JSON object: "
+        '{"rows": [ {field: value}, ... ]}. One object per PHYSICAL ROW of that table. '
+        "If no page carries such a table, return an empty list. Do NOT return rows from the "
+        "document's ordinary item table - those are read separately and must not appear here."
+        + SIDEWAYS_PAGES
+        + LETTERS_ARE_NOT_DIGITS
+        + "\n\nFields:\n" + lines
+    )
+    content: list[dict] = [{"type": "text", "text": instruction}]
+    for path in image_paths[:MAX_VISION_PAGES]:
+        try:
+            content.append({"type": "image_url", "image_url": {
+                "url": "data:image/png;base64,%s"
+                       % base64.b64encode(Path(path).read_bytes()).decode()}})
+        except Exception:  # noqa: BLE001
+            logger.exception("crate read: could not attach %s", path)
+    if len(content) == 1:
+        return []
+    try:
+        from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
+
+        resp = create_chat_completion_with_retry(
+            timeout=180, model=effective_model, response_format={"type": "json_object"},
+            messages=[{"role": "user", "content": content}], tenant_id=tenant_id,
+            **reasoning_safe_chat_params(effective_model, temperature=0, max_tokens=12000))
+        data = json.loads(resp.choices[0].message.content or "{}")
+    except Exception:  # noqa: BLE001 - the crates are an addition; never fail the job for them
+        logger.exception("crate read: could not read the returnable table")
+        return []
+    rows = [r for r in (data.get("rows") or []) if isinstance(r, dict)]
+    labels = {f["label"] for f in fields}
+    out: list[dict[str, str | None]] = []
+    for row in rows:
+        kept = {k: (str(v).strip() if v is not None else None)
+                for k, v in row.items() if k in labels}
+        if any((v or "").strip() for v in kept.values()):
+            out.append(kept)
+    logger.info("crate read: %d returnable row(s)", len(out))
+    return out
+
+
+def rows_from_turned_pages(
+    image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
+    model: str | None = None, tenant_id: str | None = None,
+) -> list[dict[str, str | None]]:
+    """Read the line items again with every page turned a quarter.
+
+    The last resort for a page lying on its side, and it costs a call - so it is only ever
+    reached after a read that came back without its numbers, which is what that failure looks
+    like. Telling the reader about sideways pages (SIDEWAYS_PAGES) is tried first and is free.
+
+    Measured on JOB-F48C5F page 4: 32 rows with 21 quantities as it is, 28 rows with 28
+    quantities turned. ROW_RETRY_TURN is the one turn tried; a page lying the other way simply
+    does not read better, and the caller keeps what it already had.
+    """
+    turned = [t for t in (_turned_copy(p, ROW_RETRY_TURN) for p in image_paths) if t]
+    if not turned:
+        return []
+    return extract_document_rows_from_images(
+        turned, fields, expected_row_count, model=model, tenant_id=tenant_id)
+
+
+def rows_page_by_page(
+    image_paths: list[Path], fields: list[dict], model: str | None = None,
+    tenant_id: str | None = None, doc_text: str | None = None, printed_total: float = 0.0,
+) -> list[dict[str, str | None]]:
+    """Read every page on its own and add the lines up.
+
+    This finds lines a single call never returns. On JOB-2BE49C's 7-page invoice, the same
+    pages, minutes apart: 49 rows sent as one call, 22 as the 6+1 batches the pipeline sends,
+    and 103 read a page at a time - against the 11 the live job actually filed.
+
+    It is NOT the default, and was twice withdrawn as one, because it does not find the same
+    lines twice. It is reached only when the lines do not add up to the total the document
+    prints, and what it returns is kept only if it lands nearer that total - so it never has
+    to be repeatable, only better than what it is replacing.
+
+    A page that gives nothing is simply a page with no table on it; its own read already
+    turns it and asks again if its rows came back without their numbers.
+    """
+    per_page: list[tuple[Path, list[dict[str, str | None]]]] = []
+    for path in image_paths:
+        # turn_empty: this is only ever reached because the document's lines did NOT add up to
+        # the total it prints, so a page that returned nothing is a page worth turning. On
+        # JOB-835CE0 the rescue changed nothing at all - 17 rows before and 17 after - because
+        # its sideways page comes back EMPTY rather than numberless, and an empty page was
+        # never turned. Outside the rescue an empty page is just a page with no table on it,
+        # and is left alone.
+        per_page.append((path, extract_document_rows_from_images(
+            [path], fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
+            returnable=False, turn_empty=True)))
+
+    # ONE PAGE MAY BE A SUMMARY OF THE OTHERS, AND IT IS FOUND BY ARITHMETIC, NOT BY READING.
+    #
+    # Turning empty pages rescued the line-item pages and resurrected the summary page with
+    # them: a commodity summary correctly returns nothing as it lies, and turned it reads
+    # perfectly well - JOB-D8E802 came to 138% of its invoice that way. The prompt rule alone
+    # cannot be relied on, because a page is only recognisable as a summary once you can see
+    # what the rest of the document adds up to.
+    #
+    # So: if the pages together overshoot the total the document prints, try leaving each one
+    # out in turn and keep whichever leaves the sum nearest that total. On JOB-2BE49C the
+    # pages come to 825,000 against a printed 421,119, and dropping page 4 - the commodity
+    # summary, 401,119 of it - lands on 424,000. Costs nothing: no call, no second read.
+    everything = [r for _, rows in per_page for r in rows]
+    if printed_total > 0 and len(per_page) > 1 and rows_value(everything) > printed_total:
+        best_without = None
+        best_gap = abs(printed_total - rows_value(everything))
+        for i, (path, rows) in enumerate(per_page):
+            if not rows:
+                continue
+            without = [r for j, (_, other) in enumerate(per_page) if j != i for r in other]
+            gap = abs(printed_total - rows_value(without))
+            if gap < best_gap:
+                best_gap, best_without = gap, (i, path, without)
+        if best_without is not None:
+            i, path, without = best_without
+            logger.warning(
+                "row read: %s left out as a summary of the others - its %d line(s) come to "
+                "%.2f, and without them the document's lines come to %.2f against the %.2f "
+                "it prints", path.name, len(per_page[i][1]),
+                rows_value(per_page[i][1]), rows_value(without), printed_total)
+            return without
+    return everything
+
+
+def rows_look_thin(rows: list[dict], labels: list[str]) -> bool:
+    """Did this read come back too poor to trust?
+
+    The model does not read a dense, sideways, multi-page table the same way twice. On ONE
+    Allison invoice, same pages, same code, runs minutes apart returned 0, 15, 31, 32, 33, 48,
+    67, 75, 92 and 95 rows. A read that comes back with nothing, or with rows carrying no
+    numbers, is the bad end of that spread - and asking again is the only thing that has
+    actually helped, because the next answer is drawn fresh.
+    """
+    real = [r for r in rows if any(str(v or "").strip() for v in r.values())]
+    if not real:
+        return True
+    return _numeric_share(real, labels) < ROW_NUMERIC_FLOOR
+
+
+def better_rows(a: list[dict], b: list[dict], labels: list[str]) -> list[dict]:
+    """Whichever of two reads of the same pages carries more COMPLETE rows.
+
+    Complete, not merely more: a longer read full of half-filled lines is worse than a short
+    one that is right, because every half-filled line is a line an operator must chase.
+
+    A TIE IS NOT A WIN FOR THE NEWCOMER. Both reads of a sideways table can come back with
+    no numbers on any row - that is the very state the turned-pages retry exists to rescue -
+    and then both score zero COMPLETE rows. Handing the tie to `a` threw a real read away:
+    on JOB-D8E802 (7 Dec 2026) a turned read that returned nothing replaced 57 product
+    lines, and the job finished with no products at all, only its crates. So a tie is
+    settled on the number of lines each read carries, and a read that came back SHORTER
+    never wins one - an empty read least of all.
+    """
+    def filled(rows):
+        return [r for r in rows if any(str(v or "").strip() for v in r.values())]
+
+    def complete(rows):
+        wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]
+        return len([r for r in filled(rows)
+                    if not wanted or any(str(r.get(l) or "").strip() for l in wanted)])
+
+    whole_a, whole_b = complete(a), complete(b)
+    if whole_a != whole_b:
+        return a if whole_a > whole_b else b
+    return a if len(filled(a)) >= len(filled(b)) else b
+
+
+#: The column a line carries its money in, and the document's own total for that column.
+#:
+#: These let a row read be checked against the page it came from, which nothing has done
+#: since Document AI's table row count went away. An invoice prints what its lines add up to
+#: and extraction already pulls that out as an ordinary scalar field, so the check costs
+#: nothing at all - no call, no OCR, no setting.
+#:
+#: It is not an Allison thing. On production, 7 Dec 2026: of the 755 jobs that have line
+#: items, 754 carry this total, 622 of them already add up to within 3% of it, and 13 fall
+#: short of it - and those 13 are exactly the jobs operators have complained about, JOB-F48C5F
+#: (64% of its invoice) and JOB-2BE49C (1%) among them.
+ROW_AMOUNT_LABELS = ("product_amount",)
+ROW_TOTAL_LABELS = ("Product Value",)
+#: How close the lines must come to the document's own total before the read is believed.
+#: Deliberately loose: rounding, a freight line and the returnable crates all move the sum a
+#: little, and a read that is 3% out is not the failure this guards against - the failures
+#: measured run from 64% down to 1%.
+ROWS_VALUE_FLOOR = 0.97
+#: Whether a read that falls short of the document's printed total is rescued by reading the
+#: pages one at a time. ON, and it is the page-at-a-time read that carries the two fixes
+#: below, because both of them work on ONE page at a time:
+#:
+#:   * a page that comes back with rows and NO numbers is turned and asked again
+#:     (ROW_TURN_FLOOR). Inside a six-page call nothing can be attributed to a page, so
+#:     nothing can be turned; read on its own, a page proves it needs turning.
+#:   * a summary page returns nothing (SUMMARY_PAGES_ARE_NOT_LINE_ITEMS).
+#:
+#: It was off for part of 7 Dec 2026 because it came to 128% of JOB-2BE49C's invoice, and I
+#: read that as the same lines returned twice. It was not. Page 4 of that invoice is a
+#: COMMODITY SUMMARY - totals by tariff code - and its 16 lines were being read as 16
+#: products worth 401,119, very nearly the whole invoice. Meanwhile pages 2 and 5, which hold
+#: the real line items, came back with 68 rows between them and not one number on any of
+#: them. One page invented most of the value and two pages lost theirs.
+#:
+#: Reached only when the lines do not add up to the total the document prints, so an invoice
+#: that reads correctly the first time never pays for it.
+ROWS_RESCUE_PAGE_BY_PAGE = True
+
+
+def _money(value) -> float:
+    """A printed amount as a number. Anything unreadable is worth nothing, never an error."""
+    try:
+        return float(re.sub(r"[^0-9.]", "", str(value or "")) or 0) or 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def rows_value(rows: list[dict]) -> float:
+    """What these line items add up to, in whichever column carries a row's money."""
+    total = 0.0
+    for row in rows or []:
+        for label in ROW_AMOUNT_LABELS:
+            if str(row.get(label) or "").strip():
+                total += _money(row.get(label))
+                break
+    return total
+
+
+def document_total(values: dict) -> float:
+    """The total this document prints for its own line items, 0.0 if it prints none."""
+    for label in ROW_TOTAL_LABELS:
+        if str((values or {}).get(label) or "").strip():
+            return _money(values.get(label))
+    return 0.0
+
+
+def rows_fall_short(rows: list[dict], values: dict) -> bool:
+    """Do these rows add up to materially less than the document says they should?
+
+    A document that prints no total of its own can never be short - there is nothing to be
+    short OF, and guessing one would condemn good reads.
+    """
+    printed = document_total(values)
+    if printed <= 0:
+        return False
+    return rows_value(rows) < printed * ROWS_VALUE_FLOOR
+
+
+def rows_overshoot(rows: list[dict], values: dict) -> bool:
+    """Do these rows add up to materially MORE than the document says they should?
+
+    Past the printed total means lines have been read twice - a page-by-page rescue can
+    return the same table from two pages, and a combined invoice/packing list can have its
+    lines claimed by both slots. A declaration carrying doubled lines is as wrong as one
+    missing them, so this is reported, not quietly accepted.
+    """
+    printed = document_total(values)
+    if printed <= 0:
+        return False
+    return rows_value(rows) > printed * (2 - ROWS_VALUE_FLOOR)
+
+
+def closer_to_total(a: list[dict], b: list[dict], values: dict) -> list[dict]:
+    """Of two reads of one document, whichever lands nearer the total it prints.
+
+    Neither read has to be repeatable for this to work, which is the whole point. Reading a
+    page at a time finds lines a single call never returns - 103 against 11 on JOB-2BE49C's
+    invoice - but it does not find the SAME ones twice, and that is what sank it as a default
+    (7 Dec 2026). Judged against the document's own total it no longer has to be repeatable,
+    only checkable.
+
+    Overshooting is not rewarded: a read that runs past the printed total has started
+    inventing or double-counting lines, and is scored by how far past it went.
+    """
+    printed = document_total(values)
+    if printed <= 0:
+        return a if rows_value(a) >= rows_value(b) else b
+    return a if abs(printed - rows_value(a)) <= abs(printed - rows_value(b)) else b
+
+
 def _numeric_share(rows: list[dict], labels: list[str]) -> float:
     """What share of these rows carry one of their numeric columns."""
     wanted = [l for l in labels if l.lower() in ROW_NUMERIC_LABELS]
@@ -1188,6 +1568,7 @@ def extract_document_fields_from_images(
                     # guessing - and it had the weaker wording of the two.
                     + ABSENT_MEANS_NULL
                     + ONLY_THE_VALUE
+                    + SIDEWAYS_PAGES
                     + LETTERS_ARE_NOT_DIGITS
                     + DATE_DAY_FIRST_ISO
                     + NUMBERS_IN_STANDARD_FORM
@@ -1232,7 +1613,7 @@ def extract_document_fields_from_images(
 def extract_document_rows_from_images(
     image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
     model: str | None = None, tenant_id: str | None = None, doc_text: str | None = None,
-    returnable: bool = False,
+    returnable: bool = False, turn_empty: bool = False, _turned_once: bool = False,
 ) -> list[dict[str, str | None]]:
     """Vision fallback for a LINE-ITEM TABLE. Same contract as extract_document_rows, including
     expected_row_count (see its docstring there) - None reproduces the exact prompt this
@@ -1244,7 +1625,7 @@ def extract_document_rows_from_images(
     fields on the same document still came back. A partly-filled job looked like a complete one.
 
     image_paths beyond MAX_VISION_PAGES used to be dropped - found live on JOB-C9A21E under
-    the gpt5_mini_vision engine (every document read by image regardless of OCR text): a
+    the page_images engine (every document read by image regardless of OCR text): a
     12-page invoice and an 18-page packing list each silently lost every page past the 6th, no
     matter how many times the job was rerun, since this function used to just slice
     image_paths[:MAX_VISION_PAGES] and never look at the rest.
@@ -1336,6 +1717,8 @@ def extract_document_rows_from_images(
                     + _returnable_rows_rule(doc_text, returnable)
                     + "Use null for a field a row does not have. Do NOT include the TOTAL/summary "
                     "row. Do NOT merge rows. Do NOT invent rows."
+                    + SUMMARY_PAGES_ARE_NOT_LINE_ITEMS
+                    + SIDEWAYS_PAGES
                     + LETTERS_ARE_NOT_DIGITS
                     + DATE_DAY_FIRST_ISO
                     + NUMBERS_IN_STANDARD_FORM
@@ -1387,6 +1770,54 @@ def extract_document_rows_from_images(
             clean = {label: (None if row.get(label) in (None, "", "null") else str(row.get(label))) for label in labels}
             if any(v for v in clean.values()):
                 out.append(clean)
+        # ONE PAGE THAT CAME BACK WITH NO NUMBERS AT ALL IS A PAGE READ DOWN THE IMAGE INSTEAD
+        # OF ALONG THE TABLE. Turn it and ask once more.
+        #
+        # This used to live only inside the batching loop above, which runs only for documents
+        # with MORE than VISION_PAGES_PER_CALL pages - so on a 5-page invoice it never ran at
+        # all, and on a 7-page one it reached only the leftover last page. The pages that
+        # actually needed turning never got turned. Measured on JOB-2BE49C's invoice: page 2
+        # returned 58 rows with not one number on any of them and page 5 another 10, which is
+        # the half of that invoice that never reached the declaration.
+        #
+        # ROW_TURN_FLOOR, not ROW_NUMERIC_FLOOR: a CORRECT read of page 1 of the same invoice
+        # sits at 41%, because Allison prints case-breakdown lines that carry no price of
+        # their own. Judging a single page by the 50% floor would pay to turn a page that was
+        # read perfectly well.
+        # An empty page has to be asked by NAME, not by its score: _numeric_share([]) is 1.0,
+        # so "did this page come back without its numbers" answers no for a page that came
+        # back without anything at all. Fixing only which turned read to KEEP left this test
+        # still refusing to start, and JOB-835CE0 stayed on 17 rows and 50% of its invoice in
+        # every single run.
+        if (not _turned_once and len(image_paths) == 1
+                and ((turn_empty and not out)
+                     or (out and _numeric_share(out, labels) < ROW_TURN_FLOOR))):
+            for degrees in ROW_RETRY_TURNS:
+                turned = _turned_copy(image_paths[0], degrees)
+                if turned is None:
+                    continue
+                other = extract_document_rows_from_images(
+                    [turned], fields, expected_row_count, model=model, tenant_id=tenant_id,
+                    doc_text=doc_text, returnable=returnable, _turned_once=True)
+                # A TURN MUST NOT BUY ITS NUMBERS BY LOSING LINES. Numbers alone decided this
+                # until 8 Dec 2026 and it made a bad trade on JOB-845C0E: "12 row(s) with
+                # numbers on 100% of them, instead of 31 row(s) on 0%" - nineteen lines gone
+                # to win on a measure that counts only the ones left. A turn that reads the
+                # page properly keeps its lines: page 2 of JOB-2BE49C went 58 rows to 53.
+                # An EMPTY read is not a good read, it is no read. _numeric_share returns
+                # 1.0 for it - "nothing here to judge, never call this badly read" - which is
+                # right everywhere else and exactly wrong here: it scores an empty page as
+                # perfect, so no turned read could ever beat it and the turn could never fire.
+                # Anything at all beats nothing.
+                if other and (not out or (
+                        len(other) >= len(out) * ROW_TURN_KEEPS_LINES
+                        and _numeric_share(other, labels) > _numeric_share(out, labels))):
+                    logger.info(
+                        "row read: %s read again turned %d - %d row(s) with numbers on %.0f%% "
+                        "of them, instead of %d row(s) on %.0f%%", image_paths[0].name,
+                        degrees, len(other), 100 * _numeric_share(other, labels),
+                        len(out), 100 * _numeric_share(out, labels))
+                    return other
         return out
     except Exception as exc:  # noqa: BLE001
         logger.warning("Vision row extraction failed: %s", exc)

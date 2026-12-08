@@ -19,7 +19,7 @@ CTH from the customer's material master or the ICEGATE tariff) and combined fiel
 Combined Description). The operator then reviews everything on the job screen.
 
 The AI model is a server setting (`OPENAI_MODEL`, and `VISION_ENGINE_MODEL` when the
-platform's `extraction_engine` is `gpt5_mini_vision`). The Template List shows which model is
+platform's `extraction_engine` is `page_images`). The Template List shows which model is
 live.
 
 ## How it works
@@ -196,6 +196,176 @@ Two things make this document hard, and both are measured:
   "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
   2026, so that signal is gone - along with the document text the crate rule depends on.
 
+### Judging a read: the invoice totals itself
+
+Row COUNT is a poor judge of a row read, and on a crate customer it actively lies. Allison's
+jobs carry two kinds of line - the products, which have a price, and the returnable crates,
+which do not - so a job can gain forty rows and lose nothing but value. SIT's copy of
+JOB-2BE49C showed 53 rows against production's 11 and looked like a fivefold win; 42 of the
+53 were crates and the product read was the same 11 lines.
+
+The document settles it. An Allison commercial invoice prints its own total, and the
+extraction already pulls it out as **`Product Value`**, so the sum of the line amounts can be
+checked against it with no extra call and no extra cost:
+
+| | product rows | crate rows | share of the invoice total |
+|---|---|---|---|
+| JOB-845C0E | 69 | 0 | 100.0% |
+| JOB-F932D3 | 31 | 35 | 102.1% |
+| JOB-835CE0 | 17 | 0 | 49.9% |
+| JOB-2BE49C | 11 | 42 | 3.9% |
+| JOB-D8E802 | 0 | 38 | 3.4% |
+
+Half an invoice is not a short read, it is a wrong declaration. Use this share when judging
+any change to the row read.
+
+**The check now runs on every job.** After the row read, the line amounts are added up and
+compared with the total the document prints (`rows_fall_short`), and a read that is short -
+or past it - is reported at ERROR.
+
+**Short of it, the pages are read one at a time** (`ROWS_RESCUE_PAGE_BY_PAGE`). That is where
+both of the fixes below live, because both work on ONE page at a time.
+
+### What was actually wrong with these invoices
+
+Read page by page, JOB-2BE49C's 7-page invoice says it plainly:
+
+| page | what it is | read as |
+|---|---|---|
+| 1 | line items | 29 rows, 182,569 ✅ |
+| 2 | line items, **sideways** | 58 rows, **0 numbers, 0.00** ❌ |
+| 3 | PO list + total | 0 rows ✅ |
+| 4 | **Commodity Summary** | 16 rows, **401,119** ❌ |
+| 5 | line items, **sideways** | 10 rows, **0 numbers, 0.00** ❌ |
+| 6 | totals | 0 rows ✅ |
+| 7 | returnable crates | 11 rows ✅ |
+
+One page invented nearly the whole invoice and two pages lost theirs. That is the 128% and the
+1% both explained, and neither is the model "reading differently every time".
+
+- **A summary page is not a table of products** (`SUMMARY_PAGES_ARE_NOT_LINE_ITEMS`). Page 4
+  totals the goods by tariff code; its 16 lines were read as 16 products worth 401,119 against
+  an invoice of 421,119. Phantom lines on a declaration. The rule names what a summary LINE is
+  - a category and its total - and says plainly that a page of products is still a page of
+  products when it ends with a total. Its first wording did not, and silenced page 2, a page
+  of 53 real products that prints the grand total underneath them.
+- **A page with rows and NO numbers is turned and asked again** (`ROW_TURN_FLOOR`, 0.05). This
+  existed already but only inside the batching loop, which runs only for documents of MORE
+  than `VISION_PAGES_PER_CALL` pages - so on a 5-page invoice it never ran, and on a 7-page one
+  it reached only the leftover last page. The pages that needed turning never got turned.
+- **BOTH quarter turns are tried** (`ROW_RETRY_TURNS = (270, 90)`). Only 270 was tried until
+  8 Dec 2026, and page 2 above lies the other way:
+
+  | | rows | numbers | value |
+  |---|---|---|---|
+  | as-is | 0 | - | 0.00 |
+  | turned 270 | 0 | - | 0.00 |
+  | turned 180 | 0 | - | 0.00 |
+  | **turned 90** | **53** | **100%** | **238,349.85** |
+
+  Page 1 reads 182,569 and page 2 another 238,350 - together 420,919 of the 421,119 the
+  invoice prints. One wrong turn direction was costing half of every such invoice.
+
+  **A turn must keep its lines.** Numbers alone decided which read to keep, and on JOB-845C0E
+  that made a bad trade - *"12 row(s) with numbers on 100% of them, instead of 31 row(s) on
+  0%"*. Nineteen real lines thrown away to win on a measure that counts only the ones left,
+  and the job fell from 100% of its invoice to 27%. A turned read is now kept only if it holds
+  at least `ROW_TURN_KEEPS_LINES` (80%) of the lines it replaces: 58 rows to 53 is a real
+  read, 31 to 12 is not.
+
+  **An EMPTY page is turned too, but only during the rescue.** JOB-835CE0's rescue changed
+  nothing at all - 17 rows before and 17 after - because its sideways page comes back with no
+  rows rather than numberless rows, and an empty page was never turned. Inside the rescue the
+  document has already failed its own printed total, so a page that gave nothing is worth
+  turning; outside it, an empty page is just a page with no table on it.
+
+  **The summary page is then found by arithmetic, not by reading.** Turning the empty pages
+  rescued the line-item pages and resurrected the commodity summary with them - it returns
+  nothing as it lies and reads perfectly well turned, and JOB-D8E802 came to 138% of its
+  invoice that way. The prompt rule cannot carry this alone, because a page is only
+  recognisable as a summary once you can see what the rest of the document adds up to. So when
+  the pages together overshoot the printed total, each is left out in turn and whichever
+  leaves the sum nearest that total is dropped. On JOB-2BE49C the pages come to 826,157
+  against a printed 421,119, and dropping page 4 - the commodity summary, 401,119 of it -
+  lands on 425,038. It costs nothing: no call, no second read. And an empty read is not
+  allowed to score as a good one: `_numeric_share([])` is 1.0 - *nothing here to judge, never
+  call this badly read* - which is right everywhere else and exactly wrong here, because it
+  scored an empty page as perfect and no turned read could ever beat it. Anything at all beats
+  nothing.
+
+`ROW_TURN_FLOOR` is 5%, not the 50% of `ROW_NUMERIC_FLOOR`, and the difference matters: a
+CORRECT read of page 1 above sits at 41%, because Allison genuinely prints case-breakdown
+lines carrying no price of their own. Judged by the 50% floor, a page read perfectly well
+would be turned and paid for. A sideways page is not 41% - it is zero.
+
+This is what makes a page-at-a-time read usable at last. It finds lines a single call never
+returns - on JOB-2BE49C's 7-page invoice, the same pages minutes apart:
+
+| how the pages are sent | rows |
+|---|---|
+| all 7 in one call | 49 |
+| 6 + 1, the batches the pipeline sends | 22 |
+| a page at a time | **103** |
+| what the live job actually filed | **11** |
+
+It was twice withdrawn as the default because it does not find the same lines twice. Judged
+against the document's own total it no longer has to: it only has to beat what it replaces,
+and it is thrown away when it does not.
+
+**Each document is checked against the total IT prints**, not against the job's. The job's
+field values are keyed by label across every document on it, so checking a packing list's
+rows against the invoice's total made the packing list look short, sent it to be read page by
+page, and laid a second full set of lines on top of the invoice's own - JOB-2BE49C came out at
+138% of its invoice and JOB-D8E802 at 155%. A document that prints no total of its own is
+never checked at all, which is right for a packing list.
+
+A read that lands past the printed total is still kept when it is the nearer of the two, but
+it is reported: doubled lines on a declaration are as wrong as missing ones.
+
+When the lines STILL do not add up, the log says so at ERROR with the shortfall as a
+percentage. That matters more than any retry: a half-read invoice looks exactly like a whole
+one on the job screen, which is how 15 lines of 43 reached a customer. Showing it there needs
+`JobRunPage.tsx`, which is Mageshwar's (team Rule 3).
+
+### A second read never loses to a worse one
+
+`better_rows` keeps whichever of two reads carries more COMPLETE rows - rows that actually
+carry one of their numeric columns. Two reads of a sideways table can both come back with
+descriptions and no numbers at all, which is precisely the state the turned-pages retry
+exists to rescue, and then both score zero. That tie used to fall to the newcomer. On
+JOB-D8E802 (7 Dec 2026) the newcomer was a turned read that returned **nothing**, it replaced
+57 product lines, and the job finished with no products at all - only its crates, which are
+read by a separate call and so survived to make the job look populated.
+
+A tie is now settled on the number of lines each read carries, and a read that came back
+shorter never wins one.
+
+### The returnable crates, and why they come and go
+
+The crate lines are read in a **call of their own** (`extract_returnable_rows_from_images`),
+never mixed into the product prompt. That separation is not tidiness: the crate paragraph
+names a MATERIAL column and a CONTAINER column and does not stay inside its own table - put
+in front of the product pages it took an Allison page from 31 products to 0.
+
+The call is made whenever the TEMPLATE has crate rules, never narrowed to the customer at
+that point: the only name available while the documents are being read is the document's own
+spelling, and narrowing on it switched the feature off completely (7 Dec 2026). Which
+customer's wording to use is settled later by `returnable_defaults.apply_to_job`, which tries
+every name the job carries.
+
+**The reading itself is unreliable, and turning the page does not mend it.** The same crate
+table, same pages, asks minutes apart:
+
+| | crate rows found |
+|---|---|
+| pages as they are | 0, 0, 3, 0, 46, 47 |
+| pages turned 270 | 4, 7, 33 |
+
+When it lands it is complete - 46 rows, every one with its material and quantity, and
+`apply_to_job` then fills the customer's wording, NOS and US (129 values across 43 lines on
+the SIT job). When it does not land there is nothing to fill. The call is asked twice before
+nothing is believed, which helps and does not cure.
+
 ### ERP Branch: FTWZ decides itself
 
 A consignment that lands in a **Free Trade Warehousing Zone** is filed under the FTWZ branch,
@@ -268,6 +438,24 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
   Importer Branch) - is never overwritten by a save: a branch already on file needs nothing, a
   new one is added, and the company's own name is never learned as its branch. A key with one
   answer is still replaced by a correction (`reference_cache.remember_reference`).
+
+### The two reading modes, and their old names
+
+A document is read one of two ways, and the Super Admin's Settings page chooses which:
+
+| setting | what it does | which model |
+|---|---|---|
+| `page_images` | reads the page as a picture | `VISION_ENGINE_MODEL` |
+| `document_text` | reads the document's own text | `OPENAI_MODEL` |
+
+They were called `gpt5_mini_vision` and `ocr_gpt4o_mini` until 7 Dec 2026, after the models
+they were named for had been replaced - the setting read as though the system ran on
+gpt-5-mini when it had been on gpt-6-luna for months, and that cost real time twice in one
+day. **The mode and the model are separate settings**; renaming the mode changed no behaviour.
+
+Either name is still accepted wherever the setting is read (`core/extraction_engines.py`), so
+a stored value, a request in flight or an old script keeps working. Ask
+`reads_page_images(engine)` rather than comparing the string, so the next rename is one edit.
 
 ## Business rules
 | Rule | Why |
