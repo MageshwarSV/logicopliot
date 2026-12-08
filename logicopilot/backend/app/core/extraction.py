@@ -1208,6 +1208,28 @@ ROWS_VALUE_FLOOR = 0.97
 ROWS_RESCUE_PAGE_BY_PAGE = True
 
 
+#: Fields that do NOT, on their own, make a row a line item.
+#:
+#: The reader pads a table it could not read with rows that carry nothing but a tag. On
+#: JOB-2BE49C's invoice, 44 of the 126 rows held only "Product Description Language: ENGLISH"
+#: - no description, no material code, no quantity, no price - and the empty-row drop let
+#: every one through, because it asked only "is ANYTHING set?" and a language tag is
+#: something. Each of them would have been a line on a customs declaration.
+#:
+#: Anything not named here still counts, so a row with a real value in any other column is
+#: kept however sparse it looks.
+ROW_TAG_ONLY_LABELS = ("product description language",)
+
+
+def row_has_content(row: dict) -> bool:
+    """Is this a line item, or the reader padding out a table it could not read?"""
+    return any(
+        str(value or "").strip()
+        for label, value in (row or {}).items()
+        if str(label).strip().lower() not in ROW_TAG_ONLY_LABELS
+    )
+
+
 def _money(value) -> float:
     """A printed amount as a number. Anything unreadable is worth nothing, never an error."""
     try:

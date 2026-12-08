@@ -196,6 +196,23 @@ Two things make this document hard, and both are measured:
   "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
   2026, so that signal is gone - along with the document text the crate rule depends on.
 
+### A row carrying only a tag is padding
+
+The reader pads a table it could not read with rows that hold nothing but a tag. On
+JOB-2BE49C in production (8 Dec 2026) **44 of its 126 rows** held only
+`Product Description Language: ENGLISH` - no description, no material code, no quantity, no
+price - and the empty-row drop let every one through, because it asked only *is anything
+set?* and a language tag is something. Each of them would have been a line on a customs
+declaration, and on the job screen each reads "not found" in every box.
+
+`row_has_content` ignores the fields listed in `ROW_TAG_ONLY_LABELS` when deciding whether a
+row is a line item. Anything not named there still counts, so a row with a real value in any
+other column is kept however sparse it looks.
+
+The money on that job was right: 40 products and 42 crates, 433,466.68 against the 421,119.28
+the invoice prints, and all 42 crates carrying NOS. Only the padding was wrong - which is
+exactly the kind of fault the printed-total check cannot see, because padding adds no value.
+
 ### Judging a read: the invoice totals itself
 
 Row COUNT is a poor judge of a row read, and on a crate customer it actively lies. Allison's

@@ -50,6 +50,7 @@ from app.core.custom_page_filter import filter_pages_with_custom, get_active_cus
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
     better_rows,
+    row_has_content,
     closer_to_total,
     document_total,
     rows_fall_short,
@@ -11873,9 +11874,9 @@ def run_extraction(
             # table at all came back as 46 blank rows on SIT (7 Dec 2026), and every one of
             # them would have been a line on the job. Counted in the log so a document that
             # produces a lot of them is still visible.
-            _blank = [r for r in rows if not any((v or "").strip() for v in r.values())]
+            _blank = [r for r in rows if not row_has_content(r)]
             if _blank:
-                rows = [r for r in rows if any((v or "").strip() for v in r.values())]
+                rows = [r for r in rows if row_has_content(r)]
                 logger.warning("job %s, %s: dropped %d empty row(s) the reader returned",
                                job.reference, tdoc.name, len(_blank))
             logger.warning(
