@@ -8,6 +8,7 @@ import { Alert } from "../../components/ui/Alert";
 import { Modal } from "../../components/ui/Modal";
 import { HelpDot } from "../../components/ui/HelpDot";
 import { ACTION_HELP, FEATURE_HELP } from "./erpActionHelp";
+import { Toggle } from "../../components/ui/Toggle";
 import * as erpApi from "../../api/erpScripts";
 import * as onboardingApi from "../../api/onboarding";
 import type { ElementInfo, FieldSuggestion } from "../../api/erpScripts";
@@ -304,6 +305,16 @@ export function ErpScriptRecorderPage() {
    *  (a different value returns a different number of rows) and only the row's own text can
    *  find it reliably, live or on a real run alike. */
   const [searchClickAction, setSearchClickAction] = useState<null | "click" | "double_click">(null);
+  /** "Fill in same row": find the grid row that holds one field's value (e.g. Part No), tick
+   *  its checkbox if asked, and type another field's value into the box under a column heading
+   *  (e.g. Exbond Quantity) - for every line. Found by content, never by position. */
+  const [rowFillOpen, setRowFillOpen] = useState(false);
+  const [rowKeyField, setRowKeyField] = useState("");
+  const [rowKeyExample, setRowKeyExample] = useState("");
+  const [rowColumn, setRowColumn] = useState("");
+  const [rowValueField, setRowValueField] = useState("");
+  const [rowValueExample, setRowValueExample] = useState("");
+  const [rowTick, setRowTick] = useState(true);
   // Search & Click / Search & Double-click's OWN value-source state — kept separate from the
   // main touch popup's (popMode/popField/...) since the two can never be open at once but
   // opening one should never show stale state left over from the other.
@@ -1489,6 +1500,43 @@ export function ErpScriptRecorderPage() {
     }
   }
 
+  /** Confirm for Fill in same row: builds the step, performs it on the live screen right now
+   *  (every example line: tick + fill), and records it. Real runs use the job's / mail's own
+   *  lines, so the same step fills however many rows each one has. */
+  async function confirmRowFill() {
+    if (!sid) return;
+    const key = rowKeyField.trim(), column = rowColumn.trim(), valueField = rowValueField.trim();
+    if (!key) { setError("Pick or name the field whose value finds the row (e.g. Part No)."); return; }
+    if (!column) { setError("Type the column heading exactly as the screen shows it (e.g. Exbond Quantity)."); return; }
+    if (!valueField) { setError("Pick or name the field whose value goes into that column."); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const step: ErpStep = {
+        action: "fill",
+        field_label: valueField,
+        row_key: key,
+        row_column: column,
+        ...(rowTick ? { row_tick: true } : {}),
+        ...(rowKeyExample.trim() ? { row_key_sample: rowKeyExample.trim() } : {}),
+        ...(rowValueExample.trim() ? { sample: rowValueExample.trim() } : {}),
+        description: `${column} in the row holding [${key}]${rowTick ? " - row ticked" : ""}`,
+      };
+      const res = await erpApi.recorderApplyStep(scriptId, sid, step);
+      absorbDialogs(res.dialogs);
+      if (res.screenshot) setShot(res.screenshot);
+      pushStep(step);
+      setStatus(
+        res.ok
+          ? `Recorded Fill in same row — ${res.value ?? "done"}.`
+          : `Recorded, but it could not be done on this screen yet: ${res.error ?? "unknown"}. The step is saved — open the grid and give example values that are in it to try it live.`,
+      );
+      setRowFillOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDrop(e: React.DragEvent<HTMLImageElement>) {
     e.preventDefault();
     if (!sid || busy) return;
@@ -2155,6 +2203,18 @@ export function ErpScriptRecorderPage() {
                   >
                     🔎 Search & Double-click
                   </button>
+                  {/* Fill in same row: a grid where each line is found by a value it holds
+                      (a part number) and another column of THAT line gets typed into - every
+                      line, in whatever order the grid lists them. */}
+                  <button
+                    type="button"
+                    onClick={() => { setError(null); setRowFillOpen(true); }}
+                    disabled={busy}
+                    title="Fill in same row: find each row by a value it holds (e.g. Part No), tick it, and type into one of its columns (e.g. Exbond Quantity) - for every line"
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    ▦ Fill in same row
+                  </button>
                   {/* ⑂ IF / ELSE: test the screen for a value, then run one of two recorded
                       sequences - e.g. switch branch when the job's branch is in the list, close
                       the popup when it is not (it is the branch already in use). */}
@@ -2733,6 +2793,11 @@ export function ErpScriptRecorderPage() {
               </span>
               <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-slate-300">
                 {s.field_label ? <span className="text-emerald-600">[{s.field_label}] </span> : null}
+                {s.row_key ? (
+                  <span className="text-cyan-700">
+                    → “{s.row_column}” in the row holding [{s.row_key}]{s.row_tick ? " · tick ✓" : ""} ·{" "}
+                  </span>
+                ) : null}
                 {s.goal ? <span className="text-violet-600">🤖 AI: {s.goal} · </span> : null}
                 {s.prompt ? <span className="text-violet-600">🤖 rule: {s.prompt} · </span> : null}
                 {s.value && s.action !== "dialog" ? <span className="font-semibold text-brand-600 dark:text-brand-400">= {displayValue(s)} </span> : null}
@@ -3194,6 +3259,25 @@ export function ErpScriptRecorderPage() {
                     onChange={(e) => patchStep(i, { selector: e.target.value })}
                     placeholder="#txtInvoiceNo"
                   />
+                  {s.row_key != null && (
+                    <div className="grid grid-cols-1 gap-2 rounded-lg border border-cyan-200 bg-cyan-50/40 p-2 sm:col-span-2 sm:grid-cols-2">
+                      <Input label="Find the row by (field)" value={s.row_key ?? ""}
+                        onChange={(e) => patchStep(i, { row_key: e.target.value })} />
+                      <Input label="Its example(s), ; between lines" value={s.row_key_sample ?? ""}
+                        onChange={(e) => patchStep(i, { row_key_sample: e.target.value })} />
+                      <Input label="Column heading to fill" value={s.row_column ?? ""}
+                        onChange={(e) => patchStep(i, { row_column: e.target.value })} />
+                      <Input label="Value to type (field)" value={s.field_label ?? ""}
+                        onChange={(e) => patchStep(i, { field_label: e.target.value })} />
+                      <Input label="Its example(s), ; between lines" value={s.sample ?? ""}
+                        onChange={(e) => patchStep(i, { sample: e.target.value })} />
+                      <div className="flex items-center gap-2 pt-6 text-sm text-slate-700">
+                        <Toggle checked={!!s.row_tick} onChange={() => patchStep(i, { row_tick: !s.row_tick })}
+                          label="Tick the row's checkbox" />
+                        Tick the row's checkbox
+                      </div>
+                    </div>
+                  )}
                   {s.action === "manual_entry" ? (
                     <div className="sm:col-span-2 space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/40 p-2 dark:border-emerald-500/30 dark:bg-emerald-500/5">
                       {s.field_label ? (
@@ -4080,6 +4164,48 @@ export function ErpScriptRecorderPage() {
           </div>
           );
         })()}
+      </Modal>
+
+      {/* ---------- Fill in same row popup ---------- */}
+      <Modal open={rowFillOpen} onClose={() => setRowFillOpen(false)} title="▦ Fill in same row">
+        <div className="space-y-4">
+          <p className="text-xs text-slate-500">
+            For a grid where each line is found by a value it holds. For every line of the job
+            (or mail), the row holding the first field's value is found — wherever it sits in the
+            grid — {rowTick ? "its checkbox is ticked, and " : ""}the second field's value is typed
+            into the box under the column you name. Two part numbers = two rows. Confirming does it
+            on the live screen now with the examples.
+          </p>
+          <datalist id="row-fill-fields">
+            {mappableFields.map((f) => <option key={f} value={f} />)}
+          </datalist>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input label="Find the row by — field" list="row-fill-fields" value={rowKeyField}
+              onChange={(e) => setRowKeyField(e.target.value)} placeholder="e.g. Part No" autoFocus />
+            <Input label="Example value(s) — ; between lines" value={rowKeyExample}
+              onChange={(e) => setRowKeyExample(e.target.value)} placeholder="7Q575-831-LD;7Q575-962-LD" />
+            <Input label="Column heading to fill — as the screen shows it" value={rowColumn}
+              onChange={(e) => setRowColumn(e.target.value)} placeholder="e.g. Exbond Quantity" />
+            <div />
+            <Input label="Value to type — field" list="row-fill-fields" value={rowValueField}
+              onChange={(e) => setRowValueField(e.target.value)} placeholder="e.g. Sum of Match Quantity" />
+            <Input label="Example value(s) — same order" value={rowValueExample}
+              onChange={(e) => setRowValueExample(e.target.value)} placeholder="30234;31397" />
+          </div>
+          <div className="flex items-center gap-2 text-sm text-slate-700">
+            <Toggle checked={rowTick} onChange={() => setRowTick(!rowTick)} label="Tick the row's checkbox" />
+            Tick the row's checkbox before typing
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Pick a field from the list or type a new name. The heading is typed rather than clicked —
+            clicking a grid heading can sort the grid. A line whose value is in no row stops the
+            entry, so it never goes ahead half-done.
+          </p>
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+            <Button variant="secondary" onClick={() => setRowFillOpen(false)}>Cancel</Button>
+            <Button onClick={confirmRowFill} isLoading={busy}>Fill in same row</Button>
+          </div>
+        </div>
       </Modal>
 
       {/* ---------- Search & Click / Search & Double-click popup ---------- */}

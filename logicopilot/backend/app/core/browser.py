@@ -1196,7 +1196,8 @@ def _row_fill_pairs(step: dict, values: dict, rows: dict | None = None) -> list[
         if isinstance(v, (list, tuple)):
             return [str(x).strip() for x in v]
         if v not in (None, ""):
-            return [x.strip() for x in str(v).split("\n") if x.strip()]
+            # newline or ";" - a recording example ("30234;31397") reaches a replay as a value
+            return [x.strip() for x in re.split(r"[\n;]", str(v)) if x.strip()]
         return [x.strip() for x in re.split(r"[\n;]", example or "") if x.strip()]
 
     keys = [k for k in many(step.get("row_key"), step.get("row_key_sample")) if k]
