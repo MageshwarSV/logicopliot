@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from tracking.engine import queue, rules
 from tracking.engine.apply import apply_result
-from tracking.models import Shipment, ShipmentContainer, TenantSettings, TrackedContainer
+from tracking.models import Event, Shipment, ShipmentContainer, TenantSettings, TrackedContainer
 from tracking.readers.base import ReaderResult
 
 log = logging.getLogger("tracking.worker")
@@ -29,6 +29,16 @@ def _enabled_ids(s: Session):
     on = s.query(TenantSettings.tenant_id).filter(TenantSettings.enabled.is_(True))
     return (s.query(ShipmentContainer.tracked_container_id)
             .filter(ShipmentContainer.tenant_id.in_(on)).distinct())
+
+
+def sites_now(s: Session, tc: TrackedContainer, at) -> list[str]:
+    """The sites this container needs now (its stage + the port fallback / ICEGATE while the IGM is missing)."""
+    igm_missing = not s.query(Event.id).filter(Event.tracked_container_id == tc.id, Event.event_type == "IGM").first()
+    has_container = bool(tc.container_no)
+    return rules.sites_for(tc.stage, has_container=has_container, terminal_site=tc.terminal_site,
+                           port_fallback=igm_missing and rules.port_fallback_due(
+                               tc.stage, has_container=has_container, eta=tc.eta, created_at=tc.created_at, at=at),
+                           igm_missing=igm_missing, has_bl=bool(tc.mbl_no or tc.bl_no))
 
 
 def tick(s: Session, r, *, at=None, limit: int = 200) -> int:
@@ -50,7 +60,7 @@ def tick(s: Session, r, *, at=None, limit: int = 200) -> int:
         has_bl = bool(tc.mbl_no or tc.bl_no)
         if tc.stage in ("WAIT_IGM", "NEW", "WAIT_INWARD") and not has_bl and tc.container_no:
             tc.stage, tc.stage_since = "WAIT_PORT_IN", at       # a box with no BL: ICEGATE cannot be asked
-        sites = rules.sites_for(tc.stage, has_container=bool(tc.container_no), terminal_site=tc.terminal_site)
+        sites = sites_now(s, tc, at)
         if not sites:
             tc.next_check_at = None        # nothing to check until a container no. / BL is added (intake, T4)
             continue
@@ -71,9 +81,8 @@ def reader_kwargs(s: Session, tc: TrackedContainer) -> dict:
     return {"mbl": mbl, "hbl": hbl or None, "container_no": tc.container_no, "pod": pod or None}
 
 
-def _needs(tc: TrackedContainer, site: str) -> bool:
-    return tc.active and site in rules.sites_for(tc.stage, has_container=bool(tc.container_no),
-                                                  terminal_site=tc.terminal_site)
+def _needs(s: Session, tc: TrackedContainer, site: str) -> bool:
+    return tc.active and site in sites_now(s, tc, rules.now())
 
 
 def work_one(s: Session, r, job: dict, run_reader) -> str:
@@ -84,13 +93,13 @@ def work_one(s: Session, r, job: dict, run_reader) -> str:
         tc = s.get(TrackedContainer, tc_id)
         if tc is None or not tc.active:
             return "gone"
-        if not _needs(tc, site):
+        if not _needs(s, tc, site):
             return "skipped"           # the stage moved on since it was queued (another site found it)
         lines = [tc]
         if site != "icegate" and tc.container_no:
             lines += [x for x in s.query(TrackedContainer).filter(TrackedContainer.container_no == tc.container_no,
                                                                   TrackedContainer.id != tc.id,
-                                                                  TrackedContainer.active.is_(True)) if _needs(x, site)]
+                                                                  TrackedContainer.active.is_(True)) if _needs(s, x, site)]
         started = time.time()
         try:
             res = run_reader(site, reader_kwargs(s, tc))

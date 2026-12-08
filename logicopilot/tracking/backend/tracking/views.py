@@ -2,6 +2,8 @@
 counts, and one shipment in full (events per container, ERP write-back status)."""
 from __future__ import annotations
 
+from datetime import timedelta, timezone
+
 from sqlalchemy.orm import Session
 
 from tracking.engine import rules
@@ -68,10 +70,28 @@ def rows_for(s: Session, tenant_id: str) -> list[dict]:
             "be_no": sh.be_no, "be_date": sh.be_date or None,
             # T12: how far the BE is (from the ERP's ICEGATE messages) and the ERP job list's own Status
             "be_status": sh.be_status, "be_status_at": _iso(sh.be_status_at), "erp_status": sh.erp_status,
+            # no IGM found while the box is already past it (port fallback), or the IGM is overdue - and why
+            "igm_note": _igm_note(sh, stage, ev),
             # inward done and the ERP has no Bill of Entry yet: late BE filing charges are near
             "needs_be": arrived and not sh.be_no and sh.status != "stopped" and stage != "DONE",
         })
     return out
+
+
+def _igm_note(sh: Shipment, stage: str, ev) -> str:
+    """Why there is no IGM yet, when it matters: the box is at the port / CFS without one, or it is overdue."""
+    if ev is not None or sh.status != "active":
+        return ""
+    past = stage in ("WAIT_PORT_IN", "WAIT_PORT_OUT", "WAIT_CFS_IN", "WAIT_CFS_OUT", "DONE")
+    eta = sh.eta if sh.eta is None or sh.eta.tzinfo else sh.eta.replace(tzinfo=timezone.utc)
+    overdue = stage in ("WAIT_IGM", "NEW") and eta is not None and rules.now() > eta + timedelta(days=rules.PORT_FALLBACK_DAYS)
+    if not (past or overdue):
+        return ""
+    if not sh.mbl_no and sh.bl_no:
+        return "IGM not found by the HBL - add the MBL"
+    if not sh.mbl_no and not sh.bl_no:
+        return "No BL - IGM cannot be looked up"
+    return "IGM not found on ICEGATE yet"
 
 
 def matches(row: dict, q: str) -> bool:
