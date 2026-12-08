@@ -171,3 +171,33 @@ def test_health_sites_worker_customer_and_prune(s):
     c = health.customer(s, "t1")
     assert c["by_source"] == {"erp_register": 1} and c["without_container_no"] == 1
     assert health.prune(s) == 1
+
+
+def test_port_fallback_when_icegate_cannot_find_the_igm(s):
+    """No MBL, only the HBL + a container: ICEGATE (asked by the HBL) finds nothing - from ETA + 3 days the
+    terminals + LDB are checked by container too, ICEGATE keeps being asked, and the screen says why."""
+    from tracking import views
+    from tracking.engine.worker import sites_now
+
+    eta = T0 - timedelta(days=1)
+    add_shipment(s, "t1", bl_no="HBL777", containers=[("TRHU7376690", "40 HC")], eta=eta, at=T0 - timedelta(days=10))
+    tc = s.query(TrackedContainer).one()
+    tc.stage = "WAIT_IGM"
+    s.commit()
+    assert sites_now(s, tc, eta + timedelta(days=2)) == ["icegate"]                           # not overdue yet
+    assert sites_now(s, tc, eta + timedelta(days=3, hours=1)) == ["icegate", "dpw", "citpl", "adani_kattupalli",
+                                                                   "adani_ennore", "ldb"]
+    # the box is found at the port without any IGM: the port stage, and ICEGATE still asked
+    apply_result(s, tc, ReaderResult(site="dpw", status="found", events=[ReadEvent("PORT_IN", event_at=T0)]), at=T0)
+    assert tc.stage == "WAIT_PORT_OUT" and tc.active
+    assert sites_now(s, tc, T0) == ["dpw", "ldb", "icegate"]
+    row = views.rows_for(s, "t1")[0]
+    assert row["igm_note"] == "IGM not found by the HBL - add the MBL"
+    # the IGM turns up later: ICEGATE stops, the note goes, the stage stays at the port
+    igm_at = T0 - timedelta(days=2)
+    apply_result(s, tc, ReaderResult(site="icegate", status="found", events=[
+        ReadEvent("IGM", event_at=igm_at, igm_no="1230001", igm_date=igm_at, line_no="12")]), at=T0)
+    assert tc.stage == "WAIT_PORT_OUT" and sites_now(s, tc, T0) == ["dpw", "ldb"]
+    assert views.rows_for(s, "t1")[0]["igm_note"] == ""
+    # no container: no fallback - ICEGATE only
+    assert rules.sites_for("WAIT_IGM", has_container=False, port_fallback=True) == ["icegate"]

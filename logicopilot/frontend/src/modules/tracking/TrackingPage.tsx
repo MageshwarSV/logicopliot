@@ -102,6 +102,7 @@ export function TrackingPage() {
         {r.igm_no
           ? <p className="text-slate-700">IGM {r.igm_no}{r.line_no ? ` / ${r.line_no}` : ""} · {fmtDate(r.igm_date)}</p>
           : <p className="text-slate-500">{r.eta ? `ETA ${fmtDate(r.eta)}` : "—"}</p>}
+        {r.igm_note && <p className="font-medium text-amber-700">{r.igm_note}</p>}
         {r.be_no
           ? <p className="text-slate-500">BE {r.be_no}{r.be_date ? ` · ${fmtDate(r.be_date)}` : ""}</p>
           : r.needs_be && <p className="font-medium text-accent-700">Inward done, no BE yet</p>}

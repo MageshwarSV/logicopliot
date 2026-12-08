@@ -44,7 +44,7 @@ export function ShipmentDetailModal({ id, canStop, onClose, onChanged }: {
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm md:grid-cols-3">
             {[["Party", d.party_name], ["MBL", d.mbl_no], ["HBL", d.hbl_no], ["Port", d.pod_code], ["Vessel", d.vessel],
               ["ETA", d.eta ? `${fmtDate(d.eta)}${d.eta_source ? ` (${d.eta_source})` : ""}` : ""],
-              ["IGM", d.igm_no ? `${d.igm_no}${d.line_no ? ` / line ${d.line_no}` : ""} · ${fmtDate(d.igm_date)}` : ""],
+              ["IGM", d.igm_no ? `${d.igm_no}${d.line_no ? ` / line ${d.line_no}` : ""} · ${fmtDate(d.igm_date)}` : d.igm_note],
               ["BE", d.be_no ? `${d.be_no}${d.be_date ? ` · ${fmtDate(d.be_date)}` : ""}` : d.needs_be ? "Inward done, no BE in the ERP yet" : ""],
               ["Added from", d.source.replace("_", " ")]].map(([k, v]) => (
               <div key={k}><p className="text-xs font-medium text-slate-600">{k}</p><p className="text-slate-700">{v || "—"}</p></div>

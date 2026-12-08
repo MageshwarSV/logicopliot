@@ -18,7 +18,7 @@ export interface ShipmentRow {
   group: TrackingGroup; containers: TrackedBox[]; igm_no: string; igm_date: string | null; line_no: string;
   last_checked_at: string | null; next_check_at: string | null; created_at: string | null;
   be_no: string; be_date: string | null; needs_be: boolean;
-  be_status: string; be_status_at: string | null; erp_status: string;
+  be_status: string; be_status_at: string | null; erp_status: string; igm_note: string;
 }
 export interface ShipmentList {
   total: number; all: number; counts: Record<TrackingGroup | "no_be", number>; rows: ShipmentRow[];

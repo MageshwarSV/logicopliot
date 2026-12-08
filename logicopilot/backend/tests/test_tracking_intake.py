@@ -96,7 +96,8 @@ def test_one_box_two_lines_checked_once(s):
     for t in s.query(TrackedContainer):
         t.stage = "WAIT_PORT_IN"
     s.commit()
-    assert tick(s, r, at=T0) == 5                                  # 4 terminals + LDB, once for the box
+    # 4 terminals + LDB once for the box, + ICEGATE for each line (neither has its IGM yet - port fallback)
+    assert tick(s, r, at=T0) == 7
     calls = []
 
     def fake(site, kw):

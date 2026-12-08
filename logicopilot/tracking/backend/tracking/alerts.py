@@ -99,8 +99,10 @@ def wanted(s: Session, tenant_id: str, now: datetime) -> list[dict]:
                 "Inward is done and the ERP has no Bill of Entry yet. File the BE to avoid late charges.")
         eta = _aware(datetime.fromisoformat(r["eta"])) if r["eta"] else None
         if r["group"] == "igm" and not r["igm_no"] and eta and now > eta + LATE_IGM:
+            why = ("There is no MBL and ICEGATE cannot find it by the HBL - add the MBL. Port checks by container "
+                   "have started." if not r["mbl_no"] and r["hbl_no"] else "Check with the shipping line.")
             add(r, "late_igm", f"late_igm:{r['id']}", f"No IGM yet - {job}",
-                f"ETA was {_day(r['eta'])} and ICEGATE has no IGM. Check with the shipping line.")
+                f"ETA was {_day(r['eta'])} and ICEGATE has no IGM. {why}")
         if r["group"] == "attention":
             add(r, "attention", f"attention:{r['id']}", f"Needs a look - {job}",
                 "Tracking stopped: the sites gave no answer for a long time. Open it and check.")
