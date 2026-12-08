@@ -196,23 +196,6 @@ Two things make this document hard, and both are measured:
   "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
   2026, so that signal is gone - along with the document text the crate rule depends on.
 
-### A page with no goods description is not a page of products
-
-Allison prints the returnable crates on a page of their own, and that table has **no
-description column** - only INV ITEM, MATERIAL, QUANTITY, CONTAINER, # CONTAINERS, PRICE,
-EXTENDED PRICE. The crate call reads that page properly and gives every row its
-`DURABLE CONTAINERS...` wording. The page-at-a-time rescue then read the SAME page again as
-if it held products, and got back rows with a material code and a price and nothing else.
-
-The job ends up with two half-rows where it should have one whole one. On JOB-2BE49C in
-production: **43 rows with a material and a price but no description, no quantity and no
-country**, 24 of them sharing a material code with a crate row. Every one reads "not found"
-in every box on the job screen, and each would be a line on a declaration.
-
-So a page whose rows carry nothing in any of `ROW_DESCRIPTION_LABELS` is left out of the
-product read. The crate rows keep that page's value, so nothing is lost. One description
-anywhere on the page is enough to keep it.
-
 ### A row carrying only a tag is padding
 
 The reader pads a table it could not read with rows that hold nothing but a tag. On

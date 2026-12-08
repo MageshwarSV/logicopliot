@@ -1104,31 +1104,6 @@ def rows_page_by_page(
     # out in turn and keep whichever leaves the sum nearest that total. On JOB-2BE49C the
     # pages come to 825,000 against a printed 421,119, and dropping page 4 - the commodity
     # summary, 401,119 of it - lands on 424,000. Costs nothing: no call, no second read.
-    # A PAGE WHOSE ROWS CARRY NO DESCRIPTION AT ALL IS NOT A PAGE OF PRODUCTS.
-    #
-    # Allison prints the returnable crates on a page of their own, and that table has no
-    # description column - only INV ITEM, MATERIAL, QUANTITY, CONTAINER, PRICE. Read here as
-    # if it were products it comes back as rows with a material code and a price and nothing
-    # else, and the crate call has ALREADY read that same page properly, giving each row its
-    # DURABLE CONTAINERS wording. The job then carries two half-rows where it should carry
-    # one whole one: on JOB-2BE49C in production, 43 rows with a material and a price but no
-    # description, no quantity and no origin, 24 of them sharing a material with a crate row.
-    # Every one of them reads "not found" in every box on the job screen.
-    #
-    # The crate rows keep the value, so nothing is lost by leaving the page out here.
-    kept_pages = []
-    for path, rows in per_page:
-        if rows and not any(
-            any(str(r.get(label) or "").strip() for label in ROW_DESCRIPTION_LABELS)
-            for r in rows
-        ):
-            logger.warning(
-                "row read: %s left out - its %d row(s) carry no goods description at all, so "
-                "it is not a page of products", path.name, len(rows))
-            continue
-        kept_pages.append((path, rows))
-    per_page = kept_pages
-
     everything = [r for _, rows in per_page for r in rows]
     if printed_total > 0 and len(per_page) > 1 and rows_value(everything) > printed_total:
         best_without = None
@@ -1243,11 +1218,6 @@ ROWS_RESCUE_PAGE_BY_PAGE = True
 #:
 #: Anything not named here still counts, so a row with a real value in any other column is
 #: kept however sparse it looks.
-#: What a line item's goods description is called. A page of PRODUCTS always has one: it is
-#: the column a customs declaration is actually written from.
-ROW_DESCRIPTION_LABELS = ("product_description", "description", "goods_description",
-                          "item_description")
-
 ROW_TAG_ONLY_LABELS = ("product description language",)
 
 

@@ -230,28 +230,3 @@ def test_a_row_carrying_only_a_language_tag_is_padding():
     assert row_has_content(sparse)       # a real value in ANY other column keeps the row
     assert not row_has_content({})
     assert not row_has_content(None)
-
-
-def test_a_page_with_no_goods_description_is_not_a_page_of_products():
-    """Allison prints the returnable crates on a page of their own, and that table has no
-    description column - only INV ITEM, MATERIAL, QUANTITY, CONTAINER, PRICE. Read as products
-    it returns a material and a price and nothing else, while the crate call has already read
-    the SAME page properly. JOB-2BE49C carried 43 such half-rows, 24 of them sharing a
-    material with a crate row, every one reading "not found" in every box."""
-    from app.core.extraction import ROW_DESCRIPTION_LABELS
-
-    def is_product_page(rows):
-        return bool(rows) and any(
-            any(str(r.get(lbl) or "").strip() for lbl in ROW_DESCRIPTION_LABELS)
-            for r in rows)
-
-    crate_page = [{"item_material_code": "29541702", "item_unit_price": "7.54",
-                   "product_amount": "15.08", "product_description": None}] * 11
-    product_page = [{"item_material_code": "29541702", "item_unit_price": "2.88",
-                     "product_description": "BEARING-THRUST, ROLLER"}] * 25
-    sparse_product_page = [{"product_description": "TUBE (34-ALL)"},
-                           {"item_material_code": "29536298"}]
-    assert not is_product_page(crate_page)
-    assert is_product_page(product_page)
-    assert is_product_page(sparse_product_page)   # ONE description is enough to keep the page
-    assert not is_product_page([])
