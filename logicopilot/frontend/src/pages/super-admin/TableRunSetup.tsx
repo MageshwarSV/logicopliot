@@ -110,6 +110,10 @@ export function TableRunSetup({
           <Toggle checked={cfg.reply} onChange={() => set("reply", !cfg.reply)} label="Reply to the sender" />
           Reply to the sender with the table (mail + Excel)
         </div>
+        {cfg.reply && (
+          <Input label="Send replies to — empty = the sender" type="email" value={cfg.reply_to ?? ""}
+            onChange={(e) => set("reply_to", e.target.value)} placeholder="the sender of the mail" />
+        )}
         <div className="flex items-center gap-2 text-sm text-slate-700">
           <Toggle checked={cfg.dry_run} onChange={() => set("dry_run", !cfg.dry_run)} label="Dry run" />
           Dry run — stop before saving in the ERP
