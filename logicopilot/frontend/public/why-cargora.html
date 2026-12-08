@@ -89,6 +89,25 @@ h2{font-size:clamp(26px,3vw,36px);max-width:30ch;text-wrap:balance}
 .trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .done{background:#fff;color:#15131f;border-radius:16px;padding:28px}
 .done h3{font-size:24px;margin-bottom:8px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.legend .st{list-style:none}
+.life{margin-top:26px;border:1px solid var(--line);border-radius:16px;padding:clamp(16px,2.4vw,24px)}
+.lifehead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.lifehead h3{font-size:22px}
+.count{color:var(--soft);font-size:15px}.count b{color:var(--ok);font-size:17px}
+.phase{margin-top:16px}
+.phname{font-weight:700;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--soft);margin-bottom:8px}
+.steps2{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px}
+.st{border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;border:1.5px solid transparent}
+.st .num{font:700 13px "Space Grotesk",sans-serif;color:var(--soft)}
+.st b{font-size:15px;line-height:1.25}
+.st .d{color:var(--soft);font-size:13px;line-height:1.35}
+.st .mk{margin-top:auto;padding-top:6px;font-size:12px;font-weight:700}
+.st.do{background:light-dark(#e7f8ee,#123323)}.st.do .mk{color:var(--ok)}
+.st.track{background:light-dark(#eceaff,#221d47)}.st.track .mk{color:var(--violet2)}
+.st.next{background:var(--bg);border:1.5px dashed light-dark(#e0a36b,#8a5a2b)}.st.next .mk{color:var(--next)}
+.st.team{background:light-dark(#f3f3f6,#1c1b26)}.st.team .mk{color:var(--soft)}
+.legend .st{padding:4px 12px;border-radius:999px;flex-direction:row}.legend .st .mk{padding:0;margin:0}
 .src{color:var(--soft);font-size:13px}
 .sticky{display:none}
 @media(max-width:1000px){.route{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:28px}.stop:nth-child(3)::before{display:none}.tools{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -125,18 +144,57 @@ h2{font-size:clamp(26px,3vw,36px);max-width:30ch;text-wrap:balance}
   </div>
 </section>
 
-<section class="band" style="padding-top:0">
+<section class="band" style="padding-top:0" id="lifecycle">
   <div class="wrap">
-    <h2>Cargora runs the whole job, not just the typing</h2>
-    <p class="lede">No new system for your team to learn. Cargora sits between your mailbox and the ERP you already use.</p>
-    <div class="route">
-      <div class="stop"><div class="dot">1</div><h3>Pre-alert arrives</h3><p>A job opens by itself from the email, with every attachment.</p><span class="tag live">Live</span></div>
-      <div class="stop"><div class="dot">2</div><h3>Read and checked</h3><p>Every field and line read; CTH and values checked.</p><span class="tag live">Live</span></div>
-      <div class="stop"><div class="dot">3</div><h3>Into your ERP</h3><p>Cargora enters the job; your operator approves.</p><span class="tag live">Live</span></div>
-      <div class="stop"><div class="dot">4</div><h3>IGM and arrival</h3><p>IGM no., line, inward, port and CFS, followed for you.</p><span class="tag live">Live</span></div>
-      <div class="stop"><div class="dot">5</div><h3>BE status</h3><p>Query, rejection, assessment, out of charge, as they happen.</p><span class="tag live">Live</span></div>
-      <div class="stop next"><div class="dot">6</div><h3>Approval and bill</h3><p>One-click client approval and a bill-ready summary.</p><span class="tag soon">Coming next</span></div>
-    </div>
+    <h2>Your import and export jobs, step by step</h2>
+    <p class="lede">The steps your office already runs, and which ones Cargora handles today.</p>
+    <div class="legend"><span class="st do"><span class="mk">Cargora does it</span></span><span class="st track"><span class="mk">Cargora tracks it</span></span><span class="st next"><span class="mk">Coming next</span></span><span class="st team"><span class="mk">Your team</span></span></div>
+<div class="life"><div class="lifehead"><h3>Import: pre-alert to final bill</h3><span class="count"><b>12 of 19</b> steps handled by Cargora today</span></div>
+<div class="phase"><div class="phname">Documentation &amp; checklist</div><ol class="steps2">
+<li class="st do"><span class="num">1</span><b>Pre-alert</b><span class="d">Job opens from the email</span><span class="mk">Cargora does it</span></li>
+<li class="st do"><span class="num">2</span><b>Job opened</b><span class="d">Created and assigned</span><span class="mk">Cargora does it</span></li>
+<li class="st do"><span class="num">3</span><b>Collect &amp; check documents</b><span class="d">Missing papers flagged, values cross-checked</span><span class="mk">Cargora does it</span></li>
+<li class="st do"><span class="num">4</span><b>Classification &amp; valuation</b><span class="d">CTH checked against the tariff</span><span class="mk">Cargora does it</span></li>
+<li class="st do"><span class="num">5</span><b>Checklist (draft BE)</b><span class="d">Entered in your ERP</span><span class="mk">Cargora does it</span></li>
+</ol></div>
+<div class="phase"><div class="phname">Customs &amp; clearance</div><ol class="steps2">
+<li class="st next"><span class="num">6</span><b>Client approval</b><span class="d">One-click approve or query</span><span class="mk">Coming next</span></li>
+<li class="st track"><span class="num">7</span><b>IGM filed</b><span class="d">IGM no., date and line</span><span class="mk">Cargora tracks it</span></li>
+<li class="st next"><span class="num">8</span><b>e-Sanchit upload</b><span class="d">Supporting documents</span><span class="mk">Coming next</span></li>
+<li class="st track"><span class="num">9</span><b>Bill of Entry filed</b><span class="d">BE no. and date</span><span class="mk">Cargora tracks it</span></li>
+<li class="st track"><span class="num">10</span><b>Assessment</b><span class="d">Query, rejection, assessed</span><span class="mk">Cargora tracks it</span></li>
+<li class="st team"><span class="num">11</span><b>Duty payment</b><span class="d">Challan</span><span class="mk">Your team</span></li>
+</ol></div>
+<div class="phase"><div class="phname">Delivery &amp; closure</div><ol class="steps2">
+<li class="st track"><span class="num">12</span><b>Cargo arrival</b><span class="d">Inward, port in</span><span class="mk">Cargora tracks it</span></li>
+<li class="st track"><span class="num">13</span><b>Examination</b><span class="d">Exam order</span><span class="mk">Cargora tracks it</span></li>
+<li class="st track"><span class="num">14</span><b>Out of charge</b><span class="d">OOC with duty</span><span class="mk">Cargora tracks it</span></li>
+<li class="st next"><span class="num">15</span><b>Delivery order &amp; charges</b><span class="d">Free days, DO, charges</span><span class="mk">Coming next</span></li>
+<li class="st track"><span class="num">16</span><b>Transport &amp; delivery</b><span class="d">Port out, CFS out</span><span class="mk">Cargora tracks it</span></li>
+<li class="st team"><span class="num">17</span><b>Job closed</b><span class="d">Final papers</span><span class="mk">Your team</span></li>
+<li class="st next"><span class="num">18</span><b>Final bill to client</b><span class="d">Bill-ready summary</span><span class="mk">Coming next</span></li>
+<li class="st team"><span class="num">19</span><b>Payment collected</b><span class="d">Accounts</span><span class="mk">Your team</span></li>
+</ol></div>
+</div>
+<div class="life"><div class="lifehead"><h3>Export: documents to shipment</h3><span class="count"><b>4 of 11</b> steps handled by Cargora today</span></div>
+<div class="phase"><div class="phname">Documentation &amp; shipping bill</div><ol class="steps2">
+<li class="st do"><span class="num">1</span><b>Documents from shipper</b><span class="d">Job opens from the email</span><span class="mk">Cargora does it</span></li>
+<li class="st do"><span class="num">2</span><b>Job opened</b><span class="d">Created and assigned</span><span class="mk">Cargora does it</span></li>
+<li class="st do"><span class="num">3</span><b>Check documents</b><span class="d">Values cross-checked</span><span class="mk">Cargora does it</span></li>
+<li class="st do"><span class="num">4</span><b>Checklist (draft SB)</b><span class="d">Entered in your ERP</span><span class="mk">Cargora does it</span></li>
+</ol></div>
+<div class="phase"><div class="phname">Clearance &amp; shipment</div><ol class="steps2">
+<li class="st next"><span class="num">5</span><b>Client approval</b><span class="d">One-click approve or query</span><span class="mk">Coming next</span></li>
+<li class="st next"><span class="num">6</span><b>Shipping Bill filed</b><span class="d">SB no. and status</span><span class="mk">Coming next</span></li>
+<li class="st team"><span class="num">7</span><b>Goods to port</b><span class="d">Move and examination</span><span class="mk">Your team</span></li>
+<li class="st next"><span class="num">8</span><b>Let Export Order</b><span class="d">LEO</span><span class="mk">Coming next</span></li>
+</ol></div>
+<div class="phase"><div class="phname">Shipment &amp; closure</div><ol class="steps2">
+<li class="st next"><span class="num">9</span><b>Loaded &amp; EGM filed</b><span class="d">EGM details</span><span class="mk">Coming next</span></li>
+<li class="st next"><span class="num">10</span><b>Export incentives</b><span class="d">Drawback, RoDTEP</span><span class="mk">Coming next</span></li>
+<li class="st next"><span class="num">11</span><b>Final bill &amp; payment</b><span class="d">Bill-ready summary</span><span class="mk">Coming next</span></li>
+</ol></div>
+</div>
   </div>
 </section>
 
@@ -216,7 +274,7 @@ h2{font-size:clamp(26px,3vw,36px);max-width:30ch;text-wrap:balance}
 </section>
 
 <section class="band" style="padding-block:20px 32px">
-  <div class="wrap src">4S Logistics figures come from Cargora's production records, 17 October to Friday 5 December 2026 (see the <a href="/case-studies/4s.html">case study</a>). "2× jobs per person" is the goal of a Cargora roll-out, not a measured result. "Coming next" steps are being built.</div>
+  <div class="wrap src">4S Logistics figures come from Cargora's production records, 17 October to Friday 5 December 2026 (see the <a href="/case-studies/4s.html">case study</a>). "2× jobs per person" is the goal of a Cargora roll-out, not a measured result. "Coming next" steps are being built. "Cargora tracks it" means the status is read for you from ICEGATE and your ERP.</div>
 </section>
 
 <div class="sticky" id="sticky"><a class="btn" href="#demo">Book a demo</a></div>
