@@ -33,19 +33,19 @@ SEPS = ["", "", "", " "]
 
 
 def test_the_parts_own_row_when_it_carries_the_cth():
-    assert pick.pick_row(INDEX, ["P100"], "85366990", ["SMP ADAPTER L10.9"]) == ("P100", "SMP ADAPTER L10.95")
+    assert pick.pick_row(INDEX, ["P100"], "85366990", ["SMP ADAPTER L10.9"])[:2] == ("P100", "SMP ADAPTER L10.95")
     # No CTH yet: the part's own row.
-    assert pick.pick_row(INDEX, ["P100"], "", []) == ("P100", "SMP ADAPTER L10.95")
+    assert pick.pick_row(INDEX, ["P100"], "", [])[:2] == ("P100", "SMP ADAPTER L10.95")
 
 
 def test_a_variant_of_the_same_part_follows_the_cth():
-    assert pick.pick_row(INDEX, ["7001"], "39199010", []) == ("7001.03", "FRONT PANEL C3")
-    assert pick.pick_row(INDEX, ["7001.02"], "39199010", []) == ("7001.03", "FRONT PANEL C3")
-    assert pick.pick_row(INDEX, ["7001.03"], "8517 79 90", []) == ("7001.02", "FRONT PANEL C3")
+    assert pick.pick_row(INDEX, ["7001"], "39199010", [])[:2] == ("7001.03", "FRONT PANEL C3")
+    assert pick.pick_row(INDEX, ["7001.02"], "39199010", [])[:2] == ("7001.03", "FRONT PANEL C3")
+    assert pick.pick_row(INDEX, ["7001.03"], "8517 79 90", [])[:2] == ("7001.02", "FRONT PANEL C3")
 
 
 def test_otherwise_the_closest_description_carrying_the_cth():
-    assert pick.pick_row(INDEX, ["P100"], "85369090", ["SMP ADAPTER L10.9"]) == (
+    assert pick.pick_row(INDEX, ["P100"], "85369090", ["SMP ADAPTER L10.9"])[:2] == (
         "P200", "SMP ADAPTER L10.95 GOLD")
     # Nothing alike enough under that CTH, an unknown part, or no CTH Master: no row.
     assert pick.pick_row(INDEX, ["P300"], "85177990", ["CABLE ASSEMBLY"]) is None
@@ -58,7 +58,14 @@ def master(monkeypatch):
     monkeypatch.setattr(pick, "row_index", lambda group_id, wait=False: INDEX)
 
 
-def _setup(client, db_session, fmt=FORMAT, seps=SEPS):
+NOKIA_LINES = [  # part, invoice description, CTH, Combined Description (as built), typed by hand
+    ("P100", "SMP ADAPTER L10.9", "85366990", "(P100) SMP ADAPTER L10.95", None),
+    ("7001", "FRONT PANEL", "85177990", "(7001.02) FRONT PANEL C3", "TYPED BY HAND"),
+    ("Z9", "WIDGET", "", "", None),
+]
+
+
+def _setup(client, db_session, fmt=FORMAT, seps=SEPS, lines=NOKIA_LINES):
     tenant = make_tenant(db_session)
     make_user(db_session, role=SUPER_ADMIN, email="sa-cthmaster@example.com")
     login(client, "sa-cthmaster@example.com")
@@ -89,11 +96,6 @@ def _setup(client, db_session, fmt=FORMAT, seps=SEPS):
     db_session.flush()
     db_session.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="ERP Consignee Name",
                                  extracted_value=PARTY))
-    lines = [  # part, invoice description, CTH, Combined Description (as built), typed by hand
-        ("P100", "SMP ADAPTER L10.9", "85366990", "(P100) SMP ADAPTER L10.95", None),
-        ("7001", "FRONT PANEL", "85177990", "(7001.02) FRONT PANEL C3", "TYPED BY HAND"),
-        ("Z9", "WIDGET", "", "", None),
-    ]
     values = {}
     for row, (part, desc, code, built, typed) in enumerate(lines, start=1):
         db_session.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, job_document_id=jd.id,
@@ -158,3 +160,77 @@ def test_a_format_without_the_cth_master_is_left_alone(client, db_session, maste
     r = client.patch(f"/api/v1/job-field-values/{values[('CTH', 1)].id}", json={"corrected_value": "85369090"})
     assert r.status_code == 200, r.text
     assert _cd(db_session, values, 1) == ("(P100) SMP ADAPTER L10.95", None)
+
+
+# Flextronics Air Import (2026-12-08): "(Item Material) General Description, the document's
+# description, End Use" - the CTH Master's own General Description / End Use columns.
+FLEX_ROWS = [
+    ("F100", "STACKED SFP CONN", "85366990", "Connector", "(Parts for Mfg of Router)"),
+    ("F200", "CAP 10UF 0402", "85322400", "Capacitor", ""),
+    ("F201", "CAP 22UF 0402", "85322400", "Capacitor", ""),
+    ("F300", "RES 10K 0402", "85332129", "", ""),
+]
+FLEX_INDEX = pick.RowIndex(FLEX_ROWS, [pick.GENERAL_PIECE, pick.END_USE_PIECE])
+FLEX_FORMAT = [{"fixed": "("}, pick.PART_PIECE, {"fixed": ")"}, pick.GENERAL_PIECE, "product_description",
+               pick.END_USE_PIECE]
+FLEX_SEPS = ["", "", "", " ", " ", " "]
+FLEX_LINES = [
+    ("F100", "STACKED SFP 2X6 CONN ASSY", "85366990", "", None),
+    ("F300", "RES 10K 1% 0402", "85332129", "", None),
+    ("Z9", "WIDGET", "85322400", "", None),
+]
+
+
+def test_general_description_and_end_use_come_from_the_row():
+    assert pick.line_pieces(FLEX_INDEX, ["F100"], "85366990", "STACKED SFP 2X6", "F100") == {
+        pick.PART_PIECE: "F100", pick.DESC_PIECE: "STACKED SFP CONN",
+        pick.GENERAL_PIECE: "Connector", pick.END_USE_PIECE: "(Parts for Mfg of Router)"}
+    # A CTH none of the part's rows carries, nothing alike under it: the line's own code and
+    # description, the General Description that CTH usually has, the part's own End Use.
+    assert pick.line_pieces(FLEX_INDEX, ["F100"], "85322400", "STACKED SFP 2X6", "F100") == {
+        pick.PART_PIECE: "F100", pick.DESC_PIECE: "STACKED SFP 2X6",
+        pick.GENERAL_PIECE: "Capacitor", pick.END_USE_PIECE: "(Parts for Mfg of Router)"}
+    # A part the CTH Master does not have: nothing from it.
+    assert pick.line_pieces(FLEX_INDEX, ["Z9"], "85322400", "WIDGET", "Z9") == {
+        pick.PART_PIECE: "Z9", pick.DESC_PIECE: "WIDGET", pick.GENERAL_PIECE: "", pick.END_USE_PIECE: ""}
+    # A sheet without those columns (Nokia's): blank, never borrowed from anywhere.
+    assert pick.line_pieces(INDEX, ["P100"], "85366990", "", "P100")[pick.GENERAL_PIECE] == ""
+    assert INDEX.columns == frozenset() and INDEX.usual_general == {}
+
+
+@pytest.fixture()
+def flex_master(monkeypatch):
+    monkeypatch.setattr(pick, "row_index", lambda group_id, wait=False: FLEX_INDEX)
+
+
+def test_flextronics_format_and_a_changed_hsn(client, db_session, flex_master):
+    job, _cth, _dump, _cd_field, values = _setup(client, db_session, fmt=FLEX_FORMAT, seps=FLEX_SEPS,
+                                                 lines=FLEX_LINES)
+    rebuild_party_composites(db_session, job)
+    db_session.commit()
+    assert _cd(db_session, values, 1) == (
+        "(F100) Connector STACKED SFP 2X6 CONN ASSY (Parts for Mfg of Router)", None)
+    # Blank in the sheet: left out, with its space.
+    assert _cd(db_session, values, 2) == ("(F300) RES 10K 1% 0402", None)
+    assert _cd(db_session, values, 3) == ("(Z9) WIDGET", None)
+    r = client.patch(f"/api/v1/job-field-values/{values[('CTH', 1)].id}", json={"corrected_value": "85322400"})
+    assert r.status_code == 200, r.text
+    assert _cd(db_session, values, 1) == (
+        "(F100) Capacitor STACKED SFP 2X6 CONN ASSY (Parts for Mfg of Router)", None)
+
+
+def test_the_optional_pieces_are_offered_only_for_a_sheet_with_those_columns(
+        client, db_session, monkeypatch, tmp_path):
+    from app.api.v1.jobs import _available_composite_labels
+    from app.core import material_master as mm
+
+    job, *_ = _setup(client, db_session)
+    sheet = tmp_path / "master.xlsx"
+    sheet.write_bytes(b"x")
+    monkeypatch.setattr(mm, "master_path", lambda group_id: sheet)
+    monkeypatch.setattr(pick, "row_index", lambda group_id, wait=False: INDEX)
+    offered = [p for p in _available_composite_labels(db_session, job.group_id) if p in pick.PIECES]
+    assert offered == [pick.PART_PIECE, pick.DESC_PIECE]
+    monkeypatch.setattr(pick, "row_index", lambda group_id, wait=False: FLEX_INDEX)
+    offered = [p for p in _available_composite_labels(db_session, job.group_id) if p in pick.PIECES]
+    assert offered == list(pick.PIECES)

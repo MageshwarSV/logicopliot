@@ -14,6 +14,14 @@ Two Combined Description pieces read it: PART_PIECE and DESC_PIECE. A line is ma
      least SIMILAR alike.
 Nothing fits -> None, and the caller keeps the line's own part code and description.
 
+4S, Flextronics Air Import (2026-12-08): "based on the HSN code the item material, general
+description, product description from the document and end use need to be taken in the Combined
+Description" - two more pieces, GENERAL_PIECE and END_USE_PIECE, read the CTH Master's own
+"General Description" and "End Use" columns from the same row (blank on a sheet without them).
+When the part is in the CTH Master but no row fits a CTH typed by hand, the General Description
+is the one the sheet most often gives that CTH (it names the CTH's kind of goods - "Capacitor",
+"Resistor"), and the End Use stays the part's own (line_pieces).
+
 Reads the rows from cth_master_rows' parsed copy of the workbook (the CTH Master page's own
 "<group>.rows.json"), never parsing the 9 MB sheet inside a request - see row_index(wait=...).
 """
@@ -21,6 +29,8 @@ import difflib
 import json
 import logging
 import threading
+from collections import Counter
+from typing import NamedTuple
 
 from app.core import cth_master_rows as rows_mod
 from app.core import material_master as mm
@@ -29,40 +39,75 @@ logger = logging.getLogger(__name__)
 
 PART_PIECE = "CTH Master Part Code"
 DESC_PIECE = "CTH Master Description"
-PIECES = (PART_PIECE, DESC_PIECE)
+GENERAL_PIECE = "CTH Master General Description"
+END_USE_PIECE = "CTH Master End Use"
+PIECES = (PART_PIECE, DESC_PIECE, GENERAL_PIECE, END_USE_PIECE)
+# The CTH Master heading each optional piece reads (any case, any spacing).
+OPTIONAL_COLUMNS = {GENERAL_PIECE: "general description", END_USE_PIECE: "end use"}
 # How alike the line's description and another row's must be before that row is taken for a CTH
 # the line's own part does not carry - the same 80% the CTH lookup uses for a description match.
 SIMILAR = 0.80
 
 
+class Row(NamedTuple):
+    part: str
+    desc: str
+    cth: str
+    general: str = ""
+    end_use: str = ""
+
+
 class RowIndex:
-    """The dump's rows as (part code, description, CTH), by part, by part family and by CTH."""
+    """The dump's rows (Row), by part, by part family and by CTH; which optional columns the sheet
+    has; and per CTH the General Description the sheet gives it most often."""
 
-    __slots__ = ("by_part", "by_stem", "by_cth")
+    __slots__ = ("by_part", "by_stem", "by_cth", "columns", "usual_general")
 
-    def __init__(self, rows):
+    def __init__(self, rows, columns=()):
         self.by_part: dict[str, list] = {}
         self.by_stem: dict[str, list] = {}
         self.by_cth: dict[str, list] = {}
-        for part, desc, cth in rows:
-            key = mm._norm(part)
+        self.columns: frozenset = frozenset(columns)
+        generals: dict[str, Counter] = {}
+        for raw in rows:
+            row = Row(*raw)
+            key = mm._norm(row.part)
             if not key:
                 continue
-            row = (part, desc, cth)
             self.by_part.setdefault(key, []).append(row)
             self.by_stem.setdefault(mm._stem(key) or key, []).append(row)
-            if cth:
-                self.by_cth.setdefault(cth, []).append(row)
+            if row.cth:
+                self.by_cth.setdefault(row.cth, []).append(row)
+                if row.general:
+                    generals.setdefault(row.cth, Counter())[row.general] += 1
+        self.usual_general: dict[str, str] = {
+            cth: counts.most_common(1)[0][0] for cth, counts in generals.items()}
+
+
+def _heading(header_row: list, name: str) -> int | None:
+    for i, cell in enumerate(header_row or ()):
+        if " ".join(str(cell or "").split()).lower() == name:
+            return i
+    return None
 
 
 def _rows_of(parsed: dict):
     mat_i, desc_i, code_i = parsed["cols"]
+    gen_i = _heading(parsed.get("header_row"), OPTIONAL_COLUMNS[GENERAL_PIECE])
+    end_i = _heading(parsed.get("header_row"), OPTIONAL_COLUMNS[END_USE_PIECE])
 
     def at(cells, i):
         return rows_mod._text(cells[i]) if i is not None and i < len(cells) else ""
 
     for cells in parsed["rows"]:
-        yield at(cells, mat_i), at(cells, desc_i), mm.clean_code(at(cells, code_i))
+        yield Row(at(cells, mat_i), at(cells, desc_i), mm.clean_code(at(cells, code_i)),
+                  at(cells, gen_i), at(cells, end_i))
+
+
+def _columns_of(parsed: dict) -> list[str]:
+    """The optional pieces this sheet has a column for."""
+    return [piece for piece, name in OPTIONAL_COLUMNS.items()
+            if _heading(parsed.get("header_row"), name) is not None]
 
 
 _INDEX: dict[str, tuple[tuple, RowIndex]] = {}
@@ -103,7 +148,7 @@ def row_index(group_id: str, wait: bool = False) -> RowIndex | None:
         parsed = _read_sidecar(group_id, stamp) if stamp else None
         if parsed is None:
             return None
-    index = RowIndex(_rows_of(parsed))
+    index = RowIndex(_rows_of(parsed), _columns_of(parsed))
     with _LOCK:
         _INDEX[group_id] = (stamp, index)
     return index
@@ -133,35 +178,58 @@ def _closest(rows, refs: list[str], floor: float):
     return best
 
 
-def pick_row(index: RowIndex | None, parts: list[str], cth: str,
-             descriptions: list[str]) -> tuple[str, str] | None:
-    """(part code, description) of the CTH Master row for a line with these part code(s) - the
-    line's own first - this CTH and this description; None when no row fits (see module doc)."""
-    if index is None:
-        return None
-    cth = mm.clean_code(cth)
+def _keys(parts: list[str]) -> list[str]:
     keys: list[str] = []
     for part in parts:
         key = mm._norm(part)
         if key and key not in keys:
             keys.append(key)
+    return keys
+
+
+def pick_row(index: RowIndex | None, parts: list[str], cth: str,
+             descriptions: list[str]) -> Row | None:
+    """The CTH Master row for a line with these part code(s) - the line's own first - this CTH
+    and this description; None when no row fits (see module doc)."""
+    if index is None:
+        return None
+    cth = mm.clean_code(cth)
+    keys = _keys(parts)
     own = [row for key in keys for row in index.by_part.get(key, ())]
     if not cth:
-        return own[0][:2] if own else None
+        return own[0] if own else None
     for row in own:
-        if row[2] == cth:
-            return row[:2]
+        if row.cth == cth:
+            return row
     refs: list[str] = []
-    for text in list(descriptions) + [row[1] for row in own]:
+    for text in list(descriptions) + [row.desc for row in own]:
         norm = mm._norm(text)
         if norm and norm not in refs:
             refs.append(norm)
     family: list = []
     for key in keys:
         for row in index.by_stem.get(mm._stem(key) or key, ()):
-            if row[2] == cth and row not in family:
+            if row.cth == cth and row not in family:
                 family.append(row)
     if family:
-        return _closest(family, refs, 0.0)[:2]
-    best = _closest(index.by_cth.get(cth, []), refs, SIMILAR)
-    return best[:2] if best else None
+        return _closest(family, refs, 0.0)
+    return _closest(index.by_cth.get(cth, []), refs, SIMILAR)
+
+
+def line_pieces(index: RowIndex | None, parts: list[str], cth: str, description: str,
+                own_code: str) -> dict[str, str]:
+    """The four CTH Master pieces for one line: those of the row pick_row finds. No row fits ->
+    the line's own part code (own_code) and description; and when the part IS in the CTH Master
+    (its rows just do not carry this CTH - one typed by hand), the General Description the sheet
+    most often gives this CTH and the part's own End Use. A part the sheet does not have gets
+    neither: there is nothing to go on."""
+    hit = pick_row(index, parts, cth, [description])
+    if hit is not None:
+        return {PART_PIECE: hit.part, DESC_PIECE: hit.desc,
+                GENERAL_PIECE: hit.general, END_USE_PIECE: hit.end_use}
+    out = {PART_PIECE: own_code, DESC_PIECE: description, GENERAL_PIECE: "", END_USE_PIECE: ""}
+    own = [row for key in _keys(parts) for row in index.by_part.get(key, ())] if index else []
+    if own:
+        out[GENERAL_PIECE] = index.usual_general.get(mm.clean_code(cth), "")
+        out[END_USE_PIECE] = own[0].end_use
+    return out
