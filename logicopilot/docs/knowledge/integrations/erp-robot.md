@@ -128,6 +128,8 @@ submit.
   success-check step (e.g. reading the job number after Save) waits like a required step - given the
   optional few-second look on a page still settling after Save, it failed six Ex-Bond entries that
   had in fact been saved.
+  A success-check **read** also waits up to 20 s for a value: the job-number box is on screen before
+  the ERP writes the new number into it, and an instant read came back empty.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did

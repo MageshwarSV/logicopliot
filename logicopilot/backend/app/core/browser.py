@@ -6337,6 +6337,16 @@ def _play_steps(
                     # the per-run capture store, so they stay here.
                     loc = _one(_scoped(page, step.get("frames") or [], step.get("selector")))
                     got = _read_text(loc, step.get("capture_kind"))
+                    # A SUCCESS CHECK waits for its value: the job-number box is on screen before
+                    # the ERP has written the new number into it, and reading it that instant gave
+                    # "" - an entry that WAS saved then failed as unsaved (SOFTLINK Ex-Bond, 9 Dec
+                    # 2026, two BOEs even after the read stopped being skipped).
+                    if action == "get_text" and step.get("is_success_check") and not got.strip():
+                        for _ in range(40):
+                            page.wait_for_timeout(500)
+                            got = _read_text(loc, step.get("capture_kind"))
+                            if got.strip():
+                                break
                     if action == "assert_text":
                         if val and val.lower() not in got.lower():
                             raise AssertionError(
