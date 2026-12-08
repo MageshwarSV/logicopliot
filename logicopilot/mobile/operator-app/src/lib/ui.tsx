@@ -1,16 +1,17 @@
 // Shared colours, time formatting and small building blocks. Light and dark follow the phone.
 import { ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from "react-native";
 
+// Cargora's own colours (the logo): blue #0A5BF5, cyan #57D0FC, orange #F86800 (sparingly), ink #0B1B3F.
 const light = {
-  bg: "#F6F7FB", card: "#FFFFFF", text: "#0F172A", sub: "#64748B", line: "#E2E8F0",
-  brand: "#0E7490", brandSoft: "#ECFEFF",
-  red: "#DC2626", redSoft: "#FEF2F2", amber: "#B45309", amberSoft: "#FFFBEB",
-  green: "#047857", greenSoft: "#ECFDF5", blue: "#1D4ED8", blueSoft: "#EFF6FF",
+  bg: "#F4F7FC", card: "#FFFFFF", text: "#0B1B3F", sub: "#5B6B85", line: "#E3E9F3",
+  brand: "#0A5BF5", brandSoft: "#EEF4FF", cyan: "#57D0FC", accent: "#F86800",
+  red: "#DC2626", redSoft: "#FEF2F2", amber: "#C2620A", amberSoft: "#FFF7E8",
+  green: "#16A34A", greenSoft: "#ECFDF3", blue: "#0A5BF5", blueSoft: "#EEF4FF",
 };
 const dark: typeof light = {
-  bg: "#0B1020", card: "#151B2E", text: "#F1F5F9", sub: "#94A3B8", line: "#26304A",
-  brand: "#22D3EE", brandSoft: "#083344",
+  bg: "#0B1020", card: "#141B30", text: "#F1F5F9", sub: "#94A3B8", line: "#26304A",
+  brand: "#5A8DFF", brandSoft: "#13234A", cyan: "#57D0FC", accent: "#FB8126",
   red: "#F87171", redSoft: "#3B1219", amber: "#FBBF24", amberSoft: "#3A2A08",
   green: "#34D399", greenSoft: "#0B2E24", blue: "#93C5FD", blueSoft: "#10223F",
 };
@@ -63,7 +64,7 @@ export function Chip({ label, tone, onPress, active }: {
   return (
     <Pressable onPress={onPress} disabled={!onPress} hitSlop={6}
       style={[s.chip, { backgroundColor: bg, borderColor: fg + "55" }]}>
-      <Text style={{ color: active ? c.card : fg, fontSize: 12, fontWeight: "600" }}>{label}</Text>
+      <Text style={{ color: active ? "#FFFFFF" : fg, fontSize: 13, fontWeight: "700" }}>{label}</Text>
     </Pressable>
   );
 }
@@ -95,8 +96,9 @@ export function ErrorLine({ text }: { text: string | null }) {
 }
 
 export const s = StyleSheet.create({
-  card: { borderRadius: 14, borderWidth: 1, padding: 14, marginBottom: 10 },
-  chip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4, alignSelf: "flex-start" },
+  card: { borderRadius: 16, borderWidth: 1, padding: 14, marginBottom: 10, elevation: 1, shadowColor: "#0B1B3F",
+          shadowOpacity: 0.05, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
+  chip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 7, alignSelf: "flex-start" },
   btn: { borderRadius: 12, borderWidth: 1, paddingVertical: 13, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", flex: 1 },
   h1: { fontSize: 22, fontWeight: "800" },
   h2: { fontSize: 16, fontWeight: "700" },
@@ -145,4 +147,61 @@ export function shortClient(name: string | null | undefined): string {
       (a + b).length <= 3 && !KEEP_UPPER.has(a + b) ? (a + b).toUpperCase() : a.toUpperCase() + b);
   }
   return n || (name ?? "");
+}
+
+
+// ------------------------------------------------------------------ brand and small building blocks
+const MARK = require("../../assets/cargora-mark.png");
+
+export function BrandMark({ size = 28 }: { size?: number }) {
+  return <Image source={MARK} style={{ width: size * 0.91, height: size }} resizeMode="contain" />;
+}
+
+/** The header: the Cargora mark, "Cargora" and "Operator". */
+export function BrandTitle({ big = false }: { big?: boolean }) {
+  const c = useColors();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <BrandMark size={big ? 44 : 26} />
+      <Text style={{ color: c.text, fontSize: big ? 34 : 20, fontWeight: "800", letterSpacing: -0.5 }}>Cargora</Text>
+      <Text style={{ color: c.sub, fontSize: big ? 18 : 14, fontWeight: "600", marginTop: big ? 8 : 3 }}>Operator</Text>
+    </View>
+  );
+}
+
+/** A soft rounded square with a symbol - the list's icon. */
+export function IconBox({ glyph, tone = "blue", size = 40 }: { glyph: string; tone?: "red" | "amber" | "green" | "blue"; size?: number }) {
+  const c = useColors();
+  return (
+    <View style={{ width: size, height: size, borderRadius: size * 0.3, backgroundColor: c[`${tone}Soft` as const],
+      alignItems: "center", justifyContent: "center" }}>
+      <Text style={{ color: c[tone], fontSize: size * 0.48, fontWeight: "800" }}>{glyph}</Text>
+    </View>
+  );
+}
+
+export function SearchBox({ value, onChangeText, placeholder, onSubmit, caps }: {
+  value: string; onChangeText: (v: string) => void; placeholder: string; onSubmit?: () => void; caps?: boolean;
+}) {
+  const c = useColors();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderColor: c.line, borderWidth: 1,
+      borderRadius: 14, paddingHorizontal: 12 }}>
+      <Text style={{ color: c.sub, fontSize: 18, marginRight: 8 }}>⌕</Text>
+      <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={c.sub}
+        onSubmitEditing={onSubmit} returnKeyType="search" autoCapitalize={caps ? "characters" : "none"}
+        style={{ flex: 1, paddingVertical: 11, color: c.text, fontSize: 15 }} />
+      {!!value && <Text onPress={() => onChangeText("")} style={{ color: c.sub, fontSize: 16, paddingLeft: 8 }}>✕</Text>}
+    </View>
+  );
+}
+
+/** "1d 3h", "2h 10m", "15m" - how long a job has waited, short. */
+export function waited(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
 }

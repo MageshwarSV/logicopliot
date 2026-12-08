@@ -4,28 +4,30 @@ import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "reac
 import { BUILD_LABEL, webUrl } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import type { Counts, Home } from "../../lib/types";
-import { Card, Chip, ErrorLine, KIND_LABEL, KIND_TONE, agoIso, s, useColors, when } from "../../lib/ui";
+import { Card, Chip, ErrorLine, IconBox, KIND_LABEL, KIND_TONE, agoIso, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 type Tone = "red" | "amber" | "green" | "blue";
-const TILES: { key: keyof Counts; label: string; tone?: Tone }[] = [
-  { key: "no_be", label: "Arrived, no BE", tone: "red" },
-  { key: "attention", label: "Needs a look", tone: "amber" },
-  { key: "igm", label: "Waiting for IGM" },
-  { key: "inward", label: "Waiting for inward" },
-  { key: "port", label: "At the port" },
-  { key: "cfs", label: "At the CFS" },
+const TILES: { key: keyof Counts; label: string; glyph: string; tone?: Tone }[] = [
+  { key: "no_be", label: "Arrived,\nno BE", glyph: "!", tone: "red" },
+  { key: "attention", label: "Needs\na look", glyph: "⚠", tone: "amber" },
+  { key: "igm", label: "Waiting\nfor IGM", glyph: "▤" },
+  { key: "inward", label: "Waiting\nfor inward", glyph: "⇥" },
+  { key: "port", label: "At the\nport", glyph: "⚓" },
+  { key: "cfs", label: "At the\nCFS", glyph: "▦" },
 ];
 
-function Tile({ label, value, tone, onPress }: { label: string; value: number; tone?: Tone; onPress: () => void }) {
+function Tile({ label, glyph, value, tone, onPress }: { label: string; glyph: string; value: number; tone?: Tone; onPress: () => void }) {
   const c = useColors();
   const on = tone && value > 0;
   return (
     <Pressable onPress={onPress}
       style={{ flexBasis: "47%", flexGrow: 1, backgroundColor: on ? c[`${tone}Soft` as const] : c.card,
-        borderColor: on ? c[tone] + "55" : c.line, borderWidth: 1, borderRadius: 14, padding: 14 }}>
-      <Text style={{ color: c.sub, fontSize: 12, fontWeight: "600", textTransform: "uppercase" }}>{label}</Text>
-      <Text style={{ color: on ? c[tone] : c.text, fontSize: 30, fontWeight: "800", marginTop: 4 }}>{value}</Text>
+        borderColor: on ? c[tone] + "44" : c.line, borderWidth: 1, borderRadius: 16, padding: 14,
+        flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <IconBox glyph={glyph} tone={on ? tone : "blue"} size={38} />
+      <Text style={{ color: c.text, fontSize: 13, fontWeight: "700", flex: 1 }}>{label}</Text>
+      <Text style={{ color: on ? c[tone] : c.brand, fontSize: 28, fontWeight: "800" }}>{value}</Text>
     </Pressable>
   );
 }
@@ -44,18 +46,21 @@ export default function HomeScreen() {
       )}
       {data && data.tracking_on && (
         <>
-          <Text style={[s.h1, { color: c.text }]}>Hello, {data.name.split(" ")[0]}</Text>
+          <Text style={[s.h1, { color: c.text }]}>Hello, {data.name.split(" ")[0]} 👋</Text>
           <Text style={{ color: c.sub, marginBottom: 12 }}>
             {data.sees_all ? `All ${data.total} shipments being tracked` : `${data.total} of your shipments being tracked`}
           </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
             {TILES.map((t) => (
-              <Tile key={t.key} label={t.label} value={data.counts[t.key]} tone={t.tone}
+              <Tile key={t.key} label={t.label} glyph={t.glyph} value={data.counts[t.key]} tone={t.tone}
                 onPress={() => router.push({ pathname: "/shipments", params: { group: t.key } })} />
             ))}
           </View>
 
-          <Text style={[s.h2, { color: c.text, marginVertical: 8 }]}>Latest alerts</Text>
+          <View style={[s.row, { justifyContent: "space-between", marginVertical: 8 }]}>
+            <Text style={[s.h2, { color: c.text }]}>Latest alerts</Text>
+            <Text onPress={() => router.push("/shipments")} style={{ color: c.brand, fontWeight: "700" }}>See all</Text>
+          </View>
           {data.alerts.length === 0 && <Text style={{ color: c.sub, marginBottom: 12 }}>No alerts yet.</Text>}
           {data.alerts.map((a) => (
             <Pressable key={a.id} disabled={!a.shipment_id}
@@ -64,9 +69,14 @@ export default function HomeScreen() {
                 <View style={[s.row, { marginBottom: 6 }]}>
                   <Chip label={KIND_LABEL[a.kind] ?? a.kind} tone={KIND_TONE[a.kind]} />
                 </View>
-                <Text style={{ color: c.text, fontWeight: "700" }}>{a.title}</Text>
-                <Text style={{ color: c.text, marginTop: 2 }}>{a.body}</Text>
-                <Text style={{ color: c.sub, fontSize: 12, marginTop: 4 }}>{when(a.at)} · {agoIso(a.at)}</Text>
+                <View style={[s.row, { alignItems: "flex-start" }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: c.text, fontWeight: "800", fontSize: 15 }}>{a.title}</Text>
+                    <Text style={{ color: c.text, marginTop: 2 }}>{a.body}</Text>
+                    <Text style={{ color: c.sub, fontSize: 12, marginTop: 4 }}>{when(a.at)} · {agoIso(a.at)}</Text>
+                  </View>
+                  {!!a.shipment_id && <Text style={{ color: c.sub, fontSize: 22 }}>›</Text>}
+                </View>
               </Card>
             </Pressable>
           ))}

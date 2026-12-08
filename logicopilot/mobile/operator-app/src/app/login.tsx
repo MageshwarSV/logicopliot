@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput,
 
 import { BUILD_LABEL, DEFAULT_SERVER, loadSession } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { Button, ErrorLine, s, useColors } from "../lib/ui";
+import { BrandTitle, Button, ErrorLine, s, useColors } from "../lib/ui";
 
 export default function Login() {
   const c = useColors();
@@ -38,20 +38,17 @@ export default function Login() {
   };
 
   const input = { borderWidth: 1, borderColor: c.line, backgroundColor: c.card, color: c.text,
-    borderRadius: 12, padding: 14, fontSize: 16, marginBottom: 12 } as const;
+    borderRadius: 14, padding: 15, fontSize: 16, marginBottom: 12 } as const;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 96 }} keyboardShouldPersistTaps="handled">
-        <View style={[s.row, { marginBottom: 6 }]}>
-          <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: c.brand, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ color: "#fff", fontSize: 22, fontWeight: "800" }}>C</Text>
-          </View>
-          <Text style={[s.h1, { color: c.text }]}>Cargora Operator</Text>
+      <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 110 }} keyboardShouldPersistTaps="handled">
+        <View style={{ alignItems: "center", marginBottom: 36 }}>
+          <BrandTitle big />
+          <Text style={{ color: c.sub, marginTop: 10, fontSize: 15, textAlign: "center" }}>
+            Your To do list, shipments and customs alerts.
+          </Text>
         </View>
-        <Text style={{ color: c.sub, marginBottom: 28, fontSize: 15 }}>
-          Your shipments&apos; tracking, with alerts for IGM, inward and BE.
-        </Text>
 
         <TextInput style={input} placeholder="Email" placeholderTextColor={c.sub} autoCapitalize="none"
           keyboardType="email-address" autoComplete="username" textContentType="username" importantForAutofill="yes" value={email} onChangeText={setEmail} />
