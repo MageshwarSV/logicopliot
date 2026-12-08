@@ -12,6 +12,13 @@ const pctTone = (p: number) => (p >= 70 ? "bg-emerald-50 text-emerald-700 dark:b
 const pct = (c: number, t: number) => (t ? Math.round((c * 100) / t) : 0);
 const hatch = "repeating-linear-gradient(135deg, #e8590c 0 3px, #fff1e8 3px 7px)";
 
+// A run's error keeps the end of the robot's output; its reason is the "...Error: ..." line near the end
+// (e.g. "TimeoutError: Page.wait_for_selector: Timeout 30000ms exceeded."), not the first line.
+function errorReason(error: string): string {
+  const lines = error.split("\n").map((l) => l.trim()).filter(Boolean);
+  return [...lines].reverse().find((l) => /^[A-Za-z_.]*(Error|Exception)\b/.test(l)) ?? lines[lines.length - 1] ?? error;
+}
+
 export function ErpRegister() {
   const [tenants, setTenants] = useState<{ id: string; name: string; rows: number }[]>([]);
   const [tenant, setTenant] = useState("");
@@ -22,7 +29,7 @@ export function ErpRegister() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const [robot, setRobot] = useState<{ runs: api.RegisterRun[]; scheduled: boolean; hours: number[] } | null>(null);
+  const [robot, setRobot] = useState<{ runs: api.RegisterRun[]; scheduled: boolean; hours: number[]; times?: string[] } | null>(null);
   const loadRuns = () => { if (tenant) api.getRegisterRuns(tenant).then(setRobot).catch(() => setRobot(null)); };
   useEffect(() => { loadRuns(); }, [tenant]);                           // eslint-disable-line react-hooks/exhaustive-deps
   const going = robot?.runs.find((r) => r.status === "requested" || r.status === "running");
@@ -50,7 +57,7 @@ export function ErpRegister() {
     catch (e) { setError(apiError(e, "Could not stop the robot.")); }
   };
   const flipSchedule = async (on: boolean) => {
-    try { const r = await api.setRegisterSchedule(tenant, on); setRobot((x) => x && { ...x, scheduled: r.scheduled, hours: r.hours }); }
+    try { const r = await api.setRegisterSchedule(tenant, on); setRobot((x) => x && { ...x, scheduled: r.scheduled, hours: r.hours, times: r.times }); }
     catch (e) { setError(apiError(e, "Could not change the schedule.")); }
   };
 
@@ -125,12 +132,12 @@ export function ErpRegister() {
         <label className="ml-auto flex items-center gap-2">
           <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={!!robot?.scheduled}
             onChange={(e) => void flipSchedule(e.target.checked)} />
-          Every day at {(robot?.hours || [6, 13]).map((h) => `${String(h).padStart(2, "0")}:00`).join(" and ")}
+          Every day at {robot?.times?.length ? robot.times.join(", ") : (robot?.hours || [6, 13]).map((h) => `${String(h).padStart(2, "0")}:00`).join(" and ")}
         </label>
         {robot && robot.runs.length > 0 && (
           <span className="w-full text-xs text-slate-500">Last runs: {robot.runs.slice(0, 3).map((r) => (
             <span key={r.id} className={`mr-3 ${r.status === "failed" ? "text-rose-600" : r.status === "stopped" ? "text-amber-600" : ""}`} title={r.error || ""}>
-              {r.from}{r.to !== r.from ? `–${r.to}` : ""} {r.stopping ? "stopping" : r.status}{r.status === "done" || r.status === "stopped" ? ` (${(r.counts.pending ?? 0) + (r.counts.completed ?? 0)} jobs${r.skipped ? `, ${r.skipped} day(s) skipped - read before` : ""})` : ""}{(r.status === "failed" || r.status === "stopped") && r.error ? `: ${r.error.slice(0, 80)}` : ""}
+              {r.from}{r.to !== r.from ? `–${r.to}` : ""} {r.stopping ? "stopping" : r.status}{r.status === "done" || r.status === "stopped" ? ` (${(r.counts.pending ?? 0) + (r.counts.completed ?? 0)} jobs${r.skipped ? `, ${r.skipped} day(s) skipped - read before` : ""})` : ""}{(r.status === "failed" || r.status === "stopped") && r.error ? `: ${errorReason(r.error).slice(0, 120)}` : ""}
             </span>))}</span>
         )}
       </div>

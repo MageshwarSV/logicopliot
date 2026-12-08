@@ -112,12 +112,14 @@ def register_runs(tenant_id: str, db: Session = Depends(get_db), _u: User = Depe
 
     sch = schedule(db)
     return {"runs": pull.runs(db, tenant_id), "scheduled": bool(sch.get("register_on")) and tenant_id in sch.get("register_tenants", []),
-            "hours": sch.get("register_hours", [6, 13])}
+            "hours": sch.get("register_hours", [6, 13]), "times": sch.get("register_times", [])}
 
 
 @router.put("/schedule")
 def register_schedule(payload: dict, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
-    """Read this customer every day at the register hours (06:00 and 13:00 India time), or stop."""
+    """Read this customer every day at the register times (India time; 06:00 / 13:30 / 20:00 unless
+    changed), or stop."""
+    from app.core.erp_learning import REGISTER_TIMES, schedule
     from app.core.system_settings import get_system_settings
 
     tid = str(payload.get("tenant_id") or "")
@@ -128,6 +130,7 @@ def register_schedule(payload: dict, db: Session = Depends(get_db), user: User =
     tenants = [t for t in sch.get("register_tenants", []) if t != tid] + ([tid] if payload.get("on") else [])
     sch["register_tenants"], sch["register_on"] = tenants, bool(tenants)
     sch.setdefault("register_hours", [6, 13])
+    sch.setdefault("register_times", list(REGISTER_TIMES))
     ss.erp_learning_schedule = sch
     db.commit()
-    return {"scheduled": tid in tenants, "hours": sch["register_hours"]}
+    return {"scheduled": tid in tenants, "hours": sch["register_hours"], "times": schedule(db)["register_times"]}
