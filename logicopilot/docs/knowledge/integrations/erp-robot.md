@@ -111,6 +111,10 @@ submit.
   (7Q575-831-LD) gets its Exbond Quantity typed in. The column is matched by its heading (exact
   text first) and the box by standing under it, so a header table separate from the rows still
   works. Runs the same way in the recorder, the replay and a real run (`_row_cell_selector`).
+  It repeats for **every line**: a BOE with two part numbers ticks and fills two rows, each with
+  its own Sum of Match Quantity, whatever order the grid lists them in (`_row_fill_pairs`,
+  `_row_fill_all`). `row_tick` also ticks each matched row's checkbox (set, never toggled). A
+  part number with no row in the grid stops the step - the entry never goes ahead half-done.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did
