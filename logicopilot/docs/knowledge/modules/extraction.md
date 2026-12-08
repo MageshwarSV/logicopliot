@@ -266,6 +266,19 @@ One page invented nearly the whole invoice and two pages lost theirs. That is th
   Page 1 reads 182,569 and page 2 another 238,350 - together 420,919 of the 421,119 the
   invoice prints. One wrong turn direction was costing half of every such invoice.
 
+  **A turn must keep its lines.** Numbers alone decided which read to keep, and on JOB-845C0E
+  that made a bad trade - *"12 row(s) with numbers on 100% of them, instead of 31 row(s) on
+  0%"*. Nineteen real lines thrown away to win on a measure that counts only the ones left,
+  and the job fell from 100% of its invoice to 27%. A turned read is now kept only if it holds
+  at least `ROW_TURN_KEEPS_LINES` (80%) of the lines it replaces: 58 rows to 53 is a real
+  read, 31 to 12 is not.
+
+  **An EMPTY page is turned too, but only during the rescue.** JOB-835CE0's rescue changed
+  nothing at all - 17 rows before and 17 after - because its sideways page comes back with no
+  rows rather than numberless rows, and an empty page was never turned. Inside the rescue the
+  document has already failed its own printed total, so a page that gave nothing is worth
+  turning; outside it, an empty page is just a page with no table on it.
+
 `ROW_TURN_FLOOR` is 5%, not the 50% of `ROW_NUMERIC_FLOOR`, and the difference matters: a
 CORRECT read of page 1 above sits at 41%, because Allison genuinely prints case-breakdown
 lines carrying no price of their own. Judged by the 50% floor, a page read perfectly well

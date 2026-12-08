@@ -129,3 +129,26 @@ def test_a_product_page_that_ends_with_a_total_is_not_a_summary():
     from app.core.extraction import SUMMARY_PAGES_ARE_NOT_LINE_ITEMS as RULE
     assert "add up to the whole document" not in RULE
     assert "STILL A PAGE OF PRODUCTS WHEN IT ENDS WITH A TOTAL" in RULE
+
+
+def test_a_turn_may_not_buy_its_numbers_by_losing_lines():
+    """JOB-845C0E: "12 row(s) with numbers on 100% of them, instead of 31 row(s) on 0%".
+    Nineteen real lines traded away to win on a measure that counts only what is left."""
+    from app.core.extraction import ROW_TURN_KEEPS_LINES as keeps
+    assert 53 >= 58 * keeps          # 2BE49C page 2 - the turn that actually reads the page
+    assert 28 >= 30 * keeps          # a mild loss is still a real read
+    assert not 12 >= 31 * keeps      # the bad trade, now rejected
+    assert 40 >= 39 * keeps          # D8E802 page 4
+
+
+def test_an_empty_page_is_turned_only_during_the_rescue():
+    """JOB-835CE0's rescue changed nothing - 17 rows before and 17 after - because its
+    sideways page comes back EMPTY rather than numberless, and empty was never turned.
+    Outside the rescue an empty page is just a page with no table on it."""
+    import inspect
+
+    from app.core.extraction import extract_document_rows_from_images, rows_page_by_page
+    assert "turn_empty" in inspect.signature(extract_document_rows_from_images).parameters
+    assert inspect.signature(
+        extract_document_rows_from_images).parameters["turn_empty"].default is False
+    assert "turn_empty=True" in inspect.getsource(rows_page_by_page)

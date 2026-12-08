@@ -58,6 +58,12 @@ ROW_NUMERIC_FLOOR = 0.5
 #: that returns rows and NO numbers at all has been read down the image instead of along the
 #: table, and that is the only case worth paying a call to turn.
 ROW_TURN_FLOOR = 0.05
+#: A turned read must keep at least this share of the lines it replaces. Numbers alone used to
+#: decide, and on JOB-845C0E that bought them at the price of the page: "12 row(s) with numbers
+#: on 100% of them, instead of 31 row(s) on 0%". Nineteen real lines traded away to win on a
+#: measure that only counts the ones still standing. A turn that genuinely reads the page keeps
+#: its lines - page 2 of JOB-2BE49C goes from 58 rows to 53, not to 12.
+ROW_TURN_KEEPS_LINES = 0.8
 #: The quarter turns tried on such a page, in order. BOTH directions, because a scanned page
 #: can lie either way and only one of them reads:
 #:
@@ -1076,9 +1082,15 @@ def rows_page_by_page(
     """
     collected: list[dict[str, str | None]] = []
     for path in image_paths:
+        # turn_empty: this is only ever reached because the document's lines did NOT add up to
+        # the total it prints, so a page that returned nothing is a page worth turning. On
+        # JOB-835CE0 the rescue changed nothing at all - 17 rows before and 17 after - because
+        # its sideways page comes back EMPTY rather than numberless, and an empty page was
+        # never turned. Outside the rescue an empty page is just a page with no table on it,
+        # and is left alone.
         collected.extend(extract_document_rows_from_images(
             [path], fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
-            returnable=False))
+            returnable=False, turn_empty=True))
     return collected
 
 
@@ -1569,7 +1581,7 @@ def extract_document_fields_from_images(
 def extract_document_rows_from_images(
     image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
     model: str | None = None, tenant_id: str | None = None, doc_text: str | None = None,
-    returnable: bool = False, _turned_once: bool = False,
+    returnable: bool = False, turn_empty: bool = False, _turned_once: bool = False,
 ) -> list[dict[str, str | None]]:
     """Vision fallback for a LINE-ITEM TABLE. Same contract as extract_document_rows, including
     expected_row_count (see its docstring there) - None reproduces the exact prompt this
@@ -1740,7 +1752,8 @@ def extract_document_rows_from_images(
         # sits at 41%, because Allison prints case-breakdown lines that carry no price of
         # their own. Judging a single page by the 50% floor would pay to turn a page that was
         # read perfectly well.
-        if (not _turned_once and len(image_paths) == 1 and out
+        if (not _turned_once and len(image_paths) == 1
+                and (out or turn_empty)
                 and _numeric_share(out, labels) < ROW_TURN_FLOOR):
             for degrees in ROW_RETRY_TURNS:
                 turned = _turned_copy(image_paths[0], degrees)
@@ -1749,7 +1762,13 @@ def extract_document_rows_from_images(
                 other = extract_document_rows_from_images(
                     [turned], fields, expected_row_count, model=model, tenant_id=tenant_id,
                     doc_text=doc_text, returnable=returnable, _turned_once=True)
-                if other and _numeric_share(other, labels) > _numeric_share(out, labels):
+                # A TURN MUST NOT BUY ITS NUMBERS BY LOSING LINES. Numbers alone decided this
+                # until 8 Dec 2026 and it made a bad trade on JOB-845C0E: "12 row(s) with
+                # numbers on 100% of them, instead of 31 row(s) on 0%" - nineteen lines gone
+                # to win on a measure that counts only the ones left. A turn that reads the
+                # page properly keeps its lines: page 2 of JOB-2BE49C went 58 rows to 53.
+                if (other and len(other) >= len(out) * ROW_TURN_KEEPS_LINES
+                        and _numeric_share(other, labels) > _numeric_share(out, labels)):
                     logger.info(
                         "row read: %s read again turned %d - %d row(s) with numbers on %.0f%% "
                         "of them, instead of %d row(s) on %.0f%%", image_paths[0].name,
