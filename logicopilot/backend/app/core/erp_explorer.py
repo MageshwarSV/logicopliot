@@ -650,13 +650,160 @@ def _close_notice(page, notice) -> str:
     return ""
 
 
+# A screen the ERP shows BEFORE its login form (Live IMPEX Pro, 8 Dec 2026: "Live Impex Pro Maintenance -
+# Latest update is scheduled ... Continue" in place of the user / password boxes). Its button only leads
+# on to the login form, so "Continue" is allowed here - but never on a screen that talks about paying,
+# renewing or accepting terms, and never a button that does.
+PRELOGIN_WORDS = re.compile(r"\b(maintenance|scheduled|downtime|update|upgrade[sd]? (is|will)|bear with us|"
+                            r"will not have (the )?access|announcement|notice|information|important)\b", re.I)
+PRELOGIN_BUTTON = re.compile(r"^\s*(continue|ok|okay|close|got it|skip|noted|i understand|proceed to login|"
+                             r"go to login|login|log in|back to login)\s*$", re.I)
+PRELOGIN_NEVER = re.compile(r"\b(pay|payment|renew|buy|purchase|subscribe|accept|agree|terms and conditions|"
+                            r"licen[cs]e (has )?expired|outstanding|due amount)\b", re.I)
+PRELOGIN_WAIT_S = 60
+PRELOGIN_PRESSES = 3
+
+# The visible buttons / links of a page (labels), each marked with data-cargora-pre="<n>".
+PRELOGIN_BUTTONS_JS = r"""
+() => {
+  const txt = s => (s || '').replace(/\s+/g, ' ').trim();
+  document.querySelectorAll('[data-cargora-pre]').forEach(e => e.removeAttribute('data-cargora-pre'));
+  const out = [];
+  for (const el of document.querySelectorAll('button, input[type=button], input[type=submit], [role=button], a')) {
+    const label = txt(el.innerText || el.value || el.getAttribute('aria-label') || '');
+    const r = el.getBoundingClientRect();
+    if (!label || label.length > 40 || r.width < 1 || r.height < 1) continue;
+    el.setAttribute('data-cargora-pre', String(out.length));
+    out.push(label);
+  }
+  return out;
+}
+"""
+
+
+def prelogin_choice(page_words: str, labels: list[str]) -> str | None:
+    """The rule for a screen in front of the login form: the button to press, or None. Only when the
+    words look like a notice (maintenance, update, information ...) and nothing about paying or terms."""
+    if PRELOGIN_NEVER.search(page_words or "") or not PRELOGIN_WORDS.search(page_words or ""):
+        return None
+    for want in ("continue", "ok", "okay", "close", "got it", "skip", "noted", "i understand",
+                 "proceed to login", "go to login", "back to login", "login", "log in"):
+        for lab in labels:
+            if lab.strip().lower() == want:
+                return lab
+    return None
+
+
+def ai_prelogin_advice(png: bytes, buttons: list[str]) -> dict:
+    """Ask the AI what the screen in front of the login form is. ADVICE ONLY - prelogin_allowed() has
+    the last word. {"kind": information_notice|payment|error|other, "button": label|None, "reason"}."""
+    import base64
+
+    from app.core.llm import create_chat_completion_with_retry
+
+    resp = create_chat_completion_with_retry(
+        timeout=60, model=get_settings().openai_model, **_ai_params(300),
+        response_format={"type": "json_object"},
+        messages=[{"role": "system", "content": (
+            "You look at a screenshot of a business web application's sign-in address. The user name / "
+            "password form is NOT on screen: something is shown in front of it. Say what it is.\n"
+            "kind: information_notice (maintenance, update, announcement or other message whose button "
+            "only leads on to the sign-in form), payment (asks to pay or renew), error (server error, site "
+            "down), other.\n"
+            "button: for information_notice only, the ONE button from the list that leads on to the sign-in "
+            "form (Continue, OK, Close, Login ...), copied exactly; otherwise null. Never a button that pays, "
+            "renews or accepts terms.\n"
+            'Reply with JSON only: {"kind": "...", "button": "..."|null, "reason": "short"}')},
+            {"role": "user", "content": [
+                {"type": "text", "text": "Buttons on screen: " + json.dumps(buttons[:40])},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}},
+            ]}])
+    raw = resp.choices[0].message.content or ""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(m.group(0)) if m else {}
+    return {"kind": str(data.get("kind") or "other"),
+            "button": data.get("button") if isinstance(data.get("button"), str) else None,
+            "reason": str(data.get("reason") or "")[:200]}
+
+
+def prelogin_allowed(page_words: str, label: str) -> bool:
+    """The hard rule over the AI's choice: a known lead-on button, on a screen with no paying / terms words."""
+    return bool(label) and bool(PRELOGIN_BUTTON.match(label)) and not PRELOGIN_NEVER.search(label) \
+        and not PRELOGIN_NEVER.search(page_words or "")
+
+
+def _press_prelogin(page, label: str, labels: list[str]) -> bool:
+    try:
+        i = labels.index(label)
+    except ValueError:
+        return False
+    loc = page.locator(f'[data-cargora-pre="{i}"]')
+    if loc.count():
+        loc.first.click()
+        return True
+    return False
+
+
+def _reach_login_form(page, report: dict | None) -> tuple[bool, str]:
+    """Wait for the password box; a notice shown in front of it (maintenance, update ...) is passed by
+    the rule (prelogin_choice) or, when the rule does not know the screen, by the AI's advice under the
+    hard rule (prelogin_allowed). (True, "") once the password box is visible."""
+    pressed: list[dict] = []
+    ai_calls = 0
+    use_ai = get_settings().erp_explorer_ai
+    began = last_change = time.time()
+    while time.time() - began < PRELOGIN_WAIT_S:
+        if _visible_password(page) is not None:
+            return True, ""
+        page.wait_for_timeout(1000)
+        if _visible_password(page) is not None:
+            return True, ""
+        if len(pressed) >= PRELOGIN_PRESSES:
+            continue
+        words = re.sub(r"\s+", " ", page_text(page))[:3000]
+        try:
+            labels = page.evaluate(PRELOGIN_BUTTONS_JS) or []
+        except Exception:  # noqa: BLE001 - the page is still loading
+            continue
+        label = prelogin_choice(words, labels)
+        by = "rule"
+        if label is None and use_ai and labels and ai_calls < AI_CALLS_PER_RUN \
+                and time.time() - last_change > IDLE_BEFORE_AI_S:
+            ai_calls += 1
+            last_change = time.time()
+            try:
+                advice = ai_prelogin_advice(page.screenshot(), labels)
+            except Exception as exc:  # noqa: BLE001 - the AI is a helper only
+                advice = {"kind": "error", "button": None, "reason": f"AI not available: {str(exc)[:120]}"}
+            if report is not None:
+                report.setdefault("ai_advice", []).append(advice)
+            cand = (advice.get("button") or "").strip()
+            if advice.get("kind") == "information_notice" and prelogin_allowed(words, cand):
+                label, by = cand, "ai"
+            elif cand:
+                pressed.append({"text": words[:200], "pressed": f"refused AI choice '{cand}'", "by": "ai"})
+        if label and _press_prelogin(page, label, labels):
+            pressed.append({"text": words[:200], "pressed": f"button '{label}'", "by": by})
+            last_change = time.time()
+            page.wait_for_timeout(1500)
+        if report is not None and pressed:
+            report["before_login"] = pressed
+    words = re.sub(r"\s+", " ", page_text(page))[:200]
+    return False, f"No password box after {PRELOGIN_WAIT_S}s - the ERP shows: {words or '(an empty page)'}"
+
+
 def do_login(page, url: str, user: str, password: str, guard: RequestGuard,
              branch: str = "", report: dict | None = None) -> tuple[bool, str]:
     """Open the login page, fill the user and password, press the login button (or Enter), and
     answer a branch step when one comes (pick `branch`, empty = keep the one shown, then Submit).
     (True, "") once the browser has left the login page; (False, why) otherwise."""
     page.goto(url, wait_until="domcontentloaded", timeout=LOGIN_WAIT_MS)
-    page.wait_for_selector("input[type=password]", state="visible", timeout=LOGIN_WAIT_MS)
+    ok, why = _reach_login_form(page, report)
+    if not ok:
+        return False, why
     pwd = _visible_password(page)
     if pwd is None:
         return False, "No password box on the login page"

@@ -123,6 +123,10 @@ document.getElementById('go').onclick = async () => {
   location = u === 'dup' ? '/Dup' : '/Home';
 };
 </script></body></html>"""
+# Live IMPEX Pro, 8 Dec 2026: a maintenance notice in place of the login form; Continue leads on to it
+MAINT = b"""<html><body><h2>Live Impex Pro Maintenance</h2><p>Latest update is scheduled for Live Impex Pro.
+During this period user will not have the access to Live Impex Pro. Kindly bear with us.</p>
+<button id=cont onclick="location='/Login'">Continue</button> <a href='/Terms'>Terms of Use</a></body></html>"""
 HOME = b"""<html><head><title>Logi-Sys PRO</title></head><body>
 <ul class=menu><li><a href='/Import'>Import</a></li><li><a href='/Export'>Export</a></li><li><a href='/New'>New Job</a></li></ul>
 <h1>Dashboard</h1>
@@ -264,6 +268,9 @@ class _Erp(BaseHTTPRequestHandler):
             self.send_header("Location", "/Login")
             self.end_headers()
             return
+        if "maint=1" in self.path:
+            self._send(MAINT)
+            return
         self._send({"/Home": HOME, "/Home2": HOME2, "/ImpDocList": IMPLIST, "/Dup": DUP, "/ImpDoc/ImpDoc.aspx": JOBDOC, "/Blank": b"<html><body></body></html>"}.get(self.path.split("?")[0], LOGIN))
 
     def do_POST(self):  # noqa: N802
@@ -324,6 +331,13 @@ def test_first_look_reads_home_and_changes_nothing(db_session, fake_erp, tmp_pat
     assert els["button:save"].action_safety == "blocked"
     assert not any("SECRET-123" in str(e.__dict__) for e in els.values())                 # no field values kept
     assert report["screen"]["counts"]["grid"] == 1
+
+
+def test_maintenance_notice_before_the_login_form_is_passed(db_session, fake_erp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.get_settings(), "uploads_dir", str(tmp_path))
+    report = ex.run_first_look(db_session, _map(db_session), url=f"{fake_erp}/Login?maint=1", user="explorer", password="pw")
+    assert report["error"] == "" and report["login"] == "ok"
+    assert report["before_login"][0]["pressed"] == "button 'Continue'"
 
 
 def test_first_look_stops_when_already_logged_in(db_session, fake_erp, tmp_path, monkeypatch):
