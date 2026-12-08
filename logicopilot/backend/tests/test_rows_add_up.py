@@ -212,3 +212,21 @@ def test_a_page_is_only_dropped_when_it_brings_the_sum_closer():
     assert not everything > printed
     gaps = [abs(printed - (everything - p)) for p in pages]
     assert min(gaps) > abs(printed - everything)      # dropping any page is worse
+
+
+def test_a_row_carrying_only_a_language_tag_is_padding():
+    """JOB-2BE49C, production, 8 Dec 2026: 44 of its 126 rows held only
+    "Product Description Language: ENGLISH" - no description, no material code, no quantity,
+    no price. The empty-row drop let every one through because it asked "is ANYTHING set?"
+    and a language tag is something. Each would have been a line on a declaration."""
+    from app.core.extraction import row_has_content
+    padding = {"product_description": None, "item_material_code": None,
+               "item_quantity": None, "product_amount": None,
+               "Product Description Language": "ENGLISH"}
+    real = dict(padding, product_description="BEARING-THRUST, ROLLER")
+    sparse = {"item_quantity": "400", "Product Description Language": "ENGLISH"}
+    assert not row_has_content(padding)
+    assert row_has_content(real)
+    assert row_has_content(sparse)       # a real value in ANY other column keeps the row
+    assert not row_has_content({})
+    assert not row_has_content(None)
