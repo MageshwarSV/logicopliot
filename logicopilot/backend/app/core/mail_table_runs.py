@@ -150,9 +150,12 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     if db.query(MailTableRun).filter(MailTableRun.message_id == message_id).first() is not None:
         return None
     msg = email.message_from_bytes(raw)
+    # one line: a long subject arrives folded (a line break after "WK -3"), and a line break
+    # in the reply's Subject header stops the reply being sent at all (SIT, 9 Dec 2026)
+    subject = " ".join((subject or "").split())
     run = MailTableRun(tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, name=cfg["name"],
                        message_id=message_id, sender=(sender or "")[:320],
-                       subject=(subject or "")[:500], config=cfg, status="waiting")
+                       subject=subject[:500], config=cfg, status="waiting")
     db.add(run)
     db.flush()
     eml = _dir() / f"{run.id}.eml"
@@ -551,7 +554,7 @@ def send_reply(db, run, items) -> None:
         if not to:
             raise RuntimeError("the mail has no sender address to reply to")
         intro, html, headers, rows = reply_parts(run, items)
-        subject = run.subject or ""
+        subject = " ".join((run.subject or "").split())   # never a line break in a header
         if not subject.lower().startswith("re:"):
             subject = "Re: " + subject
         msg = EmailMessage()
@@ -562,7 +565,7 @@ def send_reply(db, run, items) -> None:
         msg["Message-ID"] = make_msgid(domain=(mailbox.email.split("@")[-1] or None))
         if run.message_id:
             msg["In-Reply-To"] = run.message_id
-            refs = (original.get("References") if original else "") or ""
+            refs = " ".join(((original.get("References") if original else "") or "").split())
             msg["References"] = (refs + " " + run.message_id).strip()
         msg.set_content(intro + "\n\nThe table with the job numbers is in this mail and attached as Excel.")
         msg.add_alternative(html, subtype="html")
