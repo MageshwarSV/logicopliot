@@ -132,6 +132,10 @@ class ErpStep(BaseModel):
     row_key: str | None = None
     row_column: str | None = None
     row_key_sample: str | None = None
+    # Also tick the matched row's own checkbox (set, never toggled) before filling it. The step
+    # repeats for EVERY line: several keys (a BOE with two part numbers) = several rows ticked
+    # and filled, each with its own value, in whatever order the grid lists them.
+    row_tick: bool | None = None
     then_steps: list["ErpStep"] | None = None
     else_steps: list["ErpStep"] | None = None
     then_goto: int | None = None

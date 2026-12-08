@@ -65,6 +65,8 @@ export interface ErpStep {
   row_key?: string | null;
   row_column?: string | null;
   row_key_sample?: string | null;
+  /** Tick the matched row's checkbox too. The step repeats for every line (key, value). */
+  row_tick?: boolean | null;
   /** This step is THE success signal — the text/element proving the ERP accepted the entry.
    *  Passes -> job completed. Fails -> the screen is diagnosed by AI and the job is failed. */
   is_success_check?: boolean | null;

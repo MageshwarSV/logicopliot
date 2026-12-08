@@ -1103,21 +1103,29 @@ def _row_selector(page, frames: list | None, text: str) -> str | None:
     return None
 
 
-_ROW_CELL_JS = r"""(_body, [key, column, token]) => {
+_ROW_CELL_JS = r"""(_body, [key, column, token, want]) => {
   const norm = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const k = norm(key), c = norm(column);
-  if (!k || !c) return 'no key or column';
+  if (!k) return 'no value to find the row by';
+  if (want !== 'tick' && !c) return 'no column';
   const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   // 1. the column's heading - exact text first, then a heading that contains it
+  const rows = [...document.querySelectorAll('tr')].filter(r => shown(r) && norm(r.innerText).includes(k)
+      && ![...r.querySelectorAll('tr')].some(x => norm(x.innerText).includes(k)));
+  if (!rows.length) return 'no row holds ' + key;
+  if (want === 'tick') {
+    // the row's own selection checkbox - the first visible one in it
+    for (const row of rows) {
+      const cb = [...row.querySelectorAll('input[type=checkbox]')].find(shown);
+      if (cb) { cb.setAttribute('data-cg-rowfill', token); return 'ok'; }
+    }
+    return 'the row holding ' + key + ' has no checkbox';
+  }
   const heads = [...document.querySelectorAll('th, td')].filter(e => shown(e) && !e.querySelector('input,select,textarea'));
   const head = heads.find(e => norm(e.innerText) === c) || heads.find(e => norm(e.innerText).includes(c));
   if (!head) return 'no column headed ' + column;
   const hb = head.getBoundingClientRect();
-  // 2. the row that holds the key - the innermost one, so a grid's outer row is not taken
-  const rows = [...document.querySelectorAll('tr')].filter(r => shown(r) && norm(r.innerText).includes(k)
-      && ![...r.querySelectorAll('tr')].some(x => norm(x.innerText).includes(k)));
-  if (!rows.length) return 'no row holds ' + key;
-  // 3. the box in that row standing under the heading (by position - the header is often a
+  // the box in that row standing under the heading (by position - the header is often a
   //    table of its own above the grid)
   for (const row of rows) {
     for (const el of row.querySelectorAll('input:not([type=checkbox]):not([type=hidden]), textarea, select')) {
@@ -1133,7 +1141,8 @@ _ROW_CELL_JS = r"""(_body, [key, column, token]) => {
 }"""
 
 
-def _row_cell_selector(page, frames: list | None, key: str, column: str) -> tuple[str, list] | None:
+def _row_cell_selector(page, frames: list | None, key: str, column: str,
+                       want: str = "box") -> tuple[str, list] | None:
     """The input box in the row that HOLDS `key`, under the column headed `column`.
 
     For a grid whose rows are found by content, not position: Ex-Bond Details lists every item of
@@ -1144,7 +1153,8 @@ def _row_cell_selector(page, frames: list | None, key: str, column: str) -> tupl
     The column is found by its HEADING and the box by standing under it, so a grid with its
     header in a separate table above the rows (as ASP.NET grids often do) still works. The box is
     tagged with a one-off attribute and returned as a selector, with the frame chain it is in, so
-    the ordinary fill (clear, type, check) does the rest. None when nothing fits."""
+    the ordinary fill (clear, type, check) does the rest. want="tick" returns the row's own
+    selection checkbox instead. None when nothing fits."""
     import uuid
 
     token = uuid.uuid4().hex[:12]
@@ -1159,7 +1169,7 @@ def _row_cell_selector(page, frames: list | None, key: str, column: str) -> tupl
         for f in chain:
             scope = scope.frame_locator(f)
         try:
-            res = scope.locator("body").first.evaluate(_ROW_CELL_JS, [key, column, token], timeout=3000)
+            res = scope.locator("body").first.evaluate(_ROW_CELL_JS, [key, column, token, want], timeout=3000)
         except Exception as exc:  # noqa: BLE001 - a frame mid-navigation
             last = str(exc)[:80]
             continue
@@ -1170,11 +1180,60 @@ def _row_cell_selector(page, frames: list | None, key: str, column: str) -> tupl
     return None
 
 
-def _row_key_value(step: dict, values: dict) -> str:
-    """The value that finds the row: the job/mail field named in `row_key`, else its recording
-    example (`row_key_sample`)."""
-    lab = (step.get("row_key") or "").strip()
-    return ((values or {}).get(lab) or step.get("row_key_sample") or "").strip() if lab else ""
+def _row_fill_pairs(step: dict, values: dict, rows: dict | None = None) -> list[tuple[str, str]]:
+    """(key, value) for every line a "Fill in the same row" step enters - one per row to fill.
+
+    A BOE in an Ex-Bond mail can carry several part numbers, each with its own quantity, and every
+    one of them is a row to tick and fill. The lists come, in order of preference, from the run's
+    line items (`rows`, one value per line), from a value holding several lines (newline
+    separated), or from the step's recording examples (`row_key_sample` / `sample`, separated by
+    newlines or ";"). One value for many keys is used for each of them."""
+    def many(label: str | None, example: str | None) -> list[str]:
+        label = (label or "").strip()
+        if label and rows and rows.get(label):
+            return [str(v).strip() for v in rows[label]]
+        v = (values or {}).get(label) if label else None
+        if isinstance(v, (list, tuple)):
+            return [str(x).strip() for x in v]
+        if v not in (None, ""):
+            return [x.strip() for x in str(v).split("\n") if x.strip()]
+        return [x.strip() for x in re.split(r"[\n;]", example or "") if x.strip()]
+
+    keys = [k for k in many(step.get("row_key"), step.get("row_key_sample")) if k]
+    vals = many(step.get("field_label"), step.get("sample")) if step.get("field_label") else (
+        [str(step.get("value") or "").strip()])
+    if len(vals) == 1:
+        vals = vals * len(keys)
+    return list(zip(keys, vals))
+
+
+def _row_fill_all(page, frames: list | None, step: dict, pairs: list[tuple[str, str]]) -> str:
+    """Do a "Fill in the same row" step for EVERY (key, value) pair: find the row holding the
+    key, tick its checkbox (row_tick), and type the value into the box under `row_column`.
+    Rows are found by content each time, so their order on screen does not matter. Raises on
+    the first row that cannot be found or filled - the entry must not go ahead half-done.
+    Returns a short note for the log."""
+    if not pairs:
+        raise RuntimeError(f"no value for {step.get('row_key')!r} to find a row by")
+    column = step.get("row_column") or ""
+    done = []
+    for key, val in pairs:
+        if step.get("row_tick"):
+            hit = _row_cell_selector(page, frames, key, column, want="tick")
+            if hit is None:
+                raise RuntimeError(f"no row holding {key!r} has a checkbox to tick")
+            _perform_step(page, {"action": "check", "selector": hit[0], "frames": hit[1]}, "true")
+            _settle_postback(page, frames=hit[1])
+        if column:
+            hit = _row_cell_selector(page, frames, key, column)
+            if hit is None:
+                raise RuntimeError(f"no row holding {key!r} has a box under {column!r}")
+            _perform_step(page, {"action": "fill", "selector": hit[0], "frames": hit[1]}, val)
+            _settle_postback(page, frames=hit[1])
+        done.append(f"{key} = {val}" if column else key)
+    what = ("ticked and filled" if step.get("row_tick") and column else
+            "ticked" if step.get("row_tick") else "filled")
+    return f"{what} {len(done)} row(s): " + ", ".join(done)
 
 
 def _row_click_offset(page, frames: list | None, row_selector: str, needle: str) -> dict:
@@ -4365,14 +4424,8 @@ class RecorderSession:
                     # letting _perform_step fail confusingly on a missing selector.
                     raise RuntimeError(f"nothing on screen holds {val!r} yet")
             if (step.get("action") or "") == "fill" and step.get("row_key"):
-                # Fill in the same row - see _row_cell_selector.
-                key = _row_key_value(step, values or {})
-                hit = _row_cell_selector(p, frames, key, step.get("row_column") or "")
-                if hit is None:
-                    raise RuntimeError(f"no row holding {key!r} has a box under "
-                                       f"{step.get('row_column')!r}")
-                run_step = {**step, "selector": hit[0], "frames": hit[1]}
-                frames = hit[1]
+                # Fill in the same row, for every line - see _row_fill_all.
+                return _row_fill_all(p, frames, step, _row_fill_pairs(step, values or {}))
             # Was this exact click ALREADY made, by the touch that opened the popup? Then doing
             # it again is not "applying the step", it is a second press of the same control -
             # and a second press of a dropdown button, a checkbox or any other toggle undoes
@@ -4678,13 +4731,12 @@ class RecorderSession:
                                 sel = found
                                 note = f" — matched the row/element holding {step_val!r}"
                     if act == "fill" and st.get("row_key"):
-                        # Fill in the same row - see _row_cell_selector.
-                        key = _row_key_value(st, values or {})
-                        hit = _row_cell_selector(page, frames, key, st.get("row_column") or "")
-                        if hit is not None:
-                            use = {**st, "selector": hit[0], "frames": hit[1]}
-                            sel, frames = hit[0], hit[1]
-                            note = f" — in the row holding {key!r}, under {st.get('row_column')!r}"
+                        # Fill in the same row, for every line - see _row_fill_all. A row that
+                        # cannot be found raises, and is reported like any failed step.
+                        note = _row_fill_all(page, frames, st, _row_fill_pairs(st, values or {}))
+                        log.append(f"{i + 1}. {act} ok — {note}")
+                        i += 1
+                        continue
                     if sel and act != "scroll":
                         # An optional step is for a screen that only shows up sometimes, so it
                         # gets a short look rather than the full wait — there is usually
@@ -6911,17 +6963,20 @@ def _play_steps(
                             log.append(f"step {i + 1} {action}: nothing on screen holds {val!r} "
                                        "yet — falling back to the recorded position")
                     if action == "fill" and step.get("row_key"):
-                        # Fill in the same row - see _row_cell_selector.
-                        key = _row_key_value(step, values or {})
-                        hit = _row_cell_selector(page, frames, key, step.get("row_column") or "")
-                        if hit is not None:
-                            step = {**step, "selector": hit[0], "frames": hit[1]}
-                            sel, frames = hit[0], hit[1]
-                            log.append(f"step {i + 1} fill: in the row holding {key!r}, under "
-                                       f"{step.get('row_column')!r}")
-                        else:
-                            log.append(f"step {i + 1} fill: no row holding {key!r} has a box "
-                                       f"under {step.get('row_column')!r}")
+                        # Fill in the same row, for every line - see _row_fill_all.
+                        pairs = _row_fill_pairs(step, values or {}, rows)
+                        try:
+                            note = _row_fill_all(page, frames, step, pairs)
+                        except Exception as exc:  # noqa: BLE001
+                            log.append(f"step {i + 1} fill FAILED: {str(exc)[:200]}")
+                            value_error = {"field": step.get("row_column") or step.get("field_label"),
+                                           "field_label": step.get("field_label"),
+                                           "value": ", ".join(k for k, _ in pairs), "attempts": 1}
+                            break
+                        log.append(f"step {i + 1} fill ok — {note}")
+                        executed.add(i)
+                        i += 1
+                        continue
                     here = present(sel, frames, timeout=REPLAY_WAIT_MS) if sel else False
                     if sel and not here:
                         # The SAME element, somewhere else. This ERP loads screen after screen
