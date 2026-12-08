@@ -49,6 +49,15 @@ VISION_PAGES_PER_CALL = MAX_VISION_PAGES
 ROW_NUMERIC_LABELS = ("item_quantity", "product_quantity", "quantity", "item_unit_price")
 #: Below this share of rows carrying a number, a page is read again turned.
 ROW_NUMERIC_FLOOR = 0.5
+#: Below this share, a SINGLE page is read again turned. Far stricter than the floor above,
+#: and deliberately so: a correct read of an Allison page sits at 41%, because the invoice
+#: genuinely prints case-breakdown lines that carry no price or quantity of their own. Judging
+#: one page by the 50% floor would turn a page that was read perfectly well. What a sideways
+#: page actually looks like is not 41% but ZERO - measured on JOB-2BE49C, page 2 came back
+#: with 58 rows and not one number on any of them, page 5 with 10 rows and the same. A page
+#: that returns rows and NO numbers at all has been read down the image instead of along the
+#: table, and that is the only case worth paying a call to turn.
+ROW_TURN_FLOOR = 0.05
 #: The quarter turn tried on such a page. Both sideways pages measured here (JOB-F48C5F page
 #: 4, JOB-D8E802 page 1) needed this one. Only ONE turn is tried, and it is kept only if it
 #: reads better, so a page that lies the other way costs one call and changes nothing.
@@ -341,6 +350,18 @@ SIDEWAYS_PAGES = (
     "each of several different rows and returns them as though they belonged together. "
     "Follow the table's own rows, whichever way up the page is, and keep each row's values "
     "with each other. "
+)
+
+SUMMARY_PAGES_ARE_NOT_LINE_ITEMS = (
+    "A SUMMARY PAGE IS NOT A TABLE OF PRODUCTS. A shipping document often ends with pages "
+    "that TOTAL the goods rather than list them - a commodity summary adding each tariff code "
+    "up, a weight summary, a list of purchase order numbers, a grand total. Their lines look "
+    "like table rows and carry codes, weights and prices, but each one is the SUM of many "
+    "products, not a product. Return NO rows at all from such a page. Tell them apart by what "
+    "a line stands for: a product line names ONE article - a part number with its description "
+    "- while a summary line names a CATEGORY (a tariff or commodity code, 'Foreign'/'Domestic', "
+    "a weight class) and gives its total. If a page is headed as a summary, or if its lines "
+    "add up to the whole document's value rather than forming part of it, it is a summary. "
 )
 
 LETTERS_ARE_NOT_DIGITS = (
@@ -1104,22 +1125,24 @@ ROW_TOTAL_LABELS = ("Product Value",)
 #: measured run from 64% down to 1%.
 ROWS_VALUE_FLOOR = 0.97
 #: Whether a read that falls short of the document's printed total is rescued by reading the
-#: pages one at a time. **OFF**, and measured off.
+#: pages one at a time. ON, and it is the page-at-a-time read that carries the two fixes
+#: below, because both of them work on ONE page at a time:
 #:
-#: The rescue does find lines - JOB-2BE49C went from 11 products to 98 - but it does not stop
-#: at the right ones. Those 98 add up to 538,951 against the 421,119 the invoice prints
-#: (128%), and JOB-845C0E came to 126%. The extra lines are not from a second document slot;
-#: they are the same lines read twice inside one invoice, because a page carries a table the
-#: page before it already carried part of.
+#:   * a page that comes back with rows and NO numbers is turned and asked again
+#:     (ROW_TURN_FLOOR). Inside a six-page call nothing can be attributed to a page, so
+#:     nothing can be turned; read on its own, a page proves it needs turning.
+#:   * a summary page returns nothing (SUMMARY_PAGES_ARE_NOT_LINE_ITEMS).
 #:
-#: Lines counted twice on a customs declaration are as wrong as lines missing, and a job that
-#: LOOKS full is more dangerous than one that is visibly sparse - nobody goes looking.
+#: It was off for part of 7 Dec 2026 because it came to 128% of JOB-2BE49C's invoice, and I
+#: read that as the same lines returned twice. It was not. Page 4 of that invoice is a
+#: COMMODITY SUMMARY - totals by tariff code - and its 16 lines were being read as 16
+#: products worth 401,119, very nearly the whole invoice. Meanwhile pages 2 and 5, which hold
+#: the real line items, came back with 68 rows between them and not one number on any of
+#: them. One page invented most of the value and two pages lost theirs.
 #:
-#: Turning this off does NOT turn the check off. A read that is short, or over, is still
-#: reported at ERROR, and that is the part that was actually missing: until now a half-read
-#: invoice looked exactly like a whole one, which is how 15 lines of 43 reached a customer.
-#: Switch this back on when the page-by-page read stops returning a line twice.
-ROWS_RESCUE_PAGE_BY_PAGE = False
+#: Reached only when the lines do not add up to the total the document prints, so an invoice
+#: that reads correctly the first time never pays for it.
+ROWS_RESCUE_PAGE_BY_PAGE = True
 
 
 def _money(value) -> float:
@@ -1527,7 +1550,7 @@ def extract_document_fields_from_images(
 def extract_document_rows_from_images(
     image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
     model: str | None = None, tenant_id: str | None = None, doc_text: str | None = None,
-    returnable: bool = False,
+    returnable: bool = False, _turned_once: bool = False,
 ) -> list[dict[str, str | None]]:
     """Vision fallback for a LINE-ITEM TABLE. Same contract as extract_document_rows, including
     expected_row_count (see its docstring there) - None reproduces the exact prompt this
@@ -1631,6 +1654,7 @@ def extract_document_rows_from_images(
                     + _returnable_rows_rule(doc_text, returnable)
                     + "Use null for a field a row does not have. Do NOT include the TOTAL/summary "
                     "row. Do NOT merge rows. Do NOT invent rows."
+                    + SUMMARY_PAGES_ARE_NOT_LINE_ITEMS
                     + SIDEWAYS_PAGES
                     + LETTERS_ARE_NOT_DIGITS
                     + DATE_DAY_FIRST_ISO
@@ -1683,6 +1707,34 @@ def extract_document_rows_from_images(
             clean = {label: (None if row.get(label) in (None, "", "null") else str(row.get(label))) for label in labels}
             if any(v for v in clean.values()):
                 out.append(clean)
+        # ONE PAGE THAT CAME BACK WITH NO NUMBERS AT ALL IS A PAGE READ DOWN THE IMAGE INSTEAD
+        # OF ALONG THE TABLE. Turn it and ask once more.
+        #
+        # This used to live only inside the batching loop above, which runs only for documents
+        # with MORE than VISION_PAGES_PER_CALL pages - so on a 5-page invoice it never ran at
+        # all, and on a 7-page one it reached only the leftover last page. The pages that
+        # actually needed turning never got turned. Measured on JOB-2BE49C's invoice: page 2
+        # returned 58 rows with not one number on any of them and page 5 another 10, which is
+        # the half of that invoice that never reached the declaration.
+        #
+        # ROW_TURN_FLOOR, not ROW_NUMERIC_FLOOR: a CORRECT read of page 1 of the same invoice
+        # sits at 41%, because Allison prints case-breakdown lines that carry no price of
+        # their own. Judging a single page by the 50% floor would pay to turn a page that was
+        # read perfectly well.
+        if (not _turned_once and len(image_paths) == 1 and out
+                and _numeric_share(out, labels) < ROW_TURN_FLOOR):
+            turned = _turned_copy(image_paths[0], ROW_RETRY_TURN)
+            if turned is not None:
+                other = extract_document_rows_from_images(
+                    [turned], fields, expected_row_count, model=model, tenant_id=tenant_id,
+                    doc_text=doc_text, returnable=returnable, _turned_once=True)
+                if _numeric_share(other, labels) > _numeric_share(out, labels):
+                    logger.info(
+                        "row read: %s read again turned %d - numbers on %.0f%% of rows "
+                        "instead of %.0f%%", image_paths[0].name, ROW_RETRY_TURN,
+                        100 * _numeric_share(other, labels),
+                        100 * _numeric_share(out, labels))
+                    return other
         return out
     except Exception as exc:  # noqa: BLE001
         logger.warning("Vision row extraction failed: %s", exc)

@@ -223,17 +223,38 @@ any change to the row read.
 compared with the total the document prints (`rows_fall_short`), and a read that is short -
 or past it - is reported at ERROR.
 
-**The page-by-page rescue is OFF** (`ROWS_RESCUE_PAGE_BY_PAGE = False`), and it is off because
-it was measured, not because it was never tried. Reading the pages one at a time when a read
-falls short does find lines - JOB-2BE49C went from 11 products to 98 - but it returns some of
-them twice: those 98 add up to 538,951 against the 421,119 the invoice prints (128%), and
-JOB-845C0E came to 126%. The extra lines are not a second document slot claiming the same
-pages; they are one invoice's own lines read twice, because a page carries part of a table the
-page before it already carried.
+**Short of it, the pages are read one at a time** (`ROWS_RESCUE_PAGE_BY_PAGE`). That is where
+both of the fixes below live, because both work on ONE page at a time.
 
-Lines counted twice on a declaration are as wrong as lines missing, and a job that LOOKS full
-is more dangerous than one that is visibly sparse - nobody goes looking at a full-looking job.
-Switch the rescue back on when the page-by-page read stops returning a line twice.
+### What was actually wrong with these invoices
+
+Read page by page, JOB-2BE49C's 7-page invoice says it plainly:
+
+| page | what it is | read as |
+|---|---|---|
+| 1 | line items | 29 rows, 182,569 ✅ |
+| 2 | line items, **sideways** | 58 rows, **0 numbers, 0.00** ❌ |
+| 3 | PO list + total | 0 rows ✅ |
+| 4 | **Commodity Summary** | 16 rows, **401,119** ❌ |
+| 5 | line items, **sideways** | 10 rows, **0 numbers, 0.00** ❌ |
+| 6 | totals | 0 rows ✅ |
+| 7 | returnable crates | 11 rows ✅ |
+
+One page invented nearly the whole invoice and two pages lost theirs. That is the 128% and the
+1% both explained, and neither is the model "reading differently every time".
+
+- **A summary page is not a table of products** (`SUMMARY_PAGES_ARE_NOT_LINE_ITEMS`). Page 4
+  totals the goods by tariff code; its 16 lines were read as 16 products worth 401,119 against
+  an invoice of 421,119. Phantom lines on a declaration.
+- **A page with rows and NO numbers is turned and asked again** (`ROW_TURN_FLOOR`, 0.05). This
+  existed already but only inside the batching loop, which runs only for documents of MORE
+  than `VISION_PAGES_PER_CALL` pages - so on a 5-page invoice it never ran, and on a 7-page one
+  it reached only the leftover last page. The pages that needed turning never got turned.
+
+`ROW_TURN_FLOOR` is 5%, not the 50% of `ROW_NUMERIC_FLOOR`, and the difference matters: a
+CORRECT read of page 1 above sits at 41%, because Allison genuinely prints case-breakdown
+lines carrying no price of their own. Judged by the 50% floor, a page read perfectly well
+would be turned and paid for. A sideways page is not 41% - it is zero.
 
 This is what makes a page-at-a-time read usable at last. It finds lines a single call never
 returns - on JOB-2BE49C's 7-page invoice, the same pages minutes apart:

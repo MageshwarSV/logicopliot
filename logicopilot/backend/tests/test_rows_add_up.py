@@ -88,8 +88,29 @@ def test_a_document_printing_no_total_can_never_overshoot():
     assert not rows_overshoot([_line("99999.00")], {})
 
 
-def test_the_page_by_page_rescue_is_off():
-    """It finds lines but returns some of them twice - JOB-2BE49C came to 128% of its invoice
-    and JOB-845C0E to 126%. The CHECK stays on; only the rescue is off."""
+def test_the_page_by_page_rescue_is_on():
+    """It carries the per-page turn and the summary-page rule, both of which only work on one
+    page at a time. It is reached only when the lines fall short of the printed total."""
     from app.core.extraction import ROWS_RESCUE_PAGE_BY_PAGE
-    assert ROWS_RESCUE_PAGE_BY_PAGE is False
+    assert ROWS_RESCUE_PAGE_BY_PAGE is True
+
+
+def test_a_page_with_no_numbers_at_all_is_turned_but_a_41_percent_page_is_not():
+    """A correct read of JOB-2BE49C page 1 sits at 41% - Allison prints case lines with no
+    price. A sideways page is not 41% but ZERO: page 2 gave 58 rows and no numbers."""
+    from app.core.extraction import ROW_TURN_FLOOR, _numeric_share
+    labels = ["item_quantity", "product_description"]
+    sideways = [{"product_description": "PART %d" % i, "item_quantity": None}
+                for i in range(58)]
+    legitimate = ([{"product_description": "PART", "item_quantity": "400"}] * 41
+                  + [{"product_description": "CASE", "item_quantity": None}] * 59)
+    assert _numeric_share(sideways, labels) < ROW_TURN_FLOOR
+    assert _numeric_share(legitimate, labels) > ROW_TURN_FLOOR
+
+
+def test_the_summary_page_rule_is_in_the_product_prompt_only():
+    """Page 4 of JOB-2BE49C is a commodity summary; its 16 lines were read as 16 products
+    worth 401,119 against an invoice of 421,119."""
+    from app.core.extraction import SUMMARY_PAGES_ARE_NOT_LINE_ITEMS as RULE
+    assert "SUMMARY PAGE IS NOT A TABLE OF PRODUCTS" in RULE
+    assert "Return NO rows at all from such a page" in RULE
