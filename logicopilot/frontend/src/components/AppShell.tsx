@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
+import { MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -578,6 +578,9 @@ export function AppShell({
                   <Link to="/tenant-admin/job-owners" className={navClass("/tenant-admin/job-owners")}>
                     <UserCheck className="h-4 w-4 shrink-0" /> Job Owners
                   </Link>
+                  <Link to="/tenant-admin/checklist-approval" className={navClass("/tenant-admin/checklist-approval")}>
+                    <MailCheck className="h-4 w-4 shrink-0" /> Checklist Approval
+                  </Link>
                   {printingAllowed && (
                     <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>
                       <PrinterIcon /> <span className="min-w-0 flex-1 truncate">Printers</span>
@@ -695,6 +698,9 @@ export function AppShell({
                 </Link>
                 <Link to="/tenant-admin/job-owners" className={navClass("/tenant-admin/job-owners")}>
                   <UserCheck className="h-4 w-4 shrink-0" /> Job Owners
+                </Link>
+                <Link to="/tenant-admin/checklist-approval" className={navClass("/tenant-admin/checklist-approval")}>
+                  <MailCheck className="h-4 w-4 shrink-0" /> Checklist Approval
                 </Link>
                 {skillsLink()}
               </div>
