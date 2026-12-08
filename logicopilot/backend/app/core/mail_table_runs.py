@@ -76,6 +76,8 @@ def default_config(script_id: str | None = None) -> dict:
         "reply": True,
         # empty = the sender; an address here gets every reply instead (testing on SIT)
         "reply_to": "",
+        # a group the mail already carries a result for is not entered again (off = file it anyway)
+        "skip_existing": True,
         "dry_run": True,
         "dry_run_before_step": None,
         "workers": DEFAULT_WORKERS,
@@ -100,6 +102,7 @@ def clean_config(cfg: dict | None) -> dict | None:
     out["enabled"] = bool(out.get("enabled"))
     out["reply"] = bool(out.get("reply"))
     out["dry_run"] = bool(out.get("dry_run"))
+    out["skip_existing"] = bool(out.get("skip_existing", True))
     try:
         out["dry_run_before_step"] = int(out["dry_run_before_step"]) if out.get("dry_run_before_step") else None
     except (TypeError, ValueError):
@@ -170,7 +173,7 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     for n, g in enumerate(groups):
         item = MailTableRunItem(run_id=run.id, position=n, group_key=g["key"][:200],
                                 payload={"values": g["values"], "rows": g["rows"], "lines": g["lines"]})
-        if g["existing"]:
+        if g["existing"] and cfg.get("skip_existing", True):
             item.status, item.result = "skipped", g["existing"][:200]
             item.error = "The mail already has a result for this group - not entered again."
         db.add(item)

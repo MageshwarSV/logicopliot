@@ -20,6 +20,8 @@ export interface TableRunConfig {
   reply: boolean;
   /** Empty = reply to the sender; an address here gets every reply instead (testing). */
   reply_to: string;
+  /** A group the mail already has a result for is not entered again (off = enter it anyway). */
+  skip_existing: boolean;
   dry_run: boolean;
   dry_run_before_step: number | null;
   workers: number;
@@ -42,6 +44,7 @@ export const DEFAULT_TABLE_RUN_CONFIG: TableRunConfig = {
   result_capture: "ERP_Job_No",
   reply: true,
   reply_to: "",
+  skip_existing: true,
   dry_run: true,
   dry_run_before_step: null,
   workers: 3,
