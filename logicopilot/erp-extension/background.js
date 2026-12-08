@@ -81,6 +81,15 @@ async function rememberFrame(tabId, frame, fields) {
   frames[frame] = fields;
   await chrome.storage.session.set({ [key]: frames });
   await maybeOffer(tabId, frames);
+  await tellJobOpen(tabId, frames);
+}
+
+// Checklist for approval (X2): the job open in the ERP -> the page shows "Checklist for approval".
+async function tellJobOpen(tabId, frames) {
+  const cfg = await config();
+  if (!cfg.enabled) return;
+  const jobNo = findJobNo(frames, cfg.job_no_ids);
+  if (jobNo) chrome.tabs.sendMessage(tabId, { type: "job-open", jobNo }, { frameId: 0 }).catch(() => {});
 }
 
 // Container Tracking (T6): a job open in the ERP that has values to fill (IGM no. / date / line, inward
@@ -146,6 +155,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "frame" && sender.tab) return rememberFrame(sender.tab.id, msg.frame || "frame", msg.fields || {});
     if (msg.type === "save" && sender.tab) return onSave(sender.tab.id, msg.page || "", msg.frame, msg.fields);
     if (msg.type === "fill" && sender.tab) return doFill(sender.tab.id);
+    if (msg.type === "approval-preview") return api("GET", `/ext/approval/preview?erp_job_no=${encodeURIComponent(msg.jobNo || "")}`);
+    if (msg.type === "approval-send") {
+      return api("POST", "/ext/approval/send", { erp_job_no: msg.jobNo, to: msg.to || "", cc: msg.cc || "",
+        remember: !!msg.remember, filename: msg.filename || "", pdf_base64: msg.pdf || "" });
+    }
     if (msg.type === "status") {
       const s = await store.get(["user", "server", "count", "queue"]);
       return { user: s.user || "", server: s.server || "production", today: (s.count && s.count.day === new Date().toISOString().slice(0, 10)) ? s.count.n : 0,

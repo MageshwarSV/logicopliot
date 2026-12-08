@@ -6,6 +6,8 @@ user session):
   GET  /ext/config     what to watch on the ERP pages (Save buttons, job number) for this customer
   POST /ext/observe    a Save seen in the ERP: job number + the job form's fields
   POST /ext/logout     this device's token stops working
+  GET  /ext/approval/preview   the job open in the ERP: client, To / CC, subject for the checklist mail
+  POST /ext/approval/send      Send for approval: the checklist PDF (base64) to the client - app/core/checklist_approval.py
 
 SaaS Admin (any customer, ?tenant_id=) / Tenant Admin (own):
   GET  /ext-admin/overview            switch, devices, saves today
@@ -107,6 +109,55 @@ def ext_tracking_result(body: FillResultIn, d: ExtDevice = Depends(_device)) -> 
     from app.integrations.tracking_host import fill_result
 
     return fill_result(d.tenant_id, [r.model_dump() for r in body.results], d.user_name)
+
+
+class ApprovalSendIn(BaseModel):
+    erp_job_no: str = Field(min_length=3, max_length=100)
+    to: str = Field(default="", max_length=2000)
+    cc: str = Field(default="", max_length=2000)
+    remember: bool = False
+    filename: str = Field(default="", max_length=200)
+    pdf_base64: str = Field(min_length=10, max_length=21_000_000)       # a PDF up to ~15 MB
+
+
+def _ext_user(db: Session, d: ExtDevice) -> User:
+    user = db.get(User, d.user_id)
+    if user is None or not user.is_active or user.tenant_id != d.tenant_id:
+        raise HTTPException(status_code=401, detail="Sign in to Cargora again in the extension.")
+    return user
+
+
+@router.get("/approval/preview")
+def ext_approval_preview(erp_job_no: str = "", d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """What Send for approval would do for the job open in the ERP: its client, To (the saved contact),
+    CC, the subject; needs_contact when no contact fits; ready = sending is switched on."""
+    from app.core import checklist_approval as ca
+
+    no = ex.find_job_no(erp_job_no, {}, [])
+    if not no:
+        raise HTTPException(status_code=400, detail="No ERP job number on this screen.")
+    _ext_user(db, d)
+    return ca.preview(db, d.tenant_id, erp_job_no=no)
+
+
+@router.post("/approval/send")
+def ext_approval_send(body: ApprovalSendIn, d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """Send the checklist for approval from the ERP page, as the signed-in user."""
+    import base64
+    import binascii
+
+    from app.core import checklist_approval as ca
+
+    user = _ext_user(db, d)
+    try:
+        pdf = base64.b64decode(body.pdf_base64.split(",", 1)[-1], validate=False)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="The checklist file could not be read.")
+    try:
+        return ca.send(db, user, erp_job_no=ex.find_job_no(body.erp_job_no, {}, []) or body.erp_job_no, pdf=pdf,
+                       filename=body.filename, to=body.to or None, cc=body.cc or None, remember=body.remember)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/logout")

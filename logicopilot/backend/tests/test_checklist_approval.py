@@ -171,3 +171,36 @@ def test_ten_minute_report(client, db_session):
     assert o["jobs"] == 2 and o["sent"] == 2 and o["within_target"] == 1 and o["within_target_pct"] == 50
     assert o["median_to_erp_min"] == 3.0 and o["median_to_sent_min"] == 24.0
     assert r["by_operator"][0]["owner"] == "Priya"
+
+
+def test_extension_preview_and_send(client, db_session, sent):
+    import base64
+
+    from app.core import erp_extension as ex
+
+    t, admin, g = _setup(db_session)
+    priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya6@example.com")
+    j = _job(db_session, t, g, priya, client="Prime Components Ltd", erp_no="MAA/AI/04700/26-27")
+    assert login(client, admin.email).status_code == 200
+    _mailbox(client)
+    client.post("/api/v1/auth/logout")
+    client.cookies.clear()
+    ex.set_enabled(db_session, t.id, True)                    # the SaaS Admin's switch for the extension
+    db_session.commit()
+    _d, token = ex.new_device(db_session, priya, "Chrome", "1.2.0")
+    h = {"X-Cargora-Ext-Token": token, "X-Requested-With": "cargora-erp-extension"}
+
+    resp = client.get("/api/v1/ext/approval/preview?erp_job_no=MAA/AI/04700/26-27", headers=h)
+    assert resp.status_code == 200, resp.text
+    pv = resp.json()
+    assert pv["needs_contact"] and pv["ready"] and pv["facts"]["client"] == "Prime Components Ltd"
+    body = {"erp_job_no": "MAA/AI/04700/26-27", "to": "ap@prime.com", "remember": True, "filename": "checklist.pdf",
+            "pdf_base64": "data:application/pdf;base64," + base64.b64encode(PDF).decode()}
+    r = client.post("/api/v1/ext/approval/send", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    assert sent[-1]["to"] == ["ap@prime.com"] and sent[-1]["pdf"] == PDF
+    db_session.expire_all()
+    assert db_session.get(Job, j.id).checklist_sent_by_id == priya.id
+    assert client.get("/api/v1/ext/approval/preview?erp_job_no=MAA/AI/04700/26-27", headers=h).json()["to"] == ["ap@prime.com"]
+    assert client.get("/api/v1/ext/approval/preview?erp_job_no=nothing", headers=h).status_code == 400
+    assert client.get("/api/v1/ext/approval/preview?erp_job_no=MAA/AI/04700/26-27").status_code == 401

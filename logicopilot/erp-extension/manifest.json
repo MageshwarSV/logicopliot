@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Cargora for Live IMPEX",
-  "version": "1.1.0",
-  "description": "Cargora learns from the jobs you save in Live IMPEX, and fills container tracking values (IGM, inward) into empty boxes when you click. Never saves, nothing on other websites.",
+  "version": "1.2.0",
+  "description": "Cargora learns from the jobs you save in Live IMPEX, fills container tracking values into empty boxes when you click, and sends the checklist to the client for approval. Never saves, nothing on other websites.",
   "icons": { "128": "icons/icon128.png" },
   "action": { "default_title": "Cargora", "default_popup": "popup.html", "default_icon": { "128": "icons/icon128.png" } },
   "background": { "service_worker": "background.js", "type": "module" },
