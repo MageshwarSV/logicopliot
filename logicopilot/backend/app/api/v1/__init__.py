@@ -32,6 +32,7 @@ from app.api.v1.support import router as support_router
 from app.api.v1.support_app import router as support_app_router
 from app.api.v1.operator_app import router as operator_app_router
 from app.api.v1.job_owners import router as job_owners_router
+from app.api.v1.checklist_approval import router as checklist_approval_router
 from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.skills import router as skills_router
 from app.api.v1.my_skills import router as my_skills_router
@@ -97,6 +98,7 @@ api_router.include_router(support_router)
 api_router.include_router(support_app_router)
 api_router.include_router(operator_app_router)
 api_router.include_router(job_owners_router)
+api_router.include_router(checklist_approval_router)
 api_router.include_router(knowledge_router)
 api_router.include_router(skills_router)
 api_router.include_router(my_skills_router)
