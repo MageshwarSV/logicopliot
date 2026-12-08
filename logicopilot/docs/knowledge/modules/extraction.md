@@ -277,7 +277,17 @@ One page invented nearly the whole invoice and two pages lost theirs. That is th
   nothing at all - 17 rows before and 17 after - because its sideways page comes back with no
   rows rather than numberless rows, and an empty page was never turned. Inside the rescue the
   document has already failed its own printed total, so a page that gave nothing is worth
-  turning; outside it, an empty page is just a page with no table on it. And an empty read is not
+  turning; outside it, an empty page is just a page with no table on it.
+
+  **The summary page is then found by arithmetic, not by reading.** Turning the empty pages
+  rescued the line-item pages and resurrected the commodity summary with them - it returns
+  nothing as it lies and reads perfectly well turned, and JOB-D8E802 came to 138% of its
+  invoice that way. The prompt rule cannot carry this alone, because a page is only
+  recognisable as a summary once you can see what the rest of the document adds up to. So when
+  the pages together overshoot the printed total, each is left out in turn and whichever
+  leaves the sum nearest that total is dropped. On JOB-2BE49C the pages come to 826,157
+  against a printed 421,119, and dropping page 4 - the commodity summary, 401,119 of it -
+  lands on 425,038. It costs nothing: no call, no second read. And an empty read is not
   allowed to score as a good one: `_numeric_share([])` is 1.0 - *nothing here to judge, never
   call this badly read* - which is right everywhere else and exactly wrong here, because it
   scored an empty page as perfect and no turned read could ever beat it. Anything at all beats

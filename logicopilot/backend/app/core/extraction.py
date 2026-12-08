@@ -1064,7 +1064,7 @@ def rows_from_turned_pages(
 
 def rows_page_by_page(
     image_paths: list[Path], fields: list[dict], model: str | None = None,
-    tenant_id: str | None = None, doc_text: str | None = None,
+    tenant_id: str | None = None, doc_text: str | None = None, printed_total: float = 0.0,
 ) -> list[dict[str, str | None]]:
     """Read every page on its own and add the lines up.
 
@@ -1080,7 +1080,7 @@ def rows_page_by_page(
     A page that gives nothing is simply a page with no table on it; its own read already
     turns it and asks again if its rows came back without their numbers.
     """
-    collected: list[dict[str, str | None]] = []
+    per_page: list[tuple[Path, list[dict[str, str | None]]]] = []
     for path in image_paths:
         # turn_empty: this is only ever reached because the document's lines did NOT add up to
         # the total it prints, so a page that returned nothing is a page worth turning. On
@@ -1088,10 +1088,42 @@ def rows_page_by_page(
         # its sideways page comes back EMPTY rather than numberless, and an empty page was
         # never turned. Outside the rescue an empty page is just a page with no table on it,
         # and is left alone.
-        collected.extend(extract_document_rows_from_images(
+        per_page.append((path, extract_document_rows_from_images(
             [path], fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
-            returnable=False, turn_empty=True))
-    return collected
+            returnable=False, turn_empty=True)))
+
+    # ONE PAGE MAY BE A SUMMARY OF THE OTHERS, AND IT IS FOUND BY ARITHMETIC, NOT BY READING.
+    #
+    # Turning empty pages rescued the line-item pages and resurrected the summary page with
+    # them: a commodity summary correctly returns nothing as it lies, and turned it reads
+    # perfectly well - JOB-D8E802 came to 138% of its invoice that way. The prompt rule alone
+    # cannot be relied on, because a page is only recognisable as a summary once you can see
+    # what the rest of the document adds up to.
+    #
+    # So: if the pages together overshoot the total the document prints, try leaving each one
+    # out in turn and keep whichever leaves the sum nearest that total. On JOB-2BE49C the
+    # pages come to 825,000 against a printed 421,119, and dropping page 4 - the commodity
+    # summary, 401,119 of it - lands on 424,000. Costs nothing: no call, no second read.
+    everything = [r for _, rows in per_page for r in rows]
+    if printed_total > 0 and len(per_page) > 1 and rows_value(everything) > printed_total:
+        best_without = None
+        best_gap = abs(printed_total - rows_value(everything))
+        for i, (path, rows) in enumerate(per_page):
+            if not rows:
+                continue
+            without = [r for j, (_, other) in enumerate(per_page) if j != i for r in other]
+            gap = abs(printed_total - rows_value(without))
+            if gap < best_gap:
+                best_gap, best_without = gap, (i, path, without)
+        if best_without is not None:
+            i, path, without = best_without
+            logger.warning(
+                "row read: %s left out as a summary of the others - its %d line(s) come to "
+                "%.2f, and without them the document's lines come to %.2f against the %.2f "
+                "it prints", path.name, len(per_page[i][1]),
+                rows_value(per_page[i][1]), rows_value(without), printed_total)
+            return without
+    return everything
 
 
 def rows_look_thin(rows: list[dict], labels: list[str]) -> bool:

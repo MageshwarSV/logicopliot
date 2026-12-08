@@ -11801,7 +11801,7 @@ def run_extraction(
                         rows_value(rows), printed)
                     by_page = rows_page_by_page(
                         image_paths, row_specs, model=model_override,
-                        tenant_id=job.tenant_id, doc_text=ocr_text)
+                        tenant_id=job.tenant_id, doc_text=ocr_text, printed_total=printed)
                     rows = closer_to_total(by_page, rows, extracted)
                 # Say so loudly either way. This is the part that was missing: a half-read
                 # invoice looks exactly like a whole one on the job screen, and that is how 15

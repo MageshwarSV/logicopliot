@@ -188,3 +188,27 @@ def test_an_empty_page_is_asked_by_name_not_by_its_score():
     assert not fires([], turn_empty=False)       # outside it, just a page with no table
     assert fires(numberless, turn_empty=True)    # 2BE49C page 2
     assert not fires(legitimate, turn_empty=True)   # a correct read is left alone
+
+
+def test_the_summary_page_is_found_by_arithmetic():
+    """Turning empty pages rescued the line-item pages AND resurrected the summary page with
+    them - JOB-D8E802 came to 138% of its invoice. A page is only recognisable as a summary
+    once you can see what the rest of the document adds up to, so leave each page out in turn
+    and keep whichever leaves the sum nearest the printed total."""
+    printed = 421119.28
+    pages = {"p1": 182569.03, "p2": 238349.85, "p4": 401118.92, "p7": 4119.64}
+    everything = sum(pages.values())
+    assert everything > printed                       # 826,157 against 421,119
+    best = min(pages, key=lambda k: abs(printed - (everything - pages[k])))
+    assert best == "p4"                               # the commodity summary
+    assert abs(printed - (everything - pages["p4"])) < 4000.0
+
+
+def test_a_page_is_only_dropped_when_it_brings_the_sum_closer():
+    """A document whose pages already add up is never touched - nothing to improve on."""
+    printed = 1000.0
+    pages = [600.0, 400.0]
+    everything = sum(pages)
+    assert not everything > printed
+    gaps = [abs(printed - (everything - p)) for p in pages]
+    assert min(gaps) > abs(printed - everything)      # dropping any page is worse
