@@ -50,4 +50,6 @@ export type TodoJob = {
   invoice_no: string; in_erp_at: string | null; created_at: string | null; checklist_sent_at: string | null;
   owner: string; reason?: string;
 };
-export type Todo = { todo: TodoJob[]; needs_you: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean };
+// A manager's view: one row per operator (and "No owner"), busiest first.
+export type TeamRow = { owner: string; todo: number; sent_today: number; oldest_in_erp_at: string | null };
+export type Todo = { todo: TodoJob[]; needs_you: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean; team?: TeamRow[] };

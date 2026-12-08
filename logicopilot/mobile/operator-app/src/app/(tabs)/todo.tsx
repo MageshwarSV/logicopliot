@@ -102,24 +102,39 @@ export default function TodoScreen() {
 
   const words = q.trim().toLowerCase();
   const hit = (j: TodoJob) => !words || [j.erp_job_no, j.client, j.invoice_no, j.reference].join(" ").toLowerCase().includes(words);
-  const todo = (data?.todo ?? []).filter((j) => !hidden.has(j.id) && hit(j));
-  const done = (data?.sent_today ?? []).filter(hit);
+  const todo = (data?.todo ?? []).filter((j) => !hidden.has(j.id) && hit(j) && own(j));
+  const done = (data?.sent_today ?? []).filter((j) => hit(j) && own(j));
   const needs = data?.needs_you ?? [];
-  // A manager sees everyone's list: how many each person still has, and who has the oldest.
-  const byPerson = data?.sees_all
-    ? Object.entries((data?.todo ?? []).reduce<Record<string, number>>((m, j) => { const k = j.owner || "No owner"; m[k] = (m[k] ?? 0) + 1; return m; }, {}))
-        .sort((a, b) => b[1] - a[1])
-    : [];
+  // A manager sees everyone's list: a row per person (to do · sent today · oldest); tapping one shows only theirs.
+  const [who, setWho] = useState<string | null>(null);
+  const team = data?.sees_all ? (data?.team ?? []) : [];
+  const own = (j: TodoJob) => !who || (j.owner || "No owner") === who;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ padding: 12, paddingBottom: 4, gap: 8 }}>
         <TextInput value={q} onChangeText={setQ} placeholder="Search job no., client, invoice" placeholderTextColor={c.sub}
           style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, color: c.text }} />
-        {byPerson.length > 0 && (
-          <Text style={{ color: c.sub, fontSize: 12 }} numberOfLines={2}>
-            Team: {byPerson.map(([who, n]) => `${who} ${n}`).join(" · ")}
-          </Text>
+        {team.length > 0 && (
+          <View style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingVertical: 4 }}>
+            {team.map((r) => {
+              const late = r.oldest_in_erp_at ? Date.now() - new Date(r.oldest_in_erp_at).getTime() > DAY_MS : false;
+              const on = who === r.owner;
+              return (
+                <Pressable key={r.owner} onPress={() => setWho(on ? null : r.owner)}
+                  style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 7,
+                    backgroundColor: on ? c.brandSoft : "transparent" }}>
+                  <Text style={{ color: c.text, fontWeight: "700", flex: 1 }} numberOfLines={1}>{r.owner}</Text>
+                  <Text style={{ color: r.todo ? c.text : c.sub, width: 64, textAlign: "right" }}>{r.todo} to do</Text>
+                  <Text style={{ color: c.green, width: 64, textAlign: "right" }}>{r.sent_today} sent</Text>
+                  <Text style={{ color: late ? c.amber : c.sub, width: 78, textAlign: "right", fontSize: 12 }}>
+                    {r.oldest_in_erp_at ? agoIso(r.oldest_in_erp_at).replace(" ago", "") : "—"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            {who && <Text style={{ color: c.brand, fontSize: 12, paddingHorizontal: 12, paddingBottom: 4 }} onPress={() => setWho(null)}>Showing {who} only · show everyone</Text>}
+          </View>
         )}
         <View style={s.row}>
           <Chip label={`To do · ${(data?.todo ?? []).filter((j) => !hidden.has(j.id)).length}`} tone="brand" active={tab === "todo"} onPress={() => setTab("todo")} />

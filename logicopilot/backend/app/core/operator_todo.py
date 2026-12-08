@@ -111,7 +111,29 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
     day_start = datetime.combine(now.astimezone(IST).date(), datetime.min.time(), tzinfo=IST)
     sent = [_row(db, j, names) for j in base.filter(Job.checklist_sent_at >= day_start)
             .order_by(Job.checklist_sent_at.desc()).limit(200).all()]
-    return {"todo": todo, "needs_you": needs, "sent_today": sent, "sees_all": user.role in LEAD_ROLES}
+    out = {"todo": todo, "needs_you": needs, "sent_today": sent, "sees_all": user.role in LEAD_ROLES}
+    if user.role in LEAD_ROLES:
+        out["team"] = team(db, user.tenant_id, todo, sent)
+    return out
+
+
+def team(db: Session, tenant_id: str, todo: list[dict], sent: list[dict]) -> list[dict]:
+    """A manager's view, one row per operator: checklists to send, sent today, the oldest one waiting.
+    Jobs with no owner get their own row. Busiest first."""
+    from app.core.job_owner import operators
+
+    rows: dict[str, dict] = {(u.full_name or u.email): {"owner": u.full_name or u.email, "todo": 0, "sent_today": 0,
+                                                      "oldest_in_erp_at": None} for u in operators(db, tenant_id)}
+    for r in todo:
+        x = rows.setdefault(r["owner"] or "No owner", {"owner": r["owner"] or "No owner", "todo": 0, "sent_today": 0,
+                                                       "oldest_in_erp_at": None})
+        x["todo"] += 1
+        if r["in_erp_at"] and (x["oldest_in_erp_at"] is None or r["in_erp_at"] < x["oldest_in_erp_at"]):
+            x["oldest_in_erp_at"] = r["in_erp_at"]
+    for r in sent:
+        if r["owner"] in rows:
+            rows[r["owner"]]["sent_today"] += 1
+    return sorted(rows.values(), key=lambda x: (-x["todo"], x["oldest_in_erp_at"] or "9", x["owner"]))
 
 
 def mark_sent(db: Session, user, job_id: str, sent: bool) -> dict:
@@ -206,6 +228,34 @@ def _push_needs(db: Session, tenant_id: str, now: datetime) -> int:
     return sent
 
 
+def _push_unowned(db: Session, tenant_id: str, now: datetime) -> int:
+    """Jobs read by Cargora that no owner rule matched: the managers hear at once (grouped), so they give
+    each one an owner in Job Owners. needs_pushed_at marks it told (an unowned job gets no Needs-you push;
+    assigning it clears the mark, so the new owner is told)."""
+    from app.core.job_owner import job_facts
+    from app.core.operator_app import leads, push, tokens
+    from app.models.job import Job
+
+    jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.assigned_operator_id.is_(None), Job.created_by_id.is_(None),
+                                Job.needs_pushed_at.is_(None), Job.extraction_finished_at.isnot(None),
+                                Job.status != "draft", Job.created_at >= now - timedelta(days=1)).all()
+    jobs = [j for j in jobs if _fresh(j.created_at, now, 1)]
+    if not jobs:
+        return 0
+    toks = tokens(db, leads(db, tenant_id))
+    sent = 0
+    if toks:
+        f = job_facts(db, jobs[0])
+        title = "A job has no owner" if len(jobs) == 1 else f"{len(jobs)} jobs have no owner"
+        first = " · ".join(x for x in (f["client"], f["stream"]) if x) or jobs[0].reference
+        sent = push(db, toks, title, f"{first} - give it an owner in Job Owners",
+                    {"kind": "unowned", "url": "/tenant-admin/job-owners"})
+    for j in jobs:
+        j.needs_pushed_at = now
+    db.commit()
+    return sent
+
+
 def _remind(db: Session, tenant_id: str, now: datetime) -> int:
     from app.core.job_owner import operators
     from app.core.operator_app import leads, push, tokens
@@ -261,7 +311,8 @@ def push_round(now: datetime | None = None) -> dict:
     with SessionLocal() as db:
         for tid in tenants_with_phones(db):
             try:
-                out[tid] = {"new": _push_new(db, tid, now), "needs": _push_needs(db, tid, now), "remind": _remind(db, tid, now)}
+                out[tid] = {"new": _push_new(db, tid, now), "needs": _push_needs(db, tid, now),
+                            "unowned": _push_unowned(db, tid, now), "remind": _remind(db, tid, now)}
             except Exception:  # noqa: BLE001 - one customer must not stop the others
                 db.rollback()
                 import logging

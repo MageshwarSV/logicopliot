@@ -137,3 +137,35 @@ def test_jobs_before_go_live_never_show(client, db_session, monkeypatch):
     monkeypatch.setattr(operator_todo, "TODO_SINCE", datetime.now(timezone.utc) + timedelta(minutes=1))
     assert login(client, priya.email).status_code == 200
     assert client.get("/api/v1/operator/app/todo").json()["todo"] == []
+
+
+def test_unowned_job_tells_the_managers_once(db_session, monkeypatch):
+    from app.core import operator_app, operator_todo
+
+    t, g = _setup(db_session)
+    mgr = make_user(db_session, role=MANAGER, tenant=t, full_name="Mani", email="mani@example.com")
+    _phone(db_session, mgr, "ExponentPushToken[m]")
+    j = _job(db_session, t, g, None, "J9")
+    j.extraction_finished_at = datetime.now(timezone.utc)
+    db_session.commit()
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(operator_app, "push", lambda db, toks, title, body, data=None: sent.append((title, body)) or len(toks))
+    now = datetime.now(timezone.utc)
+    assert operator_todo._push_unowned(db_session, t.id, now) == 1 and sent[-1][0] == "A job has no owner"
+    assert "ABC Industries" in sent[-1][1]
+    assert operator_todo._push_unowned(db_session, t.id, now) == 0
+
+
+def test_manager_team_rows(client, db_session):
+    t, g = _setup(db_session)
+    priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya4@example.com")
+    make_user(db_session, role=OPERATOR, tenant=t, full_name="Ravi", email="ravi4@example.com")
+    _job(db_session, t, g, priya, "J1", "MAA/AI/1/26-27")
+    done = _job(db_session, t, g, priya, "J2", "MAA/AI/2/26-27")
+    done.checklist_sent_at = datetime.now(timezone.utc)
+    db_session.commit()
+    mgr = make_user(db_session, role=MANAGER, tenant=t, email="mgr4@example.com")
+    assert login(client, mgr.email).status_code == 200
+    team = {r["owner"]: r for r in client.get("/api/v1/operator/app/todo").json()["team"]}
+    assert team["Priya"]["todo"] == 1 and team["Priya"]["sent_today"] == 1 and team["Priya"]["oldest_in_erp_at"]
+    assert team["Ravi"] == {"owner": "Ravi", "todo": 0, "sent_today": 0, "oldest_in_erp_at": None}

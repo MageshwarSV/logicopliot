@@ -103,3 +103,24 @@ def test_operator_cannot_set_rules(client, db_session):
     op = _op(db_session, t, "Priya", None)
     login(client, op.email)
     assert client.get("/api/v1/job-owners").status_code == 403
+
+
+def test_clients_come_from_live_impex_too(client, db_session):
+    from datetime import date
+
+    from app.models.erp_job_register import ErpJobRegister
+
+    t, g = _setup(db_session)
+    _job(db_session, t, g, "ABC Industries Pvt Ltd")
+    for no, party in (("MAA/AI/1/26-27", "ABC INDUSTRIES PRIVATE LIMITED"), ("MAA/AI/2/26-27", "Never On Cargora Ltd")):
+        db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no=no, job_date=date.today(), branch="MAA",
+                                      stream="Air Import", party_name=party))
+    db_session.commit()
+    mgr = make_user(db_session, role=MANAGER, tenant=t, email="mgr-reg@example.com")
+    assert login(client, mgr.email).status_code == 200
+    got = client.get("/api/v1/job-owners/clients").json()["clients"]
+    names = [c["name"] for c in got]
+    assert "Never On Cargora Ltd" in names                                  # only in Live IMPEX
+    assert len([n for n in names if "ABC" in n.upper()]) == 1               # one ABC, both spellings
+    assert next(c for c in got if "ABC" in c["name"].upper())["jobs"] == 2
+    assert [c["name"] for c in client.get("/api/v1/job-owners/clients?q=never").json()["clients"]] == ["Never On Cargora Ltd"]

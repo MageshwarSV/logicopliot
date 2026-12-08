@@ -22,6 +22,7 @@ from app.models.user import MANAGER, OPERATOR, TENANT_ADMIN, User
 router = APIRouter(prefix="/job-owners", tags=["job owners"])
 _who = require_role(TENANT_ADMIN, MANAGER)
 UNASSIGNED_DAYS = 7
+REGISTER_DAYS = 90            # Live IMPEX register clients of the last 90 days
 
 
 class RuleIn(BaseModel):
@@ -79,14 +80,36 @@ def overview(db: Session = Depends(get_db), user: User = Depends(_who)) -> dict:
 
 @router.get("/clients")
 def clients(stream: str = "", q: str = "", db: Session = Depends(get_db), user: User = Depends(_who)) -> dict:
-    from app.core.skill_party import client_key, clients as stream_clients, streams
+    """Clients to pick from: those on Cargora's own jobs AND those in Live IMPEX's job register (the
+    robot's daily read - every client the company has, also ones never sent through Cargora), one per
+    spelling (loose match), most jobs first."""
+    from sqlalchemy import func
+
+    from app.core.job_owner import _ckey
+    from app.core.skill_party import clients as stream_clients, streams
+    from app.models.erp_job_register import ErpJobRegister
+
+    words = [w for w in _ckey(q).split() if w]
+    seen: dict[str, dict] = {}
+
+    def add(name: str, jobs: int) -> None:
+        k = _ckey(name)
+        if not k or (words and not all(w in k for w in words)):
+            return
+        x = seen.setdefault(k, {"name": name, "jobs": 0})
+        x["jobs"] += jobs
 
     names = [stream] if stream else [s["stream"] for s in streams(db, user.tenant_id)]
-    seen: dict[str, dict] = {}
-    for s in names:
-        for c in stream_clients(db, user.tenant_id, s, q=q, limit=60):
-            x = seen.setdefault(client_key(c["name"]), {"name": c["name"], "jobs": 0})
-            x["jobs"] += c["jobs"]
+    for s_ in names:
+        for c in stream_clients(db, user.tenant_id, s_, q=q, limit=60):
+            add(c["name"], c["jobs"])
+    since = datetime.now(timezone.utc).date() - timedelta(days=REGISTER_DAYS)
+    rq = db.query(ErpJobRegister.party_name, func.count(ErpJobRegister.id)).filter(
+        ErpJobRegister.tenant_id == user.tenant_id, ErpJobRegister.party_name != "", ErpJobRegister.job_date >= since)
+    if stream:
+        rq = rq.filter(func.lower(ErpJobRegister.stream) == stream.strip().lower())
+    for name, n in rq.group_by(ErpJobRegister.party_name).all():
+        add(name, int(n))
     return {"clients": sorted(seen.values(), key=lambda c: (-c["jobs"], c["name"]))[:60]}
 
 
@@ -113,6 +136,7 @@ def assign(body: AssignIn, db: Session = Depends(get_db), user: User = Depends(_
     if job is None or job.tenant_id != user.tenant_id:
         raise HTTPException(status_code=404, detail="No such job")
     job.assigned_operator_id = op.id
+    job.todo_pushed_at = job.needs_pushed_at = None      # the new owner's phone hears about it
     added = ""
     if body.add_client:
         client = core.job_facts(db, job)["client"]
