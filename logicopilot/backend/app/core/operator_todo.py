@@ -21,6 +21,17 @@ from app.core.operator_app import LEAD_ROLES
 TODO_DAYS = 7
 NEEDS_DAYS = 3
 IST = timezone(timedelta(hours=5, minutes=30))
+# The To do list went live on 8 Dec 2026: jobs that reached the ERP (or stopped) before 9 Dec had their
+# checklists sent the old way, so they never show - else every operator started with ~40 old jobs to swipe.
+TODO_SINCE = datetime(2026, 12, 9, tzinfo=IST)
+
+
+def _fresh(t, now: datetime, days: int) -> bool:
+    """t is within the last `days` and not before the To do list went live."""
+    if t is None:
+        return False
+    t = t.replace(tzinfo=t.tzinfo or timezone.utc)
+    return t >= max(now - timedelta(days=days), TODO_SINCE)
 
 
 def erp_no(job) -> str:
@@ -89,9 +100,9 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
             .order_by(Job.created_at).limit(600).all():
         no = erp_no(j)
         at = in_erp_at(j)
-        if no and at and at.replace(tzinfo=at.tzinfo or timezone.utc) >= now - timedelta(days=TODO_DAYS):
+        if no and _fresh(at, now, TODO_DAYS):
             todo.append(_row(db, j, names))
-        elif not no and j.created_at and j.created_at.replace(tzinfo=j.created_at.tzinfo or timezone.utc) >= now - timedelta(days=NEEDS_DAYS):
+        elif not no and _fresh(j.created_at, now, NEEDS_DAYS):
             why = _stop_reason(j)
             if why:
                 needs.append({**_row(db, j, names), "reason": why})
@@ -152,7 +163,7 @@ def _push_new(db: Session, tenant_id: str, now: datetime) -> int:
     per: dict[str, list] = {}
     for j in jobs:
         at = _aware(in_erp_at(j))
-        if erp_no(j) and at and at >= now - NEW_WINDOW and _owner(j):
+        if erp_no(j) and at and at >= max(now - NEW_WINDOW, TODO_SINCE) and _owner(j):
             per.setdefault(_owner(j), []).append(j)
     sent = 0
     for uid, js in per.items():
@@ -181,7 +192,7 @@ def _push_needs(db: Session, tenant_id: str, now: datetime) -> int:
                                 Job.created_at >= now - timedelta(days=NEEDS_DAYS)).all()
     per: dict[str, list] = {}
     for j in jobs:
-        if not erp_no(j) and _owner(j) and _stop_reason(j):
+        if not erp_no(j) and _owner(j) and _stop_reason(j) and _fresh(j.created_at, now, NEEDS_DAYS):
             per.setdefault(_owner(j), []).append(j)
     sent = 0
     for uid, js in per.items():

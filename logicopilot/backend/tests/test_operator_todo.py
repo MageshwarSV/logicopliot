@@ -1,10 +1,20 @@
 """The operator's To do list on the phone and the "Checklist sent" swipe (app/core/operator_todo.py)."""
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.models.job import Job, JobFieldValue
 from app.models.template_group import TemplateGroup
 from app.models.user import MANAGER, OPERATOR, TENANT_ADMIN
 from tests.conftest import login, make_tenant, make_user
+
+
+@pytest.fixture(autouse=True)
+def _live_long_ago(monkeypatch):
+    """These tests use today's clock; the go-live cutoff has its own test below."""
+    from app.core import operator_todo
+
+    monkeypatch.setattr(operator_todo, "TODO_SINCE", datetime(2000, 1, 1, tzinfo=timezone.utc))
 
 
 def _setup(db):
@@ -116,3 +126,14 @@ def test_grouped_push_once_quiet_night_and_reminder(db_session, monkeypatch):
     two = datetime(2026, 12, 8, 14, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
     assert operator_todo._remind(db_session, t.id, two) == 1 and sent[-1][0] == "2 checklists not sent yet"
     assert operator_todo._remind(db_session, t.id, two) == 0                           # once per slot
+
+
+def test_jobs_before_go_live_never_show(client, db_session, monkeypatch):
+    from app.core import operator_todo
+
+    t, g = _setup(db_session)
+    priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya3@example.com")
+    _job(db_session, t, g, priya, "J1", "MAA/AI/1/26-27")          # in the ERP an hour ago
+    monkeypatch.setattr(operator_todo, "TODO_SINCE", datetime.now(timezone.utc) + timedelta(minutes=1))
+    assert login(client, priya.email).status_code == 200
+    assert client.get("/api/v1/operator/app/todo").json()["todo"] == []
