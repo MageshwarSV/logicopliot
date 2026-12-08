@@ -12530,6 +12530,11 @@ def run_extraction(
     # Scheme Code 99, else Y) - after the dropdown match, so it sees the matched scheme code.
     if _apply_default_by(db, job, as_correction=False):
         db.flush()
+    # What the pre-alert mail states in its own words (MBL no. / date, vessel / voyage) into fields the
+    # documents left EMPTY - app/core/email_facts.py. Never overwrites; never stops the extraction.
+    from app.core.email_facts import fill_from_mail
+    if fill_from_mail(db, job):
+        db.flush()
     keyouted: dict[str, dict] = {}
     for fv in sorted(
         db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all(),
