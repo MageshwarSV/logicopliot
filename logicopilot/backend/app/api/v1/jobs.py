@@ -10500,11 +10500,11 @@ def _cth_key_label(db: Session, group_id: str) -> str:
 
 
 def _master_piece_values(db: Session, job: Job, read, wait: bool) -> tuple[dict[str, dict], bool]:
-    """Per line, the part code and description of the CTH Master row behind the line's CTH - the
-    Combined Description pieces cth_master_pick.PART_PIECE / DESC_PIECE (4S, Nokia Air Import,
-    2026-12-08). A line no row fits keeps its own part code and the invoice's description. The
-    second value is False when the CTH Master's rows were not ready (wait=False only) - every line
-    then has its own values."""
+    """Per line, the part code, description, General Description and End Use of the CTH Master
+    row behind the line's CTH - the Combined Description pieces cth_master_pick.PIECES (4S, Nokia
+    Air Import and Flextronics Air Import, 2026-12-08). A line no row fits keeps its own part code
+    and the invoice's description (cth_master_pick.line_pieces). The second value is False when
+    the CTH Master's rows were not ready (wait=False only) - every line then has its own values."""
     from app.core import cth_master_pick as pick
     from app.core.material_master import material_from
 
@@ -10514,21 +10514,22 @@ def _master_piece_values(db: Session, job: Job, read, wait: bool) -> tuple[dict[
     descs = read("product_description")
     cths = [read(label) for label in _CTH_LABELS]
     index = pick.row_index(job.group_id, wait=wait)
-    parts_out: dict = {}
-    descs_out: dict = {}
+    out: dict[str, dict] = {piece: {} for piece in pick.PIECES}
     for key in set(descs) | set(codes) | set(materials):
         desc = descs.get(key, "")
         code = codes.get(key, "")
         cth = next((c[key] for c in cths if (c.get(key) or "").strip()), "")
-        hit = pick.pick_row(index, [material_from(code, desc), materials.get(key, "")], cth, [desc])
-        parts_out[key], descs_out[key] = hit or ((code or materials.get(key, "")).strip(), desc)
-    return {pick.PART_PIECE: parts_out, pick.DESC_PIECE: descs_out}, index is not None
+        pieces = pick.line_pieces(index, [material_from(code, desc), materials.get(key, "")], cth, desc,
+                                  (code or materials.get(key, "")).strip())
+        for piece, value in pieces.items():
+            out[piece][key] = value
+    return out, index is not None
 
 
 def _composite_piece_values(db: Session, job: Job, pieces_cfg: list, read,
                             wait: bool = True) -> tuple[dict[str, dict], bool]:
     """Every field piece's value per line, for building a composite: the field itself, except the
-    two CTH Master pieces, which are worked out from the line's CTH (_master_piece_values). The
+    CTH Master pieces, which are worked out from the line's CTH (_master_piece_values). The
     second value is False only when a CTH Master piece is used and its rows were not ready."""
     from app.core.cth_master_pick import PIECES
 
@@ -14247,12 +14248,15 @@ def _available_composite_labels(db: Session, group_id: str, exclude_label: str |
     ]
     available = sorted(set(mark_labels) | set(field_labels))
     # The part code and description of the CTH Master row behind each line's CTH - offered when
-    # the template has a CTH Master (see cth_master_pick).
-    from app.core.cth_master_pick import PIECES
+    # the template has a CTH Master (see cth_master_pick); its General Description and End Use
+    # when the sheet has those columns (all four while its rows are still being read).
+    from app.core.cth_master_pick import OPTIONAL_COLUMNS, PIECES, row_index
     from app.core.material_master import master_path
 
     if master_path(group_id).exists():
-        available += [p for p in PIECES if p not in available]
+        index = row_index(group_id, wait=False)
+        available += [p for p in PIECES if p not in available
+                      and (p not in OPTIONAL_COLUMNS or index is None or p in index.columns)]
     if exclude_label:
         # A composite field can't usefully combine ITSELF - offering its own label as a
         # choosable piece would let someone build a circular reference.
@@ -14332,10 +14336,9 @@ def _composite_sample_rows(
                 desc = row.get("product_description", "")
                 code = row.get(key_label, "") if key_label else ""
                 cth = next((row[label] for label in _CTH_LABELS if row.get(label)), "")
-                hit = pick.pick_row(index, [code or row.get("item_material_code", ""),
-                                            row.get("item_material_code", "")], cth, [desc])
-                part, text = hit or ((code or row.get("item_material_code", "")), desc)
-                row[pick.PART_PIECE], row[pick.DESC_PIECE] = part, text
+                row.update(pick.line_pieces(
+                    index, [code or row.get("item_material_code", ""), row.get("item_material_code", "")],
+                    cth, desc, code or row.get("item_material_code", "")))
     return out
 
 
