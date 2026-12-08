@@ -22,6 +22,8 @@ export interface TableRunConfig {
   reply_to: string;
   /** A group the mail already has a result for is not entered again (off = enter it anyway). */
   skip_existing: boolean;
+  /** The reply goes by itself only when every group has its result; otherwise it waits. */
+  reply_only_complete: boolean;
   dry_run: boolean;
   dry_run_before_step: number | null;
   workers: number;
@@ -45,6 +47,7 @@ export const DEFAULT_TABLE_RUN_CONFIG: TableRunConfig = {
   reply: true,
   reply_to: "",
   skip_existing: true,
+  reply_only_complete: true,
   dry_run: true,
   dry_run_before_step: null,
   workers: 3,
@@ -64,6 +67,8 @@ export interface TableRun {
   dry_run: boolean;
   replied_at: string | null;
   reply_error: string | null;
+  /** finished, reply not sent - waiting for every group's job number (or Send the reply now) */
+  reply_waiting: boolean;
   created_at: string | null;
   updated_at: string | null;
 }
