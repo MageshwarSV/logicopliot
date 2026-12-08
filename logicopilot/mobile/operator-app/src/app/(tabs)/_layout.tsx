@@ -1,10 +1,11 @@
+import { router } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
-import { type ColorValue, Text } from "react-native";
+import { type ColorValue, Pressable, Text } from "react-native";
 
-import { useColors } from "../../lib/ui";
+import { BrandTitle, useColors } from "../../lib/ui";
 
 function Glyph({ ch, color }: { ch: string; color: ColorValue }) {
-  return <Text style={{ color, fontSize: 20 }}>{ch}</Text>;
+  return <Text style={{ color, fontSize: 22, fontWeight: "700" }}>{ch}</Text>;
 }
 
 // The To do list opens first: it is what an operator checks during the day.
@@ -16,14 +17,24 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerStyle: { backgroundColor: c.card },
-        headerTintColor: c.text,
-        tabBarStyle: { backgroundColor: c.card, borderTopColor: c.line },
+        headerShadowVisible: false,
+        headerTitleAlign: "left",
+        headerTitle: () => <BrandTitle />,
+        // The bell opens Home, where the latest alerts are.
+        headerRight: () => (
+          <Pressable onPress={() => router.push("/")} hitSlop={10} style={{ paddingHorizontal: 16 }}
+            accessibilityRole="button" accessibilityLabel="Alerts">
+            <Text style={{ color: c.text, fontSize: 20 }}>🔔</Text>
+          </Pressable>
+        ),
+        tabBarStyle: { backgroundColor: c.card, borderTopColor: c.line, height: 62, paddingBottom: 8, paddingTop: 6 },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: "600" },
         tabBarActiveTintColor: c.brand,
         tabBarInactiveTintColor: c.sub,
         sceneStyle: { backgroundColor: c.bg },
       }}
     >
-      <Tabs.Screen name="todo" options={{ title: "To do", tabBarIcon: ({ color }) => <Glyph ch="✓" color={color} /> }} />
+      <Tabs.Screen name="todo" options={{ title: "To do", tabBarIcon: ({ color }) => <Glyph ch="☑" color={color} /> }} />
       <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: ({ color }) => <Glyph ch="⌂" color={color} /> }} />
       <Tabs.Screen name="shipments" options={{ title: "Shipments", tabBarIcon: ({ color }) => <Glyph ch="⚓" color={color} /> }} />
     </Tabs>
