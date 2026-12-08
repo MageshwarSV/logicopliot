@@ -117,3 +117,162 @@ def mark_sent(db: Session, user, job_id: str, sent: bool) -> dict:
         job.checklist_sent_at, job.checklist_sent_by_id = None, None
     db.commit()
     return {"id": job.id, "checklist_sent_at": job.checklist_sent_at.isoformat() if job.checklist_sent_at else None}
+
+
+# ------------------------------------------------------------------ phone pushes (every PUSH_EVERY_S)
+# New jobs in the ERP and stopped jobs go to the owner's phone grouped - one push per round per person
+# ("3 new jobs in ERP"); each job is told once. At 2 PM and 6 PM India time an operator with checklists
+# still to send gets "3 checklists not sent yet"; managers get the team's count and the jobs with no
+# owner. Nothing 10 PM - 7 AM: what came in waits for the 7 AM round.
+PUSH_EVERY_S = 300
+REMIND_HOURS = (14, 18)
+NEW_WINDOW = timedelta(hours=10)        # a job is "new" this long after it reached the ERP (covers the quiet night)
+QUIET_FROM, QUIET_TO = 22, 7
+
+
+def quiet(now: datetime) -> bool:
+    h = now.astimezone(IST).hour
+    return h >= QUIET_FROM or h < QUIET_TO
+
+
+def _aware(t):
+    return t.replace(tzinfo=t.tzinfo or timezone.utc) if t else None
+
+
+def _owner(job) -> str | None:
+    return job.assigned_operator_id or job.created_by_id
+
+
+def _push_new(db: Session, tenant_id: str, now: datetime) -> int:
+    from app.core.operator_app import push, tokens
+    from app.models.job import Job
+
+    jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.todo_pushed_at.is_(None), Job.checklist_sent_at.is_(None),
+                                Job.created_at >= now - timedelta(days=TODO_DAYS + 7)).all()
+    per: dict[str, list] = {}
+    for j in jobs:
+        at = _aware(in_erp_at(j))
+        if erp_no(j) and at and at >= now - NEW_WINDOW and _owner(j):
+            per.setdefault(_owner(j), []).append(j)
+    sent = 0
+    for uid, js in per.items():
+        js.sort(key=lambda j: _aware(in_erp_at(j)))
+        toks = tokens(db, [uid])
+        if toks:
+            if len(js) == 1:
+                from app.core.job_owner import job_facts
+
+                title, body = "New job in ERP", f"{erp_no(js[0])} · {job_facts(db, js[0])['client'] or js[0].reference}"
+            else:
+                title = f"{len(js)} new jobs in ERP"
+                body = ", ".join(erp_no(j) for j in js[:3]) + (f" +{len(js) - 3} more" if len(js) > 3 else "")
+            sent += push(db, toks, title, body + " - checklist to send", {"kind": "todo", "screen": "todo"})
+        for j in js:
+            j.todo_pushed_at = now
+    db.commit()
+    return sent
+
+
+def _push_needs(db: Session, tenant_id: str, now: datetime) -> int:
+    from app.core.operator_app import push, tokens
+    from app.models.job import Job
+
+    jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.needs_pushed_at.is_(None),
+                                Job.created_at >= now - timedelta(days=NEEDS_DAYS)).all()
+    per: dict[str, list] = {}
+    for j in jobs:
+        if not erp_no(j) and _owner(j) and _stop_reason(j):
+            per.setdefault(_owner(j), []).append(j)
+    sent = 0
+    for uid, js in per.items():
+        toks = tokens(db, [uid])
+        if toks:
+            title = "A job needs you" if len(js) == 1 else f"{len(js)} jobs need you"
+            sent += push(db, toks, title, f"{js[0].reference}: {_stop_reason(js[0])}"[:200], {"kind": "needs_you", "screen": "todo"})
+        for j in js:
+            j.needs_pushed_at = now
+    db.commit()
+    return sent
+
+
+def _remind(db: Session, tenant_id: str, now: datetime) -> int:
+    from app.core.job_owner import operators
+    from app.core.operator_app import leads, push, tokens
+    from app.models.job import Job
+    from app.models.user import User
+
+    ist = now.astimezone(IST)
+    if ist.hour not in REMIND_HOURS:
+        return 0
+    slot = f"{ist.date().isoformat()}T{ist.hour:02d}"
+    sent = 0
+    team = 0
+    for u in operators(db, tenant_id):
+        n = len(lists(db, u, now)["todo"])
+        team += n
+        if n and u.todo_reminded != slot:
+            toks = tokens(db, [u.id])
+            if toks:
+                sent += push(db, toks, f"{n} checklist{'s' if n > 1 else ''} not sent yet",
+                             "Open To do and swipe each one when it is sent", {"kind": "reminder", "screen": "todo"})
+            u.todo_reminded = slot
+    unowned = db.query(Job).filter(Job.tenant_id == tenant_id, Job.assigned_operator_id.is_(None), Job.created_by_id.is_(None),
+                                   Job.status != "draft", Job.created_at >= now - timedelta(days=1)).count()
+    for uid in leads(db, tenant_id):
+        lead = db.get(User, uid)
+        if lead is None or lead.todo_reminded == slot or not (team or unowned):
+            continue
+        toks = tokens(db, [uid])
+        if toks:
+            parts = [f"{team} checklist{'s' if team != 1 else ''} not sent"] + ([f"{unowned} job{'s' if unowned != 1 else ''} with no owner"] if unowned else [])
+            sent += push(db, toks, "Team To do", " · ".join(parts), {"kind": "reminder", "screen": "todo"})
+        lead.todo_reminded = slot
+    db.commit()
+    return sent
+
+
+def tenants_with_phones(db: Session) -> list[str]:
+    from app.models.operator_app import OperatorDevice
+    from app.models.user import User
+
+    return [t for (t,) in db.query(User.tenant_id).join(OperatorDevice, OperatorDevice.user_id == User.id)
+            .filter(User.tenant_id.isnot(None)).distinct().all()]
+
+
+def push_round(now: datetime | None = None) -> dict:
+    """One round for every customer with an operator phone. Never raises."""
+    from app.db.session import SessionLocal
+
+    now = now or datetime.now(timezone.utc)
+    if quiet(now):
+        return {}
+    out = {}
+    with SessionLocal() as db:
+        for tid in tenants_with_phones(db):
+            try:
+                out[tid] = {"new": _push_new(db, tid, now), "needs": _push_needs(db, tid, now), "remind": _remind(db, tid, now)}
+            except Exception:  # noqa: BLE001 - one customer must not stop the others
+                db.rollback()
+                import logging
+
+                logging.getLogger(__name__).exception("operator To do pushes failed for %s", tid)
+    return out
+
+
+def start_loop() -> None:
+    import logging
+    import threading
+    import time
+
+    def _loop() -> None:
+        time.sleep(120)
+        while True:
+            try:
+                got = push_round()
+                if any(sum(v.values()) for v in got.values()):
+                    logging.getLogger(__name__).info("operator To do pushes: %s", got)
+            except Exception:  # noqa: BLE001 - the loop must survive anything
+                logging.getLogger(__name__).exception("operator To do loop failed")
+            time.sleep(PUSH_EVERY_S)
+
+    threading.Thread(target=_loop, daemon=True, name="operator-todo").start()

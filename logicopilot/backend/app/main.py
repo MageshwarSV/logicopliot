@@ -466,6 +466,22 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start operator alerts")
 
     @app.on_event("startup")
+    def _start_operator_todo() -> None:
+        """The operator phone's To do pushes (app/core/operator_todo.py): new jobs in the ERP and stopped
+        jobs, grouped every 5 minutes; 2 PM / 6 PM reminders. Worker process only, singleton."""
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not runs("mail") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.operator_todo import start_loop
+
+            start_loop()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start operator To do pushes")
+
+    @app.on_event("startup")
     def _start_tracking_be_reader() -> None:
         """Container Tracking T12 (app/integrations/tracking_be_reader.py): BE status from the ERP's list
         screens at 9, 11 ... 21 o'clock - where the learning run runs (same spare login, same lock), singleton,

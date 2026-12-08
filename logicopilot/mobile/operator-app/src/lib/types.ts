@@ -43,3 +43,11 @@ export type ShipmentItem = {
 };
 
 export type Shipments = { tracking_on: boolean; total: number; items: ShipmentItem[] };
+
+// The To do list (GET /operator/app/todo): jobs Cargora put into the ERP, checklist not sent yet.
+export type TodoJob = {
+  id: string; reference: string; erp_job_no: string; client: string; stream: string; branch: string;
+  invoice_no: string; in_erp_at: string | null; created_at: string | null; checklist_sent_at: string | null;
+  owner: string; reason?: string;
+};
+export type Todo = { todo: TodoJob[]; needs_you: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean };

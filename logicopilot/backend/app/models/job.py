@@ -257,6 +257,9 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     checklist_sent_by_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # The operator's phone was told once: "new job in ERP" / "stopped - needs you" (app/core/operator_todo.py).
+    todo_pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    needs_pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # WHEN this job finished - the date it is reported on, as opposed to created_at (the date
     # it arrived). Those are routinely different days: of the first four completed jobs in

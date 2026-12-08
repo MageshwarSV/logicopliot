@@ -77,3 +77,42 @@ def test_old_jobs_drop_off(client, db_session):
     db_session.commit()
     assert login(client, priya.email).status_code == 200
     assert client.get("/api/v1/operator/app/todo").json()["todo"] == []
+
+
+def _phone(db, user, tok):
+    from app.models.operator_app import OperatorDevice
+
+    db.add(OperatorDevice(user_id=user.id, push_token=tok, platform="android"))
+    db.commit()
+
+
+def test_grouped_push_once_quiet_night_and_reminder(db_session, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    from app.core import operator_app, operator_todo
+
+    t, g = _setup(db_session)
+    priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya2@example.com")
+    _phone(db_session, priya, "ExponentPushToken[p]")
+    _job(db_session, t, g, priya, "J1", "MAA/AI/1/26-27")
+    _job(db_session, t, g, priya, "J2", "MAA/AI/2/26-27")
+    _job(db_session, t, g, priya, "J3", status="failed", erp_reason="Invoice missing")
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(operator_app, "push", lambda db, toks, title, body, data=None: sent.append((title, body)) or len(toks))
+
+    noon = datetime(2026, 12, 8, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    for j in db_session.query(Job).all():                      # in the ERP an hour before noon
+        if j.erp_first_submitted_at:
+            j.erp_first_submitted_at = noon - timedelta(hours=1)
+    db_session.commit()
+
+    assert operator_todo._push_new(db_session, t.id, noon) == 1
+    assert sent[-1][0] == "2 new jobs in ERP" and "MAA/AI/1/26-27" in sent[-1][1]
+    assert operator_todo._push_new(db_session, t.id, noon) == 0                        # told once
+    assert operator_todo._push_needs(db_session, t.id, noon) == 1 and sent[-1][0] == "A job needs you"
+
+    assert operator_todo.quiet(datetime(2026, 12, 8, 23, 0, tzinfo=ZoneInfo("Asia/Kolkata")))
+    assert operator_todo._remind(db_session, t.id, noon) == 0                          # not a reminder hour
+    two = datetime(2026, 12, 8, 14, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert operator_todo._remind(db_session, t.id, two) == 1 and sent[-1][0] == "2 checklists not sent yet"
+    assert operator_todo._remind(db_session, t.id, two) == 0                           # once per slot
