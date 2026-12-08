@@ -74,6 +74,8 @@ def default_config(script_id: str | None = None) -> dict:
         "result_column": "EXBOND JOB NO",
         "result_capture": "ERP_Job_No",
         "reply": True,
+        # empty = the sender; an address here gets every reply instead (testing on SIT)
+        "reply_to": "",
         "dry_run": True,
         "dry_run_before_step": None,
         "workers": DEFAULT_WORKERS,
@@ -94,6 +96,7 @@ def clean_config(cfg: dict | None) -> dict | None:
     out["columns"] = cols
     for k in ("name", "group_by", "result_column", "result_capture"):
         out[k] = str(out.get(k) or base[k]).strip()
+    out["reply_to"] = str(out.get("reply_to") or "").strip()
     out["enabled"] = bool(out.get("enabled"))
     out["reply"] = bool(out.get("reply"))
     out["dry_run"] = bool(out.get("dry_run"))
@@ -496,7 +499,9 @@ def send_reply(db, run, items) -> None:
         if mailbox is None:
             raise RuntimeError("the mailbox is no longer connected")
         original = email.message_from_bytes(Path(run.eml_path).read_bytes()) if run.eml_path else None
-        to = parseaddr((original.get("Reply-To") if original else None) or run.sender or "")[1] or run.sender
+        # "Send replies to" on the mailbox's setup wins; otherwise the sender (its Reply-To).
+        to = ((run.config or {}).get("reply_to") or "").strip() or parseaddr(
+            (original.get("Reply-To") if original else None) or run.sender or "")[1] or run.sender
         if not to:
             raise RuntimeError("the mail has no sender address to reply to")
         intro, html, headers, rows = reply_parts(run, items)

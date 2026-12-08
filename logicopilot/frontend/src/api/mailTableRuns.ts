@@ -18,6 +18,8 @@ export interface TableRunConfig {
   result_column: string;
   result_capture: string;
   reply: boolean;
+  /** Empty = reply to the sender; an address here gets every reply instead (testing). */
+  reply_to: string;
   dry_run: boolean;
   dry_run_before_step: number | null;
   workers: number;
@@ -39,6 +41,7 @@ export const DEFAULT_TABLE_RUN_CONFIG: TableRunConfig = {
   result_column: "EXBOND JOB NO",
   result_capture: "ERP_Job_No",
   reply: true,
+  reply_to: "",
   dry_run: true,
   dry_run_before_step: null,
   workers: 3,

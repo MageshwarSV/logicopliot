@@ -129,7 +129,8 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    comes from the script's own first AI rule (the login branch from the Custom House).
 5. **Result** = the value the script reads (`ERP_Job_No`). **Dry run** stops before a chosen step
    (the ERP Save), so a test never files an entry; the reply then says DRY RUN.
-6. **Reply** when every group has finished: to the **sender only**, from the same mailbox, threaded
+6. **Reply** when every group has finished: to the **sender only** (or to the setup's *Send replies to*
+   address when filled in - for testing), from the same mailbox, threaded
    as a reply - the mail's own table with the result column (EXBOND JOB NO) added, a failed group
    marked *FAILED - reason*; in the body and as an Excel file.
 
