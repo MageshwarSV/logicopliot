@@ -26,6 +26,9 @@ export interface Job {
   docket_format?: string | null;
   assigned_operator_id?: string | null;
   operator_name?: string | null;
+  /** The operator sent the checklist to the client (phone swipe or web): when and who. */
+  checklist_sent_at?: string | null;
+  checklist_sent_by_name?: string | null;
   /** Who actually emailed this job in, while it is still genuinely unassigned - an
    *  informational hint for the Assigned To column, never a real assignment. Null the
    *  moment a real operator is assigned. */

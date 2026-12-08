@@ -56,6 +56,9 @@ class JobOut(BaseModel):
     # To column's own informational hint, never a stand-in for a real operator assignment and
     # never shown once one exists (see _pulled_from_sender in api/v1/jobs.py).
     pulled_from_sender: str | None = None
+    # The operator sent the checklist to the client (phone swipe or web) - Job.checklist_sent_at.
+    checklist_sent_at: datetime | None = None
+    checklist_sent_by_name: str | None = None
     # The operator's list shows when a job last moved, so these have to leave the API. They
     # exist on the row already - they simply were never returned.
     created_at: datetime | None = None

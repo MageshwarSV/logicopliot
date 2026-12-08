@@ -1123,7 +1123,17 @@ export function JobsPage() {
         }]),
     {
       header: "Status",
-      render: (j) => stageBadge(j.outer_status ?? j.stage, j.missing_documents, j.completed_at, j.erp_failed_at, j.auto_erp_submitted),
+      render: (j) => (
+        <div className="flex flex-col items-start gap-1">
+          {stageBadge(j.outer_status ?? j.stage, j.missing_documents, j.completed_at, j.erp_failed_at, j.auto_erp_submitted)}
+          {j.checklist_sent_at && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700"
+              title={`Checklist sent ${formatDateTime(j.checklist_sent_at)}${j.checklist_sent_by_name ? ` by ${j.checklist_sent_by_name}` : ""}`}>
+              ✓ Checklist sent · {formatDateTime(j.checklist_sent_at)}{j.checklist_sent_by_name ? ` · ${j.checklist_sent_by_name}` : ""}
+            </span>
+          )}
+        </div>
+      ),
     },
     // Who this job is assigned to. Editable for operator/super_admin/admin — the candidate
     // list is narrowed to operators scoped to THIS job's own mode (a Sea Import job only

@@ -1872,6 +1872,9 @@ def _job_out(
     out.pulled_from_sender = _pulled_from_sender(db, job)
     out.duplicate_of_reference = _duplicate_of_reference(db, job)
     out.category = _job_category(job)
+    if job.checklist_sent_by_id:
+        _sender = db.get(User, job.checklist_sent_by_id)
+        out.checklist_sent_by_name = (_sender.full_name or _sender.email) if _sender else None
     return out
 
 
