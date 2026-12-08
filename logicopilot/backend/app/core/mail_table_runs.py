@@ -261,7 +261,8 @@ def _worker(name: str) -> None:
 def start(workers: int = DEFAULT_WORKERS) -> None:
     """Start the workers (ERP-role singleton only). Items a dead process was running go back
     on the queue first; items still marked running in the database with nothing behind them
-    are queued again too."""
+    are queued again too. Answers a restart cut off are sent now (_resume_replies)."""
+    threading.Thread(target=_resume_replies, name="tablerun-replies", daemon=True).start()
     if _redis() is None:
         _requeue_db_leftovers()
         return
@@ -272,6 +273,31 @@ def start(workers: int = DEFAULT_WORKERS) -> None:
         t = threading.Thread(target=_worker, args=(f"tablerun-{k + 1}",), daemon=True)
         t.start()
         _workers.append(t)
+
+
+def _resume_replies() -> None:
+    """A run whose groups have all finished but whose answer was never sent - the process went
+    away while sending it (a deploy, 9 Dec 2026: the reply was lost, with no error to show) - is
+    finished now. finalize() does nothing for a run that still has groups to run."""
+    from datetime import timedelta
+
+    from app.db.session import SessionLocal
+    from app.models.mail_table_run import MailTableRun
+
+    time.sleep(20)  # let the app finish starting
+    db = SessionLocal()
+    try:
+        since = _now() - timedelta(days=7)
+        ids = [r.id for r in db.query(MailTableRun).filter(
+            MailTableRun.replied_at.is_(None), MailTableRun.reply_error.is_(None),
+            MailTableRun.created_at >= since).all() if (r.config or {}).get("reply")]
+    finally:
+        db.close()
+    for run_id in ids:
+        try:
+            finalize(run_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("table run %s: could not finish after the restart", run_id)
 
 
 def _requeue_db_leftovers() -> None:
