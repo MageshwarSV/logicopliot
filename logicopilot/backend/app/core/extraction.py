@@ -1767,8 +1767,14 @@ def extract_document_rows_from_images(
                 # numbers on 100% of them, instead of 31 row(s) on 0%" - nineteen lines gone
                 # to win on a measure that counts only the ones left. A turn that reads the
                 # page properly keeps its lines: page 2 of JOB-2BE49C went 58 rows to 53.
-                if (other and len(other) >= len(out) * ROW_TURN_KEEPS_LINES
-                        and _numeric_share(other, labels) > _numeric_share(out, labels)):
+                # An EMPTY read is not a good read, it is no read. _numeric_share returns
+                # 1.0 for it - "nothing here to judge, never call this badly read" - which is
+                # right everywhere else and exactly wrong here: it scores an empty page as
+                # perfect, so no turned read could ever beat it and the turn could never fire.
+                # Anything at all beats nothing.
+                if other and (not out or (
+                        len(other) >= len(out) * ROW_TURN_KEEPS_LINES
+                        and _numeric_share(other, labels) > _numeric_share(out, labels))):
                     logger.info(
                         "row read: %s read again turned %d - %d row(s) with numbers on %.0f%% "
                         "of them, instead of %d row(s) on %.0f%%", image_paths[0].name,

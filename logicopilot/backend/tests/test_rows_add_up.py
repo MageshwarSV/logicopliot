@@ -152,3 +152,16 @@ def test_an_empty_page_is_turned_only_during_the_rescue():
     assert inspect.signature(
         extract_document_rows_from_images).parameters["turn_empty"].default is False
     assert "turn_empty=True" in inspect.getsource(rows_page_by_page)
+
+
+def test_an_empty_read_does_not_score_as_perfect():
+    """_numeric_share([]) is 1.0 - "nothing here to judge, never call this badly read" - which
+    is right everywhere else and exactly wrong when deciding whether to keep a turned read:
+    it scored an empty page perfect, so no turn could ever beat it and the turn never fired.
+    JOB-835CE0's sideways page comes back empty, which is why its rescue changed nothing."""
+    import inspect
+
+    from app.core.extraction import _numeric_share, extract_document_rows_from_images
+    assert _numeric_share([], ["item_quantity"]) == 1.0
+    src = inspect.getsource(extract_document_rows_from_images)
+    assert "if other and (not out or (" in src

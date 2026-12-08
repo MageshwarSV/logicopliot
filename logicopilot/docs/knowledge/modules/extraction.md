@@ -277,7 +277,11 @@ One page invented nearly the whole invoice and two pages lost theirs. That is th
   nothing at all - 17 rows before and 17 after - because its sideways page comes back with no
   rows rather than numberless rows, and an empty page was never turned. Inside the rescue the
   document has already failed its own printed total, so a page that gave nothing is worth
-  turning; outside it, an empty page is just a page with no table on it.
+  turning; outside it, an empty page is just a page with no table on it. And an empty read is not
+  allowed to score as a good one: `_numeric_share([])` is 1.0 - *nothing here to judge, never
+  call this badly read* - which is right everywhere else and exactly wrong here, because it
+  scored an empty page as perfect and no turned read could ever beat it. Anything at all beats
+  nothing.
 
 `ROW_TURN_FLOOR` is 5%, not the 50% of `ROW_NUMERIC_FLOOR`, and the difference matters: a
 CORRECT read of page 1 above sits at 41%, because Allison genuinely prints case-breakdown
