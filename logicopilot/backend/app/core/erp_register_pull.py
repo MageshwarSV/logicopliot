@@ -561,9 +561,11 @@ def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
 
 
 def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
-    """The schedule's register runs due now (Skill Studio > Switches: register_on, register_hours, India
-    time): one per customer per hour slot per day - the morning slot reads yesterday and the 7 days
-    before it again, a later slot reads today so far."""
+    """The schedule's register runs due now (Skill Studio > Switches: register_on, register_times, India
+    time, "HH:MM"): one per customer per time per day, due for the hour after its time - the first time
+    of the day reads yesterday and the 7 days before it again, every later time reads today so far
+    (4S, 8 Dec 2026: 06:00 yesterday, 13:30 and 20:00 today; today is never marked read, so the
+    20:00 read takes it again and the next morning reads it in full)."""
     from zoneinfo import ZoneInfo
 
     from app.core.erp_learning import schedule
@@ -573,10 +575,12 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
     if not sch.get("register_on"):
         return []
     ist = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
-    hours = sorted(sch.get("register_hours") or [6, 13])
-    if ist.hour not in hours:
+    times = sorted(sch.get("register_times") or ["06:00", "13:00"])
+    mins = ist.hour * 60 + ist.minute
+    at = next((t for t in times if 0 <= mins - (int(t[:2]) * 60 + int(t[3:5])) < 60), None)
+    if at is None:
         return []
-    slot = f"{ist.date().isoformat()}T{ist.hour:02d}"
+    slot = f"{ist.date().isoformat()}T{at[:2]}{at[3:5]}"
     tenants = sch.get("register_tenants") or []
     out = []
     for tid in tenants:
@@ -584,7 +588,7 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
             ErpLearningRun.created_at.desc()).limit(20).all()
         if any((r.report or {}).get("slot") == slot for r in done):
             continue
-        first = ist.hour == hours[0]
+        first = at == times[0]
         lo = ist.date() - timedelta(days=(30 if not done else 8) if first else 0)   # the very first run reads 30 days
         hi = ist.date() - timedelta(days=1) if first else ist.date()
         out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot})

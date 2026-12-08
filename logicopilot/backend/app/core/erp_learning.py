@@ -47,6 +47,19 @@ def _env_wait_days() -> dict[str, int]:
 
 DEFAULT_WINDOWS = 3          # browser windows per ERP login (L3)
 MAX_WINDOWS = 4              # learning windows on the ERP server at most (each ~300-400 MB)
+# The ERP job register's robot reads at these India times (4S, 8 Dec 2026): 06:00 yesterday in full,
+# 13:30 today so far, 20:00 today again
+REGISTER_TIMES = ("06:00", "13:30", "20:00")
+
+
+def clean_times(raw) -> list[str]:
+    """ "HH:MM" times, each kept once, in order; anything else is left out."""
+    out = set()
+    for t in raw or []:
+        m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(t))
+        if m and int(m[1]) < 24 and int(m[2]) < 60:
+            out.add(f"{int(m[1]):02d}:{int(m[2]):02d}")
+    return sorted(out)
 DAYTIME_WINDOWS = 2          # a Run now outside the learning hours uses at most this many
 # L4 (2026-12-04): per customer - learn every night, once a week on its own night, or not at all
 CADENCES = ("daily", "weekly", "off")
@@ -88,8 +101,10 @@ def schedule(db: Session | None = None) -> dict:
            # job-number code, added to erp_learning_queue.BRANCH_CODES
            "branch_lanes": False, "branch_codes": {},
            # the ERP job register's robot (app/core/erp_register_pull.py): off by default; the
-           # customers it reads, at these India-time hours (the first one reads yesterday + 7 days)
-           "register_on": False, "register_hours": [6, 13], "register_tenants": []}
+           # customers it reads, at these India-time times (the first one reads yesterday + 7 days,
+           # the later ones today so far); register_hours is the old whole-hour form, kept readable
+           "register_on": False, "register_times": list(REGISTER_TIMES), "register_hours": [6, 13],
+           "register_tenants": []}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -121,6 +136,8 @@ def schedule(db: Session | None = None) -> dict:
             out["register_on"] = bool(saved["register_on"])
         if isinstance(saved.get("register_hours"), list):
             out["register_hours"] = sorted({min(max(int(h), 0), 23) for h in saved["register_hours"]}) or [6, 13]
+        if isinstance(saved.get("register_times"), list):
+            out["register_times"] = clean_times(saved["register_times"]) or list(REGISTER_TIMES)
         if isinstance(saved.get("register_tenants"), list):
             out["register_tenants"] = [str(t) for t in saved["register_tenants"]]
         if isinstance(saved.get("branch_codes"), dict):
