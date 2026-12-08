@@ -8,7 +8,9 @@ import * as api from "../../api/mailTableRuns";
 
 const TONE: Record<string, Tone> = {
   waiting: "slate", running: "brand", done: "emerald", failed: "rose", skipped: "violet", stuck: "amber",
+  check: "amber",
 };
+const LABEL: Record<string, string> = { check: "check ERP" };
 
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : "";
@@ -24,6 +26,8 @@ export function MailTableRunsCard() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [shot, setShot] = useState<string | null>(null);
+  // job numbers being typed in, per group
+  const [typed, setTyped] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     try {
@@ -52,6 +56,20 @@ export function MailTableRunsCard() {
       const r = await api.retryTableRun(runId, itemIds);
       setMessage(r.queued ? `${r.queued} BOE(s) queued again.` : "Nothing failed or stuck to run again.");
       await load();
+    } finally { setBusy(false); }
+  }
+
+  async function saveResult(itemId: string) {
+    const value = (typed[itemId] ?? "").trim();
+    if (!value) return;
+    setBusy(true); setMessage(null);
+    try {
+      await api.setTableRunItemResult(itemId, value);
+      setTyped((t) => ({ ...t, [itemId]: "" }));
+      setMessage(`Job number ${value} saved — the reply goes again when nothing is left running.`);
+      await load();
+    } catch (err: any) {
+      setMessage(err?.response?.data?.detail ?? "Could not save the job number.");
     } finally { setBusy(false); }
   }
 
@@ -110,6 +128,7 @@ export function MailTableRunsCard() {
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-xs text-slate-600">
                       {(r.counts.done ?? 0) + (r.counts.skipped ?? 0)} / {r.groups_total} done
+                      {r.counts.check ? ` · ${r.counts.check} check ERP` : ""}
                       {r.counts.failed ? ` · ${r.counts.failed} failed` : ""}
                       {r.counts.running ? ` · ${r.counts.running} running` : ""}
                       {r.counts.waiting ? ` · ${r.counts.waiting} waiting` : ""}
@@ -127,7 +146,7 @@ export function MailTableRunsCard() {
                         {detail.reply_error && <p className="mb-2 text-xs text-rose-700">Reply: {detail.reply_error}</p>}
                         <div className="mb-2 flex flex-wrap gap-2">
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => retry(r.id)}>
-                            Run failed / stuck BOEs again
+                            Run failed / stuck BOEs again (not "check ERP")
                           </Button>
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => resend(r.id)}>
                             Send the reply again
@@ -151,12 +170,29 @@ export function MailTableRunsCard() {
                                   {it.lines} · {(it.rows["Part No"] ?? []).join(", ")}
                                 </td>
                                 <td className="px-2 py-1">
-                                  <Pill tone={TONE[it.stuck ? "stuck" : it.status] ?? "slate"}>{it.stuck ? "stuck" : it.status}</Pill>
+                                  <Pill tone={TONE[it.stuck ? "stuck" : it.status] ?? "slate"}>
+                                    {it.stuck ? "stuck" : LABEL[it.status] ?? it.status}
+                                  </Pill>
                                   {it.attempts > 1 && <span className="ml-1 text-slate-400">try {it.attempts}</span>}
                                 </td>
                                 <td className="max-w-md px-2 py-1">
                                   {it.result && <span className="font-medium text-emerald-700">{it.result}</span>}
                                   {it.error && <span className="block whitespace-normal text-rose-700">{it.error}</span>}
+                                  {(it.status === "check" || it.status === "failed") && (
+                                    <span className="mt-1 flex items-center gap-1">
+                                      <input
+                                        aria-label={`Job number for ${it.group_key}`}
+                                        value={typed[it.id] ?? ""}
+                                        onChange={(e) => setTyped((t) => ({ ...t, [it.id]: e.target.value }))}
+                                        placeholder="job no from the ERP"
+                                        className="w-44 rounded border border-slate-300 px-2 py-1 text-xs"
+                                      />
+                                      <Button size="sm" variant="secondary" disabled={busy || !(typed[it.id] ?? "").trim()}
+                                        onClick={() => saveResult(it.id)}>
+                                        Save job no
+                                      </Button>
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="whitespace-nowrap px-2 py-1">
                                   {it.has_screenshot && (
@@ -167,6 +203,13 @@ export function MailTableRunsCard() {
                                   {(it.status === "failed" || it.stuck) && (
                                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => retry(r.id, [it.id])}>
                                       Retry
+                                    </Button>
+                                  )}
+                                  {it.status === "check" && (
+                                    <Button size="sm" variant="ghost" disabled={busy}
+                                      title="Only when this BOE is NOT in the ERP - otherwise it is filed twice"
+                                      onClick={() => retry(r.id, [it.id])}>
+                                      Run again – not in ERP
                                     </Button>
                                   )}
                                 </td>

@@ -420,6 +420,14 @@ def run_item(item_id: str) -> None:
                 _finish(db, item, "failed", error=_reason(result))
         elif got:
             _finish(db, item, "done", result=got)
+        elif _reached_success_check(result):
+            # Every step up to the job-number read ran - Save included - but no number came
+            # back. The entry may well BE in the ERP (9 Dec 2026: six BOEs saved this way), so
+            # it is never filed again by itself: "check" until a person enters the number or
+            # says to run it again.
+            _finish(db, item, "check", error=("Saved in the ERP? It reached the job-number read but "
+                                              "no number came back. Check the ERP and enter the "
+                                              "job number, or run it again only if it is not there."))
         else:
             _finish(db, item, "failed", error=_reason(result) or "The ERP gave no job number.")
     except Exception as exc:  # noqa: BLE001
@@ -433,6 +441,11 @@ def run_item(item_id: str) -> None:
             pass
     finally:
         db.close()
+
+
+def _reached_success_check(result: dict | None) -> bool:
+    """The run got as far as its success check (after Save) and only that failed."""
+    return "never came through" in str((result or {}).get("reason") or "")
 
 
 def _reason(result: dict | None) -> str:
@@ -473,7 +486,7 @@ def finalize(run_id: str) -> None:
             items = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run_id).all()
             if any(i.status in ("waiting", "running") for i in items):
                 return
-            run.status = "failed" if any(i.status == "failed" for i in items) else "done"
+            run.status = "failed" if any(i.status in ("failed", "check") for i in items) else "done"
             db.commit()
             if (run.config or {}).get("reply") and run.replied_at is None:
                 send_reply(db, run, items)
@@ -486,6 +499,8 @@ def _results(items) -> dict[str, str]:
     for i in items:
         if i.status in ("done", "skipped") and i.result:
             out[i.group_key] = i.result
+        elif i.status == "check":
+            out[i.group_key] = "CHECK ERP - saved, job no not read"
         elif i.status == "failed":
             out[i.group_key] = "FAILED - " + ((i.error or "no job number").splitlines()[0])[:150]
     return out
@@ -502,7 +517,9 @@ def reply_parts(run, items) -> tuple[str, str, list[str], list[list[str]]]:
     headers, rows = result_table(table, cfg, _results(items))
     ok = sum(1 for i in items if i.status in ("done", "skipped"))
     failed = sum(1 for i in items if i.status == "failed")
+    check = sum(1 for i in items if i.status == "check")
     intro = (f"{cfg.get('name') or 'ERP'} entries for this mail: {ok} of {len(items)} done"
+             + (f", {check} to check in the ERP (marked CHECK ERP below)" if check else "")
              + (f", {failed} failed (marked FAILED below)" if failed else "") + ".")
     if cfg.get("dry_run"):
         intro = "DRY RUN - nothing was saved in the ERP. " + intro
@@ -581,12 +598,16 @@ def is_stuck(item) -> bool:
 
 
 def retry_items(db, run, item_ids: list[str] | None = None) -> int:
-    """Put failed / stuck items back on the queue; the reply is sent again when all finish."""
+    """Put failed / stuck items back on the queue; the reply is sent again when all finish.
+
+    A "check" item (it may already be saved in the ERP) is only run again when it is named
+    explicitly - never by "run all failed again" - so nothing is filed twice by accident."""
     from app.models.mail_table_run import MailTableRunItem
 
     q = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run.id)
-    items = [i for i in q.all() if (i.status == "failed" or is_stuck(i))
-             and (not item_ids or i.id in item_ids)]
+    items = [i for i in q.all()
+             if ((i.status == "failed" or is_stuck(i)) and (not item_ids or i.id in item_ids))
+             or (i.status == "check" and item_ids and i.id in item_ids)]
     for i in items:
         i.status, i.error, i.finished_at = "waiting", None, None
     if items:
@@ -595,6 +616,18 @@ def retry_items(db, run, item_ids: list[str] | None = None) -> int:
     for i in items:
         enqueue(i.id)
     return len(items)
+
+
+def set_result(db, item, result: str) -> None:
+    """A person entered the job number (read off the ERP): the item is done with it, and the
+    reply goes again once nothing is left running."""
+    from app.models.mail_table_run import MailTableRun
+
+    item.status, item.result, item.error, item.finished_at = "done", result.strip()[:200], None, _now()
+    run = db.get(MailTableRun, item.run_id)
+    run.replied_at, run.reply_error = None, None
+    db.commit()
+    finalize(run.id)
 
 
 def run_out(run, items) -> dict:

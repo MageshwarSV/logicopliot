@@ -4748,7 +4748,8 @@ class RecorderSession:
                         # An optional step is for a screen that only shows up sometimes, so it
                         # gets a short look rather than the full wait — there is usually
                         # nothing to find, and 20s per run would be 20s wasted.
-                        optional = bool(st.get("is_optional"))
+                        # a success check is never given the short look - see the run's copy
+                        optional = bool(st.get("is_optional")) and not st.get("is_success_check")
                         wait = 3000 if optional else REPLAY_WAIT_MS
                         # 2. give the element real time to appear.
                         if optional and _absent_and_settled(page, sel, frames):
@@ -6910,7 +6911,12 @@ def _play_steps(
                     #
                     # The recorder's replay already skipped first; this path did not, and the
                     # two quietly disagreed. test_no_drift now checks the ordering on both.
-                    if step.get("is_optional") and sel and _absent_and_settled(page, sel, frames):
+                    # A SUCCESS CHECK is never given the optional short look, even when marked
+                    # optional: skipped in a few seconds on a page still settling after Save, it
+                    # failed the run of an entry that WAS saved (SOFTLINK Ex-Bond, 9 Dec 2026 -
+                    # six BOEs saved with no job number read). It waits like any required step.
+                    if (step.get("is_optional") and not step.get("is_success_check") and sel
+                            and _absent_and_settled(page, sel, frames)):
                         note = _whats_open(page)
                         log.append(f"step {i + 1} {action} skipped — optional, and "
                                    f"{(step.get('description') or sel)!r} is not on screen"
