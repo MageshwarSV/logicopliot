@@ -1752,9 +1752,14 @@ def extract_document_rows_from_images(
         # sits at 41%, because Allison prints case-breakdown lines that carry no price of
         # their own. Judging a single page by the 50% floor would pay to turn a page that was
         # read perfectly well.
+        # An empty page has to be asked by NAME, not by its score: _numeric_share([]) is 1.0,
+        # so "did this page come back without its numbers" answers no for a page that came
+        # back without anything at all. Fixing only which turned read to KEEP left this test
+        # still refusing to start, and JOB-835CE0 stayed on 17 rows and 50% of its invoice in
+        # every single run.
         if (not _turned_once and len(image_paths) == 1
-                and (out or turn_empty)
-                and _numeric_share(out, labels) < ROW_TURN_FLOOR):
+                and ((turn_empty and not out)
+                     or (out and _numeric_share(out, labels) < ROW_TURN_FLOOR))):
             for degrees in ROW_RETRY_TURNS:
                 turned = _turned_copy(image_paths[0], degrees)
                 if turned is None:

@@ -165,3 +165,26 @@ def test_an_empty_read_does_not_score_as_perfect():
     assert _numeric_share([], ["item_quantity"]) == 1.0
     src = inspect.getsource(extract_document_rows_from_images)
     assert "if other and (not out or (" in src
+
+
+def test_an_empty_page_is_asked_by_name_not_by_its_score():
+    """Fixing which turned read to KEEP was not enough: the test that decides whether to turn
+    at all still read `_numeric_share(out) < floor`, and for an empty page that is 1.0 < 0.05.
+    So the turn never started, and JOB-835CE0 sat on 17 rows and 50% of its invoice in every
+    single run."""
+    from app.core.extraction import ROW_TURN_FLOOR as floor
+    from app.core.extraction import _numeric_share
+    labels = ["item_quantity", "product_description"]
+
+    def fires(out, turn_empty):
+        return bool((turn_empty and not out)
+                    or (out and _numeric_share(out, labels) < floor))
+
+    numberless = [{"product_description": "PART %d" % i, "item_quantity": None}
+                  for i in range(58)]
+    legitimate = ([{"product_description": "P", "item_quantity": "400"}] * 41
+                  + [{"product_description": "CASE", "item_quantity": None}] * 59)
+    assert fires([], turn_empty=True)            # 835CE0's page, inside the rescue
+    assert not fires([], turn_empty=False)       # outside it, just a page with no table
+    assert fires(numberless, turn_empty=True)    # 2BE49C page 2
+    assert not fires(legitimate, turn_empty=True)   # a correct read is left alone
