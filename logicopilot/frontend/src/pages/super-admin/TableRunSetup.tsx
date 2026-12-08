@@ -115,6 +115,11 @@ export function TableRunSetup({
             onChange={(e) => set("reply_to", e.target.value)} placeholder="the sender of the mail" />
         )}
         <div className="flex items-center gap-2 text-sm text-slate-700">
+          <Toggle checked={cfg.skip_existing ?? true} onChange={() => set("skip_existing", !(cfg.skip_existing ?? true))}
+            label="Skip groups that already have a result" />
+          Skip groups the mail already has a result for (off = enter them again)
+        </div>
+        <div className="flex items-center gap-2 text-sm text-slate-700">
           <Toggle checked={cfg.dry_run} onChange={() => set("dry_run", !cfg.dry_run)} label="Dry run" />
           Dry run — stop before saving in the ERP
         </div>

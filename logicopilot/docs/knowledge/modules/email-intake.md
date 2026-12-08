@@ -120,7 +120,8 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
 2. **Group** by one column (WH.BOE NO). Each group = one ERP run. Group-level columns become its
    values (BE No, Custom House), per-line columns its lines (Part No, Sum of Match Quantity) - the
    script's *Fill in same row* step ticks and fills every line. A group the mail already carries a
-   result for is **skipped**, never entered twice.
+   result for is **skipped**, never entered twice - unless the setup's *Skip groups the mail already
+   has a result for* is switched off (then it is entered again and gets a new result).
 3. **Own queue** (`tablerun:queue`, in-process without Redis), so Ex-Bond mails never hold up
    pre-alerts; interrupted groups go back on the queue at restart.
 4. **One tab per group.** On the branch's live login when there is one (up to its *max tabs* at
