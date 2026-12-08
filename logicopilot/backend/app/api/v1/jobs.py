@@ -12710,6 +12710,12 @@ def run_extraction(
         logger.exception("job %s: reading reference documents failed", job.reference)
         db.rollback()
 
+    # An unowned job (auto-forwarded pre-alert) gets its operator by the owner rules - client,
+    # branch, shipment type (app/core/job_owner.py). Never stops the extraction.
+    from app.core.job_owner import safe_assign
+
+    safe_assign(db, job)
+
     # Auto ERP Submission (off unless the tenant/template has it on): straight to the ERP,
     # no review in Cargora. Can never fail the extraction itself.
     from app.core.auto_erp import safe_maybe_auto_submit

@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { MessageCircle, PanelLeftClose, PanelLeftOpen, Ship } from "lucide-react";
+import { MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -575,6 +575,9 @@ export function AppShell({
                   <Link to="/tenant-admin/users" className={navClass("/tenant-admin/users")}>
                     <UsersIcon /> Users &amp; Access
                   </Link>
+                  <Link to="/tenant-admin/job-owners" className={navClass("/tenant-admin/job-owners")}>
+                    <UserCheck className="h-4 w-4 shrink-0" /> Job Owners
+                  </Link>
                   {printingAllowed && (
                     <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>
                       <PrinterIcon /> <span className="min-w-0 flex-1 truncate">Printers</span>
@@ -689,6 +692,9 @@ export function AppShell({
                 </a>
                 <Link to="/tenant-admin/reports/user-jobs" className={navClass("/tenant-admin/reports/user-jobs")}>
                   <ChartBarIcon /> User Job Summary
+                </Link>
+                <Link to="/tenant-admin/job-owners" className={navClass("/tenant-admin/job-owners")}>
+                  <UserCheck className="h-4 w-4 shrink-0" /> Job Owners
                 </Link>
                 {skillsLink()}
               </div>
