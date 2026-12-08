@@ -1103,6 +1103,80 @@ def _row_selector(page, frames: list | None, text: str) -> str | None:
     return None
 
 
+_ROW_CELL_JS = r"""([key, column, token]) => {
+  const norm = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const k = norm(key), c = norm(column);
+  if (!k || !c) return 'no key or column';
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  // 1. the column's heading - exact text first, then a heading that contains it
+  const heads = [...document.querySelectorAll('th, td')].filter(e => shown(e) && !e.querySelector('input,select,textarea'));
+  const head = heads.find(e => norm(e.innerText) === c) || heads.find(e => norm(e.innerText).includes(c));
+  if (!head) return 'no column headed ' + column;
+  const hb = head.getBoundingClientRect();
+  // 2. the row that holds the key - the innermost one, so a grid's outer row is not taken
+  const rows = [...document.querySelectorAll('tr')].filter(r => shown(r) && norm(r.innerText).includes(k)
+      && ![...r.querySelectorAll('tr')].some(x => norm(x.innerText).includes(k)));
+  if (!rows.length) return 'no row holds ' + key;
+  // 3. the box in that row standing under the heading (by position - the header is often a
+  //    table of its own above the grid)
+  for (const row of rows) {
+    for (const el of row.querySelectorAll('input:not([type=checkbox]):not([type=hidden]), textarea, select')) {
+      if (!shown(el)) continue;
+      const b = el.getBoundingClientRect(), mid = b.left + b.width / 2;
+      if (mid >= hb.left - 2 && mid <= hb.right + 2) {
+        el.setAttribute('data-cg-rowfill', token);
+        return 'ok';
+      }
+    }
+  }
+  return 'the row holding ' + key + ' has no box under ' + column;
+}"""
+
+
+def _row_cell_selector(page, frames: list | None, key: str, column: str) -> tuple[str, list] | None:
+    """The input box in the row that HOLDS `key`, under the column headed `column`.
+
+    For a grid whose rows are found by content, not position: Ex-Bond Details lists every item of
+    the in-bond job and the one to enter is the row whose description carries the part number
+    (7Q575-831-LD); its Exbond Quantity box is the one to type into. A recorded position would
+    pick whatever row happens to sit there for another job.
+
+    The column is found by its HEADING and the box by standing under it, so a grid with its
+    header in a separate table above the rows (as ASP.NET grids often do) still works. The box is
+    tagged with a one-off attribute and returned as a selector, with the frame chain it is in, so
+    the ordinary fill (clear, type, check) does the rest. None when nothing fits."""
+    import uuid
+
+    token = uuid.uuid4().hex[:12]
+    chains = [list(frames or [])] + [[]] + _frame_paths(page)
+    seen: list = []
+    last = ""
+    for chain in chains:
+        if chain in seen:
+            continue
+        seen.append(chain)
+        scope = page
+        for f in chain:
+            scope = scope.frame_locator(f)
+        try:
+            res = scope.locator("body").first.evaluate(_ROW_CELL_JS, [key, column, token], timeout=3000)
+        except Exception as exc:  # noqa: BLE001 - a frame mid-navigation
+            last = str(exc)[:80]
+            continue
+        if res == "ok":
+            return f'[data-cg-rowfill="{token}"]', chain
+        last = res
+    logger.info("row fill: %s", last)
+    return None
+
+
+def _row_key_value(step: dict, values: dict) -> str:
+    """The value that finds the row: the job/mail field named in `row_key`, else its recording
+    example (`row_key_sample`)."""
+    lab = (step.get("row_key") or "").strip()
+    return ((values or {}).get(lab) or step.get("row_key_sample") or "").strip() if lab else ""
+
+
 def _row_click_offset(page, frames: list | None, row_selector: str, needle: str) -> dict:
     """Where inside a matched ROW to click, so it lands on the cell that actually holds
     `needle` - never the row's raw centre.
@@ -4290,6 +4364,15 @@ class RecorderSession:
                     # Say plainly that nothing on screen holds this value yet, rather than
                     # letting _perform_step fail confusingly on a missing selector.
                     raise RuntimeError(f"nothing on screen holds {val!r} yet")
+            if (step.get("action") or "") == "fill" and step.get("row_key"):
+                # Fill in the same row - see _row_cell_selector.
+                key = _row_key_value(step, values or {})
+                hit = _row_cell_selector(p, frames, key, step.get("row_column") or "")
+                if hit is None:
+                    raise RuntimeError(f"no row holding {key!r} has a box under "
+                                       f"{step.get('row_column')!r}")
+                run_step = {**step, "selector": hit[0], "frames": hit[1]}
+                frames = hit[1]
             # Was this exact click ALREADY made, by the touch that opened the popup? Then doing
             # it again is not "applying the step", it is a second press of the same control -
             # and a second press of a dropdown button, a checkbox or any other toggle undoes
@@ -4594,6 +4677,14 @@ class RecorderSession:
                                     use.update(_row_click_offset(page, frames, found, step_val))
                                 sel = found
                                 note = f" — matched the row/element holding {step_val!r}"
+                    if act == "fill" and st.get("row_key"):
+                        # Fill in the same row - see _row_cell_selector.
+                        key = _row_key_value(st, values or {})
+                        hit = _row_cell_selector(page, frames, key, st.get("row_column") or "")
+                        if hit is not None:
+                            use = {**st, "selector": hit[0], "frames": hit[1]}
+                            sel, frames = hit[0], hit[1]
+                            note = f" — in the row holding {key!r}, under {st.get('row_column')!r}"
                     if sel and act != "scroll":
                         # An optional step is for a screen that only shows up sometimes, so it
                         # gets a short look rather than the full wait — there is usually
@@ -6819,6 +6910,18 @@ def _play_steps(
                         else:
                             log.append(f"step {i + 1} {action}: nothing on screen holds {val!r} "
                                        "yet — falling back to the recorded position")
+                    if action == "fill" and step.get("row_key"):
+                        # Fill in the same row - see _row_cell_selector.
+                        key = _row_key_value(step, values or {})
+                        hit = _row_cell_selector(page, frames, key, step.get("row_column") or "")
+                        if hit is not None:
+                            step = {**step, "selector": hit[0], "frames": hit[1]}
+                            sel, frames = hit[0], hit[1]
+                            log.append(f"step {i + 1} fill: in the row holding {key!r}, under "
+                                       f"{step.get('row_column')!r}")
+                        else:
+                            log.append(f"step {i + 1} fill: no row holding {key!r} has a box "
+                                       f"under {step.get('row_column')!r}")
                     here = present(sel, frames, timeout=REPLAY_WAIT_MS) if sel else False
                     if sel and not here:
                         # The SAME element, somewhere else. This ERP loads screen after screen

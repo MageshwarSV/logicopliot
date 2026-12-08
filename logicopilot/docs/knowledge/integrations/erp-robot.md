@@ -104,6 +104,13 @@ submit.
   A replay gives every step the examples saved on ANY step of the draft, so walking with Next
   still has the BE No for a later IF or double-click, and an AI rule step can carry its input's
   example too (SOFTLINK Ex-Bond's branch steps: Custom House `INMAA1`).
+- **Fill in the same row** (since 8 Dec 2026). A `fill` step with `row_key` and `row_column`
+  types its value into the box under the column headed `row_column`, in the table row that holds
+  the value of the field `row_key` - found by content, never by position. Built for SOFTLINK
+  Ex-Bond: in Exbond Details, the row whose item description carries the Part No
+  (7Q575-831-LD) gets its Exbond Quantity typed in. The column is matched by its heading (exact
+  text first) and the box by standing under it, so a header table separate from the rows still
+  works. Runs the same way in the recorder, the replay and a real run (`_row_cell_selector`).
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did

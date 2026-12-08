@@ -124,6 +124,14 @@ class ErpStep(BaseModel):
     # The recorder and replay type it when the template has no example; a real run never reads
     # it (the value comes from the job, or the mail), so it can never land in a real entry.
     sample: str | None = None
+    # "Fill in the same row" (a `fill` step with row_key): type this step's value into the box
+    # under the column headed `row_column`, in the table row that holds the value of the field
+    # named `row_key` (e.g. Part No -> its Exbond Quantity). The row is found by content, the
+    # box by the heading above it - never by recorded position. `row_key_sample` is the key's
+    # recording example, like `sample` (a real run uses the job's / mail's own value).
+    row_key: str | None = None
+    row_column: str | None = None
+    row_key_sample: str | None = None
     then_steps: list["ErpStep"] | None = None
     else_steps: list["ErpStep"] | None = None
     then_goto: int | None = None

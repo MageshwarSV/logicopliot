@@ -59,6 +59,12 @@ export interface ErpStep {
   /** Recording only: the Manual Entry example, typed while recording / replaying when the
    *  template has none (a script with no template). Never used on a real run. */
   sample?: string | null;
+  /** "Fill in the same row" (a fill step): the field whose value finds the table row
+   *  (e.g. Part No), the heading of the column whose box gets this step's value (e.g. Exbond
+   *  Quantity), and the key's recording example. */
+  row_key?: string | null;
+  row_column?: string | null;
+  row_key_sample?: string | null;
   /** This step is THE success signal — the text/element proving the ERP accepted the entry.
    *  Passes -> job completed. Fails -> the screen is diagnosed by AI and the job is failed. */
   is_success_check?: boolean | null;
