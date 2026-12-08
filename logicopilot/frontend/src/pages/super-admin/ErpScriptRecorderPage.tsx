@@ -2800,6 +2800,9 @@ export function ErpScriptRecorderPage() {
                 ) : null}
                 {s.goal ? <span className="text-violet-600">🤖 AI: {s.goal} · </span> : null}
                 {s.prompt ? <span className="text-violet-600">🤖 rule: {s.prompt} · </span> : null}
+                {s.prompt && s.example_result ? (
+                  <span className="text-violet-600">example while recording: “{s.example_result}” · </span>
+                ) : null}
                 {s.value && s.action !== "dialog" ? <span className="font-semibold text-brand-600 dark:text-brand-400">= {displayValue(s)} </span> : null}
                 {s.description && s.action !== "dialog" ? <span className="text-slate-500">{s.description} · </span> : null}
                 <span className="font-mono text-xs text-slate-400">{s.selector || "—"}</span>
@@ -3259,6 +3262,14 @@ export function ErpScriptRecorderPage() {
                     onChange={(e) => patchStep(i, { selector: e.target.value })}
                     placeholder="#txtInvoiceNo"
                   />
+                  {s.prompt ? (
+                    <Input
+                      label="Example result — used while recording / replaying instead of asking the AI (real runs always ask the AI)"
+                      value={s.example_result ?? ""}
+                      onChange={(e) => patchStep(i, { example_result: e.target.value })}
+                      placeholder="e.g. Chennai"
+                    />
+                  ) : null}
                   {s.row_key != null && (
                     <div className="grid grid-cols-1 gap-2 rounded-lg border border-cyan-200 bg-cyan-50/40 p-2 sm:col-span-2 sm:grid-cols-2">
                       <Input label="Find the row by (field)" value={s.row_key ?? ""}

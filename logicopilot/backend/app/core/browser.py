@@ -836,7 +836,7 @@ def resolve_ai_step(step: dict, values: dict) -> str:
     return answer
 
 
-def prefetch_ai(steps: list, values: dict) -> list:
+def prefetch_ai(steps: list, values: dict, recording: bool = False) -> list:
     """Resolve the AI rules among these steps BEFORE the browser thread is entered.
 
     The recorder's Chromium lives on one thread that also serves the screenshot poll, so a
@@ -845,10 +845,16 @@ def prefetch_ai(steps: list, values: dict) -> list:
 
     Returns copies - the caller's steps are not modified, and a step that is not an AI rule is
     passed through untouched.
+
+    recording=True (the recorder and its replay only): a rule step with an `example_result`
+    uses that answer instead of asking the AI - e.g. the branch "Chennai" while a script is
+    walked by hand. A real run never passes it, so the AI always decides there.
     """
     out = []
     for st in steps or []:
-        if isinstance(st, dict) and st.get("prompt"):
+        if recording and isinstance(st, dict) and st.get("prompt") and (st.get("example_result") or "").strip():
+            out.append({**st, "_resolved": st["example_result"].strip()})
+        elif isinstance(st, dict) and st.get("prompt"):
             out.append({**st, "_resolved": resolve_ai_step(st, values or {})})
         else:
             out.append(st)
@@ -4449,7 +4455,7 @@ class RecorderSession:
         try:
             # Answer the rule HERE, not inside _do: _do runs on the browser thread, where a
             # model call would freeze the live view and can make the screenshot poll time out.
-            step = prefetch_ai([step], values or {})[0]
+            step = prefetch_ai([step], values or {}, recording=True)[0]
             val = self.submit(_do, timeout=180)
             return {"ok": True, "value": val}
         except Exception as exc:  # noqa: BLE001
@@ -4943,7 +4949,7 @@ class RecorderSession:
     def replay(self, steps: list, values: dict | None = None,
                keep_going: bool = False, uploads: dict | None = None) -> dict:
         """AUTO — run the whole draft from the top, straight through."""
-        steps = prefetch_ai(steps or [], values or {})
+        steps = prefetch_ai(steps or [], values or {}, recording=True)
 
         def _do(p):
             log = _TimedLog()
@@ -4965,7 +4971,7 @@ class RecorderSession:
         # rules it has not reached.
         steps = list(steps or [])
         steps[self._replay_idx:self._replay_idx + 1] = prefetch_ai(
-            steps[self._replay_idx:self._replay_idx + 1], values or {})
+            steps[self._replay_idx:self._replay_idx + 1], values or {}, recording=True)
 
         def _do(p):
             log = _TimedLog()
@@ -4994,7 +5000,7 @@ class RecorderSession:
         # Stepping back re-runs everything up to `target`, so those are the rules to answer.
         # Memoised, so pressing back repeatedly does not pay for them again.
         steps = list(steps or [])
-        steps[:target] = prefetch_ai(steps[:target], values or {})
+        steps[:target] = prefetch_ai(steps[:target], values or {}, recording=True)
 
         def _do(p):
             log = _TimedLog([f"stepping back to step {target} — re-running from the start"])
@@ -5016,7 +5022,7 @@ class RecorderSession:
         ordinary ones in front of it, or running the whole draft straight past the point
         that actually matters and losing the screen it left on.
         """
-        steps = prefetch_ai(steps or [], values or {})
+        steps = prefetch_ai(steps or [], values or {}, recording=True)
         total = len(steps or [])
         target = max(0, min(int(target_index), total))
 
