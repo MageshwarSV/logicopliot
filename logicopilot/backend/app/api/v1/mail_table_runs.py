@@ -1,0 +1,97 @@
+"""Super Admin → Email Puller → the "Mail table → ERP" runs (Ex-Bond): every mail whose table is
+being entered into the ERP, its groups (BOEs), job numbers, failures and anything stuck - and
+the buttons to run failed / stuck groups again or send the answer mail again.
+See app/core/mail_table_runs.py."""
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.core.deps import get_db, require_role
+from app.models.mail_table_run import MailTableRun, MailTableRunItem
+from app.models.user import SUPER_ADMIN, User
+
+router = APIRouter(prefix="/email-puller/table-runs", tags=["email puller table runs"])
+
+
+class RetryIn(BaseModel):
+    item_ids: list[str] | None = None   # none = every failed / stuck group of the run
+
+
+def _run_or_404(db: Session, run_id: str) -> MailTableRun:
+    run = db.get(MailTableRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    return run
+
+
+@router.get("")
+def list_runs(
+    mailbox_id: str | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    """The newest runs first, with each one's group counts and stuck groups; plus the queue."""
+    from app.core.mail_table_runs import queue_depth, run_out
+
+    q = db.query(MailTableRun)
+    if mailbox_id:
+        q = q.filter(MailTableRun.mailbox_id == mailbox_id)
+    runs = q.order_by(MailTableRun.created_at.desc()).limit(max(1, min(limit, 200))).all()
+    ids = [r.id for r in runs]
+    items: dict[str, list] = {i: [] for i in ids}
+    if ids:
+        for it in db.query(MailTableRunItem).filter(MailTableRunItem.run_id.in_(ids)).all():
+            items[it.run_id].append(it)
+    return {"queue": queue_depth(), "runs": [run_out(r, items[r.id]) for r in runs]}
+
+
+@router.get("/{run_id}")
+def get_run(run_id: str, db: Session = Depends(get_db),
+            _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    from app.core.mail_table_runs import item_out, run_out
+
+    run = _run_or_404(db, run_id)
+    items = (db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run_id)
+             .order_by(MailTableRunItem.position).all())
+    return {**run_out(run, items), "items": [item_out(i) for i in items],
+            "config": run.config, "table": run.table}
+
+
+@router.post("/{run_id}/retry")
+def retry(run_id: str, payload: RetryIn, db: Session = Depends(get_db),
+          _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Run failed or stuck groups again. When they finish, the answer mail is sent again with
+    the whole table."""
+    from app.core.mail_table_runs import retry_items
+
+    run = _run_or_404(db, run_id)
+    return {"queued": retry_items(db, run, payload.item_ids)}
+
+
+@router.post("/{run_id}/send-reply")
+def send_reply_again(run_id: str, db: Session = Depends(get_db),
+                     _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    from app.core.mail_table_runs import send_reply
+
+    run = _run_or_404(db, run_id)
+    items = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run_id).all()
+    if any(i.status in ("waiting", "running") for i in items):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Some groups are still running - the reply goes when they finish.")
+    send_reply(db, run, items)
+    db.refresh(run)
+    return {"replied_at": run.replied_at.isoformat() if run.replied_at else None,
+            "reply_error": run.reply_error}
+
+
+@router.get("/items/{item_id}/screenshot")
+def item_screenshot(item_id: str, db: Session = Depends(get_db),
+                    _: User = Depends(require_role(SUPER_ADMIN))):
+    item = db.get(MailTableRunItem, item_id)
+    if item is None or not item.screenshot_path or not Path(item.screenshot_path).exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No screenshot")
+    return FileResponse(item.screenshot_path, media_type="image/png")

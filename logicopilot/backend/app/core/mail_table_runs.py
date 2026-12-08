@@ -1,0 +1,596 @@
+"""Mail table → ERP: a mail's table entered into the ERP group by group, then answered.
+
+Built for Ex-Bond checklist mails (Air / Sea Import mailboxes), configured per mailbox in
+ConnectedMailbox.table_run_config, so any "the mail carries a table, enter each group of it" can
+use it. Never makes a Cargora job.
+
+  1. The puller sets a mail aside by its subject (app/core/exbond.py). When its mailbox has a
+     table_run_config switched on, create_from_mail() reads the mail's table (mail_tables.py),
+     groups it (WH.BOE NO), keeps the raw mail, and queues one item per group.
+  2. Its own queue - Redis lists tablerun:queue / tablerun:processing, an in-process pool
+     without Redis - so a pile of Ex-Bond mails never holds up pre-alerts, and a restart loses
+     nothing (requeue_orphans).
+  3. Each item runs the configured ERP script in a tab of its own: on the branch's always-on
+     login when one is live (branch_sessions.play_on_branch - up to the login's max_tabs at
+     once), otherwise on the script's own login, one at a time (erp_session.script_slot), since
+     a second login with the same ERP user logs the first out. A busy server is waited out
+     before a new item starts (_wait_for_load). Group-level columns become the run's values
+     (BE No, Custom House), per-line columns its rows (Part No, Sum of Match Quantity) - the
+     script's "Fill in same row" step enters every line. The branch, when the script routes by
+     one, comes from the script's own AI rule (its first AI step - the login branch).
+  4. The job number the script reads (result_capture, e.g. ERP_Job_No) is the item's result.
+     Dry run (config) stops before a chosen step - Save - so a test never files an entry.
+  5. When every item is finished, the sender - only the sender - gets the mail's own table
+     back with the result column filled in, in the body and as an Excel file, threaded as a
+     reply, from the same mailbox (_send_reply).
+
+Super Admin → Email Puller → the runs list shows every run, its groups, job numbers, failures
+(with the last screen) and anything stuck; failed / stuck items can be run again.
+"""
+from __future__ import annotations
+
+import email
+import json
+import logging
+import os
+import smtplib
+import ssl
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+QUEUE_KEY = "tablerun:queue"
+PROCESSING_KEY = "tablerun:processing"
+STUCK_MINUTES = 20          # a running item with no update for this long shows as stuck
+DEFAULT_WORKERS = 3
+
+_pool: ThreadPoolExecutor | None = None
+_workers: list[threading.Thread] = []
+_stop = threading.Event()
+_finalize_lock = threading.Lock()
+
+
+def default_config(script_id: str | None = None) -> dict:
+    """The Ex-Bond setup - every part of it can be changed on the mailbox."""
+    return {
+        "enabled": False,
+        "name": "Ex-Bond",
+        "script_id": script_id,
+        "group_by": "WH.BOE NO",
+        "columns": [
+            {"column": "WH.BOE NO", "field": "BE No", "per_line": False},
+            {"column": "WH.BOE Date", "field": "WH.BOE Date", "per_line": False},
+            {"column": "CHA", "field": "CHA", "per_line": False},
+            {"column": "Custom House", "field": "Custom House", "per_line": False},
+            {"column": "BOE PN", "field": "Part No", "per_line": True},
+            {"column": "Sum of Match Quantity", "field": "Sum of Match Quantity", "per_line": True},
+        ],
+        "result_column": "EXBOND JOB NO",
+        "result_capture": "ERP_Job_No",
+        "reply": True,
+        "dry_run": True,
+        "dry_run_before_step": None,
+        "workers": DEFAULT_WORKERS,
+    }
+
+
+def clean_config(cfg: dict | None) -> dict | None:
+    if not cfg:
+        return None
+    base = default_config()
+    out = {**base, **{k: v for k, v in cfg.items() if k in base}}
+    cols = []
+    for c in out.get("columns") or []:
+        col = str((c or {}).get("column") or "").strip()
+        if col:
+            cols.append({"column": col, "field": str(c.get("field") or col).strip(),
+                         "per_line": bool(c.get("per_line"))})
+    out["columns"] = cols
+    for k in ("name", "group_by", "result_column", "result_capture"):
+        out[k] = str(out.get(k) or base[k]).strip()
+    out["enabled"] = bool(out.get("enabled"))
+    out["reply"] = bool(out.get("reply"))
+    out["dry_run"] = bool(out.get("dry_run"))
+    try:
+        out["dry_run_before_step"] = int(out["dry_run_before_step"]) if out.get("dry_run_before_step") else None
+    except (TypeError, ValueError):
+        out["dry_run_before_step"] = None
+    try:
+        out["workers"] = max(1, min(10, int(out.get("workers") or DEFAULT_WORKERS)))
+    except (TypeError, ValueError):
+        out["workers"] = DEFAULT_WORKERS
+    return out
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _dir() -> Path:
+    from app.core.config import get_settings
+
+    d = Path(get_settings().uploads_dir) / "table_runs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+# ---------------------------------------------------------------------------------------------
+# 1. a mail comes in
+# ---------------------------------------------------------------------------------------------
+
+def _html_of(msg) -> str:
+    for part in msg.walk():
+        if part.get_content_type() == "text/html" and not part.get_filename():
+            raw = part.get_payload(decode=True) or b""
+            return raw.decode(part.get_content_charset() or "utf-8", "replace")
+    return ""
+
+
+def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, raw: bytes) -> str | None:
+    """Read the mail's table and queue its groups. Returns the run id, or None when the
+    mailbox has no switched-on setup. A mail already taken is never taken twice."""
+    from app.core.mail_tables import find_table, group_rows
+    from app.models.mail_table_run import MailTableRun, MailTableRunItem
+
+    cfg = clean_config(getattr(mailbox, "table_run_config", None))
+    if not cfg or not cfg["enabled"] or not cfg.get("script_id"):
+        return None
+    if db.query(MailTableRun).filter(MailTableRun.message_id == message_id).first() is not None:
+        return None
+    msg = email.message_from_bytes(raw)
+    run = MailTableRun(tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, name=cfg["name"],
+                       message_id=message_id, sender=(sender or "")[:320],
+                       subject=(subject or "")[:500], config=cfg, status="waiting")
+    db.add(run)
+    db.flush()
+    eml = _dir() / f"{run.id}.eml"
+    eml.write_bytes(raw)
+    run.eml_path = str(eml)
+    needed = [cfg["group_by"]] + [c["column"] for c in cfg["columns"]]
+    table = find_table(_html_of(msg), needed)
+    if table is None:
+        run.status = "failed"
+        run.note = ("No table in the mail has every configured column: " + ", ".join(needed)
+                    + ". Nothing was entered.")
+        db.commit()
+        return run.id
+    run.table = {"headers": table["headers"], "rows": table["rows"]}
+    groups = group_rows(table, cfg)
+    run.groups_total = len(groups)
+    queue: list[str] = []
+    for n, g in enumerate(groups):
+        item = MailTableRunItem(run_id=run.id, position=n, group_key=g["key"][:200],
+                                payload={"values": g["values"], "rows": g["rows"], "lines": g["lines"]})
+        if g["existing"]:
+            item.status, item.result = "skipped", g["existing"][:200]
+            item.error = "The mail already has a result for this group - not entered again."
+        db.add(item)
+        db.flush()
+        if item.status == "waiting":
+            queue.append(item.id)
+    run.status = "running" if queue else "done"
+    db.commit()
+    for item_id in queue:
+        enqueue(item_id)
+    if not queue:
+        finalize(run.id)
+    return run.id
+
+
+# ---------------------------------------------------------------------------------------------
+# 2. the queue
+# ---------------------------------------------------------------------------------------------
+
+def _redis():
+    try:
+        from app.core.erp_redis_queue import _redis as shared
+
+        return shared()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def enqueue(item_id: str) -> None:
+    client = _redis()
+    if client is not None:
+        try:
+            client.lpush(QUEUE_KEY, item_id)
+            return
+        except Exception:  # noqa: BLE001
+            logger.warning("table run queue: Redis push failed - running in-process", exc_info=True)
+    global _pool
+    if _pool is None:
+        _pool = ThreadPoolExecutor(max_workers=DEFAULT_WORKERS, thread_name_prefix="tablerun")
+    _pool.submit(run_item, item_id)
+
+
+def queue_depth() -> dict:
+    client = _redis()
+    if client is None:
+        return {"waiting": 0, "running": 0, "redis": False}
+    try:
+        return {"waiting": client.llen(QUEUE_KEY), "running": client.llen(PROCESSING_KEY), "redis": True}
+    except Exception:  # noqa: BLE001
+        return {"waiting": 0, "running": 0, "redis": False}
+
+
+def requeue_orphans() -> int:
+    client = _redis()
+    if client is None:
+        return 0
+    n = 0
+    while True:
+        v = client.rpoplpush(PROCESSING_KEY, QUEUE_KEY)
+        if v is None:
+            return n
+        n += 1
+
+
+def _worker(name: str) -> None:
+    client = _redis()
+    while not _stop.is_set():
+        try:
+            item_id = client.brpoplpush(QUEUE_KEY, PROCESSING_KEY, timeout=5)
+        except Exception:  # noqa: BLE001
+            logger.warning("table run worker %s: queue read failed", name, exc_info=True)
+            time.sleep(5)
+            client = _redis()
+            continue
+        if not item_id:
+            continue
+        try:
+            run_item(item_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("table run item %s crashed", item_id)
+        finally:
+            try:
+                client.lrem(PROCESSING_KEY, 1, item_id)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def start(workers: int = DEFAULT_WORKERS) -> None:
+    """Start the workers (ERP-role singleton only). Items a dead process was running go back
+    on the queue first; items still marked running in the database with nothing behind them
+    are queued again too."""
+    if _redis() is None:
+        _requeue_db_leftovers()
+        return
+    n = requeue_orphans()
+    if n:
+        logger.info("table run queue: %d interrupted item(s) back on the queue", n)
+    for k in range(max(1, workers)):
+        t = threading.Thread(target=_worker, args=(f"tablerun-{k + 1}",), daemon=True)
+        t.start()
+        _workers.append(t)
+
+
+def _requeue_db_leftovers() -> None:
+    from app.db.session import SessionLocal
+    from app.models.mail_table_run import MailTableRunItem
+
+    db = SessionLocal()
+    try:
+        ids = [i.id for i in db.query(MailTableRunItem).filter(
+            MailTableRunItem.status.in_(("waiting", "running"))).all()]
+    finally:
+        db.close()
+    for i in ids:
+        enqueue(i)
+
+
+# ---------------------------------------------------------------------------------------------
+# 3. one group = one ERP run
+# ---------------------------------------------------------------------------------------------
+
+def _wait_for_load(max_wait: float = 600) -> None:
+    """Do not start another browser on a server that is already flat out."""
+    if not hasattr(os, "getloadavg"):
+        return
+    limit = (os.cpu_count() or 2) * 1.5
+    waited = 0.0
+    while waited < max_wait:
+        try:
+            if os.getloadavg()[0] <= limit:
+                return
+        except OSError:
+            return
+        time.sleep(10)
+        waited += 10
+
+
+def _branch_value(script, values: dict) -> None:
+    """A script routed by branch needs the branch: the script's own first AI rule answers it
+    (SOFTLINK Ex-Bond: the login branch from the Custom House)."""
+    field = (getattr(script, "branch_field", None) or "").strip()
+    if not field or values.get(field):
+        return
+    from app.core.llm import resolve_ai_value
+
+    for st in script.steps or []:
+        if st.get("prompt") and not st.get("disabled"):
+            values[field] = resolve_ai_value(st["prompt"], values, st.get("options"),
+                                             tenant_id=script.tenant_id) or ""
+            return
+
+
+def run_item(item_id: str) -> None:
+    from app.core import branch_sessions
+    from app.core.browser import play_steps
+    from app.core.erp_session import script_slot
+    from app.db.session import SessionLocal
+    from app.models.erp_script import ErpScript
+    from app.models.mail_table_run import MailTableRun, MailTableRunItem
+
+    db = SessionLocal()
+    try:
+        item = db.get(MailTableRunItem, item_id)
+        if item is None or item.status not in ("waiting", "running"):
+            return
+        run = db.get(MailTableRun, item.run_id)
+        cfg = run.config or {}
+        script = db.get(ErpScript, cfg.get("script_id"))
+        if script is None:
+            _finish(db, item, "failed", error="The ERP script set for this mailbox no longer exists.")
+            return
+        _wait_for_load()
+        item.status, item.started_at, item.attempts = "running", _now(), (item.attempts or 0) + 1
+        item.error = None
+        if run.status == "waiting":
+            run.status = "running"
+        db.commit()
+
+        payload = item.payload or {}
+        values = {k: str(v) for k, v in (payload.get("values") or {}).items()}
+        rows = {k: [str(x) for x in v] for k, v in (payload.get("rows") or {}).items()}
+        _branch_value(script, values)
+        steps = list(script.steps or [])
+        dry = bool(cfg.get("dry_run"))
+        if dry and cfg.get("dry_run_before_step"):
+            steps = steps[:max(0, int(cfg["dry_run_before_step"]) - 1)]
+
+        branch = branch_sessions.branch_for_job(db, script, values)
+        if branch is not None and not branch.get("missing"):
+            result = branch_sessions.play_on_branch(branch, lambda sess: play_steps(
+                script.url, None, steps, values, headless=True, rows=rows,
+                checkpoint_index=script.checkpoint_index, branch_session=sess, ai_scope="marked"))
+        else:
+            # No live branch login: the script's own login, one run at a time - a second
+            # login with the same ERP user would log the first one out.
+            with script_slot(script.id, shared_login=False):
+                result = play_steps(script.url, None, steps, values, headless=True, rows=rows,
+                                    ai_scope="marked")
+
+        item = db.get(MailTableRunItem, item_id)
+        shot = (result or {}).get("screenshot")
+        if shot:
+            try:
+                import base64
+
+                p = _dir() / f"{item.run_id}_{item.id}.png"
+                p.write_bytes(base64.b64decode(shot))
+                item.screenshot_path = str(p)
+            except Exception:  # noqa: BLE001
+                pass
+        captured = (result or {}).get("captured") or {}
+        got = ((captured.get(cfg.get("result_capture") or "") or {}).get("value") or "").strip()
+        status = (result or {}).get("status")
+        if dry:
+            if status == "ok":
+                _finish(db, item, "done", result=f"DRY RUN - stopped before step {cfg.get('dry_run_before_step') or 'end'}, nothing saved")
+            else:
+                _finish(db, item, "failed", error=_reason(result))
+        elif got:
+            _finish(db, item, "done", result=got)
+        else:
+            _finish(db, item, "failed", error=_reason(result) or "The ERP gave no job number.")
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("table run item %s failed", item_id)
+        try:
+            db.rollback()
+            item = db.get(MailTableRunItem, item_id)
+            if item is not None:
+                _finish(db, item, "failed", error=f"Could not run: {exc}"[:500])
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        db.close()
+
+
+def _reason(result: dict | None) -> str:
+    r = result or {}
+    for k in ("reason", "ai_diagnosis", "error"):
+        if r.get(k):
+            return str(r[k])[:500]
+    for line in reversed(r.get("log") or []):
+        if "FAIL" in str(line).upper() or "ALERT" in str(line).upper():
+            return str(line)[:500]
+    return ""
+
+
+def _finish(db, item, status: str, *, result: str | None = None, error: str | None = None) -> None:
+    item.status, item.finished_at = status, _now()
+    if result is not None:
+        item.result = result[:200]
+    item.error = error
+    db.commit()
+    finalize(item.run_id)
+
+
+# ---------------------------------------------------------------------------------------------
+# 4-5. every group finished -> the answer mail
+# ---------------------------------------------------------------------------------------------
+
+def finalize(run_id: str) -> None:
+    """When no group is waiting or running: set the run's status and reply (once)."""
+    from app.db.session import SessionLocal
+    from app.models.mail_table_run import MailTableRun, MailTableRunItem
+
+    with _finalize_lock:
+        db = SessionLocal()
+        try:
+            run = db.query(MailTableRun).filter(MailTableRun.id == run_id).with_for_update().first()
+            if run is None:
+                return
+            items = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run_id).all()
+            if any(i.status in ("waiting", "running") for i in items):
+                return
+            run.status = "failed" if any(i.status == "failed" for i in items) else "done"
+            db.commit()
+            if (run.config or {}).get("reply") and run.replied_at is None:
+                send_reply(db, run, items)
+        finally:
+            db.close()
+
+
+def _results(items) -> dict[str, str]:
+    out = {}
+    for i in items:
+        if i.status in ("done", "skipped") and i.result:
+            out[i.group_key] = i.result
+        elif i.status == "failed":
+            out[i.group_key] = "FAILED - " + ((i.error or "no job number").splitlines()[0])[:150]
+    return out
+
+
+def reply_parts(run, items) -> tuple[str, str, list[str], list[list[str]]]:
+    """(intro, html, headers, rows) of the answer mail."""
+    from app.core.mail_tables import norm, reply_html, result_table
+
+    cfg = run.config or {}
+    t = run.table or {"headers": [], "rows": []}
+    table = {"headers": t["headers"], "rows": t["rows"],
+             "col": {norm(c): i for i, c in enumerate(t["headers"]) if norm(c)}}
+    headers, rows = result_table(table, cfg, _results(items))
+    ok = sum(1 for i in items if i.status in ("done", "skipped"))
+    failed = sum(1 for i in items if i.status == "failed")
+    intro = (f"{cfg.get('name') or 'ERP'} entries for this mail: {ok} of {len(items)} done"
+             + (f", {failed} failed (marked FAILED below)" if failed else "") + ".")
+    if cfg.get("dry_run"):
+        intro = "DRY RUN - nothing was saved in the ERP. " + intro
+    return intro, reply_html(intro, headers, rows), headers, rows
+
+
+def _smtp_host(mailbox) -> str:
+    if (mailbox.provider or "") == "gmail":
+        return "smtp.gmail.com"
+    host = (mailbox.host or "").strip()
+    return ("smtp" + host[4:]) if host.startswith("imap") else ("smtp.zoho.com" if not host else host)
+
+
+def send_reply(db, run, items) -> None:
+    """The answer, to the sender only, from the mailbox that received the mail, as a reply
+    to it - the table in the body and as an Excel file."""
+    from app.core.mail_crypto import decrypt_secret
+    from app.core.mail_tables import reply_xlsx
+    from app.models.connected_mailbox import ConnectedMailbox
+
+    try:
+        mailbox = db.get(ConnectedMailbox, run.mailbox_id) if run.mailbox_id else None
+        if mailbox is None:
+            raise RuntimeError("the mailbox is no longer connected")
+        original = email.message_from_bytes(Path(run.eml_path).read_bytes()) if run.eml_path else None
+        to = parseaddr((original.get("Reply-To") if original else None) or run.sender or "")[1] or run.sender
+        if not to:
+            raise RuntimeError("the mail has no sender address to reply to")
+        intro, html, headers, rows = reply_parts(run, items)
+        subject = run.subject or ""
+        if not subject.lower().startswith("re:"):
+            subject = "Re: " + subject
+        msg = EmailMessage()
+        msg["From"] = mailbox.email
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid(domain=(mailbox.email.split("@")[-1] or None))
+        if run.message_id:
+            msg["In-Reply-To"] = run.message_id
+            refs = (original.get("References") if original else "") or ""
+            msg["References"] = (refs + " " + run.message_id).strip()
+        msg.set_content(intro + "\n\nThe table with the job numbers is in this mail and attached as Excel.")
+        msg.add_alternative(html, subtype="html")
+        stamp = datetime.now().strftime("%d-%m-%Y %H%M")
+        msg.add_attachment(reply_xlsx(headers, rows, sheet=run.name or "Result"),
+                           maintype="application",
+                           subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           filename=f"{run.name or 'Result'} job numbers {stamp}.xlsx")
+        password = decrypt_secret(mailbox.app_password_encrypted)
+        with smtplib.SMTP_SSL(_smtp_host(mailbox), 465, context=ssl.create_default_context(),
+                              timeout=30) as smtp:
+            smtp.login(mailbox.email, password)
+            smtp.send_message(msg)
+        run.replied_at, run.reply_error = _now(), None
+        db.commit()
+        logger.info("table run %s: reply sent to %s", run.id, to)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("table run %s: reply could not be sent", run.id)
+        db.rollback()
+        run.reply_error = str(exc)[:500]
+        db.commit()
+
+
+# ---------------------------------------------------------------------------------------------
+# screen helpers
+# ---------------------------------------------------------------------------------------------
+
+def is_stuck(item) -> bool:
+    if item.status != "running" or not item.updated_at:
+        return False
+    upd = item.updated_at if item.updated_at.tzinfo else item.updated_at.replace(tzinfo=timezone.utc)
+    return (_now() - upd).total_seconds() > STUCK_MINUTES * 60
+
+
+def retry_items(db, run, item_ids: list[str] | None = None) -> int:
+    """Put failed / stuck items back on the queue; the reply is sent again when all finish."""
+    from app.models.mail_table_run import MailTableRunItem
+
+    q = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run.id)
+    items = [i for i in q.all() if (i.status == "failed" or is_stuck(i))
+             and (not item_ids or i.id in item_ids)]
+    for i in items:
+        i.status, i.error, i.finished_at = "waiting", None, None
+    if items:
+        run.status, run.replied_at, run.reply_error = "running", None, None
+    db.commit()
+    for i in items:
+        enqueue(i.id)
+    return len(items)
+
+
+def run_out(run, items) -> dict:
+    counts: dict[str, int] = {}
+    for i in items:
+        counts[i.status] = counts.get(i.status, 0) + 1
+    stuck = sum(1 for i in items if is_stuck(i))
+    return {
+        "id": run.id, "name": run.name, "mailbox_id": run.mailbox_id, "sender": run.sender,
+        "subject": run.subject, "status": run.status, "groups_total": run.groups_total,
+        "counts": counts, "stuck": stuck, "note": run.note,
+        "dry_run": bool((run.config or {}).get("dry_run")),
+        "replied_at": run.replied_at.isoformat() if run.replied_at else None,
+        "reply_error": run.reply_error,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "updated_at": run.updated_at.isoformat() if run.updated_at else None,
+    }
+
+
+def item_out(i) -> dict:
+    p = i.payload or {}
+    return {
+        "id": i.id, "position": i.position, "group_key": i.group_key, "status": i.status,
+        "stuck": is_stuck(i), "result": i.result, "error": i.error, "attempts": i.attempts,
+        "lines": len(p.get("lines") or []), "values": p.get("values") or {}, "rows": p.get("rows") or {},
+        "has_screenshot": bool(i.screenshot_path),
+        "started_at": i.started_at.isoformat() if i.started_at else None,
+        "finished_at": i.finished_at.isoformat() if i.finished_at else None,
+    }
+
+
+def config_summary(cfg: dict | None) -> str:
+    return json.dumps(clean_config(cfg) or {}, ensure_ascii=False)

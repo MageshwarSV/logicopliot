@@ -1,0 +1,201 @@
+"""Read a table out of a mail's body, group its rows, and build the table that goes back.
+
+Used by "Mail table → ERP" (app/core/mail_table_runs.py), first for Ex-Bond checklist mails.
+Nothing here knows about Ex-Bond: the columns, the grouping column and the result column all
+come from the mailbox's table_run_config.
+
+  find_table   the first table in the mail (newest reply first) that has every configured
+               column. Headings are compared without case, spaces or punctuation, so
+               "WH.BOE NO", "WH.BOE\\nNO" and "Wh Boe No" are the same column.
+  fill_down    a blank cell in a group-level column means "same as the line above": one BOE
+               with three part numbers is written as one BOE number and two blank lines.
+  group_rows   one group per value of the grouping column, in the order the mail lists them.
+  reply_html / reply_xlsx   the mail's own table with the result column added (or filled in,
+               when the mail already had it), result on each group's first line.
+"""
+from __future__ import annotations
+
+import io
+import re
+from html import escape
+from html.parser import HTMLParser
+
+
+def norm(text: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+class _Tables(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables: list[list[list[str]]] = []
+        self._stack: list[list[list[str]]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+        self._span = 1
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            t: list[list[str]] = []
+            self._stack.append(t)
+            self.tables.append(t)
+        elif tag == "tr" and self._stack:
+            self._row = []
+        elif tag in ("td", "th") and self._row is not None:
+            self._cell = []
+            try:
+                self._span = max(1, min(20, int(dict(attrs).get("colspan") or 1)))
+            except ValueError:
+                self._span = 1
+        elif tag == "br" and self._cell is not None:
+            self._cell.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self._cell is not None and self._row is not None:
+            text = re.sub(r"\s+", " ", "".join(self._cell)).strip()
+            self._row.append(text)
+            self._row.extend([""] * (self._span - 1))
+            self._cell = None
+        elif tag == "tr" and self._row is not None and self._stack:
+            if any(c for c in self._row):
+                self._stack[-1].append(self._row)
+            self._row = None
+        elif tag == "table" and self._stack:
+            self._stack.pop()
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def html_tables(html: str) -> list[list[list[str]]]:
+    p = _Tables()
+    p.feed(html or "")
+    return [t for t in p.tables if len(t) >= 2]
+
+
+def find_table(html: str, needed: list[str]) -> dict | None:
+    """{"headers": [...], "rows": [[...]], "col": {norm(heading): index}} of the first table
+    having every needed column (heading row = the first row holding them all), or None."""
+    want = [norm(c) for c in needed if norm(c)]
+    for t in html_tables(html):
+        for h_idx, row in enumerate(t[:5]):
+            col = {norm(c): i for i, c in enumerate(row) if norm(c)}
+            if all(w in col for w in want):
+                width = len(row)
+                rows = [(r + [""] * width)[:width] for r in t[h_idx + 1:]]
+                rows = [r for r in rows if any(c.strip() for c in r)]
+                return {"headers": row, "rows": rows, "col": col}
+    return None
+
+
+def fill_down(table: dict, columns: list[str]) -> list[list[str]]:
+    """Rows with blank cells of these columns copied from the line above."""
+    idx = [table["col"][norm(c)] for c in columns if norm(c) in table["col"]]
+    out, last = [], {}
+    for r in table["rows"]:
+        r = list(r)
+        for i in idx:
+            if r[i].strip():
+                last[i] = r[i]
+            elif i in last:
+                r[i] = last[i]
+        out.append(r)
+    return out
+
+
+def group_rows(table: dict, cfg: dict) -> list[dict]:
+    """One group per value of cfg["group_by"], in mail order:
+    {"key", "lines": [row indexes], "values": {field: first line's value} for group-level
+    columns, "rows": {field: [every line's value]} for per-line columns, "existing": result
+    already written in the mail for it (then it is skipped - never entered twice)}."""
+    cols = cfg.get("columns") or []
+    group_by = cfg.get("group_by") or ""
+    group_cols = [group_by] + [c["column"] for c in cols if not c.get("per_line")]
+    filled = fill_down(table, group_cols)
+    gi = table["col"].get(norm(group_by))
+    ri = table["col"].get(norm(cfg.get("result_column") or ""))
+    groups: dict[str, dict] = {}
+    for n, r in enumerate(filled):
+        key = (r[gi] if gi is not None else "").strip()
+        if not key:
+            continue
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {"key": key, "lines": [], "values": {}, "rows": {}, "existing": ""}
+            for c in cols:
+                i = table["col"].get(norm(c["column"]))
+                if i is not None and not c.get("per_line"):
+                    g["values"][c.get("field") or c["column"]] = r[i].strip()
+        g["lines"].append(n)
+        for c in cols:
+            i = table["col"].get(norm(c["column"]))
+            if i is not None and c.get("per_line"):
+                g["rows"].setdefault(c.get("field") or c["column"], []).append(r[i].strip())
+        if ri is not None and table["rows"][n][ri].strip() and not g["existing"]:
+            g["existing"] = table["rows"][n][ri].strip()
+    return list(groups.values())
+
+
+def result_table(table: dict, cfg: dict, results: dict[str, str]) -> tuple[list[str], list[list[str]]]:
+    """The mail's own table (as written - continuation lines stay blank) with the result column
+    added or filled in; each group's result on its first line."""
+    headers = list(table["headers"])
+    rcol = cfg.get("result_column") or "RESULT"
+    ri = table["col"].get(norm(rcol))
+    if ri is None:
+        headers.append(rcol)
+    gi = table["col"].get(norm(cfg.get("group_by") or ""))
+    filled = fill_down(table, [cfg.get("group_by") or ""])
+    rows, seen = [], set()
+    for n, r in enumerate(table["rows"]):
+        r = list(r)
+        key = filled[n][gi].strip() if gi is not None else ""
+        val = results.get(key, "") if key and key not in seen else ""
+        if key:
+            seen.add(key)
+        if ri is None:
+            r.append(val)
+        elif val:
+            r[ri] = val
+        rows.append(r)
+    return headers, rows
+
+
+def reply_html(intro: str, headers: list[str], rows: list[list[str]]) -> str:
+    th = "".join(f'<th style="border:1px solid #9aa5b1;padding:4px 8px;background:#dbe8f3">{escape(h)}</th>'
+                 for h in headers)
+    trs = "".join(
+        "<tr>" + "".join(f'<td style="border:1px solid #9aa5b1;padding:4px 8px">{escape(c)}</td>' for c in r)
+        + "</tr>" for r in rows)
+    return (f'<div style="font-family:Calibri,Arial,sans-serif;font-size:13px">'
+            f"<p>{escape(intro)}</p>"
+            f'<table style="border-collapse:collapse;font-size:12px"><tr>{th}</tr>{trs}</table>'
+            f"<p>The same table is attached as an Excel file.</p></div>")
+
+
+def reply_xlsx(headers: list[str], rows: list[list[str]], sheet: str = "Result") -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Border, Font, PatternFill, Side
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet[:31]
+    thin = Side(style="thin", color="9AA5B1")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    ws.append(headers)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="DBE8F3")
+        c.border = box
+    for r in rows:
+        ws.append(r)
+    for row in ws.iter_rows(min_row=2):
+        for c in row:
+            c.border = box
+    for i, h in enumerate(headers, 1):
+        width = max([len(str(h))] + [len(str(r[i - 1])) for r in rows if i - 1 < len(r)])
+        ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = min(40, width + 2)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

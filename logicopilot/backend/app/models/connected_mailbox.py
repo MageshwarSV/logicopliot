@@ -46,3 +46,8 @@ class ConnectedMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Subjects of mails this mailbox receives that are NOT pre-alerts (Ex-Bond checklist
     # approvals). A mail whose subject matches one is set aside - no job - see app/core/exbond.py.
     exbond_subjects: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    # "Mail table → ERP" (Ex-Bond): what to do with the table of a mail set aside by
+    # exbond_subjects - which ERP script to run per group, how the columns map to its fields,
+    # reply on/off, dry run. None = only set the mail aside. See app/core/mail_table_runs.py.
+    table_run_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
