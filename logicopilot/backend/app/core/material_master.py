@@ -354,6 +354,18 @@ def start_background_parse(group_id: str) -> None:
                 marker.unlink(missing_ok=True)
             except OSError:
                 pass
+        # The row-by-row copy too (CTH Master page, and a Combined Description built from the
+        # CTH Master - cth_master_pick), when it is older than this sheet: a CTH changed on a job
+        # right after an upload then finds the rows ready instead of waiting for them.
+        try:
+            from app.core import cth_master_rows
+
+            sheet, rows_file = master_path(group_id), cth_master_rows._rows_file(group_id)
+            if sheet.exists() and (not rows_file.exists()
+                                   or rows_file.stat().st_mtime < sheet.stat().st_mtime):
+                cth_master_rows.start_rows_build(group_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("could not start reading the CTH dump's rows for %s", group_id)
 
     threading.Thread(target=_run, daemon=True, name=f"material-master-parse-{group_id}").start()
 

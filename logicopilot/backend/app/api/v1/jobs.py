@@ -10452,7 +10452,8 @@ def rebuild_party_composites(db: Session, job: Job) -> int:
         pieces_cfg, separators_cfg = _effective_composite_config(db, job, cf)
         if not pieces_cfg:
             continue
-        piece_values = {p: _per_line_values(db, job, p) for p in pieces_cfg if isinstance(p, str)}
+        piece_values, _ready = _composite_piece_values(
+            db, job, pieces_cfg, lambda label: _per_line_values(db, job, label), wait=True)
         for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
                                                  JobFieldValue.custom_field_id == cf.id,
                                                  JobFieldValue.row_index.isnot(None)).all():
@@ -10466,6 +10467,114 @@ def rebuild_party_composites(db: Session, job: Job) -> int:
         db.flush()
         logger.info("job %s: Combined Description rebuilt with the ERP party's format (%d line(s))",
                     job.reference, changed)
+    return changed
+
+
+# The boxes a line's CTH is read from, the answer box first: "CTH" feeds the ERP's CTH / RITC
+# columns, "Dump CTH Number" is the customer-master box that flows into it.
+_CTH_LABELS = ("CTH", "Dump CTH Number")
+
+
+def _cth_key_label(db: Session, group_id: str) -> str:
+    """The line field this template's CTH lookup is keyed on (Air Import: "Customer Part code")."""
+    from app.models.custom_field import CustomField
+
+    for c in db.query(CustomField).filter(CustomField.group_id == group_id, CustomField.kind == "lookup",
+                                          CustomField.per_row.is_(True)).all():
+        if c.label_name in _CTH_LABELS and (c.lookup_key_label or "").strip():
+            return c.lookup_key_label.strip()
+    return ""
+
+
+def _master_piece_values(db: Session, job: Job, read, wait: bool) -> tuple[dict[str, dict], bool]:
+    """Per line, the part code and description of the CTH Master row behind the line's CTH - the
+    Combined Description pieces cth_master_pick.PART_PIECE / DESC_PIECE (4S, Nokia Air Import,
+    2026-12-08). A line no row fits keeps its own part code and the invoice's description. The
+    second value is False when the CTH Master's rows were not ready (wait=False only) - every line
+    then has its own values."""
+    from app.core import cth_master_pick as pick
+    from app.core.material_master import material_from
+
+    key_label = _cth_key_label(db, job.group_id)
+    materials = read("item_material_code")
+    codes = (read(key_label) if key_label else {}) or materials
+    descs = read("product_description")
+    cths = [read(label) for label in _CTH_LABELS]
+    index = pick.row_index(job.group_id, wait=wait)
+    parts_out: dict = {}
+    descs_out: dict = {}
+    for key in set(descs) | set(codes) | set(materials):
+        desc = descs.get(key, "")
+        code = codes.get(key, "")
+        cth = next((c[key] for c in cths if (c.get(key) or "").strip()), "")
+        hit = pick.pick_row(index, [material_from(code, desc), materials.get(key, "")], cth, [desc])
+        parts_out[key], descs_out[key] = hit or ((code or materials.get(key, "")).strip(), desc)
+    return {pick.PART_PIECE: parts_out, pick.DESC_PIECE: descs_out}, index is not None
+
+
+def _composite_piece_values(db: Session, job: Job, pieces_cfg: list, read,
+                            wait: bool = True) -> tuple[dict[str, dict], bool]:
+    """Every field piece's value per line, for building a composite: the field itself, except the
+    two CTH Master pieces, which are worked out from the line's CTH (_master_piece_values). The
+    second value is False only when a CTH Master piece is used and its rows were not ready."""
+    from app.core.cth_master_pick import PIECES
+
+    labels = {p for p in pieces_cfg if isinstance(p, str)}
+    values = {label: read(label) for label in labels if label not in PIECES}
+    ready = True
+    if labels & set(PIECES):
+        master, ready = _master_piece_values(db, job, read, wait)
+        values.update(master)
+    return values, ready
+
+
+def rebuild_master_composites(db: Session, job: Job, lines: set, user=None) -> int:
+    """A person changed the CTH on these lines ((set, line) keys): their Combined Description is
+    worked out again from the CTH Master - the part code and description of the row behind the
+    NEW CTH (4S, 2026-12-08: "if the user changes the CTH, analyse it and enter the correct part
+    code and description"). Only a composite whose format uses the CTH Master pieces. A
+    description typed by hand on such a line is replaced too, and that edit is recorded - the CTH
+    it was typed for has just changed. Leaves everything as it was while the CTH Master's rows are
+    still being read. Flushes, does not commit. Returns how many lines changed."""
+    from app.core import field_edits
+    from app.core.cth_master_pick import PIECES
+    from app.models.custom_field import CustomField
+
+    if not lines:
+        return 0
+    changed = 0
+    for cf in db.query(CustomField).filter(CustomField.group_id == job.group_id,
+                                           CustomField.kind == "composite",
+                                           CustomField.per_row.is_(True)).all():
+        pieces_cfg, separators_cfg = _effective_composite_config(db, job, cf)
+        if not any(isinstance(p, str) and p in PIECES for p in pieces_cfg):
+            continue
+        piece_values, ready = _composite_piece_values(
+            db, job, pieces_cfg, lambda label: _per_line_values(db, job, label), wait=False)
+        if not ready:
+            logger.warning("job %s: CTH changed while the CTH Master is still being read - %s "
+                           "left as it was", job.reference, cf.label_name)
+            continue
+        for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
+                                                 JobFieldValue.custom_field_id == cf.id,
+                                                 JobFieldValue.row_index.isnot(None)).all():
+            key = ((fv.set_index or 1), fv.row_index)
+            if key not in lines:
+                continue
+            value = _join_composite_pieces(
+                [_composite_piece_value(p, piece_values, key) for p in pieces_cfg], separators_cfg, pieces_cfg)
+            shown = fv.corrected_value if fv.corrected_value is not None else (fv.extracted_value or "")
+            if shown == value and (fv.extracted_value or "") == value:
+                continue
+            if fv.corrected_value is not None:
+                field_edits.record(db, fv, shown, value, user, source="cth")
+                fv.corrected_value = None
+            fv.extracted_value = value
+            changed += 1
+    if changed:
+        db.flush()
+        logger.info("job %s: CTH changed - Combined Description taken from the CTH Master again "
+                    "(%d line(s))", job.reference, changed)
     return changed
 
 
@@ -12127,8 +12236,7 @@ def run_extraction(
                 # pieces/separators used come from this job's own consignee if that consignee
                 # has a configured format - see _effective_composite_config.
                 pieces_cfg, separators_cfg = _effective_composite_config(db, job, cf)
-                field_labels = [p for p in pieces_cfg if isinstance(p, str)]
-                piece_values = {label: _line_values(label) for label in field_labels}
+                piece_values, _ready = _composite_piece_values(db, job, pieces_cfg, _line_values, wait=True)
                 for key in line_keys:
                     pieces = [_composite_piece_value(p, piece_values, key) for p in pieces_cfg]
                     looked_up[key] = _join_composite_pieces(pieces, separators_cfg, pieces_cfg)
@@ -13255,6 +13363,7 @@ def carry_across_rows(
     sync_ids = _synced_partner_ids(db, cf)
     previous = (payload.previous or "").strip()
     written = 0
+    written_lines: set = set()
     # Indian Customs Tariff (template switch on): a typed code must be a tariff code; a picked
     # side whose code is not in the tariff is skipped on that line, and the lines are reported.
     from app.core.customs_tariff import active_codes, clean_cth
@@ -13339,7 +13448,17 @@ def carry_across_rows(
         for target in targets:
             _apply_correction(db, target, value)
         written += 1
+        written_lines.add(((primary.set_index or 1), primary.row_index))
 
+    # A CTH carried or ticked onto these lines: their Combined Description follows it when it is
+    # built from the CTH Master (see rebuild_master_composites). A failure keeps the CTHs saved.
+    labels = {cf.label_name} | {c.label_name for c in (db.get(CustomField, sid) for sid in sync_ids) if c}
+    if written_lines and labels & set(_CTH_LABELS):
+        try:
+            with db.begin_nested():
+                rebuild_master_composites(db, job, written_lines, user)
+        except Exception:  # noqa: BLE001
+            logger.exception("job %s: Combined Description after a CTH change failed", job.reference)
     db.commit()
     out: dict = {"rows_written": written}
     if not_in_tariff:
@@ -13454,6 +13573,14 @@ def correct_field_value(
         _sync_port_country(db, job_for_rules, changed_label=fv.label_name)
     # ... and a field an Excel column's default_by sets from this one (Reward Item from Scheme Code).
     _apply_default_by(db, job_for_rules, changed_label=fv.label_name)
+    # ... and a Combined Description built from the CTH Master row behind this line's CTH - a new
+    # CTH can be a different row (see rebuild_master_composites). A failure keeps the CTH saved.
+    if fv.row_index is not None and fv.label_name in _CTH_LABELS:
+        try:
+            with db.begin_nested():
+                rebuild_master_composites(db, job_for_rules, {((fv.set_index or 1), fv.row_index)}, user)
+        except Exception:  # noqa: BLE001
+            logger.exception("job %s: Combined Description after a CTH change failed", job_for_rules.reference)
     # A required field cleared takes every field that depends on it with it (MAWB Number
     # emptied -> MAWB Date emptied) - see _enforce_requires_value_of.
     if fv.row_index is None and (not saved.strip() or _SAYS_NONE.match(saved)):
@@ -13675,8 +13802,12 @@ def _recompute_per_row_custom_field(
             pieces_cfg, separators_cfg = composite_pieces_override, composite_separators_override
         else:
             pieces_cfg, separators_cfg = _effective_composite_config(db, job, cf)
-        field_labels = [p for p in pieces_cfg if isinstance(p, str)]
-        piece_values = {label: _row_values(label) for label in field_labels}
+        # A request: the CTH Master pieces use its rows only if already read (never a 30 s parse
+        # here); not ready -> each line's own part code and description, and a read is started.
+        piece_values, ready = _composite_piece_values(db, job, pieces_cfg, _row_values, wait=False)
+        if not ready:
+            logger.warning("job %s: %s recomputed before the CTH Master was read - lines keep "
+                           "their own part code and description", job.reference, cf.label_name)
         for key in line_keys:
             pieces = [_composite_piece_value(p, piece_values, key) for p in pieces_cfg]
             computed[key] = _join_composite_pieces(pieces, separators_cfg, pieces_cfg)
@@ -13922,6 +14053,13 @@ def _available_composite_labels(db: Session, group_id: str, exclude_label: str |
         if c.per_row and (c.kind in ("lookup", "composite") or c.paired_custom_field_id)
     ]
     available = sorted(set(mark_labels) | set(field_labels))
+    # The part code and description of the CTH Master row behind each line's CTH - offered when
+    # the template has a CTH Master (see cth_master_pick).
+    from app.core.cth_master_pick import PIECES
+    from app.core.material_master import master_path
+
+    if master_path(group_id).exists():
+        available += [p for p in PIECES if p not in available]
     if exclude_label:
         # A composite field can't usefully combine ITSELF - offering its own label as a
         # choosable piece would let someone build a circular reference.
@@ -13954,6 +14092,16 @@ def _composite_sample_rows(
     different fields without a round trip per edit. Most recent jobs first."""
     from sqlalchemy import func
 
+    from app.core import cth_master_pick as pick
+
+    # The CTH Master pieces are worked out from the line's part code, CTH and description, so
+    # those are read too when one of them is asked for.
+    master_pieces = bool(set(field_labels) & set(pick.PIECES))
+    key_label = _cth_key_label(db, group_id) if master_pieces else ""
+    if master_pieces:
+        field_labels = list(field_labels) + [
+            label for label in ("product_description", "item_material_code", key_label, *_CTH_LABELS)
+            if label and label not in field_labels]
     job_ids = [
         jid for (jid,) in (
             db.query(Job.id)
@@ -13982,6 +14130,19 @@ def _composite_sample_rows(
     # Most recently extracted rows first - job_ids is already newest-job-first, and dict
     # insertion order follows the query's own row order within that.
     out = [v for v in rows_by_key.values() if v][:limit]
+    # The CTH Master pieces, worked out for each sample line the way a job does - only from rows
+    # already read (a request never parses the sheet); not read yet -> left out of the preview.
+    if master_pieces and out:
+        index = pick.row_index(group_id, wait=False)
+        if index is not None:
+            for row in out:
+                desc = row.get("product_description", "")
+                code = row.get(key_label, "") if key_label else ""
+                cth = next((row[label] for label in _CTH_LABELS if row.get(label)), "")
+                hit = pick.pick_row(index, [code or row.get("item_material_code", ""),
+                                            row.get("item_material_code", "")], cth, [desc])
+                part, text = hit or ((code or row.get("item_material_code", "")), desc)
+                row[pick.PART_PIECE], row[pick.DESC_PIECE] = part, text
     return out
 
 
