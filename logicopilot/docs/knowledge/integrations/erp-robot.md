@@ -115,6 +115,10 @@ submit.
   its own Sum of Match Quantity, whatever order the grid lists them in (`_row_fill_pairs`,
   `_row_fill_all`). `row_tick` also ticks each matched row's checkbox (set, never toggled). A
   part number with no row in the grid stops the step - the entry never goes ahead half-done.
+  **Recorder:** the **▦ Fill in same row** button (next to Search & Click) sets it up - the
+  field that finds the row, the column heading (typed: clicking a grid heading can sort it), the
+  field whose value is typed, tick yes/no, and examples (`;` between lines) that it performs on
+  the live screen at once. The settings stay editable in the step's edit panel.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did
