@@ -134,6 +134,9 @@ def snapshot() -> dict:
                extract_queue.PROCESSING_KEY, now),
         _queue(client, "erp", "ERP entry", erp_redis_queue.QUEUE_KEY,
                erp_redis_queue.PROCESSING_KEY, now),
+        # Mail table → ERP (Ex-Bond): one item per BOE (app/core/mail_table_runs.py)
+        _queue(client, "tablerun", "Mail table → ERP (Ex-Bond)", "tablerun:queue",
+               "tablerun:processing", now),
         # Learning from the ERP (one lane today): it waits for its hours on purpose, so it never
         # raises the "waited too long" or "no workers" warnings below.
         {**_queue(client, "learn", "Learning (ERP)",

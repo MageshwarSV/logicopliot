@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import * as emailPullerApi from "../../api/emailPullerMailboxes";
+import { TableRunSetup } from "./TableRunSetup";
 
 /** Email Puller > a mailbox's drawer: the subjects of mails that are NOT pre-alerts (Ex-Bond
  *  checklist approvals). A mail whose subject matches one, or almost matches, is set aside -
@@ -100,6 +101,8 @@ export function ExbondDrawer({
           ))}
         </ul>
       )}
+
+      <TableRunSetup mailbox={mailbox} onSaved={onSaved} />
 
       <div className="max-w-3xl">
         <p className="mb-1.5 text-xs font-medium text-slate-700">Last mails set aside as Ex-Bond</p>

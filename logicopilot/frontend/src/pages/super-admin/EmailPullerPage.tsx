@@ -16,6 +16,7 @@ import type { MailProvider } from "../../types/auth";
 import type { Tenant } from "../../types/tenant";
 import { HeldEmailsCard } from "./HeldEmailsCard";
 import { ExbondDrawer } from "./ExbondDrawer";
+import { MailTableRunsCard } from "./MailTableRunsCard";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 const PROVIDER_LABEL: Record<string, string> = { gmail: "Google", zoho: "Zoho" };
@@ -273,6 +274,8 @@ export function EmailPullerPage() {
           </p>
         )}
       </Card>
+
+      <MailTableRunsCard />
 
       <HeldEmailsCard />
 

@@ -1,5 +1,6 @@
 import { apiClient } from "./client";
 import type { MailProvider } from "../types/auth";
+import type { TableRunConfig } from "./mailTableRuns";
 
 export interface ConnectedMailbox {
   id: string;
@@ -12,6 +13,8 @@ export interface ConnectedMailbox {
   paused: boolean;
   /** Subjects of mails that are not pre-alerts (Ex-Bond) - never made into jobs. */
   exbond_subjects: string[];
+  /** Mail table → ERP setup for those mails; null = only set them aside. */
+  table_run_config: TableRunConfig | null;
 }
 
 /** A mail set aside as Ex-Bond (no job made). */
@@ -47,7 +50,10 @@ export async function connectMailbox(payload: {
  *  automatically if the tenant actually changed (a template belongs to one tenant). */
 export async function updateMailbox(
   mailboxId: string,
-  payload: { tenant_id?: string | null; group_id?: string | null; paused?: boolean; exbond_subjects?: string[] },
+  payload: {
+    tenant_id?: string | null; group_id?: string | null; paused?: boolean;
+    exbond_subjects?: string[]; table_run_config?: TableRunConfig | null;
+  },
 ): Promise<ConnectedMailbox> {
   const { data } = await apiClient.patch<ConnectedMailbox>(`/email-puller/mailboxes/${mailboxId}`, payload);
   return data;

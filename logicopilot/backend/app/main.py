@@ -354,6 +354,14 @@ def create_app() -> FastAPI:
                     branch_sessions.start()
                 except Exception:  # noqa: BLE001
                     logging.getLogger(__name__).exception("could not start the branch logins")
+                # Mail table → ERP (Ex-Bond) groups: their own queue and workers, after the
+                # branch logins so a group finds its branch's login coming up.
+                try:
+                    from app.core import mail_table_runs
+
+                    mail_table_runs.start()
+                except Exception:  # noqa: BLE001
+                    logging.getLogger(__name__).exception("could not start the mail table queue")
             # Then everything the previous process was in the middle of - extractions and ERP
             # runs - back in its queue, oldest first. After start(), so Redis has already put
             # back its own reserved items and nothing is queued twice.

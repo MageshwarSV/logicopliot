@@ -108,6 +108,36 @@ identifying values (consignee, IE code, GSTIN …). If nothing matches, or more 
 template matches, the mail goes to **Pending Mail** so a Super Admin can choose the template
 by hand.
 
+## Mail table → ERP (Ex-Bond runs, since 9 Dec 2026)
+
+A mail set aside as Ex-Bond can have its **table entered into the ERP**, then answered - never a
+Cargora job. Set up per mailbox: Email Puller → the mailbox's drawer → *Enter the mail's table
+into the ERP* (`ConnectedMailbox.table_run_config`).
+
+1. **Read the table.** The first table in the mail (newest reply first) that has every configured
+   column. Headings match without case, spaces or punctuation. A blank cell in a group-level
+   column = same as the line above (one BOE with three part numbers).
+2. **Group** by one column (WH.BOE NO). Each group = one ERP run. Group-level columns become its
+   values (BE No, Custom House), per-line columns its lines (Part No, Sum of Match Quantity) - the
+   script's *Fill in same row* step ticks and fills every line. A group the mail already carries a
+   result for is **skipped**, never entered twice.
+3. **Own queue** (`tablerun:queue`, in-process without Redis), so Ex-Bond mails never hold up
+   pre-alerts; interrupted groups go back on the queue at restart.
+4. **One tab per group.** On the branch's live login when there is one (up to its *max tabs* at
+   once); otherwise on the script's own login, **one at a time** (a second login with the same ERP
+   user logs the first out). A busy server is waited out before a new group starts. The branch
+   comes from the script's own first AI rule (the login branch from the Custom House).
+5. **Result** = the value the script reads (`ERP_Job_No`). **Dry run** stops before a chosen step
+   (the ERP Save), so a test never files an entry; the reply then says DRY RUN.
+6. **Reply** when every group has finished: to the **sender only**, from the same mailbox, threaded
+   as a reply - the mail's own table with the result column (EXBOND JOB NO) added, a failed group
+   marked *FAILED - reason*; in the body and as an Excel file.
+
+**Super Admin → Email Puller → Ex-Bond runs** lists every run (waiting / running / done / failed),
+its BOEs with job numbers, errors and the last ERP screen, groups **stuck** (running, no change for
+20 min), and *Run failed / stuck BOEs again* (the reply is sent again with the whole table) and
+*Send the reply again*.
+
 ## How it works - Smart Upload
 1. The operator drops one or more files on a job (`smart_upload`). Files are sent **together in
    one request**, so the classifier can weigh them against each other (for example, three
@@ -191,6 +221,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 | Smart Upload | `api/v1/jobs.py` - `smart_upload`, `_classify_and_place_files` |
 | Mailbox management | `api/v1/email_puller_mailboxes.py`; screen `frontend/src/pages/super-admin/EmailPullerPage.tsx` |
 | Ex-Bond mails | `core/exbond.py` (matching), `email_puller._exbond_hit`; drawer `pages/super-admin/ExbondDrawer.tsx` |
+| Mail table → ERP | `core/mail_tables.py` (read / group / reply table), `core/mail_table_runs.py` (runs, queue, reply); API `api/v1/mail_table_runs.py`; screens `pages/super-admin/TableRunSetup.tsx`, `MailTableRunsCard.tsx` |
 | Screens | `pages/jobs/DuplicateEmailsPage.tsx`, `pages/jobs/HeldPasswordPanel.tsx`, `pages/super-admin/PendingMailPage.tsx`, `pages/super-admin/HeldEmailsCard.tsx`, `pages/tenant-admin/ZipPasswordsPage.tsx` |
 
 ## Settings
@@ -199,6 +230,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 - Per template (Document Processing / Template Settings): `prealert_shipments`, `auto_extract`,
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
 - Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
+- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map, result column, reply, dry run).
 
 ## Design decisions
 - **Harvest then process.** Fetching is cheap and runs one thread per mailbox. The expensive

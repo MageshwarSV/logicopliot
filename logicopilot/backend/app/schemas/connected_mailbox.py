@@ -16,6 +16,8 @@ class ConnectedMailboxOut(BaseModel):
     paused: bool
     # Ex-Bond subjects - mails matching one never become jobs (app/core/exbond.py).
     exbond_subjects: list[str] = []
+    # Mail table → ERP setup for those mails (app/core/mail_table_runs.py); None = set aside only.
+    table_run_config: dict | None = None
 
     @field_validator("exbond_subjects", mode="before")
     @classmethod
@@ -48,3 +50,5 @@ class UpdateMailboxIn(BaseModel):
     paused: bool | None = None
     # The whole list, replacing the saved one (app/core/exbond.clean_phrases tidies it).
     exbond_subjects: list[str] | None = None
+    # The whole Mail table → ERP setup, replacing the saved one (cleaned by clean_config).
+    table_run_config: dict | None = None

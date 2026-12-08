@@ -1988,8 +1988,24 @@ def _process_one_message(
                     f"Ex-Bond mail on {mail_email or 'the shared inbox'} - subject matches "
                     f"\"{hit}\". Not a pre-alert: no job made.",
                     group_id=single_group.id if single_group is not None else None)
+            # Mail table → ERP (app/core/mail_table_runs.py): when this mailbox is set up to
+            # enter the mail's table into the ERP, the groups are queued now. Never a Cargora job.
+            run_id = None
+            try:
+                from app.core.mail_table_runs import create_from_mail
+                from app.models.connected_mailbox import ConnectedMailbox
+
+                mb = (db.query(ConnectedMailbox).filter(ConnectedMailbox.email == mail_email).first()
+                      if mail_email else None)
+                if mb is not None:
+                    run_id = create_from_mail(db, mb, mid, sender, subject, raw)
+            except Exception:  # noqa: BLE001 - the mail stays set aside either way
+                logger.exception("could not queue the table of Ex-Bond mail %s", mid[:60])
+                db.rollback()
             return {"from": sender, "subject": subject, "matched": None,
-                    "reason": "Ex-Bond mail - not a pre-alert, no job made", "exbond": True}
+                    "reason": "Ex-Bond mail - not a pre-alert, no job made"
+                              + ("; its table is queued for the ERP" if run_id else ""),
+                    "exbond": True, "table_run_id": run_id}
 
     # ---- one pre-alert covering several shipments? (app/core/prealert_shipments.py)
     #

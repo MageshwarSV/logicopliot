@@ -135,6 +135,18 @@ def update_mailbox(
 
         mb.exbond_subjects = clean_phrases(updates["exbond_subjects"] or [])
 
+    if "table_run_config" in updates:
+        from app.core.mail_table_runs import clean_config
+        from app.models.erp_script import ErpScript
+
+        cfg = clean_config(updates["table_run_config"])
+        if cfg and cfg.get("script_id") and db.get(ErpScript, cfg["script_id"]) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ERP script not found")
+        if cfg and cfg["enabled"] and not cfg.get("script_id"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Pick the ERP script to run before switching it on.")
+        mb.table_run_config = cfg
+
     db.commit()
     db.refresh(mb)
     return _with_names(db, mb)
