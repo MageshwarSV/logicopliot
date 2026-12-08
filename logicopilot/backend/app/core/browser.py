@@ -1103,7 +1103,7 @@ def _row_selector(page, frames: list | None, text: str) -> str | None:
     return None
 
 
-_ROW_CELL_JS = r"""([key, column, token]) => {
+_ROW_CELL_JS = r"""(_body, [key, column, token]) => {
   const norm = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const k = norm(key), c = norm(column);
   if (!k || !c) return 'no key or column';
