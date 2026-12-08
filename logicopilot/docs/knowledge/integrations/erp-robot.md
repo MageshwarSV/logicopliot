@@ -124,6 +124,10 @@ submit.
   field that finds the row, the column heading (typed: clicking a grid heading can sort it), the
   field whose value is typed, tick yes/no, and examples (`;` between lines) that it performs on
   the live screen at once. The settings stay editable in the step's edit panel.
+- **A success check is never skipped as optional** (since 9 Dec 2026). Marked optional or not, the
+  success-check step (e.g. reading the job number after Save) waits like a required step - given the
+  optional few-second look on a page still settling after Save, it failed six Ex-Bond entries that
+  had in fact been saved.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did

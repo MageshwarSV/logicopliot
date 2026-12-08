@@ -88,6 +88,29 @@ def send_reply_again(run_id: str, db: Session = Depends(get_db),
             "reply_error": run.reply_error}
 
 
+class ResultIn(BaseModel):
+    result: str
+
+
+@router.post("/items/{item_id}/result")
+def set_item_result(item_id: str, payload: ResultIn, db: Session = Depends(get_db),
+                    _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """The job number typed in by hand (read off the ERP) - for a group marked "check ERP"
+    or failed. The answer mail goes again with it once nothing is left running."""
+    from app.core.mail_table_runs import item_out, set_result
+
+    item = db.get(MailTableRunItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+    if not payload.result.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enter the job number.")
+    if item.status in ("waiting", "running"):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This group is still running.")
+    set_result(db, item, payload.result)
+    db.refresh(item)
+    return item_out(item)
+
+
 @router.get("/items/{item_id}/screenshot")
 def item_screenshot(item_id: str, db: Session = Depends(get_db),
                     _: User = Depends(require_role(SUPER_ADMIN))):

@@ -128,7 +128,10 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    once); otherwise on the script's own login, **one at a time** (a second login with the same ERP
    user logs the first out). A busy server is waited out before a new group starts. The branch
    comes from the script's own first AI rule (the login branch from the Custom House).
-5. **Result** = the value the script reads (`ERP_Job_No`). **Dry run** stops before a chosen step
+5. **Result** = the value the script reads (`ERP_Job_No`). A group that ran everything up to that read
+   (Save included) but got no number back is **check ERP**, not failed: it may well be saved, so it is
+   never filed again by *Run failed / stuck again* - only by its own *Run again – not in ERP*. Its job
+   number can be typed in by hand (*Save job no*), which marks it done and sends the reply again. **Dry run** stops before a chosen step
    (the ERP Save), so a test never files an entry; the reply then says DRY RUN.
 6. **Reply** when every group has finished: to the **sender only** (or to the setup's *Send replies to*
    address when filled in - for testing), from the same mailbox, threaded

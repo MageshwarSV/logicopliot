@@ -106,6 +106,12 @@ export async function resendTableRunReply(id: string): Promise<{ replied_at: str
   return data;
 }
 
+/** The job number typed in by hand (read off the ERP) for a "check ERP" or failed group. */
+export async function setTableRunItemResult(itemId: string, result: string): Promise<TableRunItem> {
+  const { data } = await apiClient.post(`/email-puller/table-runs/items/${itemId}/result`, { result });
+  return data;
+}
+
 /** The last screen of a group's run, as a blob URL to show. */
 export async function tableRunScreenshot(itemId: string): Promise<string> {
   const { data } = await apiClient.get(`/email-puller/table-runs/items/${itemId}/screenshot`, { responseType: "blob" });
