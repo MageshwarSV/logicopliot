@@ -10,8 +10,9 @@ alone, says which row the goods are, and a changed CTH can mean a different row.
 Two Combined Description pieces read it: PART_PIECE and DESC_PIECE. A line is matched:
   1. to its own part's row, when that row carries the line's CTH (or the line has no CTH yet);
   2. else to a variant of the same part (the code before ".xx") carrying the CTH;
-  3. else to the row carrying the CTH whose description is closest to the line's own, if at
-     least SIMILAR alike.
+  3. else - only for a part the CTH Master has, whose CTH was changed away from its own rows -
+     to the row carrying the CTH whose description is closest to the line's own, if at least
+     SIMILAR alike.
 Nothing fits -> None, and the caller keeps the line's own part code and description.
 
 4S, Flextronics Air Import (2026-12-08): "based on the HSN code the item material, general
@@ -213,6 +214,12 @@ def pick_row(index: RowIndex | None, parts: list[str], cth: str,
                 family.append(row)
     if family:
         return _closest(family, refs, 0.0)
+    if not own:
+        # A part the CTH Master does not have never takes another part's row, however alike the
+        # descriptions: "PROG, 14ER, ROMMON" is CIS1-17-16674-04 in the sheet and the invoice's
+        # CIS1-17-16674-07 is a different part - 81 Flextronics and 9 Nokia lines in 30 days
+        # would have carried someone else's part code into the customs description.
+        return None
     return _closest(index.by_cth.get(cth, []), refs, SIMILAR)
 
 

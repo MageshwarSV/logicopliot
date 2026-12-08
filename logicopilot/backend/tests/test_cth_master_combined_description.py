@@ -50,6 +50,9 @@ def test_otherwise_the_closest_description_carrying_the_cth():
     # Nothing alike enough under that CTH, an unknown part, or no CTH Master: no row.
     assert pick.pick_row(INDEX, ["P300"], "85177990", ["CABLE ASSEMBLY"]) is None
     assert pick.pick_row(INDEX, ["UNKNOWN"], "", ["ANYTHING"]) is None
+    # A part the CTH Master does not have never borrows another part's row, even with the very
+    # same description under its CTH.
+    assert pick.pick_row(INDEX, ["P999"], "85369090", ["SMP ADAPTER L10.95 GOLD"]) is None
     assert pick.pick_row(None, ["P100"], "85366990", []) is None
 
 
