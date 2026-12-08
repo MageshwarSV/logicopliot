@@ -138,6 +138,13 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # None for a row nobody has touched since migration. Meaningless for every other role.
     assigned_operator_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
+    # Which jobs this OPERATOR owns when a job arrives with no owner (auto-forwarded pre-alerts):
+    # {"clients": [...], "branches": [...], "streams": [...]}, each an empty list = any; the most
+    # specific matching rule wins (app/core/job_owner.py). Set by a Tenant Admin or Manager.
+    job_owner_rule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The last "checklists not sent yet" reminder slot sent to this operator's phone ("2026-12-08T14").
+    todo_reminded: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
     # Set only for a user created under a Tenant Admin's custom type (e.g. "Supervisor").
     # `role` above still carries that type's base_role, so every existing role check
     # (require_role, GK2's mode gate, Manager's read-only lock) works completely unchanged;

@@ -1872,6 +1872,9 @@ def _job_out(
     out.pulled_from_sender = _pulled_from_sender(db, job)
     out.duplicate_of_reference = _duplicate_of_reference(db, job)
     out.category = _job_category(job)
+    if job.checklist_sent_by_id:
+        _sender = db.get(User, job.checklist_sent_by_id)
+        out.checklist_sent_by_name = (_sender.full_name or _sender.email) if _sender else None
     return out
 
 
@@ -12709,6 +12712,12 @@ def run_extraction(
     except Exception:  # noqa: BLE001 - can never fail the extraction itself
         logger.exception("job %s: reading reference documents failed", job.reference)
         db.rollback()
+
+    # An unowned job (auto-forwarded pre-alert) gets its operator by the owner rules - client,
+    # branch, shipment type (app/core/job_owner.py). Never stops the extraction.
+    from app.core.job_owner import safe_assign
+
+    safe_assign(db, job)
 
     # Auto ERP Submission (off unless the tenant/template has it on): straight to the ERP,
     # no review in Cargora. Can never fail the extraction itself.

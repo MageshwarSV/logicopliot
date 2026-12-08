@@ -10,10 +10,11 @@ import { useColors } from "../lib/ui";
 import { useOtaUpdates } from "../lib/useOtaUpdates";
 
 // Tapping an alert opens that shipment's tracking page on the website (the same screen as on the
-// computer); the daily summary opens the tracking list.
+// computer); the daily summary opens the tracking list; a To do push opens the To do list.
 function openFromNotification(data: unknown) {
-  const url = (data as { url?: string } | undefined)?.url;
-  if (url) void Linking.openURL(webUrl(url));
+  const d = data as { url?: string; screen?: string } | undefined;
+  if (d?.screen === "todo") router.push("/todo");
+  else if (d?.url) void Linking.openURL(webUrl(d.url));
   else router.push("/");
 }
 

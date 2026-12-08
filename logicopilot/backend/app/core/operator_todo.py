@@ -1,0 +1,278 @@
+"""The operator's To do list on the phone (8 Dec 2026, 4S): jobs Cargora put into the ERP whose checklist
+is not sent yet - the operator finishes in Live IMPEX, then swipes "Checklist sent".
+
+  to do      my jobs with an ERP job number, checklist not sent, in the ERP in the last TODO_DAYS
+  needs you  my jobs of the last NEEDS_DAYS with no ERP job number that stopped (failed, ERP refused, or
+             Auto ERP held them back) - fixed on the website
+  sent today my jobs whose checklist was sent today (India time), with Undo
+
+"My" job = assigned to me, else made by me (as app.core.operator_app.owners). A manager / customer
+admin sees everyone's, with the owner's name.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.core.operator_app import LEAD_ROLES
+
+TODO_DAYS = 7
+NEEDS_DAYS = 3
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def erp_no(job) -> str:
+    cap = job.erp_captured if isinstance(job.erp_captured, dict) else {}
+    v = cap.get("ERP_Job_No")
+    v = v.get("value") if isinstance(v, dict) else v
+    return str(v or "").strip()
+
+
+def in_erp_at(job):
+    return job.erp_first_submitted_at or job.completed_at or job.erp_submitted_at
+
+
+def _mine(q, user):
+    from app.models.job import Job
+
+    if user.role in LEAD_ROLES:
+        return q
+    return q.filter(or_(Job.assigned_operator_id == user.id,
+                        (Job.assigned_operator_id.is_(None)) & (Job.created_by_id == user.id)))
+
+
+def _row(db: Session, job, names: dict) -> dict:
+    from app.core.job_owner import job_facts
+    from app.models.job import JobFieldValue
+
+    f = job_facts(db, job)
+    inv = ""
+    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all():
+        low = (fv.label_name or "").lower()
+        if "invoice" in low and ("no" in low or "number" in low) and (fv.value or "").strip():
+            inv = fv.value.strip()
+            break
+    at = in_erp_at(job)
+    owner = job.assigned_operator_id or job.created_by_id
+    return {"id": job.id, "reference": job.reference, "erp_job_no": erp_no(job), "client": f["client"],
+            "stream": f["stream"], "branch": f["branch"], "invoice_no": inv,
+            "in_erp_at": at.isoformat() if at else None,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
+            "checklist_sent_at": job.checklist_sent_at.isoformat() if job.checklist_sent_at else None,
+            "owner": names.get(owner or "", "")}
+
+
+def _stop_reason(job) -> str | None:
+    """Why a job with no ERP number needs a person, or None while it is still on its way."""
+    if job.status == "failed":
+        return job.erp_reason or "Cargora could not finish this job"
+    if job.erp_status == "failed":
+        return job.erp_reason or "The ERP refused this job"
+    if job.auto_erp_note and not job.auto_erp_submitted and job.status == "extracted":
+        return f"Held back for review: {job.auto_erp_note}"[:300]
+    return None
+
+
+def lists(db: Session, user, now: datetime | None = None) -> dict:
+    from app.models.job import Job
+    from app.models.user import User
+
+    now = now or datetime.now(timezone.utc)
+    names = {u.id: (u.full_name or u.email) for u in db.query(User).filter(User.tenant_id == user.tenant_id).all()}
+    base = _mine(db.query(Job).filter(Job.tenant_id == user.tenant_id), user)
+
+    todo, needs = [], []
+    since = now - timedelta(days=max(TODO_DAYS, NEEDS_DAYS))
+    for j in base.filter(Job.checklist_sent_at.is_(None), Job.created_at >= since - timedelta(days=7)) \
+            .order_by(Job.created_at).limit(600).all():
+        no = erp_no(j)
+        at = in_erp_at(j)
+        if no and at and at.replace(tzinfo=at.tzinfo or timezone.utc) >= now - timedelta(days=TODO_DAYS):
+            todo.append(_row(db, j, names))
+        elif not no and j.created_at and j.created_at.replace(tzinfo=j.created_at.tzinfo or timezone.utc) >= now - timedelta(days=NEEDS_DAYS):
+            why = _stop_reason(j)
+            if why:
+                needs.append({**_row(db, j, names), "reason": why})
+    todo.sort(key=lambda r: r["in_erp_at"] or "")
+
+    day_start = datetime.combine(now.astimezone(IST).date(), datetime.min.time(), tzinfo=IST)
+    sent = [_row(db, j, names) for j in base.filter(Job.checklist_sent_at >= day_start)
+            .order_by(Job.checklist_sent_at.desc()).limit(200).all()]
+    return {"todo": todo, "needs_you": needs, "sent_today": sent, "sees_all": user.role in LEAD_ROLES}
+
+
+def mark_sent(db: Session, user, job_id: str, sent: bool) -> dict:
+    """Checklist sent (or Undo). Only my own job, or any job of my company for a manager / admin."""
+    from app.models.job import Job
+
+    job = _mine(db.query(Job).filter(Job.tenant_id == user.tenant_id, Job.id == job_id), user).first()
+    if job is None:
+        return {"error": "No such job on your list"}
+    if sent:
+        if job.checklist_sent_at is None:
+            job.checklist_sent_at, job.checklist_sent_by_id = datetime.now(timezone.utc), user.id
+    else:
+        job.checklist_sent_at, job.checklist_sent_by_id = None, None
+    db.commit()
+    return {"id": job.id, "checklist_sent_at": job.checklist_sent_at.isoformat() if job.checklist_sent_at else None}
+
+
+# ------------------------------------------------------------------ phone pushes (every PUSH_EVERY_S)
+# New jobs in the ERP and stopped jobs go to the owner's phone grouped - one push per round per person
+# ("3 new jobs in ERP"); each job is told once. At 2 PM and 6 PM India time an operator with checklists
+# still to send gets "3 checklists not sent yet"; managers get the team's count and the jobs with no
+# owner. Nothing 10 PM - 7 AM: what came in waits for the 7 AM round.
+PUSH_EVERY_S = 300
+REMIND_HOURS = (14, 18)
+NEW_WINDOW = timedelta(hours=10)        # a job is "new" this long after it reached the ERP (covers the quiet night)
+QUIET_FROM, QUIET_TO = 22, 7
+
+
+def quiet(now: datetime) -> bool:
+    h = now.astimezone(IST).hour
+    return h >= QUIET_FROM or h < QUIET_TO
+
+
+def _aware(t):
+    return t.replace(tzinfo=t.tzinfo or timezone.utc) if t else None
+
+
+def _owner(job) -> str | None:
+    return job.assigned_operator_id or job.created_by_id
+
+
+def _push_new(db: Session, tenant_id: str, now: datetime) -> int:
+    from app.core.operator_app import push, tokens
+    from app.models.job import Job
+
+    jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.todo_pushed_at.is_(None), Job.checklist_sent_at.is_(None),
+                                Job.created_at >= now - timedelta(days=TODO_DAYS + 7)).all()
+    per: dict[str, list] = {}
+    for j in jobs:
+        at = _aware(in_erp_at(j))
+        if erp_no(j) and at and at >= now - NEW_WINDOW and _owner(j):
+            per.setdefault(_owner(j), []).append(j)
+    sent = 0
+    for uid, js in per.items():
+        js.sort(key=lambda j: _aware(in_erp_at(j)))
+        toks = tokens(db, [uid])
+        if toks:
+            if len(js) == 1:
+                from app.core.job_owner import job_facts
+
+                title, body = "New job in ERP", f"{erp_no(js[0])} · {job_facts(db, js[0])['client'] or js[0].reference}"
+            else:
+                title = f"{len(js)} new jobs in ERP"
+                body = ", ".join(erp_no(j) for j in js[:3]) + (f" +{len(js) - 3} more" if len(js) > 3 else "")
+            sent += push(db, toks, title, body + " - checklist to send", {"kind": "todo", "screen": "todo"})
+        for j in js:
+            j.todo_pushed_at = now
+    db.commit()
+    return sent
+
+
+def _push_needs(db: Session, tenant_id: str, now: datetime) -> int:
+    from app.core.operator_app import push, tokens
+    from app.models.job import Job
+
+    jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.needs_pushed_at.is_(None),
+                                Job.created_at >= now - timedelta(days=NEEDS_DAYS)).all()
+    per: dict[str, list] = {}
+    for j in jobs:
+        if not erp_no(j) and _owner(j) and _stop_reason(j):
+            per.setdefault(_owner(j), []).append(j)
+    sent = 0
+    for uid, js in per.items():
+        toks = tokens(db, [uid])
+        if toks:
+            title = "A job needs you" if len(js) == 1 else f"{len(js)} jobs need you"
+            sent += push(db, toks, title, f"{js[0].reference}: {_stop_reason(js[0])}"[:200], {"kind": "needs_you", "screen": "todo"})
+        for j in js:
+            j.needs_pushed_at = now
+    db.commit()
+    return sent
+
+
+def _remind(db: Session, tenant_id: str, now: datetime) -> int:
+    from app.core.job_owner import operators
+    from app.core.operator_app import leads, push, tokens
+    from app.models.job import Job
+    from app.models.user import User
+
+    ist = now.astimezone(IST)
+    if ist.hour not in REMIND_HOURS:
+        return 0
+    slot = f"{ist.date().isoformat()}T{ist.hour:02d}"
+    sent = 0
+    team = 0
+    for u in operators(db, tenant_id):
+        n = len(lists(db, u, now)["todo"])
+        team += n
+        if n and u.todo_reminded != slot:
+            toks = tokens(db, [u.id])
+            if toks:
+                sent += push(db, toks, f"{n} checklist{'s' if n > 1 else ''} not sent yet",
+                             "Open To do and swipe each one when it is sent", {"kind": "reminder", "screen": "todo"})
+            u.todo_reminded = slot
+    unowned = db.query(Job).filter(Job.tenant_id == tenant_id, Job.assigned_operator_id.is_(None), Job.created_by_id.is_(None),
+                                   Job.status != "draft", Job.created_at >= now - timedelta(days=1)).count()
+    for uid in leads(db, tenant_id):
+        lead = db.get(User, uid)
+        if lead is None or lead.todo_reminded == slot or not (team or unowned):
+            continue
+        toks = tokens(db, [uid])
+        if toks:
+            parts = [f"{team} checklist{'s' if team != 1 else ''} not sent"] + ([f"{unowned} job{'s' if unowned != 1 else ''} with no owner"] if unowned else [])
+            sent += push(db, toks, "Team To do", " · ".join(parts), {"kind": "reminder", "screen": "todo"})
+        lead.todo_reminded = slot
+    db.commit()
+    return sent
+
+
+def tenants_with_phones(db: Session) -> list[str]:
+    from app.models.operator_app import OperatorDevice
+    from app.models.user import User
+
+    return [t for (t,) in db.query(User.tenant_id).join(OperatorDevice, OperatorDevice.user_id == User.id)
+            .filter(User.tenant_id.isnot(None)).distinct().all()]
+
+
+def push_round(now: datetime | None = None) -> dict:
+    """One round for every customer with an operator phone. Never raises."""
+    from app.db.session import SessionLocal
+
+    now = now or datetime.now(timezone.utc)
+    if quiet(now):
+        return {}
+    out = {}
+    with SessionLocal() as db:
+        for tid in tenants_with_phones(db):
+            try:
+                out[tid] = {"new": _push_new(db, tid, now), "needs": _push_needs(db, tid, now), "remind": _remind(db, tid, now)}
+            except Exception:  # noqa: BLE001 - one customer must not stop the others
+                db.rollback()
+                import logging
+
+                logging.getLogger(__name__).exception("operator To do pushes failed for %s", tid)
+    return out
+
+
+def start_loop() -> None:
+    import logging
+    import threading
+    import time
+
+    def _loop() -> None:
+        time.sleep(120)
+        while True:
+            try:
+                got = push_round()
+                if any(sum(v.values()) for v in got.values()):
+                    logging.getLogger(__name__).info("operator To do pushes: %s", got)
+            except Exception:  # noqa: BLE001 - the loop must survive anything
+                logging.getLogger(__name__).exception("operator To do loop failed")
+            time.sleep(PUSH_EVERY_S)
+
+    threading.Thread(target=_loop, daemon=True, name="operator-todo").start()

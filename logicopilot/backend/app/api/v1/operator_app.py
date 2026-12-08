@@ -8,6 +8,8 @@ them, else made by them - app.core.operator_app.owners); a manager / customer ad
   GET  /operator/app/shipments         my shipments (group=igm|inward|port|cfs|no_be|attention, q=search)
   POST /operator/app/devices           {token, platform} - this phone gets the alerts
   POST /operator/app/devices/remove    {token} - on logout
+  GET  /operator/app/todo              To do (in ERP, checklist not sent), Needs you, Sent today
+  POST /operator/app/jobs/{id}/checklist-sent     {sent: true|false} - swipe / Undo (also the website)
 
 Tapping an alert opens the website's /tracking?id=<shipment> - the same screen as on the computer.
 """
@@ -131,3 +133,25 @@ def remove_device(p: DeviceOut, db: Session = Depends(get_db), user: User = Depe
                                     OperatorDevice.user_id == user.id).delete(synchronize_session=False)
     db.commit()
     return {"ok": True}
+
+
+class ChecklistIn(BaseModel):
+    sent: bool = True
+
+
+@router.get("/todo")
+def todo(db: Session = Depends(get_db), user: User = Depends(_app_user)) -> dict:
+    """The phone's To do list - app/core/operator_todo.py."""
+    from app.core.operator_todo import lists
+
+    return lists(db, user)
+
+
+@router.post("/jobs/{job_id}/checklist-sent")
+def checklist_sent(job_id: str, body: ChecklistIn, db: Session = Depends(get_db), user: User = Depends(_app_user)) -> dict:
+    from app.core.operator_todo import mark_sent
+
+    out = mark_sent(db, user, job_id, body.sent)
+    if out.get("error"):
+        raise HTTPException(status_code=404, detail=out["error"])
+    return out
