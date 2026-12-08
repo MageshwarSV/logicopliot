@@ -111,6 +111,14 @@ export function TableRunSetup({
           Reply to the sender with the table (mail + Excel)
         </div>
         {cfg.reply && (
+          <div className="flex items-center gap-2 text-sm text-slate-700">
+            <Toggle checked={cfg.reply_only_complete ?? true}
+              onChange={() => set("reply_only_complete", !(cfg.reply_only_complete ?? true))}
+              label="Reply only when every group has its result" />
+            Reply by itself only when every group has its result (otherwise send it from Ex-Bond runs)
+          </div>
+        )}
+        {cfg.reply && (
           <Input label="Send replies to — empty = the sender" type="email" value={cfg.reply_to ?? ""}
             onChange={(e) => set("reply_to", e.target.value)} placeholder="the sender of the mail" />
         )}

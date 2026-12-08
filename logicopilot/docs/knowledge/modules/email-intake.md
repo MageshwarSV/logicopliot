@@ -138,6 +138,11 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    as a reply - the mail's own table with the result column (EXBOND JOB NO) added, a failed group
    marked *FAILED - reason*; in the body and as an Excel file.
 
+The reply goes **by itself only when every group has its result** (setup: *Reply by itself only when
+every group has its result*, on by default). Otherwise the run shows *waiting – not all job numbers*:
+type the missing job numbers / run them again (the reply then goes by itself), or press **Send the
+reply now** to send it as it is.
+
 **Super Admin → Email Puller → Ex-Bond runs** lists every run (waiting / running / done / failed),
 its BOEs with job numbers, errors and the last ERP screen, groups **stuck** (running, no change for
 20 min), and *Run failed / stuck BOEs again* (the reply is sent again with the whole table) and

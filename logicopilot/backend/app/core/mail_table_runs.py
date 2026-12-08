@@ -78,6 +78,9 @@ def default_config(script_id: str | None = None) -> dict:
         "reply_to": "",
         # a group the mail already carries a result for is not entered again (off = file it anyway)
         "skip_existing": True,
+        # the reply goes by itself only when EVERY group has its result; otherwise it waits
+        # for a person (Email Puller > Ex-Bond runs > Send the reply now)
+        "reply_only_complete": True,
         "dry_run": True,
         "dry_run_before_step": None,
         "workers": DEFAULT_WORKERS,
@@ -103,6 +106,7 @@ def clean_config(cfg: dict | None) -> dict | None:
     out["reply"] = bool(out.get("reply"))
     out["dry_run"] = bool(out.get("dry_run"))
     out["skip_existing"] = bool(out.get("skip_existing", True))
+    out["reply_only_complete"] = bool(out.get("reply_only_complete", True))
     try:
         out["dry_run_before_step"] = int(out["dry_run_before_step"]) if out.get("dry_run_before_step") else None
     except (TypeError, ValueError):
@@ -489,9 +493,16 @@ def finalize(run_id: str) -> None:
             items = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run_id).all()
             if any(i.status in ("waiting", "running") for i in items):
                 return
-            run.status = "failed" if any(i.status in ("failed", "check") for i in items) else "done"
+            incomplete = any(i.status in ("failed", "check") for i in items)
+            run.status = "failed" if incomplete else "done"
             db.commit()
-            if (run.config or {}).get("reply") and run.replied_at is None:
+            cfg = run.config or {}
+            if cfg.get("reply") and run.replied_at is None:
+                if incomplete and cfg.get("reply_only_complete", True):
+                    # waits: a person fixes the groups (job number typed in / run again - the
+                    # reply then goes by itself) or sends it as it is (Send the reply now)
+                    logger.info("table run %s: reply waits - not every group has its result", run_id)
+                    return
                 send_reply(db, run, items)
         finally:
             db.close()
@@ -643,6 +654,10 @@ def run_out(run, items) -> dict:
         "subject": run.subject, "status": run.status, "groups_total": run.groups_total,
         "counts": counts, "stuck": stuck, "note": run.note,
         "dry_run": bool((run.config or {}).get("dry_run")),
+        # finished, reply on, not sent: it is waiting for every group's result (or a person)
+        "reply_waiting": bool((run.config or {}).get("reply") and run.replied_at is None
+                              and run.status in ("done", "failed")
+                              and not any(i.status in ("waiting", "running") for i in items)),
         "replied_at": run.replied_at.isoformat() if run.replied_at else None,
         "reply_error": run.reply_error,
         "created_at": run.created_at.isoformat() if run.created_at else None,

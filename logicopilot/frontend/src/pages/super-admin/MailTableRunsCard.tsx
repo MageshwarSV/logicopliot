@@ -136,6 +136,7 @@ export function MailTableRunsCard() {
                     <td className="whitespace-nowrap px-2 py-2 text-xs">
                       {r.replied_at ? <span className="text-emerald-700">sent {when(r.replied_at)}</span>
                         : r.reply_error ? <span className="text-rose-700">not sent</span>
+                        : r.reply_waiting ? <span className="text-amber-700">waiting – not all job numbers</span>
                         : <span className="text-slate-400">—</span>}
                     </td>
                   </tr>
@@ -149,7 +150,7 @@ export function MailTableRunsCard() {
                             Run failed / stuck BOEs again (not "check ERP")
                           </Button>
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => resend(r.id)}>
-                            Send the reply again
+                            {r.replied_at ? "Send the reply again" : "Send the reply now"}
                           </Button>
                         </div>
                         <table className="w-full text-left text-xs">
