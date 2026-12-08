@@ -6,6 +6,7 @@ import { SupportCoveragePage, TenantCoveragePage } from "../pages/coverage/Cover
 import { TvPage } from "../pages/live/TvPage";
 import { DesignSystemPage } from "../pages/super-admin/DesignSystemPage";
 import { LoginPage } from "../pages/LoginPage";
+import { HomePage } from "../pages/HomePage";
 import { NotAuthorizedPage } from "../pages/NotAuthorizedPage";
 import { SuperAdminDashboard } from "../pages/super-admin/DashboardShell";
 import { TenantsPage } from "../pages/super-admin/TenantsPage";
@@ -821,7 +822,8 @@ export function AppRoutes() {
           any sidebar navigation. */}
       <Route path="/irn-pending" element={<IrnPendingListPage />} />
       <Route path="/irn-pending/:jobId" element={<IrnPendingDetailPage />} />
-      <Route path="/" element={<Navigate to="/login" replace />} />
+      {/* Public home page; a signed-in user is sent on to their own portal. */}
+      <Route path="/" element={<HomePage />} />
       {/* Public case studies are static pages in public/case-studies/<name>.html (no login);
           the short address /case-studies/<name> forwards there. */}
       <Route path="/case-studies/:name" element={<CaseStudyRedirect />} />
