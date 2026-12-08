@@ -58,10 +58,22 @@ ROW_NUMERIC_FLOOR = 0.5
 #: that returns rows and NO numbers at all has been read down the image instead of along the
 #: table, and that is the only case worth paying a call to turn.
 ROW_TURN_FLOOR = 0.05
-#: The quarter turn tried on such a page. Both sideways pages measured here (JOB-F48C5F page
-#: 4, JOB-D8E802 page 1) needed this one. Only ONE turn is tried, and it is kept only if it
-#: reads better, so a page that lies the other way costs one call and changes nothing.
-ROW_RETRY_TURN = 270
+#: The quarter turns tried on such a page, in order. BOTH directions, because a scanned page
+#: can lie either way and only one of them reads:
+#:
+#:     JOB-2BE49C invoice page 2      as-is   0 rows,   0% numbers
+#:                                    270     0 rows,   0% numbers
+#:                                    90     53 rows, 100% numbers, 238,349.85
+#:
+#: That page holds HALF that invoice - page 1 reads 182,569 and page 2 another 238,350
+#: against the 421,119 the invoice prints. Trying only 270, as this did until 8 Dec 2026, left
+#: every page that lies the other way unread, and the job filed about half its goods.
+#:
+#: The second turn costs a call only on a page that returned NO numbers at all and was not
+#: rescued by the first, and each turn is kept only if it reads better than what it replaces.
+ROW_RETRY_TURNS = (270, 90)
+#: Kept as the name the older call sites use.
+ROW_RETRY_TURN = ROW_RETRY_TURNS[0]
 
 
 def _normalize(value: str | None) -> str:
@@ -360,8 +372,15 @@ SUMMARY_PAGES_ARE_NOT_LINE_ITEMS = (
     "products, not a product. Return NO rows at all from such a page. Tell them apart by what "
     "a line stands for: a product line names ONE article - a part number with its description "
     "- while a summary line names a CATEGORY (a tariff or commodity code, 'Foreign'/'Domestic', "
-    "a weight class) and gives its total. If a page is headed as a summary, or if its lines "
-    "add up to the whole document's value rather than forming part of it, it is a summary. "
+    "a weight class) and gives its total. "
+    # The first wording of this rule also said "or if its lines add up to the whole
+    # document's value". That silenced a page of REAL line items: JOB-2BE49C page 2 lists 53
+    # products AND prints the invoice's grand total underneath them, and it went from 58 rows
+    # to none at all. Nearly every line-item page of these invoices ends with a total.
+    "A PAGE OF PRODUCTS IS STILL A PAGE OF PRODUCTS WHEN IT ENDS WITH A TOTAL. Most line-item "
+    "pages print a running or grand total under the last row. Return that page's product rows "
+    "as usual and leave only the total line out. A page is a summary ONLY when it has no "
+    "product rows on it at all - when every line on it is a category and its total. "
 )
 
 LETTERS_ARE_NOT_DIGITS = (
@@ -1723,17 +1742,19 @@ def extract_document_rows_from_images(
         # read perfectly well.
         if (not _turned_once and len(image_paths) == 1 and out
                 and _numeric_share(out, labels) < ROW_TURN_FLOOR):
-            turned = _turned_copy(image_paths[0], ROW_RETRY_TURN)
-            if turned is not None:
+            for degrees in ROW_RETRY_TURNS:
+                turned = _turned_copy(image_paths[0], degrees)
+                if turned is None:
+                    continue
                 other = extract_document_rows_from_images(
                     [turned], fields, expected_row_count, model=model, tenant_id=tenant_id,
                     doc_text=doc_text, returnable=returnable, _turned_once=True)
-                if _numeric_share(other, labels) > _numeric_share(out, labels):
+                if other and _numeric_share(other, labels) > _numeric_share(out, labels):
                     logger.info(
-                        "row read: %s read again turned %d - numbers on %.0f%% of rows "
-                        "instead of %.0f%%", image_paths[0].name, ROW_RETRY_TURN,
-                        100 * _numeric_share(other, labels),
-                        100 * _numeric_share(out, labels))
+                        "row read: %s read again turned %d - %d row(s) with numbers on %.0f%% "
+                        "of them, instead of %d row(s) on %.0f%%", image_paths[0].name,
+                        degrees, len(other), 100 * _numeric_share(other, labels),
+                        len(out), 100 * _numeric_share(out, labels))
                     return other
         return out
     except Exception as exc:  # noqa: BLE001

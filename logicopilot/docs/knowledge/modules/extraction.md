@@ -245,11 +245,26 @@ One page invented nearly the whole invoice and two pages lost theirs. That is th
 
 - **A summary page is not a table of products** (`SUMMARY_PAGES_ARE_NOT_LINE_ITEMS`). Page 4
   totals the goods by tariff code; its 16 lines were read as 16 products worth 401,119 against
-  an invoice of 421,119. Phantom lines on a declaration.
+  an invoice of 421,119. Phantom lines on a declaration. The rule names what a summary LINE is
+  - a category and its total - and says plainly that a page of products is still a page of
+  products when it ends with a total. Its first wording did not, and silenced page 2, a page
+  of 53 real products that prints the grand total underneath them.
 - **A page with rows and NO numbers is turned and asked again** (`ROW_TURN_FLOOR`, 0.05). This
   existed already but only inside the batching loop, which runs only for documents of MORE
   than `VISION_PAGES_PER_CALL` pages - so on a 5-page invoice it never ran, and on a 7-page one
   it reached only the leftover last page. The pages that needed turning never got turned.
+- **BOTH quarter turns are tried** (`ROW_RETRY_TURNS = (270, 90)`). Only 270 was tried until
+  8 Dec 2026, and page 2 above lies the other way:
+
+  | | rows | numbers | value |
+  |---|---|---|---|
+  | as-is | 0 | - | 0.00 |
+  | turned 270 | 0 | - | 0.00 |
+  | turned 180 | 0 | - | 0.00 |
+  | **turned 90** | **53** | **100%** | **238,349.85** |
+
+  Page 1 reads 182,569 and page 2 another 238,350 - together 420,919 of the 421,119 the
+  invoice prints. One wrong turn direction was costing half of every such invoice.
 
 `ROW_TURN_FLOOR` is 5%, not the 50% of `ROW_NUMERIC_FLOOR`, and the difference matters: a
 CORRECT read of page 1 above sits at 41%, because Allison genuinely prints case-breakdown

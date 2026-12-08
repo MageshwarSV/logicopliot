@@ -114,3 +114,18 @@ def test_the_summary_page_rule_is_in_the_product_prompt_only():
     from app.core.extraction import SUMMARY_PAGES_ARE_NOT_LINE_ITEMS as RULE
     assert "SUMMARY PAGE IS NOT A TABLE OF PRODUCTS" in RULE
     assert "Return NO rows at all from such a page" in RULE
+
+
+def test_both_quarter_turns_are_tried():
+    """JOB-2BE49C page 2 holds HALF that invoice and only 90 reads it:
+    as-is 0 rows, turned 270 0 rows, turned 90 53 rows worth 238,349.85."""
+    from app.core.extraction import ROW_RETRY_TURNS
+    assert 270 in ROW_RETRY_TURNS and 90 in ROW_RETRY_TURNS
+
+
+def test_a_product_page_that_ends_with_a_total_is_not_a_summary():
+    """The first wording of the summary rule silenced JOB-2BE49C page 2 - 53 real products
+    with the invoice's grand total printed under them - taking it from 58 rows to none."""
+    from app.core.extraction import SUMMARY_PAGES_ARE_NOT_LINE_ITEMS as RULE
+    assert "add up to the whole document" not in RULE
+    assert "STILL A PAGE OF PRODUCTS WHEN IT ENDS WITH A TOTAL" in RULE
