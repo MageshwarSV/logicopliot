@@ -104,6 +104,11 @@ submit.
   A replay gives every step the examples saved on ANY step of the draft, so walking with Next
   still has the BE No for a later IF or double-click, and an AI rule step can carry its input's
   example too (SOFTLINK Ex-Bond's branch steps: Custom House `INMAA1`).
+- **Example result for an AI rule** (since 9 Dec 2026). An AI-rule step can carry an
+  `example_result` (step edit panel: "Example result"). The recorder and its replay use it instead
+  of asking the AI - e.g. SOFTLINK Ex-Bond's login branch is "Chennai" while the script is walked
+  by hand. A real run, and an operator stepping through a real job, never use it: the AI decides
+  from the job's / mail's own values (`prefetch_ai(recording=True)` only in the recorder paths).
 - **Fill in the same row** (since 8 Dec 2026). A `fill` step with `row_key` and `row_column`
   types its value into the box under the column headed `row_column`, in the table row that holds
   the value of the field `row_key` - found by content, never by position. Built for SOFTLINK

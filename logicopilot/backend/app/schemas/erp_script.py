@@ -136,6 +136,10 @@ class ErpStep(BaseModel):
     # repeats for EVERY line: several keys (a BOE with two part numbers) = several rows ticked
     # and filled, each with its own value, in whatever order the grid lists them.
     row_tick: bool | None = None
+    # RECORDING ONLY, for an AI-rule step: the answer the recorder and its replay use instead
+    # of asking the AI (the branch "Chennai" while walking a script by hand). A real run never
+    # reads it - the AI decides there from the job's / mail's own values.
+    example_result: str | None = None
     then_steps: list["ErpStep"] | None = None
     else_steps: list["ErpStep"] | None = None
     then_goto: int | None = None
