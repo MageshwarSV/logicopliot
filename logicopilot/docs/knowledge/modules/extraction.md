@@ -196,6 +196,25 @@ Two things make this document hard, and both are measured:
   "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
   2026, so that signal is gone - along with the document text the crate rule depends on.
 
+### A description-less page, whose value the document can spare
+
+Allison prints the returnable crates on a page of their own, and that table has **no
+description column** - only INV ITEM, MATERIAL, QUANTITY, CONTAINER, PRICE. The crate call
+reads that page properly and gives each row its `DURABLE CONTAINERS...` wording. Read a
+second time by the page-at-a-time rescue it comes back as a material and a price and nothing
+else, so the job carries two half-rows where it should carry one. JOB-2BE49C in production
+had **43 such rows**, 24 sharing a material code with a crate row, each reading "not found"
+in every box on the job screen.
+
+**A sideways page read badly looks exactly the same.** Dropping every description-less page
+outright was tried on 8 Dec 2026 and took JOB-2BE49C from 100.4% of its invoice to 38%,
+because it threw a real page of goods away with the crates.
+
+What separates them is not how the page looks but **whether the document still adds up
+without it**. The crate page's value is already carried by the crate rows; a sideways page's
+value is carried nowhere else. So a description-less page is left out only when the remaining
+pages still reach `ROWS_VALUE_FLOOR` of the printed total.
+
 ### A row carrying only a tag is padding
 
 The reader pads a table it could not read with rows that hold nothing but a tag. On

@@ -230,3 +230,68 @@ def test_a_row_carrying_only_a_language_tag_is_padding():
     assert row_has_content(sparse)       # a real value in ANY other column keeps the row
     assert not row_has_content({})
     assert not row_has_content(None)
+
+
+def _fake_pages(monkey_target, pages):
+    """Make rows_page_by_page return a fixed read for each page, with no API call."""
+    from pathlib import Path
+    order = [Path(name) for name in pages]
+
+    def fake(image_paths, fields, *a, **kw):
+        return list(pages[Path(image_paths[0]).name])
+
+    monkey_target(fake)
+    return order
+
+
+def test_the_crate_page_is_dropped_because_the_invoice_can_spare_it():
+    """JOB-2BE49C: pages 1 and 2 are the goods, page 7 is the returnable-crate table, which
+    has no description column and whose value the crate rows already carry."""
+    from app.core import extraction as ex
+
+    priced = lambda n, amt, descr: [
+        {"product_description": descr, "product_amount": "%.2f" % (amt / n)}
+        for _ in range(n)]
+    pages = {
+        "p1.png": priced(29, 182569.03, "BEARING-THRUST, ROLLER"),
+        "p2.png": priced(53, 238349.85, "HOUSING-TRANSMISSION"),
+        "p7.png": [{"product_description": None, "item_material_code": "29541702",
+                    "product_amount": "1056.03"} for _ in range(11)],
+    }
+    original = ex.extract_document_rows_from_images
+    try:
+        ex.extract_document_rows_from_images = (
+            lambda image_paths, fields, *a, **kw: list(pages[image_paths[0].name]))
+        from pathlib import Path
+        out = ex.rows_page_by_page([Path(n) for n in pages], [{"label": "x"}],
+                                   printed_total=421119.28)
+    finally:
+        ex.extract_document_rows_from_images = original
+    assert len(out) == 82                       # 29 + 53, the crate page left out
+    assert all(r.get("product_description") for r in out)
+    assert abs(ex.rows_value(out) - 420918.88) < 1.0
+
+
+def test_a_sideways_page_is_KEPT_even_with_no_descriptions():
+    """The same shape of page - no descriptions - but its value is carried nowhere else.
+    Dropping it took JOB-2BE49C from 100.4% of its invoice to 38% on 8 Dec 2026."""
+    from pathlib import Path
+
+    from app.core import extraction as ex
+
+    pages = {
+        "p1.png": [{"product_description": "BEARING", "product_amount": "6295.48"}
+                   for _ in range(29)],
+        "p2.png": [{"product_description": None, "item_material_code": "29548558",
+                    "product_amount": "4497.17"} for _ in range(53)],
+    }
+    original = ex.extract_document_rows_from_images
+    try:
+        ex.extract_document_rows_from_images = (
+            lambda image_paths, fields, *a, **kw: list(pages[image_paths[0].name]))
+        out = ex.rows_page_by_page([Path(n) for n in pages], [{"label": "x"}],
+                                   printed_total=421119.28)
+    finally:
+        ex.extract_document_rows_from_images = original
+    assert len(out) == 82                       # BOTH pages kept - nothing can be spared
+    assert ex.rows_value(out) > 400000
