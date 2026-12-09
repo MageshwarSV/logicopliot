@@ -6444,14 +6444,24 @@ def _play_steps(
                     data, name = None, ""
                     if not got.get("dl") and got.get("page") is not None:
                         tab = got["page"]
-                        try:
-                            tab.wait_for_load_state("load", timeout=30000)
-                        except Exception:  # noqa: BLE001 - a PDF tab may never fire "load"
-                            pass
+                        # Live Impex's checklist Print opens a BLANK tab and the PDF arrives
+                        # on it as a download some seconds later - wait for that while the tab
+                        # has no address of its own.
+                        for _ in range(240):  # up to 60 s
+                            if got.get("dl") or (tab.url or "").startswith("http"):
+                                break
+                            page.wait_for_timeout(250)
+                        if not got.get("dl"):
+                            try:
+                                tab.wait_for_load_state("load", timeout=30000)
+                            except Exception:  # noqa: BLE001 - a PDF tab may never fire "load"
+                                pass
                         for _ in range(20):
                             if got.get("dl"):
                                 break
                             page.wait_for_timeout(250)
+                        if not got.get("dl") and not (tab.url or "").startswith("http"):
+                            raise RuntimeError("the new tab never received a file")
                         if not got.get("dl"):
                             resp = ctx.request.get(tab.url, timeout=60000)
                             body = resp.body() if resp.ok else b""
