@@ -1872,6 +1872,16 @@ def extract_document_rows_from_images(
                 if other and (not out or (
                         len(other) >= len(out) * ROW_TURN_KEEPS_LINES
                         and _numeric_share(other, labels) > _numeric_share(out, labels))):
+                    # Note it beside the page so the job's own copy can be turned to match.
+                    # Until now the turn lived in a temp file and was thrown away, so the
+                    # VALUES came out right while the operator still saw the page on its
+                    # side - which is what everyone actually looks at.
+                    try:
+                        from app.core.page_turn import set_turn
+                        set_turn(image_paths[0], degrees)
+                    except Exception:  # noqa: BLE001 - noting it must never fail a read
+                        logger.exception("row read: could not note the turn for %s",
+                                         image_paths[0])
                     logger.info(
                         "row read: %s read again turned %d - %d row(s) with numbers on %.0f%% "
                         "of them, instead of %d row(s) on %.0f%%", image_paths[0].name,

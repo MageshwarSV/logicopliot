@@ -45,7 +45,8 @@ from app.core.page_filter import (
     strip_repeated_page_header,
     claim_covers_file,
 )
-from app.core.page_turn import turn_document, turns_for, turns_for_whole
+from app.core.page_turn import (clear_turn, turn_document, turn_of,
+                                turns_for, turns_for_whole)
 from app.core.custom_page_filter import filter_pages_with_custom, get_active_custom_filter_texts
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
@@ -11920,6 +11921,33 @@ def run_extraction(
                     logger.warning("job %s, %s: %d returnable crate row(s) added",
                                    job.reference, tdoc.name, len(_crates))
                     rows = list(rows) + _crates
+
+            # THE OPERATOR SHOULD SEE THE PAGE THE WAY THE READER DID.
+            #
+            # The row read turns a page that lies on its side and keeps the better reading -
+            # an Allison invoice page gives 0 rows as it lies and 53 rows worth 238,349.85
+            # turned 90. Until now that turn lived in a temp file and was thrown away, so the
+            # VALUES came out right while the page stayed sideways on the job screen, which
+            # is what everybody actually looks at.
+            #
+            # page_turn.turn_document only sets the PDF page's own rotation - nothing is
+            # redrawn - and the pictures are then drawn again to match. The note is cleared
+            # afterwards so a later run cannot turn the same page twice.
+            try:
+                _noted = [turn_of(p) for p in (image_paths or [])]
+                if any(_noted) and jd.file_path:
+                    _doc = Path(jd.file_path)
+                    if turn_document(_doc, _noted):
+                        jd.page_count = _render_pages(_doc, _doc.parent / "pages")
+                        for _p in image_paths:
+                            clear_turn(_p)
+                        logger.warning(
+                            "job %s, %s: turned %d page(s) of the job's own copy to match the "
+                            "reading, so the operator sees them upright",
+                            job.reference, tdoc.name, sum(1 for t in _noted if t))
+            except Exception:  # noqa: BLE001 - the preview must never fail an extraction
+                logger.exception("job %s, %s: could not turn the job's copy",
+                                 job.reference, tdoc.name)
 
             # A row with nothing in ANY field is not a line item - it is the reader padding
             # out a table it could not read. Dropping them here, before they are written, is
