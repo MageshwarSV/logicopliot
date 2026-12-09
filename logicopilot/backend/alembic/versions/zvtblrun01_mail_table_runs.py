@@ -4,13 +4,13 @@ connected_mailboxes.table_run_config, plus mail_table_runs / mail_table_run_item
 See app/core/mail_table_runs.py.
 
 Revision ID: zvtblrun01
-Revises: zumerge04
+Revises: zvmint01 (production: mail intake)
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zvtblrun01"
-down_revision = "zumerge04"
+down_revision = "zvmint01"
 branch_labels = None
 depends_on = None
 
