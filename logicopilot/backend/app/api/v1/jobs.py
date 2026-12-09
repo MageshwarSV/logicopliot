@@ -8666,6 +8666,123 @@ def delete_job_document_row(
     return _build_detail(db, job)
 
 
+@router.post(
+    "/jobs/{job_id}/documents/{job_document_id}/rows",
+    response_model=JobDetailOut,
+)
+def add_job_document_row(
+    job_id: str,
+    job_document_id: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
+) -> JobDetailOut:
+    """Add ONE empty product line to a document, for the operator to type into.
+
+    The counterpart of delete_job_document_row, and needed for the same reason from the other
+    side: the reader does not always return every line. A dense, sideways Allison invoice has
+    come back with its goods read correctly and one or three lines simply missing, and until
+    now the only remedy was to re-extract the whole document and hope the next reading found
+    them - which costs a call, takes minutes, and may lose lines it found the first time.
+
+    The new line is given the SAME SHAPE as the lines already there: every label those rows
+    carry, with the same mark, template document and custom-field identity, left empty. That
+    matters because a product line is written in two shapes - values read off the page carry
+    this document's job_document_id, while per-row custom fields (CTH, Dump CTH Number,
+    Combined Description, the duty notifications) carry none and are keyed on
+    (set_index, row_index). A line missing the second shape would show on screen with no CTH
+    box at all, which is the fault delete_job_document_row's comment describes from the other
+    direction.
+
+    It goes on the END, numbered max + 1, so nothing already on screen moves under the
+    operator's hands while they are working.
+    """
+    job = _load_job(db, job_id, scope, user)
+    if job.status == "extracting":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This job's documents are being read right now — wait for extraction to finish.",
+        )
+    jd = (
+        db.query(JobDocument)
+        .filter(JobDocument.id == job_document_id, JobDocument.job_id == job.id)
+        .first()
+    )
+    if jd is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    set_index = jd.set_index or 1
+    group_for_doc = db.get(TemplateGroup, job.group_id)
+    standalone_labels = _standalone_mark_labels(group_for_doc) if group_for_doc else set()
+    own_row_labels = {
+        r[0]
+        for r in db.query(JobFieldValue.label_name)
+        .filter(JobFieldValue.job_id == job.id, JobFieldValue.job_document_id == jd.id,
+                JobFieldValue.row_index.isnot(None))
+        .distinct().all()
+    }
+    doc_is_standalone_table = bool(own_row_labels) and own_row_labels <= standalone_labels
+    scope_filter = (
+        JobFieldValue.job_document_id == jd.id
+        if doc_is_standalone_table
+        else or_(
+            JobFieldValue.job_document_id == jd.id,
+            and_(
+                JobFieldValue.custom_field_id.isnot(None),
+                func.coalesce(JobFieldValue.set_index, 1) == set_index,
+            ),
+        )
+    )
+    rows = (
+        db.query(JobFieldValue)
+        .filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.isnot(None),
+                scope_filter)
+        .all()
+    )
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This document has no product lines to copy the shape of yet - read it first.",
+        )
+
+    # The shape of the LAST line, not the first: on a document whose later lines carry a field
+    # the first one does not, copying line 1 would hand the operator a line missing that box.
+    last_index = max(fv.row_index for fv in rows)
+    shape = [fv for fv in rows if fv.row_index == last_index]
+    new_index = last_index + 1
+    seen: set[tuple] = set()
+    created = 0
+    for fv in shape:
+        key = (fv.label_name, fv.custom_field_id, fv.job_document_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        db.add(JobFieldValue(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            mark_id=fv.mark_id,
+            custom_field_id=fv.custom_field_id,
+            template_document_id=fv.template_document_id,
+            job_document_id=fv.job_document_id,
+            label_name=fv.label_name,
+            row_index=new_index,
+            set_index=fv.set_index,
+            extracted_value="",
+        ))
+        created += 1
+
+    # The operator has changed what this document says, so an earlier approval of it no longer
+    # covers what is there now - the same reasoning delete_job_document_row uses.
+    jd.approved = False
+    jd.gk2_approved = False
+
+    db.commit()
+    db.refresh(job)
+    logger.info("job %s: added empty product line %s to %s (%s field(s))",
+                job.reference, new_index, jd.id, created)
+    return _build_detail(db, job)
+
+
 CLASSIFY_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 # Any other image (TIFF, BMP, GIF, WebP ...) becomes a PDF first - app/core/image_convert.py.
 from app.core.image_convert import CONVERT_EXTS as _IMAGE_CONVERT_EXTS  # noqa: E402

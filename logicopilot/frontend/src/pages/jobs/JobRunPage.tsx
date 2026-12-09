@@ -8295,6 +8295,7 @@ function ExtractionReview({
   useEffect(() => setShownProducts(PRODUCTS_PER_PAGE), [activeFileId]);
 
   const [deletingRow, setDeletingRow] = useState<number | null>(null);
+  const [addingRow, setAddingRow] = useState(false);
   const handleDeleteRow = async (rowIndex: number) => {
     if (!active) return;
     if (
@@ -8318,6 +8319,28 @@ function ExtractionReview({
       }
     } finally {
       setDeletingRow(null);
+    }
+  };
+
+  // The reader does not always return every line. A dense, sideways invoice has come back
+  // with its goods read correctly and one or three products simply missing, and re-extracting
+  // the whole document to chase them costs a call, takes minutes, and may lose lines it found
+  // the first time. The new line is added EMPTY at the end, with the same boxes the lines
+  // already there carry, for the operator to type into.
+  const handleAddRow = async () => {
+    if (!active) return;
+    setAddingRow(true);
+    try {
+      await jobsApi.addJobDocumentRow(jobId, active.id);
+      await reload();
+      // Added at the end, so it is no use if the list is still cut off at "Show more".
+      setShownProducts((n) => Math.max(n, lineRows.length + 1));
+    } catch (err) {
+      if (axios.isAxiosError(err)) {
+        window.alert(err.response?.data?.detail ?? "Could not add a product line.");
+      }
+    } finally {
+      setAddingRow(false);
     }
   };
 
@@ -9293,6 +9316,23 @@ function ExtractionReview({
                           className="rounded-md px-2.5 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
                         >
                           Show all {lineRows.length}
+                        </button>
+                      </div>
+                    )}
+                    {/* The counterpart of Delete on each card: a line the reader missed can
+                        be put back by hand instead of re-extracting the whole document and
+                        hoping the next reading finds it. */}
+                    {!readOnly && lineRows.length > 0 && (
+                      <div className="flex justify-center pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleAddRow()}
+                          disabled={addingRow}
+                          className="rounded-md border border-dashed border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-slate-400 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          {addingRow
+                            ? "Adding…"
+                            : `+ Add ${docIsStandalone ? (standaloneHeading ?? "row").toLowerCase() : "product"}`}
                         </button>
                       </div>
                     )}
