@@ -139,6 +139,10 @@ plus that party's active branches from ERP Master Data (a ✓ marks the ones wit
 / Branch Code`: that party + that branch first, then that party + All branches, then the
 template's format. Every format saved before branches existed is an All branches one, so it keeps
 applying to every branch. A branch with no format of its own opens on the one it uses today.
+Changing the ERP importer / exporter or its ERP branch on the job screen rebuilds the job's
+Combined Description with the format of the new pick straight away (a bill entered under the wrong
+branch and moved to the right one takes that branch's format); a line someone typed by hand keeps
+its text.
 
 ## Rename and the naming standard
 - **Rename** (All Templates > ⋯ > Rename, `rename_group`; Super Admin or the tenant's own Tenant
