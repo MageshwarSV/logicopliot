@@ -6592,7 +6592,15 @@ def _play_steps(
                 # The cookie may be live while the ERP has still logged us out, or the entry
                 # screen may have moved. Probe the first recorded element after the checkpoint;
                 # if it is not there, throw the session away and replay the whole script.
-                probe = next((s for s in steps[i:] if s.get("selector")), None)
+                # A script that first NAVIGATES to its own page (a job action going straight to a
+                # report) cannot be probed here - its first element is on that other page.
+                probe = None
+                for s in steps[i:]:
+                    if s.get("action") == "navigate" and not s.get("disabled"):
+                        break
+                    if s.get("selector"):
+                        probe = s
+                        break
                 if (branch_session is not None and probe is not None
                         and not present(probe.get("selector"), probe.get("frames") or [], timeout=8000)):
                     # Not ours to repair: the branch keeper logs in again, and the caller puts

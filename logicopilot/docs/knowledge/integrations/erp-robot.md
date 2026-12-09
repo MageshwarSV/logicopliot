@@ -209,6 +209,8 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
   regenerate it) → Print (`#NavigationBar1_imgShowPDF`) as a download step. The same block ends the
   Sea / Air Import entry scripts (new jobs) and is the "Get checklist" action (old jobs). The job
   list's own search only covers the last month by default; this page needs no date range.
+  A script that starts with a Navigate step skips the "is the branch login still on the entry
+  screen" check (its first element is on the page it navigates to).
   Code: `app/core/job_actions.py`, `app/api/v1/job_actions.py`, `ErpActionsCard.tsx`.
 
 ## Entry Browser
