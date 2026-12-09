@@ -5,6 +5,7 @@ import { PrintPagesModal } from "./PrintPagesModal";
 import { docketPages } from "./DocketForms";
 import { ErpExcelEditor, type ErpExcelSubmit } from "./ErpExcelEditor";
 import { ErpFixCard } from "./ErpFixCard";
+import { ErpActionsCard } from "./ErpActionsCard";
 import { LiveErpCheck } from "./LiveErpCheck";
 import { getJobErpCheck, getMasterList, type MasterEntry } from "../../api/erpRules";
 import { formatDateTime } from "../../utils/dateTime";
@@ -4287,6 +4288,9 @@ export function JobRunPage() {
             );
           })()}
 
+          {/* Job actions - ERP scripts offered as buttons on a finished job ("Get checklist").
+              Shown only when the template has one; the file it brings back lands below. */}
+          <ErpActionsCard jobId={job.id} onFinished={() => { void load(); }} />
           {/* Everything the script PICKED out of the ERP. On a failed run this still shows what
               was read before it stopped — the reference may already have been generated. */}
           {job.erp_captured && Object.keys(job.erp_captured).length > 0 && (
