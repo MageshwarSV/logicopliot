@@ -14,12 +14,12 @@ def _set(monkeypatch, value, redis_url=""):
 
 
 @pytest.mark.parametrize("value,expected", [
-    ("all", {"mail", "pipeline", "extraction", "erp", "printing", "learning", "whatsapp"}),
+    ("all", {"mail", "pipeline", "extraction", "erp", "printing", "learning", "whatsapp", "mail_intake"}),
     ("web", set()),
-    ("worker", {"mail", "pipeline", "extraction", "printing", "whatsapp"}),
+    ("worker", {"mail", "pipeline", "extraction", "printing", "whatsapp", "mail_intake"}),
     ("erp", {"erp", "learning"}),       # self-learning ERP runs live on the ERP server
     (" ERP ", {"erp", "learning"}),          # spaces / case from a hand-edited .env
-    ("", {"mail", "pipeline", "extraction", "erp", "printing", "learning", "whatsapp"}),   # unset = all
+    ("", {"mail", "pipeline", "extraction", "erp", "printing", "learning", "whatsapp", "mail_intake"}),   # unset = all
     ("wroker", set()),           # typo: nothing, never a second mail reader
 ])
 def test_parts_per_role(monkeypatch, value, expected):

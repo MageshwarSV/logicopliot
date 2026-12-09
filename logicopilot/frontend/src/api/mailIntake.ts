@@ -1,0 +1,110 @@
+import { apiClient } from "./client";
+
+/** Mail intake / auto-forward (Super Admin): a customer's own mailbox that Cargora reads for
+ *  pre-alerts. The app password goes in and never comes back out. */
+export type IntakeMode = "watch" | "on" | "paused";
+
+export interface IntakeTest {
+  running?: boolean;
+  error?: string;
+  at?: string;
+  days?: number;
+  inbox?: number;
+  would_forward?: number;
+  by_rule?: Record<string, number>;
+  manual?: number;
+  manual_caught?: number;
+  manual_missed?: string[];
+  forward_not_manual?: number;
+  examples_forward?: { sender: string; subject: string; rule: string }[];
+  examples_skipped_close?: { sender: string; subject: string; why: string }[];
+}
+
+export interface IntakeSource {
+  id: string;
+  tenant_id: string;
+  tenant_name: string | null;
+  email: string;
+  provider: string;
+  folder: string;
+  mode: IntakeMode;
+  last_check_at: string | null;
+  last_forward_at: string | null;
+  last_error: string | null;
+  last_test: IntakeTest | null;
+  rules: number;
+  forwarded_today: number;
+  watch_today: number;
+}
+
+export interface IntakeRule {
+  id: string;
+  source_id: string;
+  destination_mailbox_id: string;
+  destination_email: string | null;
+  name: string;
+  must_contain: string[];
+  any_of: string[];
+  never_if: string[];
+  senders_allowed: string[];
+  senders_blocked: string[];
+  priority: number;
+  active: boolean;
+}
+
+export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email">;
+
+export interface IntakeLog {
+  id: string;
+  source_id: string;
+  uid: number | null;
+  sender: string;
+  subject: string;
+  rule_name: string;
+  decision: "forwarded" | "watch" | "skipped" | "error";
+  reason: string;
+  destination_email: string;
+  created_at: string;
+}
+
+export async function listSources(tenantId?: string): Promise<IntakeSource[]> {
+  const { data } = await apiClient.get<IntakeSource[]>("/mail-intake/sources", { params: tenantId ? { tenant_id: tenantId } : {} });
+  return data;
+}
+export async function addSource(tenantId: string, email: string, appPassword: string): Promise<IntakeSource> {
+  const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword });
+  return data;
+}
+export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string }): Promise<IntakeSource> {
+  const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
+  return data;
+}
+export async function deleteSource(id: string): Promise<void> {
+  await apiClient.delete(`/mail-intake/sources/${id}`);
+}
+export async function checkNow(id: string): Promise<Record<string, number>> {
+  const { data } = await apiClient.post<Record<string, number>>(`/mail-intake/sources/${id}/check`);
+  return data;
+}
+export async function testPast(id: string, days: number): Promise<void> {
+  await apiClient.post(`/mail-intake/sources/${id}/test`, null, { params: { days } });
+}
+export async function listRules(sourceId: string): Promise<IntakeRule[]> {
+  const { data } = await apiClient.get<IntakeRule[]>("/mail-intake/rules", { params: { source_id: sourceId } });
+  return data;
+}
+export async function addRule(rule: IntakeRuleInput): Promise<IntakeRule> {
+  const { data } = await apiClient.post<IntakeRule>("/mail-intake/rules", rule);
+  return data;
+}
+export async function updateRule(id: string, patch: Partial<IntakeRuleInput>): Promise<IntakeRule> {
+  const { data } = await apiClient.patch<IntakeRule>(`/mail-intake/rules/${id}`, patch);
+  return data;
+}
+export async function deleteRule(id: string): Promise<void> {
+  await apiClient.delete(`/mail-intake/rules/${id}`);
+}
+export async function listLog(sourceId: string, decision?: string, q?: string): Promise<IntakeLog[]> {
+  const { data } = await apiClient.get<IntakeLog[]>("/mail-intake/log", { params: { source_id: sourceId, decision: decision || undefined, q: q || undefined } });
+  return data;
+}

@@ -1,0 +1,223 @@
+"""Mail intake / auto-forward (app/core/mail_intake.py, app/api/v1/mail_intake.py).
+
+The subjects below are real ones from 4S's airimport@ mailbox (Nov-Dec 2026): Nokia Air pre-alerts from
+DHL, DSV, Kuehne+Nagel and CEVA, and the replies / checklist threads that must NOT reach Cargora.
+"""
+import pytest
+
+from app.core import mail_intake as mi
+from app.core.mail_crypto import encrypt_secret
+from app.models.connected_mailbox import ConnectedMailbox
+from app.models.mail_intake import MailIntakeLog, MailIntakeRule, MailIntakeSource
+from app.models.user import SUPER_ADMIN
+from tests.conftest import login, make_tenant, make_user
+
+NEVER = ["RE:", "CHECKLIST FOR APPROVAL", "APPROVAL PENDING", "BOE COPY", "REVISED", "ADDRESS CONFIRMATION",
+         "AUTOMATIC REPLY", "UNDELIVERABLE"]
+NOKIA = mi.RuleView(id="r1", name="Nokia air", must_contain=["NOKIA"],
+                    any_of=["PRE ALERT", "PRE-ALERT", "PREALERT", "PRE ADVICE"], never_if=NEVER,
+                    senders_allowed=[], senders_blocked=["@4slogistics.com"], destination_email="cargora.airimport@x.com")
+CEVA = mi.RuleView(id="r2", name="CEVA", must_contain=[], any_of=["//PRE-ALERT//"], never_if=NEVER,
+                   senders_allowed=["@cevalogistics.com"], senders_blocked=[])
+
+FORWARD = [
+    ("panneer.selvam@dhl.com", "PRE-ALERT 09-12-2026 -- NEED CHECKLIST // TOP URGENT - NOKIA"),
+    ("ops@dhl.com", "PRE ALERT_HB#K557756_SHPR:TE CONNECTIVITY HK LTD_CONS:NOKIA SOLUTIONS AND NETWORKS INDIA PVT LTD_"),
+    ("x@dsv.com", "PRE ALERT // HAWB No : HEL0172433 // Shipper : Nokia Solutions and  Networks Oy // CNEE : NOKIA SOLU"),
+    ("y@kuehne-nagel.com", "Pre Advice : MAWB: 160-17995213 / HAWB: 1078417951 / Wuhu Jinyi Machine Co., Ltd / Nokia Sol"),
+    ("y@kuehne-nagel.com", "FW: IMPORT AWB PRE ALERT : 860069101710 NOKIA SOLUTIONS AND  NETWORKS"),
+    ("y@kuehne-nagel.com", "FW: // PREALERT // MAWB No. 160-14596396 // HAWB No.HK208232645 // NOKIA"),
+]
+SKIP = [
+    ("y@kuehne-nagel.com", "RE: [#TN#HK208232645#GEN] CHECKLIST FOR APPROVAL PREALERT // MAWB No. 160-14596396 NOKIA"),
+    ("panneer.selvam@dhl.com", "RE: PRE-ALERT 10-11-2026 -- NEED CHECKLIST // TOP URGENT - NOKIA"),
+    ("y@kuehne-nagel.com", "FW: Address confirmation Require Pre alert Nokia AWB# 6658983424"),
+    ("x@dsv.com", "RE: SHARE REVISED PACKINGLIST: PRE ALERT // HAWB No : DFW0404244 // NOKIA"),
+    ("ops@dhl.com", "Eway bill aai & ooc copy 08.12.2026"),
+    ("juliet@4slogistics.com", "FW: PRE ALERT // HAWB No : FLD0006644 // CNEE : NOKIA"),
+    ("varshini@cevalogistics.com", "RE: //PRE-ALERT//876-44401803//CN108294976//OTM-21396180//"),
+]
+
+
+@pytest.mark.parametrize("sender,subject", FORWARD)
+def test_real_prealerts_are_forwarded(sender, subject):
+    rule, why = mi.first_match([NOKIA, CEVA], sender, subject, set())
+    assert rule is not None and rule.name == "Nokia air", why
+
+
+@pytest.mark.parametrize("sender,subject", SKIP)
+def test_replies_and_other_mail_are_not(sender, subject):
+    rule, why = mi.first_match([NOKIA, CEVA], sender, subject, set())
+    assert rule is None, f"{subject!r} wrongly matched {rule and rule.name}"
+
+
+def test_ceva_rule_and_own_mailboxes():
+    assert mi.first_match([NOKIA, CEVA], "v@cevalogistics.com", "//PRE-ALERT//160-19706245//HK208438119//OTM-21411358 //", set())[0].name == "CEVA"
+    # a mail sent from one of Cargora's own mailboxes is never sent round again
+    rule, why = mi.first_match([NOKIA], "cargora.airimport@x.com", "PRE-ALERT NOKIA", {"cargora.airimport@x.com"})
+    assert rule is None and "Cargora mailbox" in why
+
+
+# --------------------------------------------------------------------------- the check, with a fake IMAP
+
+def _raw(uid, sender, subject):
+    return (f"From: Agent <{sender}>\r\nTo: airimport@4s.com\r\nSubject: {subject}\r\n"
+            f"Message-ID: <m{uid}@agent>\r\nDate: Tue, 09 Dec 2026 10:00:00 +0530\r\n\r\nbody {uid}\r\n").encode()
+
+
+class FakeIMAP:
+    """Just enough IMAP for check_source: a folder of UIDs; records anything that would change mail."""
+
+    def __init__(self, mails: dict[int, tuple[str, str]], validity="77"):
+        self.mails, self.validity = mails, validity
+        self.readonly = None
+        self.appended: list[bytes] = []
+        self.changes: list[str] = []          # STORE / COPY / MOVE / EXPUNGE / DELETE - must stay empty
+
+    def select(self, folder, readonly=False):
+        self.readonly = readonly
+        return "OK", [str(len(self.mails)).encode()]
+
+    def response(self, code):
+        return ("OK", [self.validity.encode()]) if code == "UIDVALIDITY" else ("OK", [None])
+
+    def uid(self, cmd, *args):
+        cmd = cmd.upper()
+        if cmd == "SEARCH":
+            return "OK", [" ".join(str(u) for u in sorted(self.mails)).encode()]
+        if cmd == "FETCH":
+            uids, what = args[0], args[1]
+            assert "PEEK" in what, "every fetch must PEEK so nothing is marked read"
+            out = []
+            for u in [int(x) for x in uids.split(",")]:
+                if u in self.mails:
+                    out.append((f"{u} (UID {u} BODY[] {{1}}".encode(), _raw(u, *self.mails[u])))
+                    out.append(b")")
+            return "OK", out
+        self.changes.append(cmd)
+        return "OK", []
+
+    def append(self, folder, flags, date, raw):
+        assert flags is None, "the copy must arrive unread"
+        self.appended.append(raw)
+        return "OK", [b"APPEND completed"]
+
+    def logout(self):
+        return "BYE", []
+
+
+@pytest.fixture()
+def setup(db_session):
+    t = make_tenant(db_session, name="4S Logistics")
+    box = ConnectedMailbox(provider="zoho", email="cargora.airimport@4s.com", host="imap.zoho.in",
+                           app_password_encrypted=encrypt_secret("x"), tenant_id=t.id)
+    db_session.add(box)
+    db_session.commit()
+    src = MailIntakeSource(tenant_id=t.id, email="airimport@4s.com", provider="zoho", host="imap.zoho.in",
+                           app_password_encrypted=encrypt_secret("y"), mode="watch", folder="INBOX")
+    db_session.add(src)
+    db_session.commit()
+    db_session.add(MailIntakeRule(tenant_id=t.id, source_id=src.id, destination_mailbox_id=box.id, name="Nokia air",
+                                  must_contain=["NOKIA"], any_of=["PRE ALERT", "PRE-ALERT", "PREALERT", "PRE ADVICE"],
+                                  never_if=NEVER, senders_allowed=[], senders_blocked=["@4slogistics.com"]))
+    db_session.commit()
+    return t, box, src
+
+
+def test_first_check_starts_from_now_and_sends_nothing_old(db_session, setup):
+    _, _, src = setup
+    fake = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]})
+    res = mi.check_source(db_session, src, connect=lambda s: fake)
+    assert res["started_at_uid"] == 2 and src.last_uid == 2
+    assert fake.appended == [] and db_session.query(MailIntakeLog).count() == 0
+
+
+def test_watch_logs_but_copies_nothing(db_session, setup):
+    _, _, src = setup
+    src.last_uid, src.uid_validity = 0, "77"
+    db_session.commit()
+    fake = FakeIMAP({1: FORWARD[0], 2: SKIP[0], 3: FORWARD[3]})
+    res = mi.check_source(db_session, src, connect=lambda s: fake)
+    assert (res["watch"], res["skipped"], res["forwarded"]) == (2, 1, 0)
+    assert fake.appended == [] and fake.readonly is True and fake.changes == []
+    assert src.last_uid == 3
+
+
+def test_on_copies_matching_mail_unchanged_once(db_session, setup):
+    _, _, src = setup
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db_session.commit()
+    source, dest = FakeIMAP({1: FORWARD[0], 2: SKIP[1], 3: FORWARD[2]}), FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 2 and res["skipped"] == 1
+    assert dest.appended[0] == _raw(1, *FORWARD[0])           # the original, byte for byte
+    assert source.changes == [] and source.readonly is True    # the customer's mailbox untouched
+    log = {x.uid: x for x in db_session.query(MailIntakeLog).all()}
+    assert log[1].decision == "forwarded" and log[1].destination_email == "cargora.airimport@4s.com"
+    assert log[2].decision == "skipped" and '"RE:"' in log[2].reason
+    # the next check sends nothing again, even if the same mails are still there
+    src.last_uid = 0
+    db_session.commit()
+    res2 = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res2["forwarded"] == 0 and len(dest.appended) == 2
+
+
+def test_failed_copy_is_tried_again(db_session, setup):
+    _, _, src = setup
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db_session.commit()
+
+    class Broken(FakeIMAP):
+        def append(self, *a):
+            return "NO", [b"over quota"]
+
+    source = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: Broken({}))
+    assert res["errors"] == 1 and src.last_uid == 0 and "copy failed" in src.last_error
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 2 and src.last_error is None
+
+
+def test_paused_reads_nothing(db_session, setup):
+    _, _, src = setup
+    src.mode = "paused"
+    db_session.commit()
+    assert mi.check_source(db_session, src, connect=lambda s: pytest.fail("must not log in"))["looked"] == 0
+
+
+# --------------------------------------------------------------------------- API
+
+def test_api_super_admin_only_and_rules(client, db_session, setup, monkeypatch):
+    t, box, src = setup
+    make_user(db_session, role=SUPER_ADMIN, email="sa@example.com")
+    assert login(client, "sa@example.com").status_code == 200
+    r = client.get("/api/v1/mail-intake/sources", params={"tenant_id": t.id})
+    assert r.status_code == 200 and r.json()[0]["email"] == "airimport@4s.com" and "app_password" not in r.text
+    # a rule with no words would copy everything - refused
+    bad = client.post("/api/v1/mail-intake/rules", json={"source_id": src.id, "destination_mailbox_id": box.id, "name": "all"})
+    assert bad.status_code == 400
+    ok = client.post("/api/v1/mail-intake/rules", json={"source_id": src.id, "destination_mailbox_id": box.id,
+                                                        "name": "CEVA", "any_of": ["//PRE-ALERT//", " "],
+                                                        "senders_allowed": ["@cevalogistics.com"]})
+    assert ok.status_code == 201 and ok.json()["any_of"] == ["//PRE-ALERT//"]
+    assert ok.json()["destination_email"] == "cargora.airimport@4s.com"
+    assert len(client.get("/api/v1/mail-intake/rules", params={"source_id": src.id}).json()) == 2
+    # mode switch
+    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "on"}).json()["mode"] == "on"
+    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "loud"}).status_code == 422
+    # Cargora's own mailbox cannot be a source
+    monkeypatch.setattr("app.api.v1.users._detect_and_verify_mailbox", lambda e, p: ("zoho", "imap.zoho.in"))
+    own = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "cargora.airimport@4s.com", "app_password": "x"})
+    assert own.status_code == 400
+    new = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "importdocs@4s.com", "app_password": "abcd efgh"})
+    assert new.status_code == 201 and new.json()["mode"] == "watch"
+
+
+def test_api_refuses_other_roles(client, db_session, setup):
+    from app.models.user import TENANT_ADMIN
+
+    t, _, _ = setup
+    make_user(db_session, role=TENANT_ADMIN, tenant=t, email="ta@example.com")
+    login(client, "ta@example.com")
+    assert client.get("/api/v1/mail-intake/sources").status_code == 403

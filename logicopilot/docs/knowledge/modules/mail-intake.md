@@ -1,0 +1,74 @@
+---
+title: Mail intake (auto-forward from the customer's mailbox)
+category: modules
+module: email-intake
+owner: Senthil
+status: ready
+summary: Pre-alerts copied from the customer's own mailbox into Cargora's mailbox by plain-word rules - no forwarding by hand, no AI.
+---
+# Mail intake (auto-forward)
+
+## Why
+Customers' staff forwarded pre-alerts to Cargora's mailboxes (e.g. `cargora.airimport@…`) by hand.
+Many were never forwarded: at 4S, Nokia Air Import, 25 Nov - 9 Dec 2026, 216 pre-alerts arrived and 49
+reached Cargora. Mail intake reads the customer's own shared mailbox and copies each pre-alert
+automatically, so every one becomes a job.
+
+## What it does
+1. A **source** is the customer's own mailbox (e.g. `airimport@4slogistics.com`), added in
+   **Super Admin > Mail intake** with its app password (tested on the spot, stored encrypted).
+2. Every few minutes the new mail in its Inbox is read - **headers only, read-only**: nothing is ever
+   marked read, moved, deleted or sent from the customer's mailbox.
+3. **Rules** decide which mails go where - plain words, no AI:
+   - *Subject must contain* (all of them), *any of* (at least one), *never if* (none of them),
+   - *only these senders* / *never these senders* (part of the From address),
+   - *copy into*: one of the customer's Cargora mailboxes from the Email Puller page.
+   Upper/lower case and extra spaces are ignored. Rules are checked in *order*; the first match wins.
+4. A matching mail is **copied unchanged** (original sender and attachments) into the Cargora mailbox,
+   **unread and dated now** - the email puller reads today's unread mail and makes the job as before.
+   Cargora's duplicate check (same B/L or HAWB is held) still applies.
+5. Every mail looked at is written to the **log**: Forwarded / Would forward / Skipped / Error, and why.
+
+## Modes - every new source and rule starts in Watch
+| Mode | What happens |
+|---|---|
+| Watch only | Mails are checked and logged ("would forward"); nothing is copied |
+| On | Matching mails are copied as they arrive |
+| Paused | The mailbox is not read |
+
+Go-live for a new source: add it, add the rules, **Test on past days**, run in Watch for a few days
+and compare the log with what the team forwards by hand, then switch **On** and ask the team to stop
+forwarding those mails by hand.
+
+## Test on past days
+Runs the current rules over the last 7-60 days of the source (read-only) and shows how many mails
+would be forwarded, how many the team forwarded by hand (from the mailbox's Sent folder), how many of
+those the rules catch, and the pre-alerts that were never forwarded. Use it to write and tune rules.
+
+## Rules that matter
+- **Reading starts from now.** The first check only notes the newest mail; old mail is never sent.
+- **Each mail once.** A mail (Message-ID) is handled once per source, even after a restart.
+- **A failed copy is tried again** at the next check; reading stops at that mail so nothing is skipped.
+- **No loops.** Mail sent from one of Cargora's own mailboxes is never copied, and a Cargora mailbox
+  cannot be added as a source.
+- **No empty rules.** A rule needs at least one word under *must contain* or *any of*.
+- **Passwords**: Super Admin only; stored encrypted (`app/core/mail_crypto.py`); never shown again.
+
+## Example: 4S, Nokia Air Import
+Source `airimport@` → `cargora.airimport@`. *Must contain* `NOKIA`; *any of* `PRE ALERT`, `PRE-ALERT`,
+`PREALERT`, `PRE ADVICE`; *never if* `RE:`, `CHECKLIST FOR APPROVAL`, `APPROVAL PENDING`, `BOE COPY`,
+`REVISED`, `CORRECT INVOICE`, `ADDRESS CONFIRMATION`, `AUTOMATIC REPLY`, `UNDELIVERABLE`; *never these
+senders* the customer's own domain. A second rule for CEVA (`//PRE-ALERT//`, sender `@cevalogistics.com`),
+whose subjects do not name Nokia. Tested on 7 days of real mail: all 17 hand-forwarded pre-alerts caught,
+56 more that were never forwarded.
+
+## Where in the code
+- `backend/app/core/mail_intake.py` - the check, rule matching, test on past days, scheduler.
+- `backend/app/models/mail_intake.py` - sources, rules, log. `backend/app/api/v1/mail_intake.py` - Super Admin API.
+- `frontend/src/pages/super-admin/MailIntakePage.tsx` - the page.
+
+## Settings
+- `MAIL_INTAKE_MINUTES` (server `.env`): minutes between checks; 0 = off (the default - tests, local).
+- It runs in the process that owns the `mail_intake` part (`PROCESS_ROLE` all / worker) and holds the
+  singleton worker lock. `MAIL_INTAKE_TENANTS` (optional, tenant ids) limits a server to those
+  customers - for running it on a customer's own dedicated server later.

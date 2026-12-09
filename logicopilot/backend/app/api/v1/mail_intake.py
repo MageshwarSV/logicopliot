@@ -1,0 +1,256 @@
+"""Super Admin > Mail intake: a customer's own mailboxes that Cargora reads for pre-alerts, the rules
+that decide which mails are copied into which Cargora mailbox, and the log of every mail looked at.
+The job itself: app/core/mail_intake.py. Super Admin only - it holds mailbox passwords."""
+import threading
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.core.deps import get_db, require_role
+from app.core.mail_crypto import encrypt_secret
+from app.models.connected_mailbox import ConnectedMailbox
+from app.models.mail_intake import MailIntakeLog, MailIntakeRule, MailIntakeSource
+from app.models.user import SUPER_ADMIN, User
+from app.schemas.mail_intake import (IntakeLogOut, IntakeRuleIn, IntakeRuleOut, IntakeRuleUpdate, IntakeSourceIn,
+                                     IntakeSourceOut, IntakeSourceUpdate)
+
+router = APIRouter(prefix="/mail-intake", tags=["mail intake"])
+_testing: set[str] = set()      # sources with a "test on past days" running in this process
+
+
+def _source_out(db: Session, s: MailIntakeSource) -> IntakeSourceOut:
+    from app.models.tenant import Tenant
+
+    out = IntakeSourceOut.model_validate(s)
+    t = db.get(Tenant, s.tenant_id)
+    out.tenant_name = t.name if t else None
+    out.rules = db.query(func.count(MailIntakeRule.id)).filter(MailIntakeRule.source_id == s.id).scalar() or 0
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    rows = (db.query(MailIntakeLog.decision, func.count(MailIntakeLog.id))
+            .filter(MailIntakeLog.source_id == s.id, MailIntakeLog.created_at >= since).group_by(MailIntakeLog.decision).all())
+    d = dict(rows)
+    out.forwarded_today, out.watch_today = d.get("forwarded", 0), d.get("watch", 0)
+    if s.id in _testing:
+        out.last_test = {**(s.last_test or {}), "running": True}
+    return out
+
+
+def _rule_out(db: Session, r: MailIntakeRule) -> IntakeRuleOut:
+    out = IntakeRuleOut.model_validate(r)
+    box = db.get(ConnectedMailbox, r.destination_mailbox_id)
+    out.destination_email = box.email if box else None
+    return out
+
+
+def _source_or_404(db: Session, source_id: str) -> MailIntakeSource:
+    s = db.get(MailIntakeSource, source_id)
+    if s is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source mailbox not found")
+    return s
+
+
+def _check_destination(db: Session, tenant_id: str, mailbox_id: str) -> None:
+    box = db.get(ConnectedMailbox, mailbox_id)
+    if box is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cargora mailbox not found")
+    if box.tenant_id != tenant_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That Cargora mailbox belongs to another customer.")
+
+
+# --------------------------------------------------------------------------------- sources
+
+@router.get("/sources", response_model=list[IntakeSourceOut])
+def list_sources(tenant_id: str | None = None, db: Session = Depends(get_db),
+                 _: User = Depends(require_role(SUPER_ADMIN))) -> list[IntakeSourceOut]:
+    """Source mailboxes (one customer, or all), with today's forwarded / would-forward counts."""
+    q = db.query(MailIntakeSource)
+    if tenant_id:
+        q = q.filter(MailIntakeSource.tenant_id == tenant_id)
+    return [_source_out(db, s) for s in q.order_by(MailIntakeSource.created_at).all()]
+
+
+@router.post("/sources", response_model=IntakeSourceOut, status_code=status.HTTP_201_CREATED)
+def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
+               _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
+    """Test the login now (the same live IMAP check the email puller uses, every Zoho region), then save.
+    A new source starts in watch mode: it decides and logs, and copies nothing until it is switched on."""
+    from app.api.v1.users import _detect_and_verify_mailbox, _normalize_app_password, _verify_mailbox
+    from app.models.tenant import Tenant
+
+    if db.get(Tenant, payload.tenant_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
+    email = str(payload.email).lower()
+    if db.query(MailIntakeSource).filter(MailIntakeSource.email == email).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{email} is already a source mailbox.")
+    if db.query(ConnectedMailbox).filter(func.lower(ConnectedMailbox.email) == email).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"{email} is one of Cargora's own mailboxes - a source is the customer's mailbox.")
+    pw = _normalize_app_password(payload.app_password)
+    if payload.provider:
+        provider, host = payload.provider, _verify_mailbox(payload.provider, email, pw)
+    else:
+        provider, host = _detect_and_verify_mailbox(email, pw)
+    s = MailIntakeSource(tenant_id=payload.tenant_id, email=email, provider=provider, host=host,
+                         app_password_encrypted=encrypt_secret(pw), mode="watch", folder="INBOX")
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return _source_out(db, s)
+
+
+@router.patch("/sources/{source_id}", response_model=IntakeSourceOut)
+def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Depends(get_db),
+                  _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
+    """Watch / on / paused, or a new app password (tested before it is saved)."""
+    from app.api.v1.users import _normalize_app_password, _verify_mailbox
+
+    s = _source_or_404(db, source_id)
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("app_password"):
+        pw = _normalize_app_password(data["app_password"])
+        s.host = _verify_mailbox(s.provider, s.email, pw)
+        s.app_password_encrypted = encrypt_secret(pw)
+        s.last_error = None
+    if data.get("mode"):
+        s.mode = data["mode"]
+    db.commit()
+    db.refresh(s)
+    return _source_out(db, s)
+
+
+@router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_source(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> None:
+    """Remove a source with its rules and log (the customer's mailbox itself is not touched)."""
+    s = _source_or_404(db, source_id)
+    db.query(MailIntakeLog).filter(MailIntakeLog.source_id == s.id).delete()
+    db.query(MailIntakeRule).filter(MailIntakeRule.source_id == s.id).delete()
+    db.delete(s)
+    db.commit()
+
+
+@router.post("/sources/{source_id}/check")
+def check_now(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Check this source once, now (in its current mode: watch logs only, on copies)."""
+    from app.core import mail_intake
+
+    s = _source_or_404(db, source_id)
+    if s.mode == "paused":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This source is paused.")
+    try:
+        with mail_intake._check_lock:
+            return mail_intake.check_source(db, s)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        s = db.get(MailIntakeSource, source_id)
+        s.last_error = f"{type(exc).__name__}: {exc}"[:2000]
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=s.last_error) from exc
+
+
+@router.post("/sources/{source_id}/test", status_code=status.HTTP_202_ACCEPTED)
+def test_past(source_id: str, days: int = Query(30, ge=1, le=60), db: Session = Depends(get_db),
+              _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Run the rules over the last `days` of mail, read-only, and compare with what was forwarded by hand.
+    Runs in the background (a month of mail takes a few minutes); the result appears on the source."""
+    from app.core import mail_intake
+    from app.db.session import SessionLocal
+
+    _source_or_404(db, source_id)
+    if source_id in _testing:
+        return {"running": True}
+    _testing.add(source_id)
+
+    def _run():
+        tdb = SessionLocal()
+        try:
+            src = tdb.get(MailIntakeSource, source_id)
+            mail_intake.test_source(tdb, src, days)
+        except Exception as exc:  # noqa: BLE001
+            tdb.rollback()
+            src = tdb.get(MailIntakeSource, source_id)
+            if src is not None:
+                src.last_test = {"error": f"{type(exc).__name__}: {exc}"[:500], "at": datetime.now(timezone.utc).isoformat()}
+                tdb.commit()
+        finally:
+            _testing.discard(source_id)
+            tdb.close()
+
+    threading.Thread(target=_run, daemon=True, name=f"mail-intake-test-{source_id[:8]}").start()
+    return {"running": True}
+
+
+# --------------------------------------------------------------------------------- rules
+
+@router.get("/rules", response_model=list[IntakeRuleOut])
+def list_rules(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> list[IntakeRuleOut]:
+    rows = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source_id)
+            .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
+    return [_rule_out(db, r) for r in rows]
+
+
+@router.post("/rules", response_model=IntakeRuleOut, status_code=status.HTTP_201_CREATED)
+def add_rule(payload: IntakeRuleIn, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeRuleOut:
+    """A rule needs at least one word to look for (must contain or any of) - an empty rule would copy everything."""
+    s = _source_or_404(db, payload.source_id)
+    _check_destination(db, s.tenant_id, payload.destination_mailbox_id)
+    if not (payload.must_contain or payload.any_of):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Give at least one word under 'must contain' or 'any of' - otherwise every mail would be copied.")
+    r = MailIntakeRule(tenant_id=s.tenant_id, **payload.model_dump())
+    db.add(r)
+    db.commit()
+    db.refresh(r)
+    return _rule_out(db, r)
+
+
+@router.patch("/rules/{rule_id}", response_model=IntakeRuleOut)
+def update_rule(rule_id: str, payload: IntakeRuleUpdate, db: Session = Depends(get_db),
+                _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeRuleOut:
+    from app.schemas.mail_intake import _clean_list
+
+    r = db.get(MailIntakeRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("destination_mailbox_id"):
+        _check_destination(db, r.tenant_id, data["destination_mailbox_id"])
+    for k in ("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked"):
+        if k in data and data[k] is not None:
+            data[k] = _clean_list(data[k])
+    for k, v in data.items():
+        if v is not None:
+            setattr(r, k, v)
+    if not (r.must_contain or r.any_of):
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Give at least one word under 'must contain' or 'any of'.")
+    db.commit()
+    db.refresh(r)
+    return _rule_out(db, r)
+
+
+@router.delete("/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_rule(rule_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> None:
+    r = db.get(MailIntakeRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
+    db.delete(r)
+    db.commit()
+
+
+# --------------------------------------------------------------------------------- log
+
+@router.get("/log", response_model=list[IntakeLogOut])
+def list_log(source_id: str, decision: str | None = None, q: str | None = None,
+             limit: int = Query(200, ge=1, le=1000), db: Session = Depends(get_db),
+             _: User = Depends(require_role(SUPER_ADMIN))) -> list[IntakeLogOut]:
+    """Every mail a source's checks looked at, newest first: forwarded / watch / skipped / error, and why."""
+    query = db.query(MailIntakeLog).filter(MailIntakeLog.source_id == source_id)
+    if decision:
+        query = query.filter(MailIntakeLog.decision == decision)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter((MailIntakeLog.subject.ilike(like)) | (MailIntakeLog.sender.ilike(like)))
+    return [IntakeLogOut.model_validate(x) for x in query.order_by(MailIntakeLog.created_at.desc()).limit(limit).all()]
