@@ -9,7 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 from app.core.modes import MODES
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import (APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile,
+                     status)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
@@ -45,7 +46,8 @@ from app.core.page_filter import (
     strip_repeated_page_header,
     claim_covers_file,
 )
-from app.core.page_turn import turn_document, turns_for, turns_for_whole
+from app.core.page_turn import (clear_turn, turn_document, turn_of,
+                                turns_for, turns_for_whole)
 from app.core.custom_page_filter import filter_pages_with_custom, get_active_custom_filter_texts
 from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
@@ -5399,7 +5401,7 @@ def get_job_document_page(
     return FileResponse(image, media_type="image/png")
 
 
-@router.get("/jobs/{job_id}/captured/{file_name}")
+@router.get("/jobs/{job_id}/captured/{file_name:path}")
 def get_captured_file(
     job_id: str,
     file_name: str,
@@ -5419,7 +5421,9 @@ def get_captured_file(
         for item in (job.erp_captured or {}).values()
         if isinstance(item, dict) and item.get("file")
     }
-    if file_name not in allowed:
+    # A file may sit in a sub-folder ("checklist/ERP_Checklist.pdf") - still only a name the
+    # run recorded, and never anything that climbs out of this job's folder.
+    if file_name not in allowed or ".." in file_name.split("/"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such captured file")
     path = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id / file_name
     if not path.exists():
@@ -8660,6 +8664,151 @@ def delete_job_document_row(
     db.refresh(job)
     logger.info("job %s: deleted product line %s from %s (%s lines left)",
                 job.reference, row_index, jd.id, len(remaining_indexes))
+    return _build_detail(db, job)
+
+
+@router.post(
+    "/jobs/{job_id}/documents/{job_document_id}/rows",
+    response_model=JobDetailOut,
+)
+def add_job_document_row(
+    job_id: str,
+    job_document_id: str,
+    after_row: int | None = Body(None, embed=True),
+    count: int = Body(1, embed=True),
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
+) -> JobDetailOut:
+    """Add ONE empty product line to a document, for the operator to type into.
+
+    The counterpart of delete_job_document_row, and needed for the same reason from the other
+    side: the reader does not always return every line. A dense, sideways Allison invoice has
+    come back with its goods read correctly and one or three lines simply missing, and until
+    now the only remedy was to re-extract the whole document and hope the next reading found
+    them - which costs a call, takes minutes, and may lose lines it found the first time.
+
+    The new line is given the SAME SHAPE as the lines already there: every label those rows
+    carry, with the same mark, template document and custom-field identity, left empty. That
+    matters because a product line is written in two shapes - values read off the page carry
+    this document's job_document_id, while per-row custom fields (CTH, Dump CTH Number,
+    Combined Description, the duty notifications) carry none and are keyed on
+    (set_index, row_index). A line missing the second shape would show on screen with no CTH
+    box at all, which is the fault delete_job_document_row's comment describes from the other
+    direction.
+
+    `after_row` says where: the new lines go directly after that line number, and everything
+    below shifts down to keep the numbering 1..N - the same closing-up delete does, in
+    reverse. Left out, they go on the END, so nothing already on screen moves under the
+    operator's hands. `count` says how many, because a reader that missed one line has often
+    missed three together.
+    """
+    job = _load_job(db, job_id, scope, user)
+    if job.status == "extracting":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This job's documents are being read right now — wait for extraction to finish.",
+        )
+    jd = (
+        db.query(JobDocument)
+        .filter(JobDocument.id == job_document_id, JobDocument.job_id == job.id)
+        .first()
+    )
+    if jd is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    set_index = jd.set_index or 1
+    group_for_doc = db.get(TemplateGroup, job.group_id)
+    standalone_labels = _standalone_mark_labels(group_for_doc) if group_for_doc else set()
+    own_row_labels = {
+        r[0]
+        for r in db.query(JobFieldValue.label_name)
+        .filter(JobFieldValue.job_id == job.id, JobFieldValue.job_document_id == jd.id,
+                JobFieldValue.row_index.isnot(None))
+        .distinct().all()
+    }
+    doc_is_standalone_table = bool(own_row_labels) and own_row_labels <= standalone_labels
+    scope_filter = (
+        JobFieldValue.job_document_id == jd.id
+        if doc_is_standalone_table
+        else or_(
+            JobFieldValue.job_document_id == jd.id,
+            and_(
+                JobFieldValue.custom_field_id.isnot(None),
+                func.coalesce(JobFieldValue.set_index, 1) == set_index,
+            ),
+        )
+    )
+    rows = (
+        db.query(JobFieldValue)
+        .filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.isnot(None),
+                scope_filter)
+        .all()
+    )
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This document has no product lines to copy the shape of yet - read it first.",
+        )
+
+    how_many = max(1, min(int(count or 1), 50))   # a slip on the keyboard must not add 900
+
+    # The shape of the LAST line, not the first: on a document whose later lines carry a field
+    # the first one does not, copying line 1 would hand the operator a line missing that box.
+    last_index = max(fv.row_index for fv in rows)
+    shape = [fv for fv in rows if fv.row_index == last_index]
+
+    if after_row is None:
+        first_new = last_index + 1
+    else:
+        if after_row < 0 or after_row > last_index:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"There is no product line {after_row} on this document.",
+            )
+        # Make room: everything below the insertion point shifts down by how_many, so the
+        # numbering stays 1..N and what the screen prints keeps agreeing with what a
+        # validation message quotes. Highest first, or two lines would collide on the way.
+        for fv in sorted(rows, key=lambda f: f.row_index, reverse=True):
+            if fv.row_index > after_row:
+                fv.row_index += how_many
+        db.flush()
+        first_new = after_row + 1
+
+    seen: set[tuple] = set()
+    created = 0
+    for offset in range(how_many):
+        for fv in shape:
+            key = (fv.label_name, fv.custom_field_id, fv.job_document_id)
+            if offset == 0:
+                if key in seen:
+                    continue
+                seen.add(key)
+            elif key not in seen:
+                continue
+            db.add(JobFieldValue(
+                tenant_id=job.tenant_id,
+                job_id=job.id,
+                mark_id=fv.mark_id,
+                custom_field_id=fv.custom_field_id,
+                template_document_id=fv.template_document_id,
+                job_document_id=fv.job_document_id,
+                label_name=fv.label_name,
+                row_index=first_new + offset,
+                set_index=fv.set_index,
+                extracted_value="",
+            ))
+            created += 1
+
+    # The operator has changed what this document says, so an earlier approval of it no longer
+    # covers what is there now - the same reasoning delete_job_document_row uses.
+    jd.approved = False
+    jd.gk2_approved = False
+
+    db.commit()
+    db.refresh(job)
+    logger.info("job %s: added %s empty product line(s) at %s on %s (%s field(s))",
+                job.reference, how_many, first_new, jd.id, created)
     return _build_detail(db, job)
 
 
@@ -11920,6 +12069,33 @@ def run_extraction(
                     logger.warning("job %s, %s: %d returnable crate row(s) added",
                                    job.reference, tdoc.name, len(_crates))
                     rows = list(rows) + _crates
+
+            # THE OPERATOR SHOULD SEE THE PAGE THE WAY THE READER DID.
+            #
+            # The row read turns a page that lies on its side and keeps the better reading -
+            # an Allison invoice page gives 0 rows as it lies and 53 rows worth 238,349.85
+            # turned 90. Until now that turn lived in a temp file and was thrown away, so the
+            # VALUES came out right while the page stayed sideways on the job screen, which
+            # is what everybody actually looks at.
+            #
+            # page_turn.turn_document only sets the PDF page's own rotation - nothing is
+            # redrawn - and the pictures are then drawn again to match. The note is cleared
+            # afterwards so a later run cannot turn the same page twice.
+            try:
+                _noted = [turn_of(p) for p in (image_paths or [])]
+                if any(_noted) and jd.file_path:
+                    _doc = Path(jd.file_path)
+                    if turn_document(_doc, _noted):
+                        jd.page_count = _render_pages(_doc, _doc.parent / "pages")
+                        for _p in image_paths:
+                            clear_turn(_p)
+                        logger.warning(
+                            "job %s, %s: turned %d page(s) of the job's own copy to match the "
+                            "reading, so the operator sees them upright",
+                            job.reference, tdoc.name, sum(1 for t in _noted if t))
+            except Exception:  # noqa: BLE001 - the preview must never fail an extraction
+                logger.exception("job %s, %s: could not turn the job's copy",
+                                 job.reference, tdoc.name)
 
             # A row with nothing in ANY field is not a line item - it is the reader padding
             # out a table it could not read. Dropping them here, before they are written, is

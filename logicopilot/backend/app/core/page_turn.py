@@ -167,6 +167,37 @@ def record(image_path: Path, answer, pre_turn: int = 0, lines: str | None = None
         return 0
 
 
+def set_turn(image_path: Path, degrees: int) -> int:
+    """Write a turn beside a page picture that something OTHER than classification worked out.
+
+    The row read finds turns classification's pixel check cannot: an Allison invoice page that
+    reads 0 rows as it lies and 53 rows worth 238,349.85 turned 90. Recording it here lets the
+    job's own copy of the document be turned to match, so the operator sees the page the right
+    way up instead of only the values coming out right. Never raises.
+    """
+    try:
+        turn = int(degrees) % 360
+        side = _sidecar(Path(image_path))
+        if turn in TURNS:
+            side.write_text(str(turn), encoding="utf-8")
+            return turn
+        if side.exists():
+            side.unlink()
+    except Exception:  # noqa: BLE001 - a turn that cannot be noted is simply not noted
+        logger.exception("page turn: could not note the turn for %s", image_path)
+    return 0
+
+
+def clear_turn(image_path: Path) -> None:
+    """Forget a noted turn, once the document itself has been turned by it."""
+    try:
+        side = _sidecar(Path(image_path))
+        if side.exists():
+            side.unlink()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def turn_of(image_path: Path | None) -> int:
     """The agreed turn written beside this page picture, 0 when none."""
     if image_path is None:

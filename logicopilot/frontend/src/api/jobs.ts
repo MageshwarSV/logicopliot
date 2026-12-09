@@ -330,6 +330,22 @@ export async function deleteJobDocumentPage(
  *
  *  The remaining lines are renumbered 1..N server-side, so "Product 3" on screen and
  *  "(line 3)" in a validation message keep meaning the same row. */
+/** Add one EMPTY product line to a document, for the operator to type into. The counterpart
+ *  of deleteJobDocumentRow: the reader does not always return every line, and re-extracting
+ *  the whole document to chase one missing product costs a call and may lose lines it found
+ *  the first time. See add_job_document_row in jobs.py. */
+export async function addJobDocumentRow(
+  jobId: string,
+  jobDocumentId: string,
+  opts?: { afterRow?: number | null; count?: number },
+): Promise<JobDetail> {
+  const { data } = await apiClient.post<JobDetail>(
+    `/jobs/${jobId}/documents/${jobDocumentId}/rows`,
+    { after_row: opts?.afterRow ?? null, count: opts?.count ?? 1 },
+  );
+  return data;
+}
+
 export async function deleteJobDocumentRow(
   jobId: string,
   jobDocumentId: string,

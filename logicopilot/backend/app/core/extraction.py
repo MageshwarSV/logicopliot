@@ -1092,6 +1092,39 @@ def rows_page_by_page(
             [path], fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
             returnable=False, turn_empty=True)))
 
+    # A PAGE WHOSE ROWS CARRY NO DESCRIPTION, WHOSE VALUE THE DOCUMENT CAN SPARE.
+    #
+    # Allison prints the returnable crates on a page of their own, and that table has no
+    # description column - only INV ITEM, MATERIAL, QUANTITY, CONTAINER, PRICE. The crate
+    # call has ALREADY read that page properly and given every row its DURABLE CONTAINERS
+    # wording. Read here a second time as products it returns a material and a price and
+    # nothing else, so the job carries two half-rows where it should carry one. JOB-2BE49C
+    # in production: 43 such rows, 24 sharing a material code with a crate row, each reading
+    # "not found" in every box on the job screen and each one a line on a declaration.
+    #
+    # BUT A SIDEWAYS PAGE READ BADLY ALSO HAS NO DESCRIPTIONS. Dropping every description-less
+    # page outright was tried on 8 Dec 2026 and took JOB-2BE49C from 100.4% of its invoice to
+    # 38%, because it threw away a real page of goods along with the crates. What tells them
+    # apart is not how the page looks but whether the document still adds up without it: the
+    # crate page's value is already carried by the crate rows, a sideways page's value is
+    # carried nowhere else.
+    if printed_total > 0 and len(per_page) > 1:
+        describing: list[tuple[Path, list[dict[str, str | None]]]] = []
+        for path, rows in per_page:
+            if rows and not any(
+                any(str(row.get(label) or "").strip() for label in ROW_DESCRIPTION_LABELS)
+                for row in rows
+            ):
+                without = [r for other, kept in per_page if other is not path for r in kept]
+                if rows_value(without) >= printed_total * ROWS_VALUE_FLOOR:
+                    logger.warning(
+                        "row read: %s left out - its %d row(s) carry no goods description, "
+                        "and without them the document still comes to %.2f of the %.2f it "
+                        "prints", path.name, len(rows), rows_value(without), printed_total)
+                    continue
+            describing.append((path, rows))
+        per_page = describing
+
     # ONE PAGE MAY BE A SUMMARY OF THE OTHERS, AND IT IS FOUND BY ARITHMETIC, NOT BY READING.
     #
     # Turning empty pages rescued the line-item pages and resurrected the summary page with
@@ -1218,6 +1251,11 @@ ROWS_RESCUE_PAGE_BY_PAGE = True
 #:
 #: Anything not named here still counts, so a row with a real value in any other column is
 #: kept however sparse it looks.
+#: What a line item's goods description is called. A page of PRODUCTS has one: it is the
+#: column a customs declaration is written from.
+ROW_DESCRIPTION_LABELS = ("product_description", "description", "goods_description",
+                          "item_description")
+
 ROW_TAG_ONLY_LABELS = ("product description language",)
 
 
@@ -1834,6 +1872,16 @@ def extract_document_rows_from_images(
                 if other and (not out or (
                         len(other) >= len(out) * ROW_TURN_KEEPS_LINES
                         and _numeric_share(other, labels) > _numeric_share(out, labels))):
+                    # Note it beside the page so the job's own copy can be turned to match.
+                    # Until now the turn lived in a temp file and was thrown away, so the
+                    # VALUES came out right while the operator still saw the page on its
+                    # side - which is what everyone actually looks at.
+                    try:
+                        from app.core.page_turn import set_turn
+                        set_turn(image_paths[0], degrees)
+                    except Exception:  # noqa: BLE001 - noting it must never fail a read
+                        logger.exception("row read: could not note the turn for %s",
+                                         image_paths[0])
                     logger.info(
                         "row read: %s read again turned %d - %d row(s) with numbers on %.0f%% "
                         "of them, instead of %d row(s) on %.0f%%", image_paths[0].name,

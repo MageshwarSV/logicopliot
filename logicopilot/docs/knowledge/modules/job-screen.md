@@ -103,6 +103,39 @@ The backend also tracks "Dump Data" and "Manual Data Entry" as operator stages.
   re-checked after every save, on Required Details Review and ERP Submission.
 - Field labels come only from the template's `display_label` (since 2026-11-28).
 
+### 4a. Product lines: Delete and Add
+
+Each product card carries **Delete**, and the list ends with **+ Add product**. They exist for
+the two ways a reader gets a line-item table wrong.
+
+**Delete** removes a line that is not a product - a subtotal band, a repeated page-2 header, a
+note in the goods table. Those demand a CTH and a quantity like any other line and block
+submission over paperwork that does not exist. The remaining lines are renumbered to stay
+1..N, because the screen prints "Product 3" and so do the validation messages. It refuses the
+last remaining line: a document with no line items is not a state the other screens are built
+for, and removing the document itself is the real action there.
+
+**+ Add product** puts back a line the reader missed. A dense, sideways invoice can come back
+with its goods read correctly and one or three lines simply absent, and re-extracting the
+whole document to chase them costs a call, takes minutes, and may lose lines the first reading
+found.
+
+Each card also carries **+ Insert below**, because a dropped line is usually dropped in the
+middle and the operator knows which product it belongs after. Inserting shifts everything
+below down to keep the numbering 1..N - the closing-up that Delete does, in reverse. Both open a dialog rather than a browser prompt, because the thing the operator needs told is
+not "how many" but WHERE they land: inserting in the middle renumbers everything below it. The
+dialog spells it out as you type - *"They become products 6 to 8... what is product 6 now
+becomes product 9; the job will have 96 lines."* Capped at 50, so a slip on the keyboard
+cannot add nine hundred empty lines to a declaration. Added at the end, they are numbered
+max + 1 and nothing already on screen moves.
+
+Both take the same care over the two shapes a product line is written in: values read off the
+page carry the document's `job_document_id`, while per-row custom fields (CTH, Dump CTH Number,
+Combined Description, the duty notifications) carry none and are keyed on
+`(set_index, row_index)`. A line missing the second shape shows with no CTH box at all. Add
+copies the shape of the LAST existing line, not the first, so a document whose later lines
+carry a field the first does not still gets a complete new line.
+
 ### 5. GK1 submit and GK2 approval
 
 ```mermaid
