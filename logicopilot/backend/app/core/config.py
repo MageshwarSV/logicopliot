@@ -142,6 +142,13 @@ class Settings(BaseSettings):
     # Minutes between automatic inbox polls. 0 disables the background poller
     # (documents are then only pulled when someone clicks "Pull email now").
     email_poll_minutes: int = 0
+    # Mail intake / auto-forward (app/core/mail_intake.py): minutes between checks of the customers'
+    # own source mailboxes (e.g. airimport@4slogistics.com). 0 = off (tests, local dev). The rules and
+    # mailboxes are set in Super Admin > Mail intake; this only says how often, and on which server.
+    mail_intake_minutes: int = 0
+    # Optional: only these tenants' source mailboxes on THIS server (comma-separated tenant ids) - for a
+    # customer's own dedicated server. Empty = every tenant.
+    mail_intake_tenants: str = ""
     # Practice AI (app/core/ai_practice.py) - free testing. Only a server whose .env sets
     # PRACTICE_AI_ALLOWED=1 (SIT) can switch it on; production never sets it.
     practice_ai_allowed: bool = False

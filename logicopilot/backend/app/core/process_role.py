@@ -31,6 +31,7 @@ PART_OWNER = {
     "printing": "worker",           # automatic printing sweeper (needs Playwright Chromium)
     "whatsapp": "worker",          # WhatsApp BI Snapshots: the worker's events -> database (app/core/bi_queue.py)
     "learning": "erp",              # self-learning ERP runs: night schedule + "Run now" (spare ERP login, Chromium)
+    "mail_intake": "worker",        # Mail intake: copy matching mails from customers' source mailboxes into Cargora's
 }
 
 _warned: set[str] = set()

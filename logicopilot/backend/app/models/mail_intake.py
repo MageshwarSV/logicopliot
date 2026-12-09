@@ -1,0 +1,86 @@
+"""Mail intake / auto-forward (Dec 2026, 4S): pre-alerts reach Cargora without anyone forwarding them.
+
+A customer's own shared mailbox (e.g. airimport@4slogistics.com) is a SOURCE. Every few minutes
+app/core/mail_intake.py reads its new mail (headers only, never marking anything read), checks the
+RULES - plain words, no AI - and copies each matching mail, unchanged, into one of Cargora's own
+connected mailboxes (e.g. cargora.airimport@...), where the email puller makes the job as before.
+
+  MailIntakeSource  one customer mailbox: its login (app password encrypted, mail_crypto), the mode
+                    (watch = decide and log only / on = copy / paused) and where reading got to.
+  MailIntakeRule    which mails go where: must contain all / any of / never if / senders, for one
+                    customer and one destination mailbox. First matching rule (by priority) wins.
+  MailIntakeLog     every mail looked at: forwarded, would forward (watch), skipped or error - and why.
+"""
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base_class import Base
+from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+
+INTAKE_MODES = ("watch", "on", "paused")
+
+
+class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A customer's own mailbox that Cargora reads for pre-alerts (Super Admin > Mail intake)."""
+
+    __tablename__ = "mail_intake_sources"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)        # "gmail" | "zoho"
+    host: Mapped[str] = mapped_column(String(255), nullable=False)           # the IMAP host the login worked on
+    app_password_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    folder: Mapped[str] = mapped_column(String(255), nullable=False, default="INBOX")
+    # watch: decide and log, copy nothing (every new rule starts here) / on: copy / paused: not read
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, default="watch")
+    # Where reading got to: the IMAP UID of the last mail looked at, and the folder's UIDVALIDITY
+    # (if that changes the UIDs mean something else, so reading starts again from the newest mail).
+    last_uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uid_validity: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_forward_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # "Test on the last days": the latest result (counts and examples), shown on the page.
+    last_test: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class MailIntakeRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Which mails of a source go to which Cargora mailbox. Words are matched in the subject, ignoring
+    case and extra spaces; senders are matched in the From address. Empty list = no condition."""
+
+    __tablename__ = "mail_intake_rules"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id: Mapped[str] = mapped_column(String(36), ForeignKey("mail_intake_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    destination_mailbox_id: Mapped[str] = mapped_column(String(36), ForeignKey("connected_mailboxes.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)           # e.g. "Nokia - Air Import pre-alerts"
+    must_contain: Mapped[list] = mapped_column(JSON, nullable=False, default=list)   # every one of these words
+    any_of: Mapped[list] = mapped_column(JSON, nullable=False, default=list)         # at least one of these
+    never_if: Mapped[list] = mapped_column(JSON, nullable=False, default=list)       # none of these (RE:, CHECKLIST FOR APPROVAL ...)
+    senders_allowed: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # From contains one of these
+    senders_blocked: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # From contains none of these
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)      # lower = checked first
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class MailIntakeLog(Base, UUIDPrimaryKeyMixin):
+    """One row per mail a source's reading looked at - the answer to "why did (or didn't) this reach Cargora?"."""
+
+    __tablename__ = "mail_intake_log"
+    __table_args__ = (UniqueConstraint("source_id", "message_id", name="uq_mail_intake_log_source_msg"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id: Mapped[str] = mapped_column(String(36), ForeignKey("mail_intake_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    message_id: Mapped[str] = mapped_column(String(998), nullable=False)
+    uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sender: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    subject: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    rule_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("mail_intake_rules.id", ondelete="SET NULL"), nullable=True)
+    rule_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # forwarded / watch (would forward) / skipped / error
+    decision: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    destination_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)

@@ -40,6 +40,8 @@ export const superAdminFeatures = [
   // "New User" form.
 
   { path: "/super-admin/email-puller", navLabel: "Email Puller", group: "ERP & Integrations", order: 6 },
+  // Mail intake (Dec 2026): the customer's own mailbox read for pre-alerts, copied into Cargora by rules.
+  { path: "/super-admin/mail-intake", navLabel: "Mail intake", group: "ERP & Integrations", order: 6.5 },
   { path: "/super-admin/erp-scripts", navLabel: "ERP Script Management", group: "ERP & Integrations", order: 7 },
   // What each ERP Excel column accepts, checked before anything goes to the ERP (erp_rules.py).
   { path: "/super-admin/erp-column-rules", navLabel: "ERP Field Configuration", group: "ERP & Integrations", order: 7.5 },

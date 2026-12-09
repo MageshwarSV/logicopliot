@@ -54,6 +54,7 @@ import { DataTransformationDetailPage } from "../pages/super-admin/DataTransform
 import { PendingMailPage } from "../pages/super-admin/PendingMailPage";
 import { SettingsPage } from "../pages/super-admin/SettingsPage";
 import { EmailPullerPage } from "../pages/super-admin/EmailPullerPage";
+import { MailIntakePage } from "../pages/super-admin/MailIntakePage";
 import { FilterPagesPage } from "../pages/super-admin/FilterPagesPage";
 import { DocumentProcessingPage } from "../pages/super-admin/DocumentProcessingPage";
 import { ExtractionCorrectionsPage } from "../pages/super-admin/ExtractionCorrectionsPage";
@@ -193,6 +194,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>
             <SettingsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/super-admin/mail-intake"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <MailIntakePage />
           </ProtectedRoute>
         }
       />

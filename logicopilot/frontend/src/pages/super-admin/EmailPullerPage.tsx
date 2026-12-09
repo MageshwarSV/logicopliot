@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import axios from "axios";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
@@ -245,7 +246,7 @@ export function EmailPullerPage() {
     <AppShell
       title="Email Puller"
       subtitle="Connect any mailbox, then assign it a Tenant and a Template — independently of any operator."
-      actions={<Button onClick={() => setConnectOpen(true)}>+ Connect mailbox</Button>}
+      actions={<div className="flex gap-2"><Link to="/super-admin/mail-intake"><Button variant="secondary">Mail intake (auto-forward)</Button></Link><Button onClick={() => setConnectOpen(true)}>+ Connect mailbox</Button></div>}
     >
       <Card>
         {loading && <p className="px-5 py-6 text-sm text-slate-500 dark:text-slate-400">Loading…</p>}

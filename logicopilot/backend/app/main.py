@@ -246,6 +246,23 @@ def create_app() -> FastAPI:
             start_large_job_lane()
 
     @app.on_event("startup")
+    def _start_mail_intake() -> None:
+        """Mail intake / auto-forward (app/core/mail_intake.py): check the customers' source mailboxes
+        every MAIL_INTAKE_MINUTES. Only the process owning the "mail_intake" part and holding the
+        singleton worker lock - two processes must never copy the same mail. Off (0) in tests and dev."""
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not runs("mail_intake") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.mail_intake import start_scheduler as start_mail_intake
+
+            start_mail_intake()
+        except Exception:  # noqa: BLE001 - never stop the app from starting
+            logging.getLogger(__name__).exception("could not start mail intake")
+
+    @app.on_event("startup")
     def _resume_parked_sessions() -> None:
         """Bring back any browser that should be parked at a script's checkpoint.
 

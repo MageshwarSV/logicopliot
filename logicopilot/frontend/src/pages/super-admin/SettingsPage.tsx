@@ -526,7 +526,7 @@ export function SettingsPage() {
               text: emailOff
                 ? "Off on this server — automatic polling is not turned on here (a deploy setting, not this button)."
                 : settings.email_pull_paused ? "Paused — no mailbox is being checked." : "Running — mailboxes are checked on schedule.",
-              extra: <> Mailboxes: <Link to="/super-admin/email-puller" className="underline">Email Puller</Link>.</>,
+              extra: <> Mailboxes: <Link to="/super-admin/email-puller" className="underline">Email Puller</Link> · <Link to="/super-admin/mail-intake" className="underline">Mail intake</Link>.</>,
               workers: settings.email_poll_workers, busy: busyEmail, toggle: toggleEmailPull },
             { key: "extract", title: "Extraction", Icon: DocumentIcon, paused: settings.extraction_paused, off: false,
               text: settings.extraction_paused ? "Paused — Extract and Smart Upload are refused." : "Running — documents are read as normal.",

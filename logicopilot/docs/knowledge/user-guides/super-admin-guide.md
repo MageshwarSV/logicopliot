@@ -20,7 +20,7 @@ Your left menu is grouped (since 30 Nov 2026):
 | Customers | Tenants, Tenant Admins |
 | Templates | All Templates, Template Creation, Data Transformation, Filter Pages, Extraction Corrections |
 | Platform Master Data | Indian Customs Tariff (ICEGATE) - master lists shared by every customer |
-| ERP & Integrations | Email Puller, ERP Script Management, ERP Field Configuration, Entry Browser |
+| ERP & Integrations | Email Puller, Mail intake, ERP Script Management, ERP Field Configuration, Entry Browser |
 | Platform Settings | Platform Users, Controls, Workers, AI & Extraction, OpenAI Keys, API Cost & Usage, Reference Data |
 
 A group opens by itself when you are on one of its pages. Jobs are no longer in this menu (they
@@ -114,6 +114,8 @@ tenant.
    settings (Gmail or Zoho).
 3. Assign the mailbox a **Tenant** and a **Template**. Mailboxes are independent of any operator.
 4. Disconnect a mailbox from its row when it is no longer used.
+
+After connecting Cargora's mailbox, its pre-alerts can come automatically from the customer's own mailbox instead of being forwarded by hand: **Mail intake (auto-forward)** - see [Mail intake](../modules/mail-intake.md).
 
 ## 6. ERP scripts (owned by Mageshwar)
 **ERP & Integrations → ERP Script Management** holds, per tenant, the recorded steps the ERP robot
