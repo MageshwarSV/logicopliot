@@ -24,7 +24,7 @@ class CompositeFieldConsigneeDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "composite_field_consignee_defaults"
     __table_args__ = (
-        UniqueConstraint("custom_field_id", "consignee_key", name="uq_composite_consignee_default"),
+        UniqueConstraint("custom_field_id", "consignee_key", "branch_key", name="uq_composite_consignee_default"),
     )
 
     tenant_id: Mapped[str] = mapped_column(
@@ -39,6 +39,11 @@ class CompositeFieldConsigneeDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # silently sharing one remembered order would be a worse mistake than an exact-text
     # consignee occasionally missing its own history).
     consignee_key: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    # The ERP branch of that importer / exporter this format is for (the job's "ERP Importer
+    # Address / Branch Code" value). "" = All branches: used for any branch that has no format
+    # of its own. A job looks for importer + its branch first, then importer + All branches,
+    # then the template's own format.
+    branch_key: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     # The full ordered pieces list - field-reference label_name strings AND {"fixed": "<text>"}
     # literals alike (see class docstring).
     source_labels: Mapped[list] = mapped_column(JSON, nullable=False)

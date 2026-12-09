@@ -10377,6 +10377,42 @@ def _job_consignee_key(db: Session, job: Job) -> str:
     return ""
 
 
+# The job's ERP branch of its importer / exporter - what a branch-specific Combined Description
+# format is picked by (the same field ERP Master Data fills, see master_data_importer.BRANCH_LABEL).
+_BRANCH_LABEL = "erp importer address / branch code"
+
+
+def _job_branch_key(db: Session, job: Job) -> str:
+    db.flush()
+    for fv in (db.query(JobFieldValue)
+               .filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
+                       func.lower(JobFieldValue.label_name) == _BRANCH_LABEL).all()):
+        value = (fv.corrected_value or fv.extracted_value or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _pick_party_format(db: Session, cf_id: str, consignee_key: str, branch: str = "", exact: bool = False):
+    """The saved Combined Description format for one importer / exporter and branch: the format
+    saved for THAT branch first, then the one saved for All branches (branch_key ""). exact=True
+    returns only the row saved for exactly that branch (the screen's own save / marker)."""
+    from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
+    from app.core.reference_cache import normalize_key
+
+    rows = db.query(CompositeFieldConsigneeDefault).filter(
+        CompositeFieldConsigneeDefault.custom_field_id == cf_id,
+        CompositeFieldConsigneeDefault.consignee_key == consignee_key).all()
+    want = normalize_key(branch)
+    if want:
+        for r in rows:
+            if normalize_key(r.branch_key or "") == want:
+                return r
+        if exact:
+            return None
+    return next((r for r in rows if not (r.branch_key or "")), None)
+
+
 def _rekey_composite_defaults(db: Session, group_id: str) -> int:
     """Move formats saved under a DOCUMENT consignee name (the old key) onto the ERP name(s)
     the template's jobs for that consignee were matched to. A format already saved under that
@@ -10412,10 +10448,12 @@ def _rekey_composite_defaults(db: Session, group_id: str) -> int:
                    if d.get(lbl) and any(d.get(o) == row.consignee_key for o in _OLD_CONSIGNEE_LABELS)}
         if not targets:
             continue
-        have = {r.consignee_key for r in rows if r.custom_field_id == row.custom_field_id}
+        have = {r.consignee_key for r in rows if r.custom_field_id == row.custom_field_id
+                and (r.branch_key or "") == (row.branch_key or "")}
         for name in sorted(targets - have):
             new_row = CompositeFieldConsigneeDefault(
                 tenant_id=row.tenant_id, custom_field_id=row.custom_field_id, consignee_key=name[:255],
+                branch_key=row.branch_key or "",
                 source_labels=list(row.source_labels or []), separators=row.separators)
             db.add(new_row)
             rows.append(new_row)
@@ -10437,21 +10475,17 @@ def _effective_composite_config(db: Session, job: Job, cf: "CustomField") -> tup
     or a job with no consignee value at all) falls back to the field's own
     composite_source_labels/composite_separators exactly as before per-consignee formats
     existed.
-    """
-    from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
 
+    Formats can also be saved per ERP branch: importer + the job's own branch first, then
+    importer + All branches, then the template's format (see _pick_party_format).
+    """
     key = _job_consignee_key(db, job)
     if key:
         try:
             _rekey_composite_defaults(db, job.group_id)
         except Exception:  # noqa: BLE001 - a failed move leaves the formats as they were
             logger.warning("Combined Description: moving old formats failed", exc_info=True)
-        override = (
-            db.query(CompositeFieldConsigneeDefault)
-            .filter(CompositeFieldConsigneeDefault.custom_field_id == cf.id,
-                    CompositeFieldConsigneeDefault.consignee_key == key)
-            .first()
-        )
+        override = _pick_party_format(db, cf.id, key, _job_branch_key(db, job))
         if override is not None:
             return list(override.source_labels or []), override.separators
     return (getattr(cf, "composite_source_labels", None) or []), getattr(cf, "composite_separators", None)
@@ -14382,6 +14416,7 @@ def get_composite_field_config(
     group_id: str,
     consignee: str,
     label_name: str = "Combined Description",
+    branch: str = "",
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
     user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN, GK2, MANAGER)),
@@ -14417,12 +14452,9 @@ def get_composite_field_config(
     pieces: list = []
     separators: list[str] = []
     if cf is not None:
-        override = (
-            db.query(CompositeFieldConsigneeDefault)
-            .filter(CompositeFieldConsigneeDefault.custom_field_id == cf.id,
-                    CompositeFieldConsigneeDefault.consignee_key == consignee_key)
-            .first()
-        )
+        # A branch with no format of its own opens on the one a job of that branch would use
+        # (All branches, else the template's), so it is edited from what applies today.
+        override = _pick_party_format(db, cf.id, consignee_key, branch)
         if override is not None:
             pieces = list(override.source_labels or [])
             separators = list(override.separators or [])
@@ -14534,6 +14566,52 @@ def composite_party(
     return {"label": f"ERP {word.title()}", "configured": _composite_saved_parties(db, group_id)}
 
 
+@router.get("/template-groups/{group_id}/composite-branches")
+def composite_branches(
+    group_id: str,
+    consignee: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN, GK2, MANAGER)),
+) -> dict:
+    """The Combined Description screen's Branch list for one ERP importer / exporter: its active
+    branches from ERP Master Data (the "ERP Importer Address / Branch Code" reference rows), plus
+    any branch a format is already saved for, and which of them have a saved format ("" = the
+    All branches format)."""
+    from app.core.reference_cache import normalize_key
+    from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
+    from app.models.custom_field import CustomField
+    from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
+
+    group = scoped_query(db, TemplateGroup, scope).filter(TemplateGroup.id == group_id).first()
+    if group is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+    name = (consignee or "").strip()
+    if not name:
+        return {"branches": [], "configured": []}
+    branch_cf = db.query(CustomField).filter(CustomField.group_id == group_id,
+                                             func.lower(CustomField.label_name) == _BRANCH_LABEL).first()
+    branches: dict[str, str] = {}
+    if branch_cf is not None:
+        for r in (db.query(Ref.resolved_value).filter(Ref.custom_field_id == branch_cf.id,
+                                                      Ref.match_value_1 == normalize_key(name),
+                                                      Ref.is_active.is_(True)).all()):
+            if (r.resolved_value or "").strip():
+                branches.setdefault(normalize_key(r.resolved_value), r.resolved_value.strip())
+    cf_ids = [c.id for c in db.query(CustomField.id).filter(CustomField.group_id == group_id,
+                                                              CustomField.kind == "composite").all()]
+    configured: set[str] = set()
+    if cf_ids:
+        for r in db.query(CompositeFieldConsigneeDefault.branch_key).filter(
+                CompositeFieldConsigneeDefault.custom_field_id.in_(cf_ids),
+                CompositeFieldConsigneeDefault.consignee_key == name).all():
+            key = (r.branch_key or "").strip()
+            configured.add(key)
+            if key:
+                branches.setdefault(normalize_key(key), key)
+    return {"branches": sorted(branches.values(), key=str.upper), "configured": sorted(configured)}
+
+
 class CompositeExtraSet(BaseModel):
     """One MORE format, for a different stretch of the job's product lines.
 
@@ -14552,6 +14630,9 @@ class CompositeExtraSet(BaseModel):
 
 class CompositeFieldConfigUpdate(BaseModel):
     consignee: str
+    # The importer's ERP branch this format is for. "" (every caller before this existed) =
+    # All branches.
+    branch: str = ""
     label_name: str = "Combined Description"
     pieces: list[str | dict[str, str]]
     separators: list[str] = []
@@ -14672,16 +14753,12 @@ def save_composite_field_config(
         cf.composite_separators = separators
     db.flush()  # cf.id must exist (a brand-new field) before it can be a foreign key below.
 
-    default_row = (
-        db.query(CompositeFieldConsigneeDefault)
-        .filter(CompositeFieldConsigneeDefault.custom_field_id == cf.id,
-                CompositeFieldConsigneeDefault.consignee_key == consignee_key)
-        .first()
-    )
+    branch_key = (payload.branch or "").strip()[:255]
+    default_row = _pick_party_format(db, cf.id, consignee_key, branch_key, exact=True)
     if default_row is None:
         default_row = CompositeFieldConsigneeDefault(
             tenant_id=group.tenant_id, custom_field_id=cf.id, consignee_key=consignee_key,
-            source_labels=payload.pieces, separators=separators,
+            branch_key=branch_key, source_labels=payload.pieces, separators=separators,
         )
         db.add(default_row)
     else:

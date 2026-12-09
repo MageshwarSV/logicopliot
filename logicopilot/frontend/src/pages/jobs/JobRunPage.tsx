@@ -8394,6 +8394,12 @@ function ExtractionReview({
   // The key a Combined Description format is remembered under - the same field as the backend's
   // _CONSIGNEE_LABELS: the job's ERP party ("ERP Consignee Name" = the ERP importer on imports,
   // the ERP exporter on exports), never the document's own consignee wording.
+  // The job's ERP branch, marked in the Combined Description screen's Branch list.
+  const jobErpBranch =
+    job.field_values
+      .filter((fv) => fv.row_index == null && fv.label_name.toLowerCase() === "erp importer address / branch code")
+      .map((fv) => (fv.corrected_value ?? fv.extracted_value ?? "").trim())
+      .find(Boolean) ?? "";
   const jobConsignee =
     ["ERP Consignee Name"]
       .map((label) =>
@@ -9333,6 +9339,7 @@ function ExtractionReview({
         onClose={() => setCompositeOpen(false)}
         groupId={job.group_id}
         defaultConsignee={jobConsignee}
+        jobBranch={jobErpBranch}
         jobId={jobId}
         productCount={lineRows.length}
         fieldName={compositeFieldNamer(job)}
