@@ -86,6 +86,9 @@ interface Props {
   /** Pre-selects this consignee on open (e.g. the open job's own consignee) - still changeable
    *  via the dropdown, since this screen can configure ANY consignee, not just one job's. */
   defaultConsignee?: string;
+  /** The open job's own ERP branch - marked in the Branch list. The list still opens on
+   *  "All branches", so a save keeps applying to every branch unless one is picked. */
+  jobBranch?: string;
   /** When set, Save & Apply also recomputes THIS job immediately and hands back its updated
    *  field values - opened from a job screen rather than a standalone configuration entry. */
   jobId?: string;
@@ -103,7 +106,7 @@ interface Props {
 }
 
 export function CombinedDescriptionConfigModal({
-  open, onClose, groupId, defaultConsignee, jobId, productCount, fieldName, cardFields, onSaved,
+  open, onClose, groupId, defaultConsignee, jobBranch, jobId, productCount, fieldName, cardFields, onSaved,
 }: Props) {
   const cardName = new Map((cardFields ?? []).map((f) => [f.label, f.name]));
   const nameOf = (label: string) => cardName.get(label) ?? (fieldName ? fieldName(label) : label);
@@ -114,6 +117,11 @@ export function CombinedDescriptionConfigModal({
   const [partyLabel, setPartyLabel] = useState("ERP Importer / Exporter");
   const [configured, setConfigured] = useState<string[]>([]);
   const [search, setSearch] = useState("");
+  // The importer's ERP branch the format is for; "" = All branches (every format saved before
+  // branches existed is an All branches one).
+  const [branch, setBranch] = useState("");
+  const [branches, setBranches] = useState<string[]>([]);
+  const [branchConfigured, setBranchConfigured] = useState<string[]>([]);
   const [labelName, setLabelName] = useState("Combined Description");
   const [sets, setSets] = useState<FormatSet[]>([]);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
@@ -158,6 +166,18 @@ export function CombinedDescriptionConfigModal({
   }, [open, groupId, search, configured]);
 
   useEffect(() => {
+    setBranch("");
+    if (!open || !consignee) {
+      setBranches([]);
+      setBranchConfigured([]);
+      return;
+    }
+    jobsApi.getCompositeBranches(groupId, consignee)
+      .then((b) => { setBranches(b.branches); setBranchConfigured(b.configured); })
+      .catch(() => { setBranches([]); setBranchConfigured([]); });
+  }, [open, groupId, consignee]);
+
+  useEffect(() => {
     if (!open || !consignee) {
       setSets([]);
       setAvailableLabels([]);
@@ -166,8 +186,12 @@ export function CombinedDescriptionConfigModal({
     }
     setLoadingConfig(true);
     setError(null);
-    jobsApi.getCompositeFieldConfig(groupId, consignee, labelName)
+    // Changing the importer also resets the branch, so two loads can overlap - only the
+    // latest one may fill the screen.
+    let alive = true;
+    jobsApi.getCompositeFieldConfig(groupId, consignee, labelName, branch)
       .then((cfg) => {
+        if (!alive) return;
         // Always back to ONE set on open. A range left over from last time would otherwise
         // silently skip most of the job on the next save.
         setSets([{ id: newId(), rows: toRows(cfg.pieces, cfg.separators), from: "", to: "" }]);
@@ -178,15 +202,17 @@ export function CombinedDescriptionConfigModal({
         setSampleRows(cfg.sample_rows);
       })
       .catch((err) => {
+        if (!alive) return;
         setError(
           axios.isAxiosError(err)
             ? (err.response?.data?.detail as string | undefined) ?? "Could not load this ERP importer / exporter's format."
             : "Could not load this ERP importer / exporter's format.",
         );
       })
-      .finally(() => setLoadingConfig(false));
+      .finally(() => { if (alive) setLoadingConfig(false); });
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, groupId, consignee]);
+  }, [open, groupId, consignee, branch]);
 
   const previewSample = sampleRows[0] ?? {};
   // What can go in: the product card's own boxes (same order, same names) when the job screen
@@ -369,6 +395,7 @@ export function CombinedDescriptionConfigModal({
     try {
       const result = await jobsApi.saveCompositeFieldConfig(groupId, {
         consignee: consignee.trim(),
+        branch,
         labelName,
         pieces: piecesOf(sets[0]),
         separators: sets[0].rows.map((r) => r.separator),
@@ -380,6 +407,7 @@ export function CombinedDescriptionConfigModal({
           rowIndexes: ranges[i + 1] ?? [],
         })),
       });
+      const forWhom = `${consignee.trim()} (${branch || "all branches"})`;
       const applied = sets
         .map((s, i) => (ranges[i] ? `set ${i + 1} to products ${s.from}-${s.to}` : null))
         .filter(Boolean)
@@ -388,11 +416,12 @@ export function CombinedDescriptionConfigModal({
         applied
           // Say WHICH lines moved. "Saved" alone, after choosing ranges, reads as if the whole
           // job was rewritten - the one thing the ranges exist to avoid.
-          ? `Saved for ${consignee.trim()} — applied ${applied}.`
-          : `Configuration saved for ${consignee.trim()}`,
+          ? `Saved for ${forWhom} — applied ${applied}.`
+          : `Configuration saved for ${forWhom}`,
       );
       onSaved?.(result.field_values);
       setConfigured((arr) => (arr.includes(consignee.trim()) ? arr : [...arr, consignee.trim()].sort()));
+      setBranchConfigured((arr) => (arr.includes(branch) ? arr : [...arr, branch]));
     } catch (err) {
       setError(
         axios.isAxiosError(err)
@@ -443,7 +472,7 @@ export function CombinedDescriptionConfigModal({
           fixed text and separators. Set 1 is remembered for this {partyLabel}'s future jobs; any further set is for this job only.
         </p>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_18rem]">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_14rem_16rem]">
           <div>
             <Input
               label={partyLabel}
@@ -471,6 +500,28 @@ export function CombinedDescriptionConfigModal({
                 ))}
               </div>
             )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="cd-branch" className="text-sm font-medium text-slate-700">Branch</label>
+            <select
+              id="cd-branch"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              disabled={!consignee}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-brand-500/30 disabled:bg-slate-50 disabled:text-slate-400"
+            >
+              <option value="">All branches{branchConfigured.includes("") ? " ✓" : ""}</option>
+              {branches.map((b) => (
+                <option key={b} value={b}>
+                  {b}{branchConfigured.includes(b) ? " ✓" : ""}{jobBranch && b.toUpperCase() === jobBranch.trim().toUpperCase() ? " (this job)" : ""}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-slate-500">
+              {!consignee ? "Pick the importer / exporter first"
+                : branch ? (branchConfigured.includes(branch) ? "Has its own format" : "No own format yet - showing what it uses now")
+                : "Used for every branch without its own format"}
+            </p>
           </div>
           <div>
             <Input label="Field (internal name)" value={labelName} onChange={(e) => setLabelName(e.target.value)} placeholder="Combined Description" />

@@ -831,10 +831,26 @@ export async function getCompositeFieldConfig(
   groupId: string,
   consignee: string,
   labelName = "Combined Description",
+  /** The importer's ERP branch; "" = the All branches format. A branch with no format of its
+   *  own returns the one its jobs would use today (All branches, else the template's). */
+  branch = "",
 ): Promise<CompositeFieldConfig> {
   const { data } = await apiClient.get<CompositeFieldConfig>(
     `/template-groups/${groupId}/composite-field-config`,
-    { params: { consignee, label_name: labelName } },
+    { params: { consignee, label_name: labelName, branch } },
+  );
+  return data;
+}
+
+/** One ERP importer / exporter's branches (active ones from ERP Master Data) and which have a
+ *  saved Combined Description format ("" in configured = the All branches format). */
+export async function getCompositeBranches(
+  groupId: string,
+  consignee: string,
+): Promise<{ branches: string[]; configured: string[] }> {
+  const { data } = await apiClient.get<{ branches: string[]; configured: string[] }>(
+    `/template-groups/${groupId}/composite-branches`,
+    { params: { consignee } },
   );
   return data;
 }
@@ -854,6 +870,8 @@ export async function saveCompositeFieldConfig(
   groupId: string,
   payload: {
     consignee: string;
+    /** The importer's ERP branch this format is for; omitted/"" = All branches. */
+    branch?: string;
     labelName?: string;
     pieces: CompositePiece[];
     separators: string[];
@@ -871,6 +889,7 @@ export async function saveCompositeFieldConfig(
     `/template-groups/${groupId}/composite-field-config`,
     {
       consignee: payload.consignee,
+      branch: payload.branch ?? "",
       label_name: payload.labelName ?? "Combined Description",
       pieces: payload.pieces,
       separators: payload.separators,

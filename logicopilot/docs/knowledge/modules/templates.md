@@ -133,6 +133,13 @@ description only. The screen opens on the template's own combined
 field whatever it is called ("Combined Description" on the imports, "Combined Product
 Description" on the exports).
 
+**Per branch (2026-12-09).** Beside the importer / exporter is a **Branch** list: "All branches"
+plus that party's active branches from ERP Master Data (a ✓ marks the ones with a saved format;
+"(this job)" marks the open job's branch). A job picks its format by its own `ERP Importer Address
+/ Branch Code`: that party + that branch first, then that party + All branches, then the
+template's format. Every format saved before branches existed is an All branches one, so it keeps
+applying to every branch. A branch with no format of its own opens on the one it uses today.
+
 ## Rename and the naming standard
 - **Rename** (All Templates > ⋯ > Rename, `rename_group`; Super Admin or the tenant's own Tenant
   Admin) changes only the name. Jobs, fields, scripts and assignments point to the template by
