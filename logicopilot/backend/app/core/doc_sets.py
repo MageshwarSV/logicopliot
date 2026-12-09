@@ -568,11 +568,10 @@ def assign_sets(files: list[dict]) -> dict[str, int | None]:
                         key=lambda f: (f.get("file_index") or 0)):
             next_set += 1
             out[f["id"]] = next_set
-        # A packing list cut out of the same PDF at the same position as an invoice belongs to
-        # that invoice even when no number was read on either - the same pairing the keyed path
-        # ends with. Without it both packing lists of MAA/AI/37188's two-invoice PDF stayed
-        # "whole job", and their lines met the invoices' on the same line numbers.
-        _pair_orphans_by_source(files, out)
+        # No pairing by split position here: on MAA/AI/37188's PDF the packing lists come in
+        # the OPPOSITE order to their invoices (invoice 0 = -076, packing list 0 = -072's), so
+        # "same position" would pair each with the wrong invoice. Unnumbered packing lists stay
+        # whole-job, as they always have on this path.
         return out
 
     numbers: list[str] = []
