@@ -1,13 +1,16 @@
 """mail intake / auto-forward: customer source mailboxes, their rules, and the log of every mail looked at
 
+Revises ztchkap01 (production's head) so production can take Mail intake on its own; main joins it in
+zwmerge05. Tables are created only when missing (SIT ran an earlier copy of this migration).
+
 Revision ID: zvmint01
-Revises: zvtblrun01 (mail table runs)
+Revises: ztchkap01
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zvmint01"
-down_revision = "zvtblrun01"
+down_revision = "ztchkap01"
 branch_labels = None
 depends_on = None
 
@@ -17,7 +20,13 @@ def _stamps():
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False)]
 
 
+def _missing(name: str) -> bool:
+    return name not in sa.inspect(op.get_bind()).get_table_names()
+
+
 def upgrade() -> None:
+    if not _missing("mail_intake_sources"):
+        return      # already created (SIT ran an earlier copy of this migration)
     op.create_table(
         "mail_intake_sources",
         sa.Column("id", sa.String(36), primary_key=True),
