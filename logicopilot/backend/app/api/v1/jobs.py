@@ -7318,7 +7318,7 @@ def upload_job_document(
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-    groups = (_invoices_in_upload(db, template_document_id, content, original_name)
+    groups = (_invoices_in_upload(db, template_document_id, content, original_name, job.tenant_id)
               if ext == ".pdf" else [])
     if groups:
         from app.core.page_filter import extract_pdf_pages
@@ -7339,7 +7339,7 @@ def upload_job_document(
 
 
 def _invoices_in_upload(db: Session, template_document_id: str, content: bytes,
-                        name: str | None) -> list[list[int]]:
+                        name: str | None, tenant_id: str | None = None) -> list[list[int]]:
     """The separate invoices one PDF uploaded into a slot holds, as page groups - [] when it is
     one document (or anything goes wrong: then it lands whole, exactly as it always did).
 
@@ -7374,6 +7374,11 @@ def _invoices_in_upload(db: Session, template_document_id: str, content: bytes,
                         workers=workers_for(False), label=name or "", ocr=ocr_page_image)
         texts = {i: (g.get("text") or "") for i, g in enumerate(got, start=1)}
         tokens = {i: (g.get("tokens") or []) for i, g in enumerate(got, start=1)}
+        # A scanned PDF has no text layer (OCR_ENGINE=pdftext): numbers off the page images.
+        from app.core.scanned_invoice_numbers import fill_scanned_page_texts
+
+        texts = fill_scanned_page_texts(doc_type, texts, {i: work / "pages" / f"page_{i}.png" for i in texts},
+                                        tenant_id=tenant_id)
         groups = doc_sets.split_claim_pages_by_invoice_number(doc_type, texts, tokens)
     except Exception:  # noqa: BLE001 - never a reason to refuse an upload
         logger.warning("could not check %s for several invoices - landing it whole", name,
@@ -9094,6 +9099,16 @@ def _classify_and_place_files(
                         p: item["kept_pages"][p - 1] for p in claim_pages
                         if 1 <= p <= len(item["kept_pages"])
                     }
+                    # A scanned PDF has no text to read the numbers in: they are read off the
+                    # page images, and become those pages' text for the grouping below too.
+                    from app.core.scanned_invoice_numbers import fill_scanned_page_texts
+
+                    scanned_texts = fill_scanned_page_texts(doc_type, page_texts, dict(item.get("page_images") or []),
+                                                     tenant_id=job.tenant_id)
+                    if scanned_texts is not page_texts:
+                        for p, t in scanned_texts.items():
+                            item["kept_pages"][p - 1] = t
+                        page_texts = scanned_texts
                     kept_toks = item.get("kept_tokens") or []
                     page_tokens = {
                         p: kept_toks[p - 1] for p in claim_pages

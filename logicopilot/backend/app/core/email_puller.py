@@ -2749,6 +2749,17 @@ def _process_one_message(
                 }
                 if (c_doc_type in doc_sets.GROUPABLE_DOC_TYPES
                         and len(c_pages) > 1 and len(page_texts) > 1):
+                    # A scanned PDF has no text to read the numbers in: they are read off the
+                    # page images, and become those pages' text for every step after this one.
+                    from app.core.scanned_invoice_numbers import fill_scanned_page_texts
+
+                    scanned_texts = fill_scanned_page_texts(
+                        c_doc_type, page_texts, dict(item.get("page_images") or []),
+                        tenant_id=job.tenant_id if job is not None else None)
+                    if scanned_texts is not page_texts:
+                        for p, t in scanned_texts.items():
+                            kept[p - 1] = t
+                        page_texts = scanned_texts
                     kept_toks = item.get("kept_tokens") or []
                     page_tokens = {
                         p: kept_toks[p - 1] for p in c_pages if 1 <= p <= len(kept_toks)
