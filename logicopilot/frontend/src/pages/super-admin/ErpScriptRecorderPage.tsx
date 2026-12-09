@@ -2939,6 +2939,26 @@ export function ErpScriptRecorderPage() {
                 >
                   🔓
                 </button>
+                {/* Key after typing (fill only): off → Tab → Enter. Pressed in the box instead
+                    of just leaving it - for a lookup box that only resolves on that key. */}
+                {s.action === "fill" && (
+                  <button
+                    type="button"
+                    title={s.commit_key
+                      ? `After typing, press ${s.commit_key} in the box. Press to change (off → Tab → Enter).`
+                      : "Key after typing: press Tab or Enter in the box after typing, for a lookup box that only finds the value on that key"}
+                    onClick={() =>
+                      setSteps((arr) => arr.map((st, j) => {
+                        if (j !== i) return st;
+                        const next = !st.commit_key ? "Tab" : st.commit_key === "Tab" ? "Enter" : null;
+                        return { ...st, commit_key: next };
+                      }))
+                    }
+                    className={`rounded px-1 text-xs ${s.commit_key ? "text-brand-600" : "text-slate-300 hover:bg-slate-100 hover:text-brand-600"}`}
+                  >
+                    {s.commit_key === "Enter" ? "↵" : "⇥"}
+                  </button>
+                )}
                 {/* 🧠 AI zone, a range "from this step to this step". On a MANUAL job the AI may
                     take over only inside it; everywhere else a missing element is skipped.
                     Auto ERP jobs let the AI take over anywhere, so this changes nothing there.

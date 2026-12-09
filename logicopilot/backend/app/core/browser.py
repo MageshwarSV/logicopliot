@@ -3799,11 +3799,18 @@ def _perform_step(page, step: dict, val: str) -> None:
         # value alone never triggered it, so it never appeared to be recorded as a step
         # during recording, and would have been silently skipped on every real run too -
         # not a dialog to answer, just an ordinary popup nothing ever gave a reason to open.
-        try:
-            loc.blur(timeout=3000)
-        except Exception:  # noqa: BLE001
-            pass
-        page.wait_for_timeout(300)
+        commit_key = str(step.get("commit_key") or "").strip()
+        if commit_key:
+            # A lookup box that resolves only on a key pressed while it still has focus (Live
+            # Impex's Job No fills its hidden id on Tab, never on a plain blur).
+            loc.press(commit_key, timeout=8000)
+            page.wait_for_timeout(1500)
+        else:
+            try:
+                loc.blur(timeout=3000)
+            except Exception:  # noqa: BLE001
+                pass
+            page.wait_for_timeout(300)
     elif action == "autocomplete":
         # Use the same component-agnostic chooser the JOB RUNNER uses. This branch used to
         # click the element and type into it, which works for a text field but does nothing at

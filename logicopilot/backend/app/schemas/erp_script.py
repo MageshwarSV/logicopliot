@@ -33,6 +33,9 @@ class ErpStep(BaseModel):
     # with nowhere to store its value and no regex to find it — silently doing nothing.
     capture_as: str | None = None  # key under which get_text stores the value (e.g. be_number)
     timeout: float | str | None = None  # wait_for / wait_gone: seconds before giving up
+    # fill: a key pressed IN the box right after typing ("Tab", "Enter") instead of just moving
+    # focus away - some lookup boxes (Live Impex's Job No) only resolve on that key.
+    commit_key: str | None = None
     prompt_text: str | None = None  # dialog: text typed into a prompt() box
     dialog_type: str | None = None  # dialog: the native kind seen while recording - alert
     # (OK only) | confirm (OK/Cancel) | prompt (OK/Cancel + text box) - purely so the recorded
