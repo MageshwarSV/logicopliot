@@ -42,6 +42,9 @@ export function ErpScriptsPage() {
   const [editSelected, setEditSelected] = useState<string[]>([]);
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [editBranchField, setEditBranchField] = useState("");
+  // Job action: this script is a button on finished jobs instead of (or as well as) an entry script.
+  const [editActionLabel, setEditActionLabel] = useState("");
+  const [editActionTemplates, setEditActionTemplates] = useState<string[]>([]);
 
   useEffect(() => {
     tenantsApi.listTenants().then((t) => {
@@ -126,6 +129,8 @@ export function ErpScriptsPage() {
     setEditPassword("");
     setEditSelected(s.template_ids ?? []);
     setEditBranchField(s.branch_field ?? "");
+    setEditActionLabel(s.action_label ?? "");
+    setEditActionTemplates(s.action_template_ids ?? []);
     setEditOpen(true);
   }
 
@@ -144,6 +149,8 @@ export function ErpScriptsPage() {
         ...(editHasLogin && editPassword ? { login_password: editPassword } : {}),
         template_ids: editSelected,
         branch_field: editBranchField.trim() || null,
+        action_label: editActionLabel.trim() || null,
+        action_template_ids: editActionLabel.trim() ? editActionTemplates : [],
       });
       setEditOpen(false);
       refresh(tenantId);
@@ -205,10 +212,16 @@ export function ErpScriptsPage() {
                   {s.branch_field && (
                     <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">by branch: {s.branch_field}</span>
                   )}
+                  {s.action_label && (
+                    <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-xs font-medium text-cyan-700">job action: {s.action_label}</span>
+                  )}
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${s.status === "ready" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300"}`}>{s.status}</span>
                 </div>
                 <p className="truncate text-xs text-slate-400">{s.url}</p>
                 <p className="text-xs text-slate-400">Templates: {(s.template_ids ?? []).map((id) => groupName.get(id) ?? id).join(", ") || "—"} · {s.steps?.length ?? 0} steps</p>
+                {s.action_label && (
+                  <p className="text-xs text-slate-400">Button on finished jobs of: {(s.action_template_ids ?? []).map((id) => groupName.get(id) ?? id).join(", ") || "—"}</p>
+                )}
               </div>
               <div className="flex shrink-0 gap-1">
                 <Button size="sm" onClick={() => navigate(`/super-admin/erp-scripts/${s.id}`)}>Open recorder</Button>
@@ -303,8 +316,33 @@ export function ErpScriptsPage() {
               a clear reason. Leave empty to run this script the usual way.
             </p>
           </div>
+          <div>
+            <Input
+              label="Job action button (optional)"
+              value={editActionLabel}
+              onChange={(e) => setEditActionLabel(e.target.value)}
+              placeholder="e.g. Get checklist"
+            />
+            <p className="mt-1 text-xs text-slate-400">
+              Set = this script is also a button with this name on FINISHED jobs of the templates
+              ticked below. Pressing it runs the script on that job - its values plus what the
+              entry read from the ERP (ERP_Job_No) - and keeps any file it downloads with the job.
+              An action-only script needs no entry templates above.
+            </p>
+            {editActionLabel.trim() && groups.length > 0 && (
+              <div className="mt-2 flex max-h-40 flex-col gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-2">
+                {groups.map((g) => (
+                  <label key={g.id} className="flex items-center gap-2 text-sm text-slate-700">
+                    <input type="checkbox" checked={editActionTemplates.includes(g.id)} onChange={(e) => setEditActionTemplates((arr) => (e.target.checked ? [...arr, g.id] : arr.filter((x) => x !== g.id)))} />
+                    {g.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
           {error && <Alert>{error}</Alert>}
-          <Button type="submit" isLoading={editSubmitting} disabled={editSelected.length === 0}>Save changes</Button>
+          <Button type="submit" isLoading={editSubmitting}
+            disabled={editSelected.length === 0 && !(editActionLabel.trim() && editActionTemplates.length > 0)}>Save changes</Button>
         </form>
       </Modal>
     </AppShell>

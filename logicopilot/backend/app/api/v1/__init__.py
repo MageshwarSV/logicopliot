@@ -8,6 +8,7 @@ from app.api.v1.template_groups import router as template_groups_router
 from app.api.v1.template_documents import router as template_documents_router
 from app.api.v1.field_marks import router as field_marks_router
 from app.api.v1.jobs import router as jobs_router
+from app.api.v1.job_actions import router as job_actions_router
 from app.api.v1.sales import router as sales_router
 from app.api.v1.public_site import router as public_site_router
 from app.api.v1.erp_register import router as erp_register_router
@@ -77,6 +78,7 @@ api_router.include_router(template_groups_router)
 api_router.include_router(template_documents_router)
 api_router.include_router(field_marks_router)
 api_router.include_router(jobs_router)
+api_router.include_router(job_actions_router)
 api_router.include_router(sales_router)
 api_router.include_router(public_site_router)
 api_router.include_router(erp_register_router)

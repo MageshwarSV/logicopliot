@@ -32,6 +32,8 @@ export interface ErpStep {
    *  toggle - "both" (shown, the default) or "internal" (hidden) - "output" has no extra
    *  meaning there since a screenshot is never reused as a [[label]] value. */
   capture_usage?: "internal" | "output" | "both" | null;
+  /** download: keep the file in this sub-folder of the job's ERP files (e.g. "checklist"). */
+  save_folder?: string | null;
   /** Where inside the element to click, as a fraction of its width and height. Recorded from
    *  where the Super Admin actually pressed. Absent = the centre, which is right for a button
    *  and wrong for a table row, whose centre is whatever column sits in the middle. */
@@ -107,4 +109,8 @@ export interface ErpScript {
   stay_open: boolean;
   /** Job field naming the ERP branch - routes each job to that branch's always-on login. */
   branch_field?: string | null;
+  /** Job action: a button with this label on finished jobs of action_template_ids ("Get checklist").
+   *  Not an entry script - see app/core/job_actions.py. */
+  action_label?: string | null;
+  action_template_ids?: string[] | null;
 }

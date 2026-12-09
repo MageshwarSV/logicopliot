@@ -41,5 +41,13 @@ class ErpScript(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # the checkpoint, in parallel with the branch's other jobs. NULL = the script's own login.
     branch_field: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # A JOB ACTION script: not an entry script, but a button (this label, e.g. "Get checklist")
+    # on the finished jobs of these templates. Pressing it runs the script on that job - its
+    # field values plus what the entry picked out of the ERP (ERP_Job_No) - and any file it
+    # downloads is kept with the job. Deliberately NOT template_ids: those pick a job's ENTRY
+    # script, and an action script must never be chosen for entry.
+    action_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    action_template_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")  # draft | ready
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

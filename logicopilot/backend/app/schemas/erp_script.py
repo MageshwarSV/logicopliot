@@ -52,6 +52,8 @@ class ErpStep(BaseModel):
     #   output   — shown on the operator's completed screen only
     #   both     — reusable AND shown
     capture_usage: str | None = None  # "internal" | "output" | "both"  (default: both)
+    # download: keep the file in this sub-folder of the job's ERP files ("checklist").
+    save_folder: str | None = None
 
     # WHERE INSIDE THE ELEMENT the Super Admin pressed, as a fraction of its width and height.
     # Replaying a click clicks the CENTRE of the element, and for a results row the centre is
@@ -171,6 +173,9 @@ class ErpScriptUpdate(BaseModel):
     login_username: str | None = None
     login_password: str | None = None
     template_ids: list[str] | None = None
+    # Job action: the button label on finished jobs, and the templates whose jobs show it.
+    action_label: str | None = None
+    action_template_ids: list[str] | None = None
     steps: list[ErpStep] | None = None
     status: str | None = None
     notes: str | None = None
@@ -190,6 +195,8 @@ class ErpScriptOut(BaseModel):
     has_login: bool
     login_username: str | None
     template_ids: list[str] | None
+    action_label: str | None = None
+    action_template_ids: list[str] | None = None
     steps: list[ErpStep] | None
     status: str
     notes: str | None

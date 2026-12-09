@@ -920,7 +920,30 @@ export async function assignJobOperator(jobId: string, operatorId: string | null
 /** Direct URL for a document the ERP produced during entry. Served by the API with an
  *  allow-list check against what the run actually recorded, so the name cannot escape the job. */
 export function capturedFileUrl(jobId: string, fileName: string): string {
-  return `${apiClient.defaults.baseURL}/jobs/${jobId}/captured/${encodeURIComponent(fileName)}`;
+  // A file can sit in a sub-folder ("checklist/ERP_Checklist.pdf") - each part encoded on its own.
+  const path = fileName.split("/").map(encodeURIComponent).join("/");
+  return `${apiClient.defaults.baseURL}/jobs/${jobId}/captured/${path}`;
+}
+
+/** An ERP script offered as a button on this finished job ("Get checklist") and its last run. */
+export interface ErpJobAction {
+  script_id: string;
+  label: string;
+  /** false until the job has an ERP job number - the action opens the job there by it. */
+  available: boolean;
+  state: "running" | "done" | "failed" | null;
+  note: string | null;
+  at: string | null;
+}
+
+export async function getErpActions(jobId: string): Promise<ErpJobAction[]> {
+  const { data } = await apiClient.get<ErpJobAction[]>(`/jobs/${jobId}/erp-actions`);
+  return data;
+}
+
+/** Runs the action in the background (on the ERP server); poll getErpActions for the result. */
+export async function runErpAction(jobId: string, scriptId: string): Promise<void> {
+  await apiClient.post(`/jobs/${jobId}/erp-actions/${scriptId}`);
 }
 
 /** What the dump will contain, laid out before anything is submitted.

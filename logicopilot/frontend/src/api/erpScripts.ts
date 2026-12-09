@@ -45,6 +45,8 @@ export async function updateErpScript(
     checkpoint_index: number | null;
     stay_open: boolean;
     branch_field: string | null;
+    action_label: string | null;
+    action_template_ids: string[];
   }>,
 ): Promise<ErpScript> {
   const { data } = await apiClient.patch<ErpScript>(`/erp-scripts/${scriptId}`, patch);

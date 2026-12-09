@@ -5400,7 +5400,7 @@ def get_job_document_page(
     return FileResponse(image, media_type="image/png")
 
 
-@router.get("/jobs/{job_id}/captured/{file_name}")
+@router.get("/jobs/{job_id}/captured/{file_name:path}")
 def get_captured_file(
     job_id: str,
     file_name: str,
@@ -5420,7 +5420,9 @@ def get_captured_file(
         for item in (job.erp_captured or {}).values()
         if isinstance(item, dict) and item.get("file")
     }
-    if file_name not in allowed:
+    # A file may sit in a sub-folder ("checklist/ERP_Checklist.pdf") - still only a name the
+    # run recorded, and never anything that climbs out of this job's folder.
+    if file_name not in allowed or ".." in file_name.split("/"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such captured file")
     path = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id / file_name
     if not path.exists():

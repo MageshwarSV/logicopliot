@@ -186,6 +186,21 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
 - Users can be allowed to turn a branch login on/off from the top bar (`/erp-branch-sessions/mine`,
   `/switch`).
 
+## Downloads and job actions ("Get checklist")
+- **Download step**: clicks a button and keeps the file with the job (shown under "Picked from the
+  ERP"). It works whether the ERP downloads the file or opens it in a **new tab** (Live Impex's
+  checklist "Show PDF", `#NavigationBar1_imgShowPDF`): a headless browser has no viewer or Save
+  button, so the file is fetched from the new tab with the same login and the tab is closed.
+  `save_folder` keeps it in a sub-folder of the job's ERP files (e.g. `checklist`); `capture_as`
+  names the file ("ERP Checklist.pdf").
+- **Job action**: a script with a *Job action button* label (ERP Scripts → Edit) and ticked
+  templates is a button on those templates' **finished** jobs (it needs the job's ERP job no). It
+  is never an entry script (that is `template_ids`). Pressing it queues the script for the ERP
+  server (`jobaction:queue`); it runs on the job's branch login with the job's values plus what the
+  entry read (ERP_Job_No), e.g. open the job by its number → CheckList → download the PDF. Files
+  it brings back are added to the job; its state (running / done / failed) shows on the button.
+  Code: `app/core/job_actions.py`, `app/api/v1/job_actions.py`, `ErpActionsCard.tsx`.
+
 ## Entry Browser
 Super Admin → ERP Entry Browser (`ErpEntryBrowserPage.tsx`, `api/v1/entry_browser.py`) lists failed
 jobs per company and template, and can **re-run a job live** (watch the screenshots) or **step by

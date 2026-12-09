@@ -6414,18 +6414,90 @@ def _play_steps(
                 sel = step.get("selector")
                 if not sel or not downloads_dir:
                     return _record_capture(step, "", index)
+                # Optional sub-folder of the job's ERP files ("checklist") the file is kept in.
+                folder = re.sub(r"[^A-Za-z0-9_-]", "_", str(step.get("save_folder") or "").strip())[:40]
+                out_dir = pathlib.Path(downloads_dir) / folder if folder else pathlib.Path(downloads_dir)
+                # Some ERP buttons DOWNLOAD the file; others open it in a NEW TAB (Live Impex's
+                # checklist "Show PDF"). A headless browser has no viewer and no Save button, so
+                # the file is taken from whichever happens: the download, or the new tab's own
+                # address, fetched with the same login.
+                got: dict = {}
+
+                def _on_dl(d):
+                    got.setdefault("dl", d)
+
+                def _on_page(p):
+                    got.setdefault("page", p)
+                    p.on("download", _on_dl)
+
+                ctx = page.context
+                page.on("download", _on_dl)
+                ctx.on("page", _on_page)
                 try:
-                    with page.expect_download(timeout=60000) as dl:
-                        _scoped(page, step.get("frames") or [], sel).first.click(timeout=8000)
-                    download = dl.value
-                    safe = re.sub(r"[^A-Za-z0-9._-]", "_", download.suggested_filename or "file")
-                    target = downloads_dir / safe
-                    download.save_as(str(target))
-                    log.append(f"step {index + 1} download saved: {safe}")
-                    return _record_capture(step, safe, index, file_name=safe)
+                    _scoped(page, step.get("frames") or [], sel).first.click(timeout=8000)
+                    for tick in range(240):  # up to 60 s
+                        if got.get("dl"):
+                            break
+                        if got.get("page") is not None and tick >= 8:
+                            break
+                        page.wait_for_timeout(250)
+                    data, name = None, ""
+                    if not got.get("dl") and got.get("page") is not None:
+                        tab = got["page"]
+                        try:
+                            tab.wait_for_load_state("load", timeout=30000)
+                        except Exception:  # noqa: BLE001 - a PDF tab may never fire "load"
+                            pass
+                        for _ in range(20):
+                            if got.get("dl"):
+                                break
+                            page.wait_for_timeout(250)
+                        if not got.get("dl"):
+                            resp = ctx.request.get(tab.url, timeout=60000)
+                            body = resp.body() if resp.ok else b""
+                            if body[:5] == b"%PDF-" or "pdf" in (resp.headers.get("content-type") or ""):
+                                data = body
+                                name = (tab.url.split("?")[0].rsplit("/", 1)[-1] or "file")
+                                if not name.lower().endswith(".pdf"):
+                                    name += ".pdf"
+                            else:
+                                raise RuntimeError(f"the new tab ({tab.url[:80]}) is not a file")
+                    if got.get("dl"):
+                        name = got["dl"].suggested_filename or "file"
+                    elif data is None:
+                        raise RuntimeError("the click gave neither a download nor a new tab")
+                    stem = str(step.get("capture_as") or "").strip()
+                    if stem and "." in name:
+                        # Named after the step ("ERP Checklist.pdf"), not the ERP's server name -
+                        # the files are already kept per job.
+                        name = f"{stem}.{name.rsplit('.', 1)[-1]}"
+                    safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    target = out_dir / safe
+                    if got.get("dl"):
+                        got["dl"].save_as(str(target))
+                    else:
+                        target.write_bytes(data)
+                    stored = f"{folder}/{safe}" if folder else safe
+                    log.append(f"step {index + 1} download saved: {stored}")
+                    return _record_capture(step, stored, index, file_name=stored)
                 except Exception as exc:  # noqa: BLE001 — never fail the whole run over a file
                     log.append(f"step {index + 1} download FAILED: {exc}")
                     return _record_capture(step, "", index)
+                finally:
+                    try:
+                        page.remove_listener("download", _on_dl)
+                        ctx.remove_listener("page", _on_page)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    tab = got.get("page")
+                    if tab is not None:
+                        # The file's own tab is closed so the steps after this one see the same
+                        # tabs they were recorded with.
+                        try:
+                            tab.close()
+                        except Exception:  # noqa: BLE001
+                            pass
 
             # Resuming means the setup steps (login, navigation) are already done - the saved
             # session put us where they would have. Start at the first step AFTER the checkpoint.
