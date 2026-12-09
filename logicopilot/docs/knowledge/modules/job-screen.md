@@ -122,10 +122,12 @@ found.
 
 Each card also carries **+ Insert below**, because a dropped line is usually dropped in the
 middle and the operator knows which product it belongs after. Inserting shifts everything
-below down to keep the numbering 1..N - the closing-up that Delete does, in reverse. Both ask
-how many lines to add, since a reader that missed one has often missed three together (capped
-at 50, so a slip on the keyboard cannot add nine hundred). Added at the end, they are numbered
-max + 1 so nothing already on screen moves under the operator's hands.
+below down to keep the numbering 1..N - the closing-up that Delete does, in reverse. Both open a dialog rather than a browser prompt, because the thing the operator needs told is
+not "how many" but WHERE they land: inserting in the middle renumbers everything below it. The
+dialog spells it out as you type - *"They become products 6 to 8... what is product 6 now
+becomes product 9; the job will have 96 lines."* Capped at 50, so a slip on the keyboard
+cannot add nine hundred empty lines to a declaration. Added at the end, they are numbered
+max + 1 and nothing already on screen moves.
 
 Both take the same care over the two shapes a product line is written in: values read off the
 page carry the document's `job_document_id`, while per-row custom fields (CTH, Dump CTH Number,
