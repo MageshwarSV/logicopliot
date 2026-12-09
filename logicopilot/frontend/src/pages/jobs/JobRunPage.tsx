@@ -4832,75 +4832,6 @@ export function JobRunPage() {
         </div>
       </Modal>
 
-      {/* Adding lines by hand needs to say exactly WHERE they land, because inserting in the
-          middle renumbers everything below it. A browser prompt could not: it asked "how
-          many?" and left the operator to work out what that did to the numbering they were
-          looking at. */}
-      <Modal
-        open={addAfter !== undefined}
-        onClose={() => setAddAfter(undefined)}
-        title={addAfter === null ? "Add product lines at the end" : `Insert product lines after product ${addAfter}`}
-      >
-        {(() => {
-          const total = lineRows.length;
-          const n = Number.parseInt(addCount, 10);
-          const valid = Number.isFinite(n) && n >= 1 && n <= 50;
-          const firstNew = addAfter === null ? total + 1 : addAfter + 1;
-          const lastNew = firstNew + (valid ? n : 1) - 1;
-          const range = firstNew === lastNew ? `product ${firstNew}` : `products ${firstNew} to ${lastNew}`;
-          return (
-            <>
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-                How many blank lines?
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={addCount}
-                  autoFocus
-                  onChange={(e) => setAddCount(e.target.value)}
-                  className="mt-1 w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-                />
-              </label>
-              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm dark:border-slate-700 dark:bg-slate-800/60">
-                {!valid ? (
-                  <p className="text-rose-600 dark:text-rose-400">Enter a number from 1 to 50.</p>
-                ) : (
-                  <>
-                    <p className="text-slate-700 dark:text-slate-200">
-                      They become <span className="font-semibold">{range}</span>, blank, for you to fill in.
-                    </p>
-                    {addAfter !== null && addAfter < total && (
-                      <p className="mt-1 text-slate-500 dark:text-slate-400">
-                        What is product {addAfter + 1} now becomes product {addAfter + 1 + n}; everything
-                        below it shifts down the same way. The job will have {total + n} lines.
-                      </p>
-                    )}
-                    {addAfter === null && (
-                      <p className="mt-1 text-slate-500 dark:text-slate-400">
-                        Nothing already on screen moves. The job will have {total + n} lines.
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-              <div className="mt-4 flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setAddAfter(undefined)}
-                  className="text-xs text-slate-500 hover:underline dark:text-slate-400"
-                >
-                  Cancel
-                </button>
-                <Button onClick={() => void handleAddRow()} disabled={!valid || addingRow}>
-                  {addingRow ? "Adding…" : `Add ${valid ? n : ""} line${valid && n === 1 ? "" : "s"}`}
-                </Button>
-              </div>
-            </>
-          );
-        })()}
-      </Modal>
-
       <Modal
         open={blocker !== null}
         onClose={() => setBlocker(null)}
@@ -8615,6 +8546,79 @@ function ExtractionReview({
             </div>
           )}
         </Card>
+
+        {/* Adding lines by hand needs to say exactly WHERE they land, because inserting in the
+            middle renumbers everything below it. A browser prompt could not: it asked "how
+            many?" and left the operator to work out what that did to the numbering they were
+            looking at. */}
+        <Modal
+          open={addAfter !== undefined}
+          onClose={() => setAddAfter(undefined)}
+          title={addAfter === null ? "Add product lines at the end" : `Insert product lines after product ${addAfter}`}
+        >
+          {(() => {
+            // Captured once so TypeScript can narrow it - `open` already guarantees it is
+            // not undefined, but that does not reach inside this block.
+            const after = addAfter;
+            if (after === undefined) return null;
+            const total = lineRows.length;
+            const n = Number.parseInt(addCount, 10);
+            const valid = Number.isFinite(n) && n >= 1 && n <= 50;
+            const firstNew = after === null ? total + 1 : after + 1;
+            const lastNew = firstNew + (valid ? n : 1) - 1;
+            const range = firstNew === lastNew ? `product ${firstNew}` : `products ${firstNew} to ${lastNew}`;
+            return (
+              <>
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+                  How many blank lines?
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={addCount}
+                    autoFocus
+                    onChange={(e) => setAddCount(e.target.value)}
+                    className="mt-1 w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </label>
+                <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm dark:border-slate-700 dark:bg-slate-800/60">
+                  {!valid ? (
+                    <p className="text-rose-600 dark:text-rose-400">Enter a number from 1 to 50.</p>
+                  ) : (
+                    <>
+                      <p className="text-slate-700 dark:text-slate-200">
+                        They become <span className="font-semibold">{range}</span>, blank, for you to fill in.
+                      </p>
+                      {after !== null && after < total && (
+                        <p className="mt-1 text-slate-500 dark:text-slate-400">
+                          What is product {after + 1} now becomes product {after + 1 + n}; everything
+                          below it shifts down the same way. The job will have {total + n} lines.
+                        </p>
+                      )}
+                      {after === null && (
+                        <p className="mt-1 text-slate-500 dark:text-slate-400">
+                          Nothing already on screen moves. The job will have {total + n} lines.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+                <div className="mt-4 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAddAfter(undefined)}
+                    className="text-xs text-slate-500 hover:underline dark:text-slate-400"
+                  >
+                    Cancel
+                  </button>
+                  <Button onClick={() => void handleAddRow()} disabled={!valid || addingRow}>
+                    {addingRow ? "Adding…" : `Add ${valid ? n : ""} line${valid && n === 1 ? "" : "s"}`}
+                  </Button>
+                </div>
+              </>
+            );
+          })()}
+        </Modal>
 
         <Modal
           open={confirmDeleteOpen}
