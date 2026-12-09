@@ -1211,6 +1211,12 @@ def assign_documents_detailed(
                         "carries the keyword signature for it",
                         files[i].get("name"), cand.get("name"), breadth[i])
                     continue
+                if cand.get("doc_type") == "Invoice" and _pages_of_its_own(claims[i], key):
+                    logger.info(
+                        "classify: %s keeps %r despite claiming %s slot(s) - its pages for it "
+                        "are claimed by no other type (an invoice and its packing list in one "
+                        "file)", files[i].get("name"), cand.get("name"), breadth[i])
+                    continue
                 claims[i] = [m for m in claims[i] if m["key"] != key]
                 logger.info("classify: %s loses %r (it claimed %s slot(s); %s claimed only %s)",
                             files[i].get("name"), cand.get("name"), breadth[i],
@@ -1219,6 +1225,21 @@ def assign_documents_detailed(
             logger.info("classify: %r holds %d files — %s", cand.get("name"), len(winners),
                         ", ".join(str(files[w].get("name")) for w in winners))
     return claims
+
+
+def _pages_of_its_own(file_claims: list[dict], key: str) -> bool:
+    """Whether this file's pages for `key` are claimed by no OTHER type in the same file.
+
+    The specificity rule above exists for ONE page claimed two ways - an invoice that also
+    filled the packing list slot. A file whose page 1 is an invoice and page 2 its packing list
+    is not that: it holds two documents, each on its own pages. MAA/AI/37374/26-27 (production,
+    2026-12-09): 16 invoices, 14 of them sent as "invoice + packing list" PDFs beside 2
+    invoice-only PDFs - the 14 lost their invoice page to the 2, which left 14 invoices in
+    Unclassified and two in the ERP. Applied to the Invoice slot only: losing a real invoice
+    drops it from the customs entry, an extra one is in plain sight on the job."""
+    mine = {p for m in file_claims if m["key"] == key for p in (m.get("pages") or [])}
+    others = {p for m in file_claims if m["key"] != key for p in (m.get("pages") or [])}
+    return bool(mine) and not (mine & others)
 
 
 def assign_documents(files: list[dict], candidates: list[dict]) -> list[list[str]]:
