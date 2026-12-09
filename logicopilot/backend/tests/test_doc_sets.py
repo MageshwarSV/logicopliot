@@ -232,7 +232,7 @@ def test_pairing_key_never_takes_the_invoice_date_or_value_for_the_number():
     assert pairing_key({"Supplier Invoice No": "SN20261201-076"}) == "SN20261201076"
 
 
-def test_two_unnumbered_invoices_cut_from_one_pdf_get_two_sets_with_their_packing_lists():
+def test_two_unnumbered_invoices_cut_from_one_pdf_get_two_sets():
     def f(fid, tid, idx, doc_type, values):
         return {"id": fid, "template_document_id": tid, "file_index": idx, "name": "8457851146.pdf",
                 "doc_type": doc_type, "key": pairing_key(values)}
@@ -243,4 +243,6 @@ def test_two_unnumbered_invoices_cut_from_one_pdf_get_two_sets_with_their_packin
         f("pl0", "packing-list-doc", 0, "PackingList", {"Invoice No": None}),
         f("pl1", "packing-list-doc", 1, "PackingList", {"Invoice No": None}),
     ]
-    assert assign_sets(files) == {"awb": None, "inv0": 1, "inv1": 2, "pl0": 1, "pl1": 2}
+    # The packing lists print no invoice number and, in this PDF, come in the opposite order to
+    # the invoices - so nothing ties either to one invoice and both stay whole-job.
+    assert assign_sets(files) == {"awb": None, "inv0": 1, "inv1": 2, "pl0": None, "pl1": None}
