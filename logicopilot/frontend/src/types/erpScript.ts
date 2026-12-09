@@ -34,6 +34,9 @@ export interface ErpStep {
   capture_usage?: "internal" | "output" | "both" | null;
   /** download: keep the file in this sub-folder of the job's ERP files (e.g. "checklist"). */
   save_folder?: string | null;
+  /** fill: key pressed in the box right after typing ("Tab" / "Enter") instead of just leaving
+   *  it - for lookup boxes that only resolve on that key. */
+  commit_key?: string | null;
   /** Where inside the element to click, as a fraction of its width and height. Recorded from
    *  where the Super Admin actually pressed. Absent = the centre, which is right for a button
    *  and wrong for a table row, whose centre is whatever column sits in the middle. */

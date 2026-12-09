@@ -195,6 +195,9 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
   checklist Print) is waited for, up to 60 s.
   `save_folder` keeps it in a sub-folder of the job's ERP files (e.g. `checklist`); `capture_as`
   names the file ("ERP Checklist.pdf").
+- **Key after typing** (fill steps, ⇥ button in the recorder's step list: off → Tab → Enter):
+  after typing, that key is pressed in the box instead of just moving focus away - for lookup
+  boxes that only resolve the value on that key.
 - **Job action**: a script with a *Job action button* label (ERP Scripts → Edit) and ticked
   templates is a button on those templates' **finished** jobs (it needs the job's ERP job no). It
   is never an entry script (that is `template_ids`). Pressing it queues the script for the ERP
@@ -204,7 +207,8 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
 - **Live Impex checklist without opening the job**: opening a job form locks it for an hour unless
   Close is pressed, so the checklist steps go straight to the checklist report page
   (`LI_Reports/ImpCheckList.aspx?calledFrom=List&ShowReport=0`): type `[[ERP_Job_No]]` into
-  `#puJobNo_txtName` (leaving the box looks the job up) → Generate (`#btnGenerate`) → if the
+  `#puJobNo_txtName` with **Key after typing = Tab** (the box finds the job only on Tab pressed
+  in it, not on a plain leave) → Generate (`#btnGenerate`) → if the
   checklist was saved before, "View Saved Copy of Checklist" (`#alert_cancel`; `#alert_ok` would
   regenerate it) → Print (`#NavigationBar1_imgShowPDF`) as a download step. The same block ends the
   Sea / Air Import entry scripts (new jobs) and is the "Get checklist" action (old jobs). The job
