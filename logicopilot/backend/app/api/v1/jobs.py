@@ -13833,6 +13833,19 @@ def correct_field_value(
                 rebuild_master_composites(db, job_for_rules, {((fv.set_index or 1), fv.row_index)}, user)
         except Exception:  # noqa: BLE001
             logger.exception("job %s: Combined Description after a CTH change failed", job_for_rules.reference)
+    # ... and the Combined Description, when the ERP importer / exporter or its ERP branch is
+    # changed: the format is picked by importer + branch (Allison Chennai: description, then
+    # part no; any other branch: its own), so a bill entered under the wrong branch and moved
+    # to the right one takes the right format at once. Lines a person typed keep their text
+    # (rebuild_party_composites). A failure keeps the field saved.
+    if fv.row_index is None and (fv.label_name in _CONSIGNEE_LABELS
+                                 or (fv.label_name or "").strip().lower() == _BRANCH_LABEL):
+        try:
+            with db.begin_nested():
+                rebuild_party_composites(db, job_for_rules)
+        except Exception:  # noqa: BLE001
+            logger.exception("job %s: Combined Description after an importer / branch change failed",
+                             job_for_rules.reference)
     # A required field cleared takes every field that depends on it with it (MAWB Number
     # emptied -> MAWB Date emptied) - see _enforce_requires_value_of.
     if fv.row_index is None and (not saved.strip() or _SAYS_NONE.match(saved)):
