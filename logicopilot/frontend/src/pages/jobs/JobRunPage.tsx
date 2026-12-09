@@ -8327,14 +8327,28 @@ function ExtractionReview({
   // the whole document to chase them costs a call, takes minutes, and may lose lines it found
   // the first time. The new line is added EMPTY at the end, with the same boxes the lines
   // already there carry, for the operator to type into.
-  const handleAddRow = async () => {
+  const handleAddRow = async (afterRow?: number) => {
     if (!active) return;
+    // A reader that missed one line has often missed three together, so ask rather than
+    // make the operator press the button three times.
+    const typed = window.prompt(
+      afterRow === undefined
+        ? "How many product lines to add at the end?"
+        : `How many product lines to add after product ${afterRow}?`,
+      "1",
+    );
+    if (typed === null) return;
+    const count = Number.parseInt(typed, 10);
+    if (!Number.isFinite(count) || count < 1) {
+      window.alert("Enter a number of lines, 1 or more.");
+      return;
+    }
     setAddingRow(true);
     try {
-      await jobsApi.addJobDocumentRow(jobId, active.id);
+      await jobsApi.addJobDocumentRow(jobId, active.id, { afterRow: afterRow ?? null, count });
       await reload();
-      // Added at the end, so it is no use if the list is still cut off at "Show more".
-      setShownProducts((n) => Math.max(n, lineRows.length + 1));
+      // New lines are no use if the list is still cut off at "Show more".
+      setShownProducts((n) => Math.max(n, lineRows.length + count));
     } catch (err) {
       if (axios.isAxiosError(err)) {
         window.alert(err.response?.data?.detail ?? "Could not add a product line.");
@@ -9129,6 +9143,20 @@ function ExtractionReview({
                                 className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                               >
                                 {deletingRow === n ? "Deleting…" : "Delete"}
+                              </button>
+                            )}
+                            {/* Insert HERE rather than only at the end: a reader that drops
+                                a line usually drops it in the middle, and the operator knows
+                                which product it belongs after. */}
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => void handleAddRow(n)}
+                                disabled={addingRow}
+                                title={`Insert after ${docIsStandalone ? (standaloneHeading ?? "row").toLowerCase() : "product"} ${n}`}
+                                className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                              >
+                                + Insert below
                               </button>
                             )}
                           </div>

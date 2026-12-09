@@ -337,9 +337,11 @@ export async function deleteJobDocumentPage(
 export async function addJobDocumentRow(
   jobId: string,
   jobDocumentId: string,
+  opts?: { afterRow?: number | null; count?: number },
 ): Promise<JobDetail> {
   const { data } = await apiClient.post<JobDetail>(
     `/jobs/${jobId}/documents/${jobDocumentId}/rows`,
+    { after_row: opts?.afterRow ?? null, count: opts?.count ?? 1 },
   );
   return data;
 }

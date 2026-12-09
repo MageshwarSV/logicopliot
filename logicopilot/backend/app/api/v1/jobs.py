@@ -9,7 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 from app.core.modes import MODES
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import (APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile,
+                     status)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
@@ -8673,6 +8674,8 @@ def delete_job_document_row(
 def add_job_document_row(
     job_id: str,
     job_document_id: str,
+    after_row: int | None = Body(None, embed=True),
+    count: int = Body(1, embed=True),
     db: Session = Depends(get_db),
     scope: TenantScope = Depends(get_tenant_scope),
     user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
@@ -8694,8 +8697,11 @@ def add_job_document_row(
     box at all, which is the fault delete_job_document_row's comment describes from the other
     direction.
 
-    It goes on the END, numbered max + 1, so nothing already on screen moves under the
-    operator's hands while they are working.
+    `after_row` says where: the new lines go directly after that line number, and everything
+    below shifts down to keep the numbering 1..N - the same closing-up delete does, in
+    reverse. Left out, they go on the END, so nothing already on screen moves under the
+    operator's hands. `count` says how many, because a reader that missed one line has often
+    missed three together.
     """
     job = _load_job(db, job_id, scope, user)
     if job.status == "extracting":
@@ -8745,31 +8751,54 @@ def add_job_document_row(
             detail="This document has no product lines to copy the shape of yet - read it first.",
         )
 
+    how_many = max(1, min(int(count or 1), 50))   # a slip on the keyboard must not add 900
+
     # The shape of the LAST line, not the first: on a document whose later lines carry a field
     # the first one does not, copying line 1 would hand the operator a line missing that box.
     last_index = max(fv.row_index for fv in rows)
     shape = [fv for fv in rows if fv.row_index == last_index]
-    new_index = last_index + 1
+
+    if after_row is None:
+        first_new = last_index + 1
+    else:
+        if after_row < 0 or after_row > last_index:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"There is no product line {after_row} on this document.",
+            )
+        # Make room: everything below the insertion point shifts down by how_many, so the
+        # numbering stays 1..N and what the screen prints keeps agreeing with what a
+        # validation message quotes. Highest first, or two lines would collide on the way.
+        for fv in sorted(rows, key=lambda f: f.row_index, reverse=True):
+            if fv.row_index > after_row:
+                fv.row_index += how_many
+        db.flush()
+        first_new = after_row + 1
+
     seen: set[tuple] = set()
     created = 0
-    for fv in shape:
-        key = (fv.label_name, fv.custom_field_id, fv.job_document_id)
-        if key in seen:
-            continue
-        seen.add(key)
-        db.add(JobFieldValue(
-            tenant_id=job.tenant_id,
-            job_id=job.id,
-            mark_id=fv.mark_id,
-            custom_field_id=fv.custom_field_id,
-            template_document_id=fv.template_document_id,
-            job_document_id=fv.job_document_id,
-            label_name=fv.label_name,
-            row_index=new_index,
-            set_index=fv.set_index,
-            extracted_value="",
-        ))
-        created += 1
+    for offset in range(how_many):
+        for fv in shape:
+            key = (fv.label_name, fv.custom_field_id, fv.job_document_id)
+            if offset == 0:
+                if key in seen:
+                    continue
+                seen.add(key)
+            elif key not in seen:
+                continue
+            db.add(JobFieldValue(
+                tenant_id=job.tenant_id,
+                job_id=job.id,
+                mark_id=fv.mark_id,
+                custom_field_id=fv.custom_field_id,
+                template_document_id=fv.template_document_id,
+                job_document_id=fv.job_document_id,
+                label_name=fv.label_name,
+                row_index=first_new + offset,
+                set_index=fv.set_index,
+                extracted_value="",
+            ))
+            created += 1
 
     # The operator has changed what this document says, so an earlier approval of it no longer
     # covers what is there now - the same reasoning delete_job_document_row uses.
@@ -8778,8 +8807,8 @@ def add_job_document_row(
 
     db.commit()
     db.refresh(job)
-    logger.info("job %s: added empty product line %s to %s (%s field(s))",
-                job.reference, new_index, jd.id, created)
+    logger.info("job %s: added %s empty product line(s) at %s on %s (%s field(s))",
+                job.reference, how_many, first_new, jd.id, created)
     return _build_detail(db, job)
 
 

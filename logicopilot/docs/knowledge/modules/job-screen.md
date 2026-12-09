@@ -118,8 +118,14 @@ for, and removing the document itself is the real action there.
 **+ Add product** puts back a line the reader missed. A dense, sideways invoice can come back
 with its goods read correctly and one or three lines simply absent, and re-extracting the
 whole document to chase them costs a call, takes minutes, and may lose lines the first reading
-found. The new line is added EMPTY at the end, numbered max + 1 so nothing already on screen
-moves under the operator's hands.
+found.
+
+Each card also carries **+ Insert below**, because a dropped line is usually dropped in the
+middle and the operator knows which product it belongs after. Inserting shifts everything
+below down to keep the numbering 1..N - the closing-up that Delete does, in reverse. Both ask
+how many lines to add, since a reader that missed one has often missed three together (capped
+at 50, so a slip on the keyboard cannot add nine hundred). Added at the end, they are numbered
+max + 1 so nothing already on screen moves under the operator's hands.
 
 Both take the same care over the two shapes a product line is written in: values read off the
 page carry the document's `job_document_id`, while per-row custom fields (CTH, Dump CTH Number,
