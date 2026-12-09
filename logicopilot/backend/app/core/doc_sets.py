@@ -56,14 +56,29 @@ def pairing_key(values: dict[str, str | None]) -> str | None:
             key = normalise_key(by_label[want])
             if len(key) >= MIN_KEY_LEN:
                 return key
-    # Looser pass: "supplier invoice no", "invoice no / date".
+    # Looser pass: "supplier invoice no", "invoice no / date". Never a label naming something
+    # ELSE about the invoice - its date, value, currency - unless it also says it holds the
+    # number; and never a value that cannot be an invoice number at all. MAA/AI/37188/26-27
+    # (production, 2026-12-09): neither invoice's "Invoice No" was read, so both were keyed on
+    # "Invoice Date" = 03-Dec-2026, landed in ONE set, and the ERP got one invoice and the
+    # second invoice's products folded onto the first's line numbers.
     for want in INVOICE_LABELS:
         for label, val in by_label.items():
-            if want in label:
-                key = normalise_key(val)
-                if len(key) >= MIN_KEY_LEN:
-                    return key
+            if want not in label:
+                continue
+            words = set(label.split())
+            if words & _NOT_THE_NUMBER and not words & _NUMBER_WORDS:
+                continue
+            if not looks_like_invoice_number(val):
+                continue
+            key = normalise_key(val)
+            if len(key) >= MIN_KEY_LEN:
+                return key
     return None
+
+
+# A label word saying the value IS the number ("Invoice No / Date" still names the number).
+_NUMBER_WORDS = frozenset({"no", "nr", "num", "number", "ref"})
 
 
 # Read straight off a page's raw OCR text with a regex, not an AI call or a label->value dict -
@@ -553,6 +568,11 @@ def assign_sets(files: list[dict]) -> dict[str, int | None]:
                         key=lambda f: (f.get("file_index") or 0)):
             next_set += 1
             out[f["id"]] = next_set
+        # A packing list cut out of the same PDF at the same position as an invoice belongs to
+        # that invoice even when no number was read on either - the same pairing the keyed path
+        # ends with. Without it both packing lists of MAA/AI/37188's two-invoice PDF stayed
+        # "whole job", and their lines met the invoices' on the same line numbers.
+        _pair_orphans_by_source(files, out)
         return out
 
     numbers: list[str] = []

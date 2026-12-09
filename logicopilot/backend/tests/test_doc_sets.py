@@ -218,3 +218,29 @@ def test_same_number_matches_short_form_against_full_form():
 
 def test_same_number_rejects_unrelated_numbers():
     assert not same_number(normalise_key("INV-0505"), normalise_key("INV-0777"))
+
+
+# ---- MAA/AI/37188/26-27 (production, 2026-12-09) -------------------------------------------
+
+def test_pairing_key_never_takes_the_invoice_date_or_value_for_the_number():
+    """Neither invoice's "Invoice No" was read; the looser pass took "Invoice Date" instead, so
+    two invoices dated the same day got the same key and were merged into one set."""
+    assert pairing_key({"Invoice No": None, "Invoice Date": "03-Dec-2026", "Product Value": "1161.92"}) is None
+    assert pairing_key({"Invoice Value": "1161.92", "Invoice Currency": "USD"}) is None
+    # A label that also says it holds the number still counts.
+    assert pairing_key({"Invoice No / Date": "INV123 / 03-Dec-2026"}) == "INV12303DEC2026"
+    assert pairing_key({"Supplier Invoice No": "SN20261201-076"}) == "SN20261201076"
+
+
+def test_two_unnumbered_invoices_cut_from_one_pdf_get_two_sets_with_their_packing_lists():
+    def f(fid, tid, idx, doc_type, values):
+        return {"id": fid, "template_document_id": tid, "file_index": idx, "name": "8457851146.pdf",
+                "doc_type": doc_type, "key": pairing_key(values)}
+    files = [
+        f("awb", "awb-doc", 0, "BL", {}),
+        f("inv0", "invoice-doc", 0, "Invoice", {"Invoice No": None, "Invoice Date": "03-Dec-2026"}),
+        f("inv1", "invoice-doc", 1, "Invoice", {"Invoice No": None, "Invoice Date": "03-Dec-2026"}),
+        f("pl0", "packing-list-doc", 0, "PackingList", {"Invoice No": None}),
+        f("pl1", "packing-list-doc", 1, "PackingList", {"Invoice No": None}),
+    ]
+    assert assign_sets(files) == {"awb": None, "inv0": 1, "inv1": 2, "pl0": 1, "pl1": 2}
