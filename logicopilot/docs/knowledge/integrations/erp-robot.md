@@ -190,15 +190,25 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
 - **Download step**: clicks a button and keeps the file with the job (shown under "Picked from the
   ERP"). It works whether the ERP downloads the file or opens it in a **new tab** (Live Impex's
   checklist "Show PDF", `#NavigationBar1_imgShowPDF`): a headless browser has no viewer or Save
-  button, so the file is fetched from the new tab with the same login and the tab is closed.
+  button, so the file is fetched from the new tab with the same login and the tab is closed. A
+  tab that opens blank and receives the file as a download a few seconds later (Live Impex's
+  checklist Print) is waited for, up to 60 s.
   `save_folder` keeps it in a sub-folder of the job's ERP files (e.g. `checklist`); `capture_as`
   names the file ("ERP Checklist.pdf").
 - **Job action**: a script with a *Job action button* label (ERP Scripts → Edit) and ticked
   templates is a button on those templates' **finished** jobs (it needs the job's ERP job no). It
   is never an entry script (that is `template_ids`). Pressing it queues the script for the ERP
   server (`jobaction:queue`); it runs on the job's branch login with the job's values plus what the
-  entry read (ERP_Job_No), e.g. open the job by its number → CheckList → download the PDF. Files
-  it brings back are added to the job; its state (running / done / failed) shows on the button.
+  entry read (ERP_Job_No). Files it brings back are added to the job; its state (running / done /
+  failed) shows on the button.
+- **Live Impex checklist without opening the job**: opening a job form locks it for an hour unless
+  Close is pressed, so the checklist steps go straight to the checklist report page
+  (`LI_Reports/ImpCheckList.aspx?calledFrom=List&ShowReport=0`): type `[[ERP_Job_No]]` into
+  `#puJobNo_txtName` (leaving the box looks the job up) → Generate (`#btnGenerate`) → if the
+  checklist was saved before, "View Saved Copy of Checklist" (`#alert_cancel`; `#alert_ok` would
+  regenerate it) → Print (`#NavigationBar1_imgShowPDF`) as a download step. The same block ends the
+  Sea / Air Import entry scripts (new jobs) and is the "Get checklist" action (old jobs). The job
+  list's own search only covers the last month by default; this page needs no date range.
   Code: `app/core/job_actions.py`, `app/api/v1/job_actions.py`, `ErpActionsCard.tsx`.
 
 ## Entry Browser
