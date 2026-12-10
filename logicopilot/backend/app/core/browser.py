@@ -5930,6 +5930,9 @@ def _play_steps(
     stall_after: int = STALL_SECONDS,   # give up on ONE step that never moves on
     branch_session: dict | None = None,  # {"state", "url"} of a live branch login - see below
     ai_scope: str = "marked",   # "all": AI may take over anywhere (Auto ERP jobs) - see below
+    # False for a job action (job_actions.py): the job already has its ENTRY's end screenshot
+    # in downloads_dir, and this run must not overwrite it.
+    keep_end_screenshot: bool = True,
     _unscripted_alerts: list | None = None,   # filled by play_steps' own wrapper - see there
 ) -> dict:
     """Replay a saved step sequence. `values` maps field_label -> value; a step's value
@@ -7559,7 +7562,7 @@ def _play_steps(
             # never stored in the first place. It goes into `captured` the same way a captured
             # document does, so the existing download route serves it and the existing screen
             # renders it, with no new column and no migration.
-            if shot and downloads_dir:
+            if shot and downloads_dir and keep_end_screenshot:
                 try:
                     downloads_dir.mkdir(parents=True, exist_ok=True)
                     png = downloads_dir / "erp-success.png"
