@@ -51,8 +51,7 @@ import { BrandLogo } from "../components/BrandLogo";
 // The demo form lives on /why-cargora.html.
 
 type Icon = ComponentType<{ className?: string }>;
-// soon = not built yet: shown with a "Coming soon" tag, never as a live feature.
-type Row = [process: string, before: string, after: string, soon?: boolean];
+type Row = [process: string, before: string, after: string];
 
 const PHONE = "70122 65395";
 const PHONE_LINK = "tel:+917012265395";
@@ -75,11 +74,11 @@ const CORE_ROWS: Row[] = [
 
 const SMART_ROWS: Row[] = [
   ["Customer-specific CTH dump", "Operators search each customer's CTH reference dump by hand.", "Upload the customer's CTH dump once. AI searches by part code and description and fills the Dump CTH Number."],
-  ["Product description formatting", "Operators combine part number, description, purpose and batch for every item. The format varies by client and branch.", "Cargora builds every item's description from the invoice, in each client's configured format."],
+  ["Product description formatting", "Operators combine part number, description, purpose and batch for every item. The format varies by client and branch.", "Cargora AI builds every item's description from the invoice, in each client's configured format."],
   ["Missing document detection", "Manually check that every mandatory document has arrived.", "AI identifies missing documents and alerts operators."],
   ["Duplicate job detection", "Risk of a duplicate job when a pre-alert is received again.", "AI identifies repeat pre-alerts and stops duplicate jobs."],
   ["Cross-document verification", "Manually compare invoice, packing list, BL and other documents.", "AI cross-checks the documents and highlights mismatches."],
-  ["Client-specific instructions", "Operators remember different instructions for each client.", "Cargora Skills apply the approved client-specific instructions automatically."],
+  ["Client-specific instructions", "Operators remember different instructions for each client.", "Cargora AI Skills apply the approved client-specific instructions automatically."],
   ["Audit trail", "Manually track who changed or verified shipment details.", "A record of job processing, changes and approvals."],
 ];
 
@@ -88,7 +87,7 @@ const EXTRA_ROWS: Row[] = [
   ["Printing", "Collect and print documents one by one.", "One-click or automatic office printing: E-Docket, cross-verification sheet and all documents in order."],
   ["Bond notice / bond documents", "Prepare Note for Order, Transfer Form and Space Certificate by hand.", "The complete bond pack filled from the job and the warehouse master, ready to print."],
   ["Ex-Bond mails", "Sort Ex-Bond approvals out of the pre-alert inbox by hand.", "AI recognises Ex-Bond mails and keeps them out of new jobs."],
-  ["Customer document retrieval", "Search old emails and folders when a customer asks for documents.", "Shipment documents classified and stored in the customer's own AWS S3 or Google Drive, easy to find and share.", true],
+  ["Customer document retrieval", "Search old emails and folders when a customer asks for documents.", "Shipment documents classified and stored in the customer's own AWS S3 or Google Drive, easy to find and share."],
 ];
 
 const DESCRIPTION_EXAMPLES: [client: string, text: string][] = [
@@ -99,7 +98,7 @@ const DESCRIPTION_EXAMPLES: [client: string, text: string][] = [
 ];
 
 const SKILLS: { Icon: Icon; title: string; body: string }[] = [
-  { Icon: Mic, title: "Teach AI", body: "Give instructions by voice or text. Cargora turns them into Skills." },
+  { Icon: Mic, title: "Teach AI", body: "Give instructions by voice or text. Cargora AI turns them into Skills." },
   { Icon: UserCheck, title: "Learn from corrections", body: "Spots repeated operator corrections and suggests new Skills." },
   { Icon: Database, title: "Learn from ERP", body: "Compares AI-prepared data with the final ERP data and finds the differences." },
   { Icon: Layers, title: "Client-specific", body: "Apply a Skill to one client, branch or shipment type, or across the company." },
@@ -123,12 +122,12 @@ const GO_LIVE: [days: string, activity: string][] = [
   ["Day 7", "Go-live"],
 ];
 
-const SECURITY: { Icon: Icon; title: string; body: string; soon?: boolean }[] = [
+const SECURITY: { Icon: Icon; title: string; body: string }[] = [
   { Icon: Lock, title: "Data privacy", body: "Your business and customer data stay private to your organisation." },
   { Icon: KeyRound, title: "Secure access", body: "Role-based access for employees and administrators." },
   { Icon: ShieldCheck, title: "Data encryption", body: "Protected in transit and at rest." },
   { Icon: Building2, title: "Tenant isolation", body: "Each customer's data is kept separate." },
-  { Icon: Trash2, title: "Automatic data deletion", body: "Shipment documents and their data are deleted after 3 months, per the retention policy.", soon: true },
+  { Icon: Trash2, title: "Automatic data deletion", body: "Shipment documents and their data are deleted after 3 months, per the retention policy." },
 ];
 
 const PLANS: { name: string; month: string; billed: string; saving?: string; best?: boolean }[] = [
@@ -157,11 +156,11 @@ function Eyebrow({ children, light = false }: { children: ReactNode; light?: boo
   );
 }
 
-function Heading({ eyebrow, title, sub, center = false, light = false }: { eyebrow: string; title: ReactNode; sub?: string; center?: boolean; light?: boolean }) {
+function Heading({ eyebrow, title, sub, center = false, light = false }: { eyebrow?: string; title: ReactNode; sub?: string; center?: boolean; light?: boolean }) {
   return (
     <div className={center ? "mx-auto max-w-3xl text-center" : "max-w-3xl"}>
-      <Eyebrow light={light}>{eyebrow}</Eyebrow>
-      <h2 className={`mt-4 text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight ${light ? "text-white" : "text-ink"}`}>{title}</h2>
+      {eyebrow && <Eyebrow light={light}>{eyebrow}</Eyebrow>}
+      <h2 className={`${eyebrow ? "mt-4 " : ""}text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight ${light ? "text-white" : "text-ink"}`}>{title}</h2>
       {sub && <p className={`mt-4 text-lg leading-relaxed ${light ? "text-white/75" : "text-slate-600"}`}>{sub}</p>}
     </div>
   );
@@ -261,19 +260,15 @@ function Compare({ title, rows }: { title: string; rows: Row[] }) {
         <span className="text-emerald-700">After Cargora AI</span>
       </div>
       <p className="border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-bold uppercase tracking-widest text-ink md:hidden">{title}</p>
-      {rows.map(([process, before, after, soon]) => (
+      {rows.map(([process, before, after]) => (
         <div key={process} className="grid gap-2 border-b border-slate-100 px-5 py-4 last:border-0 md:grid-cols-[1fr_1.3fr_1.5fr] md:gap-4 md:px-6">
-          <p className="font-semibold text-ink">{process}{soon && <Soon />}</p>
+          <p className="font-semibold text-ink">{process}</p>
           <p className="flex items-start gap-2 text-sm text-slate-500"><X className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" /> {before}</p>
           <p className="flex items-start gap-2 text-sm text-slate-700"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> {after}</p>
         </div>
       ))}
     </div>
   );
-}
-
-function Soon() {
-  return <span className="ml-2 inline-block rounded-full bg-amber-50 px-2 py-0.5 align-middle text-xs font-semibold text-amber-700 ring-1 ring-amber-200">Coming soon</span>;
 }
 
 function ContactLinks() {
@@ -347,7 +342,7 @@ export function HomePage() {
               <CalendarCheck className="h-5 w-5" /> Book a 30-minute demo
             </Button>
             <Button variant="secondary" onClick={() => document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" })} className="h-12 px-7 text-base">
-              <Play className="h-5 w-5" /> Before & after Cargora
+              <Play className="h-5 w-5" /> Before & after Cargora AI
             </Button>
           </div>
 
@@ -373,16 +368,41 @@ export function HomePage() {
         </p>
       </section>
 
+      {/* 2. ERP - straight after the hero */}
+      <section id="erp" className="mx-auto max-w-7xl scroll-mt-20 px-5 pb-24 pt-8">
+        <Heading center eyebrow="Works with your existing ERP" title="Keep your ERP. Add Cargora AI's intelligence." />
+        <div className="mx-auto mt-14 grid max-w-5xl gap-5 md:grid-cols-2">
+          <div className="rounded-3xl bg-gradient-to-br from-brand-50 to-white p-8 ring-1 ring-brand-100">
+            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-white"><MousePointerClick className="h-6 w-6" /></span>
+            <h3 className="mt-5 text-2xl font-bold text-ink">No API required</h3>
+            <p className="mt-2 text-slate-600">Cargora AI uses intelligent RPA to work with your existing ERP through its own screens, just like an operator.</p>
+            <p className="mt-5 flex items-start gap-2 rounded-xl bg-white p-4 text-sm text-slate-600 ring-1 ring-slate-200">
+              <Server className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+              <span>Needs one dedicated server from the client for the robot. Estimated cost <span className="font-semibold text-ink">₹2,264/month</span> including GST.</span>
+            </p>
+          </div>
+          <div className="rounded-3xl bg-white p-8 ring-1 ring-slate-200">
+            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700"><Plug className="h-6 w-6" /></span>
+            <h3 className="mt-5 text-2xl font-bold text-ink">API integration</h3>
+            <p className="mt-2 text-slate-600">Connect Cargora AI directly with your ERP for seamless data exchange.</p>
+            <p className="mt-5 flex items-start gap-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-600 ring-1 ring-slate-200">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <span>No additional server needed.</span>
+            </p>
+          </div>
+        </div>
+        <p className="mt-10 text-center text-lg font-semibold text-ink">No ERP replacement. No major system changes. Just smarter operations with Cargora AI.</p>
+      </section>
+
       {/* 2. Before vs after */}
       <section id="compare" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-24">
         <div className="mx-auto max-w-7xl space-y-8 px-5">
-          <Heading center eyebrow="The next step" title={<>Before Cargora AI <span className="text-brand-600">vs</span> after Cargora AI</>} sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
+          <Heading center title={<>Before Cargora AI <span className="text-brand-600">vs</span> after Cargora AI</>} sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
           <Compare title="Process" rows={CORE_ROWS} />
           <Compare title="Smart checks" rows={SMART_ROWS} />
 
           <div className="rounded-3xl bg-white p-6 ring-1 ring-slate-200 sm:p-8">
-            <p className="text-xs font-bold uppercase tracking-widest text-brand-600">For example</p>
-            <h3 className="mt-1 text-xl font-bold text-ink">The combined description that went to the ERP</h3>
+            <h3 className="text-xl font-bold text-ink">Client-Specific Product Description</h3>
             <div className="mt-5 divide-y divide-slate-100 rounded-2xl ring-1 ring-slate-200">
               {DESCRIPTION_EXAMPLES.map(([client, text]) => (
                 <div key={client} className="grid gap-1 px-4 py-3 sm:grid-cols-[14rem_1fr] sm:gap-4">
@@ -399,12 +419,16 @@ export function HomePage() {
 
       {/* 3. Skills */}
       <section id="skills" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-24">
-        <Heading
-          center
-          eyebrow="Cargora AI Document Specialist Skills"
-          title={<>AI that learns and <span className="text-brand-600">preserves your company's knowledge</span></>}
-          sub="Every CHA has different clients, branches and working practices, and much of that knowledge sits with experienced document specialists. Cargora captures it as reusable AI Skills: it learns your team's practices, suggests Skills for future jobs, and takes new instructions by voice or text."
-        />
+        <div className="mx-auto max-w-4xl text-center">
+          <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-600 to-cyan-500 text-white shadow-lg shadow-brand-900/20"><Brain className="h-7 w-7" /></span>
+          <h2 className="mt-5 text-4xl font-extrabold tracking-tight sm:text-6xl sm:leading-[1.05]">
+            <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">Cargora AI Document Specialist Skills</span>
+          </h2>
+          <p className="mt-5 text-2xl font-bold text-ink sm:text-3xl">AI that learns and preserves your company's knowledge.</p>
+          <p className="mx-auto mt-4 max-w-3xl text-lg leading-relaxed text-slate-600">
+            Every CHA has different clients, branches and working practices, and much of that knowledge sits with experienced document specialists. Cargora AI captures it as reusable AI Skills: it learns your team's practices, suggests Skills for future jobs, and takes new instructions by voice or text.
+          </p>
+        </div>
         <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {SKILLS.map(({ Icon, title, body }) => (
             <div key={title} className="group rounded-2xl bg-white p-6 ring-1 ring-slate-200 transition hover:-translate-y-1 hover:shadow-xl hover:shadow-brand-900/10 hover:ring-brand-200">
@@ -418,7 +442,7 @@ export function HomePage() {
         <h3 className="mt-16 text-center text-2xl font-bold text-ink">From individual knowledge to company intelligence</h3>
         <div className="mx-auto mt-8 grid max-w-4xl gap-5 md:grid-cols-2">
           <div className="rounded-3xl bg-slate-50 p-7 ring-1 ring-slate-200">
-            <p className="text-sm font-bold uppercase tracking-widest text-rose-600">Without Cargora Skills</p>
+            <p className="text-sm font-bold uppercase tracking-widest text-rose-600">Without Cargora AI Skills</p>
             <ul className="mt-4 space-y-3">
               {WITHOUT_SKILLS.map((t) => (
                 <li key={t} className="flex items-center gap-3 text-slate-600"><X className="h-5 w-5 shrink-0 text-rose-400" /> {t}</li>
@@ -426,7 +450,7 @@ export function HomePage() {
             </ul>
           </div>
           <div className="rounded-3xl bg-gradient-to-br from-brand-600 to-ink p-7 text-white shadow-xl shadow-brand-900/20">
-            <p className="text-sm font-bold uppercase tracking-widest text-cyan-200">With Cargora Skills</p>
+            <p className="text-sm font-bold uppercase tracking-widest text-cyan-200">With Cargora AI Skills</p>
             <ul className="mt-4 space-y-3">
               {WITH_SKILLS.map((t) => (
                 <li key={t} className="flex items-center gap-3 text-white/90"><CheckCircle2 className="h-5 w-5 shrink-0 text-accent-300" /> {t}</li>
@@ -449,7 +473,7 @@ export function HomePage() {
           <div className="overflow-hidden rounded-3xl bg-white/5 ring-1 ring-white/15">
             <div className="grid grid-cols-3 gap-4 border-b border-white/10 px-6 py-3 text-xs font-bold uppercase tracking-widest">
               <span className="text-white/60">&nbsp;</span>
-              <span className="text-white/60">Before Cargora</span>
+              <span className="text-white/60">Before Cargora AI</span>
               <span className="text-cyan-200">With Cargora AI</span>
             </div>
             {CAPACITY.map(([label, before, after]) => (
@@ -461,32 +485,6 @@ export function HomePage() {
             ))}
           </div>
         </div>
-      </section>
-
-      {/* 5. ERP */}
-      <section id="erp" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-24">
-        <Heading center eyebrow="Works with your existing ERP" title="Keep your ERP. Add Cargora's AI intelligence." />
-        <div className="mx-auto mt-14 grid max-w-5xl gap-5 md:grid-cols-2">
-          <div className="rounded-3xl bg-gradient-to-br from-brand-50 to-white p-8 ring-1 ring-brand-100">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-white"><MousePointerClick className="h-6 w-6" /></span>
-            <h3 className="mt-5 text-2xl font-bold text-ink">No API required</h3>
-            <p className="mt-2 text-slate-600">Cargora uses intelligent RPA to work with your existing ERP through its own screens, just like an operator.</p>
-            <p className="mt-5 flex items-start gap-2 rounded-xl bg-white p-4 text-sm text-slate-600 ring-1 ring-slate-200">
-              <Server className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
-              <span>Needs one dedicated server from the client for the robot. Estimated cost <span className="font-semibold text-ink">₹2,264/month</span> including GST.</span>
-            </p>
-          </div>
-          <div className="rounded-3xl bg-white p-8 ring-1 ring-slate-200">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700"><Plug className="h-6 w-6" /></span>
-            <h3 className="mt-5 text-2xl font-bold text-ink">API integration</h3>
-            <p className="mt-2 text-slate-600">Connect Cargora directly with your ERP for seamless data exchange.</p>
-            <p className="mt-5 flex items-start gap-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-600 ring-1 ring-slate-200">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <span>No additional server needed.</span>
-            </p>
-          </div>
-        </div>
-        <p className="mt-10 text-center text-lg font-semibold text-ink">No ERP replacement. No major system changes. Just smarter operations with Cargora AI.</p>
       </section>
 
       {/* 6. Go live in 7 days */}
@@ -515,10 +513,10 @@ export function HomePage() {
       <section className="mx-auto max-w-7xl px-5 py-24">
         <Heading center eyebrow="Enterprise-grade data security" title="Your data. Your control. Secure by design." />
         <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
-          {SECURITY.map(({ Icon, title, body, soon }) => (
+          {SECURITY.map(({ Icon, title, body }) => (
             <div key={title} className="rounded-2xl bg-white p-6 ring-1 ring-slate-200">
               <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><Icon className="h-5 w-5" /></span>
-              <h3 className="mt-4 font-semibold text-ink">{title}{soon && <Soon />}</h3>
+              <h3 className="mt-4 font-semibold text-ink">{title}</h3>
               <p className="mt-1 text-sm text-slate-600">{body}</p>
             </div>
           ))}
@@ -528,7 +526,7 @@ export function HomePage() {
       {/* 8. Pricing */}
       <section id="pricing" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-24">
         <div className="mx-auto max-w-7xl px-5">
-          <Heading center eyebrow="Cargora pricing" title="A platform plan plus the pages you process" />
+          <Heading center eyebrow="Cargora AI pricing" title="A platform plan plus the pages you process" />
 
           <p className="mt-14 text-sm font-bold uppercase tracking-widest text-ink">1. Platform fee · choose a plan</p>
           <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -601,9 +599,9 @@ export function HomePage() {
       {/* 10. Who it is for */}
       <section className="border-t border-slate-200 bg-slate-50 py-20">
         <div className="mx-auto max-w-7xl px-5">
-          <Heading center eyebrow="Who can use Cargora AI?" title="Built for the customs and logistics industry" />
+          <Heading center eyebrow="Who can use Cargora AI?" title="Built for Customs House Agents" />
           <div className="mt-10 flex flex-wrap justify-center gap-3">
-            {["Customs House Agents (CHAs)", "Customs Clearing Agents", "Freight Forwarders", "Import and Export Operators", "Logistics Service Providers"].map((w) => (
+            {["Customs House Agents (CHAs)"].map((w) => (
               <span key={w} className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 font-medium text-ink ring-1 ring-slate-200">
                 <Users className="h-4 w-4 text-brand-600" /> {w}
               </span>
@@ -653,7 +651,7 @@ export function HomePage() {
               <li><a href="#compare" className="hover:text-brand-700">Before & after</a></li>
               <li><a href="#skills" className="hover:text-brand-700">Skills</a></li>
               <li><a href="#pricing" className="hover:text-brand-700">Pricing</a></li>
-              <li><a href="/why-cargora.html" className="hover:text-brand-700">Why Cargora</a></li>
+              <li><a href="/why-cargora.html" className="hover:text-brand-700">Why Cargora AI</a></li>
               <li><a href="/case-studies/4s.html" className="hover:text-brand-700">4S case study</a></li>
             </ul>
           </div>
