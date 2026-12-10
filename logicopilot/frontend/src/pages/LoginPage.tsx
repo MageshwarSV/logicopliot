@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Check, Mail, Sparkles, UserCheck } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../auth/useAuth";
@@ -24,37 +25,12 @@ function readRememberedEmail(): string {
   }
 }
 
-type IconProps = { className?: string };
-const svg = (paths: ReactNode) => ({ className }: IconProps) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-    {paths}
-  </svg>
-);
-const DocIcon = svg(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h6" /></>);
-const ShieldIcon = svg(<><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" /><path d="M9 12l2 2 4-4" /></>);
-// A screen with a lightning bolt on it: the robot entering the job into the ERP by itself.
-const AutoEntryIcon = svg(<><rect x="3" y="4" width="18" height="12.5" rx="2" /><path d="M8 20.5h8M12 16.5v4" /><path d="M12.8 6.8 9.6 11h2.8l-.8 3.2 3.2-4.2H12z" fill="currentColor" stroke="none" /></>);
-const BoltIcon = svg(<path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="currentColor" stroke="none" />);
-const ChartIcon = svg(<><path d="M4 20v-4M9 20v-7M14 20v-5M19 20V9" /><path d="M4 11l5-4 4 3 7-6" /><path d="M16 4h4v4" /></>);
-const LockIcon = svg(<><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor" stroke="none" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></>);
-const TargetIcon = svg(<><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><path d="M12 12l7-7M16 5h3v3" /></>);
-const EyeLineIcon = svg(<><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" fill="currentColor" /></>);
-const PeopleIcon = svg(<><circle cx="8" cy="8" r="2.6" fill="currentColor" stroke="none" /><circle cx="16.5" cy="8" r="2.6" fill="currentColor" stroke="none" /><path d="M3.5 19c.6-3 2.4-4.5 4.5-4.5S11.9 16 12.5 19M12 19c.6-3 2.4-4.5 4.5-4.5S20.4 16 21 19" /></>);
-
-const FEATURES = [
-  { Icon: DocIcon, title: "Reads every document", body: "Invoices, packing lists, B/L, AWB, even zips and Excel" },
-  { Icon: ShieldIcon, title: "Checks before the ERP does", body: "Mandatory fields, codes and ICEGATE tariff validation" },
-  { Icon: AutoEntryIcon, title: "Auto enters it for you", body: "Straight into your existing ERP, with every step tracked" },
-];
-
-// Benefit titles in two columns, read row by row (same order as the reference design).
-const BENEFITS = [
-  { Icon: BoltIcon, tone: "text-amber-300", title: "Faster clearance" },
-  { Icon: TargetIcon, tone: "text-amber-300", title: "Fewer errors and rejections" },
-  { Icon: ChartIcon, tone: "text-amber-200", title: "Handle more shipments" },
-  { Icon: EyeLineIcon, tone: "text-cyan-200", title: "Full visibility" },
-  { Icon: LockIcon, tone: "text-amber-300", title: "Compliance built in" },
-  { Icon: PeopleIcon, tone: "text-white", title: "Your people on real work" },
+// The login panel says only what a user needs: the promise, and the three steps of their day.
+// Copy follows the public home page (pre-alert to client checklist in 10 minutes).
+const STEPS = [
+  { Icon: Mail, title: "Pre-alert arrives", body: "Cargora AI receives the mail and its documents" },
+  { Icon: Sparkles, title: "AI prepares the checklist", body: "Reads, validates and fills every value" },
+  { Icon: UserCheck, title: "You review and send", body: "Approve and send the checklist to the client" },
 ];
 
 export function LoginPage() {
@@ -156,49 +132,37 @@ export function LoginPage() {
         </div>
 
         <div className="relative">
-          <h1 className="max-w-xl text-[2rem] font-bold leading-[1.15] [@media(min-height:900px)]:text-[2.5rem] tracking-tight">
-            Every shipment, from email to ERP.{" "}
-            <span className="relative inline-block bg-gradient-to-r from-cyan-200 to-accent-200 bg-clip-text text-transparent">
-              Automatically.
-              <svg className="absolute -bottom-3 left-0 h-3 w-full" viewBox="0 0 300 12" preserveAspectRatio="none" fill="none" aria-hidden>
-                <path d="M2 10C70 3 170 1 298 6" stroke="url(#lsw)" strokeWidth="3" strokeLinecap="round" />
-                <defs><linearGradient id="lsw" x1="0" y1="0" x2="300" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#ff9f5e" stopOpacity="0" /><stop offset=".4" stopColor="#ff9f5e" /><stop offset="1" stopColor="#ffc59c" stopOpacity=".2" /></linearGradient></defs>
-              </svg>
-            </span>
+          <h1 className="max-w-xl text-[2.25rem] font-extrabold leading-[1.1] tracking-tight [@media(min-height:900px)]:text-[3rem]">
+            From pre-alert to client checklist in{" "}
+            <span className="bg-gradient-to-r from-cyan-200 to-accent-200 bg-clip-text text-transparent">just 10 minutes.</span>
           </h1>
-          <p className="mt-4 max-w-xl text-[15px] leading-6 [@media(min-height:900px)]:mt-6 [@media(min-height:900px)]:text-[17px] [@media(min-height:900px)]:leading-7 text-white/95">
-            Cargora reads the pre-alert documents, checks every value, and enters the job into your
-            ERP. Your team only reviews what needs a decision.
+          <p className="mt-5 max-w-xl text-[16px] leading-7 text-white/90 [@media(min-height:900px)]:text-[18px]">
+            AI does the heavy lifting.{" "}
+            <span className="font-semibold text-white">Your team reviews, approves and sends the checklist to the client.</span>
           </p>
 
-          <div className="mt-5 flex flex-col gap-3 [@media(min-height:900px)]:mt-7 [@media(min-height:900px)]:gap-5">
-            {FEATURES.map(({ Icon, title, body }) => (
-              <div key={title} className="flex items-center gap-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15 [@media(min-height:900px)]:h-14 [@media(min-height:900px)]:w-14 [@media(min-height:900px)]:rounded-2xl ring-1 ring-white/20 backdrop-blur-sm">
-                  <Icon className="h-6 w-6 [@media(min-height:900px)]:h-7 [@media(min-height:900px)]:w-7" />
-                </div>
+          <ol className="mt-8 flex max-w-xl flex-col gap-3 [@media(min-height:900px)]:mt-10 [@media(min-height:900px)]:gap-4">
+            {STEPS.map(({ Icon, title, body }, i) => (
+              <li key={title} className="flex items-center gap-4 rounded-2xl bg-white/[0.08] px-4 py-3 ring-1 ring-white/15 backdrop-blur-sm">
+                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${i === STEPS.length - 1 ? "bg-accent-500" : "bg-white/15"}`}>
+                  <Icon className="h-5 w-5" />
+                </span>
                 <div>
                   <p className="text-base font-semibold [@media(min-height:900px)]:text-lg">{title}</p>
-                  <p className="text-sm text-white/90 [@media(min-height:900px)]:text-[15px]">{body}</p>
+                  <p className="text-sm text-white/80">{body}</p>
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
+          </ol>
 
-          <div className="mt-6 max-w-3xl rounded-2xl border border-white/20 bg-white/[0.08] px-6 py-4 [@media(min-height:900px)]:mt-8 [@media(min-height:900px)]:px-9 [@media(min-height:900px)]:py-6 backdrop-blur-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/90">What your business gains</p>
-            <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 xl:grid-cols-2 [@media(min-height:900px)]:mt-4 [@media(min-height:900px)]:gap-y-4">
-              {BENEFITS.map(({ Icon, tone, title }) => (
-                <div key={title} className="flex items-center gap-3">
-                  <Icon className={`h-6 w-6 shrink-0 ${tone}`} />
-                  <p className="whitespace-nowrap text-[15px] font-semibold [@media(min-height:900px)]:text-[17px]">{title}</p>
-                </div>
-              ))}
-            </div>
-          </div>
+          <p className="mt-6 flex flex-wrap gap-x-5 gap-y-1 text-sm text-white/85">
+            {["Works with your existing ERP", "No API needed"].map((t) => (
+              <span key={t} className="flex items-center gap-1.5"><Check className="h-4 w-4 text-cyan-200" /> {t}</span>
+            ))}
+          </p>
         </div>
 
-        <p className="relative text-sm text-white/85">© {new Date().getFullYear() || "2026"} Cargora</p>
+        <p className="relative text-sm text-white/85">© {new Date().getFullYear() || "2026"} Cargora AI</p>
       </div>
 
       {/* Login form */}
