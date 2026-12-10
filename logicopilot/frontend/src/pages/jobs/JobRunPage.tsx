@@ -5,7 +5,7 @@ import { PrintPagesModal } from "./PrintPagesModal";
 import { docketPages } from "./DocketForms";
 import { ErpExcelEditor, type ErpExcelSubmit } from "./ErpExcelEditor";
 import { ErpFixCard } from "./ErpFixCard";
-import { ErpActionsCard } from "./ErpActionsCard";
+import { ErpActionButtons } from "./ErpActionButtons";
 import { LiveErpCheck } from "./LiveErpCheck";
 import { getJobErpCheck, getMasterList, type MasterEntry } from "../../api/erpRules";
 import { formatDateTime } from "../../utils/dateTime";
@@ -3901,6 +3901,9 @@ export function JobRunPage() {
                       {excelBusy ? "Preparing…" : "Download ERP Excel"}
                     </button>
                   )}
+                  {/* Job actions beside the Excel: "Get checklist" on a job in the ERP without the
+                      PDF yet, "Download Checklist" once it has it (ErpActionButtons). */}
+                  <ErpActionButtons jobId={job.id} onFinished={() => { void load(); }} />
                   {!readOnly && isGk2 && (
                     <Button
                       onClick={gk2ApproveAndProceed}
@@ -4288,9 +4291,6 @@ export function JobRunPage() {
             );
           })()}
 
-          {/* Job actions - ERP scripts offered as buttons on a finished job ("Get checklist").
-              Shown only when the template has one; the file it brings back lands below. */}
-          <ErpActionsCard jobId={job.id} onFinished={() => { void load(); }} />
           {/* Everything the script PICKED out of the ERP. On a failed run this still shows what
               was read before it stopped — the reference may already have been generated. */}
           {job.erp_captured && Object.keys(job.erp_captured).length > 0 && (

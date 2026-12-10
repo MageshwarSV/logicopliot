@@ -202,8 +202,10 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
   templates is a button on those templates' **finished** jobs (it needs the job's ERP job no). It
   is never an entry script (that is `template_ids`). Pressing it queues the script for the ERP
   server (`jobaction:queue`); it runs on the job's branch login with the job's values plus what the
-  entry read (ERP_Job_No). Files it brings back are added to the job; its state (running / done /
-  failed) shows on the button. It never replaces the entry's end screenshot or ERP job no.
+  entry read (ERP_Job_No). Files it brings back are added to the job. It never replaces the
+  entry's end screenshot or ERP job no. On the job screen the button sits beside "Download ERP
+  Excel" (`ErpActionButtons.tsx`): hidden until the job has an ERP job no, then "Get checklist";
+  once the action's download file is on the job it becomes "Download Checklist" instead.
 - **Live Impex checklist without opening the job**: opening a job form locks it for an hour unless
   Close is pressed, so the checklist steps go straight to the checklist report page
   (`LI_Reports/ImpCheckList.aspx?calledFrom=List&ShowReport=0`): type `[[ERP_Job_No]]` into
@@ -215,7 +217,7 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
   list's own search only covers the last month by default; this page needs no date range.
   A script that starts with a Navigate step skips the "is the branch login still on the entry
   screen" check (its first element is on the page it navigates to).
-  Code: `app/core/job_actions.py`, `app/api/v1/job_actions.py`, `ErpActionsCard.tsx`.
+  Code: `app/core/job_actions.py`, `app/api/v1/job_actions.py`, `ErpActionButtons.tsx`.
 
 ## Entry Browser
 Super Admin → ERP Entry Browser (`ErpEntryBrowserPage.tsx`, `api/v1/entry_browser.py`) lists failed
