@@ -315,16 +315,16 @@ export function HomePage() {
           <div className="flex items-center gap-4">
             <BrandLogo size={64} />
           </div>
-          <nav className="hidden items-center gap-1 text-sm font-medium text-slate-600 lg:flex">
-            {[["#compare", "How It Works"], ["#skills", "Cargora AI Skills"], ["#erp", "ERP Integration"], ["#pricing", "Pricing"], ["#story", "Customer Success"], ["#contact", "Contact Us"]].map(([href, label]) => (
-              <a key={href} href={href} className="rounded-lg px-3 py-2 hover:bg-slate-100 hover:text-ink">{label}</a>
+          <nav className="hidden items-center gap-0.5 text-sm font-medium text-slate-600 xl:flex">
+            {[["#compare", "How It Works"], ["#skills", "Cargora AI Skills"], ["#impact", "Business Impact"], ["#erp", "ERP Integration"], ["#pricing", "Pricing"], ["#story", "Customer Success"]].map(([href, label]) => (
+              <a key={href} href={href} className="whitespace-nowrap rounded-lg px-2.5 py-2 hover:bg-slate-100 hover:text-ink">{label}</a>
             ))}
           </nav>
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" onClick={() => navigate("/login")}>
               <LogIn className="h-4 w-4" /> Login
             </Button>
-            <Button size="sm" onClick={goDemo} className="hidden sm:inline-flex">Book a demo</Button>
+            <Button size="sm" onClick={goDemo} className="hidden whitespace-nowrap sm:inline-flex">Book a demo</Button>
           </div>
         </div>
       </header>
@@ -482,7 +482,7 @@ export function HomePage() {
       </section>
 
       {/* 4. Capacity */}
-      <section className="relative overflow-hidden bg-ink text-white">
+      <section id="impact" className="relative scroll-mt-20 overflow-hidden bg-ink text-white">
         <div className="pointer-events-none absolute -left-40 top-0 h-[30rem] w-[30rem] rounded-full bg-brand-600/30 blur-3xl" />
         <div className="pointer-events-none absolute -right-40 bottom-0 h-[26rem] w-[26rem] rounded-full bg-accent-500/20 blur-3xl" />
         <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--color-white)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-white)_1px,transparent_1px)] bg-[size:56px_56px] opacity-[0.03]" />
