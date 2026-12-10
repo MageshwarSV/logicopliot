@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowRightLeft,
   BarChart3,
   Bell,
   Bot,
@@ -16,6 +17,7 @@ import {
   FileText,
   Globe,
   Home,
+  IndianRupee,
   KeyRound,
   Layers,
   Lock,
@@ -110,10 +112,11 @@ const SKILLS: { Icon: Icon; title: string; body: string }[] = [
 const WITHOUT_SKILLS = ["Knowledge stays with employees", "Repeated corrections", "Depends on experienced staff", "Different working practices"];
 const WITH_SKILLS = ["Knowledge stays with the company", "Skills reused automatically", "Less dependency on individuals", "Consistent processing"];
 
-const CAPACITY: [label: string, before: string, after: string][] = [
-  ["Monthly jobs", "5,000", "7,500–9,000"],
-  ["Document specialists", "100", "50"],
-  ["Office & infrastructure", "Same", "Same"],
+// before / after bar widths are % of the card's bar track
+const CAPACITY: { Icon: Icon; label: string; before: string; after: string; change: string; beforeW: number; afterW: number }[] = [
+  { Icon: TrendingUp, label: "Monthly jobs", before: "5,000", after: "7,500–9,000", change: "Up to 80% more jobs", beforeW: 55, afterW: 100 },
+  { Icon: Users, label: "Document specialists", before: "100", after: "50", change: "Half the manual effort", beforeW: 100, afterW: 50 },
+  { Icon: Building2, label: "Office & infrastructure", before: "Same", after: "Same", change: "No new space or systems", beforeW: 100, afterW: 100 },
 ];
 
 const GO_LIVE: [days: string, activity: string][] = [
@@ -157,12 +160,16 @@ function Eyebrow({ children, light = false }: { children: ReactNode; light?: boo
   );
 }
 
-function Heading({ eyebrow, title, sub, center = false, light = false }: { eyebrow?: string; title: ReactNode; sub?: string; center?: boolean; light?: boolean }) {
+// The one heading style for every section: an icon tile and a bold title in the brand gradient,
+// with an optional dark line under it.
+function SectionTitle({ Icon, title, sub }: { Icon: Icon; title: ReactNode; sub?: ReactNode }) {
   return (
-    <div className={center ? "mx-auto max-w-3xl text-center" : "max-w-3xl"}>
-      {eyebrow && <Eyebrow light={light}>{eyebrow}</Eyebrow>}
-      <h2 className={`${eyebrow ? "mt-4 " : ""}text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight ${light ? "text-white" : "text-ink"}`}>{title}</h2>
-      {sub && <p className={`mt-4 text-lg leading-relaxed ${light ? "text-white/75" : "text-slate-600"}`}>{sub}</p>}
+    <div className="mx-auto max-w-4xl text-center">
+      <h2 className="flex flex-wrap items-center justify-center gap-3 text-3xl font-extrabold tracking-tight sm:text-5xl sm:leading-tight">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-cyan-500 text-white shadow-lg shadow-brand-900/20"><Icon className="h-6 w-6" /></span>
+        <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">{title}</span>
+      </h2>
+      {sub && <p className="mt-4 text-xl font-bold text-ink sm:text-2xl">{sub}</p>}
     </div>
   );
 }
@@ -363,10 +370,6 @@ export function HomePage() {
                   <h3 className="text-xl font-bold text-ink">No API required</h3>
                 </div>
                 <p className="mt-3 text-slate-600">Cargora AI uses intelligent RPA to work with your existing ERP through its own screens, just like an operator.</p>
-                <p className="mt-3 flex items-start gap-2 text-sm text-slate-600">
-                  <Server className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
-                  <span>Needs one dedicated server from the client. Estimated <span className="font-semibold text-ink">₹2,264/month</span> including GST.</span>
-                </p>
               </div>
               <div className="rounded-2xl bg-white p-6 ring-1 ring-slate-200">
                 <div className="flex items-center gap-3">
@@ -374,10 +377,6 @@ export function HomePage() {
                   <h3 className="text-xl font-bold text-ink">API integration</h3>
                 </div>
                 <p className="mt-3 text-slate-600">Connect Cargora AI directly with your ERP for seamless data exchange.</p>
-                <p className="mt-3 flex items-start gap-2 text-sm text-slate-600">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  <span>No additional server needed.</span>
-                </p>
               </div>
             </div>
             <p className="mt-5 text-center font-semibold text-ink">No ERP replacement. No major system changes. Just smarter operations with Cargora AI.</p>
@@ -417,7 +416,7 @@ export function HomePage() {
       {/* 2. Before vs after */}
       <section id="compare" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-24">
         <div className="mx-auto max-w-7xl space-y-8 px-5">
-          <Heading center title={<>Before Cargora AI <span className="text-brand-600">vs</span> after Cargora AI</>} sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
+          <SectionTitle Icon={ArrowRightLeft} title="Before Cargora AI vs After Cargora AI" sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
           <Compare title="Process" rows={CORE_ROWS} />
           <GroupHeading Icon={ShieldCheck}>Smart checks</GroupHeading>
           <Compare title="Check" rows={SMART_ROWS} />
@@ -487,24 +486,47 @@ export function HomePage() {
 
       {/* 4. Capacity */}
       <section className="relative overflow-hidden bg-ink text-white">
-        <div className="pointer-events-none absolute -right-40 -top-40 h-[30rem] w-[30rem] rounded-full bg-brand-600/30 blur-3xl" />
-        <div className="relative mx-auto grid max-w-7xl gap-12 px-5 py-24 lg:grid-cols-2 lg:items-center">
-          <div>
+        <div className="pointer-events-none absolute -left-40 top-0 h-[30rem] w-[30rem] rounded-full bg-brand-600/30 blur-3xl" />
+        <div className="pointer-events-none absolute -right-40 bottom-0 h-[26rem] w-[26rem] rounded-full bg-accent-500/20 blur-3xl" />
+        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--color-white)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-white)_1px,transparent_1px)] bg-[size:56px_56px] opacity-[0.03]" />
+        <div className="relative mx-auto max-w-7xl px-5 py-24">
+          <div className="mx-auto max-w-3xl text-center">
             <Eyebrow light>Business impact</Eyebrow>
-            <h2 className="mt-4 text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight">More jobs. Same team. Higher profits.</h2>
-            <p className="mt-4 text-lg text-white/75">Double your team's capacity. Reduce manpower dependency. Increase profit margins.</p>
+            <h2 className="mt-5 text-4xl font-extrabold tracking-tight sm:text-6xl sm:leading-[1.05]">
+              More jobs. Same team.{" "}
+              <span className="bg-gradient-to-r from-accent-300 via-accent-400 to-amber-300 bg-clip-text text-transparent">Higher profits.</span>
+            </h2>
+            <p className="mt-5 text-lg text-white/75 sm:text-xl">Double your team's capacity. Reduce manpower dependency. Increase profit margins.</p>
           </div>
-          <div className="overflow-hidden rounded-3xl bg-white/5 ring-1 ring-white/15">
-            <div className="grid grid-cols-3 gap-4 border-b border-white/10 px-6 py-3 text-xs font-bold uppercase tracking-widest">
-              <span className="text-white/60">&nbsp;</span>
-              <span className="text-white/60">Before Cargora AI</span>
-              <span className="text-cyan-200">With Cargora AI</span>
-            </div>
-            {CAPACITY.map(([label, before, after]) => (
-              <div key={label} className="grid grid-cols-3 items-center gap-4 border-b border-white/10 px-6 py-5 last:border-0">
-                <span className="text-sm text-white/75">{label}</span>
-                <span className="text-2xl font-bold text-white/70">{before}</span>
-                <span className="text-2xl font-bold text-accent-300">{after}</span>
+
+          <div className="mt-16 grid gap-6 lg:grid-cols-3">
+            {CAPACITY.map(({ Icon, label, before, after, change, beforeW, afterW }) => (
+              <div key={label} className="group relative overflow-hidden rounded-3xl bg-white/[0.06] p-7 ring-1 ring-white/10 backdrop-blur transition hover:-translate-y-1 hover:bg-white/[0.09] hover:ring-white/20">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-cyan-500 shadow-lg shadow-brand-900/40"><Icon className="h-5 w-5" /></span>
+                  <p className="text-lg font-semibold">{label}</p>
+                </div>
+
+                <div className="mt-7 flex items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-widest text-white/50">Before</p>
+                    <p className="mt-1 text-3xl font-bold text-white/60">{before}</p>
+                  </div>
+                  <ArrowRight className="mb-2 h-6 w-6 shrink-0 text-white/40" />
+                  <div className="text-right">
+                    <p className="text-xs font-semibold uppercase tracking-widest text-cyan-200">With Cargora AI</p>
+                    <p className="mt-1 whitespace-nowrap text-3xl font-extrabold text-accent-300 xl:text-4xl">{after}</p>
+                  </div>
+                </div>
+
+                <div className="mt-6 space-y-2" aria-hidden>
+                  <div className="h-2 rounded-full bg-white/10"><div className="h-2 rounded-full bg-white/35" style={{ width: `${beforeW}%` }} /></div>
+                  <div className="h-2 rounded-full bg-white/10"><div className="h-2 rounded-full bg-gradient-to-r from-accent-500 to-amber-300" style={{ width: `${afterW}%` }} /></div>
+                </div>
+
+                <p className="mt-6 inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-400/30">
+                  <CheckCircle2 className="h-4 w-4" /> {change}
+                </p>
               </div>
             ))}
           </div>
@@ -514,7 +536,7 @@ export function HomePage() {
       {/* 6. Go live in 7 days */}
       <section className="border-y border-slate-200 bg-slate-50 py-24">
         <div className="mx-auto max-w-7xl px-5">
-          <Heading center eyebrow="Go live in 7 days" title="One week. Ready to transform your operations." />
+          <SectionTitle Icon={Rocket} title="Go Live in 7 Days" sub="One week. Ready to transform your operations." />
           <ol className="relative mt-16 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             <div className="pointer-events-none absolute left-[12%] right-[12%] top-7 hidden h-px bg-gradient-to-r from-brand-200 via-brand-400 to-brand-200 lg:block" />
             {GO_LIVE.map(([days, activity], i) => {
@@ -535,7 +557,7 @@ export function HomePage() {
 
       {/* 7. Security */}
       <section className="mx-auto max-w-7xl px-5 py-24">
-        <Heading center eyebrow="Enterprise-grade data security" title="Your data. Your control. Secure by design." />
+        <SectionTitle Icon={Lock} title="Enterprise-Grade Data Security" sub="Your data. Your control. Secure by design." />
         <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
           {SECURITY.map(({ Icon, title, body }) => (
             <div key={title} className="rounded-2xl bg-white p-6 ring-1 ring-slate-200">
@@ -550,7 +572,7 @@ export function HomePage() {
       {/* 8. Pricing */}
       <section id="pricing" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-24">
         <div className="mx-auto max-w-7xl px-5">
-          <Heading center eyebrow="Cargora AI pricing" title="A platform plan plus the pages you process" />
+          <SectionTitle Icon={IndianRupee} title="Cargora AI Pricing" sub="A platform plan plus the pages you process." />
 
           <p className="mt-14 text-sm font-bold uppercase tracking-widest text-ink">1. Platform fee · choose a plan</p>
           <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -623,7 +645,7 @@ export function HomePage() {
       {/* 10. Who it is for */}
       <section className="border-t border-slate-200 bg-slate-50 py-20">
         <div className="mx-auto max-w-7xl px-5">
-          <Heading center eyebrow="Who can use Cargora AI?" title="Built for Customs House Agents" />
+          <SectionTitle Icon={Users} title="Who Can Use Cargora AI?" sub="Built for Customs House Agents." />
           <div className="mt-10 flex flex-wrap justify-center gap-3">
             {["Customs House Agents (CHAs)"].map((w) => (
               <span key={w} className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 font-medium text-ink ring-1 ring-slate-200">
