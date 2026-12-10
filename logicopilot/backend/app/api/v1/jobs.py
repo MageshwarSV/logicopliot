@@ -12993,14 +12993,24 @@ def _apply_returnable_defaults_late(db: Session, job: Job) -> None:
 def _suggest_importer_for_review(db: Session, job: Job) -> None:
     """A job left for manual review gets the ERP importer, its branch and the branch address
     suggested from the documents (app/core/importer_suggest.py). Not for a job Auto ERP has
-    just sent - that run picks its own values."""
-    db.refresh(job)
-    if job.status != "extracted" or job.auto_erp_submitted:
-        return
-    from app.core.importer_suggest import safe_suggest_importer
+    just sent - that run picks its own values.
 
-    safe_suggest_importer(db, job)
-    # The importer is filled now: the Combined Description takes ITS saved format.
+    The Combined Description is rebuilt with the importer's saved format either way. A re-read
+    puts the importer an earlier pick filled back only AFTER the composites were joined (the
+    corrections are restored at the end of run_extraction), so they come out in the template's
+    own format. MAA/AI/37515 (2026-12-10): Auto ERP had sent it in the morning, it was re-read,
+    nothing rebuilt it because of the Auto ERP skip, and Final Submit sent the ERP the bare
+    invoice descriptions on all 25 lines instead of the Flextronics format. Nothing changes
+    when the lines already hold the importer's format (Auto ERP rebuilds before it sends)."""
+    db.refresh(job)
+    if job.status != "extracted":
+        return
+    if not job.auto_erp_submitted:
+        from app.core.importer_suggest import safe_suggest_importer
+
+        safe_suggest_importer(db, job)
+    # The importer is filled now (suggested just above, or kept from before a re-read): the
+    # Combined Description takes ITS saved format.
     try:
         if rebuild_party_composites(db, job):
             db.commit()

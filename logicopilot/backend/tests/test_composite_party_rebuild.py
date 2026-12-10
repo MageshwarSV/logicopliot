@@ -102,3 +102,41 @@ def test_a_party_without_its_own_format_is_left_as_read(db_session):
     db_session.commit()
     assert rebuild_party_composites(db_session, job) == 0
     assert [d for d, _ in _descriptions(db_session, job, cf)] == ["WIDGET", "GADGET", "BOLT"]
+
+
+def test_a_re_read_auto_erp_job_gets_the_party_format_back(db_session, monkeypatch):
+    """MAA/AI/37515: Auto ERP sent it, it was re-read, and the importer pick came back with the
+    restored corrections only after the composites were joined - so the lines held the template's
+    format. The importer suggestion is skipped for an Auto ERP job, but the rebuild must not be."""
+    from app.api.v1.jobs import _suggest_importer_for_review
+    from app.core import importer_suggest
+
+    tenant, job, cf = _job_with_lines(db_session)
+    job.auto_erp_submitted = True
+    # The pick Auto ERP made earlier, restored by the re-read.
+    db_session.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="ERP Consignee Name",
+                                 extracted_value="", corrected_value="ACME IMPORTS PRIVATE LIMITED"))
+    db_session.commit()
+    suggested = []
+    monkeypatch.setattr(importer_suggest, "safe_suggest_importer", lambda db, j: suggested.append(j.id))
+
+    _suggest_importer_for_review(db_session, job)
+
+    assert suggested == []                       # Auto ERP's own picks are left alone
+    assert [d for d, _ in _descriptions(db_session, job, cf)] == ["(CP-1) WIDGET", "GADGET", "(CP-3) BOLT"]
+
+
+def test_a_job_not_waiting_for_review_is_left_alone(db_session, monkeypatch):
+    from app.api.v1.jobs import _suggest_importer_for_review
+    from app.core import importer_suggest
+
+    tenant, job, cf = _job_with_lines(db_session)
+    job.status = "processing"
+    db_session.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="ERP Consignee Name",
+                                 extracted_value="ACME IMPORTS PRIVATE LIMITED"))
+    db_session.commit()
+    monkeypatch.setattr(importer_suggest, "safe_suggest_importer", lambda db, j: None)
+
+    _suggest_importer_for_review(db_session, job)
+
+    assert [d for d, _ in _descriptions(db_session, job, cf)] == ["WIDGET", "GADGET", "BOLT"]
