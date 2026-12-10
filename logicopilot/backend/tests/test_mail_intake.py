@@ -203,8 +203,10 @@ def test_api_super_admin_only_and_rules(client, db_session, setup, monkeypatch):
     assert ok.status_code == 201 and ok.json()["any_of"] == ["//PRE-ALERT//"]
     assert ok.json()["destination_email"] == "cargora.airimport@4s.com"
     assert len(client.get("/api/v1/mail-intake/rules", params={"source_id": src.id}).json()) == 2
-    # mode switch
-    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "on"}).json()["mode"] == "on"
+    # mode switch: On needs an approval of today's rules
+    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "on"}).status_code == 409
+    ap = client.post(f"/api/v1/mail-intake/sources/{src.id}/approve")
+    assert ap.status_code == 200 and ap.json()["mode"] == "on" and ap.json()["approval"] == "approved"
     assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "loud"}).status_code == 422
     # Cargora's own mailbox cannot be a source
     monkeypatch.setattr("app.api.v1.users._detect_and_verify_mailbox", lambda e, p: ("zoho", "imap.zoho.in"))
@@ -334,3 +336,51 @@ def test_future_start_waits_and_moving_it_reads_again_once(client, db_session, s
     assert db_session.get(MailIntakeSource, src.id).last_uid is None   # reads again from the new start
     r = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "bad@4s.com", "app_password": "x", "mode": "nope"})
     assert r.status_code == 422
+
+
+
+# --------------------------------------------------------------------------- approval, more filters, preview
+
+def test_rule_change_after_approval_goes_back_to_watch(client, db_session, setup):
+    t, box, src = setup
+    make_user(db_session, role=SUPER_ADMIN, email="sa5@example.com", full_name="Asha")
+    assert login(client, "sa5@example.com").status_code == 200
+    summary = client.get(f"/api/v1/mail-intake/sources/{src.id}/approval").json()
+    assert summary["state"] == "none" and summary["rules"][0]["destination_email"] == "cargora.airimport@4s.com"
+    assert client.post(f"/api/v1/mail-intake/sources/{src.id}/approve").json()["approved_by"] == "Asha"
+    rule = db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).first()
+    client.patch(f"/api/v1/mail-intake/rules/{rule.id}", json={"any_of": ["PRE ALERT"]})
+    db_session.expire_all()
+    s = db_session.get(MailIntakeSource, src.id)
+    assert s.mode == "watch" and mi.approval_state(db_session, s) == "changed"
+
+
+def test_body_and_attachment_conditions():
+    raw = (b"From: a@agent.com\r\nTo: airimport@4s.com\r\nSubject: NOKIA PRE ALERT\r\nMIME-Version: 1.0\r\n"
+           b"Content-Type: multipart/mixed; boundary=X\r\n\r\n--X\r\nContent-Type: text/plain\r\n\r\nPlease find HAWB 123\r\n"
+           b"--X\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"Invoice 77.pdf\"\r\n\r\n%PDF\r\n--X--\r\n")
+    parts = mi.mail_parts(raw)
+    assert "HAWB 123" in parts["body"] and parts["files"] == [("invoice 77.pdf", "pdf")]
+
+    class R:
+        name, must_contain, any_of, never_if, senders_allowed, senders_blocked = "r", ["NOKIA"], [], [], [], []
+        to_contains, body_contains, has_attachment = ["airimport@"], ["hawb"], True
+        attachment_name_contains, attachment_types = ["invoice"], ["pdf"]
+    rule = mi.rule_view(R())
+    ok, _ = mi.check_rule(rule, "a@agent.com", "NOKIA PRE ALERT", ["airimport@4s.com"], lambda: parts)
+    assert ok
+    R.attachment_types = ["excel"]
+    ok, why = mi.check_rule(mi.rule_view(R()), "a@agent.com", "NOKIA PRE ALERT", ["airimport@4s.com"], lambda: parts)
+    assert not ok and "type" in why
+    # a subject that already fails never reads the whole mail
+    read = []
+    ok, _ = mi.check_rule(mi.rule_view(R()), "a@agent.com", "HELLO", [], lambda: read.append(1) or parts)
+    assert not ok and read == []
+
+
+def test_preview_lists_every_matching_mail(db_session, setup):
+    _, _, src = setup
+    fake = FakeIMAP({1: FORWARD[0], 2: SKIP[0], 3: FORWARD[1]})
+    res = mi.test_source(db_session, src, days=7, connect=lambda s: fake)
+    assert res["would_forward"] == 2 and len(res["matches"]) == 2
+    assert res["matches"][0]["destination"] == "cargora.airimport@4s.com" and res["matches"][0]["rule"] == "Nokia air"

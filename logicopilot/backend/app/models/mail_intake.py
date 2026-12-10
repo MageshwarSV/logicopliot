@@ -22,6 +22,9 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 INTAKE_MODES = ("watch", "on", "paused")
 # How often a customer mailbox can be checked, in minutes (Super Admin > Mail intake, per mailbox).
 CHECK_EVERY_CHOICES = (1, 3, 5, 10, 15, 30, 60)
+# Attachment kinds a rule can ask for, and the file endings that count as each.
+ATTACHMENT_TYPES = {"pdf": (".pdf",), "excel": (".xls", ".xlsx", ".xlsm", ".csv"), "word": (".doc", ".docx"),
+                    "image": (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp"), "zip": (".zip", ".rar", ".7z")}
 
 
 class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -48,6 +51,11 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Mail that arrived before this moment is never copied; None = from the first check. Changing it
     # starts reading again from that moment (each mail is still handled only once - see the log).
     start_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Forwarding approval: who approved switching it On, when, and which rule set (a fingerprint of the
+    # active rules with their destinations). A rule changed after that puts the mailbox back to Watch only.
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    approved_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_forward_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # "Test on the last days": the latest result (counts and examples), shown on the page.
@@ -69,6 +77,11 @@ class MailIntakeRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     never_if: Mapped[list] = mapped_column(JSON, nullable=False, default=list)       # none of these (RE:, CHECKLIST FOR APPROVAL ...)
     senders_allowed: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # From contains one of these
     senders_blocked: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # From contains none of these
+    to_contains: Mapped[list | None] = mapped_column(JSON, nullable=True)          # To / Cc contains one of these
+    body_contains: Mapped[list | None] = mapped_column(JSON, nullable=True)        # the mail body has every one of these
+    has_attachment: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)   # at least one attachment
+    attachment_name_contains: Mapped[list | None] = mapped_column(JSON, nullable=True)  # an attachment's name has one
+    attachment_types: Mapped[list | None] = mapped_column(JSON, nullable=True)     # pdf / excel / word / image / zip
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)      # lower = checked first
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 

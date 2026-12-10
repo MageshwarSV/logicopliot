@@ -34,6 +34,9 @@ def _source_out(db: Session, s: MailIntakeSource) -> IntakeSourceOut:
     out.forwarded_today, out.watch_today = d.get("forwarded", 0), d.get("watch", 0)
     if s.id in _testing:
         out.last_test = {**(s.last_test or {}), "running": True}
+    from app.core.mail_intake import approval_state
+
+    out.approval = approval_state(db, s)
     return out
 
 
@@ -75,6 +78,15 @@ def put_switch(payload: dict, db: Session = Depends(get_db), user: User = Depend
     from app.core import mail_intake
 
     return mail_intake.set_on(db, bool(payload.get("on")), user.full_name or user.email)
+
+
+def _after_rule_change(db: Session, source_id: str) -> None:
+    """An On mailbox whose rules changed after approval goes back to Watch only (app/core/mail_intake)."""
+    from app.core.mail_intake import after_rule_change
+
+    s = db.get(MailIntakeSource, source_id)
+    if s is not None:
+        after_rule_change(db, s)
 
 
 # --------------------------------------------------------------------------------- sources
@@ -134,6 +146,11 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
         s.app_password_encrypted = encrypt_secret(pw)
         s.last_error = None
     if data.get("mode"):
+        from app.core.mail_intake import approval_state
+
+        if data["mode"] == "on" and s.mode != "on" and approval_state(db, s) != "approved":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail="Approve forwarding first: check the rules on the Approval tab, then Approve and switch On.")
         s.mode = data["mode"]
     if "check_every_minutes" in data:
         s.check_every_minutes = data["check_every_minutes"] or None
@@ -142,6 +159,40 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
         # still handled once (the log), so nothing already copied is copied twice
         s.start_from = None if data.get("clear_start") else data["start_from"]
         s.last_uid = None
+    db.commit()
+    db.refresh(s)
+    return _source_out(db, s)
+
+
+@router.get("/sources/{source_id}/approval")
+def approval_summary(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """What an approval approves: the mailbox, from when and how often it is read, every active rule with its
+    destination, and the latest Test on past days."""
+    from app.core.mail_intake import approval_state
+
+    s = _source_or_404(db, source_id)
+    rules = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == s.id, MailIntakeRule.active.is_(True))
+             .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
+    t = s.last_test or {}
+    return {"source": s.email, "mode": s.mode, "start_from": s.start_from.isoformat() if s.start_from else None,
+            "check_every_minutes": s.check_every_minutes, "state": approval_state(db, s),
+            "approved_at": s.approved_at.isoformat() if s.approved_at else None, "approved_by": s.approved_by,
+            "rules": [_rule_out(db, r).model_dump() for r in rules],
+            "test": {k: t.get(k) for k in ("at", "days", "inbox", "would_forward", "manual", "manual_caught", "forward_not_manual")}
+            if t.get("at") else None}
+
+
+@router.post("/sources/{source_id}/approve", response_model=IntakeSourceOut)
+def approve_forwarding(source_id: str, db: Session = Depends(get_db),
+                       user: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
+    """Approve today's rules and switch the mailbox On: matching mails are copied from the next check. Any later
+    rule change puts it back to Watch only until it is approved again."""
+    from app.core.mail_intake import _now, rules_hash
+
+    s = _source_or_404(db, source_id)
+    if not db.query(MailIntakeRule.id).filter(MailIntakeRule.source_id == s.id, MailIntakeRule.active.is_(True)).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Add an active rule before approving.")
+    s.approved_hash, s.approved_at, s.approved_by, s.mode = rules_hash(db, s), _now(), user.full_name or user.email, "on"
     db.commit()
     db.refresh(s)
     return _source_out(db, s)
@@ -232,6 +283,7 @@ def add_rule(payload: IntakeRuleIn, db: Session = Depends(get_db), _: User = Dep
     db.add(r)
     db.commit()
     db.refresh(r)
+    _after_rule_change(db, r.source_id)
     return _rule_out(db, r)
 
 
@@ -246,7 +298,8 @@ def update_rule(rule_id: str, payload: IntakeRuleUpdate, db: Session = Depends(g
     data = payload.model_dump(exclude_unset=True)
     if data.get("destination_mailbox_id"):
         _check_destination(db, r.tenant_id, data["destination_mailbox_id"])
-    for k in ("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked"):
+    for k in ("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked", "to_contains",
+              "body_contains", "attachment_name_contains"):
         if k in data and data[k] is not None:
             data[k] = _clean_list(data[k])
     for k, v in data.items():
@@ -258,6 +311,7 @@ def update_rule(rule_id: str, payload: IntakeRuleUpdate, db: Session = Depends(g
                             detail="Give at least one word under 'must contain' or 'any of'.")
     db.commit()
     db.refresh(r)
+    _after_rule_change(db, r.source_id)
     return _rule_out(db, r)
 
 
@@ -266,8 +320,10 @@ def delete_rule(rule_id: str, db: Session = Depends(get_db), _: User = Depends(r
     r = db.get(MailIntakeRule, rule_id)
     if r is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
+    source_id = r.source_id
     db.delete(r)
     db.commit()
+    _after_rule_change(db, source_id)
 
 
 # --------------------------------------------------------------------------------- log

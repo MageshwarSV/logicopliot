@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
 import { Link } from "react-router-dom";
-import { Inbox, Play, RefreshCw, Trash2, Pencil, Plus } from "lucide-react";
+import {
+  ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw,
+  ScrollText, Search, Settings2, ShieldAlert, ShieldCheck, Trash2,
+} from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -19,16 +22,18 @@ import * as emailPullerApi from "../../api/emailPullerMailboxes";
 import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 
-/** Super Admin > Mail intake: a customer's own mailbox (e.g. airimport@...) is read every few minutes and
+/** Super Admin > Mail intake: a customer's own mailbox (e.g. airimport@...) is read on its own interval and
  *  each mail matching a rule is copied, unchanged, into one of Cargora's mailboxes - no forwarding by hand.
- *  Rules are plain words, no AI. A new source starts in Watch: it logs what it would copy, copies nothing. */
+ *  Rules are plain words, no AI. A new mailbox starts in Watch only; copying needs an approval of its rules.
+ *  Left: the customer's mailboxes. Right: Configuration, Filters, Email Preview, Approval, Logs. */
 
 const MODE_TONE: Record<api.IntakeMode, Tone> = { watch: "amber", on: "emerald", paused: "slate" };
-const MODE_LABEL: Record<api.IntakeMode, string> = { watch: "Watch only", on: "On", paused: "Paused" };
+const MODE_LABEL: Record<api.IntakeMode, string> = { watch: "Watch only", on: "Active", paused: "Disabled" };
 const DECISION_TONE: Record<string, Tone> = { forwarded: "emerald", watch: "amber", skipped: "slate", error: "rose" };
 const DECISION_LABEL: Record<string, string> = { forwarded: "Forwarded", watch: "Would forward", skipped: "Skipped", error: "Error" };
 const SUGGESTED_NEVER = ["RE:", "CHECKLIST FOR APPROVAL", "APPROVAL PENDING", "BOE COPY", "REVISED", "CORRECT INVOICE",
   "ADDRESS CONFIRMATION", "AUTOMATIC REPLY", "UNDELIVERABLE"];
+const TYPE_LABEL: Record<string, string> = { pdf: "PDF", excel: "Excel / CSV", word: "Word", image: "Image", zip: "Zip" };
 
 function errText(e: unknown): string {
   if (axios.isAxiosError(e)) {
@@ -39,24 +44,73 @@ function errText(e: unknown): string {
 }
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : "—");
 const toList = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
-const fromList = (l: string[]) => l.join(", ");
+const fromList = (l: string[] | null | undefined) => (l ?? []).join(", ");
+/** ISO -> the value a datetime-local box shows (local time, to the minute). */
+const toLocalInput = (iso: string | null | undefined) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
 
 type RuleForm = { name: string; destination_mailbox_id: string; must_contain: string; any_of: string; never_if: string;
-  senders_allowed: string; senders_blocked: string; priority: string; active: boolean };
+  senders_allowed: string; senders_blocked: string; to_contains: string; body_contains: string; has_attachment: boolean;
+  attachment_name_contains: string; attachment_types: string[]; priority: string; active: boolean };
 const EMPTY_RULE: RuleForm = { name: "", destination_mailbox_id: "", must_contain: "", any_of: "", never_if: fromList(SUGGESTED_NEVER),
-  senders_allowed: "", senders_blocked: "", priority: "100", active: true };
+  senders_allowed: "", senders_blocked: "", to_contains: "", body_contains: "", has_attachment: false,
+  attachment_name_contains: "", attachment_types: [], priority: "100", active: true };
+
+/** One line saying what a rule looks for - used in the rule list and on the approval screen. */
+function ruleSummary(r: api.IntakeRule): string {
+  const parts = [
+    r.must_contain.length && `subject has ${fromList(r.must_contain)}`,
+    r.any_of.length && `${r.must_contain.length ? "and " : "subject has "}any of ${fromList(r.any_of)}`,
+    r.senders_allowed.length && `from ${fromList(r.senders_allowed)}`,
+    r.to_contains?.length && `to ${fromList(r.to_contains)}`,
+    r.body_contains?.length && `body has ${fromList(r.body_contains)}`,
+    r.has_attachment && "has an attachment",
+    r.attachment_name_contains?.length && `attachment named ${fromList(r.attachment_name_contains)}`,
+    r.attachment_types?.length && `attachment type ${r.attachment_types.map((t) => TYPE_LABEL[t] ?? t).join(" / ")}`,
+    r.never_if.length && `never if ${fromList(r.never_if)}`,
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function ModeCard({ active, title, text, onClick, disabled }: { active: boolean; title: string; text: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled}
+      className={`flex flex-1 items-start gap-3 rounded-xl border p-4 text-left transition-colors disabled:opacity-50 ${active ? "border-brand-500 bg-brand-50" : "border-slate-200 bg-white hover:border-brand-300"}`}>
+      <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? "border-brand-600" : "border-slate-300"}`}>
+        {active && <span className="h-2 w-2 rounded-full bg-brand-600" />}
+      </span>
+      <span>
+        <span className={`block font-semibold ${active ? "text-brand-700" : "text-ink"}`}>{title}</span>
+        <span className="block text-sm text-slate-600">{text}</span>
+      </span>
+    </button>
+  );
+}
+
+function Block({ title, icon, children, actions }: { title: string; icon?: ReactNode; children: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-slate-200 p-5">
+      <SectionHeading icon={icon} title={title} actions={actions} />
+      {children}
+    </div>
+  );
+}
 
 export function MailIntakePage() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
   const [sources, setSources] = useState<api.IntakeSource[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState("rules");
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState("config");
   const [rules, setRules] = useState<api.IntakeRule[]>([]);
   const [log, setLog] = useState<api.IntakeLog[]>([]);
   const [logFilter, setLogFilter] = useState("");
   const [logQuery, setLogQuery] = useState("");
-  const [destinations, setDestinations] = useState<emailPullerApi.ConnectedMailbox[]>([]);
+  const [destinations, setDestinations] = useState<Awaited<ReturnType<typeof emailPullerApi.listMailboxes>>>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -65,15 +119,21 @@ export function MailIntakePage() {
   const [addPassword, setAddPassword] = useState("");
   const [addMode, setAddMode] = useState<api.IntakeMode>("watch");
   const [addEvery, setAddEvery] = useState("0");
-  const [addStart, setAddStart] = useState("");          // datetime-local; empty = from the first check
-  const [startEdit, setStartEdit] = useState("");
+  const [addStart, setAddStart] = useState("");
   const [ruleOpen, setRuleOpen] = useState(false);
   const [ruleEditId, setRuleEditId] = useState<string | null>(null);
   const [ruleForm, setRuleForm] = useState<RuleForm>(EMPTY_RULE);
   const [testDays, setTestDays] = useState("30");
+  const [previewQuery, setPreviewQuery] = useState("");
   const [master, setMaster] = useState<api.IntakeSwitch | null>(null);
+  const [approval, setApproval] = useState<api.IntakeApproval | null>(null);
+  // the Pulling Schedule being edited (saved with Save changes)
+  const [startEdit, setStartEdit] = useState("");
+  const [everyEdit, setEveryEdit] = useState("0");
 
   const selected = useMemo(() => sources.find((s) => s.id === selectedId) ?? null, [sources, selectedId]);
+  const tenantDestinations = destinations.filter((d) => d.tenant_id === tenantId);
+  const visibleSources = sources.filter((s) => !search.trim() || s.email.toLowerCase().includes(search.trim().toLowerCase()));
 
   const loadSources = useCallback(async (tid: string) => {
     if (!tid) return;
@@ -98,10 +158,21 @@ export function MailIntakePage() {
     api.listRules(selectedId).then(setRules).catch((e) => setError(errText(e)));
   }, [selectedId]);
 
+  // the schedule boxes follow the selected mailbox
+  useEffect(() => {
+    setStartEdit(toLocalInput(selected?.start_from));
+    setEveryEdit(String(selected?.check_every_minutes ?? 0));
+  }, [selected?.id, selected?.start_from, selected?.check_every_minutes]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!selectedId || tab !== "log") return;
     api.listLog(selectedId, logFilter, logQuery).then(setLog).catch((e) => setError(errText(e)));
   }, [selectedId, tab, logFilter, logQuery]);
+
+  useEffect(() => {
+    if (!selectedId || tab !== "approval") return;
+    api.getApproval(selectedId).then(setApproval).catch((e) => setError(errText(e)));
+  }, [selectedId, tab, rules, selected?.approval]);
 
   // While a "test on past days" runs, look again every 5 seconds.
   useEffect(() => {
@@ -109,8 +180,6 @@ export function MailIntakePage() {
     const t = setTimeout(() => { loadSources(tenantId).catch(() => undefined); }, 5000);
     return () => clearTimeout(t);
   }, [selected, tenantId, loadSources]);
-
-  const tenantDestinations = destinations.filter((d) => d.tenant_id === tenantId);
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label); setError(null); setNotice(null);
@@ -121,11 +190,47 @@ export function MailIntakePage() {
     e.preventDefault();
     await run("add", async () => {
       const s = await api.addSource(tenantId, addEmail.trim(), addPassword, {
-        mode: addMode, check_every_minutes: Number(addEvery), start_from: addStart ? new Date(addStart).toISOString() : null });
+        mode: addMode === "on" ? "watch" : addMode, check_every_minutes: Number(addEvery),
+        start_from: addStart ? new Date(addStart).toISOString() : null });
       setAddOpen(false); setAddEmail(""); setAddPassword(""); setAddMode("watch"); setAddEvery("0"); setAddStart("");
       await loadSources(tenantId);
       setSelectedId(s.id);
-      setNotice(`${s.email} added (${MODE_LABEL[s.mode]}${s.start_from ? `, from ${when(s.start_from)}` : ""}) - add a rule, then use "Test on past days".`);
+      setTab("filters");
+      setNotice(`${s.email} added in Watch only. Add its rules here, check Email Preview, then approve forwarding.`);
+    });
+  }
+
+  function chooseMode(mode: api.IntakeMode) {
+    if (!selected || selected.mode === mode) return;
+    if (mode === "on" && selected.approval !== "approved") {
+      setTab("approval");
+      setNotice("Automatic forwarding needs an approval of the rules - review them below and press Approve and switch On.");
+      return;
+    }
+    run("mode", async () => { await api.updateSource(selected.id, { mode }); await loadSources(tenantId); });
+  }
+
+  function toggleEnabled() {
+    if (!selected) return;
+    const off = selected.mode !== "paused";
+    run("enabled", async () => {
+      await api.updateSource(selected.id, { mode: off ? "paused" : "watch" });
+      await loadSources(tenantId);
+      setNotice(off ? `${selected.email} is disabled - it is not read.` : `${selected.email} is enabled again in Watch only.`);
+    });
+  }
+
+  const scheduleDirty = !!selected && (startEdit !== toLocalInput(selected.start_from) || everyEdit !== String(selected.check_every_minutes ?? 0));
+  function saveSchedule() {
+    if (!selected) return;
+    run("save", async () => {
+      const patch: Parameters<typeof api.updateSource>[1] = { check_every_minutes: Number(everyEdit) };
+      if (startEdit !== toLocalInput(selected.start_from)) {
+        if (startEdit) patch.start_from = new Date(startEdit).toISOString(); else patch.clear_start = true;
+      }
+      await api.updateSource(selected.id, patch);
+      await loadSources(tenantId);
+      setNotice("Saved. A new start time is read from at the next check; a mail already copied is never copied again.");
     });
   }
 
@@ -133,7 +238,9 @@ export function MailIntakePage() {
     setRuleEditId(r?.id ?? null);
     setRuleForm(r ? { name: r.name, destination_mailbox_id: r.destination_mailbox_id, must_contain: fromList(r.must_contain),
       any_of: fromList(r.any_of), never_if: fromList(r.never_if), senders_allowed: fromList(r.senders_allowed),
-      senders_blocked: fromList(r.senders_blocked), priority: String(r.priority), active: r.active }
+      senders_blocked: fromList(r.senders_blocked), to_contains: fromList(r.to_contains), body_contains: fromList(r.body_contains),
+      has_attachment: r.has_attachment, attachment_name_contains: fromList(r.attachment_name_contains),
+      attachment_types: r.attachment_types ?? [], priority: String(r.priority), active: r.active }
       : { ...EMPTY_RULE, destination_mailbox_id: tenantDestinations[0]?.id ?? "" });
     setRuleOpen(true);
   }
@@ -141,40 +248,35 @@ export function MailIntakePage() {
   async function saveRule(e: FormEvent) {
     e.preventDefault();
     if (!selected) return;
+    const wasOn = selected.mode === "on";
     const body = { source_id: selected.id, destination_mailbox_id: ruleForm.destination_mailbox_id, name: ruleForm.name.trim(),
       must_contain: toList(ruleForm.must_contain), any_of: toList(ruleForm.any_of), never_if: toList(ruleForm.never_if),
       senders_allowed: toList(ruleForm.senders_allowed), senders_blocked: toList(ruleForm.senders_blocked),
+      to_contains: toList(ruleForm.to_contains), body_contains: toList(ruleForm.body_contains), has_attachment: ruleForm.has_attachment,
+      attachment_name_contains: toList(ruleForm.attachment_name_contains), attachment_types: ruleForm.attachment_types,
       priority: Number(ruleForm.priority) || 100, active: ruleForm.active };
     await run("rule", async () => {
       if (ruleEditId) await api.updateRule(ruleEditId, body); else await api.addRule(body);
       setRuleOpen(false);
       setRules(await api.listRules(selected.id));
       await loadSources(tenantId);
+      if (wasOn) setNotice("Rules changed, so forwarding is back to Watch only. Approve the new rules to switch it On again.");
     });
   }
 
-  const sourceColumns: Column<api.IntakeSource>[] = [
-    { header: "Customer mailbox", render: (s) => <span className="font-medium text-ink">{s.email}</span> },
-    { header: "Mode", render: (s) => <Pill tone={MODE_TONE[s.mode]}>{MODE_LABEL[s.mode]}</Pill> },
-    { header: "Rules", render: (s) => s.rules },
-    { header: "Last 24 h", render: (s) => (s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`) },
-    { header: "Last check", render: (s) => <span className="text-slate-600">{when(s.last_check_at)}</span> },
-    { header: "Every", render: (s) => <span className="text-slate-600">{s.check_every_minutes ? `${s.check_every_minutes} min` : "Default"}</span> },
-    { header: "Problem", render: (s) => (s.last_error ? <Pill tone="rose">{s.last_error.slice(0, 60)}</Pill> : <span className="text-slate-400">—</span>) },
-  ];
-
   const ruleColumns: Column<api.IntakeRule>[] = [
-    { header: "Rule", render: (r) => <span className="font-medium text-ink">{r.name}{!r.active && " (off)"}</span> },
-    { header: "Goes to", render: (r) => r.destination_email ?? "—" },
-    { header: "Subject must contain", render: (r) => fromList(r.must_contain) || "—" },
-    { header: "Any of", render: (r) => fromList(r.any_of) || "—" },
-    { header: "Senders", render: (r) => fromList(r.senders_allowed) || "any" },
-    { header: "Order", render: (r) => r.priority },
-    { header: "Actions", render: (r) => (
-      <div className="flex gap-1">
+    { header: "Rule", render: (r) => (
+      <span className="block">
+        <span className="font-medium text-ink">{r.name}{!r.active && <span className="text-slate-400"> (off)</span>}</span>
+        <span className="block text-xs text-slate-500">order {r.priority} · to {r.destination_email ?? "—"}</span>
+      </span>) },
+    { header: "Looks for", render: (r) => <span className="block min-w-[14rem] whitespace-normal text-sm text-slate-600">{ruleSummary(r)}</span> },
+    { header: "", render: (r) => (
+      <div className="flex justify-end gap-1">
         <Button size="sm" variant="ghost" onClick={() => openRule(r)} aria-label="Edit rule"><Pencil className="h-4 w-4" /></Button>
         <Button size="sm" variant="ghost" aria-label="Delete rule" onClick={() => run("delrule", async () => {
-          await api.deleteRule(r.id); setRules(await api.listRules(r.source_id)); })}><Trash2 className="h-4 w-4" /></Button>
+          if (!window.confirm(`Delete the rule "${r.name}"?`)) return;
+          await api.deleteRule(r.id); setRules(await api.listRules(r.source_id)); await loadSources(tenantId); })}><Trash2 className="h-4 w-4" /></Button>
       </div>) },
   ];
 
@@ -187,209 +289,377 @@ export function MailIntakePage() {
   ];
 
   const test = selected?.last_test;
+  const matches = (test?.matches ?? []).filter((m) => !previewQuery.trim()
+    || `${m.subject} ${m.sender} ${m.rule}`.toLowerCase().includes(previewQuery.trim().toLowerCase()));
+  const previewColumns: Column<NonNullable<api.IntakeTest["matches"]>[number]>[] = [
+    { header: "Mail", render: (m) => (
+      <span className="block whitespace-normal">
+        <span className="block text-ink">{m.subject}</span>
+        <span className="block text-xs text-slate-500">{m.sender} · {m.date}</span>
+      </span>) },
+    { header: "Rule → forward to", render: (m) => (
+      <span className="block whitespace-normal">
+        <Pill tone="brand">{m.rule}</Pill>
+        <span className="mt-1 block text-xs text-slate-500">{m.destination}</span>
+      </span>) },
+  ];
+  const forwardTo = Array.from(new Set(rules.filter((r) => r.active).map((r) => r.destination_email).filter(Boolean)));
+
+  const approvalBanner = selected && (() => {
+    const a = selected.approval;
+    const good = a === "approved" || a === "legacy";
+    return (
+      <div className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 ${good ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
+        <div className="flex items-start gap-3">
+          {good ? <CheckCircle2 className="mt-0.5 h-6 w-6 text-emerald-600" /> : <ShieldAlert className="mt-0.5 h-6 w-6 text-amber-600" />}
+          <div>
+            <p className="font-semibold text-ink">Forwarding approval</p>
+            <p className="text-sm text-slate-600">
+              {a === "approved" && `Approved by ${selected.approved_by || "someone"} · ${when(selected.approved_at)}. Mails matching the rules are forwarded to Cargora.`}
+              {a === "legacy" && "Forwarding was switched on before approvals existed. Any rule change will ask for an approval."}
+              {a === "changed" && "The rules changed after the last approval - forwarding is paused in Watch only until they are approved again."}
+              {a === "none" && "Not approved yet. Review the rules and the Email Preview, then approve to start forwarding."}
+            </p>
+          </div>
+        </div>
+        {good ? <Pill tone="emerald"><ShieldCheck className="h-3.5 w-3.5" /> Approved</Pill>
+          : <Button size="sm" onClick={() => setTab("approval")}>Review and approve</Button>}
+      </div>
+    );
+  })();
 
   return (
     <AppShell
-      title="Mail intake"
-      icon={<Inbox className="h-6 w-6" />}
-      subtitle="Pre-alerts copied from the customer's own mailbox into Cargora - by rules, no forwarding by hand."
-      actions={<Button onClick={() => setAddOpen(true)} disabled={!tenantId}><Plus className="h-4 w-4" /> Add customer mailbox</Button>}
+      title="Mail Intake & Forwarding"
+      icon={<Mail className="h-6 w-6" />}
+      subtitle="Pull pre-alert mails from the customer's own mailbox and forward them to Cargora for job creation."
     >
+      <div className="flex flex-col gap-5">
       {master && (
-        <Card className={`p-5 ${master.on ? "" : "border-amber-200 bg-amber-50/40"}`}>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-base font-semibold text-ink">Mail intake is {master.on ? "on" : "off"}</p>
-              <p className="mt-0.5 text-sm text-slate-600">
-                {master.on
-                  ? "Every customer mailbox below is read on its own interval, in its own mode."
-                  : "No customer mailbox is read, whatever its mode. Pre-alerts must be forwarded by hand until it is on again."}
-                {master.changed_at && <> Changed by {master.changed_by || "someone"} · {when(master.changed_at)}.</>}
-                {master.every_minutes === 0 && <span className="text-amber-700"> Automatic checks are off on the server (MAIL_INTAKE_MINUTES = 0): only Check now works.</span>}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-sm font-medium text-ink">
-              {master.on ? "On" : "Off"}
-              <Toggle checked={master.on} disabled={busy === "master"} label="Mail intake on or off"
-                onChange={() => run("master", async () => {
-                  if (master.on && !window.confirm("Switch Mail intake off for every customer mailbox? Nothing will be copied until it is on again.")) return;
-                  setMaster(await api.setSwitch(!master.on));
-                })} />
-            </div>
+        <Card className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 ${master.on ? "" : "border-amber-200 bg-amber-50/40"}`}>
+          <p className="text-sm text-slate-700">
+            <b className="text-ink">Email pulling is {master.on ? "on" : "off"}</b>
+            {master.on ? " for every customer mailbox below, each on its own interval." : " - no customer mailbox is read. Pre-alerts must be forwarded by hand."}
+            {master.changed_at && <span className="text-slate-500"> Changed by {master.changed_by || "someone"} · {when(master.changed_at)}.</span>}
+            {master.every_minutes === 0 && <span className="text-amber-700"> Automatic checks are off on the server (MAIL_INTAKE_MINUTES = 0).</span>}
+          </p>
+          <div className="flex items-center gap-2 text-sm font-medium text-ink">
+            {master.on ? "On" : "Off"}
+            <Toggle checked={master.on} disabled={busy === "master"} label="Email pulling on or off for all mailboxes"
+              onChange={() => run("master", async () => {
+                if (master.on && !window.confirm("Switch email pulling off for every customer mailbox? Nothing will be forwarded until it is on again.")) return;
+                setMaster(await api.setSwitch(!master.on));
+              })} />
           </div>
         </Card>
       )}
-
-      <Card className="p-5">
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="w-72">
-            <Select label="Customer" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
-              {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </Select>
-          </div>
-          <p className="text-sm text-slate-600">
-            Cargora's own mailboxes (where copies go) are on the <Link to="/super-admin/email-puller" className="font-medium text-brand-600 underline">Email Puller</Link> page.
-          </p>
-        </div>
-      </Card>
 
       {error && <Alert>{error}</Alert>}
       {notice && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{notice}</p>}
 
-      <Card>
-        <DataTable columns={sourceColumns} rows={sources} keyFor={(s) => s.id} onRowClick={(s) => setSelectedId(s.id)}
-          emptyMessage="No customer mailbox yet - press Add customer mailbox." />
-      </Card>
+      <div className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        {/* Left: the customer's mailboxes */}
+        <div className="flex flex-col gap-3">
+          <Button onClick={() => setAddOpen(true)} disabled={!tenantId}><Plus className="h-4 w-4" /> Add Mail Intake</Button>
+          <Select label="Customer" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+            {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </Select>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-[2.45rem] z-10 h-4 w-4 text-slate-400" />
+            <Input label="Search mailbox" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" placeholder="airimport@…" />
+          </div>
+          <Card className="divide-y divide-slate-100">
+            {visibleSources.map((s) => (
+              <button key={s.id} type="button" onClick={() => setSelectedId(s.id)}
+                className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors ${s.id === selectedId ? "bg-brand-50" : "hover:bg-slate-50"}`}>
+                <span className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-semibold text-ink">{s.email}</span>
+                  <Pill tone={MODE_TONE[s.mode]}>{MODE_LABEL[s.mode]}</Pill>
+                </span>
+                <span className="text-xs text-slate-500">
+                  {s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`} in 24 h
+                  {s.last_error && <span className="text-rose-600"> · problem</span>}
+                </span>
+              </button>
+            ))}
+            {!visibleSources.length && <p className="px-4 py-6 text-center text-sm text-slate-500">No customer mailbox yet.</p>}
+          </Card>
+          <p className="text-xs text-slate-500">
+            Cargora's own mailboxes (where mails are forwarded to) are on the <Link to="/super-admin/email-puller" className="font-medium text-brand-600 underline">Email Puller</Link> page.
+          </p>
+        </div>
 
-      {selected && (
-        <Card className="p-5">
-          <SectionHeading icon={<Inbox className="h-5 w-5" />} title={selected.email}
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="w-40">
-                  <Select label="Mode" value={selected.mode} onChange={(e) => run("mode", async () => {
-                    await api.updateSource(selected.id, { mode: e.target.value as api.IntakeMode }); await loadSources(tenantId); })}>
-                    <option value="watch">Watch only</option>
-                    <option value="on">On (copy)</option>
-                    <option value="paused">Paused</option>
-                  </Select>
+        {/* Right: the selected mailbox */}
+        {selected ? (
+          <Card className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><Inbox className="h-6 w-6" /></span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-xl font-bold text-ink">{selected.email}</h2>
+                    <Pill tone={MODE_TONE[selected.mode]}>{MODE_LABEL[selected.mode]}</Pill>
+                  </div>
+                  <p className="text-sm text-slate-500">{selected.tenant_name} · last check {when(selected.last_check_at)}</p>
                 </div>
-                <div className="w-40">
-                  <Select label="Check every" value={String(selected.check_every_minutes ?? 0)} onChange={(e) => run("every", async () => {
-                    await api.updateSource(selected.id, { check_every_minutes: Number(e.target.value) }); await loadSources(tenantId); })}>
-                    <option value="0">Default{master?.every_minutes ? ` (${master.every_minutes} min)` : ""}</option>
-                    {api.CHECK_EVERY_CHOICES.map((m) => <option key={m} value={String(m)}>{m} min</option>)}
-                  </Select>
-                </div>
-                <Button variant="secondary" isLoading={busy === "check"} disabled={selected.mode === "paused" || master?.on === false} onClick={() => run("check", async () => {
-                  const r = await api.checkNow(selected.id); await loadSources(tenantId);
-                  setNotice(r.started_at_uid != null ? "First check done - reading starts from now (old mail is never sent)."
-                    : `Checked: ${r.looked ?? 0} new mail(s), ${r.forwarded ?? 0} forwarded, ${r.watch ?? 0} would forward, ${r.skipped ?? 0} skipped.`); })}>
-                  <RefreshCw className="h-4 w-4" /> Check now
-                </Button>
-                <Button variant="ghost" onClick={() => run("delsrc", async () => {
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-medium text-ink">{selected.mode === "paused" ? "Disabled" : "Enabled"}</span>
+                <Toggle checked={selected.mode !== "paused"} disabled={busy === "enabled"} label="This mailbox on or off" onChange={toggleEnabled} />
+                <Button size="sm" variant="ghost" aria-label="Remove mailbox" onClick={() => run("delsrc", async () => {
                   if (!window.confirm(`Remove ${selected.email} with its rules and log? The mailbox itself is not touched.`)) return;
                   await api.deleteSource(selected.id); setSelectedId(null); await loadSources(tenantId); })}>
-                  <Trash2 className="h-4 w-4" /> Remove
+                  <Trash2 className="h-4 w-4" />
                 </Button>
-              </div>} />
-          <div className="mb-3 flex flex-wrap items-end gap-3 text-sm">
-            <span className="text-slate-600">Reads mail from: <b className="text-ink">{selected.start_from ? when(selected.start_from) : "the moment it was added"}</b></span>
-            <div className="w-56"><Input label="Change start" type="datetime-local" value={startEdit} onChange={(e) => setStartEdit(e.target.value)} /></div>
-            <Button size="sm" variant="secondary" disabled={!startEdit} isLoading={busy === "start"} onClick={() => run("start", async () => {
-              await api.updateSource(selected.id, { start_from: new Date(startEdit).toISOString() }); setStartEdit(""); await loadSources(tenantId);
-              setNotice("Start changed - the next check reads from then. Mail already copied is not copied again."); })}>Set start</Button>
-          </div>
-          <p className="mb-4 text-sm text-slate-600">
-            {selected.mode === "watch" && "Watch only: every new mail is checked and logged, nothing is copied. Compare the log with what the team forwards by hand, then switch to On."}
-            {selected.mode === "on" && "On: matching mails are copied into the Cargora mailbox as they arrive. Tell the team to stop forwarding these by hand."}
-            {selected.mode === "paused" && "Paused: this mailbox is not read."}
-          </p>
-
-          <Tabs className="mb-4" value={tab} onChange={setTab}
-            items={[{ key: "rules", label: "Rules", count: rules.length }, { key: "log", label: "Log" }, { key: "test", label: "Test on past days" }]} />
-
-          {tab === "rules" && (
-            <>
-              <div className="mb-3 flex justify-end">
-                <Button size="sm" onClick={() => openRule()} disabled={!tenantDestinations.length}><Plus className="h-4 w-4" /> Add rule</Button>
               </div>
-              {!tenantDestinations.length && <Alert>This customer has no Cargora mailbox yet - connect one on the Email Puller page first.</Alert>}
-              <DataTable columns={ruleColumns} rows={rules} keyFor={(r) => r.id}
-                emptyMessage="No rule yet - nothing will be forwarded. Add one per customer and mode (e.g. Nokia - Air Import)." />
-            </>
-          )}
-
-          {tab === "log" && (
-            <>
-              <div className="mb-3 flex flex-wrap items-end gap-3">
-                <Tabs value={logFilter} onChange={setLogFilter}
-                  items={[{ key: "", label: "All" }, { key: "forwarded", label: "Forwarded" }, { key: "watch", label: "Would forward" },
-                    { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
-                <div className="w-64"><Input label="Search subject or sender" value={logQuery} onChange={(e) => setLogQuery(e.target.value)} /></div>
-              </div>
-              <DataTable columns={logColumns} rows={log} keyFor={(l) => l.id} emptyMessage="Nothing logged yet - the first check only marks where reading starts." />
-            </>
-          )}
-
-          {tab === "test" && (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="w-32">
-                  <Select label="Days" value={testDays} onChange={(e) => setTestDays(e.target.value)}>
-                    {["7", "14", "30", "60"].map((d) => <option key={d} value={d}>{d}</option>)}
-                  </Select>
-                </div>
-                <Button isLoading={!!test?.running} onClick={() => run("test", async () => { await api.testPast(selected.id, Number(testDays)); await loadSources(tenantId); })}>
-                  <Play className="h-4 w-4" /> Run test
-                </Button>
-                <p className="text-sm text-slate-600">Read-only: runs today's rules over past mail and compares with what was forwarded by hand. Nothing is copied.</p>
-              </div>
-              {test?.running && <p className="text-sm text-slate-600">Reading the mailbox… a month takes a few minutes.</p>}
-              {test?.error && <Alert>{test.error}</Alert>}
-              {test && !test.running && !test.error && test.inbox != null && (
-                <>
-                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                    {[["Mails read", test.inbox], ["Would forward", test.would_forward], ["Forwarded by hand", test.manual],
-                      ["Of those, the rules catch", test.manual_caught]].map(([k, v]) => (
-                      <div key={String(k)} className="rounded-xl border border-slate-200 p-4">
-                        <p className="text-xs font-medium text-slate-500">{k}</p>
-                        <p className="text-2xl font-semibold text-ink">{v ?? 0}</p>
-                      </div>))}
-                  </div>
-                  <p className="text-sm text-slate-600">
-                    Last {test.days} days, run {when(test.at)}. {test.forward_not_manual ?? 0} pre-alert(s) the rules would send were never forwarded by hand - jobs Cargora missed.
-                  </p>
-                  {!!test.manual_missed?.length && (
-                    <div><p className="mb-1 text-sm font-medium text-ink">Forwarded by hand but not caught by the rules</p>
-                      <ul className="list-disc pl-5 text-sm text-slate-600">{test.manual_missed.map((s, i) => <li key={i}>{s}</li>)}</ul></div>)}
-                  {!!test.examples_forward?.length && (
-                    <div><p className="mb-1 text-sm font-medium text-ink">Examples that would be forwarded</p>
-                      <ul className="list-disc pl-5 text-sm text-slate-600">{test.examples_forward.map((x, i) => <li key={i}>{x.subject} <span className="text-slate-400">({x.rule})</span></li>)}</ul></div>)}
-                  {!!test.examples_skipped_close?.length && (
-                    <div><p className="mb-1 text-sm font-medium text-ink">Close, but skipped</p>
-                      <ul className="list-disc pl-5 text-sm text-slate-600">{test.examples_skipped_close.map((x, i) => <li key={i}>{x.subject} <span className="text-slate-400">- {x.why}</span></li>)}</ul></div>)}
-                </>
-              )}
-              {!test && <EmptyState icon={<Play className="h-6 w-6" />} title="No test run yet" text="Add a rule, then run a test on the last 30 days." />}
             </div>
-          )}
-        </Card>
-      )}
+            {selected.last_error && <div className="mt-3"><Alert>{selected.last_error}</Alert></div>}
 
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add customer mailbox" maxWidth="max-w-2xl">
+            <Tabs className="my-5" value={tab} onChange={setTab} items={[
+              { key: "config", label: "Configuration", icon: <Settings2 className="h-4 w-4" /> },
+              { key: "filters", label: "Filters", icon: <Filter className="h-4 w-4" />, count: rules.length },
+              { key: "preview", label: "Email Preview", icon: <Eye className="h-4 w-4" /> },
+              { key: "approval", label: "Approval", icon: <ShieldCheck className="h-4 w-4" /> },
+              { key: "log", label: "Logs", icon: <ScrollText className="h-4 w-4" /> },
+            ]} />
+
+            {tab === "config" && (
+              <div className="flex flex-col gap-5">
+                <Block title="Email accounts" icon={<Mail />}>
+                  <div className="grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+                    <div>
+                      <p className="mb-1.5 text-sm font-medium text-slate-700">Source email (customer pre-alerts)</p>
+                      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-ink">
+                        <Mail className="h-4 w-4 text-slate-400" /> {selected.email}
+                      </div>
+                    </div>
+                    <ArrowRight className="mb-3 hidden h-5 w-5 text-slate-400 md:block" />
+                    <div>
+                      <p className="mb-1.5 text-sm font-medium text-slate-700">Forward to (Cargora, job creation)</p>
+                      <div className="flex min-h-[2.75rem] flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-ink">
+                        {forwardTo.length ? forwardTo.map((d) => <span key={d} className="flex items-center gap-1.5"><Mail className="h-4 w-4 text-slate-400" />{d}</span>)
+                          : <span className="text-slate-500">Set by the rules - <button type="button" className="font-medium text-brand-600 underline" onClick={() => setTab("filters")}>add a rule</button></span>}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="mb-2 mt-5 text-sm font-medium text-slate-700">Mode</p>
+                  <div className="flex flex-col gap-3 md:flex-row">
+                    <ModeCard active={selected.mode === "on"} title="Automatic forwarding" text="Pull and forward matching mails to create jobs"
+                      onClick={() => chooseMode("on")} disabled={busy === "mode" || selected.mode === "paused"} />
+                    <ModeCard active={selected.mode === "watch"} title="Watch only" text="Check and log every mail, forward nothing"
+                      onClick={() => chooseMode("watch")} disabled={busy === "mode" || selected.mode === "paused"} />
+                  </div>
+                  {selected.mode === "paused" && <p className="mt-2 text-sm text-slate-500">This mailbox is disabled - switch it on at the top right to choose a mode.</p>}
+                </Block>
+
+                <Block title="Pulling schedule" icon={<CalendarClock />}>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div>
+                      <Input label="Start pulling from" type="datetime-local" value={startEdit} onChange={(e) => setStartEdit(e.target.value)} />
+                      <p className="mt-1 text-xs text-slate-500">{startEdit ? "Mail before this moment is never forwarded. A future time waits until then." : "Empty: from the moment the mailbox was added."}</p>
+                    </div>
+                    <div>
+                      <Select label="Pulling interval" value={everyEdit} onChange={(e) => setEveryEdit(e.target.value)}>
+                        <option value="0">Default{master?.every_minutes ? ` (every ${master.every_minutes} min)` : ""}</option>
+                        {api.CHECK_EVERY_CHOICES.map((m) => <option key={m} value={String(m)}>Every {m} minute{m > 1 ? "s" : ""}</option>)}
+                      </Select>
+                      <p className="mt-1 flex items-center gap-1 text-xs text-slate-500"><Clock className="h-3.5 w-3.5" /> Last check {when(selected.last_check_at)}</p>
+                    </div>
+                  </div>
+                </Block>
+
+                {approvalBanner}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                  <div className="flex gap-2">
+                    <Button variant="secondary" isLoading={!!test?.running || busy === "test"} onClick={() => run("test", async () => {
+                      await api.testPast(selected.id, 7); await loadSources(tenantId); setTab("preview"); })}>
+                      <Play className="h-4 w-4" /> Test now
+                    </Button>
+                    <Button variant="secondary" isLoading={busy === "check"} disabled={selected.mode === "paused" || master?.on === false} onClick={() => run("check", async () => {
+                      const r = await api.checkNow(selected.id); await loadSources(tenantId);
+                      setNotice(r.started_at_uid != null ? "First check done - reading starts from the start time (old mail is never sent)."
+                        : `Checked: ${r.looked ?? 0} new mail(s), ${r.forwarded ?? 0} forwarded, ${r.watch ?? 0} would forward, ${r.skipped ?? 0} skipped.`); })}>
+                      <RefreshCw className="h-4 w-4" /> Fetch now
+                    </Button>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button variant="secondary" disabled={!scheduleDirty} onClick={() => { setStartEdit(toLocalInput(selected.start_from)); setEveryEdit(String(selected.check_every_minutes ?? 0)); }}>Cancel</Button>
+                    <Button disabled={!scheduleDirty} isLoading={busy === "save"} onClick={saveSchedule}>Save changes</Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === "filters" && (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-slate-600">Which mails are forwarded, and where. Rules are checked in order; the first match wins. Changing a rule of an active mailbox needs a new approval.</p>
+                  <Button size="sm" onClick={() => openRule()} disabled={!tenantDestinations.length}><Plus className="h-4 w-4" /> Add rule</Button>
+                </div>
+                {!tenantDestinations.length && <Alert>This customer has no Cargora mailbox yet - connect one on the Email Puller page first.</Alert>}
+                <DataTable columns={ruleColumns} rows={rules} keyFor={(r) => r.id}
+                  emptyMessage="No rule yet - nothing will be forwarded. Add one per customer and shipment type (e.g. Nokia - Air Import)." />
+              </div>
+            )}
+
+            {tab === "preview" && (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="w-32">
+                    <Select label="Days" value={testDays} onChange={(e) => setTestDays(e.target.value)}>
+                      {["7", "14", "30", "60"].map((d) => <option key={d} value={d}>{d}</option>)}
+                    </Select>
+                  </div>
+                  <Button isLoading={!!test?.running} onClick={() => run("test", async () => { await api.testPast(selected.id, Number(testDays)); await loadSources(tenantId); })}>
+                    <Play className="h-4 w-4" /> Run preview
+                  </Button>
+                  <p className="text-sm text-slate-600">Read-only: today's rules over past mail. Nothing is forwarded or marked read.</p>
+                </div>
+                {test?.running && <p className="text-sm text-slate-600">Reading the mailbox… a month takes a few minutes.</p>}
+                {test?.error && <Alert>{test.error}</Alert>}
+                {test && !test.running && !test.error && test.inbox != null && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                      {[["Mails read", test.inbox], ["Would forward", test.would_forward], ["Forwarded by hand", test.manual],
+                        ["Of those, the rules catch", test.manual_caught]].map(([k, v]) => (
+                        <div key={String(k)} className="rounded-xl border border-slate-200 p-4">
+                          <p className="text-xs font-medium text-slate-500">{k}</p>
+                          <p className="text-2xl font-semibold text-ink">{v ?? 0}</p>
+                        </div>))}
+                    </div>
+                    <p className="text-sm text-slate-600">
+                      Last {test.days} days, run {when(test.at)}. {test.forward_not_manual ?? 0} pre-alert(s) the rules would send were never forwarded by hand.
+                    </p>
+                    {!!test.manual_missed?.length && (
+                      <Alert>Forwarded by hand but not caught by the rules: {test.manual_missed.join(" · ")}</Alert>)}
+                    <div className="flex items-end justify-between gap-3">
+                      <p className="font-semibold text-ink">Mails that would be forwarded ({test.matches?.length ?? 0})</p>
+                      <div className="w-64"><Input label="Search" value={previewQuery} onChange={(e) => setPreviewQuery(e.target.value)} placeholder="subject, sender, rule" /></div>
+                    </div>
+                    {test.matches ? <DataTable columns={previewColumns} rows={matches} keyFor={(m) => `${m.date}-${m.subject}-${m.sender}`} emptyMessage="Nothing matches." />
+                      : <p className="text-sm text-slate-500">Run the preview again to list every matching mail.</p>}
+                    {!!test.examples_skipped_close?.length && (
+                      <div><p className="mb-1 text-sm font-medium text-ink">Close, but skipped</p>
+                        <ul className="list-disc pl-5 text-sm text-slate-600">{test.examples_skipped_close.map((x, i) => <li key={i}>{x.subject} <span className="text-slate-400">- {x.why}</span></li>)}</ul></div>)}
+                  </>
+                )}
+                {!test && <EmptyState icon={<Eye className="h-6 w-6" />} title="No preview yet" text="Add a rule, then run a preview on the last 30 days." />}
+              </div>
+            )}
+
+            {tab === "approval" && (
+              <div className="flex flex-col gap-4">
+                {approvalBanner}
+                {approval && (
+                  <>
+                    <div className="grid gap-3 md:grid-cols-3">
+                      {[["Source mailbox", approval.source], ["Start pulling from", approval.start_from ? when(approval.start_from) : "When it was added"],
+                        ["Pulling interval", approval.check_every_minutes ? `Every ${approval.check_every_minutes} min` : `Default${master?.every_minutes ? ` (${master.every_minutes} min)` : ""}`]].map(([k, v]) => (
+                        <div key={k} className="rounded-xl border border-slate-200 p-4">
+                          <p className="text-xs font-medium text-slate-500">{k}</p>
+                          <p className="mt-1 font-semibold text-ink">{v}</p>
+                        </div>))}
+                    </div>
+                    <div>
+                      <p className="mb-2 font-semibold text-ink">Rules to approve ({approval.rules.length})</p>
+                      <DataTable columns={ruleColumns.slice(0, 2)} rows={approval.rules} keyFor={(r) => r.id} emptyMessage="No active rule - add one on the Filters tab." />
+                    </div>
+                    <div className="rounded-xl border border-slate-200 p-4 text-sm">
+                      <p className="font-semibold text-ink">Latest Email Preview</p>
+                      {approval.test ? (
+                        <p className="mt-1 text-slate-600">Last {approval.test.days} days, run {when(approval.test.at)}: {approval.test.would_forward} would be forwarded;
+                          the team forwarded {approval.test.manual} by hand and the rules catch {approval.test.manual_caught} of them.</p>
+                      ) : <p className="mt-1 text-amber-700">No preview run yet - run one on the Email Preview tab before approving.</p>}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      {approval.state === "approved" && selected.mode === "on"
+                        ? <Button variant="secondary" isLoading={busy === "mode"} onClick={() => chooseMode("watch")}>Back to Watch only</Button>
+                        : <Button isLoading={busy === "approve"} disabled={!approval.rules.length || selected.mode === "paused"} onClick={() => run("approve", async () => {
+                          await api.approve(selected.id); await loadSources(tenantId);
+                          setNotice("Approved - matching mails are forwarded to Cargora from the next check."); })}>
+                          <ShieldCheck className="h-4 w-4" /> Approve and switch On
+                        </Button>}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {tab === "log" && (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <Tabs value={logFilter} onChange={setLogFilter}
+                    items={[{ key: "", label: "All" }, { key: "forwarded", label: "Forwarded" }, { key: "watch", label: "Would forward" },
+                      { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
+                  <div className="w-64"><Input label="Search subject or sender" value={logQuery} onChange={(e) => setLogQuery(e.target.value)} /></div>
+                </div>
+                <DataTable columns={logColumns} rows={log} keyFor={(l) => l.id} emptyMessage="Nothing logged yet - the first check only marks where reading starts." />
+              </div>
+            )}
+          </Card>
+        ) : (
+          <Card className="p-10"><EmptyState icon={<Inbox className="h-6 w-6" />} title="No customer mailbox selected" text="Add a mail intake on the left to start." /></Card>
+        )}
+      </div>
+      </div>
+
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add mail intake" maxWidth="max-w-2xl">
         <form className="flex flex-col gap-4" onSubmit={handleAdd}>
-          <Input label="Customer's mailbox" type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="airimport@company.com" required />
+          <Input label="Customer's mailbox (source)" type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="airimport@company.com" required />
           <Input label="App password" type="text" value={addPassword} onChange={(e) => setAddPassword(e.target.value)} placeholder="App password from Zoho / Google" required />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Select label="Mode" value={addMode} onChange={(e) => setAddMode(e.target.value as api.IntakeMode)}>
+            <Select label="Start as" value={addMode} onChange={(e) => setAddMode(e.target.value as api.IntakeMode)}>
               <option value="watch">Watch only</option>
-              <option value="on">On (copy)</option>
-              <option value="paused">Paused (off)</option>
+              <option value="paused">Disabled</option>
             </Select>
-            <Select label="Check every" value={addEvery} onChange={(e) => setAddEvery(e.target.value)}>
+            <Select label="Pulling interval" value={addEvery} onChange={(e) => setAddEvery(e.target.value)}>
               <option value="0">Default{master?.every_minutes ? ` (${master.every_minutes} min)` : ""}</option>
               {api.CHECK_EVERY_CHOICES.map((m) => <option key={m} value={String(m)}>{m} min</option>)}
             </Select>
-            <Input label="Start from" type="datetime-local" value={addStart} onChange={(e) => setAddStart(e.target.value)} />
+            <Input label="Start pulling from" type="datetime-local" value={addStart} onChange={(e) => setAddStart(e.target.value)} />
           </div>
-          <p className="-mt-2 text-xs text-slate-500">Tested now. Start from empty = from the moment it is added; a time in the past also picks up the mail since then; a future time waits. Watch only logs and copies nothing. Reading never marks the customer's mail as read.</p>
+          <p className="-mt-2 text-xs text-slate-500">The login is tested now. Forwarding starts only after you add rules and approve them. Reading never marks the customer's mail as read.</p>
           <Button type="submit" isLoading={busy === "add"}>Test and add</Button>
         </form>
       </Modal>
 
-      <Modal open={ruleOpen} onClose={() => setRuleOpen(false)} title={ruleEditId ? "Edit rule" : "Add rule"} maxWidth="max-w-2xl">
+      <Modal open={ruleOpen} onClose={() => setRuleOpen(false)} title={ruleEditId ? "Edit rule" : "Add rule"} maxWidth="max-w-3xl">
         <form className="flex flex-col gap-4" onSubmit={saveRule}>
-          <Input label="Name" value={ruleForm.name} onChange={(e) => setRuleForm({ ...ruleForm, name: e.target.value })} placeholder="Nokia - Air Import pre-alerts" required />
-          <Select label="Copy into (Cargora mailbox)" value={ruleForm.destination_mailbox_id} onChange={(e) => setRuleForm({ ...ruleForm, destination_mailbox_id: e.target.value })}>
-            {tenantDestinations.map((d) => <option key={d.id} value={d.id}>{d.email}{d.group_name ? ` - ${d.group_name}` : ""}</option>)}
-          </Select>
-          <Input label="Subject must contain (all of these, comma-separated)" value={ruleForm.must_contain} onChange={(e) => setRuleForm({ ...ruleForm, must_contain: e.target.value })} placeholder="NOKIA" />
-          <Input label="Subject contains any of" value={ruleForm.any_of} onChange={(e) => setRuleForm({ ...ruleForm, any_of: e.target.value })} placeholder="PRE ALERT, PRE-ALERT, PREALERT, PRE ADVICE" />
+          <div className="grid gap-4 md:grid-cols-2">
+            <Input label="Name" value={ruleForm.name} onChange={(e) => setRuleForm({ ...ruleForm, name: e.target.value })} placeholder="Nokia - Air Import pre-alerts" required />
+            <Select label="Forward to (Cargora mailbox)" value={ruleForm.destination_mailbox_id} onChange={(e) => setRuleForm({ ...ruleForm, destination_mailbox_id: e.target.value })}>
+              {tenantDestinations.map((d) => <option key={d.id} value={d.id}>{d.email}{d.group_name ? ` - ${d.group_name}` : ""}</option>)}
+            </Select>
+          </div>
+          <p className="text-sm font-semibold text-ink">Subject</p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <Input label="Must contain (all of these, comma-separated)" value={ruleForm.must_contain} onChange={(e) => setRuleForm({ ...ruleForm, must_contain: e.target.value })} placeholder="NOKIA" />
+            <Input label="Contains any of" value={ruleForm.any_of} onChange={(e) => setRuleForm({ ...ruleForm, any_of: e.target.value })} placeholder="PRE ALERT, PRE-ALERT, PREALERT" />
+          </div>
           <Input label="Never if the subject contains" value={ruleForm.never_if} onChange={(e) => setRuleForm({ ...ruleForm, never_if: e.target.value })} />
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Input label="Only these senders (part of the address)" value={ruleForm.senders_allowed} onChange={(e) => setRuleForm({ ...ruleForm, senders_allowed: e.target.value })} placeholder="any sender" />
+          <p className="text-sm font-semibold text-ink">Sender and recipients</p>
+          <div className="grid gap-4 md:grid-cols-3">
+            <Input label="Only these senders" value={ruleForm.senders_allowed} onChange={(e) => setRuleForm({ ...ruleForm, senders_allowed: e.target.value })} placeholder="any sender" />
             <Input label="Never these senders" value={ruleForm.senders_blocked} onChange={(e) => setRuleForm({ ...ruleForm, senders_blocked: e.target.value })} placeholder="@company.com (own staff)" />
+            <Input label="Sent to / cc contains" value={ruleForm.to_contains} onChange={(e) => setRuleForm({ ...ruleForm, to_contains: e.target.value })} placeholder="airimport@" />
+          </div>
+          <p className="text-sm font-semibold text-ink">Body and attachments <span className="font-normal text-slate-500">(the mail is read only when the subject and sender already match)</span></p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <Input label="Body must contain" value={ruleForm.body_contains} onChange={(e) => setRuleForm({ ...ruleForm, body_contains: e.target.value })} placeholder="HAWB, ETA" />
+            <Input label="An attachment's name contains" value={ruleForm.attachment_name_contains} onChange={(e) => setRuleForm({ ...ruleForm, attachment_name_contains: e.target.value })} placeholder="invoice, packing" />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-sm text-slate-700">
+            <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={ruleForm.has_attachment}
+              onChange={(e) => setRuleForm({ ...ruleForm, has_attachment: e.target.checked })} /> Must have an attachment</label>
+            <span className="text-slate-400">|</span>
+            <span>Attachment type:</span>
+            {api.ATTACHMENT_TYPES.map((t) => (
+              <label key={t} className="flex items-center gap-1.5"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                checked={ruleForm.attachment_types.includes(t)}
+                onChange={(e) => setRuleForm({ ...ruleForm, attachment_types: e.target.checked ? [...ruleForm.attachment_types, t] : ruleForm.attachment_types.filter((x) => x !== t) })} />
+                {TYPE_LABEL[t]}</label>
+            ))}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <Input label="Order (lower is checked first)" type="number" value={ruleForm.priority} onChange={(e) => setRuleForm({ ...ruleForm, priority: e.target.value })} />
@@ -398,8 +668,8 @@ export function MailIntakePage() {
               <option value="0">Off</option>
             </Select>
           </div>
-          <p className="text-xs text-slate-500">Matching ignores upper/lower case and extra spaces. A rule needs at least one word under "must contain" or "any of".</p>
-          <Button type="submit" isLoading={busy === "rule"}>Save rule</Button>
+          <p className="text-xs text-slate-500">Matching ignores upper / lower case and extra spaces. A rule needs at least one word under "must contain" or "contains any of".</p>
+          <Button type="submit" isLoading={busy === "rule"}>{ruleEditId ? "Save rule" : "Add rule"}</Button>
         </form>
       </Modal>
     </AppShell>

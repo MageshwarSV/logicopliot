@@ -23,6 +23,9 @@ class IntakeSourceOut(BaseModel):
     last_check_at: datetime | None
     check_every_minutes: int | None = None
     start_from: datetime | None = None
+    approved_at: datetime | None = None
+    approved_by: str = ""
+    approval: str = "none"           # approved | changed | none | legacy (app/core/mail_intake.approval_state)
     last_forward_at: datetime | None
     last_error: str | None
     last_test: dict | None = None
@@ -94,8 +97,23 @@ class IntakeRuleOut(BaseModel):
     never_if: list[str]
     senders_allowed: list[str]
     senders_blocked: list[str]
+    to_contains: list[str] | None = None
+    body_contains: list[str] | None = None
+    has_attachment: bool = False
+    attachment_name_contains: list[str] | None = None
+    attachment_types: list[str] | None = None
     priority: int
     active: bool
+
+
+def _clean_types(v):
+    from app.models.mail_intake import ATTACHMENT_TYPES
+
+    out = [str(x).strip().lower() for x in (v or []) if str(x).strip()]
+    bad = [x for x in out if x not in ATTACHMENT_TYPES]
+    if bad:
+        raise ValueError(f"attachment type must be one of {list(ATTACHMENT_TYPES)}")
+    return list(dict.fromkeys(out))
 
 
 class IntakeRuleIn(BaseModel):
@@ -107,11 +125,18 @@ class IntakeRuleIn(BaseModel):
     never_if: list[str] = []
     senders_allowed: list[str] = []
     senders_blocked: list[str] = []
+    to_contains: list[str] = []
+    body_contains: list[str] = []
+    has_attachment: bool = False
+    attachment_name_contains: list[str] = []
+    attachment_types: list[str] = []
     priority: int = 100
     active: bool = True
 
-    _lists = field_validator("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked", mode="before")(
+    _lists = field_validator("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked", "to_contains",
+                             "body_contains", "attachment_name_contains", mode="before")(
         classmethod(lambda cls, v: _clean_list(v)))
+    _types = field_validator("attachment_types", mode="before")(classmethod(lambda cls, v: _clean_types(v)))
 
 
 class IntakeRuleUpdate(BaseModel):
@@ -122,8 +147,16 @@ class IntakeRuleUpdate(BaseModel):
     never_if: list[str] | None = None
     senders_allowed: list[str] | None = None
     senders_blocked: list[str] | None = None
+    to_contains: list[str] | None = None
+    body_contains: list[str] | None = None
+    has_attachment: bool | None = None
+    attachment_name_contains: list[str] | None = None
+    attachment_types: list[str] | None = None
     priority: int | None = None
     active: bool | None = None
+
+    _types = field_validator("attachment_types", mode="before")(
+        classmethod(lambda cls, v: None if v is None else _clean_types(v)))
 
 
 class IntakeLogOut(BaseModel):
