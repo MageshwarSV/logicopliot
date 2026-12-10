@@ -1,13 +1,13 @@
 """ERP script as a JOB ACTION: a button on finished jobs of chosen templates ("Get checklist")
 
 Revision ID: zxjobact01
-Revises: zwmerge05
+Revises: zymintsw01
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zxjobact01"
-down_revision = "zwmerge05"
+down_revision = "zymintsw01"
 branch_labels = None
 depends_on = None
 
