@@ -15,6 +15,19 @@ team can send them on WhatsApp or email. The first one is **4S Logistics**:
 
 Each page ends with **Book a demo**: name, company and phone (required), city and jobs a month.
 
+## Home page
+`/` (`frontend/src/pages/HomePage.tsx`) is the public home page for a CHA owner; signed-in users go
+straight to their own portal. Since 10 Dec 2026 it follows the founder's brochure: "From pre-alert to
+client checklist in just 10 minutes", Before vs after Cargora AI (process, smart checks, additional
+automation - E-Docket, printing, bond documents, Ex-Bond mails), Skills, capacity, ERP by RPA or API,
+go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons go to
+`/why-cargora.html#demo`.
+
+- Platform plan prices on the page are the standard ones in Billing (`PLATFORM_PLANS`) - change both
+  together. Per-page rates are shown as "Ask for a quote" until they are agreed.
+- Every claim on the page must be true for a customer who signs today; a feature still being built
+  is named "coming soon" or left out.
+
 ## What happens to a demo request
 - A new company becomes a lead in the **Sales portal** with source *website*, marked **hot**, in
   the phone's **Focus**, and "call today" as its next step. The request is in its history.
