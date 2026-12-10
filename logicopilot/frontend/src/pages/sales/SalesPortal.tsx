@@ -1728,7 +1728,7 @@ export function SalesPortal() {
     <div className="min-h-dvh overflow-x-hidden bg-white text-slate-900 lg:bg-slate-50">
       {/* phone / tablet header */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-        <Link to="/sales" className="flex items-center gap-2"><BrandLogo size={34} /><span className="rounded-full px-2 py-0.5 text-xs font-semibold text-white" style={{ background: colour }}>Sales</span></Link>
+        <Link to="/sales" className="flex items-center gap-2"><BrandLogo size={42} /><span className="rounded-full px-2 py-0.5 text-xs font-semibold text-white" style={{ background: colour }}>Sales</span></Link>
         <div className="flex items-center gap-1">
         <button type="button" onClick={() => setAppSheet(true)} aria-label="App and notifications"
                 className="grid h-10 w-10 place-items-center rounded-full text-slate-600 hover:bg-slate-100"><BellIcon className="h-5 w-5" /></button>
