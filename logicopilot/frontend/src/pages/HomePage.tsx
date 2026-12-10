@@ -311,9 +311,9 @@ export function HomePage() {
     <div className="min-h-svh overflow-x-clip bg-white text-ink antialiased">
       {/* Top bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5">
+        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-4 px-5">
           <div className="flex items-center gap-4">
-            <BrandLogo size={34} />
+            <BrandLogo size={64} />
           </div>
           <nav className="hidden items-center gap-1 text-sm font-medium text-slate-600 lg:flex">
             {[["#compare", "Before & after"], ["#skills", "Skills"], ["#erp", "ERP"], ["#pricing", "Pricing"], ["#story", "Customers"], ["#contact", "Contact"]].map(([href, label]) => (
@@ -689,7 +689,7 @@ export function HomePage() {
       <footer className="border-t border-slate-200">
         <div className="mx-auto grid max-w-7xl gap-8 px-5 py-12 sm:grid-cols-[2fr_1fr_1fr]">
           <div>
-            <BrandLogo size={32} />
+            <BrandLogo size={56} />
             <p className="mt-3 max-w-sm text-sm text-slate-500">Cargora AI, an AI Customs Clearance Workforce by {COMPANY}.</p>
           </div>
           <div className="text-sm">

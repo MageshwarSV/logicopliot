@@ -129,7 +129,7 @@ export function LoginPage() {
 
         {/* Logo, centred: the mark with "Cargora AI" and the tagline, larger than the sidebar's. */}
         <div className="relative flex items-center justify-center gap-4">
-          <img src={BRAND.mark} alt="" className="h-16 w-auto select-none drop-shadow-lg" draggable={false} />
+          <img src={BRAND.mark} alt="" className="h-20 w-auto select-none drop-shadow-lg" draggable={false} />
           <span className="leading-tight">
             <span className="block text-4xl font-extrabold tracking-tight text-white">{BRAND.name} <span className="text-cyan-200">AI</span></span>
             <span className="mt-1 block text-base font-medium text-white/85">{BRAND.tagline}</span>
