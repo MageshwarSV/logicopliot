@@ -203,7 +203,7 @@ another job out mid-entry. Many **tabs** on one login are fine. So:
   is never an entry script (that is `template_ids`). Pressing it queues the script for the ERP
   server (`jobaction:queue`); it runs on the job's branch login with the job's values plus what the
   entry read (ERP_Job_No). Files it brings back are added to the job; its state (running / done /
-  failed) shows on the button.
+  failed) shows on the button. It never replaces the entry's end screenshot or ERP job no.
 - **Live Impex checklist without opening the job**: opening a job form locks it for an hour unless
   Close is pressed, so the checklist steps go straight to the checklist report page
   (`LI_Reports/ImpCheckList.aspx?calledFrom=List&ShowReport=0`): type `[[ERP_Job_No]]` into

@@ -164,21 +164,23 @@ def _run(job_id: str, script_id: str) -> None:
         if branch is not None:
             result = branch_sessions.play_on_branch(branch, lambda sess: play_steps(
                 script.url, None, steps, values, headless=True, rows=rows, downloads_dir=dl_dir,
-                checkpoint_index=script.checkpoint_index, branch_session=sess, ai_scope="marked"))
+                checkpoint_index=script.checkpoint_index, branch_session=sess, ai_scope="marked",
+                keep_end_screenshot=False))
         else:
             login = ({"username": script.login_username, "password": script.login_password}
                      if script.has_login else None)
             with script_slot(script.id, shared_login=False):
                 result = play_steps(script.url, login, steps, values, headless=True, rows=rows,
-                                    downloads_dir=dl_dir, ai_scope="marked")
+                                    downloads_dir=dl_dir, ai_scope="marked", keep_end_screenshot=False)
         result = result or {}
         job = db.get(Job, job_id)
         db.refresh(job)
         cap = dict(job.erp_captured or {})
         kept = []
         for k, item in (result.get("captured") or {}).items():
-            # Only what this action produced is added - never the entry's own job number.
-            if k in ("ERP_Job_No",) or not isinstance(item, dict):
+            # Only what this action produced is added - never the entry's own job number or
+            # its end screenshot.
+            if k in ("ERP_Job_No", "erp_success_screenshot") or not isinstance(item, dict):
                 continue
             if item.get("file") or item.get("value"):
                 cap[k] = item
