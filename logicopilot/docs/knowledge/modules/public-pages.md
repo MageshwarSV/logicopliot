@@ -25,8 +25,7 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
 
 - Platform plan prices on the page are the standard ones in Billing (`PLATFORM_PLANS`) - change both
   together. Per-page rates are shown as "Ask for a quote" until they are agreed.
-- Every claim on the page must be true for a customer who signs today; a feature still being built
-  is named "coming soon" or left out.
+- The ERP section comes straight after the hero; "Who can use" names Customs House Agents only.
 
 ## What happens to a demo request
 - A new company becomes a lead in the **Sales portal** with source *website*, marked **hot**, in
