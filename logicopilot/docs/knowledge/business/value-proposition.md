@@ -62,6 +62,9 @@ Cargora transforms documents into validated data and automatically executes busi
 transactions in any software system, eliminating manual data entry.
 
 ## Where this message appears
-The login page's left panel (`frontend/src/pages/LoginPage.tsx`, FEATURES and BENEFITS) carries
-the short form of this page: headline "Every shipment, from email to ERP. Automatically.", the
-three "what it does" points and the six "what your business gains" benefits. Change both together.
+The login page's left panel (`frontend/src/pages/LoginPage.tsx`, STEPS) carries the short form of the
+public home page (since 10 Dec 2026): headline "From pre-alert to client checklist in just 10 minutes.",
+"AI does the heavy lifting. Your team reviews, approves and sends the checklist to the client.", the
+three steps of the user's day (pre-alert arrives, AI prepares the checklist, you review and send) and
+"Works with your existing ERP · No API needed". Change it together with the home page
+(`frontend/src/pages/HomePage.tsx`).
