@@ -314,9 +314,6 @@ export function HomePage() {
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5">
           <div className="flex items-center gap-4">
             <BrandLogo size={34} />
-            <span className="hidden border-l border-slate-200 pl-4 text-xs leading-tight text-slate-500 sm:block">
-              An AI Customs Clearance<br /><span className="font-semibold text-ink">Workforce by Axiora Labs</span>
-            </span>
           </div>
           <nav className="hidden items-center gap-1 text-sm font-medium text-slate-600 lg:flex">
             {[["#compare", "Before & after"], ["#skills", "Skills"], ["#erp", "ERP"], ["#pricing", "Pricing"], ["#story", "Customers"], ["#contact", "Contact"]].map(([href, label]) => (
