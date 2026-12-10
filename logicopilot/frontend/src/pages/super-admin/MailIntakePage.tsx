@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import axios from "axios";
 import { Link } from "react-router-dom";
 import {
-  ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw,
+  ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
   ScrollText, Search, Settings2, ShieldAlert, ShieldCheck, Trash2,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
@@ -130,6 +130,7 @@ export function MailIntakePage() {
   // the Pulling Schedule being edited (saved with Save changes)
   const [startEdit, setStartEdit] = useState("");
   const [everyEdit, setEveryEdit] = useState("0");
+  const [recheckAt, setRecheckAt] = useState("");
 
   const selected = useMemo(() => sources.find((s) => s.id === selectedId) ?? null, [sources, selectedId]);
   const tenantDestinations = destinations.filter((d) => d.tenant_id === tenantId);
@@ -466,6 +467,28 @@ export function MailIntakePage() {
                       <p className="mt-1 flex items-center gap-1 text-xs text-slate-500"><Clock className="h-3.5 w-3.5" /> Last check {when(selected.last_check_at)}</p>
                     </div>
                   </div>
+                </Block>
+
+                <Block title="Re-check from a time" icon={<RotateCcw />}>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className="min-w-[14rem]">
+                      <Input label="Re-check mails from" type="datetime-local" value={recheckAt} onChange={(e) => setRecheckAt(e.target.value)} />
+                    </div>
+                    <Button variant="secondary" isLoading={busy === "recheck"} disabled={!recheckAt || selected.mode === "paused"} onClick={() => run("recheck", async () => {
+                      const since = new Date(recheckAt);
+                      if (!window.confirm(`Check every mail since ${since.toLocaleString()} again with today's rules? Mails already forwarded are not copied twice.`)) return;
+                      const r = await api.recheck(selected.id, since.toISOString()); await loadSources(tenantId);
+                      const c = r.checked;
+                      setRecheckAt("");
+                      setNotice(`Re-check set from ${since.toLocaleString()} (${r.cleared} earlier decision(s) cleared). `
+                        + (r.error ? `The check now failed (${r.error}); the next scheduled check does it.`
+                          : c ? `Checked: ${c.looked ?? 0} mail(s), ${c.forwarded ?? 0} forwarded, ${c.watch ?? 0} would forward, ${c.skipped ?? 0} skipped.`
+                            : "It runs at the next check (email pulling is off or the mailbox is not on)."));
+                    })}>
+                      <RotateCcw className="h-4 w-4" /> Re-check
+                    </Button>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">After adding or changing a rule: mails skipped since this time are judged again with today's rules. Mails already forwarded are never copied twice. This also moves "Start pulling from" to this time.</p>
                 </Block>
 
                 {approvalBanner}

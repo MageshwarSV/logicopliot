@@ -255,7 +255,32 @@ def _first_uid_from(conn, start: datetime) -> int | None:
     return None
 
 
+COPY_WAIT_SECONDS = 600     # a mail with big attachments can take minutes to read or copy (90 s timed out at 2 MB)
+
+
+def _long_wait(conn) -> None:
+    sock = getattr(conn, "sock", None)
+    if sock is not None:
+        sock.settimeout(COPY_WAIT_SECONDS)
+
+
+def _already_in(dest_conn, message_id: str) -> bool:
+    """True when the Cargora mailbox already holds this mail - a copy that timed out may still have arrived,
+    and copying it again would make a second job."""
+    if not message_id or message_id.startswith("<no-message-id"):
+        return False
+    try:
+        typ, _ = dest_conn.select("INBOX", readonly=True)
+        if typ != "OK":
+            return False
+        typ, data = dest_conn.uid("SEARCH", None, "HEADER", "Message-ID", message_id)
+        return typ == "OK" and bool(data and data[0] and data[0].split())
+    except Exception:  # noqa: BLE001 - when the search fails, copy as before
+        return False
+
+
 def _fetch_full(conn, uid: int) -> bytes:
+    _long_wait(conn)
     typ, data = conn.uid("FETCH", str(uid), "(BODY.PEEK[])")     # PEEK: the source stays unread
     for part in data or []:
         if isinstance(part, tuple) and part[1]:
@@ -265,6 +290,7 @@ def _fetch_full(conn, uid: int) -> bytes:
 
 def _append(dest_conn, raw: bytes) -> None:
     """Into the destination INBOX, unread (no flags) and dated now - the puller reads today's unread mail."""
+    _long_wait(dest_conn)
     typ, data = dest_conn.append("INBOX", None, imaplib.Time2Internaldate(time.time()), raw)
     if typ != "OK":
         raise RuntimeError(f"could not copy into the Cargora mailbox ({typ} {data})")
@@ -284,6 +310,21 @@ def _rules_for(db: Session, source) -> list[RuleView]:
             .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
     boxes = {b.id: b for b in db.query(ConnectedMailbox).all()}
     return [rule_view(r, boxes[r.destination_mailbox_id].email if r.destination_mailbox_id in boxes else "") for r in rows]
+
+
+def recheck_from(db: Session, source, since: datetime) -> int:
+    """Run today's rules again over every mail that arrived since `since`: the skipped / would-forward / error
+    decisions logged since then are cleared and reading restarts from that moment. Mails already forwarded keep
+    their log row, so they are never copied twice. Returns how many decisions were cleared."""
+    from app.models.mail_intake import MailIntakeLog
+
+    since = _aware(since)
+    n = (db.query(MailIntakeLog).filter(MailIntakeLog.source_id == source.id, MailIntakeLog.created_at >= since,
+                                        MailIntakeLog.decision.in_(("skipped", "watch", "error")))
+         .delete(synchronize_session=False))
+    source.start_from, source.last_uid = since, None
+    db.commit()
+    return n
 
 
 def rules_hash(db: Session, source) -> str:
@@ -409,7 +450,10 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                         raise RuntimeError("the destination Cargora mailbox is no longer connected")
                     if box.id not in dest_conns:
                         dest_conns[box.id] = (connect_dest or (lambda b: _login(b.host, b.email, b.app_password_encrypted)))(box)
-                    _append(dest_conns[box.id], raw)
+                    if _already_in(dest_conns[box.id], h["message_id"]):
+                        log.reason = (log.reason + " | already in the Cargora mailbox (an earlier copy arrived)")[:2000]
+                    else:
+                        _append(dest_conns[box.id], raw)
                     log.decision = "forwarded"
                     counts["forwarded"] += 1
                     source.last_forward_at = _now()

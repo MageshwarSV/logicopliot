@@ -83,6 +83,9 @@ class FakeIMAP:
 
     def uid(self, cmd, *args):
         cmd = cmd.upper()
+        if cmd == "SEARCH" and "HEADER" in args:             # Message-ID search in the Cargora mailbox
+            mid = args[-1].encode()
+            return "OK", [b" ".join(str(i + 1).encode() for i, r in enumerate(self.appended) if mid in r)]
         if cmd == "SEARCH":
             return "OK", [" ".join(str(u) for u in sorted(self.mails)).encode()]
         if cmd == "FETCH":
@@ -384,3 +387,45 @@ def test_preview_lists_every_matching_mail(db_session, setup):
     res = mi.test_source(db_session, src, days=7, connect=lambda s: fake)
     assert res["would_forward"] == 2 and len(res["matches"]) == 2
     assert res["matches"][0]["destination"] == "cargora.airimport@4s.com" and res["matches"][0]["rule"] == "Nokia air"
+
+
+def test_recheck_from_judges_skipped_mails_again_but_never_copies_twice(db_session, setup):
+    from datetime import datetime, timedelta, timezone
+
+    _, _, src = setup
+    now = datetime.now(timezone.utc)
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db_session.commit()
+    mails = {1: FORWARD[0], 2: ("ops@4slogistics.com", "FW: PRE ALERT // FXC/ AIR EXW REQUEST/ SGN- MAA")}
+    arrived = {1: now - timedelta(minutes=30), 2: now - timedelta(minutes=20)}
+    source, dest = TimedIMAP(mails, arrived), FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 1 and res["skipped"] == 1                    # the FXC forward is skipped (own domain)
+    # a rule for it is added, then a re-check from before both mails
+    rule = db_session.query(MailIntakeRule).first()
+    db_session.add(MailIntakeRule(tenant_id=src.tenant_id, source_id=src.id, destination_mailbox_id=rule.destination_mailbox_id,
+                                  name="FW pre-alerts", must_contain=["FW"], any_of=["PRE ALERT"], never_if=["RE:"],
+                                  senders_allowed=["@4slogistics.com"], senders_blocked=[], priority=200))
+    db_session.commit()
+    assert mi.recheck_from(db_session, src, now - timedelta(hours=1)) == 1   # the skipped decision is cleared
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 1 and len(dest.appended) == 2                 # FXC now copied; Nokia not copied again
+
+
+def test_copy_that_timed_out_but_arrived_is_not_copied_twice(db_session, setup):
+    _, _, src = setup
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db_session.commit()
+
+    class SlowArrives(FakeIMAP):                    # the copy lands, but the answer never comes back in time
+        def append(self, folder, flags, date, raw):
+            self.appended.append(raw)
+            raise TimeoutError("The read operation timed out")
+
+    source, dest = FakeIMAP({1: FORWARD[0]}), SlowArrives({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["errors"] == 1 and len(dest.appended) == 1
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 1 and len(dest.appended) == 1               # found there, not copied again
+    log = db_session.query(MailIntakeLog).one()
+    assert log.decision == "forwarded" and "already in the Cargora mailbox" in log.reason
