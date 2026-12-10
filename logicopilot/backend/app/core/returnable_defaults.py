@@ -188,6 +188,44 @@ _COMPANY_FORM = {
 }
 
 
+#: How many leading words two spellings must share to be the same company, for the one
+#: question names_the_same_company answers. Three: enough that "allison transmission
+#: india" is not a coincidence, few enough that the unit or company form that follows
+#: does not matter.
+_COMPANY_WORDS = 3
+
+
+def names_the_same_company(a: str, b: str) -> bool:
+    """Looser than consignee_match_key, and ONLY for deciding whether a customer's invoices
+    carry case breakdowns - never for choosing what to write on a declaration.
+
+    The crate rules are keyed on "ALLISON TRANSMISSION INDIA PVT LTD", the ERP name. But that
+    name is COMPUTED and does not exist yet while the rows are being read: at that moment the
+    document offers only its own "ALLISON TRANSMISSION INDIA (EOU)", which
+    consignee_match_key deliberately treats as a different consignee - an EOU unit is its own
+    consignee, and guessing otherwise would put one customer's wording on another's goods.
+
+    That caution is right when the question is "whose wording goes on this line". It is wrong
+    when the question is only "does this customer's invoice print case breakdowns", which is a
+    fact about the paperwork, not about who receives it. So here one name counts as the other
+    when either is the start of the other: "allison transmission india" against "allison
+    transmission india pvt ltd". Nothing is written from this - it only decides whether a row
+    carrying no price and no money at all is dropped.
+    """
+    ka, kb = consignee_match_key(a).split(), consignee_match_key(b).split()
+    if not ka or not kb:
+        return False
+    if ka == kb:
+        return True
+    # Not a string prefix: the two spellings DIVERGE after the part they share - "allison
+    # transmission india EOU" against "allison transmission india PVT LTD". What they have in
+    # common is the leading words, which is the company; what follows is the unit or the form
+    # of the company. Three leading words is enough to be a company and not a coincidence -
+    # "nokia solutions and" shares none of them.
+    need = min(len(ka), len(kb), _COMPANY_WORDS)
+    return need >= _COMPANY_WORDS and ka[:need] == kb[:need]
+
+
 def rules_for(rules: list, consignee: str) -> list:
     """The rules that apply to ONE job: this consignee's own, falling back to the rules left
     open to every customer of the template.

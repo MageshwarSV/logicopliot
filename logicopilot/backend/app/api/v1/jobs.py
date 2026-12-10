@@ -12124,14 +12124,20 @@ def run_extraction(
             # and 31 more belonging to Juniper. The rule is right for the documents it was
             # written for and wrong for theirs, and nothing about a row says which it is -
             # only the customer does.
-            _crate_customer = bool(_returnable_rules) and bool(
-                returnable_defaults.rules_for(
-                    _returnable_rules,
-                    next((str(extracted.get(_l) or "").strip()
-                          for _l in ("ERP Consignee Name", "consignee_full_name",
-                                     "CONSIGNEE NAME", "Consignee")
-                          if str(extracted.get(_l) or "").strip()),
-                         returnable_defaults.job_consignee(db, job.id))))
+            # The ERP consignee name is COMPUTED and does not exist yet at this point - the
+            # document offers only its own spelling, "ALLISON TRANSMISSION INDIA (EOU)",
+            # which the crate rules deliberately treat as a different consignee. That caution
+            # is right for choosing whose wording goes on a line and wrong for the only
+            # question here, which is whether this customer's invoices print case breakdowns.
+            _names = [str(extracted.get(_l) or "").strip()
+                      for _l in ("ERP Consignee Name", "consignee_full_name",
+                                 "CONSIGNEE NAME", "Consignee")]
+            _names.append(returnable_defaults.job_consignee(db, job.id) or "")
+            _crate_customer = bool(_returnable_rules) and any(
+                returnable_defaults.names_the_same_company(
+                    _n, getattr(_rule, "consignee_key", "") or "")
+                for _n in _names if _n
+                for _rule in _returnable_rules)
             if _crate_customer:
                 _unpriced = [r for r in rows if not row_has_money(r)]
                 if _unpriced:
