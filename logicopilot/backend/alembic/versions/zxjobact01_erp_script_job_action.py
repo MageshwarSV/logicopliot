@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "zxjobact01"
-down_revision = "zymintsw01"
+down_revision = "zmengine01"
 branch_labels = None
 depends_on = None
 
