@@ -316,7 +316,7 @@ export function HomePage() {
             <BrandLogo size={64} />
           </div>
           <nav className="hidden items-center gap-1 text-sm font-medium text-slate-600 lg:flex">
-            {[["#compare", "Before & after"], ["#skills", "Skills"], ["#erp", "ERP"], ["#pricing", "Pricing"], ["#story", "Customers"], ["#contact", "Contact"]].map(([href, label]) => (
+            {[["#compare", "How It Works"], ["#skills", "Cargora AI Skills"], ["#erp", "ERP Integration"], ["#pricing", "Pricing"], ["#story", "Customer Success"], ["#contact", "Contact Us"]].map(([href, label]) => (
               <a key={href} href={href} className="rounded-lg px-3 py-2 hover:bg-slate-100 hover:text-ink">{label}</a>
             ))}
           </nav>
@@ -695,8 +695,8 @@ export function HomePage() {
           <div className="text-sm">
             <p className="font-semibold text-ink">Product</p>
             <ul className="mt-3 space-y-2 text-slate-500">
-              <li><a href="#compare" className="hover:text-brand-700">Before & after</a></li>
-              <li><a href="#skills" className="hover:text-brand-700">Skills</a></li>
+              <li><a href="#compare" className="hover:text-brand-700">How It Works</a></li>
+              <li><a href="#skills" className="hover:text-brand-700">Cargora AI Skills</a></li>
               <li><a href="#pricing" className="hover:text-brand-700">Pricing</a></li>
               <li><a href="/why-cargora.html" className="hover:text-brand-700">Why Cargora AI</a></li>
               <li><a href="/case-studies/4s.html" className="hover:text-brand-700">4S case study</a></li>
