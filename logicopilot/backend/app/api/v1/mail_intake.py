@@ -27,6 +27,9 @@ def _source_out(db: Session, s: MailIntakeSource) -> IntakeSourceOut:
     t = db.get(Tenant, s.tenant_id)
     out.tenant_name = t.name if t else None
     out.rules = db.query(func.count(MailIntakeRule.id)).filter(MailIntakeRule.source_id == s.id).scalar() or 0
+    box_ids = {r.destination_mailbox_id for r in db.query(MailIntakeRule.destination_mailbox_id)
+               .filter(MailIntakeRule.source_id == s.id, MailIntakeRule.active.is_(True))}
+    out.forward_to = sorted(b.email for b in db.query(ConnectedMailbox).filter(ConnectedMailbox.id.in_(box_ids))) if box_ids else []
     since = datetime.now(timezone.utc) - timedelta(hours=24)
     rows = (db.query(MailIntakeLog.decision, func.count(MailIntakeLog.id))
             .filter(MailIntakeLog.source_id == s.id, MailIntakeLog.created_at >= since).group_by(MailIntakeLog.decision).all())
@@ -357,10 +360,16 @@ def delete_rule(rule_id: str, db: Session = Depends(get_db), _: User = Depends(r
 
 @router.get("/log", response_model=list[IntakeLogOut])
 def list_log(source_id: str, decision: str | None = None, q: str | None = None,
+             since: datetime | None = None, until: datetime | None = None,
              limit: int = Query(200, ge=1, le=1000), db: Session = Depends(get_db),
              _: User = Depends(require_role(SUPER_ADMIN))) -> list[IntakeLogOut]:
-    """Every mail a source's checks looked at, newest first: forwarded / watch / skipped / error, and why."""
+    """Every mail a source's checks looked at, newest first: forwarded / watch / skipped / error, and why.
+    `since` / `until` limit it to a period (Today, Yesterday, Last 7 days, This month on the screen)."""
     query = db.query(MailIntakeLog).filter(MailIntakeLog.source_id == source_id)
+    if since:
+        query = query.filter(MailIntakeLog.created_at >= (since if since.tzinfo else since.replace(tzinfo=timezone.utc)))
+    if until:
+        query = query.filter(MailIntakeLog.created_at < (until if until.tzinfo else until.replace(tzinfo=timezone.utc)))
     if decision:
         query = query.filter(MailIntakeLog.decision == decision)
     if q:

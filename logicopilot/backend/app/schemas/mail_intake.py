@@ -32,6 +32,7 @@ class IntakeSourceOut(BaseModel):
     rules: int = 0
     forwarded_today: int = 0
     watch_today: int = 0
+    forward_to: list[str] = []       # the Cargora mailboxes its active rules copy into (the list table)
 
 
 class IntakeSourceIn(BaseModel):
