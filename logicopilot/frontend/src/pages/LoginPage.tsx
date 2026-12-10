@@ -127,21 +127,26 @@ export function LoginPage() {
           <defs><linearGradient id="lw2" x1="0" y1="160" x2="540" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#ffffff" stopOpacity=".04" /><stop offset="1" stopColor="#ffffff" stopOpacity=".35" /></linearGradient></defs>
         </svg>
 
-        <div className="relative flex items-center gap-3">
-          <BrandLogo dark size={40} sub={BRAND.tagline} />
+        {/* Logo, centred: the mark with "Cargora AI" and the tagline, larger than the sidebar's. */}
+        <div className="relative flex items-center justify-center gap-4">
+          <img src={BRAND.mark} alt="" className="h-16 w-auto select-none drop-shadow-lg" draggable={false} />
+          <span className="leading-tight">
+            <span className="block text-4xl font-extrabold tracking-tight text-white">{BRAND.name} <span className="text-cyan-200">AI</span></span>
+            <span className="mt-1 block text-base font-medium text-white/85">{BRAND.tagline}</span>
+          </span>
         </div>
 
-        <div className="relative">
-          <h1 className="max-w-xl text-[2.25rem] font-extrabold leading-[1.1] tracking-tight [@media(min-height:900px)]:text-[3rem]">
+        <div className="relative mx-auto w-full max-w-xl text-center">
+          <h1 className="text-[2.25rem] font-extrabold leading-[1.1] tracking-tight [@media(min-height:900px)]:text-[3rem]">
             From pre-alert to client checklist in{" "}
             <span className="bg-gradient-to-r from-cyan-200 to-accent-200 bg-clip-text text-transparent">just 10 minutes.</span>
           </h1>
-          <p className="mt-5 max-w-xl text-[16px] leading-7 text-white/90 [@media(min-height:900px)]:text-[18px]">
+          <p className="mt-5 text-[16px] leading-7 text-white/90 [@media(min-height:900px)]:text-[18px]">
             AI does the heavy lifting.{" "}
             <span className="font-semibold text-white">Your team reviews, approves and sends the checklist to the client.</span>
           </p>
 
-          <ol className="mt-8 flex max-w-xl flex-col gap-3 [@media(min-height:900px)]:mt-10 [@media(min-height:900px)]:gap-4">
+          <ol className="mt-8 flex flex-col gap-3 text-left [@media(min-height:900px)]:mt-10 [@media(min-height:900px)]:gap-4">
             {STEPS.map(({ Icon, title, body }, i) => (
               <li key={title} className="flex items-center gap-4 rounded-2xl bg-white/[0.08] px-4 py-3 ring-1 ring-white/15 backdrop-blur-sm">
                 <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${i === STEPS.length - 1 ? "bg-accent-500" : "bg-white/15"}`}>
@@ -155,14 +160,12 @@ export function LoginPage() {
             ))}
           </ol>
 
-          <p className="mt-6 flex flex-wrap gap-x-5 gap-y-1 text-sm text-white/85">
-            {["Works with your existing ERP", "No API needed"].map((t) => (
-              <span key={t} className="flex items-center gap-1.5"><Check className="h-4 w-4 text-cyan-200" /> {t}</span>
-            ))}
+          <p className="mt-6 flex items-center justify-center gap-1.5 text-sm text-white/85">
+            <Check className="h-4 w-4 text-cyan-200" /> Works with your existing ERP
           </p>
         </div>
 
-        <p className="relative text-sm text-white/85">© {new Date().getFullYear() || "2026"} Cargora AI</p>
+        <p className="relative text-center text-sm text-white/85">© {new Date().getFullYear() || "2026"} Cargora AI</p>
       </div>
 
       {/* Login form */}
