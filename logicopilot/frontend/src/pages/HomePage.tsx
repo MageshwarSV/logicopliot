@@ -313,7 +313,7 @@ export function HomePage() {
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl">
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-4 px-5">
           <div className="flex items-center gap-4">
-            <BrandLogo size={64} />
+            <a href="/" aria-label="Cargora AI home" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex"><BrandLogo size={64} /></a>
           </div>
           <nav className="hidden items-center gap-0.5 text-sm font-medium text-slate-600 xl:flex">
             {[["#compare", "How It Works"], ["#skills", "Cargora AI Skills"], ["#impact", "Business Impact"], ["#erp", "ERP Integration"], ["#pricing", "Pricing"], ["#story", "Customer Success"]].map(([href, label]) => (
@@ -689,7 +689,7 @@ export function HomePage() {
       <footer className="border-t border-slate-200">
         <div className="mx-auto grid max-w-7xl gap-8 px-5 py-12 sm:grid-cols-[2fr_1fr_1fr]">
           <div>
-            <BrandLogo size={56} />
+            <a href="/" aria-label="Cargora AI home" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex"><BrandLogo size={56} /></a>
             <p className="mt-3 max-w-sm text-sm text-slate-500">Cargora AI, an AI Customs Clearance Workforce by {COMPANY}.</p>
           </div>
           <div className="text-sm">
