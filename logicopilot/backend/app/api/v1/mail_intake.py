@@ -59,6 +59,24 @@ def _check_destination(db: Session, tenant_id: str, mailbox_id: str) -> None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That Cargora mailbox belongs to another customer.")
 
 
+# --------------------------------------------------------------------------------- master switch
+
+@router.get("/switch")
+def get_switch(db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """The master switch: on / off for every customer mailbox, who changed it and when, and how often
+    the automatic check runs (MAIL_INTAKE_MINUTES on the server; 0 = no automatic check)."""
+    from app.core import mail_intake
+
+    return mail_intake.switch_out(db)
+
+
+@router.put("/switch")
+def put_switch(payload: dict, db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    from app.core import mail_intake
+
+    return mail_intake.set_on(db, bool(payload.get("on")), user.full_name or user.email)
+
+
 # --------------------------------------------------------------------------------- sources
 
 @router.get("/sources", response_model=list[IntakeSourceOut])
@@ -103,7 +121,7 @@ def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
 @router.patch("/sources/{source_id}", response_model=IntakeSourceOut)
 def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Depends(get_db),
                   _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
-    """Watch / on / paused, or a new app password (tested before it is saved)."""
+    """Watch / on / paused, how often it is checked, or a new app password (tested before it is saved)."""
     from app.api.v1.users import _normalize_app_password, _verify_mailbox
 
     s = _source_or_404(db, source_id)
@@ -115,6 +133,8 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
         s.last_error = None
     if data.get("mode"):
         s.mode = data["mode"]
+    if "check_every_minutes" in data:
+        s.check_every_minutes = data["check_every_minutes"] or None
     db.commit()
     db.refresh(s)
     return _source_out(db, s)
@@ -136,6 +156,9 @@ def check_now(source_id: str, db: Session = Depends(get_db), _: User = Depends(r
     from app.core import mail_intake
 
     s = _source_or_404(db, source_id)
+    if not mail_intake.is_on(db):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Mail intake is switched off - turn it on at the top of this page first.")
     if s.mode == "paused":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This source is paused.")
     try:

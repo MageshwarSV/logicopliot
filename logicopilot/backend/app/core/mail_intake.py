@@ -290,10 +290,52 @@ def _tenant_filter() -> set[str]:
     return {t.strip() for t in (get_settings().mail_intake_tenants or "").split(",") if t.strip()}
 
 
+def is_on(db: Session) -> bool:
+    """The master switch on the screen (Super Admin > Mail intake). Off = nothing is read."""
+    from app.core.system_settings import get_system_settings
+
+    return bool(get_system_settings(db).mail_intake_on)
+
+
+def set_on(db: Session, on: bool, by: str) -> dict:
+    from app.core.system_settings import get_system_settings
+
+    ss = get_system_settings(db)
+    ss.mail_intake_on, ss.mail_intake_changed_by, ss.mail_intake_changed_at = bool(on), (by or "")[:255], _now()
+    db.commit()
+    return switch_out(db)
+
+
+def switch_out(db: Session) -> dict:
+    from app.core.config import get_settings
+    from app.core.system_settings import get_system_settings
+
+    ss = get_system_settings(db)
+    return {"on": bool(ss.mail_intake_on), "changed_by": ss.mail_intake_changed_by or "",
+            "changed_at": ss.mail_intake_changed_at.isoformat() if ss.mail_intake_changed_at else None,
+            "every_minutes": max(0, get_settings().mail_intake_minutes)}
+
+
 def run_all(db: Session) -> list[dict]:
     """Check every source in watch / on mode (only MAIL_INTAKE_TENANTS' when set). One failing source
     never stops the others: its error goes to last_error."""
     from app.models.mail_intake import MailIntakeSource
+
+    if not is_on(db):
+        return []
+    from app.core.config import get_settings
+
+    default_every = max(1, get_settings().mail_intake_minutes or 1)
+    now = _now()
+
+    def due(src) -> bool:
+        """Checked again once its own interval has passed since the last check (a small 20 s slack, so a
+        check that ran a little late is not pushed a whole extra round)."""
+        if src.last_check_at is None:
+            return True
+        every = src.check_every_minutes or default_every
+        last = src.last_check_at if src.last_check_at.tzinfo else src.last_check_at.replace(tzinfo=timezone.utc)
+        return (now - last).total_seconds() >= every * 60 - 20
 
     only = _tenant_filter()
     q = db.query(MailIntakeSource).filter(MailIntakeSource.mode.in_(("watch", "on")))
@@ -302,6 +344,8 @@ def run_all(db: Session) -> list[dict]:
     out = []
     with _check_lock:
         for src in q.all():
+            if not due(src):
+                continue
             try:
                 out.append({"source": src.email, **check_source(db, src)})
             except Exception as exc:  # noqa: BLE001
@@ -315,8 +359,12 @@ def run_all(db: Session) -> list[dict]:
     return out
 
 
+TICK_S = 60      # the loop looks every minute; a mailbox is checked when its own interval has passed
+
+
 def start_scheduler() -> bool:
-    """Background check every MAIL_INTAKE_MINUTES (0 = off). main.py starts it only in the process
+    """Background check (MAIL_INTAKE_MINUTES 0 = off; otherwise it is the default interval for a mailbox
+    with none of its own). main.py starts it only in the process
     that owns the "mail_intake" part (process_role.py) and holds the singleton worker lock."""
     global _scheduler_started
     from app.core.config import get_settings
@@ -340,7 +388,7 @@ def start_scheduler() -> bool:
                 logger.exception("mail intake check failed")
             finally:
                 db.close()
-            time.sleep(interval * 60)
+            time.sleep(TICK_S)          # each mailbox is checked on its own interval (run_all's due())
 
     threading.Thread(target=_loop, daemon=True, name="mail-intake").start()
     _scheduler_started = True

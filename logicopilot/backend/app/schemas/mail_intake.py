@@ -21,6 +21,7 @@ class IntakeSourceOut(BaseModel):
     folder: str
     mode: str
     last_check_at: datetime | None
+    check_every_minutes: int | None = None
     last_forward_at: datetime | None
     last_error: str | None
     last_test: dict | None = None
@@ -39,6 +40,16 @@ class IntakeSourceIn(BaseModel):
 class IntakeSourceUpdate(BaseModel):
     mode: str | None = None
     app_password: str | None = None   # replace it (re-tested before saving)
+    check_every_minutes: int | None = None   # one of CHECK_EVERY_CHOICES; 0 = back to the server's default
+
+    @field_validator("check_every_minutes")
+    @classmethod
+    def _every(cls, v):
+        from app.models.mail_intake import CHECK_EVERY_CHOICES
+
+        if v is not None and v != 0 and v not in CHECK_EVERY_CHOICES:
+            raise ValueError(f"check every must be one of {CHECK_EVERY_CHOICES} minutes")
+        return v
 
     @field_validator("mode")
     @classmethod

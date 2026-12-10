@@ -221,3 +221,59 @@ def test_api_refuses_other_roles(client, db_session, setup):
     make_user(db_session, role=TENANT_ADMIN, tenant=t, email="ta@example.com")
     login(client, "ta@example.com")
     assert client.get("/api/v1/mail-intake/sources").status_code == 403
+
+
+# --------------------------------------------------------------------------- master switch on the screen
+
+def test_master_switch_off_reads_nothing_and_blocks_check_now(client, db_session, setup, monkeypatch):
+    _, _, src = setup
+    assert mi.is_on(db_session)                                   # on by default: nothing changes
+    seen = []
+    monkeypatch.setattr(mi, "check_source", lambda db, s, **k: seen.append(s.email) or {"looked": 0})
+    mi.run_all(db_session)
+    assert seen == ["airimport@4s.com"]
+
+    make_user(db_session, role=SUPER_ADMIN, email="sa2@example.com", full_name="Asha")
+    assert login(client, "sa2@example.com").status_code == 200
+    r = client.put("/api/v1/mail-intake/switch", json={"on": False})
+    assert r.status_code == 200 and r.json()["on"] is False and r.json()["changed_by"] == "Asha" and r.json()["changed_at"]
+    db_session.expire_all()
+    seen.clear()
+    assert mi.run_all(db_session) == [] and seen == []            # off: no mailbox is read
+    r = client.post(f"/api/v1/mail-intake/sources/{src.id}/check")
+    assert r.status_code == 400 and "switched off" in r.json()["detail"]
+    assert client.get("/api/v1/mail-intake/switch").json()["on"] is False
+    assert client.put("/api/v1/mail-intake/switch", json={"on": True}).json()["on"] is True
+
+
+def test_master_switch_super_admin_only(client, db_session, setup):
+    from app.models.user import TENANT_ADMIN
+
+    t, _, _ = setup
+    ta = make_user(db_session, role=TENANT_ADMIN, tenant=t, email="ta-mi@example.com")
+    assert login(client, ta.email).status_code == 200
+    assert client.put("/api/v1/mail-intake/switch", json={"on": False}).status_code == 403
+
+
+def test_each_mailbox_on_its_own_interval(client, db_session, setup, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    t, _, src = setup
+    seen = []
+    monkeypatch.setattr(mi, "check_source", lambda db, s, **k: seen.append(s.email) or {"looked": 0})
+    src.check_every_minutes = 10
+    src.last_check_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+    db_session.commit()
+    mi.run_all(db_session)
+    assert seen == []                                             # 6 of its 10 minutes: not yet
+    src.last_check_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    db_session.commit()
+    mi.run_all(db_session)
+    assert seen == ["airimport@4s.com"]
+
+    make_user(db_session, role=SUPER_ADMIN, email="sa3@example.com")
+    assert login(client, "sa3@example.com").status_code == 200
+    r = client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"check_every_minutes": 5})
+    assert r.status_code == 200 and r.json()["check_every_minutes"] == 5
+    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"check_every_minutes": 7}).status_code == 422
+    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"check_every_minutes": 0}).json()["check_every_minutes"] is None

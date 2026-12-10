@@ -20,6 +20,8 @@ from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 INTAKE_MODES = ("watch", "on", "paused")
+# How often a customer mailbox can be checked, in minutes (Super Admin > Mail intake, per mailbox).
+CHECK_EVERY_CHOICES = (1, 3, 5, 10, 15, 30, 60)
 
 
 class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -40,6 +42,9 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     last_uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     uid_validity: Mapped[str | None] = mapped_column(String(32), nullable=True)
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How often this mailbox is checked, in minutes (one of CHECK_EVERY_CHOICES); None = the server's
+    # MAIL_INTAKE_MINUTES.
+    check_every_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_forward_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # "Test on the last days": the latest result (counts and examples), shown on the page.

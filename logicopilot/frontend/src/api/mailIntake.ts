@@ -29,6 +29,8 @@ export interface IntakeSource {
   folder: string;
   mode: IntakeMode;
   last_check_at: string | null;
+  /** How often this mailbox is checked, in minutes; null = the server's default. */
+  check_every_minutes: number | null;
   last_forward_at: string | null;
   last_error: string | null;
   last_test: IntakeTest | null;
@@ -75,7 +77,7 @@ export async function addSource(tenantId: string, email: string, appPassword: st
   const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword });
   return data;
 }
-export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string }): Promise<IntakeSource> {
+export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string; check_every_minutes?: number }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;
 }
@@ -107,4 +109,16 @@ export async function deleteRule(id: string): Promise<void> {
 export async function listLog(sourceId: string, decision?: string, q?: string): Promise<IntakeLog[]> {
   const { data } = await apiClient.get<IntakeLog[]>("/mail-intake/log", { params: { source_id: sourceId, decision: decision || undefined, q: q || undefined } });
   return data;
+}
+
+/** The master switch: Mail intake on / off for every customer mailbox at once. */
+export interface IntakeSwitch { on: boolean; changed_by: string; changed_at: string | null; every_minutes: number }
+export const CHECK_EVERY_CHOICES = [1, 3, 5, 10, 15, 30, 60] as const;
+
+export async function getSwitch(): Promise<IntakeSwitch> {
+  return (await apiClient.get<IntakeSwitch>("/mail-intake/switch")).data;
+}
+
+export async function setSwitch(on: boolean): Promise<IntakeSwitch> {
+  return (await apiClient.put<IntakeSwitch>("/mail-intake/switch", { on })).data;
 }
