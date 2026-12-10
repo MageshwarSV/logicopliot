@@ -66,5 +66,5 @@ The login page's left panel (`frontend/src/pages/LoginPage.tsx`, STEPS) carries 
 public home page (since 10 Dec 2026): headline "From pre-alert to client checklist in just 10 minutes.",
 "AI does the heavy lifting. Your team reviews, approves and sends the checklist to the client.", the
 three steps of the user's day (pre-alert arrives, AI prepares the checklist, you review and send) and
-"Works with your existing ERP", all centred under a larger "Cargora AI" logo. Change it together with the home page
+"Works with your existing ERP", all centred under the standard full logo on a white card. Change it together with the home page
 (`frontend/src/pages/HomePage.tsx`).

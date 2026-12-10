@@ -9,7 +9,6 @@ import { Input } from "../components/ui/Input";
 import { Alert } from "../components/ui/Alert";
 import { EyeIcon, EyeSlashIcon } from "../components/ui/icons";
 import { BrandLogo } from "../components/BrandLogo";
-import { BRAND } from "../brand";
 
 // The only thing ever remembered is the email address itself - never the password, and only
 // when the user explicitly ticks the box. Wrapped in try/catch everywhere it's touched, same
@@ -127,12 +126,10 @@ export function LoginPage() {
           <defs><linearGradient id="lw2" x1="0" y1="160" x2="540" y2="0" gradientUnits="userSpaceOnUse"><stop stopColor="#ffffff" stopOpacity=".04" /><stop offset="1" stopColor="#ffffff" stopOpacity=".35" /></linearGradient></defs>
         </svg>
 
-        {/* Logo, centred: the mark with "Cargora AI" and the tagline, larger than the sidebar's. */}
-        <div className="relative flex items-center justify-center gap-4">
-          <img src={BRAND.mark} alt="" className="h-20 w-auto select-none drop-shadow-lg" draggable={false} />
-          <span className="leading-tight">
-            <span className="block text-4xl font-extrabold tracking-tight text-white">{BRAND.name} <span className="text-cyan-200">AI</span></span>
-            <span className="mt-1 block text-base font-medium text-white/85">{BRAND.tagline}</span>
+        {/* The standard full logo, centred, on a white card (its dark lettering needs a light background). */}
+        <div className="relative flex justify-center">
+          <span className="inline-flex rounded-2xl bg-white px-6 py-3 shadow-xl shadow-ink/30">
+            <BrandLogo size={88} />
           </span>
         </div>
 
