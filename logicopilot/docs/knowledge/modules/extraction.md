@@ -232,6 +232,34 @@ The money on that job was right: 40 products and 42 crates, 433,466.68 against t
 the invoice prints, and all 42 crates carrying NOS. Only the padding was wrong - which is
 exactly the kind of fault the printed-total check cannot see, because padding adds no value.
 
+### OPEN, NOT FIXED: JOB-D8E802 reads more than its invoice
+
+**Do not treat this as solved, and do not ship a fix for it without the measurements below.**
+
+That job's lines come to 482,790.68 against the 381,928.73 its invoice prints - 126%. The
+ERROR line reports it, which is what stops it filing silently, but the reading itself is
+wrong.
+
+It is NOT duplicate rows. Investigated 10 Dec 2026:
+
+- The repeats carry DIFFERENT amounts. Material `4911981` appears five times as 21,600 /
+  27,000 / 1,260 / 4,248 / 4,860. Removing exact duplicates takes only 10,368 off an excess
+  of about 89,000.
+- The codes are MISREAD. Against page 4 of the document: `29543466` came back `2934466`,
+  `29536522` as `2935622`, `29531116` as `29351116`, `29556623` as `29355623`, `6832090` as
+  `6833090`. A digit dropped or changed in each.
+- `4911981` is not a part number at all - it is a CASE number, from the Case column. The
+  columns have shifted on those rows.
+
+So the excess is rows read with their columns out of line and their codes corrupted, not the
+same line returned twice. A dedupe rule cannot reach it, and a looser rule - same amount, or
+similar code - would start deleting real products on the four jobs that now read correctly
+(2BE49C 99.5%, 835CE0 101.4%, 845C0E 100.0%, F932D3 100.0%).
+
+What would actually fix it is the reading, not a filter over the result. Until then the ERROR
+line is the guard: the job is visibly wrong rather than quietly wrong, and the operator can
+remove the bad lines and add the missing ones by hand.
+
 ### Judging a read: the invoice totals itself
 
 Row COUNT is a poor judge of a row read, and on a crate customer it actively lies. Allison's
