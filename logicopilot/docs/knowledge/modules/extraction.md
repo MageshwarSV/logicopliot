@@ -215,6 +215,33 @@ without it**. The crate page's value is already carried by the crate rows; a sid
 value is carried nowhere else. So a description-less page is left out only when the remaining
 pages still reach `ROWS_VALUE_FLOOR` of the printed total.
 
+### A case-breakdown line is not a product
+
+An Allison invoice prints one PRICED line per product and continuation lines under it carrying
+only the case and its case quantity - the same part number, no price, no amount, no
+description. They are not goods. On the job screen each one reads "not found" in every box an
+operator has to fill, and each one would be a line on a declaration. JOB-F48C5F carried **118
+rows of which 44 were these**.
+
+`row_has_money` drops a row that carries neither a unit price nor an amount - **but only for
+a customer whose Tenant Admin rules say they ship returnable crates**, which is what puts case
+breakdowns on an invoice in the first place.
+
+That scope is not caution, it is measured. Applied to everyone the rule would have dropped
+**206 rows belonging to NOKIA**, whose jobs read 100% of their invoices exactly today, and 31
+more belonging to Juniper. Nothing about a row says whether a missing price means a case
+breakdown or a goods line the reader fumbled - only the customer does.
+
+Two further guards:
+
+- **Only a table that HAS a price or amount column is judged.** A Bill of Lading's container
+  rows are numbered like line items and carry neither; dropping those would take the
+  containers off the job.
+- **A line with an amount but no price is always kept.** 59 rows on production are like that,
+  and a line with real value is never thrown away for want of a unit price.
+
+Measured across production: 257 rows go, none of them crates.
+
 ### A row carrying only a tag is padding
 
 The reader pads a table it could not read with rows that hold nothing but a tag. On

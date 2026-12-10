@@ -233,3 +233,23 @@ def test_a_rule_is_found_by_the_name_it_was_written_against():
                           "always_apply": True})()
     assert rules_for([rule], "ALLISON TRANSMISSION INDIA PVT LTD")
     assert not rules_for([rule], "ALLISON TRANSMISSION INDIA (EOU)")
+
+
+def test_the_documents_own_spelling_still_names_the_company():
+    """The crate rules are keyed on the ERP name, which is COMPUTED and does not exist yet
+    while the rows are being read - the document offers only "ALLISON TRANSMISSION INDIA
+    (EOU)". consignee_match_key rightly treats an EOU unit as its own consignee when deciding
+    whose wording goes on a line; that is the wrong test for "do this customer's invoices
+    print case breakdowns", which is a fact about the paperwork."""
+    from app.core.returnable_defaults import names_the_same_company as same
+    key = "ALLISON TRANSMISSION INDIA PVT LTD"
+    assert same("ALLISON TRANSMISSION INDIA (EOU)", key)
+    assert same("ALLISON TRANSMISSION INDIA PVT LTD", key)
+    assert same("Allison Transmission India Pvt. Ltd.", key)
+    # and never somebody else - these are the customers the unscoped rule would have harmed
+    assert not same("NOKIA SOLUTIONS AND NETWORKS INDIA", key)
+    assert not same("JUNIPER NETWORKS SOLUTION INDIA PVT", key)
+    assert not same("TEREX INDIA PRIVATE LIMITED", key)
+    assert not same("FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED", key)
+    assert not same("", key)
+    assert not same("ALLISON", key)          # one word is not a company

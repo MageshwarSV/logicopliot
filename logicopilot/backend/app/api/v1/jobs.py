@@ -53,6 +53,7 @@ from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
     better_rows,
     row_has_content,
+    row_has_money,
     closer_to_total,
     document_total,
     rows_fall_short,
@@ -12108,6 +12109,43 @@ def run_extraction(
                 rows = [r for r in rows if row_has_content(r)]
                 logger.warning("job %s, %s: dropped %d empty row(s) the reader returned",
                                job.reference, tdoc.name, len(_blank))
+            # A CASE-BREAKDOWN LINE IS NOT A PRODUCT, ON AN INVOICE THAT HAS THEM.
+            #
+            # An Allison invoice prints one PRICED line per product and continuation lines
+            # under it carrying only the case and its case quantity - same part number, no
+            # price, no amount, no description. They are not goods, each reads "not found" in
+            # every box the operator must fill, and JOB-F48C5F carried 118 rows of which 44
+            # were these.
+            #
+            # ONLY for a customer whose Tenant Admin rules say they ship returnable crates,
+            # which is what puts case breakdowns on an invoice in the first place. Applied to
+            # everyone it does real damage: measured on production, it would have dropped 206
+            # rows belonging to NOKIA, whose jobs read 100% of their invoices exactly today,
+            # and 31 more belonging to Juniper. The rule is right for the documents it was
+            # written for and wrong for theirs, and nothing about a row says which it is -
+            # only the customer does.
+            # The ERP consignee name is COMPUTED and does not exist yet at this point - the
+            # document offers only its own spelling, "ALLISON TRANSMISSION INDIA (EOU)",
+            # which the crate rules deliberately treat as a different consignee. That caution
+            # is right for choosing whose wording goes on a line and wrong for the only
+            # question here, which is whether this customer's invoices print case breakdowns.
+            _names = [str(extracted.get(_l) or "").strip()
+                      for _l in ("ERP Consignee Name", "consignee_full_name",
+                                 "CONSIGNEE NAME", "Consignee")]
+            _names.append(returnable_defaults.job_consignee(db, job.id) or "")
+            _crate_customer = bool(_returnable_rules) and any(
+                returnable_defaults.names_the_same_company(
+                    _n, getattr(_rule, "consignee_key", "") or "")
+                for _n in _names if _n
+                for _rule in _returnable_rules)
+            if _crate_customer:
+                _unpriced = [r for r in rows if not row_has_money(r)]
+                if _unpriced:
+                    rows = [r for r in rows if row_has_money(r)]
+                    logger.warning(
+                        "job %s, %s: dropped %d line(s) with neither a unit price nor an "
+                        "amount - case breakdowns, not products",
+                        job.reference, tdoc.name, len(_unpriced))
             logger.warning(
                 "multi-value on %s: %d row(s) from %s",
                 tdoc.name, len(rows), "page images" if used_vision else "OCR text",
@@ -12993,14 +13031,24 @@ def _apply_returnable_defaults_late(db: Session, job: Job) -> None:
 def _suggest_importer_for_review(db: Session, job: Job) -> None:
     """A job left for manual review gets the ERP importer, its branch and the branch address
     suggested from the documents (app/core/importer_suggest.py). Not for a job Auto ERP has
-    just sent - that run picks its own values."""
-    db.refresh(job)
-    if job.status != "extracted" or job.auto_erp_submitted:
-        return
-    from app.core.importer_suggest import safe_suggest_importer
+    just sent - that run picks its own values.
 
-    safe_suggest_importer(db, job)
-    # The importer is filled now: the Combined Description takes ITS saved format.
+    The Combined Description is rebuilt with the importer's saved format either way. A re-read
+    puts the importer an earlier pick filled back only AFTER the composites were joined (the
+    corrections are restored at the end of run_extraction), so they come out in the template's
+    own format. MAA/AI/37515 (2026-12-10): Auto ERP had sent it in the morning, it was re-read,
+    nothing rebuilt it because of the Auto ERP skip, and Final Submit sent the ERP the bare
+    invoice descriptions on all 25 lines instead of the Flextronics format. Nothing changes
+    when the lines already hold the importer's format (Auto ERP rebuilds before it sends)."""
+    db.refresh(job)
+    if job.status != "extracted":
+        return
+    if not job.auto_erp_submitted:
+        from app.core.importer_suggest import safe_suggest_importer
+
+        safe_suggest_importer(db, job)
+    # The importer is filled now (suggested just above, or kept from before a re-read): the
+    # Combined Description takes ITS saved format.
     try:
         if rebuild_party_composites(db, job):
             db.commit()
