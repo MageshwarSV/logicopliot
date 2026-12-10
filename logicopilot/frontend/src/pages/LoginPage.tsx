@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, Mail, Sparkles, UserCheck } from "lucide-react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../auth/useAuth";
 import { ROLE_HOME } from "../auth/roleHome";
@@ -129,7 +129,7 @@ export function LoginPage() {
         {/* The standard full logo, centred, on a white card (its dark lettering needs a light background). */}
         <div className="relative flex justify-center">
           <span className="inline-flex rounded-2xl bg-white px-6 py-3 shadow-xl shadow-ink/30">
-            <BrandLogo size={88} />
+            <Link to="/" aria-label="Cargora AI home" className="inline-flex"><BrandLogo size={88} /></Link>
           </span>
         </div>
 
@@ -169,7 +169,7 @@ export function LoginPage() {
       <div className="flex w-full flex-1 items-center justify-center bg-slate-50 p-6 dark:bg-slate-950 lg:w-1/2">
         <div className="w-full max-w-sm">
           <div className="mb-8 flex items-center gap-2.5 lg:hidden">
-            <BrandLogo size={56} />
+            <Link to="/" aria-label="Cargora AI home" className="inline-flex"><BrandLogo size={56} /></Link>
           </div>
 
           <h2 className="text-2xl font-bold tracking-tight text-ink">Welcome back</h2>
