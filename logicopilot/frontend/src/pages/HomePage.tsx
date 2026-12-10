@@ -615,12 +615,16 @@ export function HomePage() {
 
       {/* 9. Customer success */}
       <section id="story" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-24">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-600 via-brand-700 to-ink p-10 text-white sm:p-14">
+        <SectionTitle Icon={Building2} title="Customer Success Story" sub="Proven in real customs operations." />
+        <div className="relative mt-12 overflow-hidden rounded-3xl bg-gradient-to-br from-brand-600 via-brand-700 to-ink p-10 text-white sm:p-14">
           <div className="pointer-events-none absolute -bottom-24 -right-24 h-80 w-80 rounded-full bg-cyan-400/20 blur-3xl" />
           <div className="relative grid gap-10 lg:grid-cols-[1.3fr_1fr] lg:items-center">
             <div>
-              <Eyebrow light><Building2 className="h-3.5 w-3.5" /> Customer success story</Eyebrow>
-              <p className="mt-5 text-3xl font-bold leading-tight sm:text-4xl">Cargora AI is live at 4S Logistics, Chennai.</p>
+              {/* 4S logo (customer's permission needed): frontend/public/customers/4s-logo.png - hidden until the file is there */}
+              <span className="inline-flex rounded-2xl bg-white px-5 py-3 shadow-lg shadow-ink/30">
+                <img src="/customers/4s-logo.png" alt="4S Logisticsolutions" className="h-16 w-auto" onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = "none"; }} />
+              </span>
+              <p className="mt-6 text-3xl font-extrabold leading-tight sm:text-5xl">Cargora AI is live at <span className="text-accent-300">4S Logistics</span>, Chennai.</p>
               <p className="mt-4 max-w-2xl text-white/80">
                 Automating shipment document processing, validation and ERP entry. Connected to Live IMPEX by
                 RPA (UI automation), with no ERP API.
