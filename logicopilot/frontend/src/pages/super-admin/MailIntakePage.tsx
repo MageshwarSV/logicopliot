@@ -340,7 +340,9 @@ export function MailIntakePage() {
       </span>) },
   ];
 
+  const logSlNo = new Map(log.map((l, i) => [l.id, i + 1]));
   const logColumns: Column<api.IntakeLog>[] = [
+    { header: "Sl No", render: (l) => <span className="text-slate-500">{logSlNo.get(l.id)}</span> },
     { header: "When", render: (l) => <span className="whitespace-nowrap text-slate-600">{when(l.created_at)}</span> },
     { header: "Result", render: (l) => <Pill tone={DECISION_TONE[l.decision]}>{DECISION_LABEL[l.decision]}</Pill> },
     { header: "From", render: (l) => <span className="text-slate-600">{l.sender}</span> },
@@ -674,6 +676,7 @@ export function MailIntakePage() {
                       { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
                   <div className="w-64"><Input label="Search subject or sender" value={logQuery} onChange={(e) => setLogQuery(e.target.value)} /></div>
                 </div>
+                <p className="text-sm text-slate-500">{log.length} mail{log.length === 1 ? "" : "s"}{log.length >= 200 ? " (the latest 200)" : ""}</p>
                 <DataTable columns={logColumns} rows={log} keyFor={(l) => l.id} emptyMessage={logPeriod ? "Nothing logged in this period." : "Nothing logged yet - the first check only marks where reading starts."} />
               </div>
             )}
