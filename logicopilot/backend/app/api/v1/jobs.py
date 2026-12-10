@@ -60,6 +60,7 @@ from app.core.extraction import (
     rows_overshoot,
     ROWS_RESCUE_PAGE_BY_PAGE,
     rows_from_turned_pages,
+    drop_crate_table_repeats,
     rows_page_by_page,
     rows_value,
     extract_returnable_rows_from_images,
@@ -11727,6 +11728,18 @@ def run_extraction(
             # reading, exactly as before this whole reconciliation block existed.
             is_standalone_group = len(multi_marks) == 1 and getattr(
                 multi_marks[0], "standalone_multi_value", False)
+            # The returnable-packaging table is read by a call of its own further down -
+            # the only read that knows its columns. The MAIN row read has no idea that table
+            # is special: it is a table of numbered rows on a page, so it returns it as
+            # products and the job carries every crate TWICE, the second copy with the goods
+            # quantity instead of the container count and no description at all - which is
+            # why every box on those rows reads "not found" (JOB-F48C5F: 46 real crate rows
+            # and 46 copies). Reading that table also costs the main read its attention: the
+            # same run returned only 15 of the invoice's ~46 PRODUCT lines.
+            # Kept exactly in step with the crate call's own condition below - if that call is
+            # not going to happen, the main read must still be free to find the crates.
+            _crates_have_their_own_call = bool(
+                image_paths and not is_standalone_group and _returnable_rules)
             # Document AI's own detected table geometry (see docai.py's _table_row_count) - 0
             # when it found no ruled/structured table on this document at all, treated
             # everywhere below as "no signal available", never as "zero rows". Passed into
@@ -11773,7 +11786,8 @@ def run_extraction(
                 if image_paths and not is_standalone_group:
                     vision_rows = _pf_rows_img(
                         image_paths, row_specs, detected_row_count or None,
-                        tenant_id=job.tenant_id, doc_text=ocr_text)
+                        tenant_id=job.tenant_id, doc_text=ocr_text,
+                        skip_crate_table=_crates_have_their_own_call)
                     vision_broken = _row_read_looks_broken(vision_rows, row_labels)
                     text_broken = _row_read_looks_broken(rows, row_labels)
                     # Row counts can agree while the VALUES don't - see _row_sums_disagree for
@@ -11908,7 +11922,8 @@ def run_extraction(
                 # come back with a supplier and a total but no products at all.
                 rows = _pf_rows_img(
                     image_paths, row_specs, detected_row_count or None, model=model_override,
-                    tenant_id=job.tenant_id, doc_text=ocr_text)
+                    tenant_id=job.tenant_id, doc_text=ocr_text,
+                    skip_crate_table=_crates_have_their_own_call)
             if is_standalone_group and multi_marks[0].label_name == "container_number":
                 for r in rows:
                     if r.get("container_number"):
@@ -11953,7 +11968,8 @@ def run_extraction(
                     and (len(image_paths) > 1 or rows_look_thin(rows, row_labels))):
                 again = _pf_rows_img(
                     image_paths, row_specs, detected_row_count or None, model=model_override,
-                    tenant_id=job.tenant_id, doc_text=ocr_text)
+                    tenant_id=job.tenant_id, doc_text=ocr_text,
+                    skip_crate_table=_crates_have_their_own_call)
                 picked = better_rows(again, rows, row_labels)
                 if picked is not rows:
                     logger.warning("job %s, %s: read twice - %d row(s) then %d, keeping the "
@@ -12005,7 +12021,8 @@ def run_extraction(
                         rows_value(rows), printed)
                     by_page = rows_page_by_page(
                         image_paths, row_specs, model=model_override,
-                        tenant_id=job.tenant_id, doc_text=ocr_text, printed_total=printed)
+                        tenant_id=job.tenant_id, doc_text=ocr_text, printed_total=printed,
+                        skip_crate_table=_crates_have_their_own_call)
                     rows = closer_to_total(by_page, rows, extracted)
                 # Say so loudly either way. This is the part that was missing: a half-read
                 # invoice looks exactly like a whole one on the job screen, and that is how 15
@@ -12070,6 +12087,17 @@ def run_extraction(
                     logger.warning("job %s, %s: %d returnable crate row(s) added",
                                    job.reference, tdoc.name, len(_crates))
                     rows = list(rows) + _crates
+                    # Belt and braces behind skip_crate_table above: whatever the reader was
+                    # told, any crate line it STILL returned as a product is dropped here,
+                    # matched on material + unit price + amount. Costs nothing - no call, no
+                    # model - and a document whose crate read came back empty loses nothing,
+                    # because there is then nothing for a row to repeat.
+                    rows, _repeats = drop_crate_table_repeats(rows)
+                    if _repeats:
+                        logger.warning(
+                            "job %s, %s: dropped %d row(s) that repeat the returnable-"
+                            "packaging table - the main read returned it as products too",
+                            job.reference, tdoc.name, _repeats)
 
             # THE OPERATOR SHOULD SEE THE PAGE THE WAY THE READER DID.
             #
