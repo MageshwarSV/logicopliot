@@ -242,6 +242,41 @@ Two further guards:
 
 Measured across production: 257 rows go, none of them crates.
 
+#### The guard may only look at names the document itself carries
+
+This rule worked on SIT and quietly did nothing on production, which is the worst way for a
+guard to be wrong - no error, no log line, just 29 case-breakdown rows still on JOB-F48C5F
+after the fix was deployed.
+
+Every consignee label on these jobs is **computed**: `ERP Consignee Name`,
+`consignee_full_name`, `CONSIGNEE NAME`, `Consignee` are filled by a later pass and carry no
+document, so none of them is in `extracted` at the moment that document's rows are written.
+On SIT a previous run had left the computed values in the database for `job_consignee` to
+find, so the guard matched; production's re-extract clears them first, so there was nothing
+to match.
+
+What the invoice itself carries, at the right moment, is **`shipper`** - "Allison
+Transmission". That is now the first name checked. The crate rule is keyed on the ERP name,
+"ALLISON TRANSMISSION INDIA PVT LTD", so `names_the_same_company` also accepts one name being
+the whole of the start of the other, with a **two-word minimum** so a bare "Allison" never
+counts.
+
+Measured read-only against production before deploying (every job, every document, the names
+the document itself carries and nothing else):
+
+| | documents | rows dropped |
+|---|---|---|
+| guard fires - all Allison | 12 | 45 (29 on JOB-F48C5F, 16 on JOB-2BE49C) |
+| guard quiet, document has unpriced rows | 6 | 0 |
+
+The six left alone are Terex, SEG Automotive, Foxconn (20 of its 434 rows), Juniper, Pact
+Retail and GE Healthcare. Only one crate rule key exists on production, so only one customer
+can ever match.
+
+**When adding a name to this guard, check the label is read off the document and not computed
+afterwards** - a computed label is present on a finished job and absent on a fresh one, which
+makes a test on an already-run job prove nothing.
+
 ### A row carrying only a tag is padding
 
 The reader pads a table it could not read with rows that hold nothing but a tag. On
