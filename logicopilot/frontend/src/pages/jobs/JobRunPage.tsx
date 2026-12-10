@@ -5512,9 +5512,16 @@ function ExtractedField({
   digitsOnly,
   carryToAllRows,
   tariffSearch,
+  soloEdit: soloEditProp,
+  onSoloEditChange,
   id,
   headerExtra,
 }: {
+  /** "Only this line", owned by the product card so the Dump/Document picker on the same card
+   *  shares it - pressing it on either one holds back the carry-across for both. Undefined:
+   *  the box keeps its own. */
+  soloEdit?: boolean;
+  onSoloEditChange?: (on: boolean) => void;
   fv: JobFieldValue;
   readOnly: boolean;
   reload: () => Promise<void>;
@@ -5754,7 +5761,9 @@ function ExtractedField({
   // right for the common invoice, where every line is the same commodity; it is wrong for
   // the one line that differs. Resets whenever the card is re-rendered, because it describes
   // one edit rather than a setting.
-  const [soloEdit, setSoloEdit] = useState(false);
+  const [ownSoloEdit, setOwnSoloEdit] = useState(false);
+  const soloEdit = soloEditProp ?? ownSoloEdit;
+  const toggleSoloEdit = () => (onSoloEditChange ? onSoloEditChange(!soloEdit) : setOwnSoloEdit(!soloEdit));
 
   // A NUMBER field - the admin picked "Number (decimals)" in the wizard, which saves the one
   // shared NUMBER_PATTERN. Recognised here by that pattern rather than by the field's name,
@@ -5827,6 +5836,7 @@ function ExtractedField({
       // (e.g. "FOB") is what was actually saved, so show that immediately rather than make
       // the operator refresh the page to see it.
       if (transformed !== value) setDraft(transformed);
+      setFormatError(null);
       if (carryToAllRows && !soloEdit) {
         // Does its own reload at the end, covering this row too.
         await carryToAllRows(transformed, previous);
@@ -5837,7 +5847,9 @@ function ExtractedField({
       setFailed(true);
       // A save the server refused ON PURPOSE says why (e.g. "MAWB Date can only be filled when
       // MAWB Number has a value") - show that under the box instead of a bare "could not save".
-      if (axios.isAxiosError(err) && err.response?.status === 400
+      // 422 too: a CTH outside the Indian Customs Tariff is refused that way, and the operator
+      // saw only "could not save" with the box still holding the typed code (JOB-34236C).
+      if (axios.isAxiosError(err) && (err.response?.status === 400 || err.response?.status === 422)
           && typeof err.response.data?.detail === "string") {
         setFormatError(err.response.data.detail);
       }
@@ -5852,7 +5864,12 @@ function ExtractedField({
     // of those reached five product lines on JOB-3151A3 before anybody noticed. The box keeps
     // what was typed so the operator can finish it; nothing goes to the database until it is
     // whole. Clearing the box entirely is still allowed.
-    if (digitsOnly && draft !== "" && draft.length !== digitsOnly) return;
+    // Said under the box - quietly keeping a 7-digit "6109200" looked like a save that did not
+    // take (JOB-34236C).
+    if (digitsOnly && draft !== "" && draft.length !== digitsOnly) {
+      setFormatError(`${draft.length} of ${digitsOnly} digits - not saved until all ${digitsOnly} are typed.`);
+      return;
+    }
     await saveValue(draft);
   };
 
@@ -5915,7 +5932,7 @@ function ExtractedField({
         {carryToAllRows && !readOnly && (
           <button
             type="button"
-            onClick={() => setSoloEdit((v) => !v)}
+            onClick={toggleSoloEdit}
             title={
               soloEdit
                 ? "This line only \u2014 every other product keeps its own code"
@@ -6610,10 +6627,15 @@ function DualSourcePicker({
   applyValueToAllRows,
   flagged,
   tariffOn = false,
+  soloEdit: soloEditProp,
+  onSoloEditChange,
 }: {
   /** Indian Customs Tariff on for this template: the code box searches the tariff, and a
    *  code outside it is refused by the server (shown under the box). */
   tariffOn?: boolean;
+  /** "Only this line", shared with the CTH box on the same product card (see ExtractedField). */
+  soloEdit?: boolean;
+  onSoloEditChange?: (on: boolean) => void;
   primary: JobFieldValue;
   other: JobFieldValue | undefined;
   syncTargets: JobFieldValue[];
@@ -6625,7 +6647,9 @@ function DualSourcePicker({
   /** Ripples the choice just made to every OTHER product line's own copy of this same
    *  pairing - see applyPairChoiceToAllRows. Undefined only if this field somehow carries no
    *  custom_field_id of its own (should not happen for a real pairing). */
-  applyToAllRows?: (which: "primary" | "other") => Promise<void>;
+  /** Returns the lines the server left unchanged because the picked code is not in the
+   *  Indian Customs Tariff. */
+  applyToAllRows?: (which: "primary" | "other") => Promise<number[]>;
   /** CTH layout only: carries a typed value to every other product line that has not been
    *  given its own (see commitPrimary). `previous` is what this box held before the edit,
    *  which
@@ -6710,7 +6734,9 @@ function DualSourcePicker({
   //
   // Declared up here, above the `if (!other)` bail-out further down, because it is a hook:
   // behind that return it would be a conditional one.
-  const [soloEdit, setSoloEdit] = useState(false);
+  const [ownSoloEdit, setOwnSoloEdit] = useState(false);
+  const soloEdit = soloEditProp ?? ownSoloEdit;
+  const toggleSoloEdit = () => (onSoloEditChange ? onSoloEditChange(!soloEdit) : setOwnSoloEdit(!soloEdit));
 
   // CTH layout only: follow a value written from ANOTHER product line's box.
   //
@@ -6775,13 +6801,14 @@ function DualSourcePicker({
     setSaving(true);
     try {
       setSelected(which);
+      let skipped: number[] = [];
       // Held back by "only this line": an operator who has said this one product is
       // different means it about WHICH SOURCE is right, as much as about a value they typed.
       if (applyToAllRows && !soloEdit) {
         // ONE request for the whole job, this line included. The bulk pass writes this row
         // exactly as the single calls below would - sending both meant two extra round trips
         // of pure duplication before anything changed on screen.
-        await applyToAllRows(which);
+        skipped = await applyToAllRows(which);
       } else {
         for (const target of syncTargets) {
           await jobsApi.correctFieldValue(target.id, value);
@@ -6793,7 +6820,13 @@ function DualSourcePicker({
       // the database may not have taken, which is exactly how an empty pick looked like it had
       // worked. If the write landed, the derivation agrees and nothing moves.
       setPickedOverride(undefined);
-      setSaveError(null);
+      // A tick refused by the tariff check used to just jump back, with at most a pop-up the
+      // browser may already be blocking (JOB-34236C, Document CTH 61092000). Said on the line.
+      setSaveError(
+        skipped.length
+          ? `Not in the Indian Customs Tariff - left unchanged on line${skipped.length > 1 ? "s" : ""} ${skipped.join(", ")}. Type a tariff code in the CTH box instead.`
+          : null,
+      );
     } catch (err) {
       refused(err);
       setPickedOverride(undefined);
@@ -6818,7 +6851,10 @@ function DualSourcePicker({
     // is an unfinished one - and an unfinished one reached five product lines on JOB-3151A3
     // before anybody noticed. The box keeps what was typed so the operator can finish it;
     // nothing goes to the database until it is whole.
-    if (isCthPairing && primaryDraft !== "" && primaryDraft.length !== CTH_LENGTH) return;
+    if (isCthPairing && primaryDraft !== "" && primaryDraft.length !== CTH_LENGTH) {
+      setSaveError(`${primaryDraft.length} of ${CTH_LENGTH} digits - not saved until all ${CTH_LENGTH} are typed.`);
+      return;
+    }
     setSaving(true);
     try {
       const previous = primaryValue;
@@ -6911,7 +6947,7 @@ function DualSourcePicker({
         {!readOnly && applyToAllRows !== undefined && (
           <button
             type="button"
-            onClick={() => setSoloEdit((v) => !v)}
+            onClick={toggleSoloEdit}
             title={
               soloEdit
                 ? "This line only \u2014 every other product keeps its own code"
@@ -8274,12 +8310,23 @@ function ExtractionReview({
       custom_field_id: customFieldId, mode: "pick", which, set_index: active?.set_index ?? 1,
     });
     await reload();
-    // Indian Customs Tariff: lines whose picked code is not in the tariff were left as they were.
-    const skipped = (r as { not_in_tariff_lines?: number[] } | undefined)?.not_in_tariff_lines;
-    if (skipped?.length) {
-      window.alert(`The picked code is not in the Indian Customs Tariff on line(s) ${skipped.join(", ")} - those lines were not changed. Pick or type a tariff code there.`);
-    }
+    // Indian Customs Tariff: lines whose picked code is not in the tariff were left as they
+    // were. The picker says so on the line that was ticked (see DualSourcePicker.choose).
+    return (r as { not_in_tariff_lines?: number[] } | undefined)?.not_in_tariff_lines ?? [];
   };
+
+  // "Only this line" per product card, shared by its CTH box and its Dump/Document picker.
+  // Each used to keep its own, so pressing it on the picker and then typing in the CTH box
+  // still carried the code to every line (JOB-34236C). Keyed by invoice + line.
+  const [soloLines, setSoloLines] = useState<Set<string>>(() => new Set());
+  const soloKey = (n: number) => `${active?.set_index ?? 1}:${n}`;
+  const setSoloLine = (n: number, on: boolean) =>
+    setSoloLines((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(soloKey(n));
+      else next.delete(soloKey(n));
+      return next;
+    });
 
   // Removing a whole product line - every value read for it, plus its reference-sheet
   // lookups (CTH, RITC). For the rows an extraction finds that are not products at all: a
@@ -9255,6 +9302,8 @@ function ExtractionReview({
                                   Boolean(job.customs_tariff_on)
                                     && (fv.label_name ?? "").trim().toUpperCase() === "CTH"
                                 }
+                                soloEdit={soloLines.has(soloKey(n))}
+                                onSoloEditChange={(on) => setSoloLine(n, on)}
                                 // Typed by hand, the CTH fills every other product line, the
                                 // same way picking Dump/Document above it already does. Only
                                 // this field: every other box on the card describes ONE
@@ -9304,6 +9353,8 @@ function ExtractionReview({
                                   }
                                   applyValueToAllRows={applyCthValueToAllRows}
                                   tariffOn={Boolean(job.customs_tariff_on)}
+                                  soloEdit={soloLines.has(soloKey(n))}
+                                  onSoloEditChange={(on) => setSoloLine(n, on)}
                                   // The CTH field is hidden above when this pairing feeds
                                   // one, so its "mandatory and still blank" state has to
                                   // travel with it - otherwise a job is blocked from

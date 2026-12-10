@@ -79,12 +79,15 @@ On **Required Details Review**:
 - Click into the box, correct it and save. Corrected values turn the "you changed it" colour.
 - Fields with a fixed list (for example a quantity unit) are picked, not typed.
 - A **CTH** is always 8 digits. Typing 4-7 digits offers matching codes from the Indian Customs
-  Tariff when the template uses it.
+  Tariff when the template uses it. A code that is not 8 digits, or not in the tariff, is not
+  saved: the reason shows in red under the box (or under the Dump/Document ticks), and a tick
+  on a code outside the tariff stays unticked.
 
 ## 6. How to work with product lines
 - Each line item appears as its own card (**Product 1**, **Product 2** ...).
 - A CTH typed on one line is carried to every other line that has not been given its own code.
-  Tick **only this line** when this one product is different.
+  Tick **only this line** when this one product is different. It is one switch per product
+  card: pressed on the CTH box or on the Dump/Document picker, it holds back both.
 - **Delete** on a card removes a wrong line (only offered when there is more than one line).
 - Values looked up from the customer's reference sheet sit on the line's own card; job-wide
   lookups are under **Dump Data**.
