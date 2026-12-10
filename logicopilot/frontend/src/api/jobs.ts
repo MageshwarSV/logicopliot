@@ -950,6 +950,8 @@ export interface ErpJobAction {
   state: "running" | "done" | "failed" | null;
   note: string | null;
   at: string | null;
+  /** Files this action has already put on the job ("ERP Checklist" → checklist/ERP_Checklist.pdf). */
+  files: { label: string; file: string }[];
 }
 
 export async function getErpActions(jobId: string): Promise<ErpJobAction[]> {

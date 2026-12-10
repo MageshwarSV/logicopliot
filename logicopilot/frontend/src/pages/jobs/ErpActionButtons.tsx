@@ -1,12 +1,11 @@
-// Job actions: ERP scripts offered as buttons on a finished job ("Get checklist"). Each opens
-// the job in the ERP by its job number and brings something back - a file kept with the job,
-// shown under "Picked from the ERP". See app/core/job_actions.py.
+// Job actions: ERP scripts offered as buttons on a finished job ("Get checklist"), shown beside
+// "Download ERP Excel". Once an action's file is on the job the button becomes "Download <file>";
+// before the job is in the ERP (no ERP job number) nothing shows. See app/core/job_actions.py.
 import axios from "axios";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as jobsApi from "../../api/jobs";
-import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
-import { Card } from "../../components/ui/Card";
+import { DownloadIcon } from "../../components/ui/icons";
 
 interface Props {
   jobId: string;
@@ -14,7 +13,7 @@ interface Props {
   onFinished?: () => void;
 }
 
-export function ErpActionsCard({ jobId, onFinished }: Props) {
+export function ErpActionButtons({ jobId, onFinished }: Props) {
   const [actions, setActions] = useState<jobsApi.ErpJobAction[]>([]);
   const [error, setError] = useState<string | null>(null);
   const wasRunning = useRef(false);
@@ -43,8 +42,6 @@ export function ErpActionsCard({ jobId, onFinished }: Props) {
     return () => window.clearInterval(t);
   }, [anyRunning, load]);
 
-  if (actions.length === 0) return null;
-
   const run = async (a: jobsApi.ErpJobAction) => {
     setError(null);
     try {
@@ -57,34 +54,45 @@ export function ErpActionsCard({ jobId, onFinished }: Props) {
     }
   };
 
+  const shown = actions.filter((a) => a.files.length > 0 || a.available);
+  if (shown.length === 0) return null;
+
   return (
-    <Card className="p-5">
-      <h3 className="mb-1 text-sm font-semibold text-slate-900">From the ERP</h3>
-      <p className="mb-3 text-xs text-slate-500">
-        Opens this job in the ERP by its job number and brings the document back here.
-      </p>
-      {error && <div className="mb-3"><Alert>{error}</Alert></div>}
-      <div className="flex flex-col gap-2">
-        {actions.map((a) => (
-          <div key={a.script_id} className="flex flex-wrap items-center gap-3">
+    <>
+      {shown.map((a) =>
+        a.files.length > 0 ? (
+          a.files.map((f) => (
             <Button
-              size="sm"
+              key={`${a.script_id}:${f.file}`}
+              variant="secondary"
+              onClick={() => window.open(jobsApi.capturedFileUrl(jobId, f.file), "_blank", "noopener")}
+              title={`Download ${f.label} (kept with this job)`}
+              className="whitespace-nowrap"
+            >
+              <DownloadIcon className="h-4 w-4" />
+              Download {f.label.replace(/^ERP\s+/i, "")}
+            </Button>
+          ))
+        ) : (
+          <span key={a.script_id} className="inline-flex flex-col items-end">
+            <Button
+              variant="secondary"
               onClick={() => run(a)}
               isLoading={a.state === "running"}
-              disabled={!a.available || a.state === "running"}
+              disabled={a.state === "running"}
+              title="Fetch it from the ERP by this job's ERP job number"
+              className="whitespace-nowrap"
             >
-              {a.state === "done" ? `${a.label} again` : a.label}
+              {a.state === "running" ? "Getting…" : a.label}
             </Button>
-            <span className="text-xs text-slate-500">
-              {!a.available ? "Available once the job is in the ERP (it has an ERP job number)."
-                : a.state === "running" ? "Running in the ERP…"
-                : a.state === "done" ? `Done${a.note ? ` - ${a.note}` : ""}`
-                : a.state === "failed" ? <span className="text-rose-600">Failed{a.note ? ` - ${a.note}` : ""}</span>
-                : ""}
-            </span>
-          </div>
-        ))}
-      </div>
-    </Card>
+            {(error || a.state === "failed") && (
+              <span className="mt-1 max-w-xs text-right text-xs text-rose-600">
+                {error ?? `Failed${a.note ? ` - ${a.note}` : ""}`}
+              </span>
+            )}
+          </span>
+        ),
+      )}
+    </>
   );
 }

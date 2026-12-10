@@ -34,10 +34,20 @@ def list_actions(
 ) -> list[dict]:
     """The action buttons for this job, each with its last run (running / done / failed)."""
     job = _job(db, job_id, scope, user)
+    cap = job.erp_captured or {}
     out = []
     for s in job_actions.actions_for(db, job):
-        st = (job.erp_captured or {}).get(job_actions.state_key(s.id)) or {}
+        st = cap.get(job_actions.state_key(s.id)) or {}
+        # The files this action's download steps have already put on the job - the screen
+        # offers "Download <name>" instead of the action once they are there.
+        files = []
+        for step in s.steps or []:
+            name = str(step.get("capture_as") or "").strip() if step.get("action") == "download" else ""
+            item = cap.get(name) if name else None
+            if isinstance(item, dict) and item.get("file"):
+                files.append({"label": name, "file": item["file"]})
         out.append({
+            "files": files,
             "script_id": s.id, "label": s.action_label.strip(),
             # Only once the job is in the ERP: an action opens the job there by its number.
             "available": _has_erp_job(job),
