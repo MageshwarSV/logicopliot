@@ -1275,6 +1275,35 @@ def row_has_content(row: dict) -> bool:
     )
 
 
+#: What a line carries its UNIT PRICE in. Imports call it item_unit_price, exports call it
+#: Rate.
+ROW_PRICE_LABELS = ("item_unit_price", "Rate", "unit_price")
+
+
+def row_has_money(row: dict) -> bool:
+    """Is this a line a declaration can be written from, or a case-breakdown line beneath one?
+
+    An Allison invoice prints one priced line per product and then CONTINUATION lines under it
+    carrying only the case and the case quantity - the same part number, no price, no amount,
+    no description. They are not products, and on the job screen each reads "not found" in
+    every box an operator has to fill. JOB-F48C5F carried 118 rows of which 44 were these.
+
+    Only asked of a table that HAS a price or amount column. A Bill of Lading's container rows
+    are numbered like line items and carry neither; dropping those would take the containers
+    off the job, which is the fault delete_job_document_row's comment describes from the other
+    side. Measured on production: 257 rows go, 0 of them crates, and the 59 rows that have an
+    amount but no price all stay - a line with real value is never thrown away for want of a
+    unit price.
+    """
+    priced_table = any(
+        str(k).strip().lower() in {l.lower() for l in ROW_PRICE_LABELS + ROW_AMOUNT_LABELS}
+        for k in (row or {})
+    )
+    if not priced_table:
+        return True
+    return bool(_by_label(row, ROW_PRICE_LABELS) or _by_label(row, ROW_AMOUNT_LABELS))
+
+
 def _money(value) -> float:
     """A printed amount as a number. Anything unreadable is worth nothing, never an error."""
     try:

@@ -325,3 +325,33 @@ def test_the_labels_are_matched_without_regard_to_case():
     assert document_total({"TOTAL_AMOUNT": "500.00"}) == 500.00
     assert document_total({"product value": "500.00"}) == 500.00
     assert document_total({"something else": "500.00"}) == 0.0
+
+
+def test_a_case_breakdown_line_is_not_a_product():
+    """An Allison invoice prints one priced line per product and continuation lines under it
+    carrying only the case and its quantity. JOB-F48C5F had 118 rows of which 44 were these,
+    each reading "not found" in every box an operator must fill."""
+    from app.core.extraction import row_has_money
+    product = {"item_material_code": "29536522", "product_description": "PAN ASSEMBLY-OIL",
+               "item_quantity": "252", "item_unit_price": "31.79", "product_amount": "8011.08"}
+    case_line = {"item_material_code": "29536522", "product_description": None,
+                 "item_quantity": None, "item_unit_price": None, "product_amount": None}
+    assert row_has_money(product)
+    assert not row_has_money(case_line)
+
+
+def test_a_line_with_an_amount_but_no_unit_price_is_kept():
+    """59 rows on production have an amount and no price. A line with real value is never
+    thrown away for want of a unit price."""
+    from app.core.extraction import row_has_money
+    assert row_has_money({"item_unit_price": None, "product_amount": "1024.00"})
+    assert row_has_money({"Rate": None, "Product Amount": "6615.00"})      # export spelling
+
+
+def test_a_table_with_no_price_column_at_all_is_left_alone():
+    """A Bill of Lading's container rows are numbered like line items and carry neither a
+    price nor an amount. Dropping those would take the containers off the job."""
+    from app.core.extraction import row_has_money
+    container = {"container_number": "TEMU1234567", "container_type": "40HC",
+                 "ContainerTypeCode": "42G1"}
+    assert row_has_money(container)

@@ -53,6 +53,7 @@ from app.core.system_settings import get_extraction_engine, is_extraction_paused
 from app.core.extraction import (
     better_rows,
     row_has_content,
+    row_has_money,
     closer_to_total,
     document_total,
     rows_fall_short,
@@ -12108,6 +12109,19 @@ def run_extraction(
                 rows = [r for r in rows if row_has_content(r)]
                 logger.warning("job %s, %s: dropped %d empty row(s) the reader returned",
                                job.reference, tdoc.name, len(_blank))
+            # A CASE-BREAKDOWN LINE IS NOT A PRODUCT. An Allison invoice prints one priced
+            # line per product and continuation lines under it carrying only the case and its
+            # quantity - same part number, no price, no amount, no description. They are not
+            # goods, and each one reads "not found" in every box the operator has to fill.
+            # JOB-F48C5F carried 118 rows of which 44 were these. Only tables that HAVE a
+            # price or amount column are judged, so a Bill of Lading's container rows are
+            # untouched, and a line with an amount but no price is always kept.
+            _unpriced = [r for r in rows if not row_has_money(r)]
+            if _unpriced:
+                rows = [r for r in rows if row_has_money(r)]
+                logger.warning("job %s, %s: dropped %d line(s) with neither a unit price nor "
+                               "an amount - case breakdowns, not products",
+                               job.reference, tdoc.name, len(_unpriced))
             logger.warning(
                 "multi-value on %s: %d row(s) from %s",
                 tdoc.name, len(rows), "page images" if used_vision else "OCR text",
