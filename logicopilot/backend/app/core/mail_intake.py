@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 HEADER_FIELDS = "BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID DATE)]"
 BATCH = 40                 # mails per IMAP fetch (big batches time out on Zoho)
 MAX_PER_CHECK = 400        # never more than this many mails in one check of one source
+MAX_PREVIEW = 500          # matching mails listed by "Test on past days" (the Email Preview tab)
 _scheduler_started = False
 _check_lock = threading.Lock()
 
@@ -65,6 +66,16 @@ class RuleView:
     senders_blocked: list[str]
     destination_email: str = ""
     destination_mailbox_id: str | None = None
+    to_contains: tuple = ()
+    body_contains: tuple = ()
+    has_attachment: bool = False
+    attachment_name_contains: tuple = ()
+    attachment_types: tuple = ()
+
+    @property
+    def needs_full(self) -> bool:
+        """True when the rule looks inside the mail (body / attachments) - then the whole mail is read."""
+        return bool(self.body_contains or self.has_attachment or self.attachment_name_contains or self.attachment_types)
 
 
 def rule_view(rule, destination_email: str = "") -> RuleView:
@@ -73,11 +84,49 @@ def rule_view(rule, destination_email: str = "") -> RuleView:
                     senders_allowed=[s.strip().lower() for s in (rule.senders_allowed or []) if s and s.strip()],
                     senders_blocked=[s.strip().lower() for s in (rule.senders_blocked or []) if s and s.strip()],
                     destination_email=destination_email,
-                    destination_mailbox_id=getattr(rule, "destination_mailbox_id", None))
+                    destination_mailbox_id=getattr(rule, "destination_mailbox_id", None),
+                    to_contains=tuple(x.strip().lower() for x in (getattr(rule, "to_contains", None) or []) if x and x.strip()),
+                    body_contains=tuple(_words(getattr(rule, "body_contains", None))),
+                    has_attachment=bool(getattr(rule, "has_attachment", False)),
+                    attachment_name_contains=tuple(x.strip().lower() for x in (getattr(rule, "attachment_name_contains", None) or [])
+                                                   if x and x.strip()),
+                    attachment_types=tuple(x for x in (getattr(rule, "attachment_types", None) or []) if x))
 
 
-def check_rule(rule: RuleView, sender: str, subject: str) -> tuple[bool, str]:
-    """(matches, why). Why is plain words for the log: what made it match, or the first thing that did not."""
+def mail_parts(raw: bytes) -> dict:
+    """What the body / attachment conditions look at: the body words (plain text, else the HTML's text) and
+    each attachment's file name and kind."""
+    from app.models.mail_intake import ATTACHMENT_TYPES
+
+    m = email.message_from_bytes(raw)
+    body, html, files = "", "", []
+    for part in m.walk():
+        if part.is_multipart():
+            continue
+        name = part.get_filename()
+        disp = (part.get("Content-Disposition") or "").lower()
+        if name or "attachment" in disp:
+            n = _dec(name or "").lower()
+            kind = next((k for k, ends in ATTACHMENT_TYPES.items() if n.endswith(ends)), "")
+            if not kind and part.get_content_type() == "application/pdf":
+                kind = "pdf"
+            files.append((n, kind))
+            continue
+        try:
+            text = (part.get_payload(decode=True) or b"").decode(part.get_content_charset() or "utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            text = ""
+        if part.get_content_type() == "text/plain" and not body:
+            body = text
+        elif part.get_content_type() == "text/html" and not html:
+            html = re.sub(r"<[^>]+>", " ", text)
+    return {"body": _norm(body or html)[:20000], "files": files}
+
+
+def check_rule(rule: RuleView, sender: str, subject: str, to: list | None = None, full=None) -> tuple[bool, str]:
+    """(matches, why). Why is plain words for the log: what made it match, or the first thing that did not.
+    Cheap checks first (subject, sender, to / cc); `full()` - the whole mail, read once and only when needed -
+    for a rule that looks at the body or the attachments."""
     s, frm = _norm(subject), (sender or "").lower()
     for w in rule.never_if:
         if w in s:
@@ -90,22 +139,42 @@ def check_rule(rule: RuleView, sender: str, subject: str) -> tuple[bool, str]:
     for w in rule.must_contain:
         if w not in s:
             return False, f'subject lacks "{w}"'
+    hit = None
     if rule.any_of:
         hit = next((w for w in rule.any_of if w in s), None)
         if hit is None:
             return False, "subject has none of: " + ", ".join(rule.any_of)
-        return True, f'matched "{hit}"' + (f' + {", ".join(rule.must_contain)}' if rule.must_contain else "")
-    return True, "matched" + (f' {", ".join(rule.must_contain)}' if rule.must_contain else "")
+    if rule.to_contains:
+        tos = " ".join(a.lower() for a in (to or []))
+        if not any(t in tos for t in rule.to_contains):
+            return False, "not sent to: " + ", ".join(rule.to_contains)
+    if rule.needs_full:
+        parts = full() if full else None
+        if parts is None:
+            return False, "the mail could not be read"
+        for w in rule.body_contains:
+            if w not in parts["body"]:
+                return False, f'body lacks "{w}"'
+        files = parts["files"]
+        if rule.has_attachment and not files:
+            return False, "no attachment"
+        if rule.attachment_name_contains and not any(n in f for f, _ in files for n in rule.attachment_name_contains):
+            return False, "no attachment named: " + ", ".join(rule.attachment_name_contains)
+        if rule.attachment_types and not any(k in rule.attachment_types for _, k in files):
+            return False, "no attachment of type: " + ", ".join(rule.attachment_types)
+    why = (f'matched "{hit}"' if hit else "matched") + (f' + {", ".join(rule.must_contain)}' if rule.must_contain else "")
+    return True, why
 
 
-def first_match(rules: list[RuleView], sender: str, subject: str, own_addresses: set[str]) -> tuple[RuleView | None, str]:
+def first_match(rules: list[RuleView], sender: str, subject: str, own_addresses: set[str],
+                to: list | None = None, full=None) -> tuple[RuleView | None, str]:
     """The first rule (already in priority order) that matches - or None and the closest reason."""
     frm = (sender or "").lower()
     if frm in own_addresses:
         return None, "sent from a Cargora mailbox (never sent round again)"
     reasons = []
     for r in rules:
-        ok, why = check_rule(r, sender, subject)
+        ok, why = check_rule(r, sender, subject, to, full)
         if ok:
             return r, why
         reasons.append(f"{r.name}: {why}")
@@ -157,6 +226,35 @@ def _fetch_headers(conn, uids: list[int]) -> dict[int, dict]:
     return out
 
 
+def _aware(t: datetime | None) -> datetime | None:
+    return t.replace(tzinfo=t.tzinfo or timezone.utc) if t else None
+
+
+def _first_uid_from(conn, start: datetime) -> int | None:
+    """The first mail (UID) that arrived at or after `start`, or None when none has yet. The server's own
+    arrival time (INTERNALDATE) decides; SEARCH SINCE is by date only, so a day earlier is asked for."""
+    since = (start - timedelta(days=1)).strftime("%d-%b-%Y")
+    typ, data = conn.uid("SEARCH", None, "SINCE", since)
+    uids = sorted(int(x) for x in (data[0].split() if typ == "OK" and data and data[0] else []))
+    for i in range(0, len(uids), BATCH):
+        chunk = ",".join(str(u) for u in uids[i:i + BATCH])
+        typ, got = conn.uid("FETCH", chunk, "(UID INTERNALDATE)")
+        if typ != "OK":
+            raise RuntimeError(f"could not read arrival times ({typ})")
+        times: list[tuple[int, datetime]] = []
+        for part in got or []:
+            line = part[0] if isinstance(part, tuple) else part
+            if not isinstance(line, bytes):
+                continue
+            m, tt = re.search(rb"UID (\d+)", line), imaplib.Internaldate2tuple(line)
+            if m and tt:
+                times.append((int(m.group(1)), datetime.fromtimestamp(time.mktime(tt), tz=timezone.utc)))
+        for uid, at in sorted(times):
+            if at >= start:
+                return uid
+    return None
+
+
 def _fetch_full(conn, uid: int) -> bytes:
     typ, data = conn.uid("FETCH", str(uid), "(BODY.PEEK[])")     # PEEK: the source stays unread
     for part in data or []:
@@ -188,6 +286,39 @@ def _rules_for(db: Session, source) -> list[RuleView]:
     return [rule_view(r, boxes[r.destination_mailbox_id].email if r.destination_mailbox_id in boxes else "") for r in rows]
 
 
+def rules_hash(db: Session, source) -> str:
+    """A fingerprint of the active rules with their destinations: what an approval approves."""
+    import hashlib
+    import json
+
+    from app.models.mail_intake import MailIntakeRule
+
+    rows = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source.id, MailIntakeRule.active.is_(True))
+            .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
+    keys = ("destination_mailbox_id", "must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
+            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority")
+    data = [{k: getattr(r, k, None) for k in keys} for r in rows]
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def approval_state(db: Session, source) -> str:
+    """approved (the current rules were approved), changed (approved, then a rule changed), none (never
+    approved), legacy (On from before approvals existed - allowed until a rule changes)."""
+    if source.approved_hash is None:
+        return "legacy" if source.mode == "on" and source.approved_at is None else "none"
+    return "approved" if source.approved_hash == rules_hash(db, source) else "changed"
+
+
+def after_rule_change(db: Session, source) -> bool:
+    """A rule of this mailbox was added, changed or removed: an On mailbox whose rules no longer match the
+    approval goes back to Watch only. Returns True when it did."""
+    if source.mode == "on" and source.approved_hash != rules_hash(db, source):
+        source.mode = "watch"
+        db.commit()
+        return True
+    return False
+
+
 def _own_addresses(db: Session) -> set[str]:
     from app.models.connected_mailbox import ConnectedMailbox
 
@@ -217,12 +348,20 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
         all_uids = [int(x) for x in (data[0].split() if data and data[0] else [])]
         newest = max(all_uids) if all_uids else 0
         if source.last_uid is None or (validity and source.uid_validity and validity != source.uid_validity):
-            # first check (or the folder was rebuilt): start from now - old mail is never sent
-            source.last_uid, source.uid_validity = newest, validity
+            # first check (or the folder was rebuilt, or a new start time): from the start date and time
+            # when one is set, else from now - mail before it is never sent
+            start = _aware(source.start_from)
+            first = _first_uid_from(conn, start) if start and start <= _now() else None
+            source.last_uid = (first - 1) if first else newest
+            source.uid_validity = validity
             source.last_check_at, source.last_error = _now(), None
             db.commit()
-            return {**counts, "started_at_uid": newest}
+            if not first:
+                return {**counts, "started_at_uid": newest}
+            all_uids = [u for u in all_uids if u >= first]      # and read them now
         source.uid_validity = validity or source.uid_validity
+        # copies only with an approval of today's rules (or an On mailbox from before approvals existed)
+        forwarding_ok = approval_state(db, source) in ("approved", "legacy")
         todo = [u for u in all_uids if u > (source.last_uid or 0)][:MAX_PER_CHECK]
         if not todo:
             source.last_check_at, source.last_error = _now(), None
@@ -240,7 +379,18 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 source.last_uid = uid
                 continue
             counts["looked"] += 1
-            rule, why = first_match(rules, h["sender"], h["subject"], own)
+            cache: dict = {}
+
+            def full(_uid=uid, _c=cache):
+                if "parts" not in _c:
+                    try:
+                        _c["raw"] = _fetch_full(conn, _uid)
+                        _c["parts"] = mail_parts(_c["raw"])
+                    except Exception:  # noqa: BLE001 - the rule then simply does not match
+                        _c["parts"] = None
+                return _c["parts"]
+
+            rule, why = first_match(rules, h["sender"], h["subject"], own, h.get("to"), full)
             log = MailIntakeLog(tenant_id=source.tenant_id, source_id=source.id, message_id=mid, uid=uid,
                                 sender=h["sender"][:320], subject=h["subject"][:500], created_at=_now(),
                                 rule_id=rule.id if rule else None, rule_name=rule.name if rule else "",
@@ -248,12 +398,12 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             if rule is None:
                 log.decision = "skipped"
                 counts["skipped"] += 1
-            elif source.mode != "on":
+            elif source.mode != "on" or not forwarding_ok:
                 log.decision = "watch"
                 counts["watch"] += 1
             else:
                 try:
-                    raw = _fetch_full(conn, uid)
+                    raw = cache.get("raw") or _fetch_full(conn, uid)
                     box = db.get(ConnectedMailbox, rule.destination_mailbox_id)
                     if box is None:
                         raise RuntimeError("the destination Cargora mailbox is no longer connected")
@@ -331,7 +481,10 @@ def run_all(db: Session) -> list[dict]:
     def due(src) -> bool:
         """Checked again once its own interval has passed since the last check (a small 20 s slack, so a
         check that ran a little late is not pushed a whole extra round)."""
-        if src.last_check_at is None:
+        start = _aware(src.start_from)
+        if start and start > now:
+            return False                    # its start date and time has not come yet
+        if src.last_check_at is None or src.last_uid is None:
             return True
         every = src.check_every_minutes or default_every
         last = src.last_check_at if src.last_check_at.tzinfo else src.last_check_at.replace(tzinfo=timezone.utc)
@@ -413,7 +566,7 @@ def test_source(db: Session, source, days: int = 30, *, connect=None) -> dict:
     conn = (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source)
     result: dict = {"days": days, "at": _now().isoformat(), "inbox": 0, "would_forward": 0, "by_rule": {},
                     "examples_forward": [], "examples_skipped_close": [], "manual": 0, "manual_caught": 0,
-                    "manual_missed": [], "forward_not_manual": 0}
+                    "manual_missed": [], "forward_not_manual": 0, "matches": []}
     try:
         conn.select(source.folder or "INBOX", readonly=True)
         typ, data = conn.uid("SEARCH", None, "SINCE", since)
@@ -421,14 +574,27 @@ def test_source(db: Session, source, days: int = 30, *, connect=None) -> dict:
         heads = _fetch_headers(conn, uids)
         result["inbox"] = len(heads)
         hit_keys = set()
-        for h in heads.values():
-            rule, why = first_match(rules, h["sender"], h["subject"], own)
+        for uid, h in sorted(heads.items(), reverse=True):
+            cache: dict = {}
+
+            def full(_uid=uid, _c=cache):
+                if "parts" not in _c:
+                    try:
+                        _c["parts"] = mail_parts(_fetch_full(conn, _uid))
+                    except Exception:  # noqa: BLE001
+                        _c["parts"] = None
+                return _c["parts"]
+
+            rule, why = first_match(rules, h["sender"], h["subject"], own, h.get("to"), full)
             if rule:
                 result["would_forward"] += 1
                 result["by_rule"][rule.name] = result["by_rule"].get(rule.name, 0) + 1
                 hit_keys.add(_subject_key(h["subject"]))
                 if len(result["examples_forward"]) < 15:
                     result["examples_forward"].append({"sender": h["sender"], "subject": h["subject"][:160], "rule": rule.name})
+                if len(result["matches"]) < MAX_PREVIEW:
+                    result["matches"].append({"date": h.get("date", "")[:40], "sender": h["sender"], "subject": h["subject"][:200],
+                                              "rule": rule.name, "destination": rule.destination_email})
             elif any(w in _norm(h["subject"]) for r in rules for w in (r.any_of or r.must_contain)[:4]) \
                     and len(result["examples_skipped_close"]) < 15:
                 result["examples_skipped_close"].append({"sender": h["sender"], "subject": h["subject"][:160], "why": why[:200]})

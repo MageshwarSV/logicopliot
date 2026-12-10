@@ -203,8 +203,10 @@ def test_api_super_admin_only_and_rules(client, db_session, setup, monkeypatch):
     assert ok.status_code == 201 and ok.json()["any_of"] == ["//PRE-ALERT//"]
     assert ok.json()["destination_email"] == "cargora.airimport@4s.com"
     assert len(client.get("/api/v1/mail-intake/rules", params={"source_id": src.id}).json()) == 2
-    # mode switch
-    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "on"}).json()["mode"] == "on"
+    # mode switch: On needs an approval of today's rules
+    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "on"}).status_code == 409
+    ap = client.post(f"/api/v1/mail-intake/sources/{src.id}/approve")
+    assert ap.status_code == 200 and ap.json()["mode"] == "on" and ap.json()["approval"] == "approved"
     assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "loud"}).status_code == 422
     # Cargora's own mailbox cannot be a source
     monkeypatch.setattr("app.api.v1.users._detect_and_verify_mailbox", lambda e, p: ("zoho", "imap.zoho.in"))
@@ -261,7 +263,7 @@ def test_each_mailbox_on_its_own_interval(client, db_session, setup, monkeypatch
     t, _, src = setup
     seen = []
     monkeypatch.setattr(mi, "check_source", lambda db, s, **k: seen.append(s.email) or {"looked": 0})
-    src.check_every_minutes = 10
+    src.check_every_minutes, src.last_uid = 10, 5          # already started (a new one is checked at once)
     src.last_check_at = datetime.now(timezone.utc) - timedelta(minutes=6)
     db_session.commit()
     mi.run_all(db_session)
@@ -277,3 +279,108 @@ def test_each_mailbox_on_its_own_interval(client, db_session, setup, monkeypatch
     assert r.status_code == 200 and r.json()["check_every_minutes"] == 5
     assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"check_every_minutes": 7}).status_code == 422
     assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"check_every_minutes": 0}).json()["check_every_minutes"] is None
+
+
+# --------------------------------------------------------------------------- start date and time
+
+class TimedIMAP(FakeIMAP):
+    """FakeIMAP with an arrival time per UID (INTERNALDATE), for the start date and time."""
+
+    def __init__(self, mails, arrived, **kw):
+        super().__init__(mails, **kw)
+        self.arrived = arrived            # {uid: datetime}
+
+    def uid(self, cmd, *args):
+        if cmd.upper() == "FETCH" and args[1] == "(UID INTERNALDATE)":
+            import imaplib
+            out = [f'{u} (UID {u} INTERNALDATE "{imaplib.Time2Internaldate(self.arrived[u].timestamp())[1:-1]}")'.encode()
+                   for u in [int(x) for x in args[0].split(",")] if u in self.arrived]
+            return "OK", out
+        return super().uid(cmd, *args)
+
+
+def test_start_from_copies_mail_from_that_moment_only(db_session, setup):
+    from datetime import datetime, timedelta, timezone
+
+    _, _, src = setup
+    now = datetime.now(timezone.utc)
+    src.mode, src.start_from = "on", now - timedelta(hours=2)
+    db_session.commit()
+    mails = {1: FORWARD[0], 2: FORWARD[1], 3: FORWARD[2]}
+    arrived = {1: now - timedelta(hours=5), 2: now - timedelta(hours=1), 3: now - timedelta(minutes=10)}
+    source, dest = TimedIMAP(mails, arrived), FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 2 and len(dest.appended) == 2           # 2 and 3; mail 1 is before the start
+    assert src.last_uid == 3 and source.changes == []
+
+
+def test_future_start_waits_and_moving_it_reads_again_once(client, db_session, setup, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    t, _, src = setup
+    src.start_from = datetime.now(timezone.utc) + timedelta(hours=3)
+    db_session.commit()
+    seen = []
+    monkeypatch.setattr(mi, "check_source", lambda db, s, **k: seen.append(s.email) or {"looked": 0})
+    mi.run_all(db_session)
+    assert seen == []                                                  # not started yet
+
+    make_user(db_session, role=SUPER_ADMIN, email="sa4@example.com")
+    assert login(client, "sa4@example.com").status_code == 200
+    src.last_uid = 9
+    db_session.commit()
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    r = client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"start_from": past})
+    assert r.status_code == 200 and r.json()["start_from"]
+    db_session.expire_all()
+    assert db_session.get(MailIntakeSource, src.id).last_uid is None   # reads again from the new start
+    r = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "bad@4s.com", "app_password": "x", "mode": "nope"})
+    assert r.status_code == 422
+
+
+
+# --------------------------------------------------------------------------- approval, more filters, preview
+
+def test_rule_change_after_approval_goes_back_to_watch(client, db_session, setup):
+    t, box, src = setup
+    make_user(db_session, role=SUPER_ADMIN, email="sa5@example.com", full_name="Asha")
+    assert login(client, "sa5@example.com").status_code == 200
+    summary = client.get(f"/api/v1/mail-intake/sources/{src.id}/approval").json()
+    assert summary["state"] == "none" and summary["rules"][0]["destination_email"] == "cargora.airimport@4s.com"
+    assert client.post(f"/api/v1/mail-intake/sources/{src.id}/approve").json()["approved_by"] == "Asha"
+    rule = db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).first()
+    client.patch(f"/api/v1/mail-intake/rules/{rule.id}", json={"any_of": ["PRE ALERT"]})
+    db_session.expire_all()
+    s = db_session.get(MailIntakeSource, src.id)
+    assert s.mode == "watch" and mi.approval_state(db_session, s) == "changed"
+
+
+def test_body_and_attachment_conditions():
+    raw = (b"From: a@agent.com\r\nTo: airimport@4s.com\r\nSubject: NOKIA PRE ALERT\r\nMIME-Version: 1.0\r\n"
+           b"Content-Type: multipart/mixed; boundary=X\r\n\r\n--X\r\nContent-Type: text/plain\r\n\r\nPlease find HAWB 123\r\n"
+           b"--X\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"Invoice 77.pdf\"\r\n\r\n%PDF\r\n--X--\r\n")
+    parts = mi.mail_parts(raw)
+    assert "HAWB 123" in parts["body"] and parts["files"] == [("invoice 77.pdf", "pdf")]
+
+    class R:
+        name, must_contain, any_of, never_if, senders_allowed, senders_blocked = "r", ["NOKIA"], [], [], [], []
+        to_contains, body_contains, has_attachment = ["airimport@"], ["hawb"], True
+        attachment_name_contains, attachment_types = ["invoice"], ["pdf"]
+    rule = mi.rule_view(R())
+    ok, _ = mi.check_rule(rule, "a@agent.com", "NOKIA PRE ALERT", ["airimport@4s.com"], lambda: parts)
+    assert ok
+    R.attachment_types = ["excel"]
+    ok, why = mi.check_rule(mi.rule_view(R()), "a@agent.com", "NOKIA PRE ALERT", ["airimport@4s.com"], lambda: parts)
+    assert not ok and "type" in why
+    # a subject that already fails never reads the whole mail
+    read = []
+    ok, _ = mi.check_rule(mi.rule_view(R()), "a@agent.com", "HELLO", [], lambda: read.append(1) or parts)
+    assert not ok and read == []
+
+
+def test_preview_lists_every_matching_mail(db_session, setup):
+    _, _, src = setup
+    fake = FakeIMAP({1: FORWARD[0], 2: SKIP[0], 3: FORWARD[1]})
+    res = mi.test_source(db_session, src, days=7, connect=lambda s: fake)
+    assert res["would_forward"] == 2 and len(res["matches"]) == 2
+    assert res["matches"][0]["destination"] == "cargora.airimport@4s.com" and res["matches"][0]["rule"] == "Nokia air"

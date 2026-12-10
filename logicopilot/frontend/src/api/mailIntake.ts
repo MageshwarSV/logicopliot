@@ -18,6 +18,8 @@ export interface IntakeTest {
   forward_not_manual?: number;
   examples_forward?: { sender: string; subject: string; rule: string }[];
   examples_skipped_close?: { sender: string; subject: string; why: string }[];
+  /** Every mail the rules would forward (up to 500), newest first - the Email Preview. */
+  matches?: { date: string; sender: string; subject: string; rule: string; destination: string }[];
 }
 
 export interface IntakeSource {
@@ -31,6 +33,12 @@ export interface IntakeSource {
   last_check_at: string | null;
   /** How often this mailbox is checked, in minutes; null = the server's default. */
   check_every_minutes: number | null;
+  /** Mail before this moment is never copied; null = from the first check. */
+  start_from: string | null;
+  /** Forwarding approval: approved (today's rules), changed (a rule changed since), none, legacy (On before approvals). */
+  approval: "approved" | "changed" | "none" | "legacy";
+  approved_at: string | null;
+  approved_by: string;
   last_forward_at: string | null;
   last_error: string | null;
   last_test: IntakeTest | null;
@@ -50,9 +58,16 @@ export interface IntakeRule {
   never_if: string[];
   senders_allowed: string[];
   senders_blocked: string[];
+  to_contains: string[] | null;
+  body_contains: string[] | null;
+  has_attachment: boolean;
+  attachment_name_contains: string[] | null;
+  attachment_types: string[] | null;
   priority: number;
   active: boolean;
 }
+
+export const ATTACHMENT_TYPES = ["pdf", "excel", "word", "image", "zip"] as const;
 
 export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email">;
 
@@ -73,11 +88,13 @@ export async function listSources(tenantId?: string): Promise<IntakeSource[]> {
   const { data } = await apiClient.get<IntakeSource[]>("/mail-intake/sources", { params: tenantId ? { tenant_id: tenantId } : {} });
   return data;
 }
-export async function addSource(tenantId: string, email: string, appPassword: string): Promise<IntakeSource> {
-  const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword });
+export async function addSource(tenantId: string, email: string, appPassword: string,
+  opts: { mode?: IntakeMode; check_every_minutes?: number; start_from?: string | null } = {}): Promise<IntakeSource> {
+  const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword, ...opts });
   return data;
 }
-export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string; check_every_minutes?: number }): Promise<IntakeSource> {
+export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
+  start_from?: string; clear_start?: boolean }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;
 }
@@ -121,4 +138,20 @@ export async function getSwitch(): Promise<IntakeSwitch> {
 
 export async function setSwitch(on: boolean): Promise<IntakeSwitch> {
   return (await apiClient.put<IntakeSwitch>("/mail-intake/switch", { on })).data;
+}
+
+export interface IntakeApproval {
+  source: string; mode: IntakeMode; start_from: string | null; check_every_minutes: number | null;
+  state: IntakeSource["approval"]; approved_at: string | null; approved_by: string;
+  rules: IntakeRule[];
+  test: { at: string; days: number; inbox: number; would_forward: number; manual: number; manual_caught: number; forward_not_manual: number } | null;
+}
+
+export async function getApproval(id: string): Promise<IntakeApproval> {
+  return (await apiClient.get<IntakeApproval>(`/mail-intake/sources/${id}/approval`)).data;
+}
+
+/** Approve today's rules and switch the mailbox On. */
+export async function approve(id: string): Promise<IntakeSource> {
+  return (await apiClient.post<IntakeSource>(`/mail-intake/sources/${id}/approve`)).data;
 }
