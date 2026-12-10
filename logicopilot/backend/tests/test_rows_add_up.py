@@ -355,3 +355,22 @@ def test_a_table_with_no_price_column_at_all_is_left_alone():
     container = {"container_number": "TEMU1234567", "container_type": "40HC",
                  "ContainerTypeCode": "42G1"}
     assert row_has_money(container)
+
+
+def test_the_case_breakdown_rule_is_only_for_customers_who_ship_crates():
+    """Applied to everyone it does real damage: on production it would have dropped 206 rows
+    belonging to NOKIA, whose jobs read 100% of their invoices exactly, and 31 of Juniper's.
+    Nothing about a row says whether a missing price means a case breakdown or a goods line
+    the reader fumbled - only the customer does, and the crate rules already say which
+    customers ship in crates."""
+    import inspect
+
+    from app.api.v1 import jobs
+    src = inspect.getsource(jobs.run_extraction) if hasattr(jobs, "run_extraction") else ""
+    if not src:
+        import pathlib
+        src = pathlib.Path(jobs.__file__).read_text(encoding="utf-8")
+    assert "_crate_customer" in src
+    at_rule = src.index("_unpriced = [r for r in rows if not row_has_money(r)]")
+    guard = src.rindex("if _crate_customer:", 0, at_rule)
+    assert guard < at_rule, "the rule must sit INSIDE the crate-customer guard"

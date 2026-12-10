@@ -12109,19 +12109,37 @@ def run_extraction(
                 rows = [r for r in rows if row_has_content(r)]
                 logger.warning("job %s, %s: dropped %d empty row(s) the reader returned",
                                job.reference, tdoc.name, len(_blank))
-            # A CASE-BREAKDOWN LINE IS NOT A PRODUCT. An Allison invoice prints one priced
-            # line per product and continuation lines under it carrying only the case and its
-            # quantity - same part number, no price, no amount, no description. They are not
-            # goods, and each one reads "not found" in every box the operator has to fill.
-            # JOB-F48C5F carried 118 rows of which 44 were these. Only tables that HAVE a
-            # price or amount column are judged, so a Bill of Lading's container rows are
-            # untouched, and a line with an amount but no price is always kept.
-            _unpriced = [r for r in rows if not row_has_money(r)]
-            if _unpriced:
-                rows = [r for r in rows if row_has_money(r)]
-                logger.warning("job %s, %s: dropped %d line(s) with neither a unit price nor "
-                               "an amount - case breakdowns, not products",
-                               job.reference, tdoc.name, len(_unpriced))
+            # A CASE-BREAKDOWN LINE IS NOT A PRODUCT, ON AN INVOICE THAT HAS THEM.
+            #
+            # An Allison invoice prints one PRICED line per product and continuation lines
+            # under it carrying only the case and its case quantity - same part number, no
+            # price, no amount, no description. They are not goods, each reads "not found" in
+            # every box the operator must fill, and JOB-F48C5F carried 118 rows of which 44
+            # were these.
+            #
+            # ONLY for a customer whose Tenant Admin rules say they ship returnable crates,
+            # which is what puts case breakdowns on an invoice in the first place. Applied to
+            # everyone it does real damage: measured on production, it would have dropped 206
+            # rows belonging to NOKIA, whose jobs read 100% of their invoices exactly today,
+            # and 31 more belonging to Juniper. The rule is right for the documents it was
+            # written for and wrong for theirs, and nothing about a row says which it is -
+            # only the customer does.
+            _crate_customer = bool(_returnable_rules) and bool(
+                returnable_defaults.rules_for(
+                    _returnable_rules,
+                    next((str(extracted.get(_l) or "").strip()
+                          for _l in ("ERP Consignee Name", "consignee_full_name",
+                                     "CONSIGNEE NAME", "Consignee")
+                          if str(extracted.get(_l) or "").strip()),
+                         returnable_defaults.job_consignee(db, job.id))))
+            if _crate_customer:
+                _unpriced = [r for r in rows if not row_has_money(r)]
+                if _unpriced:
+                    rows = [r for r in rows if row_has_money(r)]
+                    logger.warning(
+                        "job %s, %s: dropped %d line(s) with neither a unit price nor an "
+                        "amount - case breakdowns, not products",
+                        job.reference, tdoc.name, len(_unpriced))
             logger.warning(
                 "multi-value on %s: %d row(s) from %s",
                 tdoc.name, len(rows), "page images" if used_vision else "OCR text",

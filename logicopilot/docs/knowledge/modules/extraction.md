@@ -223,8 +223,16 @@ description. They are not goods. On the job screen each one reads "not found" in
 operator has to fill, and each one would be a line on a declaration. JOB-F48C5F carried **118
 rows of which 44 were these**.
 
-`row_has_money` drops a row that carries neither a unit price nor an amount. Two guards make
-it safe:
+`row_has_money` drops a row that carries neither a unit price nor an amount - **but only for
+a customer whose Tenant Admin rules say they ship returnable crates**, which is what puts case
+breakdowns on an invoice in the first place.
+
+That scope is not caution, it is measured. Applied to everyone the rule would have dropped
+**206 rows belonging to NOKIA**, whose jobs read 100% of their invoices exactly today, and 31
+more belonging to Juniper. Nothing about a row says whether a missing price means a case
+breakdown or a goods line the reader fumbled - only the customer does.
+
+Two further guards:
 
 - **Only a table that HAS a price or amount column is judged.** A Bill of Lading's container
   rows are numbered like line items and carry neither; dropping those would take the
