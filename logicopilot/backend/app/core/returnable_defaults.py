@@ -217,6 +217,12 @@ def names_the_same_company(a: str, b: str) -> bool:
         return False
     if ka == kb:
         return True
+    # One name is the whole of the start of the other: the invoice says "Allison
+    # Transmission" where the rule says "Allison Transmission India Pvt Ltd". Two words
+    # minimum, so a bare "Allison" never counts.
+    short, long = (ka, kb) if len(ka) <= len(kb) else (kb, ka)
+    if len(short) >= 2 and long[:len(short)] == short:
+        return True
     # Not a string prefix: the two spellings DIVERGE after the part they share - "allison
     # transmission india EOU" against "allison transmission india PVT LTD". What they have in
     # common is the leading words, which is the company; what follows is the unit or the form

@@ -253,3 +253,17 @@ def test_the_documents_own_spelling_still_names_the_company():
     assert not same("FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED", key)
     assert not same("", key)
     assert not same("ALLISON", key)          # one word is not a company
+
+
+def test_the_invoices_own_shipper_name_counts_too():
+    """The consignee labels are all COMPUTED on these jobs and carry no document, so none of
+    them exists while the invoice's rows are being read - which is why the case-breakdown
+    guard quietly did nothing on production while working on SIT, where a previous run had
+    left the computed values behind for job_consignee to find. The invoice itself says
+    "Allison Transmission", and says it at the right moment."""
+    from app.core.returnable_defaults import names_the_same_company as same
+    key = "ALLISON TRANSMISSION INDIA PVT LTD"
+    assert same("Allison Transmission", key)        # two words, the whole start of the name
+    assert not same("Allison", key)                 # one word is not a company
+    assert not same("NOKIA SOLUTIONS AND NETWORKS INDIA", key)
+    assert not same("TEREX INDIA PRIVATE LIMITED", key)

@@ -12129,8 +12129,14 @@ def run_extraction(
             # which the crate rules deliberately treat as a different consignee. That caution
             # is right for choosing whose wording goes on a line and wrong for the only
             # question here, which is whether this customer's invoices print case breakdowns.
+            # "shipper" matters most: the consignee labels are all COMPUTED on these jobs
+            # and carry no document, so none of them is in `extracted` while the invoice's
+            # own rows are being read - which is why this guard quietly did nothing on
+            # production even though it worked on SIT, where a previous run had left the
+            # computed values in the database for job_consignee to find. The invoice itself
+            # says "Allison Transmission", and says it at the right moment.
             _names = [str(extracted.get(_l) or "").strip()
-                      for _l in ("ERP Consignee Name", "consignee_full_name",
+                      for _l in ("shipper", "ERP Consignee Name", "consignee_full_name",
                                  "CONSIGNEE NAME", "Consignee")]
             _names.append(returnable_defaults.job_consignee(db, job.id) or "")
             _crate_customer = bool(_returnable_rules) and any(
