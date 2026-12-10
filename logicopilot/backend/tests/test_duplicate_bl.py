@@ -188,3 +188,35 @@ def test_another_sender_or_bl_is_not_a_copy(db_session):
     for mid, bl, sender in (("<second@x>", "1079006993", "airimport@4slogistics.com"),
                             ("<third@x>", "1078971533", "other@x.com")):
         assert copy_being_read(db_session, bl_number=bl, sender=sender, message_id=mid) is None
+
+
+def _job_for(db, tenant):
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    group = TemplateGroup(tenant_id=tenant.id, name=f"Air Import {tenant.name}", status="approved")
+    db.add(group)
+    db.flush()
+    job = Job(tenant_id=tenant.id, group_id=group.id, reference=f"JOB-{tenant.name}", status="completed")
+    db.add(job)
+    db.commit()
+    return job
+
+
+def test_the_same_bl_for_the_same_customer_from_another_sender_is_a_duplicate(db_session):
+    """Production, 10 Dec 2026: HAWB K781770 forwarded by hand (From = the customer's own staff)
+    and, five hours later, copied unchanged by Mail intake (From = the agent) - two jobs."""
+    t = make_tenant(db_session, name="4S")
+    job = _job_for(db_session, t)
+    _seen(db_session, bl="K781770", sender="airimport@4slogistics.com", job_id=job.id, days_ago=0)
+    got = find_original(db_session, bl_number="K781770", sender="madavan@kuehne-nagel.com",
+                        tenant_id=t.id, now=NOW + timedelta(hours=5))
+    assert got is not None and got.job_id == job.id
+
+
+def test_the_same_bl_for_another_customer_is_not_a_duplicate(db_session):
+    mine, other = make_tenant(db_session, name="4S"), make_tenant(db_session, name="Other")
+    job = _job_for(db_session, other)
+    _seen(db_session, bl="K781770", sender="ops@other.com", job_id=job.id, days_ago=1)
+    assert find_original(db_session, bl_number="K781770", sender="agent@kuehne-nagel.com",
+                         tenant_id=mine.id, now=NOW) is None

@@ -2078,7 +2078,11 @@ def _process_one_message(
 
     bl_number = extract_bl_number(subject)
     if bl_number and not reexamine:
-        original = find_original(db, bl_number=bl_number, sender=sender)
+        # the customer this mailbox serves (only when it is exactly one): the same BL from another
+        # sender - hand-forwarded by staff vs copied by Mail intake from the agent - still counts
+        dup_tenants = {g.tenant_id for g in ([single_group] if single_group else candidates) if g is not None}
+        original = find_original(db, bl_number=bl_number, sender=sender,
+                                 tenant_id=next(iter(dup_tenants)) if len(dup_tenants) == 1 else None)
         if original is None and resume_job is None and copy_being_read(
                 db, bl_number=bl_number, sender=sender, message_id=mid) is not None:
             # A copy of the same pre-alert is being read this minute and has no job yet.
@@ -2094,7 +2098,7 @@ def _process_one_message(
                 record_duplicate(db, message_id=mid, sender=sender, subject=subject,
                                  bl_number=bl_number, original=original, raw=raw)
             _record(db, mid, sender, subject, "duplicate_bl",
-                    f"BL {bl_number} already came in from this sender - held for review")
+                    f"BL {bl_number} already came in for this customer - held for review")
             return {"from": sender, "subject": subject, "matched": None,
                     "reason": f"duplicate BL {bl_number}", "duplicate": True}
 
