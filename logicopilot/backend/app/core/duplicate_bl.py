@@ -6,9 +6,13 @@ free (app/core/email_bl.py), so a repeat costs nothing at all - where letting it
 costs an OCR pass over every page, an AI classification, an extraction run, and leaves the
 operator two identical jobs to tell apart.
 
-"Already sent us" means: the same normalised BL, from the same sender, inside the window,
-on a message that actually became a job. The sender matters - two different customers can
-legitimately quote the same carrier reference, and the comparison is per account.
+"Already sent us" means: the same normalised BL, inside the window, on a message that actually
+became a job - from the same sender, OR for the same customer (tenant). Same customer matters
+because one pre-alert reaches Cargora by two roads with two senders: forwarded by hand (From =
+the customer's own staff) and copied unchanged by Mail intake (From = the agent). Production,
+10 Dec 2026: HAWB K781770 came both ways five hours apart and made two jobs. Two different
+customers can legitimately quote the same carrier reference, so the comparison never crosses
+customers.
 
 Nothing is thrown away. The raw message is kept so a person can decide this really is a
 separate shipment and press "Process as new job".
@@ -28,24 +32,30 @@ DUPLICATE_WINDOW_DAYS = 30
 DUPLICATE_DIR = "duplicate_email"
 
 
-def find_original(db: Session, *, bl_number: str, sender: str,
+def find_original(db: Session, *, bl_number: str, sender: str, tenant_id: str | None = None,
                   window_days: int = DUPLICATE_WINDOW_DAYS, now: datetime | None = None):
-    """The earlier message that already brought this BL in from this sender, or None.
+    """The earlier message that already brought this BL in from this sender - or, given
+    `tenant_id`, into a job of this customer from any sender - or None.
 
     Only counts a message that actually became a JOB: one that was ignored, or that failed
     before a job existed, left nothing for a second copy to be a duplicate OF.
     """
     from app.models.email_seen import EmailSeen
+    from app.models.job import Job
 
-    if not bl_number or not sender:
+    if not bl_number or not (sender or tenant_id):
         return None
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=window_days)
+    same = EmailSeen.sender == sender
+    if tenant_id:
+        same = same | (Job.tenant_id == tenant_id)
     return (
         db.query(EmailSeen)
+        .outerjoin(Job, Job.id == EmailSeen.job_id)
         .filter(
             EmailSeen.bl_number == bl_number,
-            EmailSeen.sender == sender,
             EmailSeen.job_id.isnot(None),
+            same,
             EmailSeen.created_at >= cutoff,
         )
         .order_by(EmailSeen.created_at.asc())
