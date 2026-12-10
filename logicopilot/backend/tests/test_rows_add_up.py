@@ -295,3 +295,33 @@ def test_a_sideways_page_is_KEPT_even_with_no_descriptions():
         ex.extract_document_rows_from_images = original
     assert len(out) == 82                       # BOTH pages kept - nothing can be spared
     assert ex.rows_value(out) > 400000
+
+
+def test_the_export_templates_spell_both_fields_differently():
+    """JOB-34236C, Sea Export, production: 23 lines worth 78,643.48 against the 276,680.76 its
+    invoice prints - and 78,643.48 is PAGE 1 TOTAL exactly, so the reader stopped after page
+    one. Nothing said so, because the check only knew the IMPORT spellings: the export
+    templates call the same two things "Product Amount" and "total_amount". 109 export jobs
+    were never checked at all."""
+    from app.core.extraction import document_total, rows_fall_short, rows_value
+
+    export_rows = [{"Product Amount": "78643.48", "description": "COTTON KNITTED DRESS"}]
+    export_values = {"total_amount": "276680.76"}
+    assert rows_value(export_rows) == 78643.48
+    assert document_total(export_values) == 276680.76
+    assert rows_fall_short(export_rows, export_values)
+
+    import_rows = [{"product_amount": "421119.28"}]
+    import_values = {"Product Value": "421119.28"}
+    assert rows_value(import_rows) == 421119.28
+    assert not rows_fall_short(import_rows, import_values)
+
+
+def test_the_labels_are_matched_without_regard_to_case():
+    """So a template that spells one of them differently again still lands."""
+    from app.core.extraction import document_total, rows_value
+    assert rows_value([{"PRODUCT AMOUNT": "100.00"}]) == 100.00
+    assert rows_value([{"product amount": "100.00"}]) == 100.00
+    assert document_total({"TOTAL_AMOUNT": "500.00"}) == 500.00
+    assert document_total({"product value": "500.00"}) == 500.00
+    assert document_total({"something else": "500.00"}) == 0.0

@@ -268,9 +268,22 @@ which do not - so a job can gain forty rows and lose nothing but value. SIT's co
 JOB-2BE49C showed 53 rows against production's 11 and looked like a fivefold win; 42 of the
 53 were crates and the product read was the same 11 lines.
 
-The document settles it. An Allison commercial invoice prints its own total, and the
-extraction already pulls it out as **`Product Value`**, so the sum of the line amounts can be
-checked against it with no extra call and no extra cost:
+The document settles it. A commercial invoice prints its own total and the extraction already
+pulls it out, so the sum of the line amounts can be checked against it with no extra call and
+no extra cost.
+
+**The two sides spell it differently**, and naming only one left the check blind on the other:
+
+| | line amount | printed total | jobs |
+|---|---|---|---|
+| Air Import, Sea Import | `product_amount` | `Product Value` | 821 |
+| Air Export, Sea Export | `Product Amount` | `total_amount` | 109 |
+
+`ROW_AMOUNT_LABELS` and `ROW_TOTAL_LABELS` carry both pairs, matched without regard to case.
+Until 10 Dec 2026 they carried only the import pair, so no export job was ever checked -
+JOB-34236C filed 23 lines worth 78,643.48 against the 276,680.76 its invoice prints, and
+78,643.48 is that invoice's `PAGE 1 TOTAL` exactly. The reader stopped after page one and
+nothing said so.
 
 | | product rows | crate rows | share of the invoice total |
 |---|---|---|---|

@@ -1213,8 +1213,15 @@ def better_rows(a: list[dict], b: list[dict], labels: list[str]) -> list[dict]:
 #: items, 754 carry this total, 622 of them already add up to within 3% of it, and 13 fall
 #: short of it - and those 13 are exactly the jobs operators have complained about, JOB-F48C5F
 #: (64% of its invoice) and JOB-2BE49C (1%) among them.
-ROW_AMOUNT_LABELS = ("product_amount",)
-ROW_TOTAL_LABELS = ("Product Value",)
+#: BOTH the import and the export spellings. The IMPORT templates call them product_amount
+#: and Product Value; the EXPORT templates call the same two things Product Amount and
+#: total_amount. Naming only the import pair left the check blind on every export job - 109
+#: of them - and JOB-34236C filed 23 lines worth 78,643.48 against the 276,680.76 its own
+#: invoice prints, which is PAGE 1 TOTAL exactly: the reader stopped after page one and
+#: nothing said so. Matched without regard to case, so a template that spells one of them
+#: differently again still lands.
+ROW_AMOUNT_LABELS = ("product_amount", "Product Amount")
+ROW_TOTAL_LABELS = ("Product Value", "total_amount")
 #: How close the lines must come to the document's own total before the read is believed.
 #: Deliberately loose: rounding, a freight line and the returnable crates all move the sum a
 #: little, and a read that is 3% out is not the failure this guards against - the failures
@@ -1276,23 +1283,26 @@ def _money(value) -> float:
         return 0.0
 
 
+def _by_label(values: dict, wanted: tuple[str, ...]) -> str:
+    """The first of `wanted` this dict carries, matched without regard to case."""
+    if not values:
+        return ""
+    lowered = {str(k).strip().lower(): v for k, v in values.items()}
+    for label in wanted:
+        got = lowered.get(label.strip().lower())
+        if str(got or "").strip():
+            return str(got)
+    return ""
+
+
 def rows_value(rows: list[dict]) -> float:
     """What these line items add up to, in whichever column carries a row's money."""
-    total = 0.0
-    for row in rows or []:
-        for label in ROW_AMOUNT_LABELS:
-            if str(row.get(label) or "").strip():
-                total += _money(row.get(label))
-                break
-    return total
+    return sum(_money(_by_label(row, ROW_AMOUNT_LABELS)) for row in (rows or []))
 
 
 def document_total(values: dict) -> float:
     """The total this document prints for its own line items, 0.0 if it prints none."""
-    for label in ROW_TOTAL_LABELS:
-        if str((values or {}).get(label) or "").strip():
-            return _money(values.get(label))
-    return 0.0
+    return _money(_by_label(values, ROW_TOTAL_LABELS))
 
 
 def rows_fall_short(rows: list[dict], values: dict) -> bool:
