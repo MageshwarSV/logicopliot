@@ -960,6 +960,16 @@ RETURNABLE_PACKAGING_ROWS = (
     "values, the same codes in the same fields, the same number formatting. "
 )
 
+RETURNABLE_PACKAGING_SKIP = (
+    "LEAVE THE RETURNABLE-PACKAGING TABLE ALONE. This document also prints a SECOND, SEPARATE "
+    "table headed \"DETAILS OF RETURNABLE PACKAGING\" (or similar), listing the crates, "
+    "containers, pallets or racks the goods travel in - its columns are typically MATERIAL, "
+    "QUANTITY, CONTAINER, # CONTAINERS, PRICE, EXTENDED PRICE. That table is read separately, "
+    "by a call of its own, so its rows must NOT come back from this one. Return ONLY the rows "
+    "of the document's MAIN item table - the one whose rows carry a goods DESCRIPTION. If a "
+    "page holds nothing but the returnable-packaging table, return no rows for that page. "
+)
+
 # The heading that introduces such a table, matched against the document's own text. A document
 # that never mentions returnable packaging is read with exactly the prompt it has always been
 # read with.
@@ -1065,6 +1075,7 @@ def rows_from_turned_pages(
 def rows_page_by_page(
     image_paths: list[Path], fields: list[dict], model: str | None = None,
     tenant_id: str | None = None, doc_text: str | None = None, printed_total: float = 0.0,
+    skip_crate_table: bool = False,
 ) -> list[dict[str, str | None]]:
     """Read every page on its own and add the lines up.
 
@@ -1265,6 +1276,10 @@ ROW_DESCRIPTION_LABELS = ("product_description", "description", "goods_descripti
 
 ROW_TAG_ONLY_LABELS = ("product description language",)
 
+#: What a line item's own material / part number is called.
+ROW_MATERIAL_LABELS = ("item_material_code", "material_code", "item_material_number",
+                       "part_no", "part_number")
+
 
 def row_has_content(row: dict) -> bool:
     """Is this a line item, or the reader padding out a table it could not read?"""
@@ -1310,6 +1325,70 @@ def _money(value) -> float:
         return float(re.sub(r"[^0-9.]", "", str(value or "")) or 0) or 0.0
     except (TypeError, ValueError):
         return 0.0
+
+
+def _crate_repeat_key(row: dict) -> tuple[str, str, str] | None:
+    """What identifies the SAME crate line read twice: its material number, its unit price and
+    its amount. Deliberately NOT the quantity - the repeat's quantity is the one thing that
+    differs, because the two reads take it from different columns (see
+    drop_crate_table_repeats)."""
+    material = _by_label(row, ROW_MATERIAL_LABELS).strip()
+    price = _by_label(row, ROW_PRICE_LABELS).strip()
+    amount = _by_label(row, ROW_AMOUNT_LABELS).strip()
+    if not material or not (price or amount):
+        return None
+
+    def _n(text: str) -> str:
+        try:
+            return "%.4f" % float(text.replace(",", ""))
+        except (TypeError, ValueError):
+            return text.casefold()
+
+    return (material.casefold(), _n(price), _n(amount))
+
+
+def drop_crate_table_repeats(rows: list[dict]) -> tuple[list[dict], int]:
+    """Drop the returnable-packaging table where the MAIN row read has read it a second time.
+
+    The crates are read by a call of their own (extract_returnable_rows_from_images), which
+    is the only read that knows that table's columns. The main line-item read has no idea the
+    table is special: it is a table of numbered rows on a page, so the reader returns it as
+    products, and the job ends up carrying every crate twice.
+
+    The two copies are not identical, which is why a plain duplicate check never caught this.
+    They differ in exactly one column - the quantity:
+
+        read by the crate call   material 29536522, qty 6   (its "# CONTAINERS" column)
+        read as a product        material 29536522, qty 252 (its "QUANTITY" column, which is
+                                                             the GOODS quantity restated)
+
+    Everything else is the same, so the material, the unit price and the amount identify the
+    pair. Measured on JOB-F48C5F (production, 10 Dec 2026): 46 of 46 bare rows matched a crate
+    row exactly on those three, and the 15 genuine product rows matched none of them - a real
+    product sharing a material number with its crate still prints its own price (31.79 against
+    the crate's 161.58).
+
+    Two guards keep a genuine product safe:
+      - only a row with NO description at all is ever dropped. The crate copy has none, since
+        that table prints no description column; every real line item does, and is the column
+        a declaration is written from;
+      - only where a crate row with the same material, price and amount is actually present,
+        so a document whose crate read came back empty loses nothing.
+    """
+    from app.core.returnable_defaults import is_returnable_row
+
+    crate_keys = {k for k in (_crate_repeat_key(r) for r in rows if is_returnable_row(r)) if k}
+    if not crate_keys:
+        return list(rows), 0
+    kept, dropped = [], 0
+    for row in rows:
+        if (not is_returnable_row(row)
+                and not _by_label(row, ROW_DESCRIPTION_LABELS).strip()
+                and _crate_repeat_key(row) in crate_keys):
+            dropped += 1
+            continue
+        kept.append(row)
+    return kept, dropped
 
 
 def _by_label(values: dict, wanted: tuple[str, ...]) -> str:
@@ -1451,6 +1530,7 @@ def _row_count_hint(expected_row_count: int | None) -> str:
 def extract_document_rows(
     ocr_text: str, fields: list[dict], expected_row_count: int | None = None,
     model: str | None = None, tenant_id: str | None = None, returnable: bool = False,
+    skip_crate_table: bool = False,
 ) -> list[dict[str, str | None]]:
     """Pull a REPEATING table out of a document: one dict per row, aligned across fields.
 
@@ -1532,7 +1612,8 @@ def extract_document_rows(
                         "Each row object uses exactly the requested field names. "
                         "CRITICAL: one object per PHYSICAL ROW of the table — values in the same "
                         "object must come from the same row. " + ROW_IS_A_PRODUCT
-                        + _returnable_rows_rule(ocr_text, returnable)
+                        + (RETURNABLE_PACKAGING_SKIP if skip_crate_table
+                           else _returnable_rows_rule(ocr_text, returnable))
                         + "Use null for a field a row does not "
                         "have. Do NOT include the TOTAL/summary row. Do NOT merge rows. Do NOT "
                         "invent rows. If the document has no repeating table, return an empty list."
@@ -1713,6 +1794,7 @@ def extract_document_rows_from_images(
     image_paths: list[Path], fields: list[dict], expected_row_count: int | None = None,
     model: str | None = None, tenant_id: str | None = None, doc_text: str | None = None,
     returnable: bool = False, turn_empty: bool = False, _turned_once: bool = False,
+    skip_crate_table: bool = False,
 ) -> list[dict[str, str | None]]:
     """Vision fallback for a LINE-ITEM TABLE. Same contract as extract_document_rows, including
     expected_row_count (see its docstring there) - None reproduces the exact prompt this
@@ -1770,7 +1852,7 @@ def extract_document_rows_from_images(
             # it and 0 with it, and page 2 turned into 42 crate rows with nothing in them.
             rows = extract_document_rows_from_images(
                 batch, fields, model=model, tenant_id=tenant_id, doc_text=None,
-                returnable=False)
+                returnable=False, skip_crate_table=skip_crate_table)
             # A page that gave rows but almost no NUMBERS has not been read properly: on a
             # sideways scan the reader lines the columns up wrongly - it put a PO number in
             # the material column and lost the quantities (JOB-F48C5F page 4: 32 rows, 21
@@ -1794,7 +1876,7 @@ def extract_document_rows_from_images(
             # Allison prints theirs on a page of its own. Only such a page is read again with
             # the rule, so a page that did find products is never put at risk, and the extra
             # call only ever happens on a page that returned nothing at all.
-            if not rows and _crates_expected(doc_text, returnable):
+            if not rows and not skip_crate_table and _crates_expected(doc_text, returnable):
                 rows = extract_document_rows_from_images(
                     batch, fields, model=model, tenant_id=tenant_id, doc_text=doc_text,
                     returnable=True)
@@ -1813,7 +1895,8 @@ def extract_document_rows_from_images(
                     'appear, as a JSON object: {"rows": [ {field: value}, ... ]}. CRITICAL: one object per '
                     "PHYSICAL ROW — values in the same object must come from the same row. "
                     + ROW_IS_A_PRODUCT
-                    + _returnable_rows_rule(doc_text, returnable)
+                    + (RETURNABLE_PACKAGING_SKIP if skip_crate_table
+                       else _returnable_rows_rule(doc_text, returnable))
                     + "Use null for a field a row does not have. Do NOT include the TOTAL/summary "
                     "row. Do NOT merge rows. Do NOT invent rows."
                     + SUMMARY_PAGES_ARE_NOT_LINE_ITEMS
@@ -1897,7 +1980,8 @@ def extract_document_rows_from_images(
                     continue
                 other = extract_document_rows_from_images(
                     [turned], fields, expected_row_count, model=model, tenant_id=tenant_id,
-                    doc_text=doc_text, returnable=returnable, _turned_once=True)
+                    doc_text=doc_text, returnable=returnable, _turned_once=True,
+                    skip_crate_table=skip_crate_table)
                 # A TURN MUST NOT BUY ITS NUMBERS BY LOSING LINES. Numbers alone decided this
                 # until 8 Dec 2026 and it made a bad trade on JOB-845C0E: "12 row(s) with
                 # numbers on 100% of them, instead of 31 row(s) on 0%" - nineteen lines gone

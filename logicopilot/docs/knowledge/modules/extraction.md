@@ -165,6 +165,49 @@ The job narrows (1) to THIS customer once the consignee is known. The consignee 
 in the same run, so the first document read may not have it yet; until then any rule on the
 template is enough.
 
+### The crate table was being read twice
+
+Two different reads look at the returnable-packaging table:
+
+1. **the crate call** (`extract_returnable_rows_from_images`) - the only read that knows that
+   table's columns, and the one the Tenant Admin rules are written for;
+2. **the main line-item read** - which has no idea the table is special. It is a table of
+   numbered rows on a page, so the reader returned it as products.
+
+So every crate arrived on the job **twice**. The two copies are not identical, which is why a
+duplicate check never caught it - they differ in exactly one column:
+
+| | material | quantity | price | amount |
+|---|---|---|---|---|
+| the crate call | 29536522 | **6** - its `# CONTAINERS` column | 161.58 | 969.48 |
+| read as a product | 29536522 | **252** - its `QUANTITY` column, the goods quantity restated | 161.58 | 969.48 |
+
+The copy carries **no description**, because that table prints no description column. The
+returnable-packaging rules only touch a row the reader described as returnable packaging, so
+the copies were never recognised as crates and never filled: on the job screen each one reads
+"not found" in Product Description, Product Quantity Unit, Country of Origin and Combined
+Description. That is how an operator found this (JOB-F48C5F, 10 Dec 2026: 15 real products,
+46 crate rows, 46 copies).
+
+Reading that table also cost the main read its attention - the same run returned only **15 of
+the invoice's ~46 product lines**.
+
+Two things fix it, and the second one holds even if the first is ignored:
+
+- **`skip_crate_table`** puts `RETURNABLE_PACKAGING_SKIP` in the main row prompt instead of
+  `RETURNABLE_PACKAGING_ROWS`: leave that table alone, it is read separately. Passed wherever
+  the crate call is going to run - `image_paths and not is_standalone_group and
+  _returnable_rules` - and kept deliberately in step with that condition, so a document whose
+  crates are NOT read separately still has the main read free to find them.
+- **`drop_crate_table_repeats`** drops any crate line the reader still returned as a product,
+  matched on **material + unit price + amount** and never on the quantity. It costs no call.
+  Two guards keep a genuine product safe: only a row with no description at all is dropped,
+  and only where a crate row with those same three values is actually present - so a document
+  whose crate read came back empty loses nothing.
+
+Measured on JOB-F48C5F's saved rows, offline: 107 rows in, **46 repeats out**, all 46 crate
+rows kept, all 15 product rows kept.
+
 ### This reading is not steady, and that is the real problem
 
 A 4-page Allison invoice (JOB-F48C5F, and its copy on SIT) does not read the same way twice.
