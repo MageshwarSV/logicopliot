@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
+import { FileSearch, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -313,6 +313,16 @@ export function AppShell({
     );
   }
 
+  // Acquire skills from checklist comparison: beside Skills, for the same companies (Skills switched on).
+  function checklistSkillsLink() {
+    if (!mySkills.allowed) return null;
+    return (
+      <Link to="/checklist-skills" className={navClass("/checklist-skills")}>
+        <FileSearch className="h-4 w-4 shrink-0" /> <span className="min-w-0 flex-1 truncate">Skills from Checklists</span>
+      </Link>
+    );
+  }
+
   function jobCategoryLinks() {
     const links = JOB_CATEGORIES.map(({ key, label, icon: Icon, badgeCls }) => (
       <Link
@@ -551,6 +561,7 @@ export function AppShell({
                     </div>
                   )}
                   {skillsLink()}
+                  {checklistSkillsLink()}
                 </div>
               </div>
 
@@ -703,6 +714,7 @@ export function AppShell({
                   <MailCheck className="h-4 w-4 shrink-0" /> Checklist Approval
                 </Link>
                 {skillsLink()}
+                {checklistSkillsLink()}
               </div>
             </div>
           )}
