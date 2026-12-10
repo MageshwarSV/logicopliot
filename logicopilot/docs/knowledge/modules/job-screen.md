@@ -214,9 +214,12 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 
 ### 8. E-Docket
 - `/jobs/{id}/e-docket` reproduces the customer's paper docket (front and back page), filled
-  from the job's values, the Bill of Lading and the job's ETA. This yellow form is the **Sea
-  Import** docket; the other formats are their own white forms (`DocketForms.tsx`), chosen by
-  the template's docket format. The Air Export and Air Import forms carry the Sea Import
+  from the job's values, the Bill of Lading and the job's ETA. This form is the **Sea
+  Import** docket; the other formats are their own forms (`DocketForms.tsx`), chosen by
+  the template's docket format. All four print on **white** (`PAGE_BG`). The paper Sea Import
+  docket is yellow and this reproduced that until 10 Dec 2026, but operators print on
+  black-and-white printers, where a saturated yellow comes out as a flat grey-green wash
+  behind every line - harder to read than the paper original, and toner on every page. The Air Export and Air Import forms carry the Sea Import
   docket's header (4S logo, title box, AEO / FTWZ / CRISIL, address) on white, titled
   **AIR EXPORT DOCKET** / **AIR IMPORT DOCKET** (since 1 Dec 2026).
 - **Transaction Mode** (Transaction / Deferred) and **Priority Type** (Advance / Prior /
