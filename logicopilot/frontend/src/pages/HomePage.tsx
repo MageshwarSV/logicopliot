@@ -51,7 +51,8 @@ import { BrandLogo } from "../components/BrandLogo";
 // The demo form lives on /why-cargora.html.
 
 type Icon = ComponentType<{ className?: string }>;
-type Row = [process: string, before: string, after: string];
+// team = a step the operator does: its "after" cell is bold, in the accent colour.
+type Row = [process: string, before: string, after: string, team?: boolean];
 
 const PHONE = "70122 65395";
 const PHONE_LINK = "tel:+917012265395";
@@ -68,8 +69,8 @@ const CORE_ROWS: Row[] = [
   ["Error identification", "Manual checking", "AI highlights discrepancies"],
   ["ERP entry", "Operator manually enters data", "AI prepares and submits data to ERP"],
   ["Checklist preparation", "Manually prepare checklist", "AI generates checklist"],
-  ["Final review", "Repeated manual verification", "Operator reviews and corrects"],
-  ["Client communication", "Manually send checklist", "Operator approves and sends checklist"],
+  ["Final review", "Repeated manual verification", "Operator performs the final review and corrections.", true],
+  ["Client communication", "Manually send checklist", "Operator reviews, approves and sends it to the client.", true],
 ];
 
 const SMART_ROWS: Row[] = [
@@ -260,11 +261,11 @@ function Compare({ title, rows }: { title: string; rows: Row[] }) {
         <span className="text-emerald-700">After Cargora AI</span>
       </div>
       <p className="border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-bold uppercase tracking-widest text-ink md:hidden">{title}</p>
-      {rows.map(([process, before, after]) => (
+      {rows.map(([process, before, after, team]) => (
         <div key={process} className="grid gap-2 border-b border-slate-100 px-5 py-4 last:border-0 md:grid-cols-[1fr_1.3fr_1.5fr] md:gap-4 md:px-6">
           <p className="font-semibold text-ink">{process}</p>
           <p className="flex items-start gap-2 text-sm text-slate-500"><X className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" /> {before}</p>
-          <p className="flex items-start gap-2 text-sm text-slate-700"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> {after}</p>
+          <p className={`flex items-start gap-2 text-sm ${team ? "font-bold text-accent-600" : "text-slate-700"}`}>{team ? <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-500" /> : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />} {after}</p>
         </div>
       ))}
     </div>
@@ -337,6 +338,41 @@ export function HomePage() {
             <span className="font-semibold text-ink">Your team reviews, approves and sends the checklist to the client.</span>
           </p>
 
+          {/* ERP - right under the subtitle */}
+          <div id="erp" className="mx-auto mt-10 max-w-5xl scroll-mt-24 text-left">
+            <div className="text-center">
+              <span className="inline-flex items-center gap-2 rounded-full bg-accent-500 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-white shadow-md shadow-accent-500/30">
+                <Plug className="h-4 w-4" /> Works with your existing ERP
+              </span>
+              <p className="mt-4 text-2xl font-bold text-ink sm:text-3xl">Keep your ERP. Add Cargora AI's intelligence.</p>
+            </div>
+            <div className="mt-6 grid gap-4 md:grid-cols-2">
+              <div className="rounded-2xl bg-gradient-to-br from-brand-50 to-white p-6 ring-1 ring-brand-100">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white"><MousePointerClick className="h-5 w-5" /></span>
+                  <h3 className="text-xl font-bold text-ink">No API required</h3>
+                </div>
+                <p className="mt-3 text-slate-600">Cargora AI uses intelligent RPA to work with your existing ERP through its own screens, just like an operator.</p>
+                <p className="mt-3 flex items-start gap-2 text-sm text-slate-600">
+                  <Server className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+                  <span>Needs one dedicated server from the client. Estimated <span className="font-semibold text-ink">₹2,264/month</span> including GST.</span>
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white p-6 ring-1 ring-slate-200">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700"><Plug className="h-5 w-5" /></span>
+                  <h3 className="text-xl font-bold text-ink">API integration</h3>
+                </div>
+                <p className="mt-3 text-slate-600">Connect Cargora AI directly with your ERP for seamless data exchange.</p>
+                <p className="mt-3 flex items-start gap-2 text-sm text-slate-600">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <span>No additional server needed.</span>
+                </p>
+              </div>
+            </div>
+            <p className="mt-5 text-center font-semibold text-ink">No ERP replacement. No major system changes. Just smarter operations with Cargora AI.</p>
+          </div>
+
           <div className="mt-9 flex flex-wrap justify-center gap-3">
             <Button onClick={goDemo} className="h-12 px-7 text-base">
               <CalendarCheck className="h-5 w-5" /> Book a 30-minute demo
@@ -366,32 +402,6 @@ export function HomePage() {
         <p className="relative mx-auto max-w-7xl px-5 pb-16 pt-6 text-center text-sm text-slate-500">
           Built for Customs House Agents (CHAs) · Air and Sea · Import and Export
         </p>
-      </section>
-
-      {/* 2. ERP - straight after the hero */}
-      <section id="erp" className="mx-auto max-w-7xl scroll-mt-20 px-5 pb-24 pt-8">
-        <Heading center eyebrow="Works with your existing ERP" title="Keep your ERP. Add Cargora AI's intelligence." />
-        <div className="mx-auto mt-14 grid max-w-5xl gap-5 md:grid-cols-2">
-          <div className="rounded-3xl bg-gradient-to-br from-brand-50 to-white p-8 ring-1 ring-brand-100">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-white"><MousePointerClick className="h-6 w-6" /></span>
-            <h3 className="mt-5 text-2xl font-bold text-ink">No API required</h3>
-            <p className="mt-2 text-slate-600">Cargora AI uses intelligent RPA to work with your existing ERP through its own screens, just like an operator.</p>
-            <p className="mt-5 flex items-start gap-2 rounded-xl bg-white p-4 text-sm text-slate-600 ring-1 ring-slate-200">
-              <Server className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
-              <span>Needs one dedicated server from the client for the robot. Estimated cost <span className="font-semibold text-ink">₹2,264/month</span> including GST.</span>
-            </p>
-          </div>
-          <div className="rounded-3xl bg-white p-8 ring-1 ring-slate-200">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700"><Plug className="h-6 w-6" /></span>
-            <h3 className="mt-5 text-2xl font-bold text-ink">API integration</h3>
-            <p className="mt-2 text-slate-600">Connect Cargora AI directly with your ERP for seamless data exchange.</p>
-            <p className="mt-5 flex items-start gap-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-600 ring-1 ring-slate-200">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <span>No additional server needed.</span>
-            </p>
-          </div>
-        </div>
-        <p className="mt-10 text-center text-lg font-semibold text-ink">No ERP replacement. No major system changes. Just smarter operations with Cargora AI.</p>
       </section>
 
       {/* 2. Before vs after */}
