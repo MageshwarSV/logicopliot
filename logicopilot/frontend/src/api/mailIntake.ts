@@ -105,6 +105,12 @@ export async function checkNow(id: string): Promise<Record<string, number>> {
   const { data } = await apiClient.post<Record<string, number>>(`/mail-intake/sources/${id}/check`);
   return data;
 }
+export interface IntakeRecheck { cleared: number; checked: Record<string, number> | null; error?: string }
+/** Re-check from a time: today's rules again over the mail since then (skipped ones too); forwarded mails are never copied twice. */
+export async function recheck(id: string, sinceIso: string): Promise<IntakeRecheck> {
+  const { data } = await apiClient.post<IntakeRecheck>(`/mail-intake/sources/${id}/recheck`, { since: sinceIso });
+  return data;
+}
 export async function testPast(id: string, days: number): Promise<void> {
   await apiClient.post(`/mail-intake/sources/${id}/test`, null, { params: { days } });
 }

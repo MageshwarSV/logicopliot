@@ -164,6 +164,33 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
     return _source_out(db, s)
 
 
+@router.post("/sources/{source_id}/recheck")
+def recheck(source_id: str, payload: dict, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Re-check from a time: today's rules again over the mail since then (skipped ones too); then one check
+    runs at once when the mailbox is on and email pulling is on. Forwarded mails are never copied twice."""
+    from app.core import mail_intake
+
+    s = _source_or_404(db, source_id)
+    try:
+        since = datetime.fromisoformat(str(payload.get("since") or "").replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Give the time to re-check from.")
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    if since > datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The re-check time is in the future.")
+    cleared = mail_intake.recheck_from(db, s, since)
+    out: dict = {"cleared": cleared, "checked": None}
+    if s.mode != "paused" and mail_intake.is_on(db):
+        try:
+            with mail_intake._check_lock:
+                out["checked"] = mail_intake.check_source(db, s)
+        except Exception as exc:  # noqa: BLE001 - the re-check is set; the next scheduled check does it
+            db.rollback()
+            out["error"] = f"{type(exc).__name__}: {exc}"[:300]
+    return out
+
+
 @router.get("/sources/{source_id}/approval")
 def approval_summary(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
     """What an approval approves: the mailbox, from when and how often it is read, every active rule with its
