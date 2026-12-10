@@ -12,6 +12,7 @@ import { Tabs } from "../../components/ui/Tabs";
 import { Pill, type Tone } from "../../components/ui/StatusBadge";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SectionHeading } from "../../components/ui/SectionHeading";
+import { Toggle } from "../../components/ui/Toggle";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as api from "../../api/mailIntake";
 import * as emailPullerApi from "../../api/emailPullerMailboxes";
@@ -66,6 +67,7 @@ export function MailIntakePage() {
   const [ruleEditId, setRuleEditId] = useState<string | null>(null);
   const [ruleForm, setRuleForm] = useState<RuleForm>(EMPTY_RULE);
   const [testDays, setTestDays] = useState("30");
+  const [master, setMaster] = useState<api.IntakeSwitch | null>(null);
 
   const selected = useMemo(() => sources.find((s) => s.id === selectedId) ?? null, [sources, selectedId]);
 
@@ -82,6 +84,7 @@ export function MailIntakePage() {
       if (t.length && !tenantId) setTenantId(t.find((x) => x.name.toLowerCase().startsWith("4s"))?.id ?? t[0].id);
     }).catch((e) => setError(errText(e)));
     emailPullerApi.listMailboxes().then(setDestinations).catch(() => setDestinations([]));
+    api.getSwitch().then(setMaster).catch(() => setMaster(null));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { loadSources(tenantId).catch((e) => setError(errText(e))); }, [tenantId, loadSources]);
@@ -151,6 +154,7 @@ export function MailIntakePage() {
     { header: "Rules", render: (s) => s.rules },
     { header: "Last 24 h", render: (s) => (s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`) },
     { header: "Last check", render: (s) => <span className="text-slate-600">{when(s.last_check_at)}</span> },
+    { header: "Every", render: (s) => <span className="text-slate-600">{s.check_every_minutes ? `${s.check_every_minutes} min` : "Default"}</span> },
     { header: "Problem", render: (s) => (s.last_error ? <Pill tone="rose">{s.last_error.slice(0, 60)}</Pill> : <span className="text-slate-400">—</span>) },
   ];
 
@@ -186,6 +190,31 @@ export function MailIntakePage() {
       subtitle="Pre-alerts copied from the customer's own mailbox into Cargora - by rules, no forwarding by hand."
       actions={<Button onClick={() => setAddOpen(true)} disabled={!tenantId}><Plus className="h-4 w-4" /> Add customer mailbox</Button>}
     >
+      {master && (
+        <Card className={`p-5 ${master.on ? "" : "border-amber-200 bg-amber-50/40"}`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-base font-semibold text-ink">Mail intake is {master.on ? "on" : "off"}</p>
+              <p className="mt-0.5 text-sm text-slate-600">
+                {master.on
+                  ? "Every customer mailbox below is read on its own interval, in its own mode."
+                  : "No customer mailbox is read, whatever its mode. Pre-alerts must be forwarded by hand until it is on again."}
+                {master.changed_at && <> Changed by {master.changed_by || "someone"} · {when(master.changed_at)}.</>}
+                {master.every_minutes === 0 && <span className="text-amber-700"> Automatic checks are off on the server (MAIL_INTAKE_MINUTES = 0): only Check now works.</span>}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-sm font-medium text-ink">
+              {master.on ? "On" : "Off"}
+              <Toggle checked={master.on} disabled={busy === "master"} label="Mail intake on or off"
+                onChange={() => run("master", async () => {
+                  if (master.on && !window.confirm("Switch Mail intake off for every customer mailbox? Nothing will be copied until it is on again.")) return;
+                  setMaster(await api.setSwitch(!master.on));
+                })} />
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card className="p-5">
         <div className="flex flex-wrap items-end gap-4">
           <div className="w-72">
@@ -220,7 +249,14 @@ export function MailIntakePage() {
                     <option value="paused">Paused</option>
                   </Select>
                 </div>
-                <Button variant="secondary" isLoading={busy === "check"} disabled={selected.mode === "paused"} onClick={() => run("check", async () => {
+                <div className="w-40">
+                  <Select label="Check every" value={String(selected.check_every_minutes ?? 0)} onChange={(e) => run("every", async () => {
+                    await api.updateSource(selected.id, { check_every_minutes: Number(e.target.value) }); await loadSources(tenantId); })}>
+                    <option value="0">Default{master?.every_minutes ? ` (${master.every_minutes} min)` : ""}</option>
+                    {api.CHECK_EVERY_CHOICES.map((m) => <option key={m} value={String(m)}>{m} min</option>)}
+                  </Select>
+                </div>
+                <Button variant="secondary" isLoading={busy === "check"} disabled={selected.mode === "paused" || master?.on === false} onClick={() => run("check", async () => {
                   const r = await api.checkNow(selected.id); await loadSources(tenantId);
                   setNotice(r.started_at_uid != null ? "First check done - reading starts from now (old mail is never sent)."
                     : `Checked: ${r.looked ?? 0} new mail(s), ${r.forwarded ?? 0} forwarded, ${r.watch ?? 0} would forward, ${r.skipped ?? 0} skipped.`); })}>
