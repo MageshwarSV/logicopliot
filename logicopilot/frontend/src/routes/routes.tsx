@@ -205,6 +205,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/super-admin/mail-intake/:sourceId"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <MailIntakePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/super-admin/email-puller"
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>

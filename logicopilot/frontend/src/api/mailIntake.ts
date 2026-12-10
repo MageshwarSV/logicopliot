@@ -45,6 +45,8 @@ export interface IntakeSource {
   rules: number;
   forwarded_today: number;
   watch_today: number;
+  /** The Cargora mailboxes its active rules copy into. */
+  forward_to: string[];
 }
 
 export interface IntakeRule {
@@ -129,8 +131,9 @@ export async function updateRule(id: string, patch: Partial<IntakeRuleInput>): P
 export async function deleteRule(id: string): Promise<void> {
   await apiClient.delete(`/mail-intake/rules/${id}`);
 }
-export async function listLog(sourceId: string, decision?: string, q?: string): Promise<IntakeLog[]> {
-  const { data } = await apiClient.get<IntakeLog[]>("/mail-intake/log", { params: { source_id: sourceId, decision: decision || undefined, q: q || undefined } });
+export async function listLog(sourceId: string, decision?: string, q?: string, period?: { since?: string; until?: string }): Promise<IntakeLog[]> {
+  const { data } = await apiClient.get<IntakeLog[]>("/mail-intake/log", { params: { source_id: sourceId, decision: decision || undefined, q: q || undefined,
+    since: period?.since, until: period?.until } });
   return data;
 }
 

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
-import { Link } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
-  ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
-  ScrollText, Search, Settings2, ShieldAlert, ShieldCheck, Trash2,
+  ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
+  ExternalLink, ScrollText, Search, Settings2, ShieldAlert, ShieldCheck, Trash2,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
@@ -25,7 +25,8 @@ import type { Tenant } from "../../types/tenant";
 /** Super Admin > Mail intake: a customer's own mailbox (e.g. airimport@...) is read on its own interval and
  *  each mail matching a rule is copied, unchanged, into one of Cargora's mailboxes - no forwarding by hand.
  *  Rules are plain words, no AI. A new mailbox starts in Watch only; copying needs an approval of its rules.
- *  Left: the customer's mailboxes. Right: Configuration, Filters, Email Preview, Approval, Logs. */
+ *  /super-admin/mail-intake: every customer mailbox in one table; a click opens that mailbox in a new browser tab
+ *  (/super-admin/mail-intake/:sourceId) with Configuration, Filters, Email Preview, Approval and Logs. */
 
 const MODE_TONE: Record<api.IntakeMode, Tone> = { watch: "amber", on: "emerald", paused: "slate" };
 const MODE_LABEL: Record<api.IntakeMode, string> = { watch: "Watch only", on: "Active", paused: "Disabled" };
@@ -51,6 +52,20 @@ const toLocalInput = (iso: string | null | undefined) => {
   const d = new Date(iso);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
+
+/** Log periods, in the browser's own time: [since, until) as ISO; "" = everything. */
+const LOG_PERIODS = [{ key: "", label: "All time" }, { key: "today", label: "Today" }, { key: "yesterday", label: "Yesterday" },
+  { key: "7d", label: "Last 7 days" }, { key: "month", label: "This month" }];
+function periodRange(key: string): { since?: string; until?: string } {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const day = 86400000;
+  if (key === "today") return { since: d0.toISOString() };
+  if (key === "yesterday") return { since: new Date(d0.getTime() - day).toISOString(), until: d0.toISOString() };
+  if (key === "7d") return { since: new Date(d0.getTime() - 6 * day).toISOString() };
+  if (key === "month") return { since: new Date(d0.getFullYear(), d0.getMonth(), 1).toISOString() };
+  return {};
+}
+const detailUrl = (id: string) => `/super-admin/mail-intake/${id}`;
 
 type RuleForm = { name: string; destination_mailbox_id: string; must_contain: string; any_of: string; never_if: string;
   senders_allowed: string; senders_blocked: string; to_contains: string; body_contains: string; has_attachment: boolean;
@@ -100,16 +115,21 @@ function Block({ title, icon, children, actions }: { title: string; icon?: React
 }
 
 export function MailIntakePage() {
+  const { sourceId } = useParams();
+  const isDetail = !!sourceId;
   const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [tenantId, setTenantId] = useState("");
+  const [tenantId, setTenantId] = useState("");           // the list's customer filter; "" = every customer
+  const [addTenantId, setAddTenantId] = useState("");
   const [sources, setSources] = useState<api.IntakeSource[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const selectedId = sourceId ?? null;
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState("config");
   const [rules, setRules] = useState<api.IntakeRule[]>([]);
   const [log, setLog] = useState<api.IntakeLog[]>([]);
   const [logFilter, setLogFilter] = useState("");
   const [logQuery, setLogQuery] = useState("");
+  const [logPeriod, setLogPeriod] = useState("today");
   const [destinations, setDestinations] = useState<Awaited<ReturnType<typeof emailPullerApi.listMailboxes>>>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -133,26 +153,40 @@ export function MailIntakePage() {
   const [recheckAt, setRecheckAt] = useState("");
 
   const selected = useMemo(() => sources.find((s) => s.id === selectedId) ?? null, [sources, selectedId]);
-  const tenantDestinations = destinations.filter((d) => d.tenant_id === tenantId);
-  const visibleSources = sources.filter((s) => !search.trim() || s.email.toLowerCase().includes(search.trim().toLowerCase()));
+  const tenantDestinations = destinations.filter((d) => d.tenant_id === selected?.tenant_id);
+  const visibleSources = sources.filter((s) => (!tenantId || s.tenant_id === tenantId)
+    && (!search.trim() || `${s.email} ${s.tenant_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
 
-  const loadSources = useCallback(async (tid: string) => {
-    if (!tid) return;
-    const list = await api.listSources(tid);
-    setSources(list);
-    setSelectedId((cur) => (cur && list.some((s) => s.id === cur) ? cur : list[0]?.id ?? null));
+  // every customer's mailboxes; the details tab finds its own mailbox in it
+  const loadSources = useCallback(async () => {
+    setSources(await api.listSources());
+    setLoaded(true);
   }, []);
 
   useEffect(() => {
     tenantsApi.listTenants().then((t) => {
       setTenants(t);
-      if (t.length && !tenantId) setTenantId(t.find((x) => x.name.toLowerCase().startsWith("4s"))?.id ?? t[0].id);
+      if (t.length) setAddTenantId(t.find((x) => x.name.toLowerCase().startsWith("4s"))?.id ?? t[0].id);
     }).catch((e) => setError(errText(e)));
     emailPullerApi.listMailboxes().then(setDestinations).catch(() => setDestinations([]));
     api.getSwitch().then(setMaster).catch(() => setMaster(null));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { loadSources(tenantId).catch((e) => setError(errText(e))); }, [tenantId, loadSources]);
+  useEffect(() => { loadSources().catch((e) => setError(errText(e))); }, [loadSources]);
+
+  // the browser tab is named after its mailbox, so several open tabs can be told apart
+  useEffect(() => {
+    document.title = selected ? `${selected.email} · Mail Intake` : "Mail Intake & Forwarding";
+  }, [selected?.email]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the list stays fresh while details are changed in other tabs
+  useEffect(() => {
+    if (isDetail) return;
+    const t = setInterval(() => { loadSources().catch(() => undefined); }, 30000);
+    const onFocus = () => { loadSources().catch(() => undefined); };
+    window.addEventListener("focus", onFocus);
+    return () => { clearInterval(t); window.removeEventListener("focus", onFocus); };
+  }, [isDetail, loadSources]);
 
   useEffect(() => {
     if (!selectedId) { setRules([]); setLog([]); return; }
@@ -167,8 +201,8 @@ export function MailIntakePage() {
 
   useEffect(() => {
     if (!selectedId || tab !== "log") return;
-    api.listLog(selectedId, logFilter, logQuery).then(setLog).catch((e) => setError(errText(e)));
-  }, [selectedId, tab, logFilter, logQuery]);
+    api.listLog(selectedId, logFilter, logQuery, periodRange(logPeriod)).then(setLog).catch((e) => setError(errText(e)));
+  }, [selectedId, tab, logFilter, logQuery, logPeriod]);
 
   useEffect(() => {
     if (!selectedId || tab !== "approval") return;
@@ -178,9 +212,9 @@ export function MailIntakePage() {
   // While a "test on past days" runs, look again every 5 seconds.
   useEffect(() => {
     if (!selected?.last_test?.running) return;
-    const t = setTimeout(() => { loadSources(tenantId).catch(() => undefined); }, 5000);
+    const t = setTimeout(() => { loadSources().catch(() => undefined); }, 5000);
     return () => clearTimeout(t);
-  }, [selected, tenantId, loadSources]);
+  }, [selected, loadSources]);
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label); setError(null); setNotice(null);
@@ -190,14 +224,12 @@ export function MailIntakePage() {
   async function handleAdd(e: FormEvent) {
     e.preventDefault();
     await run("add", async () => {
-      const s = await api.addSource(tenantId, addEmail.trim(), addPassword, {
+      const s = await api.addSource(addTenantId, addEmail.trim(), addPassword, {
         mode: addMode === "on" ? "watch" : addMode, check_every_minutes: Number(addEvery),
         start_from: addStart ? new Date(addStart).toISOString() : null });
       setAddOpen(false); setAddEmail(""); setAddPassword(""); setAddMode("watch"); setAddEvery("0"); setAddStart("");
-      await loadSources(tenantId);
-      setSelectedId(s.id);
-      setTab("filters");
-      setNotice(`${s.email} added in Watch only. Add its rules here, check Email Preview, then approve forwarding.`);
+      await loadSources();
+      setNotice(`${s.email} added in Watch only. Open it from the table to add its rules, check Email Preview, then approve forwarding.`);
     });
   }
 
@@ -208,7 +240,7 @@ export function MailIntakePage() {
       setNotice("Automatic forwarding needs an approval of the rules - review them below and press Approve and switch On.");
       return;
     }
-    run("mode", async () => { await api.updateSource(selected.id, { mode }); await loadSources(tenantId); });
+    run("mode", async () => { await api.updateSource(selected.id, { mode }); await loadSources(); });
   }
 
   function toggleEnabled() {
@@ -216,7 +248,7 @@ export function MailIntakePage() {
     const off = selected.mode !== "paused";
     run("enabled", async () => {
       await api.updateSource(selected.id, { mode: off ? "paused" : "watch" });
-      await loadSources(tenantId);
+      await loadSources();
       setNotice(off ? `${selected.email} is disabled - it is not read.` : `${selected.email} is enabled again in Watch only.`);
     });
   }
@@ -230,7 +262,7 @@ export function MailIntakePage() {
         if (startEdit) patch.start_from = new Date(startEdit).toISOString(); else patch.clear_start = true;
       }
       await api.updateSource(selected.id, patch);
-      await loadSources(tenantId);
+      await loadSources();
       setNotice("Saved. A new start time is read from at the next check; a mail already copied is never copied again.");
     });
   }
@@ -260,7 +292,7 @@ export function MailIntakePage() {
       if (ruleEditId) await api.updateRule(ruleEditId, body); else await api.addRule(body);
       setRuleOpen(false);
       setRules(await api.listRules(selected.id));
-      await loadSources(tenantId);
+      await loadSources();
       if (wasOn) setNotice("Rules changed, so forwarding is back to Watch only. Approve the new rules to switch it On again.");
     });
   }
@@ -277,8 +309,35 @@ export function MailIntakePage() {
         <Button size="sm" variant="ghost" onClick={() => openRule(r)} aria-label="Edit rule"><Pencil className="h-4 w-4" /></Button>
         <Button size="sm" variant="ghost" aria-label="Delete rule" onClick={() => run("delrule", async () => {
           if (!window.confirm(`Delete the rule "${r.name}"?`)) return;
-          await api.deleteRule(r.id); setRules(await api.listRules(r.source_id)); await loadSources(tenantId); })}><Trash2 className="h-4 w-4" /></Button>
+          await api.deleteRule(r.id); setRules(await api.listRules(r.source_id)); await loadSources(); })}><Trash2 className="h-4 w-4" /></Button>
       </div>) },
+  ];
+
+  const listColumns: Column<api.IntakeSource>[] = [
+    { header: "Customer mailbox", render: (s) => (
+      <span className="block">
+        <span className="flex items-center gap-1.5 font-semibold text-brand-700">{s.email}<ExternalLink className="h-3.5 w-3.5 text-slate-400" /></span>
+        <span className="block text-xs text-slate-500">{s.tenant_name ?? "—"}</span>
+      </span>) },
+    { header: "Status", render: (s) => (
+      <span className="flex flex-col items-start gap-1">
+        <Pill tone={MODE_TONE[s.mode]}>{MODE_LABEL[s.mode]}</Pill>
+        <span className={`text-xs ${s.approval === "approved" || s.approval === "legacy" ? "text-emerald-700" : "text-amber-700"}`}>
+          {s.approval === "approved" || s.approval === "legacy" ? "Approved" : s.approval === "changed" ? "Rules changed" : "Not approved"}</span>
+      </span>) },
+    { header: "Forward to", render: (s) => (
+      <span className="block whitespace-normal text-sm">
+        <span className="block text-slate-600">{s.forward_to?.length ? s.forward_to.join(", ") : "—"}</span>
+        <span className="block text-xs text-slate-500">{s.rules} rule{s.rules === 1 ? "" : "s"}</span>
+      </span>) },
+    { header: "Last 24 h", render: (s) => (
+      <span className="whitespace-nowrap text-slate-600">{s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`}</span>) },
+    { header: "Checks", render: (s) => (
+      <span className="block whitespace-nowrap text-sm">
+        <span className="block text-slate-600">{s.check_every_minutes ? `Every ${s.check_every_minutes} min` : "Default interval"}</span>
+        <span className="block text-xs text-slate-500">Last {when(s.last_check_at)}</span>
+        {s.last_error && <span className="block text-xs text-rose-600">Problem - open to see</span>}
+      </span>) },
   ];
 
   const logColumns: Column<api.IntakeLog>[] = [
@@ -358,41 +417,38 @@ export function MailIntakePage() {
       {error && <Alert>{error}</Alert>}
       {notice && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{notice}</p>}
 
-      <div className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        {/* Left: the customer's mailboxes */}
-        <div className="flex flex-col gap-3">
-          <Button onClick={() => setAddOpen(true)} disabled={!tenantId}><Plus className="h-4 w-4" /> Add Mail Intake</Button>
-          <Select label="Customer" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
-            {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </Select>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-[2.45rem] z-10 h-4 w-4 text-slate-400" />
-            <Input label="Search mailbox" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" placeholder="airimport@…" />
+      {!isDetail && (
+        <Card className="p-5">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-56">
+                <Select label="Customer" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+                  <option value="">All customers</option>
+                  {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </Select>
+              </div>
+              <div className="relative w-72">
+                <Search className="pointer-events-none absolute left-3 top-[2.45rem] z-10 h-4 w-4 text-slate-400" />
+                <Input label="Search mailbox" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" placeholder="airimport@…" />
+              </div>
+            </div>
+            <Button onClick={() => setAddOpen(true)} disabled={!tenants.length}><Plus className="h-4 w-4" /> Add Mail Intake</Button>
           </div>
-          <Card className="divide-y divide-slate-100">
-            {visibleSources.map((s) => (
-              <button key={s.id} type="button" onClick={() => setSelectedId(s.id)}
-                className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors ${s.id === selectedId ? "bg-brand-50" : "hover:bg-slate-50"}`}>
-                <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold text-ink">{s.email}</span>
-                  <Pill tone={MODE_TONE[s.mode]}>{MODE_LABEL[s.mode]}</Pill>
-                </span>
-                <span className="text-xs text-slate-500">
-                  {s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`} in 24 h
-                  {s.last_error && <span className="text-rose-600"> · problem</span>}
-                </span>
-              </button>
-            ))}
-            {!visibleSources.length && <p className="px-4 py-6 text-center text-sm text-slate-500">No customer mailbox yet.</p>}
-          </Card>
-          <p className="text-xs text-slate-500">
-            Cargora's own mailboxes (where mails are forwarded to) are on the <Link to="/super-admin/email-puller" className="font-medium text-brand-600 underline">Email Puller</Link> page.
+          <DataTable columns={listColumns} rows={visibleSources} keyFor={(s) => s.id}
+            onRowClick={(s) => window.open(detailUrl(s.id), "_blank", "noopener")}
+            emptyMessage={loaded ? "No customer mailbox yet - press Add Mail Intake." : "Loading…"} />
+          <p className="mt-3 text-xs text-slate-500">
+            Click a mailbox to open it in a new browser tab. Cargora's own mailboxes (where mails are forwarded to) are on
+            the <Link to="/super-admin/email-puller" className="font-medium text-brand-600 underline">Email Puller</Link> page.
           </p>
-        </div>
+        </Card>
+      )}
 
-        {/* Right: the selected mailbox */}
-        {selected ? (
+      {isDetail && (selected ? (
           <Card className="p-5">
+            <Link to="/super-admin/mail-intake" className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline">
+              <ArrowLeft className="h-4 w-4" /> All mailboxes
+            </Link>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><Inbox className="h-6 w-6" /></span>
@@ -409,7 +465,7 @@ export function MailIntakePage() {
                 <Toggle checked={selected.mode !== "paused"} disabled={busy === "enabled"} label="This mailbox on or off" onChange={toggleEnabled} />
                 <Button size="sm" variant="ghost" aria-label="Remove mailbox" onClick={() => run("delsrc", async () => {
                   if (!window.confirm(`Remove ${selected.email} with its rules and log? The mailbox itself is not touched.`)) return;
-                  await api.deleteSource(selected.id); setSelectedId(null); await loadSources(tenantId); })}>
+                  await api.deleteSource(selected.id); await loadSources(); })}>
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
@@ -477,7 +533,7 @@ export function MailIntakePage() {
                     <Button variant="secondary" isLoading={busy === "recheck"} disabled={!recheckAt || selected.mode === "paused"} onClick={() => run("recheck", async () => {
                       const since = new Date(recheckAt);
                       if (!window.confirm(`Check every mail since ${since.toLocaleString()} again with today's rules? Mails already forwarded are not copied twice.`)) return;
-                      const r = await api.recheck(selected.id, since.toISOString()); await loadSources(tenantId);
+                      const r = await api.recheck(selected.id, since.toISOString()); await loadSources();
                       const c = r.checked;
                       setRecheckAt("");
                       setNotice(`Re-check set from ${since.toLocaleString()} (${r.cleared} earlier decision(s) cleared). `
@@ -496,11 +552,11 @@ export function MailIntakePage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
                   <div className="flex gap-2">
                     <Button variant="secondary" isLoading={!!test?.running || busy === "test"} onClick={() => run("test", async () => {
-                      await api.testPast(selected.id, 7); await loadSources(tenantId); setTab("preview"); })}>
+                      await api.testPast(selected.id, 7); await loadSources(); setTab("preview"); })}>
                       <Play className="h-4 w-4" /> Test now
                     </Button>
                     <Button variant="secondary" isLoading={busy === "check"} disabled={selected.mode === "paused" || master?.on === false} onClick={() => run("check", async () => {
-                      const r = await api.checkNow(selected.id); await loadSources(tenantId);
+                      const r = await api.checkNow(selected.id); await loadSources();
                       setNotice(r.started_at_uid != null ? "First check done - reading starts from the start time (old mail is never sent)."
                         : `Checked: ${r.looked ?? 0} new mail(s), ${r.forwarded ?? 0} forwarded, ${r.watch ?? 0} would forward, ${r.skipped ?? 0} skipped.`); })}>
                       <RefreshCw className="h-4 w-4" /> Fetch now
@@ -534,7 +590,7 @@ export function MailIntakePage() {
                       {["7", "14", "30", "60"].map((d) => <option key={d} value={d}>{d}</option>)}
                     </Select>
                   </div>
-                  <Button isLoading={!!test?.running} onClick={() => run("test", async () => { await api.testPast(selected.id, Number(testDays)); await loadSources(tenantId); })}>
+                  <Button isLoading={!!test?.running} onClick={() => run("test", async () => { await api.testPast(selected.id, Number(testDays)); await loadSources(); })}>
                     <Play className="h-4 w-4" /> Run preview
                   </Button>
                   <p className="text-sm text-slate-600">Read-only: today's rules over past mail. Nothing is forwarded or marked read.</p>
@@ -599,7 +655,7 @@ export function MailIntakePage() {
                       {approval.state === "approved" && selected.mode === "on"
                         ? <Button variant="secondary" isLoading={busy === "mode"} onClick={() => chooseMode("watch")}>Back to Watch only</Button>
                         : <Button isLoading={busy === "approve"} disabled={!approval.rules.length || selected.mode === "paused"} onClick={() => run("approve", async () => {
-                          await api.approve(selected.id); await loadSources(tenantId);
+                          await api.approve(selected.id); await loadSources();
                           setNotice("Approved - matching mails are forwarded to Cargora from the next check."); })}>
                           <ShieldCheck className="h-4 w-4" /> Approve and switch On
                         </Button>}
@@ -611,24 +667,28 @@ export function MailIntakePage() {
 
             {tab === "log" && (
               <div className="flex flex-col gap-3">
+                <Tabs value={logPeriod} onChange={setLogPeriod} items={LOG_PERIODS} />
                 <div className="flex flex-wrap items-end gap-3">
                   <Tabs value={logFilter} onChange={setLogFilter}
                     items={[{ key: "", label: "All" }, { key: "forwarded", label: "Forwarded" }, { key: "watch", label: "Would forward" },
                       { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
                   <div className="w-64"><Input label="Search subject or sender" value={logQuery} onChange={(e) => setLogQuery(e.target.value)} /></div>
                 </div>
-                <DataTable columns={logColumns} rows={log} keyFor={(l) => l.id} emptyMessage="Nothing logged yet - the first check only marks where reading starts." />
+                <DataTable columns={logColumns} rows={log} keyFor={(l) => l.id} emptyMessage={logPeriod ? "Nothing logged in this period." : "Nothing logged yet - the first check only marks where reading starts."} />
               </div>
             )}
           </Card>
-        ) : (
-          <Card className="p-10"><EmptyState icon={<Inbox className="h-6 w-6" />} title="No customer mailbox selected" text="Add a mail intake on the left to start." /></Card>
-        )}
-      </div>
+        ) : loaded && (
+          <Card className="p-10"><EmptyState icon={<Inbox className="h-6 w-6" />} title="Mailbox not found"
+            text="It may have been removed. Go back to the Mail Intake list." /></Card>
+        ))}
       </div>
 
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add mail intake" maxWidth="max-w-2xl">
         <form className="flex flex-col gap-4" onSubmit={handleAdd}>
+          <Select label="Customer" value={addTenantId} onChange={(e) => setAddTenantId(e.target.value)}>
+            {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </Select>
           <Input label="Customer's mailbox (source)" type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="airimport@company.com" required />
           <Input label="App password" type="text" value={addPassword} onChange={(e) => setAddPassword(e.target.value)} placeholder="App password from Zoho / Google" required />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

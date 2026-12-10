@@ -429,3 +429,24 @@ def test_copy_that_timed_out_but_arrived_is_not_copied_twice(db_session, setup):
     assert res["forwarded"] == 1 and len(dest.appended) == 1               # found there, not copied again
     log = db_session.query(MailIntakeLog).one()
     assert log.decision == "forwarded" and "already in the Cargora mailbox" in log.reason
+
+
+def test_log_period_and_forward_to_in_list(client, db_session, setup):
+    from datetime import datetime, timedelta, timezone
+
+    t, box, src = setup
+    now = datetime.now(timezone.utc)
+    for i, ago in enumerate((1, 30)):                          # one an hour ago, one 30 hours ago
+        db_session.add(MailIntakeLog(tenant_id=t.id, source_id=src.id, message_id=f"<p{i}@x>", decision="skipped",
+                                     subject=f"mail {i}", created_at=now - timedelta(hours=ago)))
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa2@example.com")
+    assert login(client, "sa2@example.com").status_code == 200
+    h = {}
+    since = (now - timedelta(hours=24)).isoformat()
+    got = client.get("/api/v1/mail-intake/log", params={"source_id": src.id, "since": since}, headers=h).json()
+    assert [x["subject"] for x in got] == ["mail 0"]
+    got = client.get("/api/v1/mail-intake/log", params={"source_id": src.id, "until": since}, headers=h).json()
+    assert [x["subject"] for x in got] == ["mail 1"]
+    lst = client.get("/api/v1/mail-intake/sources", headers=h).json()
+    assert lst[0]["forward_to"] == [box.email]
