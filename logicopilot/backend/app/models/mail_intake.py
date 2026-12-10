@@ -45,6 +45,9 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # How often this mailbox is checked, in minutes (one of CHECK_EVERY_CHOICES); None = the server's
     # MAIL_INTAKE_MINUTES.
     check_every_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Mail that arrived before this moment is never copied; None = from the first check. Changing it
+    # starts reading again from that moment (each mail is still handled only once - see the log).
+    start_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_forward_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # "Test on the last days": the latest result (counts and examples), shown on the page.

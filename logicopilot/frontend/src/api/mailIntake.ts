@@ -31,6 +31,8 @@ export interface IntakeSource {
   last_check_at: string | null;
   /** How often this mailbox is checked, in minutes; null = the server's default. */
   check_every_minutes: number | null;
+  /** Mail before this moment is never copied; null = from the first check. */
+  start_from: string | null;
   last_forward_at: string | null;
   last_error: string | null;
   last_test: IntakeTest | null;
@@ -73,11 +75,13 @@ export async function listSources(tenantId?: string): Promise<IntakeSource[]> {
   const { data } = await apiClient.get<IntakeSource[]>("/mail-intake/sources", { params: tenantId ? { tenant_id: tenantId } : {} });
   return data;
 }
-export async function addSource(tenantId: string, email: string, appPassword: string): Promise<IntakeSource> {
-  const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword });
+export async function addSource(tenantId: string, email: string, appPassword: string,
+  opts: { mode?: IntakeMode; check_every_minutes?: number; start_from?: string | null } = {}): Promise<IntakeSource> {
+  const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword, ...opts });
   return data;
 }
-export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string; check_every_minutes?: number }): Promise<IntakeSource> {
+export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
+  start_from?: string; clear_start?: boolean }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;
 }

@@ -22,6 +22,7 @@ class IntakeSourceOut(BaseModel):
     mode: str
     last_check_at: datetime | None
     check_every_minutes: int | None = None
+    start_from: datetime | None = None
     last_forward_at: datetime | None
     last_error: str | None
     last_test: dict | None = None
@@ -35,12 +36,33 @@ class IntakeSourceIn(BaseModel):
     email: EmailStr
     app_password: str
     provider: str | None = None       # omitted = detect (Zoho every region, Gmail)
+    mode: str = "watch"               # watch | on | paused
+    check_every_minutes: int | None = None
+    start_from: datetime | None = None    # None = from the first check
+
+    @field_validator("mode")
+    @classmethod
+    def _mode(cls, v):
+        if v not in INTAKE_MODES:
+            raise ValueError(f"mode must be one of {INTAKE_MODES}")
+        return v
+
+    @field_validator("check_every_minutes")
+    @classmethod
+    def _every(cls, v):
+        from app.models.mail_intake import CHECK_EVERY_CHOICES
+
+        if v is not None and v != 0 and v not in CHECK_EVERY_CHOICES:
+            raise ValueError(f"check every must be one of {CHECK_EVERY_CHOICES} minutes")
+        return v
 
 
 class IntakeSourceUpdate(BaseModel):
     mode: str | None = None
     app_password: str | None = None   # replace it (re-tested before saving)
     check_every_minutes: int | None = None   # one of CHECK_EVERY_CHOICES; 0 = back to the server's default
+    start_from: datetime | None = None       # read from this moment (again); send null-like via clear_start
+    clear_start: bool = False                # true = no start time (from the next check on)
 
     @field_validator("check_every_minutes")
     @classmethod

@@ -157,6 +157,35 @@ def _fetch_headers(conn, uids: list[int]) -> dict[int, dict]:
     return out
 
 
+def _aware(t: datetime | None) -> datetime | None:
+    return t.replace(tzinfo=t.tzinfo or timezone.utc) if t else None
+
+
+def _first_uid_from(conn, start: datetime) -> int | None:
+    """The first mail (UID) that arrived at or after `start`, or None when none has yet. The server's own
+    arrival time (INTERNALDATE) decides; SEARCH SINCE is by date only, so a day earlier is asked for."""
+    since = (start - timedelta(days=1)).strftime("%d-%b-%Y")
+    typ, data = conn.uid("SEARCH", None, "SINCE", since)
+    uids = sorted(int(x) for x in (data[0].split() if typ == "OK" and data and data[0] else []))
+    for i in range(0, len(uids), BATCH):
+        chunk = ",".join(str(u) for u in uids[i:i + BATCH])
+        typ, got = conn.uid("FETCH", chunk, "(UID INTERNALDATE)")
+        if typ != "OK":
+            raise RuntimeError(f"could not read arrival times ({typ})")
+        times: list[tuple[int, datetime]] = []
+        for part in got or []:
+            line = part[0] if isinstance(part, tuple) else part
+            if not isinstance(line, bytes):
+                continue
+            m, tt = re.search(rb"UID (\d+)", line), imaplib.Internaldate2tuple(line)
+            if m and tt:
+                times.append((int(m.group(1)), datetime.fromtimestamp(time.mktime(tt), tz=timezone.utc)))
+        for uid, at in sorted(times):
+            if at >= start:
+                return uid
+    return None
+
+
 def _fetch_full(conn, uid: int) -> bytes:
     typ, data = conn.uid("FETCH", str(uid), "(BODY.PEEK[])")     # PEEK: the source stays unread
     for part in data or []:
@@ -217,11 +246,17 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
         all_uids = [int(x) for x in (data[0].split() if data and data[0] else [])]
         newest = max(all_uids) if all_uids else 0
         if source.last_uid is None or (validity and source.uid_validity and validity != source.uid_validity):
-            # first check (or the folder was rebuilt): start from now - old mail is never sent
-            source.last_uid, source.uid_validity = newest, validity
+            # first check (or the folder was rebuilt, or a new start time): from the start date and time
+            # when one is set, else from now - mail before it is never sent
+            start = _aware(source.start_from)
+            first = _first_uid_from(conn, start) if start and start <= _now() else None
+            source.last_uid = (first - 1) if first else newest
+            source.uid_validity = validity
             source.last_check_at, source.last_error = _now(), None
             db.commit()
-            return {**counts, "started_at_uid": newest}
+            if not first:
+                return {**counts, "started_at_uid": newest}
+            all_uids = [u for u in all_uids if u >= first]      # and read them now
         source.uid_validity = validity or source.uid_validity
         todo = [u for u in all_uids if u > (source.last_uid or 0)][:MAX_PER_CHECK]
         if not todo:
@@ -331,7 +366,10 @@ def run_all(db: Session) -> list[dict]:
     def due(src) -> bool:
         """Checked again once its own interval has passed since the last check (a small 20 s slack, so a
         check that ran a little late is not pushed a whole extra round)."""
-        if src.last_check_at is None:
+        start = _aware(src.start_from)
+        if start and start > now:
+            return False                    # its start date and time has not come yet
+        if src.last_check_at is None or src.last_uid is None:
             return True
         every = src.check_every_minutes or default_every
         last = src.last_check_at if src.last_check_at.tzinfo else src.last_check_at.replace(tzinfo=timezone.utc)

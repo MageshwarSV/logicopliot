@@ -63,6 +63,10 @@ export function MailIntakePage() {
   const [addOpen, setAddOpen] = useState(false);
   const [addEmail, setAddEmail] = useState("");
   const [addPassword, setAddPassword] = useState("");
+  const [addMode, setAddMode] = useState<api.IntakeMode>("watch");
+  const [addEvery, setAddEvery] = useState("0");
+  const [addStart, setAddStart] = useState("");          // datetime-local; empty = from the first check
+  const [startEdit, setStartEdit] = useState("");
   const [ruleOpen, setRuleOpen] = useState(false);
   const [ruleEditId, setRuleEditId] = useState<string | null>(null);
   const [ruleForm, setRuleForm] = useState<RuleForm>(EMPTY_RULE);
@@ -116,11 +120,12 @@ export function MailIntakePage() {
   async function handleAdd(e: FormEvent) {
     e.preventDefault();
     await run("add", async () => {
-      const s = await api.addSource(tenantId, addEmail.trim(), addPassword);
-      setAddOpen(false); setAddEmail(""); setAddPassword("");
+      const s = await api.addSource(tenantId, addEmail.trim(), addPassword, {
+        mode: addMode, check_every_minutes: Number(addEvery), start_from: addStart ? new Date(addStart).toISOString() : null });
+      setAddOpen(false); setAddEmail(""); setAddPassword(""); setAddMode("watch"); setAddEvery("0"); setAddStart("");
       await loadSources(tenantId);
       setSelectedId(s.id);
-      setNotice(`${s.email} added in Watch only - add a rule, then use "Test on past days".`);
+      setNotice(`${s.email} added (${MODE_LABEL[s.mode]}${s.start_from ? `, from ${when(s.start_from)}` : ""}) - add a rule, then use "Test on past days".`);
     });
   }
 
@@ -268,6 +273,13 @@ export function MailIntakePage() {
                   <Trash2 className="h-4 w-4" /> Remove
                 </Button>
               </div>} />
+          <div className="mb-3 flex flex-wrap items-end gap-3 text-sm">
+            <span className="text-slate-600">Reads mail from: <b className="text-ink">{selected.start_from ? when(selected.start_from) : "the moment it was added"}</b></span>
+            <div className="w-56"><Input label="Change start" type="datetime-local" value={startEdit} onChange={(e) => setStartEdit(e.target.value)} /></div>
+            <Button size="sm" variant="secondary" disabled={!startEdit} isLoading={busy === "start"} onClick={() => run("start", async () => {
+              await api.updateSource(selected.id, { start_from: new Date(startEdit).toISOString() }); setStartEdit(""); await loadSources(tenantId);
+              setNotice("Start changed - the next check reads from then. Mail already copied is not copied again."); })}>Set start</Button>
+          </div>
           <p className="mb-4 text-sm text-slate-600">
             {selected.mode === "watch" && "Watch only: every new mail is checked and logged, nothing is copied. Compare the log with what the team forwards by hand, then switch to On."}
             {selected.mode === "on" && "On: matching mails are copied into the Cargora mailbox as they arrive. Tell the team to stop forwarding these by hand."}
@@ -345,11 +357,23 @@ export function MailIntakePage() {
         </Card>
       )}
 
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add customer mailbox">
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add customer mailbox" maxWidth="max-w-2xl">
         <form className="flex flex-col gap-4" onSubmit={handleAdd}>
           <Input label="Customer's mailbox" type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="airimport@company.com" required />
           <Input label="App password" type="text" value={addPassword} onChange={(e) => setAddPassword(e.target.value)} placeholder="App password from Zoho / Google" required />
-          <p className="-mt-2 text-xs text-slate-500">Tested now. Starts in Watch only: nothing is copied until you switch it On. Reading never marks the customer's mail as read.</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Select label="Mode" value={addMode} onChange={(e) => setAddMode(e.target.value as api.IntakeMode)}>
+              <option value="watch">Watch only</option>
+              <option value="on">On (copy)</option>
+              <option value="paused">Paused (off)</option>
+            </Select>
+            <Select label="Check every" value={addEvery} onChange={(e) => setAddEvery(e.target.value)}>
+              <option value="0">Default{master?.every_minutes ? ` (${master.every_minutes} min)` : ""}</option>
+              {api.CHECK_EVERY_CHOICES.map((m) => <option key={m} value={String(m)}>{m} min</option>)}
+            </Select>
+            <Input label="Start from" type="datetime-local" value={addStart} onChange={(e) => setAddStart(e.target.value)} />
+          </div>
+          <p className="-mt-2 text-xs text-slate-500">Tested now. Start from empty = from the moment it is added; a time in the past also picks up the mail since then; a future time waits. Watch only logs and copies nothing. Reading never marks the customer's mail as read.</p>
           <Button type="submit" isLoading={busy === "add"}>Test and add</Button>
         </form>
       </Modal>

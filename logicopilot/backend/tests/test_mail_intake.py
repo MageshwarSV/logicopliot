@@ -261,7 +261,7 @@ def test_each_mailbox_on_its_own_interval(client, db_session, setup, monkeypatch
     t, _, src = setup
     seen = []
     monkeypatch.setattr(mi, "check_source", lambda db, s, **k: seen.append(s.email) or {"looked": 0})
-    src.check_every_minutes = 10
+    src.check_every_minutes, src.last_uid = 10, 5          # already started (a new one is checked at once)
     src.last_check_at = datetime.now(timezone.utc) - timedelta(minutes=6)
     db_session.commit()
     mi.run_all(db_session)
@@ -277,3 +277,60 @@ def test_each_mailbox_on_its_own_interval(client, db_session, setup, monkeypatch
     assert r.status_code == 200 and r.json()["check_every_minutes"] == 5
     assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"check_every_minutes": 7}).status_code == 422
     assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"check_every_minutes": 0}).json()["check_every_minutes"] is None
+
+
+# --------------------------------------------------------------------------- start date and time
+
+class TimedIMAP(FakeIMAP):
+    """FakeIMAP with an arrival time per UID (INTERNALDATE), for the start date and time."""
+
+    def __init__(self, mails, arrived, **kw):
+        super().__init__(mails, **kw)
+        self.arrived = arrived            # {uid: datetime}
+
+    def uid(self, cmd, *args):
+        if cmd.upper() == "FETCH" and args[1] == "(UID INTERNALDATE)":
+            import imaplib
+            out = [f'{u} (UID {u} INTERNALDATE "{imaplib.Time2Internaldate(self.arrived[u].timestamp())[1:-1]}")'.encode()
+                   for u in [int(x) for x in args[0].split(",")] if u in self.arrived]
+            return "OK", out
+        return super().uid(cmd, *args)
+
+
+def test_start_from_copies_mail_from_that_moment_only(db_session, setup):
+    from datetime import datetime, timedelta, timezone
+
+    _, _, src = setup
+    now = datetime.now(timezone.utc)
+    src.mode, src.start_from = "on", now - timedelta(hours=2)
+    db_session.commit()
+    mails = {1: FORWARD[0], 2: FORWARD[1], 3: FORWARD[2]}
+    arrived = {1: now - timedelta(hours=5), 2: now - timedelta(hours=1), 3: now - timedelta(minutes=10)}
+    source, dest = TimedIMAP(mails, arrived), FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 2 and len(dest.appended) == 2           # 2 and 3; mail 1 is before the start
+    assert src.last_uid == 3 and source.changes == []
+
+
+def test_future_start_waits_and_moving_it_reads_again_once(client, db_session, setup, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    t, _, src = setup
+    src.start_from = datetime.now(timezone.utc) + timedelta(hours=3)
+    db_session.commit()
+    seen = []
+    monkeypatch.setattr(mi, "check_source", lambda db, s, **k: seen.append(s.email) or {"looked": 0})
+    mi.run_all(db_session)
+    assert seen == []                                                  # not started yet
+
+    make_user(db_session, role=SUPER_ADMIN, email="sa4@example.com")
+    assert login(client, "sa4@example.com").status_code == 200
+    src.last_uid = 9
+    db_session.commit()
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    r = client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"start_from": past})
+    assert r.status_code == 200 and r.json()["start_from"]
+    db_session.expire_all()
+    assert db_session.get(MailIntakeSource, src.id).last_uid is None   # reads again from the new start
+    r = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "bad@4s.com", "app_password": "x", "mode": "nope"})
+    assert r.status_code == 422

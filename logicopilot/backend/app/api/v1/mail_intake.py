@@ -93,7 +93,8 @@ def list_sources(tenant_id: str | None = None, db: Session = Depends(get_db),
 def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
                _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
     """Test the login now (the same live IMAP check the email puller uses, every Zoho region), then save.
-    A new source starts in watch mode: it decides and logs, and copies nothing until it is switched on."""
+    It starts in the mode given (Watch only by default: it decides and logs, and copies nothing until
+    switched on), with its own interval and start date and time when given."""
     from app.api.v1.users import _detect_and_verify_mailbox, _normalize_app_password, _verify_mailbox
     from app.models.tenant import Tenant
 
@@ -111,7 +112,8 @@ def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
     else:
         provider, host = _detect_and_verify_mailbox(email, pw)
     s = MailIntakeSource(tenant_id=payload.tenant_id, email=email, provider=provider, host=host,
-                         app_password_encrypted=encrypt_secret(pw), mode="watch", folder="INBOX")
+                         app_password_encrypted=encrypt_secret(pw), mode=payload.mode, folder="INBOX",
+                         check_every_minutes=payload.check_every_minutes or None, start_from=payload.start_from)
     db.add(s)
     db.commit()
     db.refresh(s)
@@ -121,7 +123,7 @@ def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
 @router.patch("/sources/{source_id}", response_model=IntakeSourceOut)
 def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Depends(get_db),
                   _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
-    """Watch / on / paused, how often it is checked, or a new app password (tested before it is saved)."""
+    """Watch / on / paused, how often it is checked, from when it reads, or a new app password (tested)."""
     from app.api.v1.users import _normalize_app_password, _verify_mailbox
 
     s = _source_or_404(db, source_id)
@@ -135,6 +137,11 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
         s.mode = data["mode"]
     if "check_every_minutes" in data:
         s.check_every_minutes = data["check_every_minutes"] or None
+    if data.get("start_from") or data.get("clear_start"):
+        # read from this moment (again): the next check finds the first mail from then on; each mail is
+        # still handled once (the log), so nothing already copied is copied twice
+        s.start_from = None if data.get("clear_start") else data["start_from"]
+        s.last_uid = None
     db.commit()
     db.refresh(s)
     return _source_out(db, s)
