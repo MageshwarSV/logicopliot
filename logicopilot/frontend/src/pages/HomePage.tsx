@@ -252,6 +252,16 @@ function FloatCard({ className, Icon, tone, title, body }: { className: string; 
 
 // Before / after list drawn as a grid (a marketing page, not a data table): one card per
 // process on phones, three columns from md up.
+// A heading above one of the before / after lists: bold, in the brand gradient.
+function GroupHeading({ Icon, children }: { Icon: Icon; children: ReactNode }) {
+  return (
+    <h3 className="flex items-center justify-center gap-3 pt-10 text-center text-3xl font-extrabold tracking-tight sm:text-4xl">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-cyan-500 text-white shadow-lg shadow-brand-900/20"><Icon className="h-6 w-6" /></span>
+      <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">{children}</span>
+    </h3>
+  );
+}
+
 function Compare({ title, rows }: { title: string; rows: Row[] }) {
   return (
     <div className="overflow-hidden rounded-3xl bg-white ring-1 ring-slate-200">
@@ -409,7 +419,8 @@ export function HomePage() {
         <div className="mx-auto max-w-7xl space-y-8 px-5">
           <Heading center title={<>Before Cargora AI <span className="text-brand-600">vs</span> after Cargora AI</>} sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
           <Compare title="Process" rows={CORE_ROWS} />
-          <Compare title="Smart checks" rows={SMART_ROWS} />
+          <GroupHeading Icon={ShieldCheck}>Smart checks</GroupHeading>
+          <Compare title="Check" rows={SMART_ROWS} />
 
           <div className="rounded-3xl bg-white p-6 ring-1 ring-slate-200 sm:p-8">
             <h3 className="text-xl font-bold text-ink">Client-Specific Product Description</h3>
@@ -423,7 +434,8 @@ export function HomePage() {
             </div>
           </div>
 
-          <Compare title="Additional automation" rows={EXTRA_ROWS} />
+          <GroupHeading Icon={Sparkles}>Advanced Customs Operations Features</GroupHeading>
+          <Compare title="Feature" rows={EXTRA_ROWS} />
         </div>
       </section>
 
@@ -449,7 +461,9 @@ export function HomePage() {
           ))}
         </div>
 
-        <h3 className="mt-16 text-center text-2xl font-bold text-ink">From individual knowledge to company intelligence</h3>
+        <h3 className="mt-20 text-center text-3xl font-extrabold tracking-tight sm:text-5xl sm:leading-tight">
+          <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">From individual knowledge to company intelligence</span>
+        </h3>
         <div className="mx-auto mt-8 grid max-w-4xl gap-5 md:grid-cols-2">
           <div className="rounded-3xl bg-slate-50 p-7 ring-1 ring-slate-200">
             <p className="text-sm font-bold uppercase tracking-widest text-rose-600">Without Cargora AI Skills</p>
