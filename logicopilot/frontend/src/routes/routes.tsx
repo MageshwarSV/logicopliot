@@ -73,6 +73,7 @@ import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
+import { ChecklistSkillsPage } from "../pages/tenant-admin/ChecklistSkillsPage";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
 import { SalesPortal } from "../pages/sales/SalesPortal";
 import { SupportOverviewPage } from "../pages/support/SupportOverviewPage";
@@ -497,6 +498,30 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>
             <BondedWarehousesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/checklist-skills"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager", "operator"]}>
+            <ChecklistSkillsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/checklist-skills/new"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager", "operator"]}>
+            <ChecklistSkillsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/checklist-skills/:batchId"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager", "operator"]}>
+            <ChecklistSkillsPage />
           </ProtectedRoute>
         }
       />

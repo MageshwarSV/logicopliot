@@ -1,0 +1,286 @@
+"""Acquire skills from checklist comparison (Dec 2026, 4S) - manual. Part A: pick jobs, upload the latest
+Live IMPEX checklists, match each to its job. (Comparison, suggestions and review follow.)
+
+Open to the company's Tenant Admin, Manager and Operators once Skills is switched on for the company
+(Tenant.skills_customer_access) - the suggestions it makes become skills through the normal Skills flow.
+
+  GET    /checklist-compare/options?stream=          shipment types; for one: its clients and branches
+  GET    /checklist-compare/jobs?stream=&client=&branch=&date_from=&date_to=
+                                                     jobs in the ERP that can be compared
+  POST   /checklist-compare/batches                  a new comparison of the selected jobs
+  GET    /checklist-compare/batches                  the company's comparisons
+  GET    /checklist-compare/batches/{id}             one comparison: its jobs, their Before / After
+  DELETE /checklist-compare/batches/{id}
+  POST   /checklist-compare/batches/{id}/uploads     the latest checklists (several PDFs at once);
+                                                     each is matched by the ERP job number on it
+  PUT    /checklist-compare/batches/{id}/uploads/{upload_id}   match by hand (batch_job_id, or null)
+  DELETE /checklist-compare/batches/{id}/uploads/{upload_id}
+  GET    /checklist-compare/batches/{id}/uploads/{upload_id}/file     the uploaded PDF
+  GET    /checklist-compare/batches/{id}/jobs/{batch_job_id}/before   the checklist saved at submission
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import date
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core import checklist_compare as core
+from app.core.config import get_settings
+from app.core.deps import get_db, require_role
+from app.models.checklist_compare import ChecklistBatch, ChecklistBatchJob, ChecklistUpload
+from app.models.job import Job
+from app.models.tenant import Tenant
+from app.models.user import MANAGER, OPERATOR, TENANT_ADMIN, User
+
+router = APIRouter(prefix="/checklist-compare", tags=["checklist comparison"])
+_user = require_role(TENANT_ADMIN, MANAGER, OPERATOR)
+MAX_UPLOAD_MB = 25
+
+
+def _tenant(db: Session, user: User) -> Tenant:
+    t = db.get(Tenant, user.tenant_id) if user.tenant_id else None
+    if t is None:
+        raise HTTPException(status_code=403, detail="No company")
+    if not t.skills_customer_access:
+        raise HTTPException(status_code=403, detail="Skills are not switched on for your company yet - ask the Cargora team.")
+    return t
+
+
+def _name(user: User) -> str:
+    return (user.full_name or user.email or "")[:255]
+
+
+def _batch(db: Session, t: Tenant, batch_id: str) -> ChecklistBatch:
+    b = db.get(ChecklistBatch, batch_id)
+    if b is None or b.tenant_id != t.id:
+        raise HTTPException(status_code=404, detail="Comparison not found")
+    return b
+
+
+@router.get("/options")
+def options(stream: str = "", db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    from app.core.skill_party import clients, streams
+
+    t = _tenant(db, user)
+    out: dict = {"streams": [s["stream"] for s in streams(db, t.id)]}
+    if stream:
+        out["clients"] = [c["name"] for c in clients(db, t.id, stream, limit=300)]
+        out["branches"] = core.branches(db, t.id, stream)
+    return out
+
+
+@router.get("/jobs")
+def jobs(stream: str, client: str = "", branch: str = "", date_from: date | None = None, date_to: date | None = None,
+         db: Session = Depends(get_db), user: User = Depends(_user)) -> list[dict]:
+    t = _tenant(db, user)
+    return core.candidates(db, t.id, stream, client=client, branch=branch, date_from=date_from, date_to=date_to)
+
+
+class BatchIn(BaseModel):
+    stream: str
+    client: str = ""
+    branch: str = ""
+    date_from: date | None = None
+    date_to: date | None = None
+    job_ids: list[str] = Field(min_length=1, max_length=core.MAX_CANDIDATES)
+    name: str = ""
+
+
+def _upload_out(u: ChecklistUpload) -> dict:
+    return {"id": u.id, "file_name": u.file_name, "erp_job_no": u.erp_job_no, "batch_job_id": u.batch_job_id,
+            "matched_by": u.matched_by, "uploaded_by": u.uploaded_by_name,
+            "uploaded_at": u.created_at.isoformat() if u.created_at else None}
+
+
+def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
+    rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    out = {"id": b.id, "name": b.name, "stream": b.stream, "client": b.client, "branch": b.branch,
+           "date_from": b.date_from.isoformat() if b.date_from else None,
+           "date_to": b.date_to.isoformat() if b.date_to else None, "status": b.status,
+           "created_by": b.created_by_name, "created_at": b.created_at.isoformat() if b.created_at else None,
+           "jobs": len(rows), "uploaded": sum(1 for r in rows if r.upload_id)}
+    if not full:
+        return out
+    uploads = {u.id: u for u in db.query(ChecklistUpload).filter(ChecklistUpload.batch_id == b.id).all()}
+    refs = {j.id: j.reference for j in db.query(Job).filter(Job.id.in_([r.job_id for r in rows])).all()} if rows else {}
+    out["job_rows"] = sorted(({
+        "id": r.id, "job_id": r.job_id, "reference": refs.get(r.job_id, ""), "erp_job_no": r.erp_job_no,
+        "before_source": r.before_source, "before_file": r.before_file,
+        "after": _upload_out(uploads[r.upload_id]) if r.upload_id in uploads else None,
+        "compared_at": r.compared_at.isoformat() if r.compared_at else None,
+    } for r in rows), key=lambda x: x["erp_job_no"])
+    out["waiting"] = [_upload_out(u) for u in uploads.values() if not u.batch_job_id]
+    return out
+
+
+@router.post("/batches")
+def create_batch(payload: BatchIn, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    """A comparison of the selected jobs. Each job's Before is the checklist saved at submission, else what
+    Cargora sent to the ERP."""
+    t = _tenant(db, user)
+    picked = db.query(Job).filter(Job.tenant_id == t.id, Job.id.in_(payload.job_ids)).all()
+    picked = [j for j in picked if core.erp_job_no(j)]
+    if not picked:
+        raise HTTPException(status_code=400, detail="None of the selected jobs is in the ERP yet.")
+    name = payload.name.strip() or f"{payload.stream}{' · ' + payload.client if payload.client else ''}{' · ' + payload.branch if payload.branch else ''}"
+    b = ChecklistBatch(tenant_id=t.id, name=name[:255], stream=payload.stream[:50], client=payload.client[:255],
+                       branch=payload.branch[:100], date_from=payload.date_from, date_to=payload.date_to,
+                       created_by_id=user.id, created_by_name=_name(user))
+    db.add(b)
+    db.flush()
+    for j in picked:
+        saved = core.saved_checklist(j)
+        if saved and not core.captured_path(j, saved).exists():
+            saved = None
+        db.add(ChecklistBatchJob(batch_id=b.id, job_id=j.id, erp_job_no=core.erp_job_no(j)[:100],
+                                 before_source="checklist" if saved else "sent", before_file=saved))
+    db.commit()
+    return _batch_out(db, b, full=True)
+
+
+@router.get("/batches")
+def list_batches(db: Session = Depends(get_db), user: User = Depends(_user)) -> list[dict]:
+    t = _tenant(db, user)
+    return [_batch_out(db, b) for b in db.query(ChecklistBatch).filter(ChecklistBatch.tenant_id == t.id)
+            .order_by(ChecklistBatch.created_at.desc()).limit(200).all()]
+
+
+@router.get("/batches/{batch_id}")
+def get_batch(batch_id: str, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    t = _tenant(db, user)
+    return _batch_out(db, _batch(db, t, batch_id), full=True)
+
+
+@router.delete("/batches/{batch_id}")
+def delete_batch(batch_id: str, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    for u in db.query(ChecklistUpload).filter(ChecklistUpload.batch_id == b.id).all():
+        (Path(get_settings().uploads_dir) / u.path).unlink(missing_ok=True)
+    db.query(ChecklistUpload).filter(ChecklistUpload.batch_id == b.id).delete()
+    db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).delete()
+    db.delete(b)
+    db.commit()
+    return {"deleted": True}
+
+
+def _attach(db: Session, rows: list[ChecklistBatchJob], u: ChecklistUpload, bj_id: str | None, how: str) -> None:
+    """Point the upload at a job (or at none); the job's earlier upload, if another, waits again."""
+    for r in rows:
+        if r.upload_id == u.id:
+            r.upload_id, r.compared_at, r.after_data, r.diff = None, None, None, None
+    if bj_id:
+        target = next((r for r in rows if r.id == bj_id), None)
+        if target is None:
+            raise HTTPException(status_code=400, detail="That job is not in this comparison.")
+        if target.upload_id and target.upload_id != u.id:
+            old = db.get(ChecklistUpload, target.upload_id)
+            if old is not None:
+                old.batch_job_id, old.matched_by = None, ""
+        target.upload_id, target.compared_at, target.after_data, target.diff = u.id, None, None, None
+    u.batch_job_id, u.matched_by = bj_id, (how if bj_id else "")
+
+
+@router.post("/batches/{batch_id}/uploads")
+async def upload(batch_id: str, files: list[UploadFile] = File(...), db: Session = Depends(get_db),
+                 user: User = Depends(_user)) -> dict:
+    """The latest Live IMPEX checklists, several at once. Each is matched to its job by the ERP job number
+    printed on it; one that cannot be matched waits to be matched by hand."""
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    job_nos = {r.id: r.erp_job_no for r in rows}
+    folder = core.upload_dir(b.id)
+    out = []
+    for f in files:
+        data = await f.read()
+        name = Path(f.filename or "checklist.pdf").name[:200]
+        if not name.lower().endswith(".pdf") or not data.startswith(b"%PDF"):
+            out.append({"file_name": name, "error": "Not a PDF - download the checklist from Live IMPEX as PDF."})
+            continue
+        if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
+            out.append({"file_name": name, "error": f"Larger than {MAX_UPLOAD_MB} MB."})
+            continue
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
+        path = folder / f"{uuid.uuid4().hex[:8]}_{safe}"
+        path.write_bytes(data)
+        try:
+            text = core.pdf_text(path)
+        except Exception:  # noqa: BLE001 - an unreadable PDF waits for a match by hand
+            text = ""
+        key = core.match_job_no(text, name, job_nos)
+        u = ChecklistUpload(batch_id=b.id, file_name=name, path=str(path.relative_to(get_settings().uploads_dir)),
+                            erp_job_no=job_nos.get(key, "") if key else "", uploaded_by_name=_name(user))
+        db.add(u)
+        db.flush()
+        if key:
+            _attach(db, rows, u, key, "auto")
+        out.append({"file_name": name, "matched": job_nos.get(key) if key else None})
+    db.commit()
+    return {"files": out, "batch": _batch_out(db, b, full=True)}
+
+
+class MatchIn(BaseModel):
+    batch_job_id: str | None = None
+
+
+@router.put("/batches/{batch_id}/uploads/{upload_id}")
+def match(batch_id: str, upload_id: str, payload: MatchIn, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    u = db.get(ChecklistUpload, upload_id)
+    if u is None or u.batch_id != b.id:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    _attach(db, rows, u, payload.batch_job_id, "hand")
+    db.commit()
+    return _batch_out(db, b, full=True)
+
+
+@router.delete("/batches/{batch_id}/uploads/{upload_id}")
+def delete_upload(batch_id: str, upload_id: str, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    u = db.get(ChecklistUpload, upload_id)
+    if u is None or u.batch_id != b.id:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    _attach(db, rows, u, None, "")
+    (Path(get_settings().uploads_dir) / u.path).unlink(missing_ok=True)
+    db.delete(u)
+    db.commit()
+    return _batch_out(db, b, full=True)
+
+
+@router.get("/batches/{batch_id}/uploads/{upload_id}/file")
+def upload_file(batch_id: str, upload_id: str, db: Session = Depends(get_db), user: User = Depends(_user)):
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    u = db.get(ChecklistUpload, upload_id)
+    if u is None or u.batch_id != b.id:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    path = Path(get_settings().uploads_dir) / u.path
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="File missing")
+    return FileResponse(path, media_type="application/pdf", filename=u.file_name, content_disposition_type="inline")
+
+
+@router.get("/batches/{batch_id}/jobs/{batch_job_id}/before")
+def before_file(batch_id: str, batch_job_id: str, db: Session = Depends(get_db), user: User = Depends(_user)):
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    r = db.get(ChecklistBatchJob, batch_job_id)
+    if r is None or r.batch_id != b.id or not r.before_file:
+        raise HTTPException(status_code=404, detail="No checklist was saved for this job at submission")
+    job = db.get(Job, r.job_id)
+    path = core.captured_path(job, r.before_file)
+    if job is None or ".." in r.before_file.split("/") or not path.exists():
+        raise HTTPException(status_code=404, detail="File missing")
+    return FileResponse(path, media_type="application/pdf", filename=Path(r.before_file).name,
+                        content_disposition_type="inline")

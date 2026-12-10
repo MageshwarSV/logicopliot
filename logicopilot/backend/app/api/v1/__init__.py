@@ -24,6 +24,7 @@ from app.api.v1.email import router as email_router
 from app.api.v1.email_puller_mailboxes import router as email_puller_mailboxes_router
 from app.api.v1.mail_table_runs import router as mail_table_runs_router
 from app.api.v1.mail_intake import router as mail_intake_router
+from app.api.v1.checklist_compare import router as checklist_compare_router
 from app.api.v1.entry_browser import router as entry_browser_router
 from app.api.v1.pending_mail import router as pending_mail_router
 from app.api.v1.system_settings import router as system_settings_router
@@ -93,6 +94,7 @@ api_router.include_router(email_router)
 api_router.include_router(email_puller_mailboxes_router)
 api_router.include_router(mail_table_runs_router)
 api_router.include_router(mail_intake_router)
+api_router.include_router(checklist_compare_router)
 api_router.include_router(entry_browser_router)
 api_router.include_router(pending_mail_router)
 api_router.include_router(system_settings_router)
