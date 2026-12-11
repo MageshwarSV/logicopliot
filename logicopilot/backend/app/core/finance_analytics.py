@@ -85,6 +85,21 @@ class Ledger:
                               BillablePageEvent.page_count, BillablePageEvent.created_at)
                 .filter(BillablePageEvent.created_at >= start, BillablePageEvent.created_at < end).all())
 
+    def job_firsts_in(self, m: date) -> list:
+        """(job_id, first billable page time) for every job with billable pages in the month - a
+        job counts once, on the day its first page was processed (reruns and later uploads do not
+        count it again)."""
+        from sqlalchemy import func
+
+        from app.models.billable_page_event import BillablePageEvent
+
+        start = datetime(m.year, m.month, 1, tzinfo=IST).astimezone(timezone.utc)
+        end_m = add_months(m, 1)
+        end = datetime(end_m.year, end_m.month, 1, tzinfo=IST).astimezone(timezone.utc)
+        return (self.db.query(BillablePageEvent.job_id, func.min(BillablePageEvent.created_at))
+                .filter(BillablePageEvent.created_at >= start, BillablePageEvent.created_at < end)
+                .group_by(BillablePageEvent.job_id).all())
+
     # -- one month ----------------------------------------------------------------------------
     def month(self, m: date) -> dict:
         """{"customers": {tid: {platform, usage, other, pages, jobs}}, "final": bool} - None-free."""
@@ -302,7 +317,7 @@ def daily(db: Session, m: date) -> dict:
     lg = Ledger(db)
     days = calendar.monthrange(m.year, m.month)[1]
     mm = lg.month(m)
-    per_day = [{"day": i + 1, "date": m.replace(day=i + 1).isoformat(), "pages": 0, "revenue": 0.0,
+    per_day = [{"day": i + 1, "date": m.replace(day=i + 1).isoformat(), "pages": 0, "revenue": 0.0, "jobs": 0,
                 **{k: 0 for k in SHIPMENT_TYPES}} for i in range(days)]
     if not mm.get("future"):
         tenant_day: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
@@ -314,6 +329,9 @@ def daily(db: Session, m: date) -> dict:
             if k in SHIPMENT_TYPES:
                 per_day[d][k] += pc or 0
             tenant_day[tid][d] += pc or 0
+        for _job, first in lg.job_firsts_in(m):
+            first = (first if first.tzinfo else first.replace(tzinfo=timezone.utc)).astimezone(IST)
+            per_day[first.day - 1]["jobs"] += 1
         for tid, row in mm["customers"].items():
             tp = sum(tenant_day[tid].values())
             if not tp:
@@ -327,6 +345,7 @@ def daily(db: Session, m: date) -> dict:
                 if r["day"] > lg.today.day:
                     r["revenue"] = None
                     r["pages"] = None
+                    r["jobs"] = None
     t = lg.totals(m)
     prev = lg.totals(add_months(m, -1))
     starts = first_activity(db, lg)
