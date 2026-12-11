@@ -54,6 +54,14 @@ def test_daily_adds_up_to_the_month_usage(db_session):
     d = fa.daily(db_session, prev)
     assert round(sum(x["revenue"] or 0 for x in d["days"]), 2) == 2000
     assert d["days"][2]["pages"] == 600 and d["days"][2]["Air Import"] == 600 and d["days"][9]["revenue"] == 500
+    # jobs a day: each job once, on the day of its first billable page - a later upload does not count it again
+    assert (d["days"][2]["jobs"], d["days"][9]["jobs"], sum(x["jobs"] or 0 for x in d["days"])) == (1, 1, 2)
+    first = db_session.query(BillablePageEvent).filter(BillablePageEvent.tenant_id == t.id, BillablePageEvent.page_count == 600).one()
+    db_session.add(BillablePageEvent(tenant_id=t.id, job_id=first.job_id, job_reference="J", shipment_type="Air Import",
+                                     page_count=0, created_at=datetime(prev.year, prev.month, 5, 12, tzinfo=IST)))
+    db_session.commit()
+    d = fa.daily(db_session, prev)
+    assert (d["days"][2]["jobs"], d["days"][4]["jobs"], sum(x["jobs"] or 0 for x in d["days"])) == (1, 0, 2)
 
 
 def test_endpoints_for_finance(client, db_session):

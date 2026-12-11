@@ -294,7 +294,7 @@ export interface FinMonthly {
 }
 export interface FinDaily {
   month: string; label: string; partial: boolean; earliest_month: string; current_month: string;
-  days: ({ day: number; date: string; pages: number | null; revenue: number | null } & Record<string, number | null | string>)[];
+  days: ({ day: number; date: string; pages: number | null; revenue: number | null; jobs: number | null } & Record<string, number | null | string>)[];
   totals: FinTotals; prev_month_totals: FinTotals;
 }
 export interface FinCustomerRow {
