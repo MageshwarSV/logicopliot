@@ -136,6 +136,10 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    (Foxconn BLR's file). Require only what the ERP script uses: the SOFTLINK Ex-Bond script reads BE
    No, Custom House (the branch), Part No and the quantity - a Date or CHA column it never uses only
    makes a differently-headed file fail to read.
+   **Default value** (`"default"` on a column, since 11 Dec 2026): used when the file has no such
+   column at all or the cell is blank, and the column is then not required to read the file - still
+   read under any of its names when it is there. Flextronics' "Ex-Bond List.xlsx" (BOE No / Item /
+   Receive Qty) has no Custom House: default INMAA1 (Chennai Sea).
    **Only some lines** (`only_if`, since 11 Dec 2026): `{"column": "Custom House", "in": ["INMAA1"]}`
    enters only the lines holding one of those values; a BOE with no line left is *skipped* and
    answered *NOT ENTERED - Custom House INMAA4*, and the reply's count says how many were left out.
@@ -267,7 +271,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
 - Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
 - Per mailbox (API only for now): `exbond_attachment_words` (FATP, MLB) and `prealert_subjects` (default PRE ALERT, PRE ADVICE).
-- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also`, `only_if` line filter, result column, reply, dry run).
+- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also` and a `default`, `only_if` line filter, result column, reply, dry run).
 
 ## Design decisions
 - **Harvest then process.** Fetching is cheap and runs one thread per mailbox. The expensive
