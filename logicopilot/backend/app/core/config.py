@@ -241,6 +241,15 @@ class Settings(BaseSettings):
     # process through the same shared pool. OFF by default (and everywhere today). Needs REDIS_URL.
     extract_queue: bool = False
 
+    # How long the ERP robot waits for an ERP page to load (app/core/browser.py, every
+    # page.goto). Was 45000 in seven hard-coded places. Two production runs died on 11 Dec
+    # 2026 inside twenty minutes of each other - "Page.goto: Timeout 45000ms exceeded"
+    # navigating to NewHomePage.aspx - while the same ERP was answering single clicks in 61.7s
+    # and 37.8s on another job, so the site itself was crawling rather than down. A longer
+    # wait rides that out; it cannot help an ERP that is actually unreachable, where it only
+    # delays the same failure. Raise it per server rather than editing browser.py again.
+    erp_page_load_timeout_ms: int = 90000
+
     # Phase 2 pipeline (app/pipeline/): Redis stage queues, JSON work files, finalizer. OFF by
     # default and on every box that does not say otherwise - with it off nothing is queued and no
     # worker starts, so the app runs exactly as before. Needs REDIS_URL as well.

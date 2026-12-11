@@ -126,6 +126,31 @@ An auto job that fails in the ERP behaves like any failed job: "Failed" with the
 the plain-English fix list for "Invalid Data Found"). Because GK2 was skipped, an operator can fix
 the values and press **Retry** directly.
 
+### How long a page is given to load
+
+`ERP_PAGE_LOAD_TIMEOUT_MS` (default **90000**) is how long the robot waits for an ERP page,
+every `page.goto` in `browser.py`. It was `45000` written out in seven places until 11 Dec
+2026, when two production runs died on it inside twenty minutes - *"Page.goto: Timeout 45000ms
+exceeded"* on `NewHomePage.aspx` - while the same ERP was taking **61.7s and 37.8s to answer
+single clicks** on another job. The site was crawling, not down, and a longer wait rides that
+out.
+
+It is **not** a cure for ERP failures generally. Measured over the seven days to 11 Dec 2026,
+94 failed runs:
+
+| | |
+|---|---|
+| the ERP refused the entry (a mandatory field blank, a value it would not take) | **49** |
+| the success check did not find the job number | 26 |
+| the web entry got stuck | 10 |
+| the branch address field | 6 |
+| **the page did not load in time** | **2** |
+| a field stopped accepting input | 1 |
+
+Page-load timeouts are about **2%**. The setting never drops below the old 45s however it is
+set, and raising it cannot help an ERP that is genuinely unreachable - there it only delays
+the same failure.
+
 ## Where in the code
 | What | Where |
 |---|---|
