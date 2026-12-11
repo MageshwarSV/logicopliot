@@ -130,6 +130,16 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    Only when no Excel has the columns: the first table in the mail body (newest reply first) that has
    every configured column. Headings match without case, spaces or punctuation. A blank cell in a
    group-level column = same as the line above (one BOE with three part numbers).
+   **Other headings** (since 11 Dec 2026): a column of the setup can list the other names it comes
+   under in another customer's file - `"also"` on the column, e.g. WH.BOE NO also "BOE", BOE PN also
+   "Sub Material", Sum of Match Quantity also "Sum of Total Req QTY", Custom House also "Port"
+   (Foxconn BLR's file). Require only what the ERP script uses: the SOFTLINK Ex-Bond script reads BE
+   No, Custom House (the branch), Part No and the quantity - a Date or CHA column it never uses only
+   makes a differently-headed file fail to read.
+   **Only some lines** (`only_if`, since 11 Dec 2026): `{"column": "Custom House", "in": ["INMAA1"]}`
+   enters only the lines holding one of those values; a BOE with no line left is *skipped* and
+   answered *NOT ENTERED - Custom House INMAA4*, and the reply's count says how many were left out.
+   Both are set through the mailbox API (`table_run_config`), not on a screen yet.
 2. **Group** by one column (WH.BOE NO). Each group = one ERP run. Group-level columns become its
    values (BE No, Custom House), per-line columns its lines (Part No, Sum of Match Quantity) - the
    script's *Fill in same row* step ticks and fills every line. A group the mail already carries a
@@ -255,7 +265,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
 - Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
 - Per mailbox (API only for now): `exbond_attachment_words` (FATP, MLB) and `prealert_subjects` (default PRE ALERT, PRE ADVICE).
-- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map, result column, reply, dry run).
+- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also`, `only_if` line filter, result column, reply, dry run).
 
 ## Design decisions
 - **Harvest then process.** Fetching is cheap and runs one thread per mailbox. The expensive

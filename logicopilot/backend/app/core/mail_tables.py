@@ -74,14 +74,42 @@ def html_tables(html: str) -> list[list[list[str]]]:
     return [t for t in p.tables if len(t) >= 2]
 
 
-def find_table(html: str, needed: list[str]) -> dict | None:
+def _alternatives(needed) -> list[list[str]]:
+    """Each needed column as its accepted headings, normalised, the configured name first:
+    "WH.BOE NO" or ["WH.BOE NO", "BOE"] (since 11 Dec 2026 a column can be headed differently
+    in another customer file - Foxconn BLR's "BOE" / "Sub Material" / "Port")."""
+    out = []
+    for c in needed or []:
+        names = [c] if isinstance(c, str) else list(c or [])
+        names = [norm(n) for n in names if norm(n)]
+        if names:
+            out.append(names)
+    return out
+
+
+def match_columns(row: list[str], alts: list[list[str]]) -> dict | None:
+    """{norm(heading): index} of a heading row holding every needed column under one of its
+    names - each found under another name is also listed under its configured name, so the
+    rest of the run reads it by that one name - or None."""
+    col = {norm(c): i for i, c in enumerate(row) if norm(c)}
+    if not alts:
+        return None
+    for names in alts:
+        hit = next((n for n in names if n in col), None)
+        if hit is None:
+            return None
+        col.setdefault(names[0], col[hit])
+    return col
+
+
+def find_table(html: str, needed: list) -> dict | None:
     """{"headers": [...], "rows": [[...]], "col": {norm(heading): index}} of the first table
     having every needed column (heading row = the first row holding them all), or None."""
-    want = [norm(c) for c in needed if norm(c)]
+    alts = _alternatives(needed)
     for t in html_tables(html):
         for h_idx, row in enumerate(t[:5]):
-            col = {norm(c): i for i, c in enumerate(row) if norm(c)}
-            if all(w in col for w in want):
+            col = match_columns(row, alts)
+            if col is not None:
                 width = len(row)
                 rows = [(r + [""] * width)[:width] for r in t[h_idx + 1:]]
                 rows = [r for r in rows if any(c.strip() for c in r)]
@@ -179,16 +207,16 @@ def _excel_files(msg) -> list[tuple[str, bytes]]:
     return found
 
 
-def excel_tables(msg, needed: list[str]) -> list[dict]:
+def excel_tables(msg, needed: list) -> list[dict]:
     """Every table in the mail's Excel attachments having every needed column, in mail order:
     {"name": "<file> / <sheet>", "headers", "rows", "col"} - the same shape as find_table."""
-    want = [norm(c) for c in needed if norm(c)]
+    alts = _alternatives(needed)
     out: list[dict] = []
     for fname, data in _excel_files(msg):
         for sheet, rows in _sheets(fname, data):
             for h_idx, row in enumerate(rows[:10]):
-                col = {norm(c): i for i, c in enumerate(row) if norm(c)}
-                if want and all(w in col for w in want):
+                col = match_columns(row, alts)
+                if col is not None:
                     width = len(row)
                     body = [(r + [""] * width)[:width] for r in rows[h_idx + 1:]]
                     body = [r for r in body if any(c.strip() for c in r)]
@@ -244,13 +272,19 @@ def group_rows(table: dict, cfg: dict) -> list[dict]:
     """One group per value of cfg["group_by"], in mail order:
     {"key", "lines": [row indexes], "values": {field: first line's value} for group-level
     columns, "rows": {field: [every line's value]} for per-line columns, "existing": result
-    already written in the mail for it (then it is skipped - never entered twice)}."""
+    already written in the mail for it (then it is skipped - never entered twice), "left_out":
+    the only_if column's value of each line the filter kept out}."""
     cols = cfg.get("columns") or []
     group_by = cfg.get("group_by") or ""
     group_cols = [group_by] + [c["column"] for c in cols if not c.get("per_line")]
     filled = fill_down(table, group_cols)
     gi = table["col"].get(norm(group_by))
     ri = table["col"].get(norm(cfg.get("result_column") or ""))
+    # only_if {"column", "in"}: a line whose value of that column is not one of these is not
+    # entered (Foxconn BLR: only Custom House INMAA1). A group left with no line is "skipped".
+    cond = cfg.get("only_if") or {}
+    ci = table["col"].get(norm(cond.get("column") or "")) if cond.get("in") else None
+    allowed = {norm(v) for v in cond.get("in") or []}
     groups: dict[str, dict] = {}
     for n, r in enumerate(filled):
         key = (r[gi] if gi is not None else "").strip()
@@ -258,11 +292,15 @@ def group_rows(table: dict, cfg: dict) -> list[dict]:
             continue
         g = groups.get(key)
         if g is None:
-            g = groups[key] = {"key": key, "lines": [], "values": {}, "rows": {}, "existing": ""}
+            g = groups[key] = {"key": key, "lines": [], "values": {}, "rows": {}, "existing": "",
+                               "left_out": []}
             for c in cols:
                 i = table["col"].get(norm(c["column"]))
                 if i is not None and not c.get("per_line"):
                     g["values"][c.get("field") or c["column"]] = r[i].strip()
+        if ci is not None and norm(r[ci]) not in allowed:
+            g["left_out"].append(r[ci].strip() or "blank")
+            continue
         g["lines"].append(n)
         for c in cols:
             i = table["col"].get(norm(c["column"]))

@@ -71,6 +71,9 @@ def default_config(script_id: str | None = None) -> dict:
             {"column": "BOE PN", "field": "Part No", "per_line": True},
             {"column": "Sum of Match Quantity", "field": "Sum of Match Quantity", "per_line": True},
         ],
+        # a line is entered only when this column holds one of these values, e.g.
+        # {"column": "Custom House", "in": ["INMAA1"]}; None = every line
+        "only_if": None,
         "result_column": "EXBOND JOB NO",
         "result_capture": "ERP_Job_No",
         "reply": True,
@@ -96,9 +99,18 @@ def clean_config(cfg: dict | None) -> dict | None:
     for c in out.get("columns") or []:
         col = str((c or {}).get("column") or "").strip()
         if col:
-            cols.append({"column": col, "field": str(c.get("field") or col).strip(),
-                         "per_line": bool(c.get("per_line"))})
+            entry = {"column": col, "field": str(c.get("field") or col).strip(),
+                     "per_line": bool(c.get("per_line"))}
+            # other headings the same column comes under in another customer's file
+            also = [str(a).strip() for a in (c.get("also") or []) if str(a or "").strip()]
+            if also:
+                entry["also"] = also[:10]
+            cols.append(entry)
     out["columns"] = cols
+    cond = out.get("only_if") if isinstance(out.get("only_if"), dict) else {}
+    values = [str(v).strip() for v in (cond.get("in") or []) if str(v or "").strip()]
+    out["only_if"] = ({"column": str(cond.get("column")).strip(), "in": values[:50]}
+                      if str(cond.get("column") or "").strip() and values else None)
     for k in ("name", "group_by", "result_column", "result_capture"):
         out[k] = str(out.get(k) or base[k]).strip()
     out["reply_to"] = str(out.get("reply_to") or "").strip()
@@ -142,6 +154,17 @@ def _html_of(msg) -> str:
     return ""
 
 
+def needed_columns(cfg: dict) -> list[list[str]]:
+    """Every configured column as [its name, then the other headings it may come under]; the
+    group_by column takes the other headings of the column entry with the same name."""
+    cols = cfg.get("columns") or []
+    by_name = {c["column"]: [c["column"]] + list(c.get("also") or []) for c in cols}
+    group_by = cfg.get("group_by") or ""
+    out = [by_name.get(group_by, [group_by])]
+    out += [by_name[c["column"]] for c in cols if c["column"] != group_by]
+    return out
+
+
 def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, raw: bytes) -> str | None:
     """Read the mail's table and queue its groups. Returns the run id, or None when the
     mailbox has no switched-on setup. A mail already taken is never taken twice."""
@@ -165,7 +188,7 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     eml = _dir() / f"{run.id}.eml"
     eml.write_bytes(raw)
     run.eml_path = str(eml)
-    needed = [cfg["group_by"]] + [c["column"] for c in cfg["columns"]]
+    needed = needed_columns(cfg)
     # The documents first: Excel attachments, also inside attached mails (mail_tables.excel_tables);
     # the mail's body only when no Excel has the columns.
     found = excel_tables(msg, needed)
@@ -173,7 +196,7 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     if table is None:
         run.status = "failed"
         run.note = ("No table in the mail's Excel attachments or body has every configured column: "
-                    + ", ".join(needed) + ". Nothing was entered.")
+                    + ", ".join(" / ".join(n) for n in needed) + ". Nothing was entered.")
         db.commit()
         return run.id
     saved = {"headers": table["headers"], "rows": table["rows"]}
@@ -190,6 +213,15 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
         if g["existing"] and cfg.get("skip_existing", True):
             item.status, item.result = "skipped", g["existing"][:200]
             item.error = "The mail already has a result for this group - not entered again."
+        elif not g["lines"]:
+            # every line of it kept out by only_if (e.g. Custom House INMAA4, only INMAA1 entered)
+            cond = cfg.get("only_if") or {}
+            seen = ", ".join(sorted(set(g.get("left_out") or [])))
+            item.status = "skipped"
+            item.result = f"NOT ENTERED - {cond.get('column')} {seen}"[:200]
+            item.error = (f"Not entered: {cond.get('column')} is {seen}; only "
+                          f"{', '.join(cond.get('in') or [])} is entered (mailbox setting).")
+            item.payload = {**item.payload, "left_out": True}
         db.add(item)
         db.flush()
         if item.status == "waiting":
@@ -530,23 +562,29 @@ def _results(items) -> dict[str, str]:
 def reply_parts(run, items) -> tuple[str, str, list[tuple[str, list[str], list[list[str]]]]]:
     """(intro, html, sections) of the answer mail - one section (title, headers, rows) per source
     file when the table came from several Excel files (FATP, MLB), else one untitled section."""
-    from app.core.mail_tables import norm, reply_html, result_table
+    from app.core.mail_tables import _alternatives, match_columns, norm, reply_html, result_table
 
     cfg = run.config or {}
     t = run.table or {"headers": [], "rows": []}
     sources = t.get("sources") or []
-    table = {"headers": t["headers"], "rows": t["rows"],
-             "col": {norm(c): i for i, c in enumerate(t["headers"]) if norm(c)},
+    # by the same headings the run read it by - "BOE" in a file where the setup says "WH.BOE NO"
+    col = match_columns(t["headers"], _alternatives(needed_columns(clean_config(cfg) or cfg))) \
+        or {norm(c): i for i, c in enumerate(t["headers"]) if norm(c)}
+    table = {"headers": t["headers"], "rows": t["rows"], "col": col,
              "starts": [s["start"] for s in sources]}
     headers, rows = result_table(table, cfg, _results(items))
     if sources:
         sections = [(s["name"], headers, rows[s["start"]:s["end"]]) for s in sources]
     else:
         sections = [("", headers, rows)]
-    ok = sum(1 for i in items if i.status in ("done", "skipped"))
+    left_out = sum(1 for i in items if i.status == "skipped" and (i.payload or {}).get("left_out"))
+    ok = sum(1 for i in items if i.status in ("done", "skipped")) - left_out
     failed = sum(1 for i in items if i.status == "failed")
     check = sum(1 for i in items if i.status == "check")
-    intro = (f"{cfg.get('name') or 'ERP'} entries for this mail: {ok} of {len(items)} done"
+    cond = cfg.get("only_if") or {}
+    intro = (f"{cfg.get('name') or 'ERP'} entries for this mail: {ok} of {len(items) - left_out} done"
+             + (f", {left_out} not entered - {cond.get('column')} is not "
+                f"{' / '.join(cond.get('in') or [])} (marked NOT ENTERED below)" if left_out else "")
              + (f", {check} to check in the ERP (marked CHECK ERP below)" if check else "")
              + (f", {failed} failed (marked FAILED below)" if failed else "") + ".")
     if cfg.get("dry_run"):
