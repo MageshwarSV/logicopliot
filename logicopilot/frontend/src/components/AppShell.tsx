@@ -748,7 +748,8 @@ export function AppShell({
               <h3 className={groupHead}>Finance</h3>
               <div className="mt-2 space-y-1">
                 {[
-                  { to: "/saas-finance", label: "Dashboard", Icon: ChartBarIcon },
+                  { to: "/saas-finance", label: "Dashboard", Icon: DocumentIcon },
+                  { to: "/saas-finance/business-performance", label: "Business Performance", Icon: ChartBarIcon },
                   { to: "/saas-finance/customers", label: "Customers", Icon: BuildingIcon },
                   { to: "/saas-finance/usage-billing", label: "Usage & Billing", Icon: LayersIcon },
                   { to: "/saas-finance/invoices", label: "Invoices", Icon: DocumentIcon },

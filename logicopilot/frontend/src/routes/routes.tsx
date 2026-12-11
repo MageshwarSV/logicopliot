@@ -70,6 +70,7 @@ import { CustomsTariffPage } from "../pages/super-admin/CustomsTariffPage";
 import { BillingUsagePage } from "../pages/billing/BillingUsagePage";
 import { AccountSettingsPage } from "../pages/AccountSettingsPage";
 import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
+import { SaasFinanceBusinessPerformancePage } from "../pages/saas-finance/BusinessPerformancePage";
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
@@ -748,6 +749,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["saas_finance"]}>
             <SaasFinanceDashboardPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/saas-finance/business-performance"
+        element={
+          <ProtectedRoute allowedRoles={["saas_finance"]}>
+            <SaasFinanceBusinessPerformancePage />
           </ProtectedRoute>
         }
       />

@@ -1,211 +1,96 @@
+/** SaaS Finance dashboard (2026-12-11): Cargora AI's page-processing revenue only - page usage,
+ *  net of GST; the platform fee and other services are left out. One month at a time: the total
+ *  as the heading, a bar a day, and each day's amount. The investor view moved to Business
+ *  Performance (BusinessPerformancePage.tsx).
+ *  Data: GET /finance/analytics/daily (app/core/finance_analytics.py `daily`) - each customer's
+ *  page-usage charge for the month spread over the days by that customer's billable pages. */
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { AppShell } from "../../components/AppShell";
-import { Card, StatCard } from "../../components/ui/Card";
-import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
-import { DataTable, type Column } from "../../components/ui/DataTable";
+import { Button } from "../../components/ui/Button";
+import { Card } from "../../components/ui/Card";
+import { DataTable } from "../../components/ui/DataTable";
+import { DocumentIcon } from "../../components/ui/icons";
 import * as financeApi from "../../api/saasFinance";
-import type { FinanceCustomerRow, FinanceDashboard, FinanceRevenuePoint } from "../../api/saasFinance";
-import { colorFor, currentMonthStr, formatInr, monthLabel, shiftMonth } from "./financeFormat";
-import { BusinessAnalytics } from "./BusinessAnalytics";
-import { ChartBarIcon, DownloadIcon } from "../../components/ui/icons";
+import type { FinDaily } from "../../api/saasFinance";
+import { ChartCard, FinanceVizStyles, SERIES, StackedBars } from "./financeCharts";
+import { currentMonthStr, formatInr, monthLabel, shiftMonth } from "./financeFormat";
 
-/** Pages processed per customer this month - which customer is actually driving usage.
- *  Hand-rolled inline SVG, matching house style (SpendAnalyticsPage.tsx/
- *  BillingUsagePage.tsx) - no charting library exists in this codebase. */
-function CustomerPagesBarChart({ data }: { data: FinanceCustomerRow[] }) {
-  const width = 560;
-  const height = 220;
-  const padding = { top: 10, right: 10, bottom: 40, left: 10 };
-  const plotW = width - padding.left - padding.right;
-  const plotH = height - padding.top - padding.bottom;
-  const max = Math.max(1, ...data.map((d) => d.pages));
-  const gap = 16;
-  const barW = data.length > 0 ? Math.max(8, plotW / data.length - gap) : 0;
+const DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
 
-  if (data.length === 0) {
-    return <div className="flex h-[220px] items-center justify-center text-sm text-slate-400">No customers yet.</div>;
-  }
-
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="Pages by customer">
-      {data.map((d, i) => {
-        const barH = (d.pages / max) * plotH;
-        const x = padding.left + i * (plotW / data.length) + gap / 2;
-        const y = padding.top + (plotH - barH);
-        return (
-          <g key={d.tenant_id}>
-            <rect x={x} y={y} width={barW} height={Math.max(barH, 1)} fill={colorFor(i)} rx={4}>
-              <title>{`${d.tenant_name}: ${d.pages.toLocaleString()} pages`}</title>
-            </rect>
-            <text x={x + barW / 2} y={padding.top + plotH - barH - 6} textAnchor="middle" fontSize={11} fontWeight={600} fill="currentColor" className="text-slate-600 dark:text-slate-300">
-              {d.pages.toLocaleString()}
-            </text>
-            <text x={x + barW / 2} y={height - 14} textAnchor="middle" fontSize={10} fill="currentColor" className="text-slate-400">
-              {d.tenant_name.length > 14 ? `${d.tenant_name.slice(0, 13)}…` : d.tenant_name}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-/** Platform-wide billable amount, trailing 12 months. */
-function RevenueTrendChart({ data }: { data: FinanceRevenuePoint[] }) {
-  const width = 560;
-  const height = 220;
-  const padding = { top: 10, right: 10, bottom: 28, left: 10 };
-  const plotW = width - padding.left - padding.right;
-  const plotH = height - padding.top - padding.bottom;
-  const max = Math.max(1, ...data.map((d) => d.total_amount));
-
-  if (data.length === 0) {
-    return <div className="flex h-[220px] items-center justify-center text-sm text-slate-400">No revenue history yet.</div>;
-  }
-
-  const points = data.map((d, i) => {
-    const x = padding.left + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
-    const y = padding.top + plotH - (d.total_amount / max) * plotH;
-    return { x, y, d };
-  });
-  const path = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="Revenue trend">
-      <path d={path} fill="none" stroke={colorFor(0)} strokeWidth={2.5} />
-      {points.map((p) => (
-        <g key={p.d.month}>
-          <circle cx={p.x} cy={p.y} r={4} fill={colorFor(0)}>
-            <title>{`${monthLabel(p.d.month)}: ${formatInr(p.d.total_amount)}`}</title>
-          </circle>
-          <text x={p.x} y={height - 10} textAnchor="middle" fontSize={9} fill="currentColor" className="text-slate-400">
-            {p.d.month.slice(5)}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
+function compactInr(v: number): string {
+  if (v >= 1e5) return `₹${(v / 1e5).toFixed(v >= 1e6 ? 0 : 1)} L`;
+  if (v >= 1e3) return `₹${(v / 1e3).toFixed(v >= 1e4 ? 0 : 1)}K`;
+  return `₹${Math.round(v)}`;
 }
 
 export function SaasFinanceDashboardPage() {
-  const navigate = useNavigate();
   const [month, setMonth] = useState(currentMonthStr());
-  const [dashboard, setDashboard] = useState<FinanceDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [day, setDay] = useState<FinDaily | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
+    let alive = true;
     setError(null);
-    financeApi
-      .getFinanceDashboard(month === currentMonthStr() ? undefined : month)
-      .then(setDashboard)
-      .catch((err) => {
-        setDashboard(null);
-        setError(axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not load the dashboard." : "Could not load the dashboard.");
-      })
-      .finally(() => setLoading(false));
+    financeApi.getFinDaily(month)
+      .then((d) => { if (alive) setDay(d); })
+      .catch((err) => { if (alive) { setDay(null); setError(axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not load page revenue." : "Could not load page revenue."); } });
+    return () => { alive = false; };
   }, [month]);
 
-  async function handleExport() {
-    setExporting(true);
-    try {
-      await financeApi.exportFinanceReport("customer-billing", "xlsx", month === currentMonthStr() ? undefined : month);
-    } catch {
-      setError("Could not export this month's figures.");
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  const columns: Column<FinanceCustomerRow>[] = [
-    { header: "Customer", render: (r) => <span className="font-medium text-slate-900 dark:text-slate-100">{r.tenant_name}</span> },
-    { header: "Jobs", render: (r) => r.jobs.toLocaleString() },
-    { header: "Pages", render: (r) => r.pages.toLocaleString() },
-    { header: "Platform Fee", render: (r) => formatInr(r.platform_fee) },
-    { header: "Usage Charges", render: (r) => formatInr(r.usage_charges) },
-    { header: "GST", render: (r) => formatInr(r.gst_amount) },
-    { header: "Total Amount", render: (r) => <span className="font-medium">{formatInr(r.total_amount)}</span> },
-    {
-      header: "Invoice Status",
-      render: (r) =>
-        r.invoice_status === null ? (
-          <span className="text-xs text-slate-400">Live</span>
-        ) : (
-          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${r.invoice_status === "paid" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"}`}>
-            {r.invoice_status === "paid" ? "Paid" : "Unpaid"}
-          </span>
-        ),
-    },
-  ];
+  const shown = day?.month === month ? day : null;
+  const days = (shown?.days ?? []).filter((d) => d.revenue != null);      // the current month: up to today
+  const total = days.reduce((s, d) => s + (d.revenue ?? 0), 0);
+  const earliest = shown?.earliest_month ?? month;
+  const current = shown?.current_month ?? currentMonthStr();
 
   return (
-    <AppShell
-      title="Business Performance"
-      icon={<ChartBarIcon className="h-6 w-6" />}
-      subtitle="Revenue, growth, customers and product usage - net of GST, finished months from invoices, this month live."
-      actions={
-        <Button variant="secondary" size="sm" isLoading={exporting} onClick={handleExport}>
-          <DownloadIcon className="mr-1.5 h-4 w-4" />Export month
-        </Button>
-      }
-    >
-      <BusinessAnalytics />
+    <AppShell title="Dashboard" icon={<DocumentIcon className="h-6 w-6" />}
+      subtitle="Cargora AI page-processing revenue - page usage only, net of GST. Platform fees and other services are not included.">
+      <div className="fin-viz space-y-5">
+        <FinanceVizStyles />
+        {error && <Alert>{error}</Alert>}
 
-      <h2 className="mb-3 mt-10 flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-50">
-        Monthly billing detail
-        <span className="text-sm font-normal text-slate-500">(amounts incl. GST, as invoiced)</span>
-      </h2>
-      <Card className="mb-6 flex items-center justify-between p-4">
-        <Button variant="ghost" size="sm" onClick={() => setMonth((m) => shiftMonth(m, -1))}>
-          ← Previous
-        </Button>
-        <p className="font-semibold text-slate-900 dark:text-slate-50">{monthLabel(month)}</p>
-        <Button variant="ghost" size="sm" onClick={() => setMonth((m) => shiftMonth(m, 1))} disabled={month === currentMonthStr()}>
-          Next →
-        </Button>
-      </Card>
-
-      {error && <div className="mb-6"><Alert>{error}</Alert></div>}
-
-      {!loading && dashboard && (
-        <>
-          <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            <StatCard label="Total Customers" value={dashboard.total_customers} />
-            <StatCard label="Total Jobs" value={dashboard.total_jobs.toLocaleString()} />
-            <StatCard label="Total Pages" value={dashboard.total_pages.toLocaleString()} />
-            <StatCard label="Usage Charges" value={formatInr(dashboard.total_usage_charges)} />
-            <StatCard label="Total Billable" value={formatInr(dashboard.total_billable_amount)} />
-            <StatCard label="Outstanding" value={formatInr(dashboard.outstanding_amount)} />
+        <ChartCard title="Monthly page revenue" icon={<DocumentIcon className="h-5 w-5" />}
+          extra={
+            <div className="inline-flex items-center gap-2">
+              <Button variant="secondary" size="sm" aria-label="Previous month" disabled={month <= earliest} onClick={() => setMonth(shiftMonth(month, -1))}>◀</Button>
+              <span className="min-w-36 text-center text-sm font-semibold text-slate-900">{monthLabel(month)}</span>
+              <Button variant="secondary" size="sm" aria-label="Next month" disabled={month >= current} onClick={() => setMonth(shiftMonth(month, 1))}>▶</Button>
+            </div>
+          }
+          footer="Each customer's page charge for the month, spread over the days by the pages they processed. Net of GST.">
+          <div className="mb-4">
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Total page revenue · {monthLabel(month)}{shown?.partial ? " (so far)" : ""}</p>
+            <p className="mt-1 text-4xl font-bold tabular-nums text-ink">{shown ? formatInr(total) : "—"}</p>
           </div>
+          {shown ? (
+            <StackedBars labels={shown.days.map((d) => String(d.day))}
+              series={[{ key: "page", label: "Page revenue", color: SERIES[0], values: shown.days.map((d) => d.revenue) }]}
+              format={compactInr} tooltipTitle={(i) => DAY.format(new Date(`${shown.days[i].date}T12:00:00`))}
+              emptyText="No pages processed in this month." />
+          ) : !error && <p className="py-16 text-center text-sm text-slate-400">Loading…</p>}
+        </ChartCard>
 
-          <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card className="p-5">
-              <h2 className="mb-4 font-semibold text-slate-900 dark:text-slate-50">Usage by Customer (Pages)</h2>
-              <CustomerPagesBarChart data={dashboard.by_customer} />
-            </Card>
-            <Card className="p-5">
-              <h2 className="mb-4 font-semibold text-slate-900 dark:text-slate-50">Revenue Trend (Total Amount)</h2>
-              <RevenueTrendChart data={dashboard.revenue_trend} />
-            </Card>
+        <Card>
+          <div className="border-b border-slate-100 px-5 py-3.5">
+            <h2 className="font-semibold text-ink">Daily breakdown · {monthLabel(month)}</h2>
           </div>
-
-          <Card className="p-5">
-            <h2 className="mb-4 font-semibold text-slate-900 dark:text-slate-50">Customer Billing Overview</h2>
-            <DataTable
-              columns={columns}
-              rows={dashboard.by_customer}
-              keyFor={(r) => r.tenant_id}
-              onRowClick={(r) => navigate(`/saas-finance/customers/${r.tenant_id}`)}
-              emptyMessage="No customers yet."
-            />
-          </Card>
-        </>
-      )}
+          <DataTable rows={[...days].reverse()} keyFor={(d) => d.date} emptyMessage="No days yet."
+            columns={[
+              { header: "Date", render: (d) => <span className="font-medium text-ink">{DAY.format(new Date(`${d.date}T12:00:00`))}</span> },
+              { header: "Pages processed", render: (d) => <span className="tabular-nums">{(d.pages ?? 0).toLocaleString("en-IN")}</span> },
+              { header: "Page revenue", render: (d) => <span className="font-semibold tabular-nums text-ink">{formatInr(d.revenue ?? 0)}</span> },
+            ]} />
+          {days.length > 0 && (
+            <div className="flex justify-between border-t border-slate-100 px-5 py-3 text-sm font-semibold text-ink">
+              <span>Total{shown?.partial ? " so far" : ""}</span>
+              <span className="tabular-nums">{days.reduce((s, d) => s + (d.pages ?? 0), 0).toLocaleString("en-IN")} pages · {formatInr(total)}</span>
+            </div>
+          )}
+        </Card>
+      </div>
     </AppShell>
   );
 }
