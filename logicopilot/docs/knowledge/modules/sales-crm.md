@@ -1,0 +1,76 @@
+---
+title: Sales CRM
+category: modules
+module: sales-crm
+owner: Senthil
+status: draft
+summary: Axiora's own sales CRM at /sales - leads, follow-ups, demos, proposals, Won / Lost and customer handover, with Admin / Sales Manager / Sales Executive levels.
+---
+# Sales CRM
+
+## What it does
+The Sales portal (`/sales`) is Axiora's own CRM for selling Cargora to CHAs, customs brokers and
+freight forwarders. It is not a customer feature: no tenant data is visible from it.
+
+Menu: **Dashboard, Leads, Follow-ups, Demos, Customers, Reports**, and under More: Import leads,
+App & notifications, Team (Admin only). The search box at the top finds a lead by company,
+contact or phone. All dates and times are shown and entered in IST.
+
+```mermaid
+flowchart LR
+  A("New"):::people --> B("Discussion"):::people --> C("Demo Scheduled"):::people
+  C --> D("Decision Pending"):::people --> E("Implementation Pending"):::people
+  D -.-> H("On Hold"):::people
+  E --> W("Won - customer + handover"):::axiora
+  D --> L("Lost - reason"):::people
+```
+
+The pipeline: **New, Discussion, Demo Scheduled, Decision Pending, On Hold, Implementation
+Pending, Won, Lost**. A lead moves forward by itself when work happens: a done call or a
+first message -> Discussion, a demo booked -> Demo Scheduled, demo feedback or a shared proposal ->
+Decision Pending. It never moves back by itself. **On Hold** and **Implementation Pending** (the
+customer has agreed; set up is under way) are set by hand; the next real step takes a lead off hold.
+
+## Levels
+Every sales login has a level, set by an Admin on **Team**. A Super Admin is always Admin.
+
+| Level | Sees | Can |
+|---|---|---|
+| Admin | Every lead | Everything, plus levels and linking a customer to its Cargora tenant |
+| Sales Manager | Every lead | Assign / reassign leads, reopen Won or Lost leads |
+| Sales Executive | Own leads + unassigned ones | Work their leads; the first to act on an unassigned lead owns it |
+
+The API enforces the levels (`backend/app/api/v1/sales.py`); the screens only hide what a level
+cannot use.
+
+## Business rules
+- **A lead needs a company and a 10-digit mobile.** A likely duplicate (same company or phone) is
+  shown before saving; "Save anyway" saves it.
+- **Every open lead has a next follow-up.** A new lead gets a "First call" follow-up. Marking a
+  follow-up done asks for the next one, or a reason when there is none (unless another follow-up
+  or a planned demo is already there). The Dashboard's *Needs attention* lists leads without one.
+- **Demos** are scheduled, rescheduled or cancelled (cancel needs a reason). After a demo,
+  feedback records the outcome (very interested ... no show) and the next follow-up.
+- **Proposals** are versioned (v1, v2 ...). Defaults come from the reference prices
+  (platform fee by plan, per-page price and the tier) and can be changed per proposal. Marking a
+  proposal shared moves the lead to Decision Pending.
+- **Won** needs the plan, platform fee, per-page price, start date and shipment types. It creates
+  a Sales customer with handover notes and closes open follow-ups. It never creates a Cargora
+  tenant: the Admin links the tenant on Customers once onboarding is done.
+- **Lost** needs a reason (and remarks for "Other"). Only a Manager or Admin can reopen.
+- Nothing is deleted: activities, follow-ups, demos and proposals stay in the lead's history.
+- Imported and website leads arrive unassigned. A website demo request also adds a call follow-up
+  (see Public pages & Book a demo).
+
+## Notifications
+The phone app (installable from the portal) sends a 9:00 summary (demos and follow-ups due), a
+reminder 30 minutes before a demo, a reminder when a follow-up is due, and a note when a lead,
+demo or follow-up is given to you. It needs the push keys set on the server.
+
+## Where it lives
+| Part | File |
+|---|---|
+| API and levels | `backend/app/api/v1/sales.py` |
+| Models | `backend/app/models/sales.py` |
+| Notifications | `backend/app/core/sales_push.py` |
+| Screens | `frontend/src/pages/sales/` |

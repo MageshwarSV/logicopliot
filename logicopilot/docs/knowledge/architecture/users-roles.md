@@ -27,7 +27,7 @@ The full list is `ROLES` in `backend/app/models/user.py`.
 | `saas_finance` | SaaS Finance | Axiora (no tenant) | Super Admin | Every customer's usage, billing and invoices, read-only, plus marking an invoice paid | `/saas-finance` |
 | `app_manager` | App login | One customer | Super Admin | The Cargora **Manager phone app** only; reaches no website page; limited to its assigned modes | (refused on the website) |
 | `support` | Production Support | Axiora (no tenant) | Super Admin | Every customer's jobs read-only, plus Retry on a failed job; the Support phone app | `/support` |
-| `sales` | Sales | Axiora (no tenant) | Super Admin | The Sales portal: leads and the free-source collecting agent | `/sales` |
+| `sales` | Sales | Axiora (no tenant) | Super Admin | The Sales CRM (leads, follow-ups, demos, customers); level Admin / Sales Manager / Sales Executive set on its Team page | `/sales` |
 
 The cross-tenant roles are `super_admin`, `admin`, `saas_finance`, `support`, `sales`
 (`CROSS_TENANT_ROLES`). The database enforces it: these roles **must** have no tenant, every

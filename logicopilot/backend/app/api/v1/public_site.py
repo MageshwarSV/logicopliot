@@ -2,9 +2,9 @@
 
   POST /public/demo-request   "Book a demo" on a public page (e.g. /case-studies/4s.html)
 
-A request becomes a hot lead in the Sales portal (source "website", in the phone's Focus, call
-today), or - when we already have the company or phone - a note on that lead, which is made hot
-again. The sales team (and Super Admins) get a phone notification. The visitor is never told
+A request becomes a hot lead in the Sales CRM (source "website", unassigned until someone takes
+it, with a call follow-up due now), or - when we already have the company or phone - a note and a
+call follow-up on that lead, which is made hot again. The sales team (and Super Admins) get a phone notification. The visitor is never told
 whether we already knew them.
 
 Abuse guards: a hidden field a person never fills (bots do), at most PER_IP_HOUR requests from one
@@ -71,7 +71,7 @@ def _clip(s: str, n: int) -> str:
 
 @router.post("/demo-request")
 def demo_request(payload: DemoIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)) -> dict:
-    from app.api.v1.sales import _duplicate, company_key, phone_key, score
+    from app.api.v1.sales import _duplicate, add_followup, company_key, phone_key, score
 
     if payload.company_site.strip():
         return {"ok": True}                        # a bot: say thanks, keep nothing
@@ -105,7 +105,7 @@ def demo_request(payload: DemoIn, request: Request, background: BackgroundTasks,
         lead = SalesLead(company=company, company_key=company_key(company), phone=phone, phone_key=phone_key(phone),
                          source="website", source_ref=page, created_by_name="Website", contact_name=name, email=email,
                          city=_clip(payload.city, 100) or "Chennai", erp=_clip(payload.erp, 100), jobs_month=jobs,
-                         notes=msg, interest="hot", focus=True)
+                         notes=msg, interest="hot")
         db.add(lead)
         db.flush()
         title = "New demo request"
@@ -116,11 +116,12 @@ def demo_request(payload: DemoIn, request: Request, background: BackgroundTasks,
         if jobs and lead.jobs_month is None:
             lead.jobs_month = jobs
         if lead.stage not in ("won", "lost"):
-            lead.interest, lead.focus = "hot", True
+            lead.interest = "hot"
         title = "Demo request from a lead we know"
-    lead.next_action_at, lead.next_action_note = now, "Asked for a demo on the website - call today"
     lead.score = score(lead)
     db.add(SalesActivity(lead_id=lead.id, kind="website", note=note[:4000], by_id=None, by_name="Website"))
+    if lead.stage not in ("won", "lost"):
+        add_followup(db, lead, None, "call", now, "Asked for a demo on the website - call today")
     db.commit()
 
     people = [lead.owner_id] if lead.owner_id else [

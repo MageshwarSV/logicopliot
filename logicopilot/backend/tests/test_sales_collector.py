@@ -92,7 +92,7 @@ def test_a_run_adds_the_trade_and_fills_blanks_on_known_leads(client, db_session
     assert bay["alt_phone"] == "+919840022222" and bay["area"] == "Parrys" and "Air Import" in bay["notes"]
     assert leads["Secret Logistics"]["email"] == ""                       # robots.txt said no
     known = leads["Sri Murugan Clearing Agency Pvt Ltd"]
-    assert known["source"] == "manual" and known["address"].startswith("12 Armenian St")   # blanks filled
+    assert known["source"] == "other" and known["address"].startswith("12 Armenian St")   # blanks filled
     assert not any("seaview" in c for c in internet)                      # not the trade: website never opened
 
 
@@ -195,5 +195,5 @@ def test_a_pasted_list_fills_erp_jobs_interest_on_a_known_lead(client, db_sessio
         "erp": "", "jobs_month": 100, "interest": "hot", "notes": "20-30 pages a job, up to 100"}]}).json()
     assert out["updated"] == 1
     lead = client.get("/api/v1/sales/leads", params={"q": "babuji"}).json()["leads"][0]
-    assert lead["jobs_total"] == 100 and lead["interest"] == "hot" and lead["focus"] and lead["contact_role"] == "MD/CEO"
+    assert lead["jobs_month"] == 100 and lead["interest"] == "hot" and lead["contact_role"] == "MD/CEO"
     assert "20-30 pages" in lead["notes"] and lead["phone"] == "9840098432"

@@ -1,0 +1,166 @@
+/** Shared pieces of the Sales CRM (pages/sales/*): labels, IST dates, loading, the signed-in
+ * person's level and the team, and small form parts built on components/ui. */
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { Mail, MessageCircle, Phone, Users, type LucideIcon } from "lucide-react";
+import { apiError } from "../../api/onboardingTemplate";
+import * as S from "../../api/sales";
+import { Card } from "../../components/ui/Card";
+import { SectionHeading } from "../../components/ui/SectionHeading";
+import { Pill, type Tone } from "../../components/ui/StatusBadge";
+
+export { apiError };
+
+// ------------------------------------------------------------------ labels
+
+export const STAGE_LABEL: Record<S.Stage, string> = {
+  new: "New", discussion: "Discussion", demo_scheduled: "Demo Scheduled", decision_pending: "Decision Pending",
+  on_hold: "On Hold", implementation_pending: "Implementation Pending", won: "Won", lost: "Lost",
+};
+const STAGE_TONE: Record<S.Stage, Tone> = {
+  new: "slate", discussion: "brand", demo_scheduled: "violet", decision_pending: "amber", on_hold: "slate", implementation_pending: "accent",
+  won: "emerald", lost: "rose",
+};
+export const SOURCE_LABEL: Record<string, string> = {
+  reference: "Reference", website: "Website", whatsapp: "WhatsApp", linkedin: "LinkedIn", cold_call: "Cold call", event: "Event",
+  other: "Other", agent: "Collected (maps)", import: "Imported list",
+};
+export const BUSINESS_LABEL: Record<string, string> = {
+  cha: "CHA", customs_broker: "Customs Broker", freight_forwarder: "Freight Forwarder", logistics: "Logistics",
+};
+export const KIND_LABEL: Record<string, string> = {
+  call: "Call", whatsapp: "WhatsApp", email: "Email", meeting: "Meeting", note: "Note", stage: "Status", demo: "Demo",
+  followup: "Follow-up", proposal: "Commercials", added: "Added", edit: "Edited", assign: "Assigned", customer: "Customer",
+  website: "Website", meeting_old: "Meeting",
+};
+export const KIND_ICON: Record<string, LucideIcon> = { call: Phone, whatsapp: MessageCircle, email: Mail, meeting: Users };
+export const OUTCOME_LABEL: Record<string, string> = {
+  very_interested: "Very interested", interested: "Interested", another_demo: "Requires another demo",
+  technical_discussion: "Technical discussion required", not_interested: "Not interested", no_show: "No show",
+};
+export const LOST_LABEL: Record<string, string> = {
+  pricing: "Pricing", existing_solution: "Existing solution", no_budget: "No budget", not_interested: "Not interested",
+  requirements_not_met: "Product requirements not met", no_response: "No response", other: "Other",
+};
+export const ONBOARDING_LABEL: Record<string, string> = { not_started: "Not started", in_progress: "In progress", live: "Live" };
+export const LEVEL_LABEL: Record<S.Level, string> = { admin: "Admin", manager: "Sales Manager", executive: "Sales Executive" };
+export const PLAN_LABEL: Record<string, string> = { annual: "Annual", half_yearly: "Half-yearly", monthly: "Monthly" };
+
+export function StagePill({ stage }: { stage: S.Stage }) {
+  return <Pill tone={STAGE_TONE[stage] ?? "slate"}>{STAGE_LABEL[stage] ?? stage}</Pill>;
+}
+
+// ------------------------------------------------------------------ IST dates (brief: every date and time in IST)
+
+const TZ = "Asia/Kolkata";
+const D = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "2-digit", month: "short", year: "numeric" });
+const DS = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "2-digit", month: "short" });
+const T = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: true });
+const PARTS = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+const ok = (v: string | null | undefined) => (v ? new Date(v) : null);
+export const istDate = (v: string | null | undefined) => { const d = ok(v); return d ? D.format(d) : ""; };
+export const istDateTime = (v: string | null | undefined) => { const d = ok(v); return d ? `${DS.format(d)}, ${T.format(d)}` : ""; };
+/** "2026-12-11" for a plain date (no time). */
+export const plainDate = (v: string | null | undefined) => (v ? D.format(new Date(`${v}T12:00:00+05:30`)) : "");
+
+function istParts(d: Date) {
+  const p = Object.fromEntries(PARTS.formatToParts(d).map((x) => [x.type, x.value]));
+  return { y: p.year, m: p.month, d: p.day, h: p.hour, min: p.minute };
+}
+/** Value for <input type="datetime-local">, in IST, `days` ahead at `hour` (or now). */
+export function istInput(days = 0, hour?: number): string {
+  const base = new Date(Date.now() + days * 86400000);
+  const p = istParts(base);
+  return `${p.y}-${p.m}-${p.d}T${hour === undefined ? `${p.h}:${p.min}` : `${String(hour).padStart(2, "0")}:00`}`;
+}
+/** An IST datetime-local value -> ISO with the +05:30 offset (whatever the browser's own zone). */
+export const istToIso = (local: string) => (local ? `${local}:00+05:30` : "");
+/** ISO -> IST datetime-local value. */
+export const isoToIstInput = (iso: string) => { const p = istParts(new Date(iso)); return `${p.y}-${p.m}-${p.d}T${p.h}:${p.min}`; };
+export const todayIst = () => { const p = istParts(new Date()); return `${p.y}-${p.m}-${p.d}`; };
+export const isOverdue = (iso: string | null | undefined) => !!iso && new Date(iso).getTime() < Date.now() - 60000;
+
+// ------------------------------------------------------------------ money, phone links
+
+const INR = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+export const rupees = (n: number | null | undefined) => `₹${INR.format(Math.round(n ?? 0))}`;
+export const telOf = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
+export const waOf = (phone: string) => { const d = phone.replace(/\D/g, "").slice(-10); return d.length === 10 ? `https://wa.me/91${d}` : ""; };
+
+// ------------------------------------------------------------------ loading
+
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(() => {
+    setLoading(true);
+    fn().then((x) => { setData(x); setError(null); }).catch((e) => setError(apiError(e, "Could not load."))).finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  useEffect(() => { reload(); }, [reload]);
+  return { data, error, loading, reload, setData };
+}
+
+// ------------------------------------------------------------------ who am I, the team
+
+interface SalesCtx { me: S.Me | null; team: S.Member[]; reloadTeam: () => void }
+const Ctx = createContext<SalesCtx>({ me: null, team: [], reloadTeam: () => {} });
+
+export function SalesProvider({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<S.Me | null>(null);
+  const [team, setTeam] = useState<S.Member[]>([]);
+  const reloadTeam = useCallback(() => { S.getTeam().then(setTeam).catch(() => {}); }, []);
+  useEffect(() => { S.getMe().then(setMe).catch(() => {}); reloadTeam(); }, [reloadTeam]);
+  return <Ctx.Provider value={{ me, team, reloadTeam }}>{children}</Ctx.Provider>;
+}
+export const useSales = () => useContext(Ctx);
+
+// ------------------------------------------------------------------ small form parts
+
+const field = "w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30";
+
+export function TextArea({ label, ...rest }: { label: string } & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-sm font-medium text-slate-700">{label}</span>
+      <textarea rows={3} {...rest} className={`${field} ${rest.className ?? ""}`} />
+    </label>
+  );
+}
+
+/** Tick boxes for the shipment types. */
+export function StreamPicker({ value, onChange, label = "Shipment types" }: { value: string[]; onChange: (v: string[]) => void; label?: string }) {
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className="mb-1.5 text-sm font-medium text-slate-700">{label}</legend>
+      <div className="flex flex-wrap gap-2">
+        {S.STREAMS.map((s) => {
+          const on = value.includes(s);
+          return (
+            <label key={s} className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${on ? "border-brand-300 bg-brand-50 font-medium text-brand-700" : "border-slate-200 bg-white text-slate-700"}`}>
+              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={on}
+                     onChange={() => onChange(on ? value.filter((x) => x !== s) : [...value, s])} />
+              {s}
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+export function ErrorText({ msg }: { msg: string | null | undefined }) {
+  return msg ? <p className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">{msg}</p> : null;
+}
+
+export function Section({ title, icon, actions, children, className = "" }: { title: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <Card className={`p-5 ${className}`}>
+      <SectionHeading icon={icon} title={title} actions={actions} className="mb-4" />
+      {children}
+    </Card>
+  );
+}
+
+export const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Number(v.replace(/[^\d.]/g, "")) || 0));

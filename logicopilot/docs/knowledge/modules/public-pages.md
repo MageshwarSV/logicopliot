@@ -28,8 +28,8 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
 - The ERP block (Works with your existing ERP) sits in the hero, right under the subtitle; "Who can use" names Customs House Agents only.
 
 ## What happens to a demo request
-- A new company becomes a lead in the **Sales portal** with source *website*, marked **hot**, in
-  the phone's **Focus**, and "call today" as its next step. The request is in its history.
+- A new company becomes a lead in the **Sales CRM** with source *website*, marked **hot**, with a
+  call follow-up due now. The request is in its history.
 - A company or phone we already have gets a note on that lead instead, and is made hot again
   (never a second lead). The visitor is not told either way.
 - The lead's owner - or, with no owner, every sales user and Super Admin - gets a phone
