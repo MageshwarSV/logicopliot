@@ -165,6 +165,39 @@ The job narrows (1) to THIS customer once the consignee is known. The consignee 
 in the same run, so the first document read may not have it yet; until then any rule on the
 template is enough.
 
+### Consignment Type: the separator between CFS and CFS is not always a slash
+
+`Consignment Type` is an **AI custom field** on the Sea Import templates, not a marked field,
+and its rule is a deliberate literal text test rather than a judgement - a container number
+and a seal do not make a shipment FCL, because a full container can still move CFS to CFS.
+
+The rule listed the pair only as `"CFS/CFS"` and `"CFS / CFS"`. A Kintetsu / APL bill of
+lading prints it in the TYPE OF MOVE box as **`CFS to CFS`**, with the word "to". Nothing
+matched, so the rule fell through to its own last line - *otherwise answer FCL* - and a
+consolidated shipment was filed as a full container (MAA/SI/04244/26-27, raised by the
+customer, 11 Dec 2026).
+
+**What that costs.** Container Type and ContainerTypeCode are blanked automatically on a
+shipment that is not FCL - an LCL shipment's cargo shares someone else's container, so none of
+it belongs on this customer's paperwork. Called FCL, that job kept `45R1` / `40 RHC` /
+`OTPU6007298` and went to the ERP with them.
+
+The rule now accepts the pair with **any separator** - `/`, `-`, `to`, `TO`, a comma or just a
+space - for CFS/CFS and for CY/CY alike, and still refuses a lone CFS: `CHENNAI (CFS)` and
+`CFS DELIVERY` name a delivery point, not a consolidation.
+
+Checked against the live rule before and after, text only, on 17 spellings:
+
+| | wrong |
+|---|---|
+| the old rule | 6 of 17 - every `to`, `-`, `,` and space form |
+| the new rule | **0 of 17** |
+
+It is field configuration, not code, so it was written **separately on SIT and on production**
+and never copied between them - see *Never copy field settings between servers*. The previous
+text of every field it replaced is saved on each server under
+`/root/predeploy/consignment_prompt_before_<timestamp>.txt`.
+
 ### The crate table was being read twice
 
 Two different reads look at the returnable-packaging table:
