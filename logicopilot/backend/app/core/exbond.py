@@ -87,6 +87,88 @@ def matching_phrase(subject: str, phrases) -> str | None:
     return None
 
 
+# ------------------------------------------------------------------ deciding Ex-Bond vs pre-alert
+#
+# Since 2026-12-11 (Foxconn "EX-BOND REQUEST" mails, the checklists sent as attached mails named
+# "FATP - ..." / "MLB - ..."): the SUBJECT decides first, the attachments only when it does not.
+#   1. the subject matches a saved Ex-Bond subject                  -> Ex-Bond
+#   2. the subject matches a saved pre-alert subject (Pre-Alert...)  -> pre-alert, whatever is attached
+#   3. an attachment's name holds a saved Ex-Bond attachment word    -> Ex-Bond
+#      (FATP, MLB - a whole word of the name; attached mails count by their file name and subject)
+#   4. nothing matched                                               -> pre-alert, as before
+# All three lists are per mailbox (ConnectedMailbox), edited in Email Puller > the mailbox's drawer.
+
+DEFAULT_PREALERT_SUBJECTS = ["PRE ALERT", "PRE ADVICE"]
+_MAX_WORDS = 50
+
+
+def attachment_names(msg) -> list[str]:
+    """Every attachment's file name, at any depth - including the files inside an attached mail -
+    and each attached mail's own subject."""
+    from email.header import decode_header, make_header
+
+    def _h(v) -> str:
+        try:
+            return str(make_header(decode_header(v or "")))
+        except Exception:  # noqa: BLE001
+            return v or ""
+
+    out: list[str] = []
+    if msg is None:
+        return out
+    for part in msg.walk():
+        name = part.get_filename()
+        if name:
+            out.append(_h(name))
+        if part.get_content_type() == "message/rfc822":
+            inner = part.get_payload()
+            inner = inner[0] if isinstance(inner, list) and inner else inner
+            if hasattr(inner, "get") and inner.get("Subject"):
+                out.append(_h(inner.get("Subject")))
+    return out
+
+
+def attachment_word_hit(msg, words) -> tuple[str, str] | None:
+    """(word, attachment name) of the first saved word found as a WHOLE word of an attachment's
+    name - "FATP" in "FATP-Dec wk 02 APR demand.xlsx", never inside "FATPX" - or None."""
+    names = attachment_names(msg)
+    for w in words or []:
+        need = _words(w)
+        if not need:
+            continue
+        for name in names:
+            got = _words(name)
+            if all(n in got for n in need):
+                return w, name
+    return None
+
+
+def classify(subject: str, msg, exbond_subjects, prealert_subjects, attachment_words) -> str | None:
+    """Why this mail is Ex-Bond (a sentence for the record), or None when it is a pre-alert."""
+    hit = matching_phrase(subject, exbond_subjects)
+    if hit:
+        return f'subject matches "{hit}"'
+    pre = DEFAULT_PREALERT_SUBJECTS if prealert_subjects is None else prealert_subjects
+    if matching_phrase(subject, pre):
+        return None
+    found = attachment_word_hit(msg, attachment_words)
+    if found:
+        return f'attachment "{found[1][:120]}" has the word {found[0]}'
+    return None
+
+
+def clean_words(words) -> list[str]:
+    """Ex-Bond attachment words as stored: upper case, trimmed, no repeats, 3+ letters/digits
+    (FATP, MLB) - shorter would match half the file names there are."""
+    out: list[str] = []
+    for w in words or []:
+        text = " ".join(_words(str(w or "")))[:60]
+        if len(text.replace(" ", "")) < 3 or text in out:
+            continue
+        out.append(text)
+    return out[:_MAX_WORDS]
+
+
 def clean_phrases(phrases) -> list[str]:
     """What is stored: trimmed, no blanks, no repeats (case ignored), each with something
     real to compare (a subject of only numbers and months would match nothing)."""

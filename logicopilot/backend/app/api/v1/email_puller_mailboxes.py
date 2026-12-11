@@ -135,6 +135,16 @@ def update_mailbox(
 
         mb.exbond_subjects = clean_phrases(updates["exbond_subjects"] or [])
 
+    if "exbond_attachment_words" in updates:
+        from app.core.exbond import clean_words
+
+        mb.exbond_attachment_words = clean_words(updates["exbond_attachment_words"] or [])
+
+    if "prealert_subjects" in updates:
+        from app.core.exbond import clean_phrases
+
+        mb.prealert_subjects = clean_phrases(updates["prealert_subjects"] or [])
+
     if "table_run_config" in updates:
         from app.core.mail_table_runs import clean_config
         from app.models.erp_script import ErpScript

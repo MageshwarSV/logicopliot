@@ -253,6 +253,8 @@ def _connected_mailboxes(db: Session, tenant_id: str | None = None) -> list[dict
             "host": mb.host or _imap_host_for(mb.provider),
             "tenant_id": mb.tenant_id, "group_id": mb.group_id,
             "exbond_subjects": list(mb.exbond_subjects or []),
+            "exbond_attachment_words": list(mb.exbond_attachment_words or []),
+            "prealert_subjects": None if mb.prealert_subjects is None else list(mb.prealert_subjects),
         })
     return out
 
@@ -1170,7 +1172,9 @@ def _pull_inbox(
             if early is not None:
                 return {"early": early}
             # This mailbox's Ex-Bond subjects ride with every mail it hands out (app/core/exbond.py).
-            ctx = {**ctx, "exbond_subjects": src.get("exbond_subjects") or []}
+            ctx = {**ctx, "exbond_subjects": src.get("exbond_subjects") or [],
+                   "exbond_attachment_words": src.get("exbond_attachment_words") or [],
+                   "prealert_subjects": src.get("prealert_subjects")}
             # Mails held up by the AI service are fetched by their own id as well (see
             # _harvest_mailbox) - not while still waiting, when nothing would be opened anyway.
             held: list[str] = []
@@ -1480,7 +1484,7 @@ def _split_into_shipment_tasks(db: Session, base: dict, reexamine: bool) -> tupl
         msg = email.message_from_bytes(base["raw"])
         subject = _decode(msg.get("Subject")) or "(no subject)"
         # An Ex-Bond mail is never split (no model call): the worker sets it aside.
-        if _exbond_hit(db, base["ctx"], (base.get("src") or {}).get("email"), subject):
+        if _exbond_hit(db, base["ctx"], (base.get("src") or {}).get("email"), subject, msg):
             return [{**base, "split_checked": True}], None
         body = max(_body_text(msg) or "", _body_html_as_text(msg) or "", key=len)
         files = _extract_attachments(msg)
@@ -1890,20 +1894,27 @@ def _file_prealert_awb(db: Session, group_id: str, job: Job, slots: dict, shipme
     return True
 
 
-def _exbond_hit(db: Session, ctx: dict | None, mail_email: str | None, subject: str) -> str | None:
-    """The saved Ex-Bond subject this mail's subject matches, or None (app/core/exbond.py).
-    The poll hands the mailbox's subjects in ctx; any other caller (a single-mailbox pull, a
-    re-read) has them looked up by the mailbox's address."""
-    from app.core.exbond import matching_phrase
+def _exbond_hit(db: Session, ctx: dict | None, mail_email: str | None, subject: str,
+                msg: "email.message.Message | None" = None) -> str | None:
+    """Why this mail is Ex-Bond - its subject, or (only when the subject decided nothing) an
+    attachment name - or None for a pre-alert (app/core/exbond.classify). The poll hands the
+    mailbox's lists in ctx; any other caller (a single-mailbox pull, a re-read) has them looked
+    up by the mailbox's address."""
+    from app.core.exbond import classify
 
     try:
-        phrases = (ctx or {}).get("exbond_subjects")
+        ctx = ctx or {}
+        phrases = ctx.get("exbond_subjects")
+        words = ctx.get("exbond_attachment_words")
+        pre = ctx.get("prealert_subjects")
         if phrases is None and mail_email:
             from app.models.connected_mailbox import ConnectedMailbox
 
             mb = db.query(ConnectedMailbox).filter(ConnectedMailbox.email == mail_email).first()
             phrases = list(mb.exbond_subjects or []) if mb is not None else []
-        return matching_phrase(subject, phrases)
+            words = list(mb.exbond_attachment_words or []) if mb is not None else []
+            pre = (None if mb is None or mb.prealert_subjects is None else list(mb.prealert_subjects))
+        return classify(subject, msg, phrases or [], pre, words or [])
     except Exception:  # noqa: BLE001 - a failed check must never stop a real pre-alert
         logger.exception("could not check the Ex-Bond subjects")
         db.rollback()
@@ -1982,11 +1993,11 @@ def _process_one_message(
     # mailbox's drawer). Before anything is split, downloaded, OCR'd, sent to the AI or billed:
     # no job is made, and the record keeps it from being read again.
     if resume_job is None:
-        hit = _exbond_hit(db, ctx, mail_email, subject)
+        hit = _exbond_hit(db, ctx, mail_email, subject, msg)
         if hit:
             _record(db, mid, sender, subject, "exbond",
-                    f"Ex-Bond mail on {mail_email or 'the shared inbox'} - subject matches "
-                    f"\"{hit}\". Not a pre-alert: no job made.",
+                    f"Ex-Bond mail on {mail_email or 'the shared inbox'} - {hit}. "
+                    f"Not a pre-alert: no job made.",
                     group_id=single_group.id if single_group is not None else None)
             # Mail table → ERP (app/core/mail_table_runs.py): when this mailbox is set up to
             # enter the mail's table into the ERP, the groups are queued now. Never a Cargora job.

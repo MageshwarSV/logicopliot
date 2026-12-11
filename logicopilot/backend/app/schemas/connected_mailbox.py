@@ -16,13 +16,24 @@ class ConnectedMailboxOut(BaseModel):
     paused: bool
     # Ex-Bond subjects - mails matching one never become jobs (app/core/exbond.py).
     exbond_subjects: list[str] = []
+    # Attachment-name words that make a mail Ex-Bond when its subject decided nothing (FATP, MLB).
+    exbond_attachment_words: list[str] = []
+    # Subjects that make a mail a pre-alert whatever is attached; never saved = the defaults.
+    prealert_subjects: list[str] = []
     # Mail table → ERP setup for those mails (app/core/mail_table_runs.py); None = set aside only.
     table_run_config: dict | None = None
 
-    @field_validator("exbond_subjects", mode="before")
+    @field_validator("exbond_subjects", "exbond_attachment_words", mode="before")
     @classmethod
     def _none_is_empty(cls, v):
         return v or []
+
+    @field_validator("prealert_subjects", mode="before")
+    @classmethod
+    def _none_is_default(cls, v):
+        from app.core.exbond import DEFAULT_PREALERT_SUBJECTS
+
+        return list(DEFAULT_PREALERT_SUBJECTS) if v is None else v
 
 
 class ConnectMailboxIn(BaseModel):
@@ -50,5 +61,8 @@ class UpdateMailboxIn(BaseModel):
     paused: bool | None = None
     # The whole list, replacing the saved one (app/core/exbond.clean_phrases tidies it).
     exbond_subjects: list[str] | None = None
+    # The whole lists, replacing the saved ones (app/core/exbond.clean_words / clean_phrases).
+    exbond_attachment_words: list[str] | None = None
+    prealert_subjects: list[str] | None = None
     # The whole Mail table → ERP setup, replacing the saved one (cleaned by clean_config).
     table_run_config: dict | None = None
