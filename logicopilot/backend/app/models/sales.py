@@ -7,18 +7,36 @@ SalesAppointment  a meeting Visha (or anyone) booked for the person who will go
 SalesCollectRun   one run of the collecting agent (Google Maps listings + company websites)
 SalesPushSubscription  a phone / browser that allowed sales notifications (app/core/sales_push.py)
 SalesPushLog      "already sent" marks for scheduled notifications
-SalesGoal         the team's target (e.g. 10 customers between two dates) and who may mark a lead Won"""
+SalesGoal         the old phone goal (2026-12-05) - no longer used since the CRM (2026-12-11); table kept
+SalesFollowUp     one planned contact with a lead: who, when, call / WhatsApp / email / meeting, done or not
+SalesProposal     one version of the commercial offer (plan, platform fee, price a page, pages a month)
+SalesCustomer     a won lead: the agreed deal and the onboarding handover (one per lead)
+SalesMember       a sales user's level in the CRM: admin / manager / executive
+
+The CRM (2026-12-11): a SalesAppointment is a demo (online or in person, its outcome and feedback);
+SalesLead.next_action_at is a copy of the lead's earliest open follow-up, kept for lists and phone
+reminders."""
 from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
-STAGES = ("new", "called", "qualified", "appointment", "demo", "pilot", "won", "lost")
+# The pipeline (2026-12-11). Before: new / called / qualified / appointment / demo / pilot (migrated).
+# The pipeline the founder set on 2026-12-11. On Hold and Implementation Pending are set by hand.
+STAGES = ("new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost")
+OPEN_STAGES = STAGES[:6]
+SOURCES = ("reference", "website", "whatsapp", "linkedin", "cold_call", "event", "other", "agent", "import")
+BUSINESS_TYPES = ("cha", "customs_broker", "freight_forwarder", "logistics")
+LEVELS = ("admin", "manager", "executive")
+FOLLOWUP_KINDS = ("call", "whatsapp", "email", "meeting")
+DEMO_OUTCOMES = ("very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show")
+LOST_REASONS = ("pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other")
+ONBOARDING = ("not_started", "in_progress", "live")
 STREAMS = ("Air Import", "Air Export", "Sea Import", "Sea Export")
 
 
@@ -65,6 +83,13 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     focus: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     referred_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     won_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    business_type: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    pain_points: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    lost_competitor: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    lost_remarks: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    no_followup_reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")   # an open lead with nothing planned: why
+    created_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
 
 class SalesActivity(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -95,6 +120,15 @@ class SalesAppointment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="planned")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     outcome_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # demo details (CRM 2026-12-11)
+    demo_type: Mapped[str] = mapped_column(String(20), nullable=False, default="online")     # online | in_person
+    attendees: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    streams: Mapped[list] = mapped_column(JSON, nullable=False, default=list)               # shipment types shown
+    erp: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    manual_process: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    jobs_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pain_points: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    outcome: Mapped[str] = mapped_column(String(30), nullable=False, default="")            # DEMO_OUTCOMES
 
 
 class SalesCollectRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -161,3 +195,80 @@ class SalesGoal(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
     won_by: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+
+class SalesFollowUp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One planned contact with a lead. Open until done (with an outcome) or cancelled; doing one can
+    plan the next. Every open lead should have one open, or a reason on the lead why not."""
+
+    __tablename__ = "sales_followups"
+
+    lead_id: Mapped[str] = mapped_column(String(36), ForeignKey("sales_leads.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="call")         # FOLLOWUP_KINDS
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    owner_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open", index=True)   # open | done | cancelled
+    outcome: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    next_action: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    done_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class SalesProposal(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One version of the commercial offer to a lead. Prices start from the reference defaults
+    (app/api/v1/sales.py PRICING) and are edited per lead; a new version never changes an old one."""
+
+    __tablename__ = "sales_proposals"
+    __table_args__ = (UniqueConstraint("lead_id", "version", name="uq_sales_proposal_version"),)
+
+    lead_id: Mapped[str] = mapped_column(String(36), ForeignKey("sales_leads.id", ondelete="CASCADE"), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    plan: Mapped[str] = mapped_column(String(20), nullable=False, default="annual")          # annual | half_yearly | monthly
+    platform_fee: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)   # rupees a month
+    price_page: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False, default=0)
+    price_page_above: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False, default=0)
+    tier_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=50000)
+    est_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)                # a month
+    est_revenue: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)    # a month, before GST
+    shared_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    expected_close: Mapped[date | None] = mapped_column(Date, nullable=True)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class SalesCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A won lead and its deal - the handover to onboarding. One per lead; the lead keeps its whole
+    history. tenant_id links the Cargora customer account once the Super Admin has set it up -
+    nothing is created in the product automatically."""
+
+    __tablename__ = "sales_customers"
+
+    lead_id: Mapped[str] = mapped_column(String(36), ForeignKey("sales_leads.id", ondelete="CASCADE"), nullable=False, unique=True)
+    company: Mapped[str] = mapped_column(String(255), nullable=False)
+    contact_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    city: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    streams: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    plan: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    platform_fee: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)
+    price_page: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False, default=0)
+    est_revenue: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    salesperson_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    salesperson_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    won_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    handover_notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    onboarding: Mapped[str] = mapped_column(String(20), nullable=False, default="not_started")   # ONBOARDING
+    tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class SalesMember(Base, TimestampMixin):
+    """A sales user's level. No row = executive; a Super Admin is always admin."""
+
+    __tablename__ = "sales_members"
+
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    level: Mapped[str] = mapped_column(String(20), nullable=False, default="executive")

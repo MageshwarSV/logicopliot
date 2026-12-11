@@ -17,7 +17,7 @@ def test_a_demo_request_becomes_a_hot_website_lead_without_login(client, db_sess
     r = client.post("/api/v1/public/demo-request", json=BODY, headers=H)
     assert r.status_code == 200 and r.json() == {"ok": True}
     lead = db_session.query(SalesLead).filter(SalesLead.company == BODY["company"]).one()
-    assert lead.source == "website" and lead.interest == "hot" and lead.focus is True
+    assert lead.source == "website" and lead.interest == "hot" and lead.owner_id is None
     assert lead.contact_name == "Ravi Kumar" and lead.jobs_month == 300 and lead.next_action_at is not None
     act = db_session.query(SalesActivity).filter(SalesActivity.lead_id == lead.id).one()
     assert act.kind == "website" and "Air import mostly" in act.note and "case-studies/4s" in act.note

@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.core import sales_push, web_push
 from app.core.config import get_settings
-from app.models.sales import SalesAppointment, SalesLead, SalesPushLog, SalesPushSubscription
+from app.models.sales import SalesAppointment, SalesFollowUp, SalesLead, SalesPushLog, SalesPushSubscription
 from app.models.user import SALES, SUPER_ADMIN
 from tests.conftest import login, make_user
 
@@ -113,7 +113,7 @@ def test_turn_on_test_and_off(client, db_session, pushes):
     r = client.post("/api/v1/sales/push", json={"action": "test", "subscription": phone.sub})
     assert r.status_code == 200, r.text
     msg = phone.decrypt(pushes[-1].content)
-    assert msg["url"] == "/sales/meetings" and msg["title"] == "Notifications work"   # opens another page
+    assert msg["url"] == "/sales/demos" and msg["title"] == "Notifications work"   # opens another page
 
     client.post("/api/v1/sales/push", json={"action": "unsubscribe", "subscription": phone.sub})
     db_session.expire_all()
@@ -141,13 +141,13 @@ def test_meeting_booked_and_lead_given_reach_that_person(client, db_session, pus
     phone = Phone()
     _subscribe(db_session, pandian, phone)
     login(client, "boss-push@x.com")
-    lead = client.post("/api/v1/sales/leads", json={"company": "Bay Customs Brokers", "phone": "044 2522 1234"}).json()
+    lead = client.post("/api/v1/sales/leads", json={"company": "Bay Customs Brokers", "phone": "044 2522 1234 5"}).json()
 
     at = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-    assert client.post(f"/api/v1/sales/leads/{lead['id']}/appointments", json={"at": at, "with_id": pandian.id,
-                                                                               "place": "Parrys"}).status_code == 200
+    assert client.post(f"/api/v1/sales/leads/{lead['id']}/demos", json={"at": at, "with_id": pandian.id,
+                                                                        "place": "Parrys"}).status_code == 200
     msg = phone.decrypt(pushes[-1].content)
-    assert msg["title"] == "Meeting booked for you" and "Bay Customs Brokers" in msg["body"]
+    assert msg["title"] == "Demo booked for you" and "Bay Customs Brokers" in msg["body"]
     assert msg["url"] == f"/sales/lead/{lead['id']}"
 
     client.patch(f"/api/v1/sales/leads/{lead['id']}", json={"owner_id": pandian.id})
@@ -169,23 +169,28 @@ def test_the_schedule_sends_once_and_only_to_people_with_a_phone(db_session, pus
     _subscribe(db_session, gone, old)
 
     now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)          # 09:30 IST
-    due = SalesLead(company="Sri Murugan Clearing", owner_id=visha.id, stage="called", next_action_at=now - timedelta(minutes=2),
-                    next_action_note="asked for rates", focus=True)
-    late = SalesLead(company="Old Lead", owner_id=visha.id, stage="called", next_action_at=now - timedelta(days=2), focus=True)
-    theirs = SalesLead(company="Not Sent", owner_id=nophone.id, stage="called", next_action_at=now - timedelta(minutes=1))
-    gone_lead = SalesLead(company="Gone Lead", owner_id=gone.id, stage="called", next_action_at=now - timedelta(days=1))
+    due = SalesLead(company="Sri Murugan Clearing", owner_id=visha.id, stage="discussion")
+    late = SalesLead(company="Old Lead", owner_id=visha.id, stage="discussion")
+    theirs = SalesLead(company="Not Sent", owner_id=nophone.id, stage="discussion")
+    gone_lead = SalesLead(company="Gone Lead", owner_id=gone.id, stage="discussion")
     db_session.add_all([due, late, theirs, gone_lead])
     db_session.flush()
+    db_session.add_all([
+        SalesFollowUp(lead_id=due.id, kind="call", due_at=now - timedelta(minutes=2), owner_id=visha.id, note="asked for rates"),
+        SalesFollowUp(lead_id=late.id, kind="call", due_at=now - timedelta(days=2), owner_id=visha.id),
+        SalesFollowUp(lead_id=theirs.id, kind="call", due_at=now - timedelta(minutes=1), owner_id=nophone.id),
+        SalesFollowUp(lead_id=gone_lead.id, kind="call", due_at=now - timedelta(days=1), owner_id=gone.id),
+    ])
     db_session.add(SalesAppointment(lead_id=late.id, at=now + timedelta(minutes=20), with_id=visha.id, place="Parrys"))
     db_session.commit()
 
     sent = sales_push.check_once(db_session, now)
     msgs = [phone.decrypt(r.content) for r in pushes if str(r.url) == phone.endpoint]
     titles = sorted(m["title"] for m in msgs)
-    assert titles == ["Call back now", "Good morning - your day", "Meeting in 30 minutes"]
+    assert titles == ["Call due now", "Demo in 30 minutes", "Good morning - your day"]
     digest = next(m for m in msgs if m["tag"] == "digest")
-    assert "1 meeting" in digest["body"] and "2 calls to make (1 late)" in digest["body"]
-    assert all(m["badge"] == 2 for m in msgs)          # the two Focus leads
+    assert "1 demo" in digest["body"] and "2 follow-ups due (1 late)" in digest["body"]
+    assert all(m["badge"] == 2 for m in msgs)          # her two follow-ups due (one late)
     assert sent == 3
     assert not any("Not Sent" in json.dumps(m) for m in msgs)
     db_session.expire_all()
@@ -201,8 +206,11 @@ def test_before_nine_no_morning_summary(db_session, pushes):
     visha = make_user(db_session, role=SALES, email="early@x.com")
     phone = Phone()
     _subscribe(db_session, visha, phone)
-    db_session.add(SalesLead(company="Later", owner_id=visha.id, stage="called",
-                             next_action_at=datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)))
+    later = SalesLead(company="Later", owner_id=visha.id, stage="discussion")
+    db_session.add(later)
+    db_session.flush()
+    db_session.add(SalesFollowUp(lead_id=later.id, kind="call", owner_id=visha.id,
+                                 due_at=datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)))
     db_session.commit()
     assert sales_push.check_once(db_session, datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)) == 0   # 07:30 IST
     assert sales_push.check_once(db_session, datetime(2026, 12, 7, 3, 31, tzinfo=timezone.utc)) == 1  # 09:01 IST

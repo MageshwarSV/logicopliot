@@ -1,66 +1,143 @@
-/** Sales portal - Axiora's own pipeline (backend app/api/v1/sales.py). Sales role + Super Admin only. */
+/** Sales CRM - Axiora's own pipeline of customs brokers (backend app/api/v1/sales.py).
+ * Sales role + Super Admin only; each sales user has a level (admin / manager / executive). */
 import { apiClient } from "./client";
 
-export const STAGES = ["new", "called", "qualified", "appointment", "demo", "pilot", "won", "lost"] as const;
+export const STAGES = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
-/** The phone's four steps (backend app/core/sales_goal.py). */
-export type Step = "hot" | "demo" | "confirm" | "won" | "lost";
+export const OPEN_STAGES: Stage[] = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending"];
 export const STREAMS = ["Air Import", "Air Export", "Sea Import", "Sea Export"] as const;
-export type Outcome = "no_answer" | "busy" | "call_back" | "interested" | "not_interested" | "wrong_number";
+export const SOURCES = ["reference", "website", "whatsapp", "linkedin", "cold_call", "event", "other"] as const;
+export const BUSINESS_TYPES = ["cha", "customs_broker", "freight_forwarder", "logistics"] as const;
+export const FOLLOWUP_KINDS = ["call", "whatsapp", "email", "meeting"] as const;
+export type FollowUpKind = (typeof FOLLOWUP_KINDS)[number];
+export const DEMO_OUTCOMES = ["very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show"] as const;
+export const LOST_REASONS = ["pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other"] as const;
+export const ONBOARDING = ["not_started", "in_progress", "live"] as const;
+export type Level = "admin" | "manager" | "executive";
 
+export interface FollowUp {
+  id: string; lead_id: string; kind: FollowUpKind; due_at: string; owner_id: string | null; owner_name: string; note: string;
+  status: "open" | "done" | "cancelled"; outcome: string; next_action: string; done_at: string | null; done_by_name: string;
+  created_by_name: string; created_at: string | null;
+  company?: string; contact_name?: string; phone?: string; stage?: Stage;
+}
 export interface Lead {
   id: string; company: string; cb_license: string; city: string; area: string; address: string; phone: string; alt_phone: string;
-  email: string; website: string; contact_name: string; contact_role: string; source: string; source_ref: string; stage: Stage;
-  owner_id: string | null; owner_name: string; streams: Record<string, number | boolean>; jobs_month: number | null; jobs_total: number; erp: string;
-  data_entry_staff: number | null; decision_maker: string; interest: "" | "hot" | "warm" | "cold"; next_action_at: string | null;
-  next_action_note: string; lost_reason: string; do_not_call: boolean; notes: string; score: number; monthly_value: number;
-  created_by_name: string; created_at: string | null; updated_at: string | null;
-  focus: boolean; referred_by: string; won_at: string | null; step: Step;
+  email: string; website: string; contact_name: string; contact_role: string; business_type: string; source: string; source_ref: string;
+  stage: Stage; owner_id: string | null; owner_name: string; streams: string[]; jobs_month: number | null; erp: string;
+  data_entry_staff: number | null; decision_maker: string; pain_points: string; interest: "" | "hot" | "warm" | "cold";
+  referred_by: string; notes: string; do_not_call: boolean; lost_reason: string; lost_competitor: string; lost_remarks: string;
+  no_followup_reason: string; won_at: string | null; next_followup: FollowUp | null; monthly_value: number;
+  created_by_name: string; updated_by_name: string; created_at: string | null; updated_at: string | null;
 }
-export interface Appointment {
+export interface Demo {
   id: string; lead_id: string; at: string; place: string; with_id: string | null; with_name: string; booked_by_name: string;
-  status: "planned" | "done" | "cancelled" | "no_show"; note: string; outcome_note: string;
-  company?: string; phone?: string; contact_name?: string; address?: string; stage?: Stage;
+  status: "planned" | "done" | "cancelled" | "no_show"; note: string; outcome: string; outcome_note: string;
+  demo_type: "online" | "in_person"; attendees: string; streams: string[]; erp: string; manual_process: string;
+  jobs_month: number | null; pain_points: string; created_at: string | null;
+  company?: string; contact_name?: string; phone?: string; stage?: Stage;
+}
+export interface Proposal {
+  id: string; lead_id: string; version: number; plan: string; platform_fee: number; price_page: number; price_page_above: number;
+  tier_pages: number; est_pages: number; est_revenue: number; shared_at: string | null; expected_close: string | null; notes: string;
+  created_by_name: string; created_at: string | null;
+}
+export interface Customer {
+  id: string; lead_id: string; company: string; contact_name: string; city: string; streams: string[]; plan: string;
+  platform_fee: number; price_page: number; est_revenue: number; start_date: string | null; salesperson_id: string | null;
+  salesperson_name: string; won_at: string | null; handover_notes: string; onboarding: (typeof ONBOARDING)[number];
+  tenant_id: string | null; created_by_name: string; phone?: string; email?: string;
 }
 export interface Activity { id: string; kind: string; outcome: string; note: string; by: string; at: string | null }
-export type LeadFull = Lead & { activities: Activity[]; appointments: Appointment[] };
-export type LeadIn = Partial<Omit<Lead, "id" | "streams" | "step">> & { company: string; streams?: Record<string, number | string | boolean> };
-export interface Today { due: Lead[]; late: Lead[]; new: Lead[]; meetings: Appointment[]; me: string }
-export interface Member { id: string; name: string; role: string }
-export interface Analysis {
-  assumptions: { pages_per_job: number; price_per_page: number }; leads: number; qualified_leads: number;
-  market: { jobs_per_month_known: number; avg_jobs_per_lead: number; monthly_value_known: number; monthly_value_estimated_all: number };
-  by_stage: Record<string, { count: number; monthly_value: number; jobs: number }>; open_pipeline_value: number; won_value: number;
-  streams: { stream: string; jobs: number; leads: number }[]; erps: { erp: string; leads: number }[];
-  lost_reasons: { reason: string; leads: number }[];
-  people: { name: string; calls: number; interested: number; meetings_booked: number }[];
-  funnel: { leads: number; called: number; qualified: number; meetings: number; demos: number; won: number }; calls_last_7_days: number;
+export type LeadFull = Lead & { activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null };
+export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean }
+export interface Member { id: string; name: string; email: string; role: string; level: Level }
+
+export interface LeadIn {
+  company: string; phone: string; website?: string; city?: string; business_type?: string; contact_name?: string; contact_role?: string;
+  email?: string; jobs_month?: number | null; streams?: string[]; erp?: string; data_entry_staff?: number | null; pain_points?: string;
+  source?: string; owner_id?: string | null; notes?: string; force?: boolean;
+  // imports
+  cb_license?: string; area?: string; address?: string; referred_by?: string; interest?: string;
 }
+export type LeadPatch = Partial<Omit<LeadIn, "company" | "phone">> & { company?: string; phone?: string; no_followup_reason?: string; do_not_call?: boolean };
+export interface NextFollowUp { kind: FollowUpKind; due_at: string; note?: string; owner_id?: string | null }
+export interface DemoIn {
+  at: string; demo_type: "online" | "in_person"; with_id?: string | null; place?: string; attendees?: string; streams?: string[];
+  erp?: string; manual_process?: string; jobs_month?: number | null; pain_points?: string; note?: string;
+}
+export interface ProposalIn {
+  plan: string; platform_fee: number; price_page: number; price_page_above: number; tier_pages: number; est_pages: number;
+  shared_at?: string | null; expected_close?: string | null; notes?: string;
+}
+export interface Pricing { plans: { key: string; label: string; platform_fee: number }[]; price_page: number; price_page_above: number; tier_pages: number }
+
+export interface Dashboard {
+  kpis: { total: number; new: number; demos_scheduled: number; demos_completed: number; active: number; won: number };
+  pipeline: { stage: Stage; count: number; monthly_value: number }[];
+  today: { calls_pending: number; demos: number; followups_due: number; overdue: number; items: FollowUp[]; demo_items: Demo[] };
+  no_next_step: { id: string; company: string; stage: Stage; owner_name: string }[]; no_next_step_count: number;
+  unassigned: number; recent: Lead[];
+  people: { id: string | null; name: string; leads: number; open: number; demos: number; won: number; lost: number; conversion: number }[];
+  level: Level;
+}
+export interface Reports {
+  by_source: { source: string; leads: number }[];
+  by_person: { name: string; leads: number; demos: number; won: number; lost: number; revenue: number }[];
+  pipeline: { stage: Stage; count: number }[];
+  demo_conversion: { demos_done: number; won_after_demo: number; rate: number };
+  lead_conversion: { leads: number; won: number; rate: number };
+  won_lost: { won: number; lost: number; won_revenue: number; lost_reasons: { reason: string; leads: number }[] };
+  expected_revenue: { total: number; leads: { lead_id: string; company: string; stage: Stage; owner_name: string; est_revenue: number; expected_close: string | null }[] };
+  monthly: { month: string; leads: number; demos: number; won: number; revenue: number }[];
+}
+export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; created_from?: string; created_to?: string }
 
 const base = "/sales";
-export const getToday = () => apiClient.get<Today>(`${base}/today`).then((r) => r.data);
-export const listLeads = (p: { q?: string; stage?: string; owner?: string } = {}) =>
-  apiClient.get<{ leads: Lead[]; total: number; stages: Record<string, number> }>(`${base}/leads`, { params: p }).then((r) => r.data);
-export const getLead = (id: string) => apiClient.get<LeadFull>(`${base}/leads/${id}`).then((r) => r.data);
-export const addLead = (b: LeadIn) => apiClient.post<Lead>(`${base}/leads`, b).then((r) => r.data);
+const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
+
+export const getMe = () => d(apiClient.get<Me>(`${base}/me`));
+export const getTeam = () => d(apiClient.get<{ team: Member[] }>(`${base}/team`)).then((r) => r.team);
+export const setLevel = (userId: string, level: Level) => d(apiClient.put<{ team: Member[] }>(`${base}/team/${userId}`, { level })).then((r) => r.team);
+export const getDashboard = () => d(apiClient.get<Dashboard>(`${base}/dashboard`));
+
+export const listLeads = (p: LeadFilters = {}) =>
+  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[] }>(`${base}/leads`, { params: p }));
+export const getLead = (id: string) => d(apiClient.get<LeadFull>(`${base}/leads/${id}`));
+export const addLead = (b: LeadIn) => d(apiClient.post<Lead>(`${base}/leads`, b));
+export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(apiClient.patch<LeadFull>(`${base}/leads/${id}`, b));
+export const addActivity = (id: string, b: { kind: string; note: string; outcome?: string }) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/activity`, b));
+export const setStage = (id: string, stage: Stage, note = "") => d(apiClient.post<LeadFull>(`${base}/leads/${id}/stage`, { stage, note }));
+export const markWon = (id: string, b: { plan: string; platform_fee: number; price_page: number; est_revenue: number; start_date: string; streams: string[]; handover_notes: string }) =>
+  d(apiClient.post<LeadFull>(`${base}/leads/${id}/won`, b));
+export const markLost = (id: string, b: { reason: string; competitor: string; remarks: string }) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/lost`, b));
+export const reopenLead = (id: string) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/reopen`));
+
+export const scheduleDemo = (leadId: string, b: DemoIn) => d(apiClient.post<Demo>(`${base}/leads/${leadId}/demos`, b));
+export const listDemos = (view: string) => d(apiClient.get<{ demos: Demo[]; counts: Record<string, number> }>(`${base}/demos`, { params: { view } }));
+export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "feedback" | "edit"; at?: string; reason?: string; outcome?: string; feedback?: string; details?: DemoIn; next?: NextFollowUp | null }) =>
+  d(apiClient.patch<Demo>(`${base}/demos/${id}`, b));
+
+export const planFollowUp = (leadId: string, b: NextFollowUp) => d(apiClient.post<FollowUp>(`${base}/leads/${leadId}/followups`, b));
+export const listFollowUps = (view: string, owner = "") =>
+  d(apiClient.get<{ followups: FollowUp[]; counts: Record<string, number | null> }>(`${base}/followups`, { params: { view, owner } }));
+export const editFollowUp = (id: string, b: { kind?: string; due_at?: string; note?: string; owner_id?: string | null; status?: "cancelled"; reason?: string }) =>
+  d(apiClient.patch<FollowUp>(`${base}/followups/${id}`, b));
+export const completeFollowUp = (id: string, b: { outcome: string; next?: NextFollowUp | null; no_next_reason?: string }) =>
+  d(apiClient.post<FollowUp>(`${base}/followups/${id}/done`, b));
+
+export const getPricing = () => d(apiClient.get<Pricing>(`${base}/pricing`));
+export const addProposal = (leadId: string, b: ProposalIn) => d(apiClient.post<Proposal>(`${base}/leads/${leadId}/proposals`, b));
+export const editProposal = (id: string, b: { shared_at?: string | null; expected_close?: string | null; notes?: string }) =>
+  d(apiClient.patch<Proposal>(`${base}/proposals/${id}`, b));
+
+export const listCustomers = () => d(apiClient.get<{ customers: Customer[]; tenants: { id: string; name: string }[] }>(`${base}/customers`));
+export const editCustomer = (id: string, b: { onboarding?: string; handover_notes?: string; start_date?: string | null; tenant_id?: string | null }) =>
+  d(apiClient.patch<Customer>(`${base}/customers/${id}`, b));
+export const getReports = (date_from = "", date_to = "") => d(apiClient.get<Reports>(`${base}/reports`, { params: { date_from, date_to } }));
+
 export const importLeads = (leads: LeadIn[], source: "agent" | "import" = "import") =>
-  apiClient.post<{ added: number; updated: number; skipped: number; skipped_list: { company: string; same_as: string }[] }>(`${base}/leads/import`, { leads, source }).then((r) => r.data);
-export const patchLead = (id: string, b: Partial<Lead>) => apiClient.patch<Lead>(`${base}/leads/${id}`, b).then((r) => r.data);
-export const logCall = (id: string, b: { outcome: Outcome; note?: string; call_back_at?: string }) =>
-  apiClient.post<Lead>(`${base}/leads/${id}/call`, b).then((r) => r.data);
-export const qualify = (id: string, b: { streams: Record<string, boolean>; jobs_month: number | null; erp: string; data_entry_staff: number | null; decision_maker: string;
-  contact_name?: string; contact_role?: string; interest: string; note?: string }) => apiClient.post<Lead>(`${base}/leads/${id}/qualify`, b).then((r) => r.data);
-export const book = (id: string, b: { at: string; with_id: string; place: string; note: string }) =>
-  apiClient.post<Appointment>(`${base}/leads/${id}/appointments`, b).then((r) => r.data);
-export const updateAppointment = (id: string, b: { status: Appointment["status"]; outcome_note?: string; interest?: string; at?: string }) =>
-  apiClient.patch<Appointment>(`${base}/appointments/${id}`, b).then((r) => r.data);
-export const setStage = (id: string, b: { stage: Stage; lost_reason?: string; note?: string }) =>
-  apiClient.post<Lead>(`${base}/leads/${id}/stage`, b).then((r) => r.data);
-export const addNote = (id: string, note: string) => apiClient.post<LeadFull>(`${base}/leads/${id}/note`, { note }).then((r) => r.data);
-export const listAppointments = (mine = false) =>
-  apiClient.get<{ appointments: Appointment[] }>(`${base}/appointments`, { params: { mine } }).then((r) => r.data.appointments);
-export const getTeam = () => apiClient.get<{ team: Member[] }>(`${base}/team`).then((r) => r.data.team);
-export const getAnalysis = () => apiClient.get<Analysis>(`${base}/analysis`).then((r) => r.data);
+  d(apiClient.post<{ added: number; updated: number; skipped: number; skipped_list: { company: string; same_as: string }[] }>(`${base}/leads/import`, { leads, source }));
 
 // ------------------------------------------------------------------ collecting agent (app/core/sales_collector.py)
 
@@ -73,35 +150,19 @@ export interface CollectStatus {
   configured: boolean; max_searches: number; monthly_limit: number; used_this_month: number; left_this_month: number;
   areas: string[]; terms: string[]; runs: CollectRun[];
 }
-export const getCollect = () => apiClient.get<CollectStatus>(`${base}/collect`).then((r) => r.data);
+export const getCollect = () => d(apiClient.get<CollectStatus>(`${base}/collect`));
 export const startCollect = (b: { areas: string[]; terms: string[]; max_searches: number; sources: string[] }) =>
-  apiClient.post<CollectRun>(`${base}/collect`, b).then((r) => r.data);
+  d(apiClient.post<CollectRun>(`${base}/collect`, b));
 /** The Chennai Customs licensed-broker list PDF -> rows to check (nothing saved until importLeads). */
 export const parseLicencePdf = (file: File) => {
   const form = new FormData();
   form.append("file", file);
-  return apiClient.post<{ rows: LeadIn[]; count: number }>(`${base}/leads/parse-pdf`, form).then((r) => r.data);
+  return d(apiClient.post<{ rows: LeadIn[]; count: number }>(`${base}/leads/parse-pdf`, form));
 };
 
 /** Phone notifications (backend /sales/push, app/core/sales_push.py). */
 export interface PushStatus { configured: boolean; public_key: string; phones: number; this_phone: boolean; badge: number }
 export interface PushSub { endpoint: string; keys: { p256dh: string; auth: string } }
-export const getPush = (endpoint = "") => apiClient.get<PushStatus>(`${base}/push`, { params: { endpoint } }).then((r) => r.data);
+export const getPush = (endpoint = "") => d(apiClient.get<PushStatus>(`${base}/push`, { params: { endpoint } }));
 export const pushAction = (action: "subscribe" | "unsubscribe" | "test", subscription: PushSub) =>
-  apiClient.post<{ ok: boolean }>(`${base}/push`, { action, subscription, user_agent: navigator.userAgent.slice(0, 255) }).then((r) => r.data);
-
-/** The phone: Focus queue, one-button next step, the goal (backend /sales/focus, /next, /goal). */
-export type FocusLead = Lead & { demo: Appointment | null };
-export interface FocusQueue { leads: FocusLead[]; can_mark_won: boolean; won_by_names: string }
-export interface Goal {
-  target: number; start_date: string; end_date: string; days_left: number; started: boolean; won: number;
-  steps: { hot: number; demo: number; confirm: number; won: number }; demos_this_week: number; demos_week_target: number;
-  won_by: string[]; won_by_names: string; can_mark_won: boolean; can_edit: boolean;
-  referrers: { name: string; referred: number; won: number }[];
-}
-export const getFocus = () => apiClient.get<FocusQueue>(`${base}/focus`).then((r) => r.data);
-export const nextStep = (id: string, b: { action: "demo" | "confirm" | "won"; at?: string; with_id?: string; place?: string; note?: string }) =>
-  apiClient.post<Lead>(`${base}/leads/${id}/next`, b).then((r) => r.data);
-export const getGoal = () => apiClient.get<Goal>(`${base}/goal`).then((r) => r.data);
-export const saveGoal = (b: { target: number; start_date: string; end_date: string; won_by: string[] }) =>
-  apiClient.put<Goal>(`${base}/goal`, b).then((r) => r.data);
+  d(apiClient.post<{ ok: boolean }>(`${base}/push`, { action, subscription, user_agent: navigator.userAgent.slice(0, 255) }));

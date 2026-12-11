@@ -34,7 +34,7 @@ IST = ZoneInfo("Asia/Kolkata")
 CHECK_EVERY = 300
 DIGEST_HOUR = 9
 MEETING_LEAD = timedelta(minutes=30)
-OPEN_STAGES = ("new", "called", "qualified", "appointment", "demo", "pilot")
+from app.models.sales import OPEN_STAGES  # noqa: E402
 LOCK_KEY = "sales_push:lock"
 
 
@@ -57,20 +57,17 @@ def _day_bounds(now: datetime) -> tuple[datetime, datetime]:
 
 
 def badge_for(db: Session, user_id: str, now: datetime | None = None) -> int:
-    """The app-icon number: the leads waiting in the phone's Focus (app/core/sales_goal.py queue)."""
-    from app.core import sales_goal
-
-    return len(sales_goal.queue(db, now))
+    """The app-icon number: this person's open follow-ups due today or late."""
+    return calls_due(db, user_id, now)
 
 
-def calls_due(db: Session, user_id: str, now: datetime | None = None) -> int:
-    """Calls due for this person today, late ones included (the morning summary)."""
-    from app.models.sales import SalesLead
+def calls_due(db: Session, user_id: str, now: datetime | None = None, late_only: bool = False) -> int:
+    """Open follow-ups of this person due by the end of today (late_only: due before today)."""
+    from app.models.sales import SalesFollowUp
 
-    _, end = _day_bounds(now or datetime.now(timezone.utc))
-    return db.query(SalesLead).filter(SalesLead.owner_id == user_id, SalesLead.stage.in_(OPEN_STAGES),
-                                      SalesLead.do_not_call.is_(False), SalesLead.next_action_at.isnot(None),
-                                      SalesLead.next_action_at < end).count()
+    start, end = _day_bounds(now or datetime.now(timezone.utc))
+    return db.query(SalesFollowUp).filter(SalesFollowUp.owner_id == user_id, SalesFollowUp.status == "open",
+                                          SalesFollowUp.due_at < (start if late_only else end)).count()
 
 
 def new_client() -> httpx.Client:
@@ -161,7 +158,7 @@ def check_once(db: Session, now: datetime | None = None, client: httpx.Client | 
     """One pass of the schedule. Only people with a phone subscribed are considered - nothing is marked
     sent for someone who could not receive it. Each message is claimed (SalesPushLog) before it is sent,
     so two processes or a restart never send it twice. Returns how many notifications went out."""
-    from app.models.sales import SalesAppointment, SalesLead, SalesPushSubscription
+    from app.models.sales import SalesAppointment, SalesFollowUp, SalesLead, SalesPushSubscription
 
     if not configured():
         return 0
@@ -182,26 +179,17 @@ def check_once(db: Session, now: datetime | None = None, client: httpx.Client | 
                                                       SalesAppointment.status == "planned",
                                                       SalesAppointment.at >= start, SalesAppointment.at < end).count()
             due = calls_due(db, uid, now)
-            late = db.query(SalesLead).filter(SalesLead.owner_id == uid, SalesLead.stage.in_(OPEN_STAGES),
-                                              SalesLead.do_not_call.is_(False), SalesLead.next_action_at.isnot(None),
-                                              SalesLead.next_action_at < start).count()
+            late = calls_due(db, uid, now, late_only=True)
             if not meets and not due:
                 continue          # nothing to say today - claimed, so not asked again
             parts = []
             if meets:
-                parts.append(f"{meets} meeting{'s' if meets != 1 else ''}")
+                parts.append(f"{meets} demo{'s' if meets != 1 else ''}")
             if due:
-                parts.append(f"{due} call{'s' if due != 1 else ''} to make" + (f" ({late} late)" if late else ""))
-            try:
-                from app.core import sales_goal
+                parts.append(f"{due} follow-up{'s' if due != 1 else ''} due" + (f" ({late} late)" if late else ""))
+            sent += notify(db, [uid], "Good morning - your day", ", ".join(parts) + ".", "/sales/", "digest", client, now)
 
-                g = sales_goal.get_goal(db)
-                goal_line = f" Goal: {sales_goal.won_in_goal(db, g)} of {g.target} customers."
-            except Exception:  # noqa: BLE001
-                goal_line = ""
-            sent += notify(db, [uid], "Good morning - your day", ", ".join(parts) + "." + goal_line, "/sales/", "digest", client, now)
-
-    # 2. 30 minutes before a meeting you go to
+    # 2. 30 minutes before a demo you conduct
     soon = db.query(SalesAppointment).filter(SalesAppointment.with_id.in_(users), SalesAppointment.status == "planned",
                                              SalesAppointment.at > now, SalesAppointment.at <= now + MEETING_LEAD).all()
     for a in soon:
@@ -211,19 +199,21 @@ def check_once(db: Session, now: datetime | None = None, client: httpx.Client | 
         lead = db.get(SalesLead, a.lead_id)
         name = lead.company if lead else "a lead"
         body = f"{_hm(at)} with {name}" + (f" - {a.place}" if a.place else "")
-        sent += notify(db, [a.with_id], "Meeting in 30 minutes", body, f"/sales/lead/{a.lead_id}", f"meet-{a.id}", client, now)
+        sent += notify(db, [a.with_id], "Demo in 30 minutes", body, f"/sales/lead/{a.lead_id}", f"meet-{a.id}", client, now)
 
-    # 3. A call-back you own is due now (within the last check window; older ones are in the summary)
-    due = db.query(SalesLead).filter(SalesLead.owner_id.in_(users), SalesLead.stage.in_(OPEN_STAGES),
-                                     SalesLead.do_not_call.is_(False), SalesLead.next_action_at.isnot(None),
-                                     SalesLead.next_action_at <= now,
-                                     SalesLead.next_action_at > now - timedelta(seconds=CHECK_EVERY * 2)).all()
-    for lead in due:
-        at = _aware(lead.next_action_at)
-        if not claim(db, f"due:{lead.id}:{at.isoformat()}"):
+    # 3. A follow-up you own is due now (within the last check window; older ones are in the summary)
+    due = db.query(SalesFollowUp).filter(SalesFollowUp.owner_id.in_(users), SalesFollowUp.status == "open",
+                                         SalesFollowUp.due_at <= now,
+                                         SalesFollowUp.due_at > now - timedelta(seconds=CHECK_EVERY * 2)).all()
+    for f in due:
+        at = _aware(f.due_at)
+        if not claim(db, f"fu:{f.id}:{at.isoformat()}"):
             continue
-        body = lead.company + (f" - {lead.next_action_note}" if lead.next_action_note else "")
-        sent += notify(db, [lead.owner_id], "Call back now", body, f"/sales/lead/{lead.id}", f"due-{lead.id}", client, now)
+        lead = db.get(SalesLead, f.lead_id)
+        if lead is None or lead.stage not in OPEN_STAGES:
+            continue
+        body = lead.company + (f" - {f.note}" if f.note else "")
+        sent += notify(db, [f.owner_id], f"{f.kind.title()} due now", body, f"/sales/lead/{lead.id}", f"fu-{f.id}", client, now)
     return sent
 
 
