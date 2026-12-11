@@ -259,3 +259,38 @@ def test_stop_button(db_session):
     from datetime import date
     r = pull.run_register_pull(db_session, None, date(2026, 11, 1), date(2026, 11, 2), read=reader, should_stop=lambda: True)
     assert r["stopped"]
+
+
+def test_a_branch_day_at_the_cap_is_read_again_in_four_pieces(monkeypatch, tmp_path):
+    """6 Dec 2026: Chennai had more than 200 jobs on busy days; the report shows only 200."""
+    from datetime import date
+
+    from app.core import erp_register_pull as pull
+
+    state = {"f": ("B", "A")}
+    def job(n, stream):
+        return {"erp_job_no": f"MAA/{'AI' if stream == 'Air Import' else 'SI'}/{n:05d}/26-27", "job_date": date(2026, 11, 4),
+                "stream": stream, "branch": "MAA"}
+    air = [job(i, "Air Import") for i in range(1, 231)]
+    sea = [job(i, "Sea Import") for i in range(1, 21)]
+
+    def gen(fr, page, guard, folder, name):
+        f = state["f"]
+        if f == ("B", "A"):
+            return air[:200]
+        if f == ("A", "I"):
+            return air[-200:] if state.get("sort") == "P" else air[:200]
+        return {("S", "I"): sea}.get(f, [])
+    monkeypatch.setattr(pull, "_set_filter", lambda fr, m, t: state.__setitem__("f", (m, t)))
+    monkeypatch.setattr(pull, "_set_sort", lambda fr, v: state.__setitem__("sort", v))
+    monkeypatch.setattr(pull, "_set_date", lambda *a, **k: None)
+    monkeypatch.setattr(pull, "_only_branch", lambda *a, **k: None)
+    monkeypatch.setattr(pull, "_generate_and_read", gen)
+    warnings: list[str] = []
+    got = pull._read_in_pieces(None, None, None, tmp_path, "pending", "Pending Jobs", date(2026, 11, 4), "Chennai", warnings)
+    nos = {r["erp_job_no"] for r in got}
+    assert {r["erp_job_no"] for r in sea} <= nos                     # the cut-off Sea Import jobs now read
+    assert state["f"] == ("B", "A")                                  # filters put back
+    assert {r["erp_job_no"] for r in air} <= nos                     # 230 Air Import: the Party-sorted read added the rest
+    assert not warnings and state["sort"] == "J"
+    assert pull.missing_by_number([{"erp_job_no": "MAA/AI/00010/26-27"}, {"erp_job_no": "MAA/AI/00014/26-27"}]) == 3
