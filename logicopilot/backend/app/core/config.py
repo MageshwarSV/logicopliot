@@ -250,6 +250,23 @@ class Settings(BaseSettings):
     # delays the same failure. Raise it per server rather than editing browser.py again.
     erp_page_load_timeout_ms: int = 90000
 
+    # Customers whose invoices print LINES THAT ARE NOT GOODS - a line with no unit price and
+    # no amount at all. Comma separated; matched against the names the document itself carries
+    # with returnable_defaults.names_the_same_company, so a spelling the paper uses ("Nokia
+    # Solutions and Networks Oy") still finds a customer written here as "NOKIA SOLUTIONS AND
+    # NETWORKS". A customer whose Tenant Admin rules say they ship returnable crates is already
+    # covered without being listed - crate tables are the other reason an invoice prints such
+    # lines.
+    #
+    # Scoped, and measured, because the same rule applied to everyone is WRONG. Across
+    # production (11 Dec 2026) it would drop 57 rows, and the big ones are real goods that
+    # merely lost their price in the read: 20 on FOXCONN ("DIODE TVS 26V 600W"), 9 on AUTO
+    # CNC, 3 on Juniper ("550W COMPACT AC AFO POWER SUPPLY"). Nothing about a row says whether
+    # a missing price is a header line or a product the reader fumbled - only the customer
+    # does. Nokia's own share of that 57 is ONE row, "PRODUCT CONFIGURATION ITEM", across 445
+    # jobs and 4,981 lines.
+    unpriced_lines_not_products: str = "NOKIA SOLUTIONS AND NETWORKS"
+
     # Phase 2 pipeline (app/pipeline/): Redis stage queues, JSON work files, finalizer. OFF by
     # default and on every box that does not say otherwise - with it off nothing is queued and no
     # worker starts, so the app runs exactly as before. Needs REDIS_URL as well.

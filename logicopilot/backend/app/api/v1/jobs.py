@@ -12222,18 +12222,18 @@ def run_extraction(
                       for _l in ("shipper", "ERP Consignee Name", "consignee_full_name",
                                  "CONSIGNEE NAME", "Consignee")]
             _names.append(returnable_defaults.job_consignee(db, job.id) or "")
-            _crate_customer = bool(_returnable_rules) and any(
-                returnable_defaults.names_the_same_company(
-                    _n, getattr(_rule, "consignee_key", "") or "")
-                for _n in _names if _n
-                for _rule in _returnable_rules)
-            if _crate_customer:
+            # Crate customers, plus any customer named in UNPRICED_LINES_NOT_PRODUCTS - see
+            # returnable_defaults.drops_unpriced_lines. Nokia's Air Import invoices print a
+            # "PRODUCT CONFIGURATION ITEM" header line carrying a material code and nothing
+            # else; it is not goods, and on the job screen it reads "not found" in every box
+            # an operator has to fill, with no CTH to pick for it.
+            if returnable_defaults.drops_unpriced_lines(_names, _returnable_rules):
                 _unpriced = [r for r in rows if not row_has_money(r)]
                 if _unpriced:
                     rows = [r for r in rows if row_has_money(r)]
                     logger.warning(
                         "job %s, %s: dropped %d line(s) with neither a unit price nor an "
-                        "amount - case breakdowns, not products",
+                        "amount - not goods, whatever the table calls them",
                         job.reference, tdoc.name, len(_unpriced))
             logger.warning(
                 "multi-value on %s: %d row(s) from %s",
