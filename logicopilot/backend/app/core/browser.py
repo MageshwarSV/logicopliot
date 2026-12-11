@@ -21,6 +21,23 @@ import weakref
 
 logger = logging.getLogger(__name__)
 
+
+def _page_load_timeout_ms() -> int:
+    """How long to wait for an ERP page to load - ERP_PAGE_LOAD_TIMEOUT_MS, 90s by default.
+
+    Was 45000 written out in seven places. Two production runs died on it within twenty
+    minutes on 11 Dec 2026 while the same ERP was taking 61.7s and 37.8s to answer single
+    clicks on another job: the site was crawling, not down. Read per call so a server can be
+    changed without a deploy, and never allowed below the old 45s.
+    """
+    try:
+        from app.core.config import get_settings
+
+        return max(45000, int(getattr(get_settings(), "erp_page_load_timeout_ms", 90000)))
+    except Exception:  # noqa: BLE001 - a missing setting must never stop an ERP run
+        return 90000
+
+
 # How old an abandoned browser scratch directory must be before we delete it. Long enough that
 # a run in progress is never touched (a run is capped at MAX_RUN_SECONDS).
 _STALE_TMP_AGE_SECONDS = 2 * 60 * 60
@@ -4092,7 +4109,7 @@ class RecorderSession:
                 self._ctx = ctx
                 self._page = page
                 try:
-                    page.goto(self.url, wait_until="domcontentloaded", timeout=45000)
+                    page.goto(self.url, wait_until="domcontentloaded", timeout=_page_load_timeout_ms())
                     _settle(page)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("initial goto failed: %s", exc)
@@ -4522,7 +4539,7 @@ class RecorderSession:
         step 1 fails looking for a login box that is no longer on screen.
         """
         try:
-            p.goto(self.url, wait_until="domcontentloaded", timeout=45000)
+            p.goto(self.url, wait_until="domcontentloaded", timeout=_page_load_timeout_ms())
             _settle(p)
             return True
         except Exception as exc:  # noqa: BLE001
@@ -4634,7 +4651,7 @@ class RecorderSession:
                         i += 1
                     continue
                 if act == "navigate":
-                    page.goto(st.get("value") or self.url, wait_until="domcontentloaded", timeout=45000)
+                    page.goto(st.get("value") or self.url, wait_until="domcontentloaded", timeout=_page_load_timeout_ms())
                     _settle(page)
                 elif act == "wait":
                     page.wait_for_timeout(int(float(st.get("value") or 1) * 1000))
@@ -5296,7 +5313,7 @@ class RecorderSession:
                         "ran": [str(x) for x in sub_log]}
             # A navigate / wait is its own page-load step.
             if action == "navigate":
-                p.goto(step.get("value") or p.url, wait_until="domcontentloaded", timeout=45000)
+                p.goto(step.get("value") or p.url, wait_until="domcontentloaded", timeout=_page_load_timeout_ms())
                 _settle(p)
                 self._done_set.add(self._idx)
                 self._idx += 1
@@ -6297,7 +6314,7 @@ def _play_steps(
                         return f"AI picked an element but the click failed: {exc}"
                 return f"AI found nothing to click ({choice.get('reason', '')})"
 
-            page.goto(sess_url or url, wait_until="domcontentloaded", timeout=45000)
+            page.goto(sess_url or url, wait_until="domcontentloaded", timeout=_page_load_timeout_ms())
             _settle(page)
             emit(page)
             _page_for_url.append(page)
@@ -6637,7 +6654,7 @@ def _play_steps(
                         # instead of stacking a second and third login onto an ERP that has
                         # just decided it does not know us.
                         lease.become_leader_for_replay()
-                    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                    page.goto(url, wait_until="domcontentloaded", timeout=_page_load_timeout_ms())
                     _settle(page)
                     emit(page)
                 elif probe is not None and lease is not None:
@@ -6813,7 +6830,7 @@ def _play_steps(
                         log.append(f"continuing at step {target}")
                         continue
                     if action == "navigate":
-                        page.goto(step.get("value") or url, wait_until="domcontentloaded", timeout=45000)
+                        page.goto(step.get("value") or url, wait_until="domcontentloaded", timeout=_page_load_timeout_ms())
                         _settle(page)
                         log.append(f"step {i + 1} navigate ok")
                         executed.add(i)
