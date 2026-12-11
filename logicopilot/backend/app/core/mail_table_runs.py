@@ -105,6 +105,11 @@ def clean_config(cfg: dict | None) -> dict | None:
             also = [str(a).strip() for a in (c.get("also") or []) if str(a or "").strip()]
             if also:
                 entry["also"] = also[:10]
+            # used when a file has no such column (or the cell is blank) - the column is then
+            # not required to read the file (Flex: no Custom House -> INMAA1)
+            default = str(c.get("default") or "").strip()
+            if default:
+                entry["default"] = default[:100]
             cols.append(entry)
     out["columns"] = cols
     cond = out.get("only_if") if isinstance(out.get("only_if"), dict) else {}
@@ -154,14 +159,17 @@ def _html_of(msg) -> str:
     return ""
 
 
-def needed_columns(cfg: dict) -> list[list[str]]:
+def needed_columns(cfg: dict) -> list:
     """Every configured column as [its name, then the other headings it may come under]; the
     group_by column takes the other headings of the column entry with the same name."""
     cols = cfg.get("columns") or []
     by_name = {c["column"]: [c["column"]] + list(c.get("also") or []) for c in cols}
     group_by = cfg.get("group_by") or ""
     out = [by_name.get(group_by, [group_by])]
-    out += [by_name[c["column"]] for c in cols if c["column"] != group_by]
+    # a column with a default is not required - the file may not have it at all - but is still
+    # read under any of its names when it is there
+    out += [{"names": by_name[c["column"]], "optional": True} if c.get("default") else by_name[c["column"]]
+            for c in cols if c["column"] != group_by]
     return out
 
 
@@ -196,7 +204,8 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     if table is None:
         run.status = "failed"
         run.note = ("No table in the mail's Excel attachments or body has every configured column: "
-                    + ", ".join(" / ".join(n) for n in needed) + ". Nothing was entered.")
+                    + ", ".join(" / ".join(n) for n in needed if isinstance(n, list))
+                    + ". Nothing was entered.")
         db.commit()
         return run.id
     saved = {"headers": table["headers"], "rows": table["rows"]}

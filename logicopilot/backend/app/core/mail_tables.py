@@ -74,29 +74,34 @@ def html_tables(html: str) -> list[list[list[str]]]:
     return [t for t in p.tables if len(t) >= 2]
 
 
-def _alternatives(needed) -> list[list[str]]:
-    """Each needed column as its accepted headings, normalised, the configured name first:
-    "WH.BOE NO" or ["WH.BOE NO", "BOE"] (since 11 Dec 2026 a column can be headed differently
+def _alternatives(needed) -> list[dict]:
+    """Each needed column as {"names": its accepted headings, normalised, the configured name
+    first, "optional"}: "WH.BOE NO", ["WH.BOE NO", "BOE"] or {"names": [...], "optional": True} (since 11 Dec 2026 a column can be headed differently
     in another customer file - Foxconn BLR's "BOE" / "Sub Material" / "Port")."""
     out = []
     for c in needed or []:
-        names = [c] if isinstance(c, str) else list(c or [])
+        optional = isinstance(c, dict) and bool(c.get("optional"))
+        names = c.get("names") if isinstance(c, dict) else c
+        names = [names] if isinstance(names, str) else list(names or [])
         names = [norm(n) for n in names if norm(n)]
         if names:
-            out.append(names)
+            out.append({"names": names, "optional": optional})
     return out
 
 
-def match_columns(row: list[str], alts: list[list[str]]) -> dict | None:
+def match_columns(row: list[str], alts: list[dict]) -> dict | None:
     """{norm(heading): index} of a heading row holding every needed column under one of its
     names - each found under another name is also listed under its configured name, so the
     rest of the run reads it by that one name - or None."""
     col = {norm(c): i for i, c in enumerate(row) if norm(c)}
-    if not alts:
+    if not any(not a["optional"] for a in alts):
         return None
-    for names in alts:
+    for a in alts:
+        names = a["names"]
         hit = next((n for n in names if n in col), None)
         if hit is None:
+            if a["optional"]:      # may be missing from the file (it has a default)
+                continue
             return None
         col.setdefault(names[0], col[hit])
     return col
@@ -283,8 +288,18 @@ def group_rows(table: dict, cfg: dict) -> list[dict]:
     # only_if {"column", "in"}: a line whose value of that column is not one of these is not
     # entered (Foxconn BLR: only Custom House INMAA1). A group left with no line is "skipped".
     cond = cfg.get("only_if") or {}
-    ci = table["col"].get(norm(cond.get("column") or "")) if cond.get("in") else None
     allowed = {norm(v) for v in cond.get("in") or []}
+    # a column's "default" stands in when the file has no such column or the cell is blank
+    # (Flex's Ex-Bond list has no Custom House: default INMAA1)
+    defaults = {norm(c["column"]): str(c.get("default") or "").strip() for c in cols}
+
+    def cell(r: list[str], column: str) -> str | None:
+        i = table["col"].get(norm(column))
+        v = r[i].strip() if i is not None else ""
+        return v or defaults.get(norm(column)) or (None if i is None else "")
+
+    filter_on = bool(cond.get("in")) and (norm(cond.get("column") or "") in table["col"]
+                                          or bool(defaults.get(norm(cond.get("column") or ""))))
     groups: dict[str, dict] = {}
     for n, r in enumerate(filled):
         key = (r[gi] if gi is not None else "").strip()
@@ -295,17 +310,19 @@ def group_rows(table: dict, cfg: dict) -> list[dict]:
             g = groups[key] = {"key": key, "lines": [], "values": {}, "rows": {}, "existing": "",
                                "left_out": []}
             for c in cols:
-                i = table["col"].get(norm(c["column"]))
-                if i is not None and not c.get("per_line"):
-                    g["values"][c.get("field") or c["column"]] = r[i].strip()
-        if ci is not None and norm(r[ci]) not in allowed:
-            g["left_out"].append(r[ci].strip() or "blank")
-            continue
+                v = cell(r, c["column"])
+                if v is not None and not c.get("per_line"):
+                    g["values"][c.get("field") or c["column"]] = v
+        if filter_on:
+            v = cell(r, cond["column"]) or ""
+            if norm(v) not in allowed:
+                g["left_out"].append(v or "blank")
+                continue
         g["lines"].append(n)
         for c in cols:
-            i = table["col"].get(norm(c["column"]))
-            if i is not None and c.get("per_line"):
-                g["rows"].setdefault(c.get("field") or c["column"], []).append(r[i].strip())
+            v = cell(r, c["column"])
+            if v is not None and c.get("per_line"):
+                g["rows"].setdefault(c.get("field") or c["column"], []).append(v)
         if ri is not None and table["rows"][n][ri].strip() and not g["existing"]:
             g["existing"] = table["rows"][n][ri].strip()
     return list(groups.values())
