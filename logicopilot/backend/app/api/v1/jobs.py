@@ -5780,6 +5780,33 @@ def set_verification_decision(
 
 
 
+def _copy_check_documents(job_fvs: list) -> list[dict]:
+    """One dict per document, shaped for invoice_copies.copies_to_leave_out.
+
+    Built from the values the job already holds - no extra query. The document's TYPE is its
+    template_document_id: the rule only needs to know that two documents are the same KIND of
+    document, not what that kind is called.
+    """
+    docs: dict = {}
+    for fv in job_fvs:
+        if not fv.job_document_id:
+            continue
+        doc = docs.setdefault(fv.job_document_id, {
+            "id": fv.job_document_id, "doctype": str(fv.template_document_id or ""),
+            "set_index": fv.set_index or 1, "singles": {}, "rows": {},
+        })
+        if fv.row_index is None:
+            if not str(doc["singles"].get(fv.label_name) or "").strip():
+                doc["singles"][fv.label_name] = fv.value or ""
+        else:
+            doc["rows"].setdefault(fv.row_index, {})[fv.label_name] = fv.value or ""
+    out = []
+    for doc in docs.values():
+        doc["rows"] = [doc["rows"][k] for k in sorted(doc["rows"])]
+        out.append(doc)
+    return out
+
+
 def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     """(values, rows) for an ERP run: job-level fields, and one value per LINE.
 
@@ -5792,6 +5819,7 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     looked like it had worked. The job runner learnt that lesson already; there is no second
     version of it now.
     """
+    from app.core import invoice_copies
     from app.core.excel_entry import LINE_EXTRA_KEY, LINE_SET_KEY, SET_VALUES_KEY
     from app.models.custom_field import CustomField
 
@@ -5834,8 +5862,21 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     # not row alone: with three invoices on one job "line 1" is three different products,
     # and collapsing on the row number kept one and dropped the other two.
     _by_line: dict[str, dict[tuple, str]] = {}
+    # The same invoice can arrive twice - on its own, and again inside a forwarder's document
+    # pack whose pages are several invoices one after another. Read as ONE invoice the pack
+    # takes its header from page 1 and its line items from every page, so its rows 2 and 3
+    # became extra lines on invoice 226931 and that job reached the ERP with 3 products
+    # against an invoice that has 1 (MAA/AI/37625/26-27, reported by the customer, 11 Dec
+    # 2026). app/core/invoice_copies.py tells a copy from the invoice by the document's own
+    # arithmetic - never by its name, its type or its page count - and only ever weighs two
+    # documents of the SAME type against each other, so a packing list is never judged
+    # against the invoice whose number it carries.
+    _copy_docs = _copy_check_documents(job_fvs)
+    _copies = invoice_copies.copies_to_leave_out(_copy_docs)
     for fv in job_fvs:
         if fv.row_index is not None:
+            if fv.job_document_id in _copies:
+                continue
             key = ((fv.set_index or 1), fv.row_index)
             slot = _by_line.setdefault(fv.label_name, {})
             if not (slot.get(key) or "").strip():
