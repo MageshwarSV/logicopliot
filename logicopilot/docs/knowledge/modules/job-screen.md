@@ -192,6 +192,16 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 - If the ERP refused values, the **Fix card** (`ErpFixCard`) lists one row per Cargora box: what
   was sent, what the ERP wants, a Fix button that opens the box outlined in red, and a tick once
   it is changed. A column no box feeds says it needs Cargora support.
+- **Retry & Proceed offers the bulk confirm itself** (11 Dec 2026). A job sent to the ERP
+  automatically never passed the operator gate - auto submission skips it - so a failure is
+  the first time anyone is asked to confirm its "ask the operator" fields. Pressing Retry
+  answered that with a red refusal from the server naming six fields, every one already
+  filled in by the reading, and no way to confirm them from that screen: the bulk confirm
+  was only offered by the stage rail's Next, which also wants every document approved first -
+  something an auto job has never done either. Retry now opens the same
+  *"You haven't changed anything - is that right?"* window and, once approved, carries
+  straight on with the retry. Offered **only when every one of those fields already carries a
+  value**; a genuinely blank one still blocks, and a line with no CTH still blocks.
 - After fixing, **Retry & Proceed** runs the approval again. GK1 can retry a failed run; GK2
   can retry from its own screen. No admin step is needed in between.
 - **ERP error code on the job.** While the last ERP run is failed, the job shows its **ERP error
