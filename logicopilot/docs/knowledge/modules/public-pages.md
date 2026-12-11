@@ -37,6 +37,9 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
   and their pictures; `frontend/public/sitemap.xml` lists those pages. **A new public page goes into
   both**, with its own title and description in its `<head>`.
 - Change the home page's headline and its description together, so search results match the page.
+- The company's office address and sales email appear in four places - change them together: the
+  home page (`PHONE` / `EMAIL` / `ADDRESS` in `HomePage.tsx`: contact section and footer), the
+  structured data in `index.html`, and the footers of `why-cargora.html` and `case-studies/4s.html`.
 
 ## What happens to a demo request
 - A new company becomes a lead in the **Sales CRM** with source *website*, marked **hot**, with a
