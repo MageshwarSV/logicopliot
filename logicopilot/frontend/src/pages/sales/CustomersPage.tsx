@@ -1,7 +1,11 @@
 /** Customers (won leads), Reports and the Team's levels. */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { BarChart3, IndianRupee, Percent, Trophy, Users } from "lucide-react";
+import { BarChart3, IndianRupee, Percent, Trophy, TrendingUp, Users } from "lucide-react";
+import { presetRange } from "../../utils/dateRanges";
+import { Plus } from "lucide-react";
+import { Button } from "../../components/ui/Button";
+import { LeadPickerModal, WonModal } from "./modals";
 import * as S from "../../api/sales";
 import { Card, StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
@@ -17,6 +21,8 @@ export function CustomersPage() {
   const nav = useNavigate();
   const { data, error, reload } = useLoad(S.listCustomers);
   const [msg, setMsg] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [winning, setWinning] = useState<S.Lead | null>(null);
   const save = async (c: S.Customer, b: Parameters<typeof S.editCustomer>[1]) => {
     setMsg(null);
     try { await S.editCustomer(c.id, b); reload(); } catch (e) { setMsg(apiError(e, "Could not save.")); }
@@ -24,6 +30,9 @@ export function CustomersPage() {
   const total = (data?.customers ?? []).reduce((s, c) => s + c.est_revenue, 0);
   return (
     <div className="space-y-5">
+      <div className="flex justify-end">
+        <Button onClick={() => setPicking(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add Customer</span></Button>
+      </div>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Customers" value={data?.customers.length ?? "…"} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
         <StatCard label="Estimated monthly revenue" value={rupees(total)} icon={<IndianRupee className="h-5 w-5" />} tone="brand" />
@@ -59,34 +68,45 @@ export function CustomersPage() {
             ]} />
         )}
       </Card>
-      <p className="text-sm text-slate-500">Nothing is created in Cargora automatically: the Super Admin sets up the customer account, then links it here.</p>
+      <p className="text-sm text-slate-500">A customer is a lead marked Won. Nothing is created in Cargora automatically: the Super Admin sets up the customer account, then links it here.</p>
+      {picking && <LeadPickerModal title="Add customer - which lead was won?" onClose={() => setPicking(false)} onPick={(l) => { setPicking(false); setWinning(l); }} />}
+      {winning && <WonModal lead={winning} onClose={() => setWinning(null)} onDone={() => { setWinning(null); reload(); }} />}
     </div>
   );
 }
 
 export function ReportsPage() {
-  const [range, setRange] = useState({ from: "", to: "", preset: "custom" });
+  const month = presetRange("this_month") ?? ["", ""];
+  const [range, setRange] = useState({ from: month[0], to: month[1], preset: "this_month" });
   const { data, error } = useLoad(() => S.getReports(range.from, range.to), [range.from, range.to]);
-  const maxSrc = Math.max(1, ...(data?.by_source ?? []).map((s) => s.leads));
   const maxStage = Math.max(1, ...(data?.pipeline ?? []).map((s) => s.count));
   return (
     <div className="space-y-5">
-      <FilterBar onReset={() => setRange({ from: "", to: "", preset: "custom" })}>
+      <FilterBar onReset={() => setRange({ from: month[0], to: month[1], preset: "this_month" })}>
         <DateRangeFilter label="Period" from={range.from} to={range.to} preset={range.preset} onChange={(from, to, preset) => setRange({ from, to, preset })} />
       </FilterBar>
       <ErrorText msg={error} />
       {!data ? <p className="text-sm text-slate-500">Loading…</p> : (
         <>
+          <div className="grid gap-5 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-4 lg:col-span-2 lg:grid-cols-1">
+              <StatCard label="Won deals" value={data.won_lost.won} valueCaption={`${rupees(data.won_lost.won_revenue)} a month`} icon={<Trophy className="h-5 w-5" />} tone="amber" />
+              <StatCard label="Active deals" value={data.pipeline.filter((p) => ["demo_scheduled", "decision_pending", "implementation_pending"].includes(p.stage)).reduce((a, p) => a + p.count, 0)}
+                        valueCaption="demo scheduled, decision or implementation pending" icon={<TrendingUp className="h-5 w-5" />} tone="accent" />
+              <StatCard label="Expected revenue" value={rupees(data.expected_revenue.total)} valueCaption="open proposals, a month" icon={<IndianRupee className="h-5 w-5" />} tone="emerald" />
+              <StatCard label="Conversion rate" value={`${data.lead_conversion.rate}%`} valueCaption={`${data.lead_conversion.won} of ${data.lead_conversion.leads} leads won`} icon={<Users className="h-5 w-5" />} tone="brand" />
+            </div>
+            <Section title="Leads by source" className="lg:col-span-3">
+              <SourceBars rows={data.by_source} />
+            </Section>
+          </div>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard label="Lead to customer" value={`${data.lead_conversion.rate}%`} valueCaption={`${data.lead_conversion.won} of ${data.lead_conversion.leads} leads`} icon={<Percent className="h-5 w-5" />} tone="brand" />
             <StatCard label="Demo to customer" value={`${data.demo_conversion.rate}%`} valueCaption={`${data.demo_conversion.won_after_demo} of ${data.demo_conversion.demos_done} demos`} icon={<Percent className="h-5 w-5" />} tone="violet" />
             <StatCard label="Won / lost" value={`${data.won_lost.won} / ${data.won_lost.lost}`} valueCaption={`${rupees(data.won_lost.won_revenue)} a month won`} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
-            <StatCard label="Expected revenue" value={rupees(data.expected_revenue.total)} valueCaption="open proposals, a month" icon={<IndianRupee className="h-5 w-5" />} tone="accent" />
+            <StatCard label="Lost" value={data.won_lost.lost} valueCaption="see the reasons below" icon={<BarChart3 className="h-5 w-5" />} tone="rose" />
           </div>
-          <div className="grid gap-5 lg:grid-cols-2">
-            <Section title="Leads by source" icon={<BarChart3 />}>
-              <Bars rows={data.by_source.map((s) => [SOURCE_LABEL[s.source] ?? s.source, s.leads])} max={maxSrc} empty="No leads in this period." />
-            </Section>
+          <div className="grid gap-5">
             <Section title="Pipeline distribution" icon={<BarChart3 />}>
               <Bars rows={data.pipeline.map((p) => [STAGE_LABEL[p.stage], p.count])} max={maxStage} empty="No leads in this period." />
             </Section>
@@ -129,6 +149,29 @@ export function ReportsPage() {
         </>
       )}
     </div>
+  );
+}
+
+/** Leads by source: the dashboard donut's five colours in the same order, then "Other" in grey. */
+const SOURCE_COLOURS = ["bg-brand-600", "bg-cyan-500", "bg-accent-500", "bg-violet-500", "bg-emerald-500"];
+function SourceBars({ rows }: { rows: { source: string; leads: number }[] }) {
+  const sorted = [...rows].filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads);
+  const total = sorted.reduce((a, r) => a + r.leads, 0);
+  if (!total) return <p className="text-sm text-slate-500">No leads in this period.</p>;
+  const rest = sorted.slice(5).reduce((a, r) => a + r.leads, 0);
+  const shown: [string, number, string][] = [...sorted.slice(0, 5).map((r, i): [string, number, string] => [SOURCE_LABEL[r.source] ?? r.source, r.leads, SOURCE_COLOURS[i]]),
+                                             ...(rest ? [["Other", rest, "bg-slate-300"] as [string, number, string]] : [])];
+  const max = Math.max(...shown.map(([, n]) => n));
+  return (
+    <ul className="space-y-3">
+      {shown.map(([label, n, colour]) => (
+        <li key={label} className="flex items-center gap-3 text-sm" title={`${n} lead${n === 1 ? "" : "s"}`}>
+          <span className="w-24 shrink-0 text-right text-slate-700">{label}</span>
+          <span className="h-6 flex-1"><span className={`block h-6 rounded-r-md ${colour}`} style={{ width: `${Math.max(2, (n / max) * 100)}%` }} /></span>
+          <span className="w-20 shrink-0 tabular-nums"><b className="text-ink">{Math.round((100 * n) / total)}%</b> <span className="text-slate-500">({n})</span></span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

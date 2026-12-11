@@ -79,6 +79,9 @@ export interface Dashboard {
   no_next_step: { id: string; company: string; stage: Stage; owner_name: string }[]; no_next_step_count: number;
   unassigned: number; recent: Lead[];
   people: { id: string | null; name: string; leads: number; open: number; demos: number; won: number; lost: number; conversion: number }[];
+  upcoming_demos: Demo[];
+  /** Leads created this month (IST) by source, most first. */
+  sources_month: { source: string; leads: number }[];
   level: Level;
 }
 export interface Reports {

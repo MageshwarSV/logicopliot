@@ -319,3 +319,37 @@ export function LostModal({ lead, onClose, onDone }: { lead: S.Lead; onClose: ()
     </Modal>
   );
 }
+
+/** Pick an open lead first - Schedule Demo, Add Follow-up and Add Customer on the list pages, since
+ * every demo, follow-up and customer belongs to a lead. */
+export function LeadPickerModal({ title, onClose, onPick }: { title: string; onClose: () => void; onPick: (lead: S.Lead) => void }) {
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState<S.Lead[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      S.listLeads({ q: q.trim(), stage: "open" }).then((r) => setRows(r.leads.slice(0, 30))).catch((e) => setError(apiError(e, "Could not load leads.")));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  return (
+    <Modal open onClose={onClose} title={title} maxWidth="max-w-xl">
+      <div className="space-y-3">
+        <Input label="Which lead?" autoFocus placeholder="Company, contact or mobile" value={q} onChange={(e) => setQ(e.target.value)} />
+        <ErrorText msg={error} />
+        <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-100">
+          {rows === null ? <li className="px-3 py-2.5 text-sm text-slate-500">Loading…</li>
+            : rows.length === 0 ? <li className="px-3 py-2.5 text-sm text-slate-500">No open lead matches. Add it on Leads first.</li>
+            : rows.map((l) => (
+              <li key={l.id}>
+                <button type="button" onClick={() => onPick(l)} className="block w-full px-3 py-2.5 text-left hover:bg-slate-50">
+                  <span className="block text-sm font-semibold text-ink">{l.company}</span>
+                  <span className="block text-xs text-slate-500">{[l.contact_name, l.city, l.owner_name || "Unassigned"].filter(Boolean).join(" · ")}</span>
+                </button>
+              </li>
+            ))}
+        </ul>
+      </div>
+    </Modal>
+  );
+}

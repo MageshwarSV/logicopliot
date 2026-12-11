@@ -10,7 +10,7 @@ import { FilterBar, FilterField, FilterSelect } from "../../components/ui/Filter
 import { Input, Select } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import {
-  BUSINESS_LABEL, ErrorText, SOURCE_LABEL, STAGE_LABEL, StagePill, StreamPicker, TextArea, apiError, istDateTime, isOverdue,
+  BUSINESS_LABEL, ErrorText, LeadActions, SOURCE_LABEL, STAGE_LABEL, StagePill, StreamPicker, TextArea, apiError, istDateTime, isOverdue,
   num, useLoad, useSales,
 } from "./crm";
 
@@ -107,7 +107,9 @@ export function LeadsPage() {
               { header: "Mobile", render: (l) => l.phone || "-" },
               { header: "City", render: (l) => l.city || "-" },
               { header: "Jobs / month", render: (l) => l.jobs_month ?? "-" },
-              { header: "Shipment types", render: (l) => l.streams.length ? <span className="text-xs">{l.streams.join(", ")}</span> : "-" },
+              { header: "Shipment types", render: (l) => l.streams.length ? (
+                <div className="flex flex-wrap gap-1">{l.streams.map((s) => <span key={s} className="rounded-md bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-700">{s.replace("Import", "Imp").replace("Export", "Exp")}</span>)}</div>
+              ) : "-" },
               { header: "Source", render: (l) => SOURCE_LABEL[l.source] ?? l.source },
               { header: "Assigned to", render: (l) => l.owner_name || <span className="text-slate-400">Unassigned</span> },
               { header: "Status", render: (l) => <StagePill stage={l.stage} /> },
@@ -116,7 +118,7 @@ export function LeadsPage() {
                 : S.OPEN_STAGES.includes(l.stage) && !l.no_followup_reason
                   ? <span className="inline-flex items-center gap-1 text-amber-700"><AlertTriangle className="h-3.5 w-3.5" />None</span>
                   : <span className="text-slate-400">-</span> },
-              { header: "Actions", render: (l) => <Link to={`/sales/lead/${l.id}`} onClick={(e) => e.stopPropagation()} className="font-medium text-brand-600 hover:text-brand-700">Open</Link> },
+              { header: "Actions", render: (l) => <LeadActions lead={l} /> },
             ]} />
         )}
       </Card>

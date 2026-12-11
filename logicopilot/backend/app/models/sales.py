@@ -62,7 +62,7 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     contact_role: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
     source_ref: Mapped[str] = mapped_column(String(500), nullable=False, default="")
-    stage: Mapped[str] = mapped_column(String(20), nullable=False, default="new", index=True)
+    stage: Mapped[str] = mapped_column(String(30), nullable=False, default="new", index=True)   # "implementation_pending" is 22
     owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     owner_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     streams: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)   # {"Air Import": true, ...} = does this work
