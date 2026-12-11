@@ -267,3 +267,39 @@ def test_the_invoices_own_shipper_name_counts_too():
     assert not same("Allison", key)                 # one word is not a company
     assert not same("NOKIA SOLUTIONS AND NETWORKS INDIA", key)
     assert not same("TEREX INDIA PRIVATE LIMITED", key)
+
+
+class _CrateRule:
+    consignee_key = "ALLISON TRANSMISSION INDIA PVT LTD"
+
+
+def test_who_drops_a_line_with_no_price():
+    """A line with no unit price and no amount is not goods - but only for a customer whose
+    invoices actually print such lines.
+
+    Measured on production, 11 Dec 2026: the same rule applied to EVERYONE would drop 57 rows,
+    and the biggest shares are real goods that merely lost their price in the read - 20 on
+    Foxconn ("DIODE TVS 26V 600W"), 9 on Auto CNC, 3 on Juniper ("550W COMPACT AC AFO POWER
+    SUPPLY"). Nokia's own share is ONE row, "PRODUCT CONFIGURATION ITEM", across 445 jobs and
+    4,981 lines.
+    """
+    from app.core.returnable_defaults import drops_unpriced_lines
+
+    # Nokia, by name - its Air Import invoice says "Nokia Solutions and Networks Oy"
+    assert drops_unpriced_lines(["Nokia Solutions and Networks Oy"], [])
+    assert drops_unpriced_lines(["NOKIA SOLUTIONS AND NETWORKS INDIA"], [])
+    # Allison, by its crate rules rather than by name
+    assert drops_unpriced_lines(["Allison Transmission"], [_CrateRule()])
+    # ...and NOT once those rules are gone: the crate table was the reason
+    assert not drops_unpriced_lines(["Allison Transmission"], [])
+    # everyone else keeps every line
+    for other in ("FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED",
+                  "Juniper Networks Solution India Pvt",
+                  "AUTO CNC MACHINING LTD",
+                  "TEREX INDIA PRIVATE LIMITED",
+                  "SEG AUTOMOTIVE INDIA PRIVATE LIMITED"):
+        assert not drops_unpriced_lines([other], []), other
+    # a single word is never a company, and a nameless document decides nothing
+    assert not drops_unpriced_lines(["Nokia"], [])
+    assert not drops_unpriced_lines([""], [])
+    assert not drops_unpriced_lines([], [_CrateRule()])

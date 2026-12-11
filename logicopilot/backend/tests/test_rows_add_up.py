@@ -357,20 +357,21 @@ def test_a_table_with_no_price_column_at_all_is_left_alone():
     assert row_has_money(container)
 
 
-def test_the_case_breakdown_rule_is_only_for_customers_who_ship_crates():
-    """Applied to everyone it does real damage: on production it would have dropped 206 rows
-    belonging to NOKIA, whose jobs read 100% of their invoices exactly, and 31 of Juniper's.
-    Nothing about a row says whether a missing price means a case breakdown or a goods line
-    the reader fumbled - only the customer does, and the crate rules already say which
-    customers ship in crates."""
-    import inspect
+def test_the_unpriced_rule_is_never_unconditional():
+    """Applied to everyone it does real damage. Measured across production on 11 Dec 2026 it
+    would drop 57 rows, and the biggest shares are real goods that merely lost their price in
+    the read: 20 on FOXCONN ("DIODE TVS 26V 600W"), 9 on AUTO CNC, 3 on Juniper ("550W COMPACT
+    AC AFO POWER SUPPLY"). Nothing about a row says whether a missing price means a line that
+    is not goods or a product the reader fumbled - only the customer does.
+
+    Who that is comes from returnable_defaults.drops_unpriced_lines: a customer whose Tenant
+    Admin rules say they ship crates, or one named in UNPRICED_LINES_NOT_PRODUCTS. The guard
+    may be widened by configuration; it may never be removed."""
+    import pathlib
 
     from app.api.v1 import jobs
-    src = inspect.getsource(jobs.run_extraction) if hasattr(jobs, "run_extraction") else ""
-    if not src:
-        import pathlib
-        src = pathlib.Path(jobs.__file__).read_text(encoding="utf-8")
-    assert "_crate_customer" in src
+    src = pathlib.Path(jobs.__file__).read_text(encoding="utf-8")
     at_rule = src.index("_unpriced = [r for r in rows if not row_has_money(r)]")
-    guard = src.rindex("if _crate_customer:", 0, at_rule)
-    assert guard < at_rule, "the rule must sit INSIDE the crate-customer guard"
+    guard = src.rindex("if returnable_defaults.drops_unpriced_lines(", 0, at_rule)
+    assert guard < at_rule, "the rule must sit INSIDE the drops_unpriced_lines guard"
+    assert src.index(chr(10), guard) < at_rule, "the guard is the line right before it"

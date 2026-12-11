@@ -343,13 +343,35 @@ operator has to fill, and each one would be a line on a declaration. JOB-F48C5F 
 rows of which 44 were these**.
 
 `row_has_money` drops a row that carries neither a unit price nor an amount - **but only for
-a customer whose Tenant Admin rules say they ship returnable crates**, which is what puts case
-breakdowns on an invoice in the first place.
+a customer whose invoices are known to print such lines**. Two ways to be one, and either is
+enough (`returnable_defaults.drops_unpriced_lines`):
 
-That scope is not caution, it is measured. Applied to everyone the rule would have dropped
-**206 rows belonging to NOKIA**, whose jobs read 100% of their invoices exactly today, and 31
-more belonging to Juniper. Nothing about a row says whether a missing price means a case
-breakdown or a goods line the reader fumbled - only the customer does.
+1. the customer's **Tenant Admin rules say they ship returnable crates** - a crate table is
+   what puts case breakdowns on an invoice in the first place;
+2. the customer is named in **`UNPRICED_LINES_NOT_PRODUCTS`** (a comma-separated setting,
+   matched on the names the document itself carries) - for a customer with no crate table who
+   still prints such a line. Nokia's Air Import invoices print a `PRODUCT CONFIGURATION ITEM`
+   header carrying a material code and nothing else: no quantity, no price, no amount, and no
+   CTH to pick for it (JOB-624E4F, raised by the customer 11 Dec 2026).
+
+That scope is not caution, it is measured, and it is why the rule is widened by **naming a
+customer** rather than by switching it on for everyone. Across the whole of production
+(11 Dec 2026) an unconditional rule would drop **57 rows**, and the biggest shares are real
+goods that merely lost their price in the read:
+
+| customer | lines | would lose | what they look like |
+|---|---|---|---|
+| FOXCONN | 869 | **20** | `DIODE TVS 26V 600W`, `EM SW PCB N-R PBUTN 1NO SMD` |
+| ALLISON | 792 | 16 | `COVER-REAR, 9 X 3` - the case breakdowns, already handled |
+| AUTO CNC | 242 | **9** | `SHIM TRAY ASSEMBLY, BRM2` |
+| Juniper | 29 | **3** | `550W COMPACT AC AFO POWER SUPPLY` |
+| **NOKIA** | **4,981** | **1** | `PRODUCT CONFIGURATION ITEM` |
+| TEREX | 501 | 1 | `GROSS WEIGHT 535KG` |
+
+Nothing about a row says whether a missing price means a line that is not goods or a product
+the reader fumbled - only the customer does. Nokia's share is **one row in 4,981 across 445
+jobs**, which is what makes naming them safe; Foxconn's twenty are why naming everybody is
+not.
 
 Two further guards:
 
