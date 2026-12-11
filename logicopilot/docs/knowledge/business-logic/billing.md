@@ -170,7 +170,7 @@ If the gateway keys are not set, the Pay now button is simply not offered.
 | Who | Screen |
 |---|---|
 | Tenant Admin | Billing & Usage (`frontend/src/pages/billing/BillingUsagePage.tsx`, per-job table `components/billing/JobBillingTable.tsx`), Invoices (`pages/tenant-admin/InvoicesPage.tsx` - monthly invoices with Pay now, plus Other invoices = manual) |
-| SaaS Finance | `frontend/src/pages/saas-finance/`: Dashboard (`DashboardPage.tsx`, `BusinessAnalytics.tsx` - revenue net of GST, investor view), Customers (view only), Customer detail, Usage & Billing, Invoices (+ Manual), Invoice print, Payments, Invoice Settings, Pricing & Plans (edit each customer's pricing, `components/TenantPricingForm.tsx`), Reports (CSV / Excel export) |
+| SaaS Finance | `frontend/src/pages/saas-finance/`: Dashboard (`DashboardPage.tsx` - page-processing revenue only for a month: page usage net of GST, a bar a day and each day's amount; platform fee and other services left out), Business Performance (`BusinessPerformancePage.tsx`, `BusinessAnalytics.tsx` - all revenue net of GST, investor view, monthly billing detail), Customers (view only), Customer detail, Usage & Billing, Invoices (+ Manual), Invoice print, Payments, Invoice Settings, Pricing & Plans (edit each customer's pricing, `components/TenantPricingForm.tsx`), Reports (CSV / Excel export) |
 
 ## Where in the code
 | What | Where |
