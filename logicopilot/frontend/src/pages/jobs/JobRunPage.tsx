@@ -823,6 +823,9 @@ export function JobRunPage() {
   // arrive pre-filled, so "unanswered" and "empty" are no longer the same thing.
   const [approveOpen, setApproveOpen] = useState(false);
   const [approving, setApproving] = useState(false);
+  // The bulk confirm was opened BY Retry & Proceed, so approving should go straight on to
+  // the retry rather than drop the operator back on the page to press it a second time.
+  const [approveThenRetry, setApproveThenRetry] = useState(false);
   const [validationApproving, setValidationApproving] = useState(false);
   // "Hold" dismisses the popup for THIS visit only — the job stays possible_duplicate, so
   // leaving and reopening it shows the popup again until someone actually decides.
@@ -1679,7 +1682,8 @@ export function JobRunPage() {
    *  minute. That runs in the background on the server, so GK2 is moved to the dashboard
    *  while it does (see leaveWhileErpRuns). An approval that parks the job for IRN signing
    *  instead does not start the ERP, and stays on this screen. */
-  async function gk2ApproveAndProceed() {
+  /** Retry & Proceed, once there is nothing left to ask the operator. */
+  async function runGk2Approve() {
     setGk2Busy(true);
     setError(null);
     try {
@@ -1691,6 +1695,28 @@ export function JobRunPage() {
     } finally {
       setGk2Busy(false);
     }
+  }
+
+  /** Retry & Proceed.
+   *
+   *  A job sent to the ERP automatically never passed the operator gate - auto submission
+   *  skips it - so a failure is the FIRST time anyone is asked to confirm its "ask the
+   *  operator" fields. Pressing Retry answered that with a red refusal from the server
+   *  listing six fields, every one of them already filled in by the reading, and no way to
+   *  confirm them from this screen: the bulk confirm was only ever offered by goNext, which
+   *  also wants every document approved first - something an auto job has never done either.
+   *
+   *  So the same confirm is offered here, and only when every one of those fields already
+   *  carries a value. Nothing is rubber-stamped into existence: a field that is genuinely
+   *  blank still blocks, exactly as before.
+   */
+  async function gk2ApproveAndProceed() {
+    if (unconfirmedButFilled) {
+      setApproveThenRetry(true);
+      setApproveOpen(true);
+      return;
+    }
+    await runGk2Approve();
   }
 
   /** "Download as Excel" — GK1's Final Submit for Approval and GK2's Final Approve & Proceed
@@ -2534,6 +2560,11 @@ export function JobRunPage() {
       }
       await load();
       setApproveOpen(false);
+      if (approveThenRetry) {
+        setApproveThenRetry(false);
+        await runGk2Approve();
+        return;
+      }
       if (nextStage) setActiveTab(nextStage.key);
     } catch {
       setError("Could not record the approval.");
