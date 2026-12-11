@@ -146,7 +146,9 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    result for is **skipped**, never entered twice - unless the setup's *Skip groups the mail already
    has a result for* is switched off (then it is entered again and gets a new result).
 3. **Own queue** (`tablerun:queue`, in-process without Redis), so Ex-Bond mails never hold up
-   pre-alerts; interrupted groups go back on the queue at restart.
+   pre-alerts; interrupted groups go back on the queue at restart. A run that read no table (0
+   groups) stays *failed* with its note and is never answered - also not by the restart that
+   finishes replies a deploy cut off.
 4. **One tab per group.** On the branch's live login when there is one (up to its *max tabs* at
    once); otherwise on the script's own login, **one at a time** (a second login with the same ERP
    user logs the first out). A busy server is waited out before a new group starts. The branch
