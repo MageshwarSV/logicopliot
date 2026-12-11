@@ -5873,11 +5873,25 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     # against the invoice whose number it carries.
     _copy_docs = _copy_check_documents(job_fvs)
     _copies = invoice_copies.copies_to_leave_out(_copy_docs)
+    # A line the copy ALONE brought has to go completely, not merely lose its own columns.
+    # The per-line values worked out AFTER the read - Combined Description, Country of
+    # Origin, the CTH, the description language - carry no document at all, so skipping only
+    # the copy's own rows left lines 2 and 3 of invoice 226931 standing with every money
+    # column blank: three lines on the ERP again, two of them empty (seen on
+    # PACK-37625-73839, SIT). A line another document also reads keeps all of it.
+    _dead_lines: set = set()
+    if _copies:
+        _from_copy = {((fv.set_index or 1), fv.row_index) for fv in job_fvs
+                      if fv.row_index is not None and fv.job_document_id in _copies}
+        _from_kept = {((fv.set_index or 1), fv.row_index) for fv in job_fvs
+                      if fv.row_index is not None and fv.job_document_id
+                      and fv.job_document_id not in _copies}
+        _dead_lines = _from_copy - _from_kept
     for fv in job_fvs:
         if fv.row_index is not None:
-            if fv.job_document_id in _copies:
-                continue
             key = ((fv.set_index or 1), fv.row_index)
+            if fv.job_document_id in _copies or key in _dead_lines:
+                continue
             slot = _by_line.setdefault(fv.label_name, {})
             if not (slot.get(key) or "").strip():
                 slot[key] = fv.value or ""
