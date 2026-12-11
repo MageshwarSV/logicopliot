@@ -1231,6 +1231,27 @@ def _row_fill_pairs(step: dict, values: dict, rows: dict | None = None) -> list[
     return list(zip(keys, vals))
 
 
+class RowNotFound(RuntimeError):
+    """A "Fill in the same row" key that no row of the ERP's table holds - e.g. a part number an
+    Ex-Bond mail lists under a BOE whose inbond job in the ERP does not have that item. Carries
+    the one missing key, so the failure names it instead of every key of the step."""
+
+    def __init__(self, key: str, column: str, found: list[str], tick: bool = False):
+        self.key, self.column, self.found = key, column, found
+        if tick:
+            what = f"no row holding {key!r} has a checkbox to tick"
+        else:
+            what = f"no row holding {key!r} has a box under {column!r}"
+        super().__init__(what)
+
+    def reason(self) -> str:
+        found = (f" The other {len(self.found)} row(s) were found: {', '.join(self.found)}."
+                 if self.found else "")
+        return (f"'{self.key}' is not in the ERP's table - no row holds it, so its "
+                f"'{self.column or 'row'}' could not be filled.{found} Check the value in the "
+                "mail against the record in the ERP.")
+
+
 def _row_fill_all(page, frames: list | None, step: dict, pairs: list[tuple[str, str]]) -> str:
     """Do a "Fill in the same row" step for EVERY (key, value) pair: find the row holding the
     key, tick its checkbox (row_tick), and type the value into the box under `row_column`.
@@ -1241,20 +1262,22 @@ def _row_fill_all(page, frames: list | None, step: dict, pairs: list[tuple[str, 
         raise RuntimeError(f"no value for {step.get('row_key')!r} to find a row by")
     column = step.get("row_column") or ""
     done = []
+    found_keys: list[str] = []
     for key, val in pairs:
         if step.get("row_tick"):
             hit = _row_cell_selector(page, frames, key, column, want="tick")
             if hit is None:
-                raise RuntimeError(f"no row holding {key!r} has a checkbox to tick")
+                raise RowNotFound(key, column, found_keys, tick=True)
             _perform_step(page, {"action": "check", "selector": hit[0], "frames": hit[1]}, "true")
             _settle_postback(page, frames=hit[1])
         if column:
             hit = _row_cell_selector(page, frames, key, column)
             if hit is None:
-                raise RuntimeError(f"no row holding {key!r} has a box under {column!r}")
+                raise RowNotFound(key, column, found_keys)
             _perform_step(page, {"action": "fill", "selector": hit[0], "frames": hit[1]}, val)
             _settle_postback(page, frames=hit[1])
         done.append(f"{key} = {val}" if column else key)
+        found_keys.append(key)
     what = ("ticked and filled" if step.get("row_tick") and column else
             "ticked" if step.get("row_tick") else "filled")
     return f"{what} {len(done)} row(s): " + ", ".join(done)
@@ -7112,6 +7135,9 @@ def _play_steps(
                             value_error = {"field": step.get("row_column") or step.get("field_label"),
                                            "field_label": step.get("field_label"),
                                            "value": ", ".join(k for k, _ in pairs), "attempts": 1}
+                            if isinstance(exc, RowNotFound):
+                                # name the ONE key the ERP's table lacks, not all of them
+                                value_error.update(value=exc.key, message=exc.reason())
                             break
                         log.append(f"step {i + 1} fill ok — {note}")
                         executed.add(i)
@@ -7674,7 +7700,7 @@ def _play_steps(
                     "final_url": final_url,
                     "log": log,
                     "screenshot": shot,
-                    "reason": (
+                    "reason": value_error.get("message") or (
                         f"Field '{value_error['field']}' rejected the value "
                         f"'{value_error['value']}' — the ERP doesn't have this value "
                         f"(re-entered {value_error['attempts']} times, it kept clearing)."

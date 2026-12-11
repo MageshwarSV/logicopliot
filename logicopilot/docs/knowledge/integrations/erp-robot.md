@@ -120,6 +120,12 @@ submit.
   its own Sum of Match Quantity, whatever order the grid lists them in (`_row_fill_pairs`,
   `_row_fill_all`). `row_tick` also ticks each matched row's checkbox (set, never toggled). A
   part number with no row in the grid stops the step - the entry never goes ahead half-done.
+  Since 11 Dec 2026 the failure names that one value and the rows already found (e.g. "'118S01049'
+  is not in the ERP's table ... The other 2 row(s) were found: 118S00266, 118S00610") instead of
+  "Field rejected the value" listing every part number (`RowNotFound`). It means the mail lists a
+  part the ERP record does not have (Foxconn BOE 4417180): check the mail against the ERP, a
+  robot change cannot fix it. A grid that reloads after a choice (Exbond = Specific items) needs a
+  wait step before the fill - SOFTLINK Ex-Bond has "wait full load" (90s) + 5s there.
   **Recorder:** the **▦ Fill in same row** button (next to Search & Click) sets it up - the
   field that finds the row, the column heading (typed: clicking a grid heading can sort it), the
   field whose value is typed, tick yes/no, and examples (`;` between lines) that it performs on
