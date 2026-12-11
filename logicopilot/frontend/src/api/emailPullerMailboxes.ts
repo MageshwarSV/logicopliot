@@ -13,6 +13,10 @@ export interface ConnectedMailbox {
   paused: boolean;
   /** Subjects of mails that are not pre-alerts (Ex-Bond) - never made into jobs. */
   exbond_subjects: string[];
+  /** Attachment-name words that make a mail Ex-Bond when the subject decided nothing (FATP, MLB). */
+  exbond_attachment_words: string[];
+  /** Subjects that make a mail a pre-alert whatever is attached (checked before the words above). */
+  prealert_subjects: string[];
   /** Mail table → ERP setup for those mails; null = only set them aside. */
   table_run_config: TableRunConfig | null;
 }
@@ -53,6 +57,7 @@ export async function updateMailbox(
   payload: {
     tenant_id?: string | null; group_id?: string | null; paused?: boolean;
     exbond_subjects?: string[]; table_run_config?: TableRunConfig | null;
+    exbond_attachment_words?: string[]; prealert_subjects?: string[];
   },
 ): Promise<ConnectedMailbox> {
   const { data } = await apiClient.patch<ConnectedMailbox>(`/email-puller/mailboxes/${mailboxId}`, payload);

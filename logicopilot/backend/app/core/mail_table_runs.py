@@ -145,7 +145,7 @@ def _html_of(msg) -> str:
 def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, raw: bytes) -> str | None:
     """Read the mail's table and queue its groups. Returns the run id, or None when the
     mailbox has no switched-on setup. A mail already taken is never taken twice."""
-    from app.core.mail_tables import find_table, group_rows
+    from app.core.mail_tables import combine, excel_tables, find_table, group_rows
     from app.models.mail_table_run import MailTableRun, MailTableRunItem
 
     cfg = clean_config(getattr(mailbox, "table_run_config", None))
@@ -166,14 +166,21 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     eml.write_bytes(raw)
     run.eml_path = str(eml)
     needed = [cfg["group_by"]] + [c["column"] for c in cfg["columns"]]
-    table = find_table(_html_of(msg), needed)
+    # The documents first: Excel attachments, also inside attached mails (mail_tables.excel_tables);
+    # the mail's body only when no Excel has the columns.
+    found = excel_tables(msg, needed)
+    table = combine(found) if found else find_table(_html_of(msg), needed)
     if table is None:
         run.status = "failed"
-        run.note = ("No table in the mail has every configured column: " + ", ".join(needed)
-                    + ". Nothing was entered.")
+        run.note = ("No table in the mail's Excel attachments or body has every configured column: "
+                    + ", ".join(needed) + ". Nothing was entered.")
         db.commit()
         return run.id
-    run.table = {"headers": table["headers"], "rows": table["rows"]}
+    saved = {"headers": table["headers"], "rows": table["rows"]}
+    if table.get("sources"):
+        saved["sources"] = table["sources"]
+        run.note = ("Read from " + ", ".join(s["name"] for s in table["sources"]))[:480]
+    run.table = saved
     groups = group_rows(table, cfg)
     run.groups_total = len(groups)
     queue: list[str] = []
@@ -520,15 +527,22 @@ def _results(items) -> dict[str, str]:
     return out
 
 
-def reply_parts(run, items) -> tuple[str, str, list[str], list[list[str]]]:
-    """(intro, html, headers, rows) of the answer mail."""
+def reply_parts(run, items) -> tuple[str, str, list[tuple[str, list[str], list[list[str]]]]]:
+    """(intro, html, sections) of the answer mail - one section (title, headers, rows) per source
+    file when the table came from several Excel files (FATP, MLB), else one untitled section."""
     from app.core.mail_tables import norm, reply_html, result_table
 
     cfg = run.config or {}
     t = run.table or {"headers": [], "rows": []}
+    sources = t.get("sources") or []
     table = {"headers": t["headers"], "rows": t["rows"],
-             "col": {norm(c): i for i, c in enumerate(t["headers"]) if norm(c)}}
+             "col": {norm(c): i for i, c in enumerate(t["headers"]) if norm(c)},
+             "starts": [s["start"] for s in sources]}
     headers, rows = result_table(table, cfg, _results(items))
+    if sources:
+        sections = [(s["name"], headers, rows[s["start"]:s["end"]]) for s in sources]
+    else:
+        sections = [("", headers, rows)]
     ok = sum(1 for i in items if i.status in ("done", "skipped"))
     failed = sum(1 for i in items if i.status == "failed")
     check = sum(1 for i in items if i.status == "check")
@@ -537,7 +551,7 @@ def reply_parts(run, items) -> tuple[str, str, list[str], list[list[str]]]:
              + (f", {failed} failed (marked FAILED below)" if failed else "") + ".")
     if cfg.get("dry_run"):
         intro = "DRY RUN - nothing was saved in the ERP. " + intro
-    return intro, reply_html(intro, headers, rows), headers, rows
+    return intro, reply_html(intro, sections), sections
 
 
 def _smtp_host(mailbox) -> str:
@@ -564,7 +578,7 @@ def send_reply(db, run, items) -> None:
             (original.get("Reply-To") if original else None) or run.sender or "")[1] or run.sender
         if not to:
             raise RuntimeError("the mail has no sender address to reply to")
-        intro, html, headers, rows = reply_parts(run, items)
+        intro, html, sections = reply_parts(run, items)
         subject = " ".join((run.subject or "").split())   # never a line break in a header
         if not subject.lower().startswith("re:"):
             subject = "Re: " + subject
@@ -581,10 +595,15 @@ def send_reply(db, run, items) -> None:
         msg.set_content(intro + "\n\nThe table with the job numbers is in this mail and attached as Excel.")
         msg.add_alternative(html, subtype="html")
         stamp = datetime.now().strftime("%d-%m-%Y %H%M")
-        msg.add_attachment(reply_xlsx(headers, rows, sheet=run.name or "Result"),
-                           maintype="application",
-                           subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           filename=f"{run.name or 'Result'} job numbers {stamp}.xlsx")
+        # One Excel per source file (FATP, MLB ...), named after it; one for a body table.
+        for title, headers, rows in sections:
+            src = Path(title.split(" / ")[0]).stem if title else ""
+            src = "".join(ch for ch in src if ch.isalnum() or ch in " -_.")[:80].strip()
+            fname = f"{src} - job numbers {stamp}.xlsx" if src else f"{run.name or 'Result'} job numbers {stamp}.xlsx"
+            msg.add_attachment(reply_xlsx(headers, rows, sheet=run.name or "Result"),
+                               maintype="application",
+                               subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               filename=fname)
         password = decrypt_secret(mailbox.app_password_encrypted)
         with smtplib.SMTP_SSL(_smtp_host(mailbox), 465, context=ssl.create_default_context(),
                               timeout=30) as smtp:

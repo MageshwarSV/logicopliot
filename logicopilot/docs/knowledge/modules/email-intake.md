@@ -78,6 +78,15 @@ flowchart TD
    as it is. Every other word must be in the subject, in any order; a word of 4+ letters may be
    slightly misspelt, and a saved subject of 5+ words may miss one word. The drawer also lists the
    last 20 mails set aside, to check nothing real was caught.
+   **Since 11 Dec 2026 the attachments count too, after the subject** (`exbond.classify`), in this order:
+   (1) subject matches an Ex-Bond subject -> Ex-Bond; (2) subject matches a **pre-alert subject**
+   (`prealert_subjects`, default `PRE ALERT`, `PRE ADVICE`) -> pre-alert, whatever is attached;
+   (3) an attachment's name holds an **Ex-Bond attachment word** (`exbond_attachment_words`, e.g.
+   `FATP`, `MLB`) as a whole word -> Ex-Bond - file names at any depth count, and an attached mail
+   counts by its file name and its subject; (4) otherwise a pre-alert. The two new lists are set per
+   mailbox through the API (`PATCH /email-puller/mailboxes/{id}`); there is no screen for them yet.
+   Found on Foxconn's "foxconn exbond" mail: two attached mails "FATP - DEC WK -2 APR DEMAND EX-BOND
+   REQUEST" / "MLB - ...", subject without "checklist".
 5. **Split pre-alerts (optional).** If the template has *pre-alert shipments* switched on, a mail
    that covers several HAWBs is split into one task per shipment (see below).
 6. **Duplicate check.** The house BL / HAWB number is read from the **subject** (free, no OCR):
@@ -114,9 +123,13 @@ A mail set aside as Ex-Bond can have its **table entered into the ERP**, then an
 Cargora job. Set up per mailbox: Email Puller → the mailbox's drawer → *Enter the mail's table
 into the ERP* (`ConnectedMailbox.table_run_config`).
 
-1. **Read the table.** The first table in the mail (newest reply first) that has every configured
-   column. Headings match without case, spaces or punctuation. A blank cell in a group-level
-   column = same as the line above (one BOE with three part numbers).
+1. **Read the table - documents first (since 11 Dec 2026).** Every Excel attachment (`.xlsx`,
+   `.xlsm`, `.xls`) at any depth - also inside attached mails - with a sheet holding every configured
+   column is used, all of them in mail order (FATP + MLB = one run; a blank cell never takes its value
+   from the previous file). Excel dates are written as `24-Nov-2025`, as the body tables give them.
+   Only when no Excel has the columns: the first table in the mail body (newest reply first) that has
+   every configured column. Headings match without case, spaces or punctuation. A blank cell in a
+   group-level column = same as the line above (one BOE with three part numbers).
 2. **Group** by one column (WH.BOE NO). Each group = one ERP run. Group-level columns become its
    values (BE No, Custom House), per-line columns its lines (Part No, Sum of Match Quantity) - the
    script's *Fill in same row* step ticks and fills every line. A group the mail already carries a
@@ -136,7 +149,8 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
 6. **Reply** when every group has finished: to the **sender only** (or to the setup's *Send replies to*
    address when filled in - for testing), from the same mailbox, threaded
    as a reply - the mail's own table with the result column (EXBOND JOB NO) added, a failed group
-   marked *FAILED - reason*; in the body and as an Excel file.
+   marked *FAILED - reason*; in the body and as an Excel file. A table read from several Excel files
+   is answered file by file: one table per file in the body, one Excel per file named after it.
 
 The reply goes **by itself only when every group has its result** (setup: *Reply by itself only when
 every group has its result*, on by default). Otherwise the run shows *waiting – not all job numbers*:
@@ -240,6 +254,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 - Per template (Document Processing / Template Settings): `prealert_shipments`, `auto_extract`,
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
 - Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
+- Per mailbox (API only for now): `exbond_attachment_words` (FATP, MLB) and `prealert_subjects` (default PRE ALERT, PRE ADVICE).
 - Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map, result column, reply, dry run).
 
 ## Design decisions

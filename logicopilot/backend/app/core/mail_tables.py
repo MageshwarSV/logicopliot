@@ -89,11 +89,147 @@ def find_table(html: str, needed: list[str]) -> dict | None:
     return None
 
 
+# ------------------------------------------------------------------ tables in Excel attachments
+#
+# Since 2026-12-11: Foxconn sends the Ex-Bond checklist as an Excel file inside an attached
+# mail ("FATP - ... .eml" holding "FATP-Dec wk 02 ... .xlsx"), one per plant (FATP, MLB), and
+# nothing in the body. The documents come first: every Excel sheet, at any depth, that has every
+# configured column is used, in the mail's order; only when none has them is the body read.
+
+_EXCEL = (".xlsx", ".xlsm", ".xls")
+
+
+def _cell_text(v) -> str:
+    """An Excel cell as the body tables give it: dates as 24-Nov-2025, whole numbers without
+    '.0', other numbers without float noise (456.96350000000007 -> 456.9635)."""
+    import datetime as _dt
+
+    if v is None:
+        return ""
+    if isinstance(v, (_dt.datetime, _dt.date)):
+        return v.strftime("%d-%b-%Y")
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, float):
+        if v.is_integer():
+            return str(int(v))
+        return ("%.6f" % v).rstrip("0").rstrip(".")
+    return re.sub(r"\s+", " ", str(v)).strip()
+
+
+def _sheets(name: str, data: bytes) -> list[tuple[str, list[list[str]]]]:
+    """[(sheet name, rows as text)] of one Excel file; [] when it cannot be read."""
+    out: list[tuple[str, list[list[str]]]] = []
+    try:
+        if name.lower().endswith(".xls"):
+            import datetime as _dt
+
+            import xlrd
+
+            book = xlrd.open_workbook(file_contents=data)
+            for sh in book.sheets():
+                rows = []
+                for r in range(sh.nrows):
+                    row = []
+                    for c in range(sh.ncols):
+                        cell = sh.cell(r, c)
+                        v = cell.value
+                        if cell.ctype == xlrd.XL_CELL_DATE:
+                            v = _dt.datetime(*xlrd.xldate_as_tuple(v, book.datemode))
+                        row.append(_cell_text(v))
+                    rows.append(row)
+                out.append((sh.name, rows))
+        else:
+            import openpyxl
+
+            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            try:
+                for ws in wb.worksheets:
+                    out.append((ws.title, [[_cell_text(v) for v in r] for r in ws.iter_rows(values_only=True)]))
+            finally:
+                wb.close()
+    except Exception:  # noqa: BLE001 - an unreadable file is simply not a table
+        return []
+    return out
+
+
+def _excel_files(msg) -> list[tuple[str, bytes]]:
+    """(file name, bytes) of every Excel attachment at any depth: inside attached mails
+    (message/rfc822 parts) and inside .eml FILES attached as plain files."""
+    import email as _email
+
+    found: list[tuple[str, bytes]] = []
+
+    def visit(m, depth: int) -> None:
+        if depth > 5:
+            return
+        for part in m.walk():
+            name = part.get_filename() or ""
+            low = name.lower()
+            if low.endswith(_EXCEL):
+                data = part.get_payload(decode=True)
+                if data:
+                    found.append((name, data))
+            elif low.endswith(".eml") and part.get_content_type() != "message/rfc822":
+                data = part.get_payload(decode=True)
+                if data:
+                    visit(_email.message_from_bytes(data), depth + 1)
+
+    visit(msg, 0)
+    return found
+
+
+def excel_tables(msg, needed: list[str]) -> list[dict]:
+    """Every table in the mail's Excel attachments having every needed column, in mail order:
+    {"name": "<file> / <sheet>", "headers", "rows", "col"} - the same shape as find_table."""
+    want = [norm(c) for c in needed if norm(c)]
+    out: list[dict] = []
+    for fname, data in _excel_files(msg):
+        for sheet, rows in _sheets(fname, data):
+            for h_idx, row in enumerate(rows[:10]):
+                col = {norm(c): i for i, c in enumerate(row) if norm(c)}
+                if want and all(w in col for w in want):
+                    width = len(row)
+                    body = [(r + [""] * width)[:width] for r in rows[h_idx + 1:]]
+                    body = [r for r in body if any(c.strip() for c in r)]
+                    if body:
+                        out.append({"name": f"{fname} / {sheet}", "headers": row, "rows": body, "col": col})
+                    break
+    return out
+
+
+def combine(tables: list[dict]) -> dict:
+    """One table out of several with the same columns (FATP + MLB): the first one's headings,
+    each other's rows lined up by heading; "starts" marks where each source begins so a blank
+    cell is never filled from the previous file, and "sources" names them for the reply."""
+    first = tables[0]
+    headers = list(first["headers"])
+    col = dict(first["col"])
+    rows: list[list[str]] = []
+    sources = []
+    for t in tables:
+        start = len(rows)
+        for r in t["rows"]:
+            line = [""] * len(headers)
+            for key, i in t["col"].items():
+                j = col.get(key)
+                if j is not None and i < len(r):
+                    line[j] = r[i]
+            rows.append(line)
+        sources.append({"name": t.get("name") or "", "start": start, "end": len(rows)})
+    return {"headers": headers, "rows": rows, "col": col,
+            "starts": [s["start"] for s in sources], "sources": sources}
+
+
 def fill_down(table: dict, columns: list[str]) -> list[list[str]]:
-    """Rows with blank cells of these columns copied from the line above."""
+    """Rows with blank cells of these columns copied from the line above (never across the
+    start of another source file - table["starts"])."""
     idx = [table["col"][norm(c)] for c in columns if norm(c) in table["col"]]
+    starts = set(table.get("starts") or [])
     out, last = [], {}
-    for r in table["rows"]:
+    for n, r in enumerate(table["rows"]):
+        if n in starts:
+            last = {}
         r = list(r)
         for i in idx:
             if r[i].strip():
@@ -162,16 +298,23 @@ def result_table(table: dict, cfg: dict, results: dict[str, str]) -> tuple[list[
     return headers, rows
 
 
-def reply_html(intro: str, headers: list[str], rows: list[list[str]]) -> str:
-    th = "".join(f'<th style="border:1px solid #9aa5b1;padding:4px 8px;background:#dbe8f3">{escape(h)}</th>'
-                 for h in headers)
-    trs = "".join(
-        "<tr>" + "".join(f'<td style="border:1px solid #9aa5b1;padding:4px 8px">{escape(c)}</td>' for c in r)
-        + "</tr>" for r in rows)
+def reply_html(intro: str, sections: list[tuple[str, list[str], list[list[str]]]]) -> str:
+    """The answer mail's body: the intro, then one table per section (title, headers, rows) -
+    one per source Excel file (FATP, MLB ...), each under its file name; a body table untitled."""
+    parts = []
+    for title, headers, rows in sections:
+        th = "".join(f'<th style="border:1px solid #9aa5b1;padding:4px 8px;background:#dbe8f3">{escape(h)}</th>'
+                     for h in headers)
+        trs = "".join(
+            "<tr>" + "".join(f'<td style="border:1px solid #9aa5b1;padding:4px 8px">{escape(c)}</td>' for c in r)
+            + "</tr>" for r in rows)
+        if title:
+            parts.append(f"<p><b>{escape(title)}</b></p>")
+        parts.append(f'<table style="border-collapse:collapse;font-size:12px"><tr>{th}</tr>{trs}</table>')
+    many = len(sections) > 1
     return (f'<div style="font-family:Calibri,Arial,sans-serif;font-size:13px">'
-            f"<p>{escape(intro)}</p>"
-            f'<table style="border-collapse:collapse;font-size:12px"><tr>{th}</tr>{trs}</table>'
-            f"<p>The same table is attached as an Excel file.</p></div>")
+            f"<p>{escape(intro)}</p>" + "".join(parts)
+            + f"<p>{'Each table is' if many else 'The same table is'} attached as an Excel file.</p></div>")
 
 
 def reply_xlsx(headers: list[str], rows: list[list[str]], sheet: str = "Result") -> bytes:
