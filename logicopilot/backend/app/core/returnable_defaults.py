@@ -312,3 +312,32 @@ def apply_to_job(db: Session, job_id: str, rules: list, consignee: str) -> int:
         logger.info("returnable packaging: %d value(s) on %d crate line(s) for consignee %r",
                     changed, crates, consignee or "(any)")
     return changed
+
+
+def drops_unpriced_lines(names: list[str], rules: list) -> bool:
+    """Does this customer's invoice print lines that are not goods?
+
+    Two ways, and either is enough:
+
+    1. their Tenant Admin rules say they ship RETURNABLE CRATES - a crate table is one reason
+       an invoice carries a line with no price of its own (Allison's case breakdowns);
+    2. they are named in UNPRICED_LINES_NOT_PRODUCTS - for a customer with no crate table who
+       still prints such a line. Nokia's Air Import invoices print a "PRODUCT CONFIGURATION
+       ITEM" header carrying a material code and nothing else.
+
+    `names` are the names the DOCUMENT itself carries, in the order they should be tried -
+    never a computed one, which does not exist yet while that document's rows are being
+    written (see names_the_same_company's own note).
+    """
+    from app.core.config import get_settings
+
+    names = [n for n in names if str(n or "").strip()]
+    if not names:
+        return False
+    if rules and any(names_the_same_company(n, getattr(r, "consignee_key", "") or "")
+                     for n in names for r in rules):
+        return True
+    listed = [p.strip() for p in
+              (getattr(get_settings(), "unpriced_lines_not_products", "") or "").split(",")
+              if p.strip()]
+    return any(names_the_same_company(n, who) for n in names for who in listed)
