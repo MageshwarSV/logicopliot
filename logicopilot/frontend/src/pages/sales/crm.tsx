@@ -1,7 +1,8 @@
 /** Shared pieces of the Sales CRM (pages/sales/*): labels, IST dates, loading, the signed-in
  * person's level and the team, and small form parts built on components/ui. */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { Mail, MessageCircle, Phone, Users, type LucideIcon } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Mail, MessageCircle, MoreHorizontal, Phone, Users, type LucideIcon } from "lucide-react";
 import { apiError } from "../../api/onboardingTemplate";
 import * as S from "../../api/sales";
 import { Card } from "../../components/ui/Card";
@@ -164,3 +165,17 @@ export function Section({ title, icon, actions, children, className = "" }: { ti
 }
 
 export const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Number(v.replace(/[^\d.]/g, "")) || 0));
+
+/** Call, WhatsApp, open - the row click opens the lead too, so these stop the click. */
+export function LeadActions({ lead }: { lead: Pick<S.Lead, "id" | "phone"> }) {
+  const wa = waOf(lead.phone);
+  const icon = "grid h-8 w-8 place-items-center rounded-lg hover:bg-slate-100";
+  return (
+    <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+      {lead.phone && <a href={telOf(lead.phone)} className={`${icon} text-emerald-600`} title="Call" aria-label="Call"><Phone className="h-4 w-4" /></a>}
+      {wa && <a href={wa} target="_blank" rel="noreferrer" className={`${icon} text-emerald-600`} title="WhatsApp" aria-label="WhatsApp"><MessageCircle className="h-4 w-4" /></a>}
+      <Link to={`/sales/lead/${lead.id}`} className={`${icon} text-slate-500`} title="Open the lead" aria-label="Open the lead"><MoreHorizontal className="h-4 w-4" /></Link>
+    </div>
+  );
+}
+

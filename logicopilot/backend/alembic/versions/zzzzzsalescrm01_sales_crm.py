@@ -51,6 +51,8 @@ def upgrade() -> None:
     op.execute("UPDATE sales_appointments SET streams = '[]' WHERE streams IS NULL")
     op.execute("UPDATE sales_appointments SET outcome = 'no_show' WHERE status = 'no_show'")
 
+    # "implementation_pending" is 22 characters: the old column held 20.
+    op.alter_column("sales_leads", "stage", type_=sa.String(30), existing_type=sa.String(20), existing_nullable=False)
     for old, new in STAGE_MAP.items():
         op.execute(f"UPDATE sales_leads SET stage = '{new}' WHERE stage = '{old}'")
     for old, new in SOURCE_MAP.items():

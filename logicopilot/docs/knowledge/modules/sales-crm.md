@@ -12,9 +12,19 @@ summary: Axiora's own sales CRM at /sales - leads, follow-ups, demos, proposals,
 The Sales portal (`/sales`) is Axiora's own CRM for selling Cargora to CHAs, customs brokers and
 freight forwarders. It is not a customer feature: no tenant data is visible from it.
 
-Menu: **Dashboard, Leads, Follow-ups, Demos, Customers, Reports**, and under More: Import leads,
-App & notifications, Team (Admin only). The search box at the top finds a lead by company,
-contact or phone. All dates and times are shown and entered in IST.
+Menu: **Dashboard, Leads, Pipeline, Meetings & Demos, Follow-ups, Customers, Reports**, and under
+More: Import leads, App & notifications, Team (Admin only). The search box at the top finds a lead by
+company, contact or phone; the bell opens App & notifications. All dates and times are in IST.
+
+- **Dashboard:** six numbers, the pipeline strip (count and share a stage), today's tasks (tick one
+  to mark it done), upcoming demos, this month's lead sources and the latest leads with call /
+  WhatsApp buttons.
+- **Pipeline:** a board with a column a stage. Drag a card to move the lead; dropping on Won or Lost
+  opens the dialog that asks what those need. "+ Add Lead" adds a lead straight into a stage.
+- **Meetings & Demos, Follow-ups, Customers:** Schedule Demo, Add Follow-up and Add Customer first
+  ask which lead - every demo, follow-up and customer belongs to a lead (Add Customer = mark it Won).
+- **Reports:** this month by default; won deals, active deals, expected revenue, conversion and
+  leads by source, then the detail tables.
 
 ```mermaid
 flowchart LR

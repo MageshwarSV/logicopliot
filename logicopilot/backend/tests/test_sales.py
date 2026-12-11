@@ -157,6 +157,7 @@ def test_lead_to_demo_to_followup_to_proposal_to_won(client, db_session):
 
     dash = client.get(f"{API}/dashboard").json()
     assert dash["kpis"]["won"] == 1 and dash["kpis"]["demos_completed"] == 1
+    assert dash["upcoming_demos"] == [] and sum(x["leads"] for x in dash["sources_month"]) >= 1   # this month's lead sources
     rep = client.get(f"{API}/reports").json()
     assert rep["won_lost"]["won"] == 1 and rep["demo_conversion"]["rate"] == 100.0
     kinds = [a["kind"] for a in client.get(f"{API}/leads/{lid}").json()["activities"]]

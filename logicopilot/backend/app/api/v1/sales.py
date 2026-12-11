@@ -456,6 +456,9 @@ def dashboard(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     for p in people.values():
         p["conversion"] = round(100 * p["won"] / p["leads"], 1) if p["leads"] else 0.0
     recent = sorted(leads, key=lambda r: _aware(r.created_at), reverse=True)[:8]
+    upcoming = sorted([a for a in demos if a.status == "planned" and _aware(a.at) >= now], key=lambda a: _aware(a.at))[:5]
+    month_start = start.replace(day=1)
+    sources = Counter(r.source for r in leads if _aware(r.created_at) >= month_start)
     return {
         "kpis": {"total": len(leads), "new": stage_count.get("new", 0),
                  "demos_scheduled": sum(1 for a in demos if a.status == "planned"),
@@ -472,6 +475,8 @@ def dashboard(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
         "unassigned": sum(1 for r in leads if r.owner_id is None and r.stage in OPEN_STAGES),
         "recent": [lead_out(r, next_map.get(r.id)) for r in recent],
         "people": sorted(people.values(), key=lambda p: (-p["won"], -p["leads"])),
+        "upcoming_demos": [demo_out(a, by_id.get(a.lead_id)) for a in upcoming],
+        "sources_month": [{"source": s, "leads": n} for s, n in sources.most_common()],
         "level": ctx.level,
     }
 
@@ -1144,7 +1149,7 @@ def complete_followup(followup_id: str, payload: FollowUpDone, db: Session = Dep
         f.next_action = f"{nf.kind} on {_when(nf.due_at)}"
     elif payload.no_next_reason.strip():
         lead.no_followup_reason = payload.no_next_reason.strip()[:500]
-        f.next_action = f"No next follow-up: {lead.no_followup_reason}"
+        f.next_action = f"No next follow-up: {lead.no_followup_reason}"[:500]
     lead.updated_by_name = ctx.name
     _sync_next(db, lead)
     db.commit()
