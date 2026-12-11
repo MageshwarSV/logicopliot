@@ -530,6 +530,11 @@ def finalize(run_id: str) -> None:
             if run is None:
                 return
             items = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run_id).all()
+            if not items:
+                # nothing was read (no table with the columns): the run stays failed with its
+                # note and is never answered - after a restart _resume_replies used to send
+                # such a run an empty reply and mark it done (SIT, 11 Dec 2026)
+                return
             if any(i.status in ("waiting", "running") for i in items):
                 return
             incomplete = any(i.status in ("failed", "check") for i in items)
