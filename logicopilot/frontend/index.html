@@ -1,10 +1,77 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-IN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/brand/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cargora</title>
+    <link rel="icon" type="image/png" href="/brand/favicon.png" />
+    <link rel="apple-touch-icon" href="/brand/cargora-mark.png" />
+    <meta name="theme-color" content="#0a5bf5" />
+
+    <!-- Search and link previews: the public home page (/). Every other path is the signed-in app -
+         the script below keeps those out of search and gives them a short tab title. -->
+    <title>Cargora AI | AI Customs Clearance Software for Customs Brokers</title>
+    <meta name="description" content="Cargora AI reads every pre-alert, checks the documents, fills your existing ERP and gets the client checklist ready in 10 minutes. Built for customs brokers and freight forwarders in India." />
+    <link rel="canonical" href="https://cargora.axioralabs.ai/" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Cargora AI" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:url" content="https://cargora.axioralabs.ai/" />
+    <meta property="og:title" content="Cargora AI - From pre-alert to client checklist in 10 minutes" />
+    <meta property="og:description" content="An AI customs clearance workforce for customs brokers: reads pre-alerts, checks documents and fills your existing ERP. Your team reviews and sends the checklist." />
+    <meta property="og:image" content="https://cargora.axioralabs.ai/brand/cargora-og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Cargora AI - AI customs clearance for customs brokers" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Cargora AI - From pre-alert to client checklist in 10 minutes" />
+    <meta name="twitter:description" content="An AI customs clearance workforce for customs brokers: reads pre-alerts, checks documents and fills your existing ERP." />
+    <meta name="twitter:image" content="https://cargora.axioralabs.ai/brand/cargora-og.png" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Organization",
+          "@id": "https://cargora.axioralabs.ai/#organization",
+          "name": "Axiora Labs AI",
+          "legalName": "AXIORA LABS AI (OPC) PRIVATE LIMITED",
+          "url": "https://cargora.axioralabs.ai/",
+          "logo": "https://cargora.axioralabs.ai/brand/cargora-logo.png",
+          "address": { "@type": "PostalAddress", "addressLocality": "Chennai", "addressCountry": "IN" }
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://cargora.axioralabs.ai/#website",
+          "url": "https://cargora.axioralabs.ai/",
+          "name": "Cargora AI",
+          "inLanguage": "en-IN",
+          "publisher": { "@id": "https://cargora.axioralabs.ai/#organization" }
+        },
+        {
+          "@type": "SoftwareApplication",
+          "name": "Cargora AI",
+          "url": "https://cargora.axioralabs.ai/",
+          "applicationCategory": "BusinessApplication",
+          "applicationSubCategory": "Customs clearance automation",
+          "operatingSystem": "Web",
+          "image": "https://cargora.axioralabs.ai/brand/cargora-og.png",
+          "description": "An AI customs clearance workforce for customs brokers and freight forwarders: reads pre-alerts and shipping documents, checks them, fills the existing ERP and prepares the client checklist in 10 minutes.",
+          "areaServed": "IN",
+          "audience": { "@type": "BusinessAudience", "audienceType": "Customs brokers, CHAs and freight forwarders" },
+          "publisher": { "@id": "https://cargora.axioralabs.ai/#organization" }
+        }
+      ]
+    }
+    </script>
+    <script>
+      if (location.pathname !== "/") {
+        document.title = "Cargora AI";
+        document.querySelector('meta[name="robots"]').setAttribute("content", "noindex, nofollow");
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

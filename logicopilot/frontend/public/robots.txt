@@ -1,0 +1,10 @@
+# Cargora AI: only the public pages are for search. Everything else is the signed-in app.
+User-agent: *
+Allow: /$
+Allow: /why-cargora.html
+Allow: /case-studies/
+Allow: /brand/
+Allow: /assets/
+Disallow: /
+
+Sitemap: https://cargora.axioralabs.ai/sitemap.xml
