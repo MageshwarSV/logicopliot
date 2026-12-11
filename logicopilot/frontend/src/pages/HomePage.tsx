@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import { useEffect, type ComponentType, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -305,6 +305,11 @@ function ContactLinks() {
 export function HomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  // The search title (index.html) belongs to this page only; the app's tabs just say "Cargora AI".
+  useEffect(() => {
+    document.title = "Cargora AI | AI Customs Clearance Software for Customs Brokers";
+    return () => { document.title = "Cargora AI"; };
+  }, []);
   if (user) return <Navigate to={ROLE_HOME[user.role]} replace />;
 
   return (

@@ -27,6 +27,17 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
   together. Per-page rates are shown as "Ask for a quote" until they are agreed.
 - The ERP block (Works with your existing ERP) sits in the hero, right under the subtitle; "Who can use" names Customs House Agents only.
 
+## Search and link previews (SEO)
+- The home page's title, description, canonical address, link-preview tags (WhatsApp, LinkedIn,
+  Google) and structured data (company and product) are in `frontend/index.html`. The preview picture
+  is `frontend/public/brand/cargora-og.png` (1200 x 630).
+- Every other path is the signed-in app: a small script in `index.html` marks it "noindex" and gives it
+  the short tab title "Cargora AI".
+- `frontend/public/robots.txt` lets search engines read only `/`, `why-cargora.html`, the case studies
+  and their pictures; `frontend/public/sitemap.xml` lists those pages. **A new public page goes into
+  both**, with its own title and description in its `<head>`.
+- Change the home page's headline and its description together, so search results match the page.
+
 ## What happens to a demo request
 - A new company becomes a lead in the **Sales CRM** with source *website*, marked **hot**, with a
   call follow-up due now. The request is in its history.
