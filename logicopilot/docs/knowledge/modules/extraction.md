@@ -165,6 +165,82 @@ The job narrows (1) to THIS customer once the consignee is known. The consignee 
 in the same run, so the first document read may not have it yet; until then any rule on the
 template is enough.
 
+### Consignment Type: the separator between CFS and CFS is not always a slash
+
+`Consignment Type` is an **AI custom field** on the Sea Import templates, not a marked field,
+and its rule is a deliberate literal text test rather than a judgement - a container number
+and a seal do not make a shipment FCL, because a full container can still move CFS to CFS.
+
+The rule listed the pair only as `"CFS/CFS"` and `"CFS / CFS"`. A Kintetsu / APL bill of
+lading prints it in the TYPE OF MOVE box as **`CFS to CFS`**, with the word "to". Nothing
+matched, so the rule fell through to its own last line - *otherwise answer FCL* - and a
+consolidated shipment was filed as a full container (MAA/SI/04244/26-27, raised by the
+customer, 11 Dec 2026).
+
+**What that costs.** Container Type and ContainerTypeCode are blanked automatically on a
+shipment that is not FCL - an LCL shipment's cargo shares someone else's container, so none of
+it belongs on this customer's paperwork. Called FCL, that job kept `45R1` / `40 RHC` /
+`OTPU6007298` and went to the ERP with them.
+
+The rule now accepts the pair with **any separator** - `/`, `-`, `to`, `TO`, a comma or just a
+space - for CFS/CFS and for CY/CY alike, and still refuses a lone CFS: `CHENNAI (CFS)` and
+`CFS DELIVERY` name a delivery point, not a consolidation.
+
+Checked against the live rule before and after, text only, on 17 spellings:
+
+| | wrong |
+|---|---|
+| the old rule | 6 of 17 - every `to`, `-`, `,` and space form |
+| the new rule | **0 of 17** |
+
+It is field configuration, not code, so it was written **separately on SIT and on production**
+and never copied between them - see *Never copy field settings between servers*. The previous
+text of every field it replaced is saved on each server under
+`/root/predeploy/consignment_prompt_before_<timestamp>.txt`.
+
+### The same invoice arriving twice: on its own, and inside a document pack
+
+A forwarder's mail often carries both - `CI_226931.pdf` on its own, and a
+`PEN - ORIGINAL 3 (FOR SHIPPER)` pack whose three pages are those same three invoices printed
+one after another. The pack is an invoice, so it is classified Invoice, and it lands in the
+**same invoice slot** as the single-page copy: measured across production, all 16 such pairs
+share a slot and none creates a separate invoice.
+
+Read as ONE invoice, the pack takes its header from page 1 and its line items from every page.
+The ERP line-up keys a line on *(invoice slot, row number)*, so the pack's rows 2 and 3 become
+extra lines on invoice 226931 - and that job reached the ERP with **3 products against an
+invoice that has 1** (MAA/AI/37625/26-27, raised by the customer, 11 Dec 2026).
+MAA/AI/37626/26-27 had the same fault with **7 against 1**, and nobody had reported it.
+
+**The document says which one it is.** Nothing looks at file names, page counts or document
+types:
+
+| | its lines come to | it prints for itself | |
+|---|---|---|---|
+| `CI_226931.pdf` | 14,380.80 | 14,380.80 | **100%** |
+| the pack | 46,288.20 | 14,380.80 | **322%** |
+
+So where two documents **of the same type** in one invoice slot claim the **same invoice
+number**, and exactly one of them adds up to its own printed total, a sibling that
+**over-counts** is a copy carrying other invoices' goods and its rows are left out of the
+line-up. Nothing is deleted and no document leaves the screen - only the ERP's view of which
+rows belong to this invoice changes.
+
+Three deliberate limits, each one a real document on production that would otherwise be hurt:
+
+- **Only the same document type is ever compared.** A packing list carries its invoice's
+  number and prints no amounts, so judged against the invoice it would never add up and its
+  rows - which the line-up needs - would be dropped. Comparing on the invoice number alone
+  pulled in **393** jobs; on type and number, **2**.
+- **Over-counting, not "fails to add up".** JOB-347D7E's second copy of `72G0086467.pdf`
+  prints no total of its own and holds the RETURNABLE PACKAGING rows; an Allison invoice read
+  short sat at 64% for weeks. Neither over-counts, and both are kept.
+- **Exactly one sibling must add up.** Two that both add up are the same invoice read twice
+  (8 jobs) - either is right. None that adds up is a job this rule cannot judge.
+
+Measured read-only against every job on production: **2 jobs change**, both of them the known
+broken ones, and invoice slot 1 goes from 3 lines to 1 and from 7 lines to 1.
+
 ### The crate table was being read twice
 
 Two different reads look at the returnable-packaging table:
