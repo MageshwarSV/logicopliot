@@ -3,7 +3,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, field_validator
 
-from app.models.mail_intake import INTAKE_MODES
+from app.models.mail_intake import INTAKE_MODES, SHIPMENT_TYPES
+
+
+def _shipment_type(v):
+    if v is not None and v not in SHIPMENT_TYPES:
+        raise ValueError(f"shipment type must be one of {SHIPMENT_TYPES}")
+    return v
 
 
 def _clean_list(v):
@@ -19,6 +25,7 @@ class IntakeSourceOut(BaseModel):
     email: str
     provider: str
     folder: str
+    shipment_type: str | None = None
     mode: str
     last_check_at: datetime | None
     check_every_minutes: int | None = None
@@ -40,9 +47,15 @@ class IntakeSourceIn(BaseModel):
     email: EmailStr
     app_password: str
     provider: str | None = None       # omitted = detect (Zoho every region, Gmail)
+    shipment_type: str                # Air Import | Air Export | Sea Import | Sea Export
     mode: str = "watch"               # watch | on | paused
     check_every_minutes: int | None = None
     start_from: datetime | None = None    # None = from the first check
+
+    @field_validator("shipment_type")
+    @classmethod
+    def _st(cls, v):
+        return _shipment_type(v)
 
     @field_validator("mode")
     @classmethod
@@ -67,6 +80,12 @@ class IntakeSourceUpdate(BaseModel):
     check_every_minutes: int | None = None   # one of CHECK_EVERY_CHOICES; 0 = back to the server's default
     start_from: datetime | None = None       # read from this moment (again); send null-like via clear_start
     clear_start: bool = False                # true = no start time (from the next check on)
+    shipment_type: str | None = None         # change it (the active rules must already fit the new type)
+
+    @field_validator("shipment_type")
+    @classmethod
+    def _st(cls, v):
+        return _shipment_type(v)
 
     @field_validator("check_every_minutes")
     @classmethod

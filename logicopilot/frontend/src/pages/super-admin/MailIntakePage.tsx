@@ -18,7 +18,6 @@ import { SectionHeading } from "../../components/ui/SectionHeading";
 import { Toggle } from "../../components/ui/Toggle";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as api from "../../api/mailIntake";
-import * as emailPullerApi from "../../api/emailPullerMailboxes";
 import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 
@@ -130,12 +129,13 @@ export function MailIntakePage() {
   const [logFilter, setLogFilter] = useState("");
   const [logQuery, setLogQuery] = useState("");
   const [logPeriod, setLogPeriod] = useState("today");
-  const [destinations, setDestinations] = useState<Awaited<ReturnType<typeof emailPullerApi.listMailboxes>>>([]);
+  const [destinations, setDestinations] = useState<api.IntakeDestination[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addEmail, setAddEmail] = useState("");
+  const [addType, setAddType] = useState("");
   const [addPassword, setAddPassword] = useState("");
   const [addMode, setAddMode] = useState<api.IntakeMode>("watch");
   const [addEvery, setAddEvery] = useState("0");
@@ -153,7 +153,10 @@ export function MailIntakePage() {
   const [recheckAt, setRecheckAt] = useState("");
 
   const selected = useMemo(() => sources.find((s) => s.id === selectedId) ?? null, [sources, selectedId]);
-  const tenantDestinations = destinations.filter((d) => d.tenant_id === selected?.tenant_id);
+  // A rule offers only the Cargora mailboxes of the source's shipment type (all of the customer's for an older source).
+  const tenantDestinations = destinations.filter((d) => d.tenant_id === selected?.tenant_id
+    && (!selected?.shipment_type || d.shipment_type === selected.shipment_type));
+  const addDestinations = destinations.filter((d) => d.tenant_id === addTenantId && !!addType && d.shipment_type === addType);
   const visibleSources = sources.filter((s) => (!tenantId || s.tenant_id === tenantId)
     && (!search.trim() || `${s.email} ${s.tenant_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
 
@@ -168,7 +171,7 @@ export function MailIntakePage() {
       setTenants(t);
       if (t.length) setAddTenantId(t.find((x) => x.name.toLowerCase().startsWith("4s"))?.id ?? t[0].id);
     }).catch((e) => setError(errText(e)));
-    emailPullerApi.listMailboxes().then(setDestinations).catch(() => setDestinations([]));
+    api.listDestinations().then(setDestinations).catch(() => setDestinations([]));
     api.getSwitch().then(setMaster).catch(() => setMaster(null));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -225,9 +228,9 @@ export function MailIntakePage() {
     e.preventDefault();
     await run("add", async () => {
       const s = await api.addSource(addTenantId, addEmail.trim(), addPassword, {
-        mode: addMode === "on" ? "watch" : addMode, check_every_minutes: Number(addEvery),
+        shipment_type: addType, mode: addMode === "on" ? "watch" : addMode, check_every_minutes: Number(addEvery),
         start_from: addStart ? new Date(addStart).toISOString() : null });
-      setAddOpen(false); setAddEmail(""); setAddPassword(""); setAddMode("watch"); setAddEvery("0"); setAddStart("");
+      setAddOpen(false); setAddEmail(""); setAddType(""); setAddPassword(""); setAddMode("watch"); setAddEvery("0"); setAddStart("");
       await loadSources();
       setNotice(`${s.email} added in Watch only. Open it from the table to add its rules, check Email Preview, then approve forwarding.`);
     });
@@ -317,7 +320,7 @@ export function MailIntakePage() {
     { header: "Customer mailbox", render: (s) => (
       <span className="block">
         <span className="flex items-center gap-1.5 font-semibold text-brand-700">{s.email}<ExternalLink className="h-3.5 w-3.5 text-slate-400" /></span>
-        <span className="block text-xs text-slate-500">{s.tenant_name ?? "—"}</span>
+        <span className="block text-xs text-slate-500">{s.tenant_name ?? "—"}{s.shipment_type ? ` · ${s.shipment_type}` : ""}</span>
       </span>) },
     { header: "Status", render: (s) => (
       <span className="flex flex-col items-start gap-1">
@@ -485,6 +488,14 @@ export function MailIntakePage() {
             {tab === "config" && (
               <div className="flex flex-col gap-5">
                 <Block title="Email accounts" icon={<Mail />}>
+                  <div className="mb-4 max-w-sm">
+                    <Select label="Shipment type of this mailbox" value={selected.shipment_type ?? ""} disabled={busy === "type"}
+                      onChange={(e) => { const v = e.target.value; if (v) run("type", async () => { await api.updateSource(selected.id, { shipment_type: v }); await loadSources(); }); }}>
+                      {!selected.shipment_type && <option value="">Not set - choose one</option>}
+                      {api.SHIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    </Select>
+                    <p className="mt-1 text-xs text-slate-500">Rules forward only to the Cargora mailbox whose template has this shipment type.</p>
+                  </div>
                   <div className="grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
                     <div>
                       <p className="mb-1.5 text-sm font-medium text-slate-700">Source email (customer pre-alerts)</p>
@@ -578,7 +589,9 @@ export function MailIntakePage() {
                   <p className="text-sm text-slate-600">Which mails are forwarded, and where. Rules are checked in order; the first match wins. Changing a rule of an active mailbox needs a new approval.</p>
                   <Button size="sm" onClick={() => openRule()} disabled={!tenantDestinations.length}><Plus className="h-4 w-4" /> Add rule</Button>
                 </div>
-                {!tenantDestinations.length && <Alert>This customer has no Cargora mailbox yet - connect one on the Email Puller page first.</Alert>}
+                {!tenantDestinations.length && <Alert>{selected.shipment_type
+                  ? `This customer has no Cargora mailbox with a ${selected.shipment_type} template yet - connect one on the Email Puller page first.`
+                  : "This customer has no Cargora mailbox yet - connect one on the Email Puller page first."}</Alert>}
                 <DataTable columns={ruleColumns} rows={rules} keyFor={(r) => r.id}
                   emptyMessage="No rule yet - nothing will be forwarded. Add one per customer and shipment type (e.g. Nokia - Air Import)." />
               </div>
@@ -689,9 +702,23 @@ export function MailIntakePage() {
 
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add mail intake" maxWidth="max-w-2xl">
         <form className="flex flex-col gap-4" onSubmit={handleAdd}>
-          <Select label="Customer" value={addTenantId} onChange={(e) => setAddTenantId(e.target.value)}>
-            {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </Select>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Select label="Customer" value={addTenantId} onChange={(e) => setAddTenantId(e.target.value)}>
+              {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </Select>
+            <Select label="Shipment type" value={addType} onChange={(e) => setAddType(e.target.value)} required>
+              <option value="">Choose…</option>
+              {api.SHIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </Select>
+          </div>
+          {addType && (addDestinations.length ? (
+            <p className="-mt-2 flex flex-wrap items-center gap-1.5 text-sm text-slate-600">
+              <ArrowRight className="h-4 w-4 text-slate-400" /> {addType} mail goes to
+              {addDestinations.map((d) => <span key={d.id} className="font-medium text-ink">{d.email}{d.group_name ? ` (${d.group_name})` : ""}</span>)}
+            </p>
+          ) : (
+            <Alert>No Cargora mailbox with a {addType} template for this customer yet - connect one on the Email Puller page before adding rules.</Alert>
+          ))}
           <Input label="Customer's mailbox (source)" type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="airimport@company.com" required />
           <Input label="App password" type="text" value={addPassword} onChange={(e) => setAddPassword(e.target.value)} placeholder="App password from Zoho / Google" required />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

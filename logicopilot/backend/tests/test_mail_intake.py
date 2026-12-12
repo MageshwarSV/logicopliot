@@ -213,10 +213,52 @@ def test_api_super_admin_only_and_rules(client, db_session, setup, monkeypatch):
     assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"mode": "loud"}).status_code == 422
     # Cargora's own mailbox cannot be a source
     monkeypatch.setattr("app.api.v1.users._detect_and_verify_mailbox", lambda e, p: ("zoho", "imap.zoho.in"))
-    own = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "cargora.airimport@4s.com", "app_password": "x"})
+    own = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "cargora.airimport@4s.com", "app_password": "x",
+                                                           "shipment_type": "Air Import"})
     assert own.status_code == 400
-    new = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "importdocs@4s.com", "app_password": "abcd efgh"})
-    assert new.status_code == 201 and new.json()["mode"] == "watch"
+    # the shipment type is asked for
+    no_type = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "importdocs@4s.com", "app_password": "abcd efgh"})
+    assert no_type.status_code == 422
+    new = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "importdocs@4s.com", "app_password": "abcd efgh",
+                                                           "shipment_type": "Air Import"})
+    assert new.status_code == 201 and new.json()["mode"] == "watch" and new.json()["shipment_type"] == "Air Import"
+
+
+def test_rules_forward_only_to_the_mailbox_of_the_sources_shipment_type(client, db_session, setup):
+    """2026-12-12: one customer mailbox = one shipment type; a rule may only copy into the Cargora
+    mailbox whose template has that shipment type, and the destinations list says which is which."""
+    from app.models.template_group import TemplateGroup
+
+    t, air_box, src = setup
+    air = TemplateGroup(tenant_id=t.id, name="4S - Air Import", status="approved", mode="Air Import")
+    sea = TemplateGroup(tenant_id=t.id, name="4S - Sea Export", status="approved", mode="Sea Export")
+    db_session.add_all([air, sea])
+    db_session.flush()
+    air_box.group_id = air.id
+    sea_box = ConnectedMailbox(provider="zoho", email="cargora.seaexport@4s.com", host="imap.zoho.in",
+                               app_password_encrypted=encrypt_secret("x"), tenant_id=t.id, group_id=sea.id)
+    bare_box = ConnectedMailbox(provider="zoho", email="cargora.other@4s.com", host="imap.zoho.in",
+                                app_password_encrypted=encrypt_secret("x"), tenant_id=t.id)
+    db_session.add_all([sea_box, bare_box])
+    src.shipment_type = "Air Import"
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa@example.com")
+    assert login(client, "sa@example.com").status_code == 200
+
+    dests = {d["email"]: d for d in client.get("/api/v1/mail-intake/destinations", params={"tenant_id": t.id}).json()}
+    assert dests["cargora.seaexport@4s.com"]["shipment_type"] == "Sea Export"
+    assert dests["cargora.airimport@4s.com"]["group_name"] == "4S - Air Import"
+    assert dests["cargora.other@4s.com"]["shipment_type"] is None
+
+    rule = {"source_id": src.id, "name": "Nokia", "any_of": ["PRE ALERT"]}
+    wrong = client.post("/api/v1/mail-intake/rules", json={**rule, "destination_mailbox_id": sea_box.id})
+    assert wrong.status_code == 400 and "Sea Export" in wrong.json()["detail"]
+    assert client.post("/api/v1/mail-intake/rules", json={**rule, "destination_mailbox_id": bare_box.id}).status_code == 400
+    assert client.post("/api/v1/mail-intake/rules", json={**rule, "destination_mailbox_id": air_box.id}).status_code == 201
+    # the type cannot change while active rules forward to the old one
+    assert client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"shipment_type": "Sea Export"}).status_code == 400
+    db_session.expire_all()
+    assert db_session.get(MailIntakeSource, src.id).shipment_type == "Air Import"
 
 
 def test_api_refuses_other_roles(client, db_session, setup):

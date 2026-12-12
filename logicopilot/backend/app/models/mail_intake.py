@@ -16,10 +16,14 @@ from datetime import datetime
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.modes import MODES
 from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 INTAKE_MODES = ("watch", "on", "paused")
+# One customer mailbox carries one shipment type (airimport@ = Air Import) - its rules forward only to the
+# Cargora mailbox whose template has that shipment type (TemplateGroup.mode).
+SHIPMENT_TYPES = tuple(MODES)
 # How often a customer mailbox can be checked, in minutes (Super Admin > Mail intake, per mailbox).
 CHECK_EVERY_CHOICES = (1, 3, 5, 10, 15, 30, 60)
 # Attachment kinds a rule can ask for, and the file endings that count as each.
@@ -38,6 +42,9 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     host: Mapped[str] = mapped_column(String(255), nullable=False)           # the IMAP host the login worked on
     app_password_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     folder: Mapped[str] = mapped_column(String(255), nullable=False, default="INBOX")
+    # Air Import / Air Export / Sea Import / Sea Export (SHIPMENT_TYPES): the rules may only copy into a
+    # Cargora mailbox whose template has this shipment type. None = a source added before 2026-12-12.
+    shipment_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # watch: decide and log, copy nothing (every new rule starts here) / on: copy / paused: not read
     mode: Mapped[str] = mapped_column(String(10), nullable=False, default="watch")
     # Where reading got to: the IMAP UID of the last mail looked at, and the folder's UIDVALIDITY

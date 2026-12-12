@@ -17,12 +17,18 @@ automatically, so every one becomes a job.
 ## What it does
 1. A **source** is the customer's own mailbox (e.g. `airimport@4slogistics.com`), added in
    **Super Admin > Mail intake** with its app password (tested on the spot, stored encrypted).
+   Each source carries **one shipment type** (Air Import, Air Export, Sea Import, Sea Export), chosen in
+   the Add dialog, which then shows the Cargora mailbox that type's mail goes to. Its rules can only copy
+   into a Cargora mailbox whose **template** has that shipment type (the template is set per Cargora mailbox
+   on the Email Puller page), and a new rule picks that mailbox by default. The type can be changed on the
+   mailbox's Configuration tab only while no active rule forwards to another type. Sources added before
+   12 Dec 2026 got their type from the templates their rules already used.
 2. Every few minutes the new mail in its Inbox is read - **headers only, read-only**: nothing is ever
    marked read, moved, deleted or sent from the customer's mailbox.
 3. **Rules** decide which mails go where - plain words, no AI:
    - *Subject must contain* (all of them), *any of* (at least one), *never if* (none of them),
    - *only these senders* / *never these senders* (part of the From address),
-   - *copy into*: one of the customer's Cargora mailboxes from the Email Puller page.
+   - *copy into*: the customer's Cargora mailbox of the source's shipment type (Email Puller page).
    Upper/lower case and extra spaces are ignored. Rules are checked in *order*; the first match wins.
 4. A matching mail is **copied unchanged** (original sender and attachments) into the Cargora mailbox,
    **unread and dated now** - the email puller reads today's unread mail and makes the job as before.
