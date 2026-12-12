@@ -440,7 +440,7 @@ export function AppShell({
           </svg>
         )}
         <div className={`relative pb-2 pt-4 ${compact ? "px-[17px]" : "px-5"}`}>
-          <BrandLogo dark={dark} size={dark ? 38 : 52} />
+          <BrandLogo dark={dark} size={dark ? 28 : 38} />
           {dark && (
             <span className="sb-hide mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">
               {portalLabel ?? PORTAL_LABEL[portal]}

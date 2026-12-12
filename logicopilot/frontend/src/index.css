@@ -9,36 +9,51 @@
   --font-sans: "Inter Variable", "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
 
   /* ---- Cargora design tokens (docs/knowledge/design/design-system.md) ------------------
-     Colours come from the Cargora logo. Use these names, never a hex code in a className.
-     brand  = primary (buttons, links, active tab)     cyan   = secondary
+     Colours come from the Cargora AI brand palette (12 Dec 2026): navy #09153a, blue #2c65eb,
+     cyan #5bc5e4, orange #f09035, yellow #f6c549. Use these names, never a hex code in a className.
+     Keep navy and blue dominant; cyan for technology accents, orange (and sun) for growth highlights.
+     brand  = primary (buttons, links, active tab)     cyan   = technology accents
      accent = highlight / important action (orange)    ink    = headings (logo navy)
+     sun    = yellow, small highlights only
      Status keeps emerald (success), amber (warning), rose (error), violet (info).
      portal-* = the sidebar colour of each portal (SaaS Admin can change them, Step 3). */
-  --color-brand-50: #eef4ff;
-  --color-brand-100: #dbe7ff;
-  --color-brand-200: #bcd3ff;
-  --color-brand-300: #8eb5ff;
-  --color-brand-400: #5a8dff;
-  --color-brand-500: #2f6bff;
-  --color-brand-600: #0a5bf5;
-  --color-brand-700: #0848c4;
-  --color-brand-800: #0c3a99;
-  --color-brand-900: #0f2f75;
+  --color-brand-50: #f4f7fe;
+  --color-brand-100: #e6edfd;
+  --color-brand-200: #c8d7fa;
+  --color-brand-300: #a0baf6;
+  --color-brand-400: #7096f1;
+  --color-brand-500: #4c7cee;
+  --color-brand-600: #2c65eb;
+  --color-brand-700: #2555c8;
+  --color-brand-800: #1a3d92;
+  --color-brand-900: #10255d;
 
-  --color-accent-50: #fff4ec;
-  --color-accent-100: #ffe4d0;
-  --color-accent-200: #ffc59c;
-  --color-accent-300: #ff9f5e;
-  --color-accent-400: #fb8126;
-  --color-accent-500: #f86800;
-  --color-accent-600: #db5800;
-  --color-accent-700: #b54800;
+  --color-accent-50: #fef6ee;
+  --color-accent-100: #fde9d6;
+  --color-accent-200: #fbd0aa;
+  --color-accent-300: #f7b274;
+  --color-accent-400: #f49f52;
+  --color-accent-500: #f09035;
+  --color-accent-600: #d9741c;
+  --color-accent-700: #b35a12;
+  --color-accent-800: #8a4510;
+  --color-accent-900: #6b3510;
 
-  --color-ink: #0b1b3f;
+  /* sun = the logo's yellow, for small growth highlights only (never text on white) */
+  --color-sun-50: #fefaeb;
+  --color-sun-100: #fdf1c9;
+  --color-sun-200: #fbe49a;
+  --color-sun-300: #f9d872;
+  --color-sun-400: #f8ce5c;
+  --color-sun-500: #f6c549;
+  --color-sun-600: #dba52a;
+  --color-sun-700: #b5821c;
+
+  --color-ink: #09153a;
 
   --color-portal-saas: #0a4fd6;
   --color-portal-tenant: #0f1b3d;
-  --color-portal-operations: #3730a3;
+  --color-portal-operations: #09153a;
   --color-portal-finance: #166534;
   --color-portal-support: #3b4a6b;
   --color-portal-product: #5b21b6;
@@ -147,16 +162,16 @@
   --color-orange-900: #7c2d12;
   --color-orange-950: #431407;
 
-  --color-cyan-50: #e6f8ff;
-  --color-cyan-100: #c6efff;
-  --color-cyan-200: #94e2fe;
-  --color-cyan-300: #57d0fc;
-  --color-cyan-400: #1fbdf9;
-  --color-cyan-500: #00b0f8;
-  --color-cyan-600: #008fd1;
-  --color-cyan-700: #0072a8;
-  --color-cyan-800: #005a85;
-  --color-cyan-900: #003f5e;
+  --color-cyan-50: #effafd;
+  --color-cyan-100: #d9f2f9;
+  --color-cyan-200: #b4e5f3;
+  --color-cyan-300: #8cd7ec;
+  --color-cyan-400: #72cee8;
+  --color-cyan-500: #5bc5e4;
+  --color-cyan-600: #1f95bd;
+  --color-cyan-700: #17769a;
+  --color-cyan-800: #145e7a;
+  --color-cyan-900: #10465c;
 
   --color-sky-50: #f0f9ff;
   --color-sky-100: #e0f2fe;

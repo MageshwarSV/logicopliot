@@ -32,7 +32,7 @@ lighter shade of the portal colour; a page with its own rail (the job screen) ke
 |---|---|---|---|
 | SaaS Admin | Super Admin | Brand Blue | `portal-saas` |
 | Tenant Admin | Tenant Admin | Dark Navy | `portal-tenant` |
-| Operations | Gate Keeper 1, Gate Keeper 2, Manager, Admin; a Tenant Admin's Jobs tab | Indigo | `portal-operations` |
+| Operations | Gate Keeper 1, Gate Keeper 2, Manager, Admin; a Tenant Admin's Jobs tab | Cargora Navy | `portal-operations` |
 | Finance | SaaS Finance | Green | `portal-finance` |
 | Support | Production Support | Slate Blue | `portal-support` |
 | Product | Skill Studio, Knowledge Hub | Purple | `portal-product` |
@@ -58,11 +58,18 @@ lighter shade of the portal colour; a page with its own rail (the job screen) ke
 ## Colours (tokens in `frontend/src/index.css`)
 Never write a hex code or an arbitrary colour in a className - use the token names.
 
+The Cargora AI brand palette (12 Dec 2026): navy `#09153A` (`ink`), blue `#2C65EB` (`brand-600`), cyan
+`#5BC5E4` (`cyan-500`), orange `#F09035` (`accent-500`), yellow `#F6C549` (`sun-500`). Keep navy and blue
+dominant, cyan for technology accents, orange and yellow for growth highlights, and generous white space.
+One central set of colours for the website, the portals and the phone apps: nobody invents a new shade
+of blue or orange for one page.
+
 | Use | Token |
 |---|---|
 | Primary - main buttons, links, active tab, focus ring | `brand-600` (hover `brand-700`, tint `brand-50`) |
-| Secondary - charts, info highlights | `cyan-500` |
+| Technology accents - charts, AI highlights | `cyan-500` |
 | Highlight - the one important action on a page, "new" | `accent-500` (orange) |
+| Growth highlight - small badges, never text on white | `sun-500` (yellow) |
 | Headings | `ink` |
 | Body text / muted text | `slate-700` / `slate-500` |
 | Borders / dividers | `slate-200` |
@@ -72,7 +79,7 @@ Never write a hex code or an arbitrary colour in a className - use the token nam
 | Error | `rose-600` on `rose-50` |
 | Info / duplicate | `violet-600` on `violet-50` |
 
-Indigo and violet are **not** primary colours any more (indigo is only the Operations sidebar).
+Indigo and violet are **not** primary colours any more.
 
 ### Fixed status colours
 | Status | Colour |
@@ -119,7 +126,7 @@ everywhere. See them all live: **SaaS Admin > Platform Settings > Design System*
 | Form field | `ui/Input`, `ui/Select`, `ui/Textarea` (in `Input.tsx`) | label above, error below in rose; Textarea takes a grey `hint` below |
 | Pop-up | `ui/Modal` | buttons bottom-right, primary (or danger) last |
 | Empty page / card | `ui/EmptyState` | icon, title, one line why, one action |
-| Logo | `BrandLogo` | from `src/brand.ts` + `public/brand/` only. Current logo (12 Dec 2026): the blue-orange hexagon "C" with "Cargora AI" and the tagline "An AI Customs Clearance Workforce" |
+| Logo | `BrandLogo` | from `src/brand.ts` + `public/brand/` only. Current logo (12 Dec 2026): three slanted bars (cyan-blue, blue, orange-yellow) with "Cargora AI" ("AI" in blue); tagline "Accuracy. Speed. Scale.". The picture is wide (about 5 x its height) - keep its height small (sidebar 38 px) |
 
 ## Icons - Lucide only
 - `lucide-react`, size 16 (inline, buttons) or 20 (menus, headings), stroke 1.75.

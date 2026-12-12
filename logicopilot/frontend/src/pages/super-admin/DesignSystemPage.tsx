@@ -108,17 +108,18 @@ export function DesignSystemPage() {
 
         <Block title="Logo" code="BrandLogo · src/brand.ts">
           <div className="flex flex-wrap items-center gap-8">
-            <BrandLogo size={56} />
-            <span className="rounded-xl bg-portal-tenant px-5 py-4"><BrandLogo dark size={36} sub="Tenant Admin" /></span>
+            <BrandLogo size={44} />
+            <span className="rounded-xl bg-portal-tenant px-5 py-4"><BrandLogo dark size={30} sub="Tenant Admin" /></span>
           </div>
         </Block>
 
         <Block title="Colours" code="index.css @theme">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Swatch cls="bg-brand-600" name="Primary - brand-600" hex="#0A5BF5" />
-            <Swatch cls="bg-cyan-500" name="Secondary - cyan-500" hex="#00B0F8" />
-            <Swatch cls="bg-accent-500" name="Highlight - accent-500" hex="#F86800" />
-            <Swatch cls="bg-ink" name="Headings - ink" hex="#0B1B3F" />
+            <Swatch cls="bg-brand-600" name="Primary - brand-600" hex="#2C65EB" />
+            <Swatch cls="bg-cyan-500" name="Technology accent - cyan-500" hex="#5BC5E4" />
+            <Swatch cls="bg-accent-500" name="Highlight - accent-500" hex="#F09035" />
+            <Swatch cls="bg-ink" name="Headings - ink" hex="#09153A" />
+            <Swatch cls="bg-sun-500" name="Growth highlight - sun-500" hex="#F6C549" />
             <Swatch cls="bg-emerald-600" name="Success - emerald-600" hex="#059669" />
             <Swatch cls="bg-amber-500" name="Warning - amber" hex="#F59E0B" />
             <Swatch cls="bg-rose-600" name="Error - rose-600" hex="#E11D48" />
@@ -128,7 +129,7 @@ export function DesignSystemPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Swatch cls="bg-portal-saas" name="SaaS Admin" hex="Brand Blue" />
             <Swatch cls="bg-portal-tenant" name="Tenant Admin" hex="Dark Navy" />
-            <Swatch cls="bg-portal-operations" name="Operations" hex="Indigo" />
+            <Swatch cls="bg-portal-operations" name="Operations" hex="Cargora Navy" />
             <Swatch cls="bg-portal-finance" name="Finance" hex="Green" />
             <Swatch cls="bg-portal-support" name="Support" hex="Slate Blue" />
             <Swatch cls="bg-portal-product" name="Product / Skill Studio" hex="Purple" />

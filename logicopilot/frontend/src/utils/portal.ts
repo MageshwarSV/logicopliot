@@ -12,7 +12,7 @@ export const PORTAL_LABEL: Record<Portal, string> = {
 };
 
 export const PORTAL_DEFAULT: Record<Portal, string> = {
-  saas: "#0a4fd6", tenant: "#0f1b3d", operations: "#3730a3", finance: "#166534",
+  saas: "#0a4fd6", tenant: "#0f1b3d", operations: "#09153a", finance: "#166534",
   support: "#3b4a6b", product: "#5b21b6", sales: "#0b2a5e",
 };
 
