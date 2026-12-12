@@ -26,6 +26,11 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
 - Platform plan prices on the page are the standard ones in Billing (`PLATFORM_PLANS`) - change both
   together. Per-page rates are shown as "Ask for a quote" until they are agreed.
 - The ERP block (Works with your existing ERP) sits in the hero, right under the subtitle; "Who can use" names Customs House Agents only.
+- The hero (12 Dec 2026): the message on the left (headline, three points, Book a 30-minute demo, See how it
+  works); on the right the flow Pre-alert email > AI processing > Post to your ERP > Client checklist, a drawn
+  Jobs screen (sample values, no real customer names), a "Just 10 minutes" badge and Speed / Accuracy / Higher
+  profits; under it the "Works with your existing ERP" line and the 4S Live chip. The ERP detail (No API
+  required / API integration) is its own section right after the hero (`#erp`).
 - Since 12 Dec 2026 the before / after, Cargora AI Intelligence (smart checks), product description, advanced
   features, Skills and Business Impact sections follow the brand slides: navy headings with the key words in
   blue and an orange underline, each before / after table with an icon per row, tinted Before (rose) and

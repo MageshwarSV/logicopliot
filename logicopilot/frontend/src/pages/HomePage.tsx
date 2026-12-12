@@ -1,4 +1,4 @@
-import { useEffect, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, type ComponentType, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -6,7 +6,6 @@ import {
   MapPin,
   ArrowRight,
   BarChart3,
-  Bell,
   Bot,
   Brain,
   Briefcase,
@@ -17,7 +16,6 @@ import {
   Database,
   FileText,
   Globe,
-  Home,
   IndianRupee,
   KeyRound,
   Layers,
@@ -35,7 +33,6 @@ import {
   ShieldCheck,
   Ship,
   Sparkles,
-  ThumbsUp,
   Trash2,
   TrendingUp,
   UserCheck,
@@ -214,84 +211,58 @@ function SectionTitle({ Icon, title, sub }: { Icon: Icon; title: ReactNode; sub?
   );
 }
 
-// An illustration of the product drawn with page elements: sample values, not a screenshot.
-function ProductWindow() {
-  const stats: { Icon: Icon; n: string; label: string; tone: string }[] = [
-    { Icon: Briefcase, n: "42", label: "New jobs", tone: "text-brand-600 bg-brand-50" },
-    { Icon: UserCheck, n: "28", label: "To approve", tone: "text-amber-600 bg-amber-50" },
-    { Icon: CheckCircle2, n: "66", label: "ERP submitted", tone: "text-emerald-600 bg-emerald-50" },
-    { Icon: AlertTriangle, n: "7", label: "Alerts", tone: "text-rose-600 bg-rose-50" },
-  ];
-  const jobs: { no: string; Icon: Icon; mode: string; ref: string; who: string; status: string; tone: string }[] = [
-    { no: "CJ-14872", Icon: Ship, mode: "Sea Import", ref: "BL MSKU 4471203", who: "ABC Industries", status: "Checklist ready", tone: "bg-amber-50 text-amber-700 ring-amber-200" },
-    { no: "CJ-14871", Icon: Plane, mode: "Air Import", ref: "HAWB 4711987", who: "Global Traders", status: "ERP submitted", tone: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-    { no: "CJ-14870", Icon: Ship, mode: "Sea Import", ref: "BL TGHU 8812045", who: "Prime Components", status: "Documents checked", tone: "bg-brand-50 text-brand-700 ring-brand-200" },
-    { no: "CJ-14869", Icon: Plane, mode: "Air Export", ref: "INV EX-014838", who: "Southern Exports", status: "Approved", tone: "bg-cyan-50 text-cyan-700 ring-cyan-200" },
-  ];
-  const menu: { Icon: Icon; label: string }[] = [
-    { Icon: Home, label: "Dashboard" },
-    { Icon: Briefcase, label: "Jobs" },
-    { Icon: Brain, label: "Skills" },
-    { Icon: Bell, label: "Alerts" },
-    { Icon: BarChart3, label: "Insights" },
-    { Icon: Database, label: "Masters" },
+const HERO_FLOW: { Icon: Icon; label: string }[] = [
+  { Icon: Mail, label: "Pre-alert email" },
+  { Icon: Bot, label: "AI processing & data extraction" },
+  { Icon: Monitor, label: "Post to your ERP" },
+  { Icon: ListChecks, label: "Client checklist" },
+];
+
+// An illustration of the Jobs screen drawn with page elements: sample values, not a screenshot
+// (and no real customer names).
+function JobsWindow() {
+  const menu: [Icon, string][] = [[Briefcase, "Jobs"], [FileText, "Missing documents"], [Monitor, "ERP submitted"], [CheckCircle2, "ERP verified"], [Brain, "AI Skills"]];
+  const jobs: { no: string; who: string; Icon: Icon; mode: string; status: string; tone: string }[] = [
+    { no: "CJ-78456", who: "ABC Ltd", Icon: Plane, mode: "Air Import", status: "Ready for review", tone: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
+    { no: "CJ-78455", who: "Zen Traders", Icon: Ship, mode: "Sea Import", status: "Ready for review", tone: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
+    { no: "CJ-78454", who: "Prime Co", Icon: Plane, mode: "Air Import", status: "AI processing", tone: "bg-accent-50 text-accent-700 ring-accent-200" },
+    { no: "CJ-78453", who: "Sun Exports", Icon: Ship, mode: "Sea Export", status: "ERP submitted", tone: "bg-brand-50 text-brand-700 ring-brand-200" },
   ];
   return (
-    <div className="overflow-hidden rounded-2xl bg-white shadow-2xl shadow-brand-900/20 ring-1 ring-slate-900/10" aria-hidden>
-      <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
-        <span className="h-3 w-3 rounded-full bg-rose-300" />
-        <span className="h-3 w-3 rounded-full bg-amber-300" />
-        <span className="h-3 w-3 rounded-full bg-emerald-300" />
-        <span className="ml-3 rounded-md bg-white px-3 py-0.5 text-xs text-slate-400 ring-1 ring-slate-200">cargora.axioralabs.ai</span>
-      </div>
+    <div className="overflow-hidden rounded-2xl border-[6px] border-ink bg-white shadow-2xl shadow-brand-900/25" aria-hidden>
       <div className="flex text-left">
-        <div className="hidden w-44 shrink-0 flex-col gap-1 bg-ink p-3 text-white/75 md:flex">
-          <p className="mb-3 flex items-center gap-2 px-2 pt-1 text-sm font-bold text-white"><Sparkles className="h-4 w-4 text-accent-300" /> Cargora AI</p>
-          {menu.map(({ Icon, label }, i) => (
-            <span key={label} className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm ${i === 0 ? "bg-white/10 text-white" : ""}`}>
-              <Icon className="h-4 w-4" /> {label}
+        <div className="hidden w-36 shrink-0 flex-col gap-1 bg-ink p-3 text-white/75 sm:flex">
+          <p className="mb-2 px-2 pt-1 text-sm font-bold text-white">Cargora <span className="text-brand-400">AI</span></p>
+          {menu.map(([I, label], i) => (
+            <span key={label} className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs ${i === 0 ? "bg-brand-600 text-white" : ""}`}>
+              <I className="h-3.5 w-3.5" /> {label}
             </span>
           ))}
         </div>
-        <div className="min-w-0 flex-1 bg-slate-50/60 p-4 sm:p-5">
-          <div className="flex items-center justify-between">
-            <p className="text-base font-semibold text-ink">Operations overview</p>
-            <span className="rounded-md bg-white px-2.5 py-1 text-xs text-slate-500 ring-1 ring-slate-200">All shipment types</span>
+        <div className="min-w-0 flex-1 bg-slate-50/60 p-4">
+          <div className="flex items-center gap-3 sm:pr-20">
+            <p className="text-lg font-bold text-ink">Jobs</p>
+            <span className="flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" /> Live</span>
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {stats.map(({ Icon, n, label, tone }) => (
-              <div key={label} className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
-                <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${tone}`}><Icon className="h-4 w-4" /></span>
-                <p className="mt-2 text-xl font-bold text-ink">{n}</p>
-                <p className="text-xs text-slate-500">{label}</p>
-              </div>
-            ))}
+          <div className="mt-3 flex flex-wrap gap-1.5 text-xs font-semibold sm:pr-16">
+            <span className="rounded-full bg-brand-600 px-2.5 py-1 text-white">All jobs (204)</span>
+            <span className="rounded-full bg-white px-2.5 py-1 text-slate-600 ring-1 ring-slate-200">AI completed (47)</span>
+            <span className="rounded-full bg-white px-2.5 py-1 text-slate-600 ring-1 ring-slate-200">Needs review (157)</span>
           </div>
-          <div className="mt-4 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
-            <p className="border-b border-slate-100 px-4 py-2.5 text-sm font-semibold text-ink">Recent jobs</p>
-            {jobs.map(({ no, Icon, mode, ref, who, status, tone }) => (
-              <div key={no} className="grid grid-cols-[5rem_1fr_auto] items-center gap-3 border-b border-slate-100 px-4 py-2.5 text-xs text-slate-600 last:border-0 lg:grid-cols-[5rem_7rem_7.5rem_1fr_auto]">
+          <div className="mt-3 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+            <div className="grid grid-cols-[4.5rem_1fr_auto] gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-500 md:grid-cols-[4.5rem_1fr_6rem_auto]">
+              <span>Job no.</span><span>Client</span><span className="hidden md:block">Shipment</span><span>Status</span>
+            </div>
+            {jobs.map(({ no, who, Icon: I, mode, status, tone }) => (
+              <div key={no} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-600 last:border-0 md:grid-cols-[4.5rem_1fr_6rem_auto]">
                 <span className="font-semibold text-ink">{no}</span>
-                <span className="flex items-center gap-1.5"><Icon className="h-3.5 w-3.5 text-brand-600" />{mode}</span>
-                <span className="hidden lg:block">{ref}</span>
-                <span className="hidden truncate lg:block">{who}</span>
-                <span className={`rounded-full px-2 py-0.5 font-semibold ring-1 ${tone}`}>{status}</span>
+                <span className="truncate">{who}</span>
+                <span className="hidden items-center gap-1 md:flex"><I className="h-3.5 w-3.5 text-brand-600" />{mode}</span>
+                <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${tone}`}>{status}</span>
               </div>
             ))}
           </div>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function FloatCard({ className, Icon, tone, title, body }: { className: string; Icon: Icon; tone: string; title: string; body: string }) {
-  return (
-    <div className={`absolute hidden w-64 items-start gap-3 rounded-xl bg-white p-3.5 text-left shadow-xl shadow-brand-900/10 ring-1 ring-slate-200 lg:flex ${className}`} aria-hidden>
-      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${tone}`}><Icon className="h-5 w-5" /></span>
-      <div>
-        <p className="text-sm font-semibold text-ink">{title}</p>
-        <p className="text-xs text-slate-500">{body}</p>
       </div>
     </div>
   );
@@ -391,13 +362,11 @@ export function HomePage() {
   return (
     <div className="min-h-svh overflow-x-clip bg-white text-ink antialiased">
       {/* Top bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-4 px-5">
-          <div className="flex items-center gap-4">
-            <a href="/" aria-label="Cargora AI home" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex"><BrandLogo size={48} /></a>
-          </div>
-          <nav className="hidden items-center gap-0.5 text-sm font-medium text-slate-600 xl:flex">
-            {[["#compare", "How It Works"], ["#skills", "Cargora AI Skills"], ["#impact", "Business Impact"], ["#erp", "ERP Integration"], ["#pricing", "Pricing"], ["#story", "Customer Success"]].map(([href, label]) => (
+          <a href="/" aria-label="Cargora AI home" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex shrink-0"><BrandLogo size={40} /></a>
+          <nav className="hidden items-center gap-0.5 text-sm font-medium text-slate-700 xl:flex">
+            {[["#compare", "How It Works"], ["#skills", "AI Skills"], ["#smart", "Smart Checks"], ["#impact", "Business Impact"], ["#erp", "ERP Integration"], ["#pricing", "Pricing"], ["#story", "Customer Success"]].map(([href, label]) => (
               <a key={href} href={href} className="whitespace-nowrap rounded-lg px-2.5 py-2 hover:bg-slate-100 hover:text-ink">{label}</a>
             ))}
           </nav>
@@ -405,90 +374,136 @@ export function HomePage() {
             <Button variant="ghost" size="sm" onClick={() => navigate("/login")}>
               <LogIn className="h-4 w-4" /> Login
             </Button>
-            <Button size="sm" onClick={goDemo} className="hidden whitespace-nowrap sm:inline-flex">Book a demo</Button>
+            <span className="hidden sm:inline-flex"><Button size="sm" onClick={goDemo} className="whitespace-nowrap">Book a Demo</Button></span>
           </div>
         </div>
       </header>
 
       {/* 1. Hero */}
-      <section className="relative">
-        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--color-slate-200)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-slate-200)_1px,transparent_1px)] bg-[size:56px_56px] opacity-60 [mask-image:radial-gradient(ellipse_70%_55%_at_50%_0%,black,transparent)]" />
-        <div className="pointer-events-none absolute left-1/2 top-[-12rem] h-[34rem] w-[60rem] -translate-x-1/2 rounded-full bg-gradient-to-r from-brand-200 via-cyan-100 to-accent-100 opacity-60 blur-3xl" />
+      <section className="relative overflow-hidden bg-gradient-to-b from-brand-50 via-white to-white">
+        <div className="pointer-events-none absolute -right-40 -top-40 h-[36rem] w-[36rem] rounded-full bg-cyan-100 opacity-60 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-40 -right-20 h-[22rem] w-[30rem] rounded-full bg-accent-100 opacity-60 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-40 -left-40 h-[24rem] w-[32rem] rounded-full bg-brand-100 opacity-60 blur-3xl" />
 
-        <div className="relative mx-auto max-w-7xl px-5 pb-8 pt-16 text-center sm:pt-24">
-          <a href="#story" className="inline-flex items-center gap-2 rounded-full bg-white py-1 pl-1 pr-3 text-sm font-medium text-slate-700 shadow-sm ring-1 ring-slate-200 hover:ring-brand-300">
-            <span className="rounded-full bg-accent-500 px-2.5 py-0.5 text-xs font-bold text-white">Live</span>
-            At 4S Logistics, Chennai · 7,500+ shipment jobs a month
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </a>
-
-          <p className="mt-7 text-sm font-semibold uppercase tracking-widest text-brand-600">Cargora AI · An AI Customs Clearance Workforce</p>
-          <h1 className="mx-auto mt-3 max-w-4xl text-4xl font-extrabold tracking-tight text-ink sm:text-6xl sm:leading-[1.05]">
-            From pre-alert to client checklist in{" "}
-            <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">just 10 minutes.</span>
-          </h1>
-
-          <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-slate-600 sm:text-xl">
-            AI does the heavy lifting.{" "}
-            <span className="font-semibold text-ink">Your team reviews, approves and sends the checklist to the client.</span>
-          </p>
-
-          {/* ERP - right under the subtitle */}
-          <div id="erp" className="mx-auto mt-10 max-w-5xl scroll-mt-24 text-left">
-            <div className="text-center">
-              <span className="inline-flex items-center gap-2 rounded-full bg-accent-500 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-white shadow-md shadow-accent-500/30">
-                <Plug className="h-4 w-4" /> Works with your existing ERP
+        <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 pb-10 pt-12 sm:pt-16 lg:grid-cols-[1fr_1.15fr]">
+          {/* left: the message */}
+          <div>
+            <span className="inline-flex items-center gap-2 rounded-full bg-brand-100/70 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-brand-700 ring-1 ring-brand-200 sm:text-sm">
+              <Sparkles className="h-4 w-4" /> AI customs clearance workforce
+            </span>
+            <h1 className="mt-6 text-4xl font-extrabold tracking-tight text-ink sm:text-6xl sm:leading-[1.05]">
+              From pre-alert to client checklist in{" "}
+              <span className="relative inline-block text-brand-600">
+                just 10 minutes.
+                <span className="absolute -bottom-2 left-6 right-4 h-1.5 rounded-full bg-gradient-to-r from-accent-500 to-sun-500" aria-hidden />
               </span>
-              <p className="mt-4 text-2xl font-bold text-ink sm:text-3xl">Keep your ERP. Add Cargora AI's intelligence.</p>
-            </div>
-            <div className="mt-6 grid gap-4 md:grid-cols-2">
-              <div className="rounded-2xl bg-gradient-to-br from-brand-50 to-white p-6 ring-1 ring-brand-100">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white"><MousePointerClick className="h-5 w-5" /></span>
-                  <h3 className="text-xl font-bold text-ink">No API required</h3>
+            </h1>
+            <p className="mt-7 max-w-xl text-lg leading-relaxed text-slate-700 sm:text-xl">
+              AI does the heavy lifting. Your team reviews, approves and sends the checklist to the client.
+            </p>
+
+            <div className="mt-7 flex flex-wrap gap-x-6 gap-y-4">
+              {([[Zap, "More jobs,", "same team", "accent"], [Users, "Lower", "manual effort", "brand"], [Database, "Works with", "your ERP", "cyan"]] as const).map(([I, a, b, tone]) => (
+                <div key={b} className="flex items-center gap-3">
+                  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${TONE[tone].tile}`}><I className="h-6 w-6" /></span>
+                  <p className="text-sm font-bold leading-tight text-ink">{a}<br />{b}</p>
                 </div>
-                <p className="mt-3 text-slate-600">Cargora AI uses intelligent RPA to work with your existing ERP through its own screens, just like an operator.</p>
+              ))}
+            </div>
+
+            <div className="mt-9 flex flex-wrap gap-3">
+              <Button onClick={goDemo} className="h-12 px-6 text-base shadow-lg shadow-brand-600/25">
+                <CalendarCheck className="h-5 w-5" /> Book a 30-minute demo <ArrowRight className="h-5 w-5" />
+              </Button>
+              <Button variant="secondary" onClick={() => document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" })} className="h-12 px-6 text-base">
+                <Play className="h-5 w-5" /> See how it works
+              </Button>
+            </div>
+          </div>
+
+          {/* right: the flow and the product */}
+          <div className="relative">
+            <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] items-center gap-1 sm:gap-2" aria-label="Pre-alert email, AI processing, post to your ERP, client checklist">
+              {HERO_FLOW.map(({ Icon: I, label }, i) => (
+                <Fragment key={label}>
+                  {i > 0 && <ChevronsRight className="h-5 w-5 text-brand-600 sm:h-6 sm:w-6" aria-hidden />}
+                  <div className="flex h-full flex-col items-center gap-2 rounded-2xl bg-white px-2 py-3 text-center shadow-lg shadow-brand-900/10 ring-1 ring-brand-100">
+                    <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${i === 1 ? "bg-brand-600 text-white" : "bg-brand-50 text-brand-600"}`}><I className="h-6 w-6" /></span>
+                    <p className="text-xs font-bold leading-tight text-ink sm:text-sm">{label}</p>
+                  </div>
+                </Fragment>
+              ))}
+            </div>
+
+            <div className="relative mt-8 lg:pl-24">
+              <div className="absolute -left-4 top-6 z-10 hidden flex-col gap-3 lg:flex" aria-hidden>
+                {([[FileText, "Invoice"], [Layers, "Packing List"], [Ship, "BL"], [Paperclip, "Others"]] as const).map(([I, t], i) => (
+                  <span key={t} className={`flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-ink shadow-lg shadow-brand-900/10 ring-1 ring-slate-200 ${i % 2 ? "-rotate-3" : "rotate-3"}`}>
+                    <I className="h-4 w-4 text-brand-600" /> {t}
+                  </span>
+                ))}
               </div>
-              <div className="rounded-2xl bg-white p-6 ring-1 ring-slate-200">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700"><Plug className="h-5 w-5" /></span>
-                  <h3 className="text-xl font-bold text-ink">API integration</h3>
-                </div>
-                <p className="mt-3 text-slate-600">Connect Cargora AI directly with your ERP for seamless data exchange.</p>
+              <JobsWindow />
+              <div className="absolute -right-5 -top-12 hidden h-28 w-28 flex-col items-center justify-center rounded-full bg-white text-center shadow-xl shadow-accent-500/30 ring-[6px] ring-accent-500 sm:flex" aria-hidden>
+                <span className="text-sm font-bold italic text-ink">Just</span>
+                <span className="text-3xl font-extrabold leading-none text-accent-500">10</span>
+                <span className="text-sm font-bold italic text-ink">Minutes</span>
               </div>
             </div>
-            <p className="mt-5 text-center font-semibold text-ink">No ERP replacement. No major system changes. Just smarter operations with Cargora AI.</p>
-          </div>
 
-          <div className="mt-9 flex flex-wrap justify-center gap-3">
-            <Button onClick={goDemo} className="h-12 px-7 text-base">
-              <CalendarCheck className="h-5 w-5" /> Book a 30-minute demo
-            </Button>
-            <Button variant="secondary" onClick={() => document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" })} className="h-12 px-7 text-base">
-              <Play className="h-5 w-5" /> Before & after Cargora AI
-            </Button>
-          </div>
-
-          <div className="mt-6 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-slate-500">
-            {["More jobs, same team", "Works with your ERP", "No API needed", "Live in 7 days"].map((t) => (
-              <span key={t} className="flex items-center gap-1.5"><Check className="h-4 w-4 text-emerald-600" /> {t}</span>
-            ))}
-          </div>
-
-          <div className="relative mx-auto mt-16 max-w-5xl">
-            <div className="pointer-events-none absolute -inset-6 rounded-[2rem] bg-gradient-to-b from-brand-200/70 via-cyan-100/50 to-transparent blur-2xl" />
-            <div className="relative">
-              <ProductWindow />
-              <FloatCard className="-right-20 top-14" Icon={Bot} tone="bg-brand-50 text-brand-600" title="Checklist prepared by AI" body="CJ-14872 · 38 fields filled, 0 mismatches" />
-              <FloatCard className="-right-16 -bottom-8" Icon={ThumbsUp} tone="bg-emerald-50 text-emerald-600" title="Approved by operator" body="Checklist sent to the client" />
-              <FloatCard className="-left-24 bottom-8" Icon={Brain} tone="bg-accent-50 text-accent-500" title="Skill applied" body="Client's description format, Chennai branch" />
+            <div className="relative mt-6 grid gap-4 rounded-2xl bg-white/90 p-4 shadow-lg shadow-brand-900/10 ring-1 ring-brand-100 sm:grid-cols-3 sm:divide-x sm:divide-slate-200">
+              {([[Zap, "Speed", "Deliver customer checklists in minutes.", "text-accent-500"], [Target, "Accuracy", "Stop paying penalties.", "text-brand-600"], [BarChart3, "Higher profits", "More jobs. Same team.", "text-brand-600"]] as const).map(([I, t, b, c]) => (
+                <div key={t} className="flex items-center gap-3 sm:px-2">
+                  <I className={`h-8 w-8 shrink-0 ${c}`} />
+                  <div>
+                    <p className="whitespace-nowrap text-base font-extrabold leading-tight text-ink">{t}</p>
+                    <p className="text-sm text-slate-600">{b}</p>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
 
-        <p className="relative mx-auto max-w-7xl px-5 pb-16 pt-6 text-center text-sm text-slate-500">
-          Built for Customs House Agents (CHAs) · Air and Sea · Import and Export
-        </p>
+        <div className="relative mx-auto max-w-7xl px-5 pb-14">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-6 gap-y-3 rounded-2xl bg-white/90 px-5 py-4 shadow-sm ring-1 ring-slate-200">
+            <a href="#erp" className="inline-flex items-center gap-2 rounded-xl bg-accent-50 px-4 py-2 text-base font-bold text-accent-700 ring-1 ring-accent-200 hover:bg-accent-100">
+              <Plug className="h-5 w-5" /> Works with your existing ERP
+            </a>
+            {["No API required", "API integration", "No ERP replacement", "Live in 7 days"].map((t) => (
+              <span key={t} className="flex items-center gap-1.5 font-semibold text-ink"><Check className="h-5 w-5 text-emerald-600" /> {t}</span>
+            ))}
+          </div>
+          <a href="#story" className="mx-auto mt-5 flex w-fit items-center gap-2 rounded-full bg-white py-1.5 pl-1.5 pr-4 text-sm font-semibold text-ink shadow-sm ring-1 ring-slate-200 hover:ring-brand-300 sm:text-base">
+            <span className="rounded-full bg-accent-500 px-3 py-0.5 text-sm font-bold text-white">Live</span>
+            At 4S Logistics, Chennai · 7,500+ shipment jobs a month
+            <ArrowRight className="h-4 w-4 text-slate-400" />
+          </a>
+        </div>
+      </section>
+
+      {/* ERP integration - the detail behind "Works with your existing ERP" */}
+      <section id="erp" className="scroll-mt-20 border-t border-slate-200 py-20">
+        <div className="mx-auto max-w-5xl px-5">
+          <BrandHeading lead="Keep your ERP." hl="Add Cargora AI's intelligence." sub="No ERP replacement. No major system changes. Just smarter operations." />
+          <div className="mt-10 grid gap-4 md:grid-cols-2">
+            <div className="rounded-2xl bg-gradient-to-br from-brand-50 to-white p-6 ring-1 ring-brand-100">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white"><MousePointerClick className="h-5 w-5" /></span>
+                <h3 className="text-xl font-bold text-ink">No API required</h3>
+              </div>
+              <p className="mt-3 text-slate-600">Cargora AI uses intelligent RPA to work with your existing ERP through its own screens, just like an operator.</p>
+            </div>
+            <div className="rounded-2xl bg-gradient-to-br from-cyan-50 to-white p-6 ring-1 ring-cyan-100">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-cyan-100 text-cyan-700"><Plug className="h-5 w-5" /></span>
+                <h3 className="text-xl font-bold text-ink">API integration</h3>
+              </div>
+              <p className="mt-3 text-slate-600">Connect Cargora AI directly with your ERP for seamless data exchange.</p>
+            </div>
+          </div>
+          <p className="mt-6 text-center text-sm text-slate-500">Built for Customs House Agents (CHAs) · Air and Sea · Import and Export</p>
+        </div>
       </section>
 
       {/* 2. Before vs after */}
@@ -497,7 +512,7 @@ export function HomePage() {
           <BrandHeading lead="Before Cargora AI vs" hl="After Cargora AI" sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
           <Compare title="Process" rows={CORE_ROWS} result={{ title: "The result", Icon: Target, items: CORE_RESULT }} />
 
-          <div className="pt-10"><BrandHeading as="h3" lead="Cargora AI" hl="Intelligence" sub="Built-in intelligence that understands your clients, checks every detail and prevents operational errors." /></div>
+          <div id="smart" className="scroll-mt-24 pt-10"><BrandHeading as="h3" lead="Cargora AI" hl="Intelligence" sub="Built-in intelligence that understands your clients, checks every detail and prevents operational errors." /></div>
           <Compare title="Smart check" rows={SMART_ROWS} result={{ title: "What Cargora AI brings to your operations", Icon: BarChart3, items: SMART_RESULT }} />
 
           <div className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-8">
