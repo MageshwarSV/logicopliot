@@ -4,13 +4,13 @@ Until now the Skills from Checklists menu followed the Skills page switch (skill
 It now has its own per-company switch in Skill Studio > Customer access; off for every company.
 
 Revision ID: zzzzzzzchkswt01
-Revises: zzzzzzexbatt01
+Revises: zzzzchkcmp01 (production)
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zzzzzzzchkswt01"
-down_revision = "zzzzzzexbatt01"
+down_revision = "zzzzchkcmp01"
 branch_labels = None
 depends_on = None
 

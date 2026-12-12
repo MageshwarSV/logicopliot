@@ -4,13 +4,13 @@ Live IMPEX checklists (app/models/checklist_compare.py).
 Revises zzzmintab01 on main. Production: re-link down_revision to production's head when promoting.
 
 Revision ID: zzzzchkcmp01
-Revises: zzzmintab01
+Revises: zzzzzsalescrm01 (production)
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zzzzchkcmp01"
-down_revision = "zzzmintab01"
+down_revision = "zzzzzsalescrm01"
 branch_labels = None
 depends_on = None
 
