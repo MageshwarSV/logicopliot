@@ -198,16 +198,16 @@ function goDemo() {
   window.location.href = DEMO_LINK;
 }
 
-// The one heading style for every section: an icon tile and a bold title in the brand gradient,
-// with an optional dark line under it.
+// A section heading with an icon tile: navy title, the line under it, the orange underline.
 function SectionTitle({ Icon, title, sub }: { Icon: Icon; title: ReactNode; sub?: ReactNode }) {
   return (
     <div className="mx-auto max-w-4xl text-center">
-      <h2 className="flex flex-wrap items-center justify-center gap-3 text-3xl font-extrabold tracking-tight sm:text-5xl sm:leading-tight">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-cyan-500 text-white shadow-lg shadow-brand-900/20"><Icon className="h-6 w-6" /></span>
-        <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">{title}</span>
+      <h2 className="flex flex-wrap items-center justify-center gap-3 text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-900/20"><Icon className="h-5 w-5" /></span>
+        {title}
       </h2>
-      {sub && <p className="mt-4 text-xl font-bold text-ink sm:text-2xl">{sub}</p>}
+      {sub && <p className="mt-3 text-lg font-semibold text-slate-600">{sub}</p>}
+      <span className="mx-auto mt-3 block h-1 w-24 rounded-full bg-gradient-to-r from-accent-500 to-sun-500" aria-hidden />
     </div>
   );
 }
@@ -290,10 +290,10 @@ function JobsWindow() {
 function BrandHeading({ lead, hl, sub, as: Tag = "h2" }: { lead: ReactNode; hl: ReactNode; sub?: ReactNode; as?: "h2" | "h3" }) {
   return (
     <div className="mx-auto max-w-4xl text-center">
-      <Tag className={`font-extrabold tracking-tight text-ink ${Tag === "h2" ? "text-3xl sm:text-5xl sm:leading-tight" : "text-2xl sm:text-4xl"}`}>
+      <Tag className={`font-extrabold tracking-tight text-ink ${Tag === "h2" ? "text-3xl sm:text-4xl" : "text-2xl sm:text-3xl"}`}>
         {lead} <span className="text-brand-600">{hl}</span>
       </Tag>
-      {sub && <p className="mt-3 text-lg font-semibold text-slate-600 sm:text-xl">{sub}</p>}
+      {sub && <p className="mt-3 text-base font-semibold text-slate-600 sm:text-lg">{sub}</p>}
       <span className="mx-auto mt-3 block h-1 w-24 rounded-full bg-gradient-to-r from-accent-500 to-sun-500" aria-hidden />
     </div>
   );
@@ -432,33 +432,23 @@ export function HomePage() {
         <div className="pointer-events-none absolute -bottom-28 -right-20 h-64 w-[30rem] -rotate-12 rounded-[100%] bg-gradient-to-l from-accent-400 via-sun-300 to-transparent opacity-80" />
 
         <div ref={heroFit} className="relative w-full">
-        <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-6 pt-10 sm:pt-14 lg:grid-cols-[1fr_1.15fr] lg:pt-6">
+        <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-6 pt-10 sm:pt-14 lg:grid-cols-[0.85fr_1.15fr] lg:pt-6">
           {/* left: the message */}
           <div>
             <span className="inline-flex items-center gap-2 rounded-full bg-brand-100/80 px-5 py-2 text-sm font-extrabold uppercase tracking-wide text-brand-700 shadow-sm ring-1 ring-brand-200/70">
               <Sparkles className="h-5 w-5" /> AI Customs Clearance Workforce
             </span>
-            <h1 className="mt-7 text-[2.6rem] font-black leading-[1.04] tracking-tighter text-ink sm:text-6xl xl:text-[4.1rem]">
+            <h1 className="mt-6 text-[2.6rem] font-black leading-[1.04] tracking-tighter text-ink sm:text-5xl xl:text-[3.6rem]">
               From pre-alert to client checklist in{" "}
               <span className="text-brand-600">just 10 minutes.</span>
             </h1>
             {/* the orange swoosh under "minutes" */}
             <span className="ml-[30%] mt-1 block h-4 w-[42%] rounded-[100%] border-t-[5px] border-accent-500" aria-hidden />
-            <p className="max-w-xl text-xl leading-snug text-ink sm:text-2xl">
+            <p className="max-w-xl text-lg leading-snug text-ink sm:text-xl">
               AI does the heavy lifting. Your team reviews, approves and sends the checklist to the client.
             </p>
 
-            <div className="mt-7 flex flex-wrap items-center gap-y-4 xl:flex-nowrap">
-              {([[Zap, "More jobs,", "same team", "bg-accent-50 text-accent-500 fill-accent-400"], [Users, "Lower", "manual effort", "bg-brand-50 text-brand-600 fill-brand-200"], [Database, "Works with", "your ERP", "bg-brand-50 text-brand-600 fill-brand-100"]] as const).map(([I, a, b, c], i) => (
-                <div key={b} className="flex items-center gap-3">
-                  {i > 0 && <span className="mx-3 hidden h-10 w-px bg-slate-300 sm:block" aria-hidden />}
-                  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${c.split(" ").slice(0, 1).join(" ")}`}><I className={`h-7 w-7 ${c.split(" ").slice(1).join(" ")}`} /></span>
-                  <p className="whitespace-nowrap text-[15px] font-bold leading-tight tracking-tight text-ink">{a}<br />{b}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-9 flex flex-wrap gap-4">
+            <div className="mt-8 flex flex-wrap gap-4">
               <Button onClick={goDemo} className="h-14 rounded-xl bg-gradient-to-r from-brand-600 to-brand-700 px-7 text-lg shadow-xl shadow-brand-600/30">
                 <CalendarCheck className="h-6 w-6" /> Book a 30-minute demo <ArrowRight className="h-6 w-6" />
               </Button>
@@ -482,7 +472,7 @@ export function HomePage() {
               </div>
             </div>
 
-            <div className="relative mt-8 lg:pl-24 lg:pr-14">
+            <div className="relative mt-8 lg:pl-20 lg:pr-12">
               <span className="pointer-events-none absolute left-16 top-1/3 hidden h-40 w-56 -rotate-12 rounded-[100%] bg-gradient-to-r from-transparent via-cyan-300/60 to-brand-400/50 blur-xl lg:block" aria-hidden />
               <div className="absolute -left-2 top-4 z-10 hidden flex-col gap-3 lg:flex" aria-hidden>
                 {([[FileText, "Invoice", "text-brand-600", "rotate-6"], [Package, "Packing List", "text-accent-500", "rotate-3"], [Ship, "BL", "text-brand-600", "-rotate-2"], [FileText, "Others", "text-violet-500", "-rotate-6"]] as const).map(([I, t, c, r]) => (
@@ -539,7 +529,7 @@ export function HomePage() {
       </section>
 
       {/* ERP integration - the detail behind "Works with your existing ERP" */}
-      <section id="erp" className="scroll-mt-20 border-t border-slate-200 py-20">
+      <section id="erp" className="scroll-mt-20 border-t border-slate-200 py-14">
         <div className="mx-auto max-w-5xl px-5">
           <BrandHeading lead="Keep your ERP." hl="Add Cargora AI's intelligence." sub="No ERP replacement. No major system changes. Just smarter operations." />
           <div className="mt-10 grid gap-4 md:grid-cols-2">
@@ -563,7 +553,7 @@ export function HomePage() {
       </section>
 
       {/* 2. Before vs after */}
-      <section id="compare" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-24">
+      <section id="compare" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-16">
         <div className="mx-auto max-w-7xl space-y-10 px-5">
           <BrandHeading lead="Before Cargora AI vs" hl="After Cargora AI" sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
           <Compare title="Process" rows={CORE_ROWS} result={{ title: "The result", Icon: Target, items: CORE_RESULT }} />
@@ -592,7 +582,7 @@ export function HomePage() {
       </section>
 
       {/* 3. Skills */}
-      <section id="skills" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-24">
+      <section id="skills" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-16">
         <BrandHeading lead="Cargora AI" hl="Document Specialist Skills" sub="AI that learns and preserves your company's knowledge." />
         <p className="mx-auto mt-5 max-w-3xl text-center text-lg leading-relaxed text-slate-600">
           Every CHA has different clients, branches and working practices. Cargora AI captures this valuable know-how as reusable AI Skills, learns from your team, and keeps improving over time.
@@ -639,10 +629,10 @@ export function HomePage() {
       <section id="impact" className="relative scroll-mt-20 overflow-hidden bg-ink text-white">
         <div className="pointer-events-none absolute -left-40 top-0 h-[30rem] w-[30rem] rounded-full bg-brand-600/30 blur-3xl" />
         <div className="pointer-events-none absolute -right-40 bottom-0 h-[26rem] w-[26rem] rounded-full bg-accent-500/20 blur-3xl" />
-        <div className="relative mx-auto max-w-7xl px-5 py-24">
+        <div className="relative mx-auto max-w-7xl px-5 py-16">
           <div className="mx-auto max-w-3xl text-center">
             <span className="inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-white ring-1 ring-brand-400/60"><BarChart3 className="h-4 w-4 text-sun-500" /> Business impact</span>
-            <h2 className="mt-6 text-4xl font-extrabold tracking-tight sm:text-6xl sm:leading-[1.05]">
+            <h2 className="mt-5 text-4xl font-extrabold tracking-tight sm:text-5xl sm:leading-[1.05]">
               More jobs. Same team.<br />
               <span className="bg-gradient-to-r from-accent-500 to-sun-500 bg-clip-text text-transparent">Higher profits.</span>
             </h2>
@@ -693,7 +683,7 @@ export function HomePage() {
       </section>
 
       {/* 6. Go live in 7 days */}
-      <section className="border-y border-slate-200 bg-slate-50 py-24">
+      <section className="border-y border-slate-200 bg-slate-50 py-16">
         <div className="mx-auto max-w-7xl px-5">
           <SectionTitle Icon={Rocket} title="Go Live in 7 Days" sub="One week. Ready to transform your operations." />
           <ol className="relative mt-16 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
@@ -715,7 +705,7 @@ export function HomePage() {
       </section>
 
       {/* 7. Security */}
-      <section className="mx-auto max-w-7xl px-5 py-24">
+      <section className="mx-auto max-w-7xl px-5 py-16">
         <SectionTitle Icon={Lock} title="Enterprise-Grade Data Security" sub="Your data. Your control. Secure by design." />
         <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
           {SECURITY.map(({ Icon, title, body }) => (
@@ -729,7 +719,7 @@ export function HomePage() {
       </section>
 
       {/* 8. Pricing */}
-      <section id="pricing" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-24">
+      <section id="pricing" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-16">
         <div className="mx-auto max-w-7xl px-5">
           <SectionTitle Icon={IndianRupee} title="Cargora AI Pricing" sub="A platform plan plus the pages you process." />
 
@@ -773,7 +763,7 @@ export function HomePage() {
       </section>
 
       {/* 9. Customer success */}
-      <section id="story" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-24">
+      <section id="story" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-16">
         <SectionTitle Icon={Building2} title="Customer Success Story" sub="Proven in real customs operations." />
         <div className="relative mt-12 overflow-hidden rounded-3xl bg-gradient-to-br from-brand-600 via-brand-700 to-ink p-10 text-white sm:p-14">
           <div className="pointer-events-none absolute -bottom-24 -right-24 h-80 w-80 rounded-full bg-cyan-400/20 blur-3xl" />
@@ -783,7 +773,7 @@ export function HomePage() {
               <span className="inline-flex rounded-2xl bg-white px-5 py-3 shadow-lg shadow-ink/30">
                 <img src="/customers/4s-logo.png" alt="4S Logisticsolutions" className="h-16 w-auto" onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = "none"; }} />
               </span>
-              <p className="mt-6 text-3xl font-extrabold leading-tight sm:text-5xl">Cargora AI is live at <span className="text-accent-300">4S Logistics</span>, Chennai.</p>
+              <p className="mt-6 text-3xl font-extrabold leading-tight sm:text-4xl">Cargora AI is live at <span className="text-accent-300">4S Logistics</span>, Chennai.</p>
               <p className="mt-4 max-w-2xl text-white/80">
                 Automating shipment document processing, validation and ERP entry. Connected to Live IMPEX by
                 RPA (UI automation), with no ERP API.
@@ -806,7 +796,7 @@ export function HomePage() {
       </section>
 
       {/* 10. Who it is for */}
-      <section className="border-t border-slate-200 bg-slate-50 py-20">
+      <section className="border-t border-slate-200 bg-slate-50 py-14">
         <div className="mx-auto max-w-7xl px-5">
           <SectionTitle Icon={Users} title="Who Can Use Cargora AI?" sub="Built for Customs House Agents." />
           <div className="mt-10 flex flex-wrap justify-center gap-3">
@@ -827,12 +817,12 @@ export function HomePage() {
       </section>
 
       {/* 11. Final call to action */}
-      <section id="contact" className="scroll-mt-20 px-5 py-24">
+      <section id="contact" className="scroll-mt-20 px-5 py-16">
         <div className="relative mx-auto max-w-5xl overflow-hidden rounded-[2rem] bg-ink px-6 py-16 text-center text-white sm:px-16">
           <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--color-white)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-white)_1px,transparent_1px)] bg-[size:48px_48px] opacity-[0.04]" />
           <div className="pointer-events-none absolute left-1/2 top-0 h-64 w-[40rem] -translate-x-1/2 rounded-full bg-brand-600/40 blur-3xl" />
           <div className="relative">
-            <h2 className="text-3xl font-bold tracking-tight sm:text-5xl">Ready to transform your customs operations?</h2>
+            <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">Ready to transform your customs operations?</h2>
             <p className="mx-auto mt-5 max-w-2xl text-lg text-white/80">
               See Cargora AI in action with a personalised 30-minute demo. Discover how your team can process
               more shipments, reduce manual work and improve profit margins.
