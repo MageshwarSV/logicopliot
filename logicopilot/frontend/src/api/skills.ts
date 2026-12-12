@@ -118,7 +118,10 @@ export interface ApplyCustomer { id: string; name: string; created: ApplyKind; l
   /** My Skills: the customer's own Tenant Admin sees, tests, approves and applies its skills. */
   customer_access: boolean;
   /** Skills from Checklists: the customer's menu to compare its jobs with the final ERP checklists. */
-  checklist_skills: boolean }
+  checklist_skills: boolean;
+  /** The ERP script that downloads a job's latest checklist (no login steps; runs on the branch login). */
+  checklist_script_id: string | null;
+  checklist_scripts: { id: string; name: string; branch_field: string; action: string }[] }
 export interface LearningState {
   on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
   last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
@@ -185,6 +188,8 @@ export const getLearningEligible = () => apiClient.get<LearningEligible>("/skill
 export const getLearningRuns = () => apiClient.get<{ runs: LearningRun[] }>("/skills/learning/runs").then((r) => r.data.runs);
 export const setLearning = (on: boolean) =>
   apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
+export const setChecklistScript = (tenantId: string, scriptId: string | null) =>
+  apiClient.put<{ id: string; checklist_script_id: string | null }>(`/skills/checklist-script/${tenantId}`, { script_id: scriptId }).then((r) => r.data);
 export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);
 export const setApply = (tenantId: string, kind: SkillOrigin | "customer" | "checklist", enabled: boolean) =>
   apiClient.put<{ id: string; kind: SkillOrigin | "customer" | "checklist"; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled, kind }).then((r) => r.data);

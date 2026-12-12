@@ -884,11 +884,21 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
         p[status] += 1
         for k in ("right", "wrong", "applied"):
             p[k] += use.get(rid, {}).get(k, 0)
+    from app.models.erp_script import ErpScript
+
+    # the ready ERP scripts a customer's latest checklist download can use (Skills from Checklists)
+    scripts: dict[str, list] = {}
+    for sc in db.query(ErpScript).filter(ErpScript.status == "ready").order_by(ErpScript.name).all():
+        scripts.setdefault(sc.tenant_id, []).append({"id": sc.id, "name": sc.name,
+                                                     "branch_field": sc.branch_field or "",
+                                                     "action": sc.action_label or ""})
     customers = [{"id": t.id, "name": t.name,
                   "created": {"enabled": bool(t.skills_apply_enabled), **per.get((t.id, "created"), blank())},
                   "learned": {"enabled": bool(t.skills_apply_learned_enabled), **per.get((t.id, "learned"), blank())},
                   "customer_access": bool(t.skills_customer_access),
-                  "checklist_skills": bool(t.checklist_skills_enabled)}
+                  "checklist_skills": bool(t.checklist_skills_enabled),
+                  "checklist_script_id": t.checklist_latest_script_id,
+                  "checklist_scripts": scripts.get(t.id, [])}
                  for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all()]
     from app.core.system_settings import get_system_settings
     from app.models.erp_learning import ErpLearningRun
@@ -942,6 +952,38 @@ def apply_switch(tenant_id: str, payload: ApplyIn, db: Session = Depends(get_db)
     logging.getLogger(__name__).info("%s skills apply %s for %s by %s", payload.kind, "ON" if payload.enabled else "OFF",
                                      t.name, user.email)
     return {"id": t.id, "kind": payload.kind, "enabled": bool(getattr(t, col))}
+
+
+class ChecklistScriptIn(BaseModel):
+    script_id: str | None = None
+
+
+@router.put("/checklist-script/{tenant_id}")
+def set_checklist_script(tenant_id: str, payload: ChecklistScriptIn, db: Session = Depends(get_db),
+                         user: User = Depends(_admin)) -> dict:
+    """Skills from Checklists: the ERP script that downloads a job's LATEST checklist for this customer. It is
+    recorded without login steps (it runs on the branch's existing login) and must have a branch field;
+    None = not set (the download button then says so)."""
+    import logging
+
+    from app.models.erp_script import ErpScript
+
+    t = db.get(Tenant, tenant_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    if payload.script_id:
+        sc = db.get(ErpScript, payload.script_id)
+        if sc is None or sc.tenant_id != t.id:
+            raise HTTPException(status_code=400, detail="That ERP script is not this customer's.")
+        if sc.status != "ready":
+            raise HTTPException(status_code=400, detail=f"{sc.name} is not ready yet.")
+        if not (sc.branch_field or "").strip():
+            raise HTTPException(status_code=400, detail=f"{sc.name} has no branch field - the latest checklist "
+                                                        "script must run on the branch logins.")
+    t.checklist_latest_script_id = payload.script_id or None
+    db.commit()
+    logging.getLogger(__name__).info("checklist latest script for %s set to %s by %s", t.name, payload.script_id, user.email)
+    return {"id": t.id, "checklist_script_id": t.checklist_latest_script_id}
 
 
 class LearningIn(BaseModel):

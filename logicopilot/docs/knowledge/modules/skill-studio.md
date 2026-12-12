@@ -108,8 +108,24 @@ who they cover: All Companies, Your Company, Shipment Type, One Client (narrowes
 ## Skills from Checklists (customer menu)
 A customer's Tenant Admin, Managers and Operators compare jobs already in the ERP with the final
 ERP checklist (after the client approved) and turn repeated corrections into suggested skills.
-Built so far: pick jobs (shipment type, client, branch, dates) and upload the checklists, each matched
-to its job by the ERP job number printed on it. Reading, comparing and suggesting skills follow.
+Built so far:
+1. **Select jobs** - shipment type, client, branch, dates; only jobs already in Live IMPEX; tick the ones to review.
+2. **Get latest checklists** - *Download latest checklists* puts the selected jobs in their own queue and the
+   robot downloads each job's latest Live IMPEX checklist. *Upload by hand* stays as a fallback (matched by the
+   ERP job number printed on the PDF). When every job has its latest checklist the step shows *Ready to compare*.
+Reading, comparing and suggesting skills follow.
+
+**How the robot download works** (`app/core/checklist_latest.py`):
+- **ERP entry always comes first.** It runs on the branch's **existing** ERP login and takes a tab only while
+  no job is waiting to enter the ERP, no priority run is waiting, and (with more than one tab) another tab is
+  left for entry. Otherwise the job waits; the worker looks again every 15 seconds. It runs during the day too.
+- **Its own script**: the SaaS Admin picks the company's *Latest checklist script* under the Skills from
+  Checklists switch (Customer access). It is recorded **without login steps** (it starts on the branch login's
+  home screen), must have a branch field, and is not a job-screen button - no existing script changes.
+- **The job keeps both checklists**: the one saved at entry is never touched; the latest goes to its own folder
+  and is listed on the job as *Checklist (latest)*. Downloading again adds a newer one; the newest is used.
+- A PDF that does not carry the job's ERP job number is refused. One automatic retry, then *Failed* with the
+  reason and a *Retry* button. A run cut off by a restart goes back to waiting.
 
 **Who switches it on:** only the SaaS Admin, per customer, in **Skill Studio > Settings > Customer
 access > Skills from Checklists**. It is its own switch, separate from the Skills page, and off for

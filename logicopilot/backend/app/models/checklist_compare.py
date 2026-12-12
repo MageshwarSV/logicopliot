@@ -10,7 +10,7 @@ become skills (approved through the normal Skills flow). Nothing here runs by it
 """
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, String, Text
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -42,7 +42,16 @@ class ChecklistBatchJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Cargora sent to the ERP (the job's own values)
     before_source: Mapped[str] = mapped_column(String(12), nullable=False, default="sent")
     before_file: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    upload_id: Mapped[str | None] = mapped_column(String(36), nullable=True)            # the "After" checklist
+    upload_id: Mapped[str | None] = mapped_column(String(36), nullable=True)            # the "After" checklist (by hand)
+    # The "After" checklist the robot downloads (app/core/checklist_latest.py, 2026-12-12): its own queue on the
+    # branch's existing ERP login, only while that branch is idle. "" (never asked) | waiting | running | done | failed.
+    latest_status: Mapped[str] = mapped_column(String(10), nullable=False, default="", server_default="", index=True)
+    latest_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    latest_file: Mapped[str | None] = mapped_column(String(500), nullable=True)        # under the job's ERP files
+    latest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)      # downloaded
+    latest_tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    latest_queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    latest_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # read and compared (part A step 3): the two sides as fields + lines, and the differences
     before_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     after_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)

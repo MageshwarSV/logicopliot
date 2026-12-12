@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import axios from "axios";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, FileSearch, FileText, Plus, Search, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Download, FileSearch, FileText, Loader2, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -26,7 +26,9 @@ function errText(e: unknown): string {
   return "The request failed.";
 }
 const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString() : "—");
-const STEPS = ["Select jobs", "Upload latest checklists", "Compare", "Suggested skills", "Review and approve"];
+const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
+const STEPS = ["Select jobs", "Get latest checklists", "Compare", "Suggested skills", "Review and approve"];
 
 function Steps({ at }: { at: number }) {
   return (
@@ -64,8 +66,12 @@ function BatchList() {
     { header: "Comparison", render: (b) => <span className="font-semibold text-ink">{b.name}</span> },
     { header: "Shipment type", render: (b) => <span className="text-slate-600">{b.stream}</span> },
     { header: "Jobs", render: (b) => <span className="text-slate-600">{b.jobs}</span> },
-    { header: "Checklists uploaded", render: (b) => (
-      <Pill tone={b.uploaded === b.jobs ? "emerald" : "amber"}>{b.uploaded} of {b.jobs}</Pill>) },
+    { header: "Latest checklists", render: (b) => (
+      <span className="flex flex-wrap items-center gap-1.5">
+        <Pill tone={b.ready === b.jobs ? "emerald" : "amber"}>{b.ready} of {b.jobs}</Pill>
+        {b.download_waiting > 0 && <span className="text-xs text-slate-500">{b.download_waiting} downloading</span>}
+        {b.download_failed > 0 && <span className="text-xs text-rose-600">{b.download_failed} failed</span>}
+      </span>) },
     { header: "Made by", render: (b) => <span className="text-slate-600">{b.created_by} · {day(b.created_at)}</span> },
   ];
   return (
@@ -74,8 +80,8 @@ function BatchList() {
       <Card className="p-5">
         <SectionHeading title="Comparisons" actions={<Button onClick={() => navigate("/checklist-skills/new")}><Plus className="h-4 w-4" /> New comparison</Button>} />
         <p className="mb-4 text-sm text-slate-600">
-          Pick jobs that are already in Live IMPEX, upload the final checklist of each (after the client approved), and Cargora
-          shows what the team changed. Corrections that repeat become suggested skills; nothing changes until a person approves.
+          Pick jobs that are already in Live IMPEX; the robot downloads the latest checklist of each (or upload it by hand), and
+          Cargora shows what the team changed. Corrections that repeat become suggested skills; nothing changes until a person approves.
         </p>
         <DataTable columns={columns} rows={rows ?? []} keyFor={(b) => b.id} onRowClick={(b) => navigate(`/checklist-skills/${b.id}`)}
           emptyMessage={rows ? "No comparison yet - press New comparison." : "Loading…"} />
@@ -191,6 +197,13 @@ function BatchView({ id }: { id: string }) {
 
   const load = useCallback(() => api.getBatch(id).then(setB).catch((e) => setError(errText(e))), [id]);
   useEffect(() => { load(); }, [load]);
+  // while the robot is downloading, look again every 10 seconds
+  const downloading = (b?.download_waiting ?? 0) > 0;
+  useEffect(() => {
+    if (!downloading) return;
+    const t = setInterval(() => { api.getBatch(id).then(setB).catch(() => undefined); }, 10000);
+    return () => clearInterval(t);
+  }, [downloading, id]);
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label); setError(null); setNotice(null);
@@ -211,25 +224,47 @@ function BatchView({ id }: { id: string }) {
 
   const rows = useMemo(() => b?.job_rows ?? [], [b]);
   const free = rows.filter((r) => !r.after);
+  const latestCell = (r: api.BatchJobRow) => {
+    const l = r.latest;
+    if (l.status === "done") return (
+      <span className="flex flex-wrap items-center gap-2">
+        <button type="button" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline"
+          onClick={() => run("pdf", () => api.openPdf(`/batches/${id}/jobs/${r.id}/latest`))}><FileText className="h-4 w-4" /> Downloaded {when(l.at)}</button>
+        <Pill tone="emerald">Robot</Pill>
+      </span>);
+    if (l.status === "running") return <span className="inline-flex items-center gap-1.5 text-sm text-brand-700"><Loader2 className="h-4 w-4 animate-spin" /> Downloading…</span>;
+    if (l.status === "waiting") return (
+      <span className="block text-sm text-slate-600">Waiting{l.position ? ` (${ordinal(l.position)} in queue)` : ""}
+        {l.reason && <span className="block text-xs text-amber-700">Trying again: {l.reason}</span>}</span>);
+    if (l.status === "failed") return (
+      <span className="block text-sm text-rose-600">Failed: {l.reason || "the ERP run failed"}</span>);
+    return <span className="text-sm text-slate-400">Not downloaded</span>;
+  };
   const columns: Column<api.BatchJobRow>[] = [
     { header: "ERP job no", render: (r) => <span className="font-medium text-ink">{r.erp_job_no}</span> },
     { header: "Cargora job", render: (r) => <span className="text-slate-600">{r.reference}</span> },
-    { header: "Before", render: (r) => (r.before_source === "checklist"
+    { header: "At entry", render: (r) => (r.before_source === "checklist"
       ? <button type="button" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline"
-          onClick={() => run("pdf", () => api.openPdf(`/batches/${id}/jobs/${r.id}/before`))}><FileText className="h-4 w-4" /> Checklist at submission</button>
-      : <span className="text-sm text-slate-500">What Cargora sent</span>) },
-    { header: "After (latest Live IMPEX checklist)", render: (r) => (r.after ? (
+          onClick={() => run("pdf", () => api.openPdf(`/batches/${id}/jobs/${r.id}/before`))}><FileText className="h-4 w-4" /> Checklist at entry</button>
+      : <span className="text-sm text-slate-500">— (job values)</span>) },
+    { header: "Latest (robot)", render: latestCell },
+    { header: "By hand", render: (r) => (r.after ? (
       <span className="flex items-center gap-2">
         <button type="button" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline"
           onClick={() => run("pdf", () => api.openPdf(`/batches/${id}/uploads/${r.after!.id}/file`))}><FileText className="h-4 w-4" /> {r.after.file_name}</button>
-        <Pill tone={r.after.matched_by === "auto" ? "emerald" : "brand"}>{r.after.matched_by === "auto" ? "Matched" : "Matched by hand"}</Pill>
         <Button size="sm" variant="ghost" aria-label="Remove this checklist" onClick={() => run("del", async () => setB(await api.deleteUpload(id, r.after!.id)))}>
           <Trash2 className="h-4 w-4" /></Button>
-      </span>) : <Pill tone="amber">Not uploaded</Pill>) },
+      </span>) : <span className="text-sm text-slate-400">—</span>) },
+    { header: "", render: (r) => (["failed", "done", ""].includes(r.latest.status) && b?.download?.script_ready ? (
+      <Button size="sm" variant="ghost" aria-label="Download again" isLoading={busy === `retry-${r.id}`}
+        onClick={() => run(`retry-${r.id}`, async () => setB(await api.downloadLatest(id, [r.id])))}>
+        <RotateCcw className="h-4 w-4" /> {r.latest.status === "" ? "Download" : "Retry"}</Button>) : null) },
   ];
 
   if (!b) return error ? <Alert>{error}</Alert> : <p className="text-sm text-slate-500">Loading…</p>;
-  const all = b.uploaded === b.jobs;
+  const all = b.ready === b.jobs;
+  const toDownload = rows.filter((r) => r.latest.status !== "done" && r.latest.status !== "waiting" && r.latest.status !== "running").length;
+  const failed = rows.filter((r) => r.latest.status === "failed").map((r) => r.id);
   return (
     <div className="flex flex-col gap-5">
       <button type="button" onClick={() => navigate("/checklist-skills")} className="inline-flex items-center gap-1 self-start text-sm font-medium text-brand-600 hover:underline">
@@ -252,7 +287,28 @@ function BatchView({ id }: { id: string }) {
       {notice && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{notice}</p>}
 
       <Card className="p-5">
-        <SectionHeading title={`Upload the latest checklists (${b.uploaded} of ${b.jobs})`} icon={<Upload />} />
+        <SectionHeading title={`Get latest checklists (${b.ready} of ${b.jobs})`} icon={<Download />} actions={
+          <div className="flex flex-wrap gap-2">
+            {failed.length > 0 && <Button variant="secondary" size="sm" disabled={!b.download?.script_ready} isLoading={busy === "retryall"}
+              onClick={() => run("retryall", async () => setB(await api.downloadLatest(id, failed)))}><RotateCcw className="h-4 w-4" /> Retry failed ({failed.length})</Button>}
+            <Button size="sm" disabled={!b.download?.script_ready || toDownload === 0} isLoading={busy === "download"}
+              onClick={() => run("download", async () => { setB(await api.downloadLatest(id)); setNotice("Queued. The robot downloads them on your branch ERP logins whenever no job is waiting to enter the ERP."); })}>
+              <Download className="h-4 w-4" /> Download latest checklists ({toDownload})</Button>
+          </div>} />
+        {b.download?.script_ready
+          ? <p className="mb-3 text-sm text-slate-600">The robot opens each job in Live IMPEX on your branch's ERP login and downloads its latest checklist.
+              ERP job entry always goes first - it runs only while no job is waiting to enter the ERP.
+              {b.download.queue > 0 && ` Your company's checklist queue: ${b.download.queue} waiting.`}
+              {downloading && " This page refreshes by itself."}</p>
+          : <Alert>The robot download is not set up for your company yet - ask the Cargora team. You can upload the checklists by hand below.</Alert>}
+        <div className="mt-3 text-xs text-slate-500">{b.downloaded} downloaded · {b.download_waiting} waiting · {b.download_failed} failed{b.uploaded ? ` · ${b.uploaded} by hand` : ""}</div>
+        <div className="mt-3">
+          <DataTable columns={columns} rows={rows} keyFor={(r) => r.id} emptyMessage="No job in this comparison." />
+        </div>
+      </Card>
+
+      <Card className="p-5">
+        <SectionHeading title="Upload by hand (if the robot cannot get one)" icon={<Upload />} />
         <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}
           className={`flex flex-col items-center gap-2 rounded-xl border-2 border-dashed p-6 text-center ${drag ? "border-brand-500 bg-brand-50" : "border-slate-200"}`}>
           <Upload className="h-6 w-6 text-slate-400" />
@@ -282,16 +338,13 @@ function BatchView({ id }: { id: string }) {
           </div>
         )}
 
-        <div className="mt-4">
-          <DataTable columns={columns} rows={rows} keyFor={(r) => r.id} emptyMessage="No job in this comparison." />
-        </div>
       </Card>
 
       <Card className="p-5">
         <SectionHeading title="Compare" />
-        {all ? <EmptyState icon={<FileSearch className="h-6 w-6" />} title="Every checklist is in"
-          text="Reading the Live IMPEX checklists and comparing them is the next part being built - it needs a few real checklists to be set up." />
-          : <p className="text-sm text-slate-600">Upload the checklist of every job first ({b.jobs - b.uploaded} to go). You can also remove jobs you have no checklist for by making a new comparison.</p>}
+        {all ? <EmptyState icon={<CheckCircle2 className="h-6 w-6" />} title="Ready to compare"
+          text="Every job has its latest checklist. Reading the checklists and showing what changed is the next part being built." />
+          : <p className="text-sm text-slate-600">Every job needs its latest checklist first ({b.jobs - b.ready} to go) - downloaded by the robot or uploaded by hand.</p>}
       </Card>
     </div>
   );
