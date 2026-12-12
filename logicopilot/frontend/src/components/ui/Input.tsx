@@ -1,4 +1,10 @@
-import { forwardRef, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import {
+  forwardRef,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from "react";
 
 interface FieldProps {
   label: string;
@@ -64,3 +70,34 @@ export const Select = forwardRef<HTMLSelectElement, SelectFieldProps>(
   },
 );
 Select.displayName = "Select";
+
+interface TextareaFieldProps extends FieldProps, TextareaHTMLAttributes<HTMLTextAreaElement> {
+  /** Shown under the box in small grey text - what to write and an example. */
+  hint?: ReactNode;
+}
+
+/** A labelled multi-line text box, styled like Input (light mode only). */
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaFieldProps>(
+  ({ label, error, hint, className = "", id, rows = 4, ...rest }, ref) => {
+    const areaId = id ?? label.toLowerCase().replace(/\s+/g, "-");
+    return (
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={areaId} className="text-sm font-medium text-slate-700">
+          {label}
+        </label>
+        <textarea
+          ref={ref}
+          id={areaId}
+          rows={rows}
+          className={`w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-shadow focus:ring-2 focus:ring-brand-500/30 ${
+            error ? "border-rose-400 focus:border-rose-500" : "border-slate-200 bg-white focus:border-brand-500"
+          } ${className}`}
+          {...rest}
+        />
+        {hint && !error && <p className="text-xs text-slate-500">{hint}</p>}
+        {error && <p className="text-sm text-rose-600">{error}</p>}
+      </div>
+    );
+  },
+);
+Textarea.displayName = "Textarea";

@@ -74,6 +74,9 @@ def default_config(script_id: str | None = None) -> dict:
         # a line is entered only when this column holds one of these values, e.g.
         # {"column": "Custom House", "in": ["INMAA1"]}; None = every line
         "only_if": None,
+        # the mailbox's own rules, in plain words: which groups to enter and on which branch
+        # (apply_rules - e.g. "only Custom House ending in 1 (sea)", "subject BLR = Bangalore")
+        "rules": "",
         "result_column": "EXBOND JOB NO",
         "result_capture": "ERP_Job_No",
         "reply": True,
@@ -119,6 +122,7 @@ def clean_config(cfg: dict | None) -> dict | None:
     for k in ("name", "group_by", "result_column", "result_capture"):
         out[k] = str(out.get(k) or base[k]).strip()
     out["reply_to"] = str(out.get("reply_to") or "").strip()
+    out["rules"] = str(out.get("rules") or "").strip()[:4000]
     out["enabled"] = bool(out.get("enabled"))
     out["reply"] = bool(out.get("reply"))
     out["dry_run"] = bool(out.get("dry_run"))
@@ -157,6 +161,69 @@ def _html_of(msg) -> str:
             raw = part.get_payload(decode=True) or b""
             return raw.decode(part.get_content_charset() or "utf-8", "replace")
     return ""
+
+
+def _branch_options(script) -> list[str]:
+    """The branches the script can be routed to: the options of its first AI rule with a list
+    (SOFTLINK Ex-Bond: Chennai / Chennai FTWZ / Bangalore) - the same rule _branch_value asks."""
+    for st in (getattr(script, "steps", None) or []):
+        if st.get("prompt") and not st.get("disabled") and st.get("options"):
+            return [str(o) for o in st["options"] if str(o or "").strip()]
+    return []
+
+
+def apply_rules(rules: str, subject: str, groups: list[dict], branches: list[str],
+                tenant_id: str | None = None) -> dict[str, dict]:
+    """The mailbox's rules (plain words, typed in Email Puller > the mailbox > Ex-Bond setup)
+    applied to every group of one mail in a single AI call:
+    {group key: {"enter": bool, "reason": str, "branch": one of `branches` or ""}}.
+
+    Nothing about Ex-Bond is fixed here - which Custom Houses are entered, which subject means
+    which branch, all of it is the rules' text (11 Dec 2026: "only sea - Custom House ending in 1;
+    4 or 6 is air, not yet; subject BLR = Bangalore branch"). Raises when the answer does not
+    cover every group: a group is never entered on a guess."""
+    from app.core.config import get_settings
+    from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
+
+    model = get_settings().openai_model
+    lines = [{"key": g["key"], "values": g.get("values") or {},
+              "lines": len(g.get("lines") or [])} for g in groups]
+    branch_line = (f' "branch" must be exactly one of {branches}, or "" when the rules do not say.'
+                   if branches else ' "branch" is "" (this setup has no branches).')
+    resp = create_chat_completion_with_retry(
+        timeout=60,
+        tenant_id=tenant_id,
+        model=model,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": (
+                "An operator wrote rules for the mails one mailbox receives. A mail carries a table "
+                "split into groups (one ERP entry each). For EVERY group decide, by following the "
+                "rules exactly: enter it in the ERP or not, and on which branch. A group the rules "
+                "do not exclude is entered. Use the mail subject and each group's values. Reply "
+                'with JSON: {"groups": [{"key": <the group key>, "enter": true|false, '
+                '"reason": <short reason, the rule that decided>, "branch": <string>}]}.'
+                + branch_line)},
+            {"role": "user", "content": (
+                f"Rules:\n{rules}\n\nMail subject: {subject}\n\n"
+                f"Groups: {json.dumps(lines, ensure_ascii=False)}")},
+        ],
+        **reasoning_safe_chat_params(model, temperature=0, max_tokens=200 + 80 * len(groups)),
+    )
+    data = json.loads(resp.choices[0].message.content or "{}")
+    by_lower = {b.casefold(): b for b in branches}
+    out: dict[str, dict] = {}
+    for d in data.get("groups") or []:
+        key = str(d.get("key") or "").strip()
+        if not key:
+            continue
+        branch = str(d.get("branch") or "").strip()
+        out[key] = {"enter": bool(d.get("enter")), "reason": str(d.get("reason") or "").strip()[:300],
+                    "branch": by_lower.get(branch.casefold(), "")}
+    missing = [g["key"] for g in groups if g["key"] not in out]
+    if missing:
+        raise RuntimeError(f"the rules' answer left out {', '.join(missing[:5])}")
+    return out
 
 
 def needed_columns(cfg: dict) -> list:
@@ -215,6 +282,26 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     run.table = saved
     groups = group_rows(table, cfg)
     run.groups_total = len(groups)
+    decisions: dict[str, dict] = {}
+    branch_field = ""
+    if cfg.get("rules") and groups:
+        from app.models.erp_script import ErpScript
+
+        script = db.get(ErpScript, cfg["script_id"])
+        branch_field = (getattr(script, "branch_field", None) or "").strip()
+        try:
+            decisions = apply_rules(cfg["rules"], subject, [g for g in groups if g["lines"]],
+                                    _branch_options(script), tenant_id=mailbox.tenant_id)
+        except Exception as exc:  # noqa: BLE001 - never enter a group the rules did not decide
+            logger.exception("table run %s: rules could not be applied", run.id)
+            run.status = "failed"
+            run.note = (f"The mailbox rules could not be applied ({str(exc)[:200]}). "
+                        "Nothing was entered.")
+            db.commit()
+            return run.id
+        taken = sum(1 for d in decisions.values() if d["enter"])
+        run.note = ((run.note or "") + f" | Rules: {taken} to enter, "
+                    f"{len(decisions) - taken} not entered").strip(" |")[:480]
     queue: list[str] = []
     for n, g in enumerate(groups):
         item = MailTableRunItem(run_id=run.id, position=n, group_key=g["key"][:200],
@@ -231,6 +318,19 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
             item.error = (f"Not entered: {cond.get('column')} is {seen}; only "
                           f"{', '.join(cond.get('in') or [])} is entered (mailbox setting).")
             item.payload = {**item.payload, "left_out": True}
+        elif g["key"] in decisions and not decisions[g["key"]]["enter"]:
+            reason = decisions[g["key"]]["reason"] or "the mailbox rules"
+            item.status = "skipped"
+            item.result = f"NOT ENTERED - {reason}"[:200]
+            item.error = f"Not entered by the mailbox rules: {reason}"
+            item.payload = {**item.payload, "left_out": True, "rule": reason}
+        elif g["key"] in decisions:
+            d = decisions[g["key"]]
+            values = dict(item.payload.get("values") or {})
+            if branch_field and d["branch"]:
+                # the script's branch rules read it from here (_branch_value keeps a value given)
+                values[branch_field] = d["branch"]
+            item.payload = {**item.payload, "values": values, "rule": d["reason"]}
         db.add(item)
         db.flush()
         if item.status == "waiting":
@@ -597,8 +697,9 @@ def reply_parts(run, items) -> tuple[str, str, list[tuple[str, list[str], list[l
     check = sum(1 for i in items if i.status == "check")
     cond = cfg.get("only_if") or {}
     intro = (f"{cfg.get('name') or 'ERP'} entries for this mail: {ok} of {len(items) - left_out} done"
-             + (f", {left_out} not entered - {cond.get('column')} is not "
-                f"{' / '.join(cond.get('in') or [])} (marked NOT ENTERED below)" if left_out else "")
+             + ((f", {left_out} not entered - {cond.get('column')} is not "
+                 f"{' / '.join(cond.get('in') or [])} (marked NOT ENTERED below)" if cond
+                 else f", {left_out} not entered (marked NOT ENTERED below)") if left_out else "")
              + (f", {check} to check in the ERP (marked CHECK ERP below)" if check else "")
              + (f", {failed} failed (marked FAILED below)" if failed else "") + ".")
     if cfg.get("dry_run"):
