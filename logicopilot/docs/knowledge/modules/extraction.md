@@ -689,6 +689,40 @@ change. The operator can still pick something else - this sets the starting valu
 
 `core/erp_branch_rules.py`.
 
+### A document's own date: 07-12-2026 is settled by the calendar
+
+A date whose two first numbers are both 12 or less - 07-12-2026, 12/08/2026, 01.12.2026 - can
+be read two ways, and the page alone often does not say which. The prompts carry rules for it
+(day first by default; month first for a US exporter, for a page that proves it, for named
+suppliers), and every one of those rules is a guess about the supplier. Each has had a supplier
+proving it wrong:
+
+| job | printed | meant | read as |
+|---|---|---|---|
+| MAA/AI/37626/26-27 (Altera, US seller shipping from Malaysia) | 07-12-2026 | 7 Dec | 12-Jul on 6 of 8 invoices and all 8 packing lists |
+| BLR/AI/4338/26-27 (Juniper, month first) | 12/08/2026 | 8 Dec | 12-Aug on 3 of 6 invoices in the same file |
+| MAA/AI/37577/26-27 (Elec & Eltek) | 12/07/2026 | 7 Dec | 12-Jul |
+
+The same file read twice gives both answers, so no rewording of the prompt ends it.
+
+What the page cannot say, the calendar can. An invoice, packing list, bill of lading or air
+waybill already exists when its pre-alert reaches us, and it is weeks old, not months. So after
+the read, `document_dates.settle_day_month` looks at the date once more:
+
+- the AI's reading falls between `LOOKBACK_DAYS` (90) before the day the job came in and one
+  day after it: **kept, always** - a supplier that really prints month first is read exactly as
+  the prompt reads it;
+- otherwise, if the same two numbers the other way round fall inside that span, **that** is the
+  date - 12-Jul-2026 on a job of 11 Dec becomes 07-Dec-2026;
+- otherwise (an old invoice is old either way round) it is kept as read.
+
+Only a document's **own** date is judged - the labels in `DOCUMENT_DATE_LABELS` (Invoice Date,
+Packing List Date, BL / HBL / MBL / AWB / HAWB / MAWB Date), matched without regard to case or
+underscores. An ETA, a due date or a licence expiry can rightly be in the future or years back
+and is never touched. The value keeps the form it came in (DD-Mmm-YYYY stays DD-Mmm-YYYY). It
+runs on the first read, on a field's own **recompute**, and on the AI computed fields (HAWB /
+MAWB Date), after the older HBL/MBL "never in the future" check.
+
 ### Parallel extraction
 `parallel_extract.py` speeds up a job without changing its results:
 1. page OCR is fetched side by side;
@@ -754,6 +788,7 @@ a stored value, a request in flight or an old script keeps working. Ask
 | A lookup field keyed on another lookup field runs after it; a long key (an address) is matched by ranking + AI pick, never rewritten as a "place name" | ERP Exporter Branch is found from ERP Exporter Name + the invoice's exporter address - the name must exist first, and an address is not a city |
 | A value read into a field with a dropdown is matched to one of its options at the end of extraction ("CHENNAI" -> "Chennai (INMAA4)", "Korea" -> "KR"; a 3-letter airport code finds the one option whose 5-character code ends with it - "ROME, ITALY (FCO)" -> "ROME, ITALY (ITFCO)", narrowed by the country named when several do, as on Air Export's Port of Discharge / Destination); no confident match keeps the value as read | The box, the Excel and the ERP all expect the option, and the operator should not pick it again on every job; a guess is never written |
 | Prompt fixes are tested before they are applied, and can be reverted | A prompt change affects every future job of the template |
+| A document's own date read months back (or in the future) is read the other way round when that lands just before the job came in; a plausible reading is never changed | 07-12-2026 is ambiguous on the page; the same file read twice gave 07-Dec and 12-Jul, and the ERP was filed with both |
 
 ## Where in the code
 | What | Where |
@@ -763,6 +798,7 @@ a stored value, a request in flight or an old script keeps working. Ask
 | Queue / hand-off | `core/extraction_queue.py` (`run_queued`, `submit_extraction`), `core/extraction_dispatch.py`, `core/extract_queue.py` |
 | Parallel | `core/parallel_extract.py` (`Prefetch`, `workers_for`, `prefetch_page_ocr`), `core/parallel_ocr.py` |
 | Pairing / fallback | `core/doc_sets.py`, `core/line_fallback.py` (`apply_line_fallbacks`) |
+| Ambiguous document dates | `core/document_dates.py` (`settle_day_month`, `DOCUMENT_DATE_LABELS`, `LOOKBACK_DAYS`) |
 | Excel sheets | `core/excel_text.py` (`sheet_row_chunks`) |
 | Customs tariff step | `core/customs_tariff_jobs.py` (`apply_to_job`) |
 | Corrections | `core/field_edits.py`, `core/prompt_fix.py`, `api/v1/extraction_corrections.py`; screens `pages/super-admin/ExtractionCorrectionsPage.tsx`, `FixPromptModal.tsx` |

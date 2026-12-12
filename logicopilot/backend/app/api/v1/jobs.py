@@ -35,6 +35,7 @@ from app.core.deps import (
 from app.core.classifier_common import AIServiceUnavailable, classifier_module
 from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
 from app.core.line_fallback import apply_line_fallbacks
+from app.core.document_dates import received_day, settle_day_month
 from app.core import document_samples
 from app.core import erp_branch_rules
 from app.core import returnable_defaults
@@ -11645,6 +11646,9 @@ def run_extraction(
 
         for mark in single_marks:
             val = extracted.get(mark.label_name)
+            # 07-12-2026 read as 12-Jul when the job came in on 11 Dec: the document's own date
+            # is settled by the calendar, not by a guess about the supplier (MAA/AI/37626).
+            val = settle_day_month(mark.label_name, val, received_day(job.created_at))
             # is_target_value: the raw extraction is never shown as-is. It is looked up in
             # this mark's own reference table (keyed on nothing but itself - see
             # CustomFieldReferenceValue.mark_id); a match REPLACES it with the table's stored
@@ -12865,6 +12869,7 @@ def run_extraction(
                                  images=_cf_images(src_ids, docs_text))
             value = _apply_mawb_shape(db, job, cf, value, docs_text)
         value = _clamp_bl_date_not_future(cf.label_name, value)
+        value = settle_day_month(cf.label_name, value, received_day(job.created_at))
         value, raw_value = _resolve_target_value(db, job.id, cf, value)
         # Idempotent on the same reasoning as every other write loop in this function - see
         # the per-row custom field loop's own comment for why.
@@ -14564,6 +14569,7 @@ def recompute_custom_field(
             images=_custom_field_page_images(docs_by_tdoc, src_ids, docs_text))
         value = _apply_mawb_shape(db, job, cf, value, docs_text)
         value = _clamp_bl_date_not_future(cf.label_name, value)
+        value = settle_day_month(cf.label_name, value, received_day(job.created_at))
         value, raw_value = _resolve_target_value(db, job.id, cf, value)
 
     existing = (db.query(JobFieldValue)
@@ -15203,7 +15209,8 @@ def recompute_mark(
             image_paths = [p for p in image_paths if p.exists()]
             extracted = extract_document_fields_from_images(
                 image_paths, [field_spec(mark)], model=model_override, tenant_id=job.tenant_id)
-        val = extracted.get(mark.label_name)
+        val = settle_day_month(mark.label_name, extracted.get(mark.label_name),
+                               received_day(job.created_at))
         raw_val = val
         if mark.is_target_value and val:
             from app.core.reference_cache import lookup_reference
