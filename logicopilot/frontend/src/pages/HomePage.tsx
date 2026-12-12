@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -212,8 +212,32 @@ function SectionTitle({ Icon, title, sub }: { Icon: Icon; title: ReactNode; sub?
   );
 }
 
-// The four steps above the laptop: each card draws its own coloured icon.
-function FlowStep({ step }: { step: 0 | 1 | 2 | 3 }) {
+// The hero animation, one stage every 1.4 s on a loop (the founder's workflow animation, built from
+// page elements so it stays sharp): the flow card lit, what the laptop screen shows, and whether the
+// Wurth job has reached the ERP. Reduced motion: stays on the first stage.
+type Screen = "list" | "ai" | "extracted" | "posting" | "posted";
+const HERO_STAGES: { lit: number | null; screen: Screen; posted: boolean; badge?: boolean }[] = [
+  { lit: null, screen: "list", posted: false },
+  { lit: 0, screen: "list", posted: false },
+  { lit: 1, screen: "ai", posted: false },
+  { lit: 1, screen: "extracted", posted: false },
+  { lit: 2, screen: "posting", posted: false },
+  { lit: 2, screen: "posted", posted: false },
+  { lit: 3, screen: "list", posted: true },
+  { lit: null, screen: "list", posted: true, badge: true },
+];
+function useHeroStage() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const t = window.setInterval(() => setI((n) => (n + 1) % HERO_STAGES.length), 1400);
+    return () => window.clearInterval(t);
+  }, []);
+  return HERO_STAGES[i];
+}
+
+// The four steps above the laptop: each card draws its own coloured icon; the lit one glows.
+function FlowStep({ step, lit = false }: { step: 0 | 1 | 2 | 3; lit?: boolean }) {
   const label = ["Pre-alert Email", "AI Processing & Data Extraction", "Post to your ERP", "Client Checklist"][step];
   const icon = [
     <span key="m" className="relative"><Mail className="h-11 w-11 text-brand-600" strokeWidth={1.6} /><span className="absolute -right-1 -top-0.5 h-3.5 w-3.5 rounded-full bg-accent-500 ring-2 ring-white" /></span>,
@@ -222,20 +246,47 @@ function FlowStep({ step }: { step: 0 | 1 | 2 | 3 }) {
     <span key="c" className="relative"><ListChecks className="h-11 w-11 text-brand-600" strokeWidth={1.6} /><CheckCircle2 className="absolute -bottom-1 -right-2 h-6 w-6 rounded-full bg-white fill-emerald-500 text-white" /></span>,
   ][step];
   return (
-    <div className="flex h-full min-w-0 flex-col items-center justify-center gap-2 rounded-2xl bg-white/95 px-1 py-3 text-center sm:px-2 sm:py-4 shadow-xl shadow-brand-900/10 ring-1 ring-brand-100">
+    <div className={`flex h-full min-w-0 flex-col items-center justify-center gap-2 rounded-2xl bg-white/95 px-1 py-3 text-center shadow-xl transition duration-300 sm:px-2 sm:py-4 ${lit ? "-translate-y-1 shadow-cyan-400/50 ring-4 ring-cyan-300" : "shadow-brand-900/10 ring-1 ring-brand-100"}`}>
       <span className="flex h-12 items-center justify-center">{icon}</span>
       <p className="text-[10px] font-bold leading-tight text-ink sm:text-sm">{label}</p>
     </div>
   );
 }
 
+// What the laptop screen shows while a job moves through: working (a filling bar) or done (a tick).
+function ScreenMessage({ screen }: { screen: Exclude<Screen, "list"> }) {
+  const m = {
+    ai: { text: "AI Processing…", working: true },
+    extracted: { text: "Data Extracted", working: false },
+    posting: { text: "Posting to ERP…", working: true },
+    posted: { text: "Posted to ERP", working: false },
+  }[screen];
+  return (
+    <div className="hero-pop absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-gradient-to-br from-brand-700 to-ink text-white">
+      {m.working ? (
+        screen === "ai"
+          ? <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-brand-600 text-2xl font-black shadow-lg shadow-cyan-400/40 ring-4 ring-cyan-300/50">AI</span>
+          : <span className="flex h-12 w-16 items-center justify-center rounded-lg border-[3px] border-cyan-300 text-lg font-black text-cyan-200">ERP</span>
+      ) : (
+        <CheckCircle2 className="h-14 w-14 rounded-full fill-emerald-500 text-white shadow-lg shadow-emerald-400/50" />
+      )}
+      <p className={`text-xl font-extrabold ${m.working ? "text-white" : "text-emerald-300"}`}>{m.text}</p>
+      {m.working && (
+        <span className="h-2.5 w-48 overflow-hidden rounded-full bg-white/15 ring-1 ring-cyan-300/40">
+          <span className="hero-fill block h-full rounded-full bg-gradient-to-r from-cyan-400 to-brand-400" />
+        </span>
+      )}
+    </div>
+  );
+}
+
 // The Jobs screen on a laptop, drawn with page elements: sample values, not a screenshot.
-function JobsWindow() {
+function JobsWindow({ screen = "list", posted = false }: { screen?: Screen; posted?: boolean }) {
   const menu: [Icon, string][] = [[Briefcase, "Jobs"], [FileText, "Missing Documents"], [Monitor, "ERP Submitted"], [CheckCircle2, "ERP Verified"], [Brain, "AI Skills"]];
   const jobs: { no: string; who: string; mode: string; status: string; done: boolean }[] = [
     { no: "CHA-78456", who: "Flextronics", mode: "Air Import", status: "Ready for Review", done: true },
     { no: "CHA-78455", who: "Vestas", mode: "Sea Import", status: "Ready for Review", done: true },
-    { no: "CHA-78454", who: "Wurth", mode: "Air Import", status: "AI Processing", done: false },
+    { no: "CHA-78454", who: "Wurth", mode: "Air Import", status: posted ? "ERP Submitted" : "AI Processing", done: posted },
     { no: "CHA-78453", who: "Flextronics", mode: "Sea Export", status: "ERP Submitted", done: true },
   ];
   return (
@@ -250,7 +301,8 @@ function JobsWindow() {
               </span>
             ))}
           </div>
-          <div className="min-w-0 flex-1 bg-white p-4">
+          <div className="relative min-w-0 flex-1 bg-white p-4">
+            {screen !== "list" && <ScreenMessage key={screen} screen={screen} />}
             <div className="flex items-center justify-between">
               <p className="text-xl font-extrabold text-ink">Jobs</p>
               <span className="flex items-center gap-1 rounded-full bg-emerald-500 px-2.5 py-0.5 text-xs font-bold text-white"><span className="h-2 w-2 rounded-full border-2 border-white" /> Live</span>
@@ -393,6 +445,7 @@ export function HomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const heroFit = useFitToScreen();
+  const hero = useHeroStage();
   // The search title (index.html) belongs to this page only; the app's tabs just say "Cargora AI".
   useEffect(() => {
     document.title = "Cargora AI | AI Customs Clearance Software for Customs Brokers";
@@ -466,7 +519,7 @@ export function HomePage() {
                 {([0, 1, 2, 3] as const).map((i) => (
                   <Fragment key={i}>
                     {i > 0 && <ChevronsRight className="h-6 w-6 self-center text-brand-600 sm:h-8 sm:w-8" strokeWidth={2.75} aria-hidden />}
-                    <FlowStep step={i} />
+                    <FlowStep step={i} lit={hero.lit === i} />
                   </Fragment>
                 ))}
               </div>
@@ -481,12 +534,12 @@ export function HomePage() {
                   </span>
                 ))}
               </div>
-              <JobsWindow />
+              <JobsWindow screen={hero.screen} posted={hero.posted} />
               {/* the stopwatch badge */}
               <div className="absolute -right-3 top-[18%] hidden flex-col items-center sm:flex" aria-hidden>
                 <span className="h-3 w-8 rounded-t-md bg-ink" />
                 <span className="-mt-px h-2 w-3 bg-ink" />
-                <div className="flex h-32 w-32 flex-col items-center justify-center rounded-full bg-white text-center shadow-2xl shadow-accent-500/40 ring-[10px] ring-accent-500">
+                <div className={`flex h-32 w-32 flex-col items-center justify-center rounded-full bg-white text-center shadow-2xl ring-[10px] ring-accent-500 transition duration-500 ${hero.badge ? "scale-110 shadow-accent-500/70" : "shadow-accent-500/40"}`}>
                   <span className="text-xl font-black italic leading-none text-ink">Just</span>
                   <span className="bg-gradient-to-b from-sun-500 to-accent-600 bg-clip-text text-5xl font-black italic leading-none text-transparent">10</span>
                   <span className="text-xl font-black italic leading-none text-ink">Minutes</span>

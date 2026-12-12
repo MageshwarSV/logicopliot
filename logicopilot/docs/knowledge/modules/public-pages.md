@@ -31,6 +31,10 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
   Jobs screen on a laptop (sample values, as in the founder's design), a stopwatch "Just 10 minutes" badge and Speed / Accuracy / Higher
   profits; under it the "Works with your existing ERP" line and the 4S Live chip. The ERP detail (No API
   required / API integration) is its own section right after the hero (`#erp`).
+- The hero is animated (the founder's workflow animation, built from page elements - not a GIF, so it stays
+  sharp): every 1.4 s the next flow card lights up and the laptop shows AI Processing (filling bar) > Data
+  Extracted > Posting to ERP > Posted to ERP, then the Wurth job turns ERP Submitted and the 10-minutes badge
+  pulses; it loops. Visitors who ask for reduced motion see it still. Stages: `HERO_STAGES` in HomePage.tsx.
 - The hero fits exactly one screen at 100% zoom on laptops and desktops (1024 px wide and up): when the
   window is shorter than the hero, `useFitToScreen` in HomePage.tsx zooms the whole hero down - same layout,
   nothing cut, no scrolling. Phones and tablets scroll normally.
