@@ -119,7 +119,7 @@ everywhere. See them all live: **SaaS Admin > Platform Settings > Design System*
 | Form field | `ui/Input`, `ui/Select`, `ui/Textarea` (in `Input.tsx`) | label above, error below in rose; Textarea takes a grey `hint` below |
 | Pop-up | `ui/Modal` | buttons bottom-right, primary (or danger) last |
 | Empty page / card | `ui/EmptyState` | icon, title, one line why, one action |
-| Logo | `BrandLogo` | from `src/brand.ts` + `public/brand/` only |
+| Logo | `BrandLogo` | from `src/brand.ts` + `public/brand/` only. Current logo (12 Dec 2026): the blue-orange hexagon "C" with "Cargora AI" and the tagline "An AI Customs Clearance Workforce" |
 
 ## Icons - Lucide only
 - `lucide-react`, size 16 (inline, buttons) or 20 (menus, headings), stroke 1.75.
@@ -180,7 +180,7 @@ printed forms (e-docket, docket forms, bond documents) and the Knowledge Hub's c
 | Tokens (colours, font) | `frontend/src/index.css` (`@theme`) |
 | Font | `@fontsource-variable/inter`, imported in `frontend/src/main.tsx` |
 | Icons | `lucide-react` |
-| Logo | `frontend/src/brand.ts`, `frontend/public/brand/`, `components/BrandLogo.tsx` |
+| Logo | `frontend/src/brand.ts`, `frontend/public/brand/`, `components/BrandLogo.tsx`; the same mark in `frontend/public/sales-icons/` (Sales app), `mobile/*/assets/` (phone apps - new icon at their next build) and `erp-extension/icons/` |
 | Shell | `frontend/src/components/AppShell.tsx` |
 | Components | `frontend/src/components/ui/` |
 | Date quick picks | `frontend/src/utils/dateRanges.ts` |
