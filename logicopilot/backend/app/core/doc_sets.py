@@ -22,6 +22,13 @@ INVOICE_LABELS = (
     "commercial invoice no", "commercial invoice number",
     "invoice no", "invoice number", "invoice num", "invoice ref",
     "inv no", "inv number",
+    # "CI NO" is how an Altera / Flex commercial invoice heads its number, and on those
+    # pages it is the only thing saying which invoice this is. Without it a three-page
+    # pack of invoices 227300 / 227301 / 227302 read as ONE: the header off page 1 and the
+    # line items off all three, so MAA/AI/37725 reached the ERP as invoice 227300 carrying
+    # 31,760.64 of goods against the 6,984.00 it prints for itself (raised by the
+    # customer, 12 Dec 2026).
+    "ci no", "ci number",
     "invoice",
 )
 
@@ -94,6 +101,9 @@ _NUMBER_WORDS = frozenset({"no", "nr", "num", "number", "ref"})
 _VALUE_INSIDE_CAPTION = r"\bInvoice\s+([A-Z0-9][A-Z0-9\-/]{3,24})\s+(?:No\.?|Number)\b"
 _INVOICE_NUMBER_PATTERNS = {
     "Invoice": [r"\bInvoice\s*(?:No\.?|Number)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{3,24})",
+                # "CI NO: 227300" - see INVOICE_LABELS. Tried AFTER the ordinary
+                # label, so a page printing both still answers with its Invoice No.
+                r"\bCI\s*(?:No\.?|Number)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{3,24})",
                 _VALUE_INSIDE_CAPTION],
     # A packing list is tried on its invoice number FIRST, and only then on its delivery
     # number - a second packing list for the same shipment is a different document and has
@@ -107,6 +117,7 @@ _INVOICE_NUMBER_PATTERNS = {
     # (see pairing_key and its call sites), so this cannot move anything between sets.
     "PackingList": [
         r"\bInvoice\s*(?:No\.?|Number)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{3,24})",
+        r"\bCI\s*(?:No\.?|Number)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{3,24})",
         _VALUE_INSIDE_CAPTION,
         r"\bDelivery\s*(?:No\.?|Number)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{3,24})",
     ],

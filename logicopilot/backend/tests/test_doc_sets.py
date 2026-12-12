@@ -246,3 +246,43 @@ def test_two_unnumbered_invoices_cut_from_one_pdf_get_two_sets():
     # The packing lists print no invoice number and, in this PDF, come in the opposite order to
     # the invoices - so nothing ties either to one invoice and both stay whole-job.
     assert assign_sets(files) == {"awb": None, "inv0": 1, "inv1": 2, "pl0": None, "pl1": None}
+
+
+def test_ci_no_is_an_invoice_number():
+    """An Altera / Flex commercial invoice heads its number "CI NO", and on those pages that
+    is the only thing saying which invoice it is.
+
+    MAA/AI/37725 arrived as one three-page attachment holding invoices 227300, 227301 and
+    227302. Nothing read the number, so the splitter saw no boundary, all three became ONE
+    invoice - header off page 1, line items off all three - and the ERP was filed with invoice
+    227300 carrying 31,760.64 of goods against the 6,984.00 it prints for itself. The customer
+    found it.
+    """
+    from app.core.doc_sets import page_invoice_number, split_claim_pages_by_invoice_number
+
+    pages = {n: "COMMERCIAL INVOICE PAGE 1 of 1 CI NO: %d CI DATE: 08-12-2026 SELLER: ALTERA"
+                % (227299 + n) for n in (1, 2, 3)}
+    assert page_invoice_number("Invoice", pages[1]) == "227300"
+    assert page_invoice_number("Invoice", pages[2]) == "227301"
+    assert split_claim_pages_by_invoice_number("Invoice", pages) == [[1], [2], [3]]
+
+
+def test_ci_no_never_beats_a_real_invoice_no():
+    """Tried AFTER the ordinary label, so a page printing both is unchanged."""
+    from app.core.doc_sets import page_invoice_number
+
+    assert page_invoice_number("Invoice", "Invoice No: INV-9981  CI NO: 227300") == "INV9981"
+
+
+def test_ci_no_does_not_split_what_it_should_not():
+    from app.core.doc_sets import page_invoice_number, split_claim_pages_by_invoice_number
+
+    # the same invoice across two pages stays one document
+    assert split_claim_pages_by_invoice_number(
+        "Invoice", {1: "CI NO: 227300", 2: "CI NO: 227300"}) == [[1, 2]]
+    # a page with no number of its own joins the invoice before it, never starts a new one
+    assert split_claim_pages_by_invoice_number(
+        "Invoice", {1: "CI NO: 227300", 2: "continued", 3: "CI NO: 227301"}) == [[1, 2], [3]]
+    # and "CI" on its own invents nothing
+    assert page_invoice_number("Invoice", "CI NO:") is None
+    assert page_invoice_number("Invoice", "PACKING LIST CARTON 1 OF 3") is None

@@ -8,6 +8,31 @@ summary: How every page of an incoming mail or upload is matched to a template d
 ---
 # Document classification
 
+## "CI NO" is an invoice number
+
+An attachment holding several invoices back to back is split into one document per invoice,
+wherever the number printed on the page changes (`split_claim_pages_by_invoice_number`). That
+only works if the number can be read, and the labels it knows are listed in `INVOICE_LABELS`.
+
+An Altera / Flex commercial invoice heads its number **`CI NO`**, which was not among them -
+and on those pages it is the only thing saying which invoice this is. So a pack read as ONE
+invoice: the header off page 1 and the line items off every page.
+
+Live on **MAA/AI/37725** (12 Dec 2026, raised by the customer): one three-page attachment held
+invoices **227300, 227301 and 227302**. It reached the ERP as invoice 227300 carrying
+**31,760.64** of goods against the **6,984.00** that invoice actually prints - all three
+invoices' items filed under the first one's number.
+
+`CI NO` / `CI Number` are now read, in both the layout pass and the flat-text pass, and
+deliberately **after** the ordinary `Invoice No` - a page printing both still answers with its
+`Invoice No`, exactly as before.
+
+Measured read-only across production before it shipped: of **757** multi-page Invoice and
+Packing List documents with readable text, **751 group exactly as they did** and **6 split
+differently** - every one of them a `PEN - ORIGINAL 3 (FOR SHIPPER)` pack
+(MAA/AI/37725, 37625, 37626, 37477). A page carrying no number of its own still joins the
+invoice before it rather than starting a phantom one.
+
 ## What it does
 A pre-alert usually arrives as a pile of files: invoices, packing lists, a waybill, a freight
 certificate - sometimes all in one PDF, sometimes one file per document. Classification decides,
