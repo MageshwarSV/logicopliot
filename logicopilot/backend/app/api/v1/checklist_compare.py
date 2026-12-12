@@ -18,6 +18,9 @@ switch, separate from the Skills page. The suggestions it makes become skills th
   DELETE /checklist-compare/batches/{id}/uploads/{upload_id}
   GET    /checklist-compare/batches/{id}/uploads/{upload_id}/file     the uploaded PDF
   GET    /checklist-compare/batches/{id}/jobs/{batch_job_id}/before   the checklist saved at submission
+  POST   /checklist-compare/batches/{id}/download    the robot downloads the latest checklists (all, or the
+                                                     rows given - Retry); app/core/checklist_latest.py
+  GET    /checklist-compare/batches/{id}/jobs/{batch_job_id}/latest   the latest checklist the robot downloaded
 """
 from __future__ import annotations
 
@@ -105,7 +108,12 @@ def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
            "date_from": b.date_from.isoformat() if b.date_from else None,
            "date_to": b.date_to.isoformat() if b.date_to else None, "status": b.status,
            "created_by": b.created_by_name, "created_at": b.created_at.isoformat() if b.created_at else None,
-           "jobs": len(rows), "uploaded": sum(1 for r in rows if r.upload_id)}
+           "jobs": len(rows), "uploaded": sum(1 for r in rows if r.upload_id),
+           # the "After" side: downloaded by the robot, or uploaded by hand
+           "downloaded": sum(1 for r in rows if r.latest_status == "done"),
+           "download_waiting": sum(1 for r in rows if r.latest_status in ("waiting", "running")),
+           "download_failed": sum(1 for r in rows if r.latest_status == "failed"),
+           "ready": sum(1 for r in rows if r.upload_id or r.latest_status == "done")}
     if not full:
         return out
     uploads = {u.id: u for u in db.query(ChecklistUpload).filter(ChecklistUpload.batch_id == b.id).all()}
@@ -115,7 +123,21 @@ def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
         "before_source": r.before_source, "before_file": r.before_file,
         "after": _upload_out(uploads[r.upload_id]) if r.upload_id in uploads else None,
         "compared_at": r.compared_at.isoformat() if r.compared_at else None,
+        "latest": {"status": r.latest_status or "", "reason": r.latest_reason, "file": r.latest_file,
+                   "at": r.latest_at.isoformat() if r.latest_at else None, "tries": r.latest_tries or 0,
+                   "queued_at": r.latest_queued_at.isoformat() if r.latest_queued_at else None},
     } for r in rows), key=lambda x: x["erp_job_no"])
+    # where each waiting job stands in the company's checklist queue (1 = next)
+    from app.core.checklist_latest import waiting_count
+
+    order = [x.id for x in db.query(ChecklistBatchJob).join(ChecklistBatch, ChecklistBatch.id == ChecklistBatchJob.batch_id)
+             .filter(ChecklistBatch.tenant_id == b.tenant_id, ChecklistBatchJob.latest_status == "waiting")
+             .order_by(ChecklistBatchJob.latest_queued_at).all()]
+    for row in out["job_rows"]:
+        row["latest"]["position"] = order.index(row["id"]) + 1 if row["id"] in order else None
+    t = db.get(Tenant, b.tenant_id)
+    out["download"] = {"script_ready": bool(t and t.checklist_latest_script_id),
+                       "queue": waiting_count(db, b.tenant_id)}
     out["waiting"] = [_upload_out(u) for u in uploads.values() if not u.batch_job_id]
     return out
 
@@ -284,4 +306,43 @@ def before_file(batch_id: str, batch_job_id: str, db: Session = Depends(get_db),
     if job is None or ".." in r.before_file.split("/") or not path.exists():
         raise HTTPException(status_code=404, detail="File missing")
     return FileResponse(path, media_type="application/pdf", filename=Path(r.before_file).name,
+                        content_disposition_type="inline")
+
+
+class DownloadIn(BaseModel):
+    batch_job_ids: list[str] | None = None      # None = every job of the comparison without a downloaded checklist
+
+
+@router.post("/batches/{batch_id}/download")
+def download(batch_id: str, payload: DownloadIn | None = None, db: Session = Depends(get_db),
+             user: User = Depends(_user)) -> dict:
+    """Queue the robot download of the latest Live IMPEX checklists: every job of the comparison that has none
+    yet (or failed), or the rows given (Retry - also re-downloads a done one). ERP entry always goes first: the
+    queue runs on the branch logins only while they are idle (app/core/checklist_latest.py)."""
+    from app.core import checklist_latest
+
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    if not t.checklist_latest_script_id:
+        raise HTTPException(status_code=400, detail="The latest checklist download is not set up for your company yet - ask the Cargora team.")
+    rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    ids = payload.batch_job_ids if payload and payload.batch_job_ids is not None else None
+    pick = [r for r in rows if r.id in set(ids)] if ids is not None else [r for r in rows if r.latest_status != "done"]
+    checklist_latest.queue(db, pick)
+    return _batch_out(db, b, full=True)
+
+
+@router.get("/batches/{batch_id}/jobs/{batch_job_id}/latest")
+def latest_file(batch_id: str, batch_job_id: str, db: Session = Depends(get_db), user: User = Depends(_user)):
+    from app.core.checklist_latest import latest_path
+
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    r = db.get(ChecklistBatchJob, batch_job_id)
+    if r is None or r.batch_id != b.id or not r.latest_file or ".." in r.latest_file.split("/"):
+        raise HTTPException(status_code=404, detail="No latest checklist was downloaded for this job")
+    path = latest_path(r.job_id, r.latest_file)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="File missing")
+    return FileResponse(path, media_type="application/pdf", filename=Path(r.latest_file).name,
                         content_disposition_type="inline")

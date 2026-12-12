@@ -32,13 +32,16 @@ def erp_job_no(job) -> str:
 
 
 def saved_checklist(job) -> str | None:
-    """The file name (under the job's ERP files) of the checklist PDF saved for this job, or None."""
+    """The file name (under the job's ERP files) of the checklist PDF saved for this job at entry, or None."""
     cap = job.erp_captured if isinstance(job.erp_captured, dict) else {}
     found = []
     for key, item in cap.items():
-        if not isinstance(item, dict):
+        # never a LATEST checklist the comparison downloaded later (app/core/checklist_latest.py)
+        if not isinstance(item, dict) or str(key).startswith("Latest checklist"):
             continue
         f = str(item.get("file") or "")
+        if f.startswith("latest_checklist/"):
+            continue
         if f.lower().endswith(".pdf") and ("checklist" in f.lower() or "checklist" in str(key).lower()):
             found.append(f)
     return found[-1] if found else None

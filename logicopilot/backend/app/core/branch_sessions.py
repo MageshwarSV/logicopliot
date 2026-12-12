@@ -239,6 +239,61 @@ def play_on_branch(bs: dict, run, *, priority: bool = False, on_wait=None) -> di
     return res
 
 
+def try_idle_slot(bs_id: str, max_tabs: int):
+    """LOW priority (2026-12-12, checklist downloads - app/core/checklist_latest.py): a tab on this branch's
+    login only while the branch is idle, never waiting for one. Idle = no ERP entry waiting in the queue, no
+    priority run waiting for a tab, and - when the login has more than one tab - another tab still free for
+    the next entry. Returns what drop_slot() releases, or None (not now; try again later). Entry jobs never
+    wait behind it: they take tabs the normal way (tab_slot) and this only takes what is left over."""
+    from app.core.erp_redis_queue import queue_depth
+    from app.core.erp_session import _drop, _take
+
+    if queue_depth().get("waiting") or _priority_waiting(bs_id):
+        return None
+    n = max(1, int(max_tabs or 1))
+    need = 2 if n > 1 else 1
+    got = []
+    for k in range(n):
+        g = _take(str(_dir() / f"branch_{bs_id}.tab{k}.lock"), wait_seconds=0)
+        if g is not None:
+            got.append(g)
+            if len(got) >= need:
+                break
+    if len(got) < need:
+        for g in got:
+            _drop(g)
+        return None
+    for g in got[1:]:
+        _drop(g)
+    return got[0]
+
+
+def drop_slot(got) -> None:
+    """Release a tab taken with try_idle_slot()."""
+    from app.core.erp_session import _drop
+
+    if got is not None:
+        _drop(got)
+
+
+def run_when_live(bs: dict, run) -> dict:
+    """play_on_branch's run loop for a caller that already holds a tab (try_idle_slot): wait for the login
+    to be live, run, and on a dropped login have the keeper log in again - twice at most."""
+    res: dict = {}
+    for _attempt in range(3):
+        state, url = wait_live(bs["id"])
+        if state is None:
+            note = _status_note(bs["id"])
+            return {"status": "failed", "stopped": False, "log": [], "steps_done": 0, "steps_total": 0, "captured": {},
+                    "reason": (f"The ERP login for branch {bs['branch']} is not live" + (f" ({note})" if note else ""))}
+        res = run({"state": state, "url": url})
+        if not (isinstance(res, dict) and res.get("session_lost")):
+            return res
+        report_lost(bs["id"])
+        time.sleep(5)
+    return res
+
+
 def _status_note(bs_id: str) -> str:
     from app.db.session import SessionLocal
     from app.models.erp_branch_session import ErpBranchSession

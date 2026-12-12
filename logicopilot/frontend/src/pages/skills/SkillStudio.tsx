@@ -2120,6 +2120,13 @@ function CustomerAccess() {
         : { ...x, [kind]: { ...x[kind], enabled: out.enabled } })) });
     } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
   };
+  const setScript = async (c: api.ApplyCustomer, scriptId: string | null) => {
+    setBusy(`${c.id}-script`); setError("");
+    try {
+      const out = await api.setChecklistScript(c.id, scriptId);
+      setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id === c.id ? { ...x, checklist_script_id: out.checklist_script_id } : x)) });
+    } catch (e) { setError(apiError(e, "Could not save the script.")); } finally { setBusy(null); }
+  };
   const list = (data?.customers || []).filter((c) => !q.trim() || c.name.toLowerCase().includes(q.toLowerCase()));
   const row = (c: api.ApplyCustomer, kind: Kind, title: string, on: string, off: string) => {
     const enabled = isOn(c, kind);
@@ -2159,6 +2166,19 @@ function CustomerAccess() {
                 {row(c, "checklist", "Skills from Checklists",
                   "On - Tenant Admin, Managers and Operators compare jobs with the final ERP checklists. Menu: Skills from Checklists.",
                   "Off - the customer does not see the Skills from Checklists menu.")}
+                {c.checklist_skills && (
+                  <div className="ml-12 grid gap-1">
+                    <label className="text-xs font-semibold text-slate-600" htmlFor={`cl-script-${c.id}`}>Latest checklist script</label>
+                    <select id={`cl-script-${c.id}`} className={field} value={c.checklist_script_id ?? ""} disabled={busy === `${c.id}-script`}
+                      onChange={(e) => setScript(c, e.target.value || null)}>
+                      <option value="">Not set - the robot cannot download checklists</option>
+                      {c.checklist_scripts.map((s) => (
+                        <option key={s.id} value={s.id} disabled={!s.branch_field}>
+                          {s.name}{!s.branch_field ? " (no branch field)" : ""}{s.action ? ` · job button "${s.action}"` : ""}</option>))}
+                    </select>
+                    <p className="text-xs text-slate-500">Recorded without login steps - it runs on the branch's existing ERP login, only while no job is waiting to enter the ERP.</p>
+                  </div>
+                )}
                 {row(c, "created", "Apply created skills on its jobs",
                   `On - ${c.created.approved} approved skills taught by a person set values in its ERP Excel.`,
                   `Off - ${c.created.approved} approved skills are only checked against the ERP (preview).`)}

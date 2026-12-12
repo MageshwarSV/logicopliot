@@ -71,6 +71,9 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Only the SaaS Admin switches it (Skill Studio > Customer access); off by default.
     checklist_skills_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
                                                            server_default="false")
+    # The ERP script that downloads a job's LATEST checklist (no login steps - it runs on the branch's
+    # existing login, app/core/checklist_latest.py). Chosen by the SaaS Admin in Customer access; None = not set.
+    checklist_latest_script_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     # The one key that gets this tenant's IRN Pending link working (see
     # app/api/v1/public_irn.py) - generated once from the Super Admin dashboard's "Generate
     # Link" button and never rotated automatically, so a link already handed out keeps

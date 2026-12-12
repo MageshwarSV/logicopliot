@@ -16,12 +16,18 @@ export interface BatchJobRow {
   id: string; job_id: string; reference: string; erp_job_no: string;
   before_source: "checklist" | "sent"; before_file: string | null;
   after: ChecklistUpload | null; compared_at: string | null;
+  /** The latest checklist the robot downloads (its own queue, on the branch login while idle). */
+  latest: { status: "" | "waiting" | "running" | "done" | "failed"; reason: string | null; file: string | null;
+    at: string | null; tries: number; queued_at: string | null; position: number | null };
 }
 export interface Batch {
   id: string; name: string; stream: string; client: string; branch: string;
   date_from: string | null; date_to: string | null; status: string;
   created_by: string; created_at: string | null; jobs: number; uploaded: number;
+  /** Robot downloads: done / waiting or running / failed; ready = jobs with a latest checklist (robot or by hand). */
+  downloaded: number; download_waiting: number; download_failed: number; ready: number;
   job_rows?: BatchJobRow[]; waiting?: ChecklistUpload[];
+  download?: { script_ready: boolean; queue: number };
 }
 export interface UploadResult { files: { file_name: string; matched?: string | null; error?: string }[]; batch: Batch }
 
@@ -46,6 +52,10 @@ export const matchUpload = (id: string, uploadId: string, batchJobId: string | n
   apiClient.put<Batch>(`${B}/batches/${id}/uploads/${uploadId}`, { batch_job_id: batchJobId }).then((r) => r.data);
 export const deleteUpload = (id: string, uploadId: string) =>
   apiClient.delete<Batch>(`${B}/batches/${id}/uploads/${uploadId}`).then((r) => r.data);
+
+/** The robot downloads the latest checklists: every job without one (or failed), or these rows (Retry). */
+export const downloadLatest = (id: string, batchJobIds?: string[]) =>
+  apiClient.post<Batch>(`${B}/batches/${id}/download`, { batch_job_ids: batchJobIds ?? null }).then((r) => r.data);
 
 /** Open a PDF of the comparison in a new tab (the session cookie goes with the request). */
 export async function openPdf(path: string) {
