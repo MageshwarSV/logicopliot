@@ -55,8 +55,11 @@ def test_left_alone_unless_every_page_is_blank_and_two_numbers_differ(tmp_path):
         calls.append(path)
         return "INV-1001"
 
-    # A PDF with text is never sent to the vision model.
-    with_text = {1: "Invoice No: 1", 2: "", 3: ""}
+    # A PDF whose text NAMES A NUMBER is never sent to the vision model. (Until 12 Dec 2026
+    # the test was "has any text at all", and that missed pages with good text whose label
+    # nobody taught us - see test_text_we_cannot_read_is_asked_about_too. "Invoice No: 1" was
+    # the old sample here and is not a number at all: one character, under MIN_KEY_LEN.)
+    with_text = {1: "Invoice No: INV-1001", 2: "", 3: ""}
     assert fill_scanned_page_texts("Invoice", with_text, images, reader=reader) is with_text
     assert calls == []
     # One number on every page: one invoice, unchanged.
@@ -73,3 +76,42 @@ def test_a_failed_read_keeps_the_document_whole(tmp_path):
 
     blank = {1: "", 2: ""}
     assert fill_scanned_page_texts("Invoice", blank, _images(tmp_path, 2), reader=reader) is blank
+
+
+def test_text_we_cannot_read_is_asked_about_too(tmp_path):
+    """Pages with good text but an invoice-number label nobody taught us.
+
+    MAA/AI/37725 held invoices 227300, 227301 and 227302, one a page, each page carrying 2,158
+    characters of perfectly readable text. Flex and Altera head the number "CI NO", no label
+    matched, nothing was read, nothing was split - and the job reached the ERP as invoice
+    227300 carrying all three invoices' goods, 31,760.64 against the 6,984.00 that invoice
+    prints. Until this, the page images were only ever asked about a page that was BLANK.
+    """
+    from app.core.doc_sets import split_claim_pages_by_invoice_number
+    from app.core.scanned_invoice_numbers import fill_scanned_page_texts
+
+    img = tmp_path / "page.png"
+    img.write_bytes(b"not really a png")
+    pages = {n: "COMMERCIAL INVOICE PAGE 1 of 1 ZZ NO: %d SELLER: ALTERA" % (227299 + n)
+             for n in (1, 2, 3)}
+    images = {n: img for n in (1, 2, 3)}
+    answers = iter(["227300", "227301", "227302"])
+    out = fill_scanned_page_texts("Invoice", pages, images, reader=lambda _p: next(answers))
+    assert out != pages
+    assert split_claim_pages_by_invoice_number("Invoice", out) == [[1], [2], [3]]
+
+
+def test_text_that_already_names_a_number_is_never_asked_about(tmp_path):
+    """245 of production's 904 multi-page documents are in this state. Asking about them
+    would be a vision call per page for an answer the text already gave - and a genuine
+    multi-page invoice prints its number on page 1 only, which is exactly this case."""
+    from app.core.scanned_invoice_numbers import fill_scanned_page_texts
+
+    img = tmp_path / "page.png"
+    img.write_bytes(b"not really a png")
+    pages = {1: "Invoice No: INV-500  page one", 2: "continued, page two"}
+    asked = []
+    out = fill_scanned_page_texts("Invoice", pages, {1: img, 2: img},
+                                  reader=lambda p: asked.append(p) or "X")
+    assert asked == []
+    assert out == pages

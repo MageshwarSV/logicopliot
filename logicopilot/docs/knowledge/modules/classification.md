@@ -8,6 +8,34 @@ summary: How every page of an incoming mail or upload is matched to a template d
 ---
 # Document classification
 
+## Reading the invoice number off the page itself
+
+Splitting a pack depends on reading the invoice number from each page, and the text can fail
+to give it two ways: the page is a **scan** with no text at all, or it has text under a
+**label nobody taught us**. Both end the same way - no number, no boundary, several invoices
+filed as one.
+
+So when the text yields **no invoice number at all**, each page is shown to the vision model -
+the same one that reads these pages for extraction anyway - and asked only "what invoice
+number does this page print?". The answer is handed back as that page's text
+(`Invoice No: <number>`), and the split, the grouping and everything after them work exactly
+as they do on a PDF with text (`scanned_invoice_numbers.fill_scanned_page_texts`).
+
+This used to run **only when every page was blank**. From 12 Dec 2026 it runs whenever the
+text cannot tell the pages apart, which is what closes the label problem for good: a new
+customer with a new way of heading their invoice needs no new pattern.
+
+**A document whose text already names a number is never asked, and costs nothing.** Measured
+on production: of 904 multi-page Invoice / Packing List documents, **245** name a number in
+their text and are left alone; **146** are blank scans; **512** have text that yields nothing.
+A genuine multi-page invoice printing its number on page 1 only is in that first group - one
+number found means the text has answered.
+
+Cost: one small vision call per page, and only for a document the text could not judge -
+about **61 calls a day** at production's current volume. Nothing is ever split on a single
+number: two different numbers must be read before a document is cut, so a failed or
+unanimous reading leaves it whole.
+
 ## "CI NO" is an invoice number
 
 An attachment holding several invoices back to back is split into one document per invoice,

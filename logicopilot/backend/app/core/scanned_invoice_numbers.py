@@ -1,4 +1,4 @@
-"""Invoice numbers off the page IMAGES, for a scanned PDF holding several invoices.
+"""Invoice numbers off the page IMAGES, for a PDF holding several invoices.
 
 A combined PDF (several invoices back to back) is split wherever the invoice number printed on
 its pages changes - doc_sets.split_claim_pages_by_invoice_number, which reads each page's TEXT.
@@ -9,10 +9,16 @@ read as one invoice and went to the ERP that way - the same supplier's "Comm. In
 split already knows, never seen because there was no text to see it in.
 
 fill_scanned_page_texts asks the vision model - the one that reads these pages for extraction
-anyway - for the number each page prints, ONLY when every page of the claim is blank, and hands
-it back as that page's text, "Invoice No: <number>". The split, the grouping by number and
-everything after them then work exactly as they do on a PDF with text. A PDF with text is never
-touched; one number (or none) found, or any failure, leaves the pages as they were.
+anyway - for the number each page prints, and hands it back as that page's text,
+"Invoice No: <number>". The split, the grouping by number and everything after them then work
+exactly as they do on a PDF with text.
+
+It runs whenever the TEXT yields no invoice number at all - a blank scan, or a page whose
+label nobody has taught us. Flex and Altera head theirs "CI NO": MAA/AI/37725's three
+invoices each had 2,158 characters of good text and still read as ONE invoice, which went to
+the ERP carrying all three invoices' goods (12 Dec 2026, raised by the customer). A document
+whose text already names a number is never touched and costs nothing. One number (or none)
+read off the images, or any failure, leaves the pages exactly as they were.
 """
 from __future__ import annotations
 
@@ -60,8 +66,29 @@ def fill_scanned_page_texts(doc_type: str | None, page_texts: dict[int, str],
     """`page_texts` with "Invoice No: <number>" for each page of a blank (scanned) multi-page
     Invoice / Packing List claim, read off `page_images` (page -> image). Returns `page_texts`
     itself - unchanged - whenever there is nothing to do or nothing to split by."""
-    if (doc_type not in doc_sets.GROUPABLE_DOC_TYPES or not 2 <= len(page_texts) <= MAX_PAGES
-            or any((t or "").strip() for t in page_texts.values())):
+    if (doc_type not in doc_sets.GROUPABLE_DOC_TYPES
+            or not 2 <= len(page_texts) <= MAX_PAGES):
+        return page_texts
+    # The test is "can the TEXT tell these pages apart", not "is there any text".
+    #
+    # Until 12 Dec 2026 this ran only when every page was blank, which covered a scan and
+    # missed the other half: pages with text whose invoice-number LABEL we do not know.
+    # Flex and Altera head theirs "CI NO". MAA/AI/37725 held invoices 227300, 227301 and
+    # 227302, one a page, each page carrying 2,158 characters of perfectly good text - and
+    # because no label matched, no number was read, nothing was split, and the job reached
+    # the ERP as invoice 227300 carrying all three invoices' goods: 31,760.64 against the
+    # 6,984.00 that invoice prints. The customer found it.
+    #
+    # Measured on production the same day: of 904 multi-page Invoice / Packing List
+    # documents, 245 have text that names a number and are left alone at no cost, 146 are
+    # blank scans, and 512 have text that yields nothing. A document is asked about only
+    # when the text yields NO number at all - one number found means the text has already
+    # answered, and a genuine multi-page invoice that prints its number on page 1 only is
+    # exactly that case.
+    from_text = {doc_sets.page_invoice_number(doc_type, t or "")
+                 for t in page_texts.values()}
+    from_text.discard(None)
+    if from_text:
         return page_texts
     images = {p: Path(page_images[p]) for p in sorted(page_texts)
               if page_images.get(p) and Path(page_images[p]).exists()}
@@ -87,6 +114,6 @@ def fill_scanned_page_texts(doc_type: str | None, page_texts: dict[int, str],
             keys[p] = first_by_shape.setdefault(key.translate(_LOOKALIKE), key)
     if len(set(keys.values())) < 2:
         return page_texts
-    logger.info("scanned %s pages without text: invoice numbers read off the page images %s",
-                doc_type, {p: numbers[p] for p in sorted(numbers)})
+    logger.info("%s pages the text could not tell apart: invoice numbers read off the page "
+                "images %s", doc_type, {p: numbers[p] for p in sorted(numbers)})
     return {p: (f"Invoice No: {keys[p]}" if p in keys else page_texts[p]) for p in page_texts}
