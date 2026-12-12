@@ -4387,6 +4387,10 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     # put it and showed it nowhere at all. These say which documents it was told to read and
     # what produced the value, so it can be shown against the documents it came from.
     cf_rows = db.query(_CF).filter(_CF.group_id == group.id).all()
+    # No real waybill on this job (none uploaded, or only the page drawn from the pre-alert):
+    # the waybill's fields are optional, not mandatory - see app/core/waybill_fields.py.
+    from app.core.waybill_fields import optional_on_this_job
+    waybill_optional = optional_on_this_job(db, job, group, cf_rows)
     cf_sources = {c.id: list(c.source_document_ids or []) for c in cf_rows}
     cf_origin = {
         c.id: ("reference" if c.kind == "lookup"
@@ -4724,13 +4728,16 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
                 value=val,
                 is_custom=bool(fv.custom_field_id),
                 ask_operator=(fv.mark_id in ask_ids) or (fv.custom_field_id in ask_ids),
-                ask_operator_required=(fv.mark_id in required_ids) or (fv.custom_field_id in required_ids),
+                ask_operator_required=((fv.mark_id in required_ids) or (fv.custom_field_id in required_ids))
+                and not ((fv.mark_id or fv.custom_field_id) in waybill_optional),
                 # Nothing on a hand-entered document (no file - see _manual_entry_slots) is
-                # mandatory: the operator fills what they have.
+                # mandatory: the operator fills what they have. Nor is the waybill's data on a
+                # job with no real waybill (app/core/waybill_fields.py).
                 mandatory=(
                     _required_here(fv) if _required_here(fv) is not None
                     else ((fv.mark_id in raw_required_ids) or (fv.custom_field_id in raw_required_ids))
-                ) and fv.job_document_id not in manual_slots and _shown(fv),
+                ) and fv.job_document_id not in manual_slots and _shown(fv)
+                and not ((fv.mark_id or fv.custom_field_id) in waybill_optional),
                 show_if=mark_show_if.get(fv.mark_id) or cf_show_if.get(fv.custom_field_id),
                 ask_operator_hint=hints.get(fv.mark_id) or hints.get(fv.custom_field_id),
                 self_filled=fv.custom_field_id in self_fill_ids,
@@ -6349,8 +6356,11 @@ def _unanswered_operator_fields(db: Session, job: Job) -> list[str]:
     # A field hidden by its `show_if` on this job (DBK fields when no line's Scheme Code is 19 /
     # 21 / RD) is not asked at all - see _show_if_hidden.
     hidden_marks, hidden_cfs, hidden_rows = _show_if_hidden(db, job)
-    asked_marks = {k: v for k, v in asked_marks.items() if k not in hidden_marks}
-    asked_customs = {k: v for k, v in asked_customs.items() if k not in hidden_cfs}
+    # Nor is the waybill's data on a job with no real waybill - app/core/waybill_fields.py.
+    from app.core.waybill_fields import optional_on_this_job
+    waybill_optional = optional_on_this_job(db, job, db.get(TemplateGroup, job.group_id))
+    asked_marks = {k: v for k, v in asked_marks.items() if k not in hidden_marks and k not in waybill_optional}
+    asked_customs = {k: v for k, v in asked_customs.items() if k not in hidden_cfs and k not in waybill_optional}
     # A LOOKUP field answers itself. Its value comes from the customer's own reference sheet,
     # which is more authoritative than anything an operator would type - so requiring them to
     # retype it to "confirm" it is busywork that blocks the entry. It held up this very job:
