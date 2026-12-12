@@ -26,6 +26,11 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
 - Platform plan prices on the page are the standard ones in Billing (`PLATFORM_PLANS`) - change both
   together. Per-page rates are shown as "Ask for a quote" until they are agreed.
 - The ERP block (Works with your existing ERP) sits in the hero, right under the subtitle; "Who can use" names Customs House Agents only.
+- Since 12 Dec 2026 the before / after, Cargora AI Intelligence (smart checks), product description, advanced
+  features, Skills and Business Impact sections follow the brand slides: navy headings with the key words in
+  blue and an orange underline, each before / after table with an icon per row, tinted Before (rose) and
+  After (emerald) columns and a results panel beside it. They are page elements built from the design
+  tokens - never pictures of the slides - so they stay sharp and readable on phones.
 
 ## Search and link previews (SEO)
 - The home page's title, description, canonical address, link-preview tags (WhatsApp, LinkedIn,
