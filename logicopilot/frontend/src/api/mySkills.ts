@@ -32,7 +32,8 @@ export interface SkillForm { note_id?: string | null; skill_id?: string | null; 
 export interface StreamCount { stream: string; jobs: number; templates: number }
 export interface ClientCount { name: string; jobs: number }
 
-export const getMySkillsAllowed = () => apiClient.get<{ allowed: boolean; to_check: number; news: number }>("/my-skills/allowed").then((r) => r.data);
+/** checklist = Skills from Checklists is switched on for the company (SaaS Admin, Customer access). */
+export const getMySkillsAllowed = () => apiClient.get<{ allowed: boolean; to_check: number; news: number; checklist?: boolean }>("/my-skills/allowed").then((r) => r.data);
 export const markRequestsSeen = () => apiClient.post<{ seen: number }>("/my-skills/requests/seen").then((r) => r.data);
 export const sayMySkill = (audio: Blob, name: string) => {
   const form = new FormData();

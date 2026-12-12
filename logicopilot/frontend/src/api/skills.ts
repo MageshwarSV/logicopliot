@@ -116,7 +116,9 @@ export type SkillOrigin = "created" | "learned";
 export interface ApplyKind { enabled: boolean; approved: number; paused: number; right: number; wrong: number; applied: number }
 export interface ApplyCustomer { id: string; name: string; created: ApplyKind; learned: ApplyKind;
   /** My Skills: the customer's own Tenant Admin sees, tests, approves and applies its skills. */
-  customer_access: boolean }
+  customer_access: boolean;
+  /** Skills from Checklists: the customer's menu to compare its jobs with the final ERP checklists. */
+  checklist_skills: boolean }
 export interface LearningState {
   on: boolean; changed_by: string; changed_at: string | null; hours: string; batch: number;
   last_run: { kind: string; status: string; counts: Record<string, number>; at: string | null } | null;
@@ -184,8 +186,8 @@ export const getLearningRuns = () => apiClient.get<{ runs: LearningRun[] }>("/sk
 export const setLearning = (on: boolean) =>
   apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
 export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);
-export const setApply = (tenantId: string, kind: SkillOrigin | "customer", enabled: boolean) =>
-  apiClient.put<{ id: string; kind: SkillOrigin | "customer"; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled, kind }).then((r) => r.data);
+export const setApply = (tenantId: string, kind: SkillOrigin | "customer" | "checklist", enabled: boolean) =>
+  apiClient.put<{ id: string; kind: SkillOrigin | "customer" | "checklist"; enabled: boolean }>(`/skills/apply/${tenantId}`, { enabled, kind }).then((r) => r.data);
 /** A field learning never makes a skill of (e.g. IGM Date, filled later from tracking) - GET/POST/DELETE /skills/not-for-skills. */
 export interface SkipField {
   id: string; job_field: string; standard_field: string; customer: string; template: string;

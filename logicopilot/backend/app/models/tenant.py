@@ -66,6 +66,11 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # tests, approves and switches applying on / off itself. Allowed by the Cargora team; off by default.
     skills_customer_access: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
                                                          server_default="false")
+    # Skills from Checklists (app/api/v1/checklist_compare.py): on = the customer's Tenant Admin,
+    # Manager and Operators get the menu to compare Cargora's jobs with the final ERP checklists.
+    # Only the SaaS Admin switches it (Skill Studio > Customer access); off by default.
+    checklist_skills_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                                           server_default="false")
     # The one key that gets this tenant's IRN Pending link working (see
     # app/api/v1/public_irn.py) - generated once from the Super Admin dashboard's "Generate
     # Link" button and never rotated automatically, so a link already handed out keeps

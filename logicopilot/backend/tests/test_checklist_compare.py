@@ -32,7 +32,7 @@ def test_job_number_matched_without_punctuation_and_longest_first():
 @pytest.fixture()
 def world(db_session, monkeypatch, tmp_path):
     monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
-    t = make_tenant(db_session, name="4S", skills_customer_access=True)
+    t = make_tenant(db_session, name="4S", checklist_skills_enabled=True)
     g = TemplateGroup(tenant_id=t.id, name="4S - Air Import", status="approved", mode="Air Import")
     db_session.add(g)
     db_session.flush()
@@ -102,8 +102,21 @@ def test_refused_until_skills_are_on_and_other_company_hidden(client, db_session
     make_user(db_session, role=TENANT_ADMIN, email="ta@other.example.com", tenant=other)
     assert login(client, "ta@other.example.com").status_code == 200
     assert client.get("/api/v1/checklist-compare/options").status_code == 403
-    other.skills_customer_access = True
+    other.checklist_skills_enabled = True
     db_session.commit()
     assert client.get("/api/v1/checklist-compare/jobs", params={"stream": "Air Import"}).json() == []
     r = client.post("/api/v1/checklist-compare/batches", json={"stream": "Air Import", "job_ids": [jobs[0].id]})
     assert r.status_code == 400
+
+
+def test_checklist_menu_needs_its_own_saas_admin_switch(client, db_session):
+    """Skills switched on is not enough: only the SaaS Admin's checklist switch opens the menu."""
+    t = make_tenant(db_session, name="Switch Co", skills_customer_access=True)
+    make_user(db_session, role=TENANT_ADMIN, email="ta@switch.example.com", tenant=t)
+    assert login(client, "ta@switch.example.com").status_code == 200
+    assert client.get("/api/v1/checklist-compare/batches").status_code == 403
+    assert client.get("/api/v1/my-skills/allowed").json()["checklist"] is False
+    t.checklist_skills_enabled = True
+    db_session.commit()
+    assert client.get("/api/v1/checklist-compare/batches").status_code == 200
+    assert client.get("/api/v1/my-skills/allowed").json()["checklist"] is True

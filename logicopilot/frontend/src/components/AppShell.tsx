@@ -282,7 +282,7 @@ export function AppShell({
 
   // Skills: the Tenant Admin's / Manager's "Skills" link only once the Cargora team has allowed it (My Skills).
   // Not for operators (GK1 / GK2) - 2026-12-08: Skills is for the Tenant Admin, Manager and SaaS Admin only.
-  const [mySkills, setMySkills] = useState<{ allowed: boolean; to_check: number; news: number }>({ allowed: false, to_check: 0, news: 0 });
+  const [mySkills, setMySkills] = useState<{ allowed: boolean; to_check: number; news: number; checklist?: boolean }>({ allowed: false, to_check: 0, news: 0 });
   useEffect(() => {
     if (!["tenant_admin", "manager"].includes(user?.role || "")) return;
     let alive = true;
@@ -313,9 +313,10 @@ export function AppShell({
     );
   }
 
-  // Acquire skills from checklist comparison: beside Skills, for the same companies (Skills switched on).
+  // Acquire skills from checklist comparison: beside Skills; its own switch, set only by the SaaS Admin
+  // (Skill Studio > Customer access > Skills from Checklists).
   function checklistSkillsLink() {
-    if (!mySkills.allowed) return null;
+    if (!mySkills.checklist) return null;
     return (
       <Link to="/checklist-skills" className={navClass("/checklist-skills")}>
         <FileSearch className="h-4 w-4 shrink-0" /> <span className="min-w-0 flex-1 truncate">Skills from Checklists</span>

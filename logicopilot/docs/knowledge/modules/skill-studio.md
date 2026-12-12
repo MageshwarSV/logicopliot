@@ -105,6 +105,16 @@ jobs); customers do not see that switch. Opening Skills lands on Teach Cargora; 
 "Teach Cargora - how it works" intro, then *Let's Teach a Skill* starts the wizard. Live skills are listed by
 who they cover: All Companies, Your Company, Shipment Type, One Client (narrowest wins).
 
+## Skills from Checklists (customer menu)
+A customer's Tenant Admin, Managers and Operators compare jobs already in the ERP with the final
+ERP checklist (after the client approved) and turn repeated corrections into suggested skills.
+Built so far: pick jobs (shipment type, client, branch, dates) and upload the checklists, each matched
+to its job by the ERP job number printed on it. Reading, comparing and suggesting skills follow.
+
+**Who switches it on:** only the SaaS Admin, per customer, in **Skill Studio > Settings > Customer
+access > Skills from Checklists**. It is its own switch, separate from the Skills page, and off for
+every customer until switched on. Off: the menu is hidden and the screens refuse the customer.
+
 ## Learning from the ERP (Settings > Switches)
 At night the ERP server logs in to Live IMPEX with the spare read-only login, downloads the final
 data of jobs Cargora sent, compares it with what was sent and suggests skills. Nothing in the jobs
