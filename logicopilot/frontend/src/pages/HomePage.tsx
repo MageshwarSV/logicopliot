@@ -1,4 +1,4 @@
-import { Fragment, useEffect, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -366,9 +366,33 @@ function ContactLinks() {
   );
 }
 
+// The hero fills exactly one screen at 100% zoom on a laptop / desktop: when the window is shorter
+// than the hero's natural height, the whole hero is zoomed down (same layout, nothing cut, no scroll).
+// Phones and tablets (< 1024 px wide) scroll normally.
+const TOP_BAR = 80; // the sticky top bar's height (h-20)
+function useFitToScreen() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.zoom = "1";
+      if (window.innerWidth < 1024) return;
+      const z = Math.min(1, (window.innerHeight - TOP_BAR) / el.scrollHeight);
+      el.style.zoom = String(Math.max(0.6, z));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    document.fonts?.ready.then(fit).catch(() => undefined);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  return ref;
+}
+
 export function HomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const heroFit = useFitToScreen();
   // The search title (index.html) belongs to this page only; the app's tabs just say "Cargora AI".
   useEffect(() => {
     document.title = "Cargora AI | AI Customs Clearance Software for Customs Brokers";
@@ -400,14 +424,15 @@ export function HomePage() {
       </header>
 
       {/* 1. Hero */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-brand-50 via-white to-cyan-50">
+      <section className="relative overflow-hidden bg-gradient-to-br from-brand-50 via-white to-cyan-50 lg:flex lg:min-h-[calc(100svh-5rem)] lg:flex-col lg:justify-center">
         <div className="pointer-events-none absolute -right-32 -top-32 h-[34rem] w-[34rem] rounded-full bg-cyan-100/80 blur-3xl" />
         <div className="pointer-events-none absolute left-1/3 top-10 h-[24rem] w-[30rem] rounded-full bg-brand-100/70 blur-3xl" />
         {/* the waves: blue bottom-left, orange bottom-right */}
         <div className="pointer-events-none absolute -bottom-24 -left-24 h-56 w-[34rem] rotate-6 rounded-[100%] bg-gradient-to-r from-brand-200 to-cyan-100 opacity-80" />
         <div className="pointer-events-none absolute -bottom-28 -right-20 h-64 w-[30rem] -rotate-12 rounded-[100%] bg-gradient-to-l from-accent-400 via-sun-300 to-transparent opacity-80" />
 
-        <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-8 pt-10 sm:pt-14 lg:grid-cols-[1fr_1.15fr]">
+        <div ref={heroFit} className="relative w-full">
+        <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-6 pt-10 sm:pt-14 lg:grid-cols-[1fr_1.15fr] lg:pt-6">
           {/* left: the message */}
           <div>
             <span className="inline-flex items-center gap-2 rounded-full bg-brand-100/80 px-5 py-2 text-sm font-extrabold uppercase tracking-wide text-brand-700 shadow-sm ring-1 ring-brand-200/70">
@@ -481,13 +506,13 @@ export function HomePage() {
               </div>
             </div>
 
-            <div className="relative -mt-2 grid gap-4 rounded-2xl bg-white/95 p-5 shadow-xl shadow-brand-900/10 ring-1 ring-brand-100 sm:grid-cols-3 sm:divide-x sm:divide-slate-200">
+            <div className="relative -mt-2 grid gap-4 rounded-2xl bg-white/95 p-4 shadow-xl shadow-brand-900/10 ring-1 ring-brand-100 sm:grid-cols-3 sm:divide-x sm:divide-slate-200">
               {([[Zap, "Speed", "Deliver customer checklists in minutes.", "text-accent-500 fill-sun-400"], [Target, "Accuracy", "Stop paying penalties.", "text-brand-600"], [BarChart3, "Higher Profits", "More jobs. Same team.", "text-brand-600"]] as const).map(([I, t, b, c]) => (
-                <div key={t} className="flex items-center gap-3 sm:px-3">
-                  <I className={`h-11 w-11 shrink-0 ${c}`} strokeWidth={2.25} />
+                <div key={t} className="flex min-w-0 items-center gap-2.5 sm:px-2">
+                  <I className={`h-10 w-10 shrink-0 ${c}`} strokeWidth={2.25} />
                   <div>
-                    <p className="whitespace-nowrap text-2xl font-black leading-tight tracking-tight text-ink">{t}</p>
-                    <p className="text-sm font-medium leading-snug text-ink">{b}</p>
+                    <p className="whitespace-nowrap text-xl font-black leading-tight tracking-tight text-ink xl:text-[1.35rem]">{t}</p>
+                    <p className="text-[13px] font-medium leading-snug text-ink">{b}</p>
                   </div>
                 </div>
               ))}
@@ -495,7 +520,7 @@ export function HomePage() {
           </div>
         </div>
 
-        <div className="relative mx-auto max-w-7xl px-5 pb-12">
+        <div className="relative mx-auto max-w-7xl px-5 pb-12 lg:pb-6">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-7 gap-y-3 rounded-3xl bg-white/95 sm:rounded-full px-4 py-3 shadow-lg shadow-brand-900/10 ring-1 ring-slate-100">
             <a href="#erp" className="inline-flex items-center gap-2 rounded-full bg-accent-50 px-5 py-2 text-lg font-extrabold tracking-tight text-accent-600 hover:bg-accent-100">
               <Plug className="h-6 w-6" strokeWidth={2.5} /> Works with your existing ERP
@@ -509,6 +534,7 @@ export function HomePage() {
             <span className="rounded-full bg-accent-500 px-4 py-1 text-lg font-bold text-white">Live</span>
             At 4S Logistics, Chennai · 7,500+ shipment jobs a month
           </a>
+        </div>
         </div>
       </section>
 
