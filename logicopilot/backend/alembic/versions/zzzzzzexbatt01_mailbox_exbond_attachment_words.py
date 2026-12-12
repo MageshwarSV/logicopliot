@@ -6,13 +6,13 @@ decides first (Ex-Bond subjects, then pre-alert subjects); only when it decides 
 attachment name holding one of these words make the mail Ex-Bond (app/core/exbond.classify).
 
 Revision ID: zzzzzzexbatt01
-Revises: zzzzzsalescrm01
+Revises: zzzzzzzzzchklat01 (production; zzzzzsalescrm01 on main)
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zzzzzzexbatt01"
-down_revision = "zzzzzsalescrm01"
+down_revision = "zzzzzzzzzchklat01"  # production: follows production's head (main: zzzzzsalescrm01)
 branch_labels = None
 depends_on = None
 
