@@ -157,6 +157,13 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    the attachment and attached-mail names, the mail's text and every column of each group's lines
    (`rules_context`) - a Bangalore or Chennai bond is often given only indirectly (a city, plant,
    port, warehouse or code), and the rules say how to read it.
+   **May be missing** (`"optional"` on a column, a toggle in the Ex-Bond setup, since 12 Dec 2026):
+   a file without that column is still read and the value is left blank, so the rules decide from
+   the rest of the mail - e.g. Custom House may be missing, and the rules say "no place given
+   anywhere = Chennai". **What the rules assumed is told only on failure:** the rules' answer
+   carries a short note when they had to assume something the mail does not say ("The document
+   did not mention the place, so I took it as Chennai"). It is kept with the group and put in front
+   of the failure reason (run screen and reply) only if the entry fails; a done entry shows nothing.
    **No branch login = the group fails** (since 12 Dec 2026): when the branch chosen for a group has
    no login, it fails with that reason (add the login, then Retry). It never falls back to the
    script's own login - that one's "kill the other session" step would log the live branch user out.
@@ -287,7 +294,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
 - Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
 - Per mailbox (API only for now): `exbond_attachment_words` (FATP, MLB) and `prealert_subjects` (default PRE ALERT, PRE ADVICE).
-- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also` and a `default`, `only_if` line filter, `rules` (plain-word rules: enter or not, branch), result column, reply, dry run).
+- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also`, a `default` and `optional` (may be missing), `only_if` line filter, `rules` (plain-word rules: enter or not, branch), result column, reply, dry run).
 
 ## Design decisions
 - **Harvest then process.** Fetching is cheap and runs one thread per mailbox. The expensive

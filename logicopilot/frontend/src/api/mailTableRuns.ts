@@ -10,6 +10,8 @@ export interface TableRunColumn {
   also?: string[];
   /** Used when a file has no such column (or the cell is blank); the column is then optional. */
   default?: string;
+  /** "May be missing": a file without this column is still read (value left blank). */
+  optional?: boolean;
 }
 
 /** A mailbox's "Mail table → ERP" setup (Ex-Bond). See backend app/core/mail_table_runs.py. */
