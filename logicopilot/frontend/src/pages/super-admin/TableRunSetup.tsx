@@ -86,12 +86,17 @@ export function TableRunSetup({
         <p className="mb-1 text-xs font-medium text-slate-700">Mail column → script field</p>
         <div className="flex flex-col gap-2">
           {cfg.columns.map((c, i) => (
-            <div key={i} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_auto_auto]">
+            <div key={i} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_auto_auto_auto]">
               <Input label="Mail column" value={c.column} onChange={(e) => setColumn(i, { column: e.target.value })} />
               <Input label="Script field" value={c.field} onChange={(e) => setColumn(i, { field: e.target.value })} />
               <div className="flex items-center gap-2 pb-2 text-xs text-slate-700">
                 <Toggle checked={c.per_line} onChange={() => setColumn(i, { per_line: !c.per_line })} label="One value per line" />
                 per line
+              </div>
+              <div className="flex items-center gap-2 pb-2 text-xs text-slate-700">
+                <Toggle checked={!!c.optional} onChange={() => setColumn(i, { optional: !c.optional })}
+                  label="A file without this column is still read" />
+                may be missing
               </div>
               <Button size="sm" variant="ghost" onClick={() => set("columns", cfg.columns.filter((_, j) => j !== i))}>
                 Remove

@@ -113,6 +113,10 @@ def clean_config(cfg: dict | None) -> dict | None:
             default = str(c.get("default") or "").strip()
             if default:
                 entry["default"] = default[:100]
+            # "may be missing": a file without this column is still read, the value left blank
+            # (the rules then decide from the rest of the mail - no place given -> Chennai)
+            if c.get("optional"):
+                entry["optional"] = True
             cols.append(entry)
     out["columns"] = cols
     cond = out.get("only_if") if isinstance(out.get("only_if"), dict) else {}
@@ -245,7 +249,10 @@ def apply_rules(rules: str, subject: str, groups: list[dict], branches: list[str
                 "of the group's lines (a city, plant, port, warehouse or code) - read all of it "
                 "the way the rules say. Reply "
                 'with JSON: {"groups": [{"key": <the group key>, "enter": true|false, '
-                '"reason": <short reason, the rule that decided>, "branch": <string>}]}.'
+                '"reason": <short reason, the rule that decided>, "branch": <string>, '
+                '"note": <"" - or, only when you had to assume something the mail does not say '
+                "(e.g. no place given anywhere, so the rules' fallback was used), one short "
+                'sentence telling the operator what you assumed>}]}.'
                 + branch_line)},
             {"role": "user", "content": (
                 f"Rules:\n{rules}\n\nMail subject: {subject}\n\n"
@@ -265,7 +272,8 @@ def apply_rules(rules: str, subject: str, groups: list[dict], branches: list[str
             continue
         branch = str(d.get("branch") or "").strip()
         out[key] = {"enter": bool(d.get("enter")), "reason": str(d.get("reason") or "").strip()[:300],
-                    "branch": by_lower.get(branch.casefold(), "")}
+                    "branch": by_lower.get(branch.casefold(), ""),
+                    "note": str(d.get("note") or "").strip()[:300]}
     missing = [g["key"] for g in groups if g["key"] not in out]
     if missing:
         raise RuntimeError(f"the rules' answer left out {', '.join(missing[:5])}")
@@ -281,7 +289,8 @@ def needed_columns(cfg: dict) -> list:
     out = [by_name.get(group_by, [group_by])]
     # a column with a default is not required - the file may not have it at all - but is still
     # read under any of its names when it is there
-    out += [{"names": by_name[c["column"]], "optional": True} if c.get("default") else by_name[c["column"]]
+    out += [{"names": by_name[c["column"]], "optional": True}
+            if c.get("default") or c.get("optional") else by_name[c["column"]]
             for c in cols if c["column"] != group_by]
     return out
 
@@ -379,6 +388,8 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
                 # the script's branch rules read it from here (_branch_value keeps a value given)
                 values[branch_field] = d["branch"]
             item.payload = {**item.payload, "values": values, "rule": d["reason"]}
+            if d.get("note"):
+                item.payload = {**item.payload, "assumed": d["note"]}
         db.add(item)
         db.flush()
         if item.status == "waiting":
@@ -673,6 +684,11 @@ def _finish(db, item, status: str, *, result: str | None = None, error: str | No
     item.status, item.finished_at = status, _now()
     if result is not None:
         item.result = result[:200]
+    # what the rules had to assume for this group (e.g. "the document did not mention the place,
+    # so I took it as Chennai") is told only when the entry fails - a done entry needs no excuse
+    note = str((item.payload or {}).get("assumed") or "").strip()
+    if status == "failed" and note and error and not error.startswith(note):
+        error = f"{note} {error}"
     item.error = error
     db.commit()
     finalize(item.run_id)
