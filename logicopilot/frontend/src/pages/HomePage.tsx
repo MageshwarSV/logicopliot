@@ -246,36 +246,46 @@ function FlowStep({ step, lit = false }: { step: 0 | 1 | 2 | 3; lit?: boolean })
     <span key="c" className="relative"><ListChecks className="h-11 w-11 text-brand-600" strokeWidth={1.6} /><CheckCircle2 className="absolute -bottom-1 -right-2 h-6 w-6 rounded-full bg-white fill-emerald-500 text-white" /></span>,
   ][step];
   return (
-    <div className={`flex h-full min-w-0 flex-col items-center justify-center gap-2 rounded-2xl bg-white/95 px-1 py-3 text-center shadow-xl transition duration-300 sm:px-2 sm:py-4 ${lit ? "-translate-y-1 shadow-cyan-400/50 ring-4 ring-cyan-300" : "shadow-brand-900/10 ring-1 ring-brand-100"}`}>
-      <span className="flex h-12 items-center justify-center">{icon}</span>
+    <div className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-2 rounded-2xl bg-white/95 px-1 py-3 text-center shadow-xl transition duration-500 ease-out sm:px-2 sm:py-4 ${lit ? "-translate-y-1.5 shadow-cyan-400/50 ring-4 ring-cyan-300" : "shadow-brand-900/10 ring-1 ring-brand-100"}`}>
+      {lit && <span className="hero-ring pointer-events-none absolute inset-0 rounded-2xl ring-4 ring-cyan-300" />}
+      <span className={`flex h-12 items-center justify-center transition duration-500 ease-out ${lit ? "scale-110" : ""}`}>{icon}</span>
       <p className="text-[10px] font-bold leading-tight text-ink sm:text-sm">{label}</p>
     </div>
   );
 }
 
 // What the laptop screen shows while a job moves through: working (a filling bar) or done (a tick).
-function ScreenMessage({ screen }: { screen: Exclude<Screen, "list"> }) {
+function ScreenMessage({ screen }: { screen: Screen }) {
+  // Keep the last message while fading out, so the screen crossfades back to the list.
+  const last = useRef<Exclude<Screen, "list">>("ai");
+  if (screen !== "list") last.current = screen;
+  const shown = last.current;
+  const on = screen !== "list";
   const m = {
     ai: { text: "AI Processing…", working: true },
     extracted: { text: "Data Extracted", working: false },
     posting: { text: "Posting to ERP…", working: true },
     posted: { text: "Posted to ERP", working: false },
-  }[screen];
+  }[shown];
   return (
-    <div className="hero-pop absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-gradient-to-br from-brand-700 to-ink text-white">
-      {m.working ? (
-        screen === "ai"
-          ? <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-brand-600 text-2xl font-black shadow-lg shadow-cyan-400/40 ring-4 ring-cyan-300/50">AI</span>
-          : <span className="flex h-12 w-16 items-center justify-center rounded-lg border-[3px] border-cyan-300 text-lg font-black text-cyan-200">ERP</span>
-      ) : (
-        <CheckCircle2 className="h-14 w-14 rounded-full fill-emerald-500 text-white shadow-lg shadow-emerald-400/50" />
-      )}
-      <p className={`text-xl font-extrabold ${m.working ? "text-white" : "text-emerald-300"}`}>{m.text}</p>
-      {m.working && (
-        <span className="h-2.5 w-48 overflow-hidden rounded-full bg-white/15 ring-1 ring-cyan-300/40">
-          <span className="hero-fill block h-full rounded-full bg-gradient-to-r from-cyan-400 to-brand-400" />
-        </span>
-      )}
+    <div className={`absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-brand-700 to-ink text-white transition duration-500 ease-out ${on ? "scale-100 opacity-100" : "pointer-events-none scale-[0.97] opacity-0"}`}>
+      <div key={shown} className="hero-pop flex flex-col items-center gap-3">
+        {m.working ? (
+          shown === "ai"
+            ? <span className="hero-glow flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-brand-600 text-2xl font-black shadow-lg shadow-cyan-400/40 ring-4 ring-cyan-300/50">AI</span>
+            : <span className="hero-glow flex h-12 w-16 items-center justify-center rounded-lg border-[3px] border-cyan-300 text-lg font-black text-cyan-200">ERP</span>
+        ) : (
+          <CheckCircle2 className="hero-check h-14 w-14 rounded-full fill-emerald-500 text-white shadow-lg shadow-emerald-400/50" />
+        )}
+        <p className={`text-xl font-extrabold ${m.working ? "text-white" : "text-emerald-300"}`}>{m.text}</p>
+        {m.working && (
+          <span className="h-2.5 w-48 overflow-hidden rounded-full bg-white/15 ring-1 ring-cyan-300/40">
+            <span className="hero-fill relative block h-full overflow-hidden rounded-full bg-gradient-to-r from-cyan-400 to-brand-400">
+              <span className="hero-shimmer absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/70 to-transparent" />
+            </span>
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -302,7 +312,7 @@ function JobsWindow({ screen = "list", posted = false }: { screen?: Screen; post
             ))}
           </div>
           <div className="relative min-w-0 flex-1 bg-white p-4">
-            {screen !== "list" && <ScreenMessage key={screen} screen={screen} />}
+            <ScreenMessage screen={screen} />
             <div className="flex items-center justify-between">
               <p className="text-xl font-extrabold text-ink">Jobs</p>
               <span className="flex items-center gap-1 rounded-full bg-emerald-500 px-2.5 py-0.5 text-xs font-bold text-white"><span className="h-2 w-2 rounded-full border-2 border-white" /> Live</span>
@@ -316,12 +326,12 @@ function JobsWindow({ screen = "list", posted = false }: { screen?: Screen; post
               <span>Job No.</span><span>Client</span><span className="hidden md:block">Shipment</span><span className="w-[6.5rem]">Status</span>
             </div>
             {jobs.map(({ no, who, mode, status, done }) => (
-              <div key={no} className="grid grid-cols-[4rem_1fr_auto] items-center gap-1.5 border-b border-slate-100 px-2 py-2 text-[11px] font-medium text-ink last:border-0 md:grid-cols-[4rem_1fr_4.25rem_auto]">
+              <div key={no} className={`${posted && no === "CHA-78454" ? "hero-flash " : ""}grid grid-cols-[4rem_1fr_auto] items-center gap-1.5 border-b border-slate-100 px-2 py-2 text-[11px] font-medium text-ink last:border-0 md:grid-cols-[4rem_1fr_4.25rem_auto]`}>
                 <span>{no}</span>
                 <span className="truncate">{who}</span>
                 <span className="hidden md:block">{mode}</span>
                 <span className={`flex w-[6.5rem] items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${done ? "bg-emerald-50 text-emerald-800" : "bg-sun-100 text-accent-800"}`}>
-                  {done ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-emerald-500 text-white" /> : <LoaderCircle className="h-3.5 w-3.5 shrink-0 text-accent-500" />} {status}
+                  {done ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-emerald-500 text-white" /> : <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-accent-500" />} {status}
                 </span>
               </div>
             ))}
@@ -515,10 +525,11 @@ export function HomePage() {
           <div className="relative min-w-0">
             <div className="relative">
               <span className="pointer-events-none absolute inset-x-6 top-1/2 h-24 -translate-y-1/2 rounded-[100%] border-2 border-cyan-300/70 shadow-[0_0_24px] shadow-cyan-300/60" aria-hidden />
+              <span className="hero-flow pointer-events-none absolute inset-x-4 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-gradient-to-r from-transparent via-cyan-400 to-transparent bg-no-repeat" aria-hidden />
               <div className="relative grid grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] items-stretch gap-1 sm:gap-2" aria-label="Pre-alert email, AI processing, post to your ERP, client checklist">
                 {([0, 1, 2, 3] as const).map((i) => (
                   <Fragment key={i}>
-                    {i > 0 && <ChevronsRight className="h-6 w-6 self-center text-brand-600 sm:h-8 sm:w-8" strokeWidth={2.75} aria-hidden />}
+                    {i > 0 && <ChevronsRight className={`h-6 w-6 self-center transition duration-500 ease-out sm:h-8 sm:w-8 ${hero.lit === i ? "scale-125 text-cyan-500 drop-shadow-md" : "text-brand-600"}`} strokeWidth={2.75} aria-hidden />}
                     <FlowStep step={i} lit={hero.lit === i} />
                   </Fragment>
                 ))}
@@ -528,18 +539,19 @@ export function HomePage() {
             <div className="relative mt-8 lg:pl-20 lg:pr-12">
               <span className="pointer-events-none absolute left-16 top-1/3 hidden h-40 w-56 -rotate-12 rounded-[100%] bg-gradient-to-r from-transparent via-cyan-300/60 to-brand-400/50 blur-xl lg:block" aria-hidden />
               <div className="absolute -left-2 top-4 z-10 hidden flex-col gap-3 lg:flex" aria-hidden>
-                {([[FileText, "Invoice", "text-brand-600", "rotate-6"], [Package, "Packing List", "text-accent-500", "rotate-3"], [Ship, "BL", "text-brand-600", "-rotate-2"], [FileText, "Others", "text-violet-500", "-rotate-6"]] as const).map(([I, t, c, r]) => (
-                  <span key={t} className={`flex w-32 items-center gap-2 rounded-xl bg-white px-3 py-2.5 text-sm font-bold text-ink shadow-xl shadow-brand-900/15 ring-1 ring-slate-200 ${r}`}>
+                {([[FileText, "Invoice", "text-brand-600", "rotate-6"], [Package, "Packing List", "text-accent-500", "rotate-3"], [Ship, "BL", "text-brand-600", "-rotate-2"], [FileText, "Others", "text-violet-500", "-rotate-6"]] as const).map(([I, t, c, r], k) => (
+                  <span key={t} style={{ animationDelay: `${k * -0.9}s` }} className={`hero-float flex w-32 items-center gap-2 rounded-xl bg-white px-3 py-2.5 text-sm font-bold text-ink shadow-xl shadow-brand-900/15 ring-1 ring-slate-200 ${r}`}>
                     <I className={`h-6 w-6 ${c}`} /> {t}
                   </span>
                 ))}
               </div>
               <JobsWindow screen={hero.screen} posted={hero.posted} />
               {/* the stopwatch badge */}
-              <div className="absolute -right-3 top-[18%] hidden flex-col items-center sm:flex" aria-hidden>
+              <div className="absolute -right-3 top-[18%] z-20 hidden flex-col items-center sm:flex" aria-hidden>
                 <span className="h-3 w-8 rounded-t-md bg-ink" />
                 <span className="-mt-px h-2 w-3 bg-ink" />
-                <div className={`flex h-32 w-32 flex-col items-center justify-center rounded-full bg-white text-center shadow-2xl ring-[10px] ring-accent-500 transition duration-500 ${hero.badge ? "scale-110 shadow-accent-500/70" : "shadow-accent-500/40"}`}>
+                <div className={`relative flex h-32 w-32 flex-col items-center justify-center rounded-full bg-white text-center shadow-2xl ring-[10px] ring-accent-500 transition duration-500 ${hero.badge ? "scale-110 shadow-accent-500/70" : "shadow-accent-500/40"}`}>
+                  <span className="hero-spin pointer-events-none absolute -inset-5 rounded-full border-2 border-dashed border-accent-300" />
                   <span className="text-xl font-black italic leading-none text-ink">Just</span>
                   <span className="bg-gradient-to-b from-sun-500 to-accent-600 bg-clip-text text-5xl font-black italic leading-none text-transparent">10</span>
                   <span className="text-xl font-black italic leading-none text-ink">Minutes</span>
