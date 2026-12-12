@@ -7365,6 +7365,16 @@ function ExtractionReview({
   // blocks moving on (see blockedBecause("extraction"), which counts uploaded documents only).
   const mustApprove = files.filter((f) => f.is_uploaded);
   const approvedCount = mustApprove.filter(isApproved).length;
+  // Approve-all. A job can genuinely hold dozens of documents now that an attachment of
+  // several invoices is split into one document each - JOB-FDF01E arrived as
+  // "INV 426120684-694,698-700.pdf", fourteen invoices in one PDF, and carries 39 documents.
+  // Pressing through them one at a time is 39 presses for GK1 and 39 again for GK2, over
+  // pages the operator has already read as a single file. The window names every one of
+  // them before asking: the point is a reviewer who has looked, not a faster way of not
+  // looking.
+  const pendingApproval = mustApprove.filter((f) => !isApproved(f));
+  const [approveAllOpen, setApproveAllOpen] = useState(false);
+  const [approvingAll, setApprovingAll] = useState(false);
 
   // Delete/Reupload for the file on screen. Reupload is delete-then-upload into the SAME
   // slot rather than a raw upload over the existing file: the upload endpoint adds a new
@@ -8544,7 +8554,71 @@ function ExtractionReview({
           {approvedCount} of {mustApprove.length} document{mustApprove.length === 1 ? "" : "s"} approved —
           every one needs "Approved and Proceed" before this can move to Cross Docs Verification.
         </span>
+        {!readOnly && pendingApproval.length > 1 && (
+          <button
+            type="button"
+            onClick={() => setApproveAllOpen(true)}
+            className="shrink-0 rounded-lg border border-brand-300 px-3 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50 dark:border-brand-500/40 dark:text-brand-300 dark:hover:bg-brand-500/10"
+          >
+            Approve all {pendingApproval.length} remaining
+          </button>
+        )}
       </div>
+
+      <Modal
+        open={approveAllOpen}
+        onClose={() => setApproveAllOpen(false)}
+        title={`Approve these ${pendingApproval.length} document(s)?`}
+      >
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          Each one is recorded exactly as if you had opened it and pressed
+          “Approved and Proceed”. Check the list before you approve.
+        </p>
+        <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
+          <table className="w-full text-left text-xs">
+            <tbody>
+              {pendingApproval.map((f, i) => (
+                <tr key={f.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
+                  <td className="w-8 px-3 py-1.5 text-slate-400">{i + 1}</td>
+                  <td className="px-3 py-1.5 font-medium text-slate-700 dark:text-slate-200">
+                    {f.name}
+                    {f.set_index != null && (
+                      <span className="ml-1 text-slate-400">· invoice {f.set_index}</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-1.5 text-slate-500">{f.original_name ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setApproveAllOpen(false)}
+            className="text-xs text-slate-500 hover:underline dark:text-slate-400"
+          >
+            Go back and check one
+          </button>
+          <Button
+            isLoading={approvingAll}
+            onClick={async () => {
+              setApprovingAll(true);
+              try {
+                await jobsApi.approveAllDocuments(jobId);
+                await reload();
+                setApproveAllOpen(false);
+              } catch {
+                setApproveError("Could not approve those documents.");
+              } finally {
+                setApprovingAll(false);
+              }
+            }}
+          >
+            Approve all {pendingApproval.length}
+          </Button>
+        </div>
+      </Modal>
 
       {/* The per-file switcher used to be a row of tabs here — it's the rail's own checklist
           under "Required Details Review" now (see stageNav in JobRunPage), so picking a
