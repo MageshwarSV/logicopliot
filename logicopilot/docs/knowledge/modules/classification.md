@@ -8,6 +8,67 @@ summary: How every page of an incoming mail or upload is matched to a template d
 ---
 # Document classification
 
+## Reading the invoice number off the page itself
+
+Splitting a pack depends on reading the invoice number from each page, and the text can fail
+to give it two ways: the page is a **scan** with no text at all, or it has text under a
+**label nobody taught us**. Both end the same way - no number, no boundary, several invoices
+filed as one.
+
+So when the text yields **no invoice number at all**, each page is shown to the vision model -
+the same one that reads these pages for extraction anyway - and asked only "what invoice
+number does this page print?". The answer is handed back as that page's text
+(`Invoice No: <number>`), and the split, the grouping and everything after them work exactly
+as they do on a PDF with text (`scanned_invoice_numbers.fill_scanned_page_texts`).
+
+This used to run **only when every page was blank**. From 12 Dec 2026 it runs whenever the
+text cannot tell the pages apart, which is what closes the label problem for good: a new
+customer with a new way of heading their invoice needs no new pattern.
+
+**A document whose text already names a number is never asked, and costs nothing.** Measured
+on production: of 904 multi-page Invoice / Packing List documents, **245** name a number in
+their text and are left alone; **146** are blank scans; **512** have text that yields nothing.
+A genuine multi-page invoice printing its number on page 1 only is in that first group - one
+number found means the text has answered.
+
+**It costs nothing.** The number is not asked for in a call of its own - it rides along in
+the per-page classification call, which already shows that same picture to the model and
+already returns JSON, exactly as `page_turn`'s own turn question does. A few more words in an
+answer we pay for anyway.
+
+The answer is written beside the page picture (`page_3.png.invoiceno.txt`, the same shape as
+`page_turn`'s sidecar) and read back when the split needs it. A page classification could not
+answer for - and only such a page - still costs one small call, so the ordinary job adds
+nothing at all.
+
+Nothing is ever split on a single number: two DIFFERENT numbers must be read before a document
+is cut, so a failed or unanimous reading leaves it whole.
+
+## "CI NO" is an invoice number
+
+An attachment holding several invoices back to back is split into one document per invoice,
+wherever the number printed on the page changes (`split_claim_pages_by_invoice_number`). That
+only works if the number can be read, and the labels it knows are listed in `INVOICE_LABELS`.
+
+An Altera / Flex commercial invoice heads its number **`CI NO`**, which was not among them -
+and on those pages it is the only thing saying which invoice this is. So a pack read as ONE
+invoice: the header off page 1 and the line items off every page.
+
+Live on **MAA/AI/37725** (12 Dec 2026, raised by the customer): one three-page attachment held
+invoices **227300, 227301 and 227302**. It reached the ERP as invoice 227300 carrying
+**31,760.64** of goods against the **6,984.00** that invoice actually prints - all three
+invoices' items filed under the first one's number.
+
+`CI NO` / `CI Number` are now read, in both the layout pass and the flat-text pass, and
+deliberately **after** the ordinary `Invoice No` - a page printing both still answers with its
+`Invoice No`, exactly as before.
+
+Measured read-only across production before it shipped: of **757** multi-page Invoice and
+Packing List documents with readable text, **751 group exactly as they did** and **6 split
+differently** - every one of them a `PEN - ORIGINAL 3 (FOR SHIPPER)` pack
+(MAA/AI/37725, 37625, 37626, 37477). A page carrying no number of its own still joins the
+invoice before it rather than starting a phantom one.
+
 ## What it does
 A pre-alert usually arrives as a pile of files: invoices, packing lists, a waybill, a freight
 certificate - sometimes all in one PDF, sometimes one file per document. Classification decides,
