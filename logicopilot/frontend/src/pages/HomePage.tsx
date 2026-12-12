@@ -5,7 +5,6 @@ import {
   Mail,
   MapPin,
   ArrowRight,
-  ArrowRightLeft,
   BarChart3,
   Bell,
   Bot,
@@ -42,6 +41,23 @@ import {
   UserCheck,
   Users,
   X,
+  ChevronsRight,
+  Coins,
+  Copy,
+  CloudDownload,
+  History,
+  Laptop,
+  ListChecks,
+  Monitor,
+  Paperclip,
+  Printer,
+  Search,
+  Send,
+  Settings,
+  Tag,
+  Target,
+  XCircle,
+  Zap,
 } from "lucide-react";
 import { useAuth } from "../auth/useAuth";
 import { ROLE_HOME } from "../auth/roleHome";
@@ -55,8 +71,18 @@ import { BrandLogo } from "../components/BrandLogo";
 // The demo form lives on /why-cargora.html.
 
 type Icon = ComponentType<{ className?: string }>;
-// team = a step the operator does: its "after" cell is bold, in the accent colour.
-type Row = [process: string, before: string, after: string, team?: boolean];
+// team = a step the operator does: its "after" cell is highlighted (the operator keeps the decisions).
+type Row = [icon: Icon, process: string, before: string, after: string, team?: boolean];
+// The tinted colour of a card / icon tile - design tokens only.
+type Tone = "brand" | "accent" | "cyan" | "emerald" | "violet";
+const TONE: Record<Tone, { tile: string; card: string; ring: string }> = {
+  brand: { tile: "bg-brand-100 text-brand-600", card: "bg-brand-50/70", ring: "ring-brand-100" },
+  accent: { tile: "bg-accent-100 text-accent-600", card: "bg-accent-50/70", ring: "ring-accent-100" },
+  cyan: { tile: "bg-cyan-100 text-cyan-700", card: "bg-cyan-50/70", ring: "ring-cyan-100" },
+  emerald: { tile: "bg-emerald-100 text-emerald-600", card: "bg-emerald-50/70", ring: "ring-emerald-100" },
+  violet: { tile: "bg-violet-100 text-violet-600", card: "bg-violet-50/70", ring: "ring-violet-100" },
+};
+type Result = { Icon: Icon; title: string; body: string; tone: Tone };
 
 const PHONE = "70122 65395";
 const PHONE_LINK = "tel:+917012265395";
@@ -68,34 +94,51 @@ const EMAIL = "sales@axioralabs.ai";
 const ADDRESS = ["Workvilla, 110/1 Arcade Centre", "Mahatma Gandhi Road, Nungambakkam", "Chennai 600034"];
 
 const CORE_ROWS: Row[] = [
-  ["Pre-alert email", "Manually check emails", "AI automatically receives emails"],
-  ["Document download", "Manually download attachments", "AI automatically collects documents"],
-  ["Document sorting", "Manually identify and group documents", "AI classifies and organises documents"],
-  ["Data entry", "Manually enter shipment details", "AI extracts shipment data"],
-  ["Data validation", "Manually cross-check documents", "AI validates across documents"],
-  ["Error identification", "Manual checking", "AI highlights discrepancies"],
-  ["ERP entry", "Operator manually enters data", "AI prepares and submits data to ERP"],
-  ["Checklist preparation", "Manually prepare checklist", "AI generates checklist"],
-  ["Final review", "Repeated manual verification", "Operator performs the final review and corrections.", true],
-  ["Client communication", "Manually send checklist", "Operator reviews, approves and sends it to the client.", true],
+  [Mail, "Pre-alert email", "Manually check emails", "AI automatically receives emails"],
+  [Paperclip, "Document download", "Manually download attachments", "AI automatically collects documents"],
+  [Layers, "Document sorting", "Manually identify and group documents", "AI classifies and organises documents"],
+  [Database, "Data entry", "Manually enter shipment details", "AI extracts shipment data"],
+  [ShieldCheck, "Data validation", "Manually cross-check documents", "AI validates across documents"],
+  [AlertTriangle, "Error identification", "Manual checking", "AI highlights discrepancies"],
+  [Monitor, "ERP entry", "Operator manually enters data", "AI prepares and submits data to ERP"],
+  [ListChecks, "Checklist preparation", "Manually prepare checklist", "AI generates checklist"],
+  [Search, "Final review", "Repeated manual verification", "Operator performs the final review and corrections.", true],
+  [Send, "Client communication", "Manually send checklist", "Operator reviews, approves and sends it to the client.", true],
 ];
 
 const SMART_ROWS: Row[] = [
-  ["Customer-specific CTH dump", "Operators search each customer's CTH reference dump by hand.", "Upload the customer's CTH dump once. AI searches by part code and description and fills the Dump CTH Number."],
-  ["Product description formatting", "Operators combine part number, description, purpose and batch for every item. The format varies by client and branch.", "Cargora AI builds every item's description from the invoice, in each client's configured format."],
-  ["Missing document detection", "Manually check that every mandatory document has arrived.", "AI identifies missing documents and alerts operators."],
-  ["Duplicate job detection", "Risk of a duplicate job when a pre-alert is received again.", "AI identifies repeat pre-alerts and stops duplicate jobs."],
-  ["Cross-document verification", "Manually compare invoice, packing list, BL and other documents.", "AI cross-checks the documents and highlights mismatches."],
-  ["Client-specific instructions", "Operators remember different instructions for each client.", "Cargora AI Skills apply the approved client-specific instructions automatically."],
-  ["Audit trail", "Manually track who changed or verified shipment details.", "A record of job processing, changes and approvals."],
+  [Tag, "Customer-specific CTH lookup", "Operators search each customer's CTH reference dump by hand.", "Upload the customer's CTH dump once. AI searches by part code and description and fills the Dump CTH Number."],
+  [FileText, "Product description formatting", "Operators combine part number, description, purpose and batch for every item. The format varies by client and branch.", "Cargora AI builds every item's description from the invoice, in each client's configured format."],
+  [Layers, "Missing document detection", "Manually check that every mandatory document has arrived.", "AI identifies missing documents and alerts operators."],
+  [Copy, "Duplicate job detection", "Risk of a duplicate job when a pre-alert is received again.", "AI identifies repeat pre-alerts and stops duplicate jobs."],
+  [ShieldCheck, "Cross-document verification", "Manually compare invoice, packing list, BL and other documents.", "AI cross-checks the documents and highlights mismatches."],
+  [Settings, "Client-specific instructions", "Operators remember different instructions for each client.", "Cargora AI Skills apply the approved client-specific instructions automatically."],
+  [History, "Complete audit trail", "Manually track who changed or verified shipment details.", "A complete record of job processing, changes and approvals."],
 ];
 
 const EXTRA_ROWS: Row[] = [
-  ["E-Docket", "Handwrite or type the job docket.", "E-Docket filled from the job data, ready to print."],
-  ["Printing", "Collect and print documents one by one.", "One-click or automatic office printing: E-Docket, cross-verification sheet and all documents in order."],
-  ["Bond notice / bond documents", "Prepare Note for Order, Transfer Form and Space Certificate by hand.", "The complete bond pack filled from the job and the warehouse master, ready to print."],
-  ["Ex-Bond mails", "Sort Ex-Bond approvals out of the pre-alert inbox by hand.", "AI recognises Ex-Bond mails and keeps them out of new jobs."],
-  ["Customer document retrieval", "Search old emails and folders when a customer asks for documents.", "Shipment documents classified and stored in the customer's own AWS S3 or Google Drive, easy to find and share."],
+  [Laptop, "E-Docket", "Handwrite or type the job docket.", "E-Docket filled from the job data, ready to print."],
+  [Printer, "Printing", "Collect and print documents one by one.", "One-click or automatic office printing: E-Docket, cross-verification sheet and all documents in order."],
+  [FileText, "Bond notice / bond documents", "Prepare Note for Order, Transfer Form and Space Certificate by hand.", "The complete bond pack filled from the job and the warehouse master, ready to print."],
+  [Mail, "Ex-Bond mails", "Sort Ex-Bond approvals out of the pre-alert inbox by hand.", "AI recognises Ex-Bond mails and keeps them out of new jobs."],
+  [CloudDownload, "Customer document retrieval", "Search old emails and folders when a customer asks for documents.", "Shipment documents classified and stored in the customer's own AWS S3 or Google Drive, easy to find and share."],
+];
+
+const CORE_RESULT: Result[] = [
+  { Icon: Zap, title: "Faster operations", body: "From hours to minutes", tone: "accent" },
+  { Icon: Target, title: "Higher accuracy", body: "Fewer errors, fewer reworks", tone: "brand" },
+  { Icon: Users, title: "More productivity", body: "Your team focuses on exceptions and decisions", tone: "cyan" },
+];
+const SMART_RESULT: Result[] = [
+  { Icon: Target, title: "Accuracy", body: "Consistent checks and fewer errors.", tone: "brand" },
+  { Icon: ShieldCheck, title: "Reliability", body: "Client-specific rules applied consistently.", tone: "cyan" },
+  { Icon: Zap, title: "Speed", body: "Less manual checking and rework.", tone: "accent" },
+  { Icon: Brain, title: "Intelligence", body: "AI Skills that apply your company's operational knowledge.", tone: "brand" },
+];
+const EXTRA_RESULT: Result[] = [
+  { Icon: Zap, title: "Faster processing", body: "From job to print, in less time.", tone: "accent" },
+  { Icon: ShieldCheck, title: "Fewer manual steps", body: "Automated, accurate and consistent.", tone: "cyan" },
+  { Icon: Layers, title: "Complete documentation", body: "All customs documents, ready and in order.", tone: "violet" },
 ];
 
 const DESCRIPTION_EXAMPLES: [client: string, text: string][] = [
@@ -105,23 +148,23 @@ const DESCRIPTION_EXAMPLES: [client: string, text: string][] = [
   ["Yuzhan", "[1A31L3R00-000-GA][4500001206][DISPLAY ASSY](FOR MANUFACTURING OF MOBILE PHONE DISPLAY ASSEMBLY)"],
 ];
 
-const SKILLS: { Icon: Icon; title: string; body: string }[] = [
-  { Icon: Mic, title: "Teach AI", body: "Give instructions by voice or text. Cargora AI turns them into Skills." },
-  { Icon: UserCheck, title: "Learn from corrections", body: "Spots repeated operator corrections and suggests new Skills." },
-  { Icon: Database, title: "Learn from ERP", body: "Compares AI-prepared data with the final ERP data and finds the differences." },
-  { Icon: Layers, title: "Client-specific", body: "Apply a Skill to one client, branch or shipment type, or across the company." },
-  { Icon: ShieldCheck, title: "You stay in control", body: "Review, approve and switch on Skills. Turn them off any time." },
-  { Icon: TrendingUp, title: "Continuous learning", body: "Every approved Skill improves future jobs and cuts manual corrections." },
+const SKILLS: { Icon: Icon; title: string; body: string; tone: Tone }[] = [
+  { Icon: Mic, title: "Teach AI", body: "Give instructions by voice or text. Cargora AI turns them into Skills.", tone: "brand" },
+  { Icon: UserCheck, title: "Learn from corrections", body: "Spots repeated operator corrections and suggests new Skills.", tone: "accent" },
+  { Icon: Database, title: "Learn from ERP", body: "Compares AI-prepared data with the final ERP data and finds the differences.", tone: "emerald" },
+  { Icon: Layers, title: "Client-specific", body: "Apply a Skill to one client, branch or shipment type, or across the company.", tone: "violet" },
+  { Icon: ShieldCheck, title: "You stay in control", body: "Review, approve and switch on Skills. Turn them off any time.", tone: "brand" },
+  { Icon: TrendingUp, title: "Continuous learning", body: "Every approved Skill improves future jobs and cuts manual corrections.", tone: "accent" },
 ];
 
 const WITHOUT_SKILLS = ["Knowledge stays with employees", "Repeated corrections", "Depends on experienced staff", "Different working practices"];
 const WITH_SKILLS = ["Knowledge stays with the company", "Skills reused automatically", "Less dependency on individuals", "Consistent processing"];
 
-// before / after bar widths are % of the card's bar track
-const CAPACITY: { Icon: Icon; label: string; before: string; after: string; change: string; beforeW: number; afterW: number }[] = [
-  { Icon: TrendingUp, label: "Monthly jobs", before: "5,000", after: "7,500–9,000", change: "Up to 80% more jobs", beforeW: 55, afterW: 100 },
-  { Icon: Users, label: "Document specialists", before: "100", after: "50", change: "Half the manual effort", beforeW: 100, afterW: 50 },
-  { Icon: Building2, label: "Office & infrastructure", before: "Same", after: "Same", change: "No new space or systems", beforeW: 100, afterW: 100 },
+// bar = how full the card's bar is (%); tone = the card's colour
+const CAPACITY: { Icon: Icon; label: string; before: string; after: string; change: string; bar: number; tone: "brand" | "cyan" | "violet" }[] = [
+  { Icon: TrendingUp, label: "Monthly jobs", before: "5,000", after: "7,500–9,000", change: "Up to 80% more jobs", bar: 88, tone: "brand" },
+  { Icon: Users, label: "Document specialists", before: "100", after: "50", change: "Half the manual effort", bar: 50, tone: "cyan" },
+  { Icon: Building2, label: "Office & infrastructure", before: "Same", after: "Same", change: "No new space or systems", bar: 100, tone: "violet" },
 ];
 
 const GO_LIVE: [days: string, activity: string][] = [
@@ -155,14 +198,6 @@ const STORY: [value: string, label: string][] = [
 
 function goDemo() {
   window.location.href = DEMO_LINK;
-}
-
-function Eyebrow({ children, light = false }: { children: ReactNode; light?: boolean }) {
-  return (
-    <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-widest ring-1 ${light ? "bg-white/10 text-cyan-200 ring-white/15" : "bg-brand-50 text-brand-700 ring-brand-100"}`}>
-      {children}
-    </span>
-  );
 }
 
 // The one heading style for every section: an icon tile and a bold title in the brand gradient,
@@ -262,34 +297,67 @@ function FloatCard({ className, Icon, tone, title, body }: { className: string; 
   );
 }
 
-// Before / after list drawn as a grid (a marketing page, not a data table): one card per
-// process on phones, three columns from md up.
-// A heading above one of the before / after lists: bold, in the brand gradient.
-function GroupHeading({ Icon, children }: { Icon: Icon; children: ReactNode }) {
+// A section heading in the brand style: navy words, the key words in brand blue, and the orange
+// underline under the line beneath it.
+function BrandHeading({ lead, hl, sub, as: Tag = "h2" }: { lead: ReactNode; hl: ReactNode; sub?: ReactNode; as?: "h2" | "h3" }) {
   return (
-    <h3 className="flex items-center justify-center gap-3 pt-10 text-center text-3xl font-extrabold tracking-tight sm:text-4xl">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-cyan-500 text-white shadow-lg shadow-brand-900/20"><Icon className="h-6 w-6" /></span>
-      <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">{children}</span>
-    </h3>
+    <div className="mx-auto max-w-4xl text-center">
+      <Tag className={`font-extrabold tracking-tight text-ink ${Tag === "h2" ? "text-3xl sm:text-5xl sm:leading-tight" : "text-2xl sm:text-4xl"}`}>
+        {lead} <span className="text-brand-600">{hl}</span>
+      </Tag>
+      {sub && <p className="mt-3 text-lg font-semibold text-slate-600 sm:text-xl">{sub}</p>}
+      <span className="mx-auto mt-3 block h-1 w-24 rounded-full bg-gradient-to-r from-accent-500 to-sun-500" aria-hidden />
+    </div>
   );
 }
 
-function Compare({ title, rows }: { title: string; rows: Row[] }) {
+// The results beside a before / after table: a blue heading and tinted cards.
+function ResultPanel({ title, Icon, items }: { title: string; Icon: Icon; items: Result[] }) {
   return (
-    <div className="overflow-hidden rounded-3xl bg-white ring-1 ring-slate-200">
-      <div className="hidden grid-cols-[1fr_1.3fr_1.5fr] gap-4 border-b border-slate-200 bg-slate-50 px-6 py-3 text-xs font-bold uppercase tracking-widest md:grid">
-        <span className="text-ink">{title}</span>
-        <span className="text-rose-600">Before Cargora AI</span>
-        <span className="text-emerald-700">After Cargora AI</span>
-      </div>
-      <p className="border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-bold uppercase tracking-widest text-ink md:hidden">{title}</p>
-      {rows.map(([process, before, after, team]) => (
-        <div key={process} className="grid gap-2 border-b border-slate-100 px-5 py-4 last:border-0 md:grid-cols-[1fr_1.3fr_1.5fr] md:gap-4 md:px-6">
-          <p className="font-semibold text-ink">{process}</p>
-          <p className="flex items-start gap-2 text-sm text-slate-500"><X className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" /> {before}</p>
-          <p className={`flex items-start gap-2 text-sm ${team ? "font-bold text-accent-600" : "text-slate-700"}`}>{team ? <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-500" /> : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />} {after}</p>
+    <div className="flex flex-col gap-3">
+      <p className="flex items-center gap-3 rounded-2xl bg-gradient-to-r from-brand-600 to-brand-700 px-5 py-4 text-lg font-bold text-white shadow-lg shadow-brand-900/20">
+        <Icon className="h-6 w-6 shrink-0" /> {title}
+      </p>
+      {items.map(({ Icon: I, title: t, body, tone }) => (
+        <div key={t} className={`flex items-start gap-3 rounded-2xl p-4 ring-1 ${TONE[tone].card} ${TONE[tone].ring}`}>
+          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${TONE[tone].tile}`}><I className="h-5 w-5" /></span>
+          <div>
+            <p className="font-bold text-ink">{t}</p>
+            <p className="text-sm text-slate-600">{body}</p>
+          </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+// Before / after drawn as a grid (a marketing page, not a data table): one card per row on phones,
+// three tinted columns from md up, the results panel beside it from lg up.
+function Compare({ title, rows, result }: { title: string; rows: Row[]; result: { title: string; Icon: Icon; items: Result[] } }) {
+  return (
+    <div className="grid items-start gap-5 lg:grid-cols-[1fr_18rem]">
+      <div className="overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-slate-200">
+        <div className="hidden grid-cols-[1fr_1.25fr_1.45fr] text-base font-bold md:grid">
+          <span className="bg-brand-50 px-6 py-4 text-ink">{title}</span>
+          <span className="bg-rose-50 px-5 py-4 text-rose-700">Before Cargora AI</span>
+          <span className="flex items-center gap-2 bg-emerald-50 px-5 py-4 text-emerald-800"><Sparkles className="h-5 w-5 text-brand-600" /> After Cargora AI</span>
+        </div>
+        <p className="bg-brand-50 px-5 py-3 font-bold text-ink md:hidden">{title}</p>
+        {rows.map(([I, process, before, after, team]) => (
+          <div key={process} className="grid gap-2 border-t border-slate-100 px-5 py-3.5 md:grid-cols-[1fr_1.25fr_1.45fr] md:gap-0 md:px-0 md:py-0">
+            <p className="flex items-center gap-3 font-bold text-ink md:px-6 md:py-3.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><I className="h-5 w-5" /></span>{process}
+            </p>
+            <p className="flex items-start gap-2 text-sm text-slate-600 md:bg-rose-50/40 md:px-5 md:py-3.5"><XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" /> {before}</p>
+            {team ? (
+              <p className="flex items-start gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-800 ring-1 ring-brand-100 md:m-2"><UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> {after}</p>
+            ) : (
+              <p className="flex items-start gap-2 text-sm font-medium text-ink md:bg-emerald-50/40 md:px-5 md:py-3.5"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> {after}</p>
+            )}
+          </div>
+        ))}
+      </div>
+      <ResultPanel {...result} />
     </div>
   );
 }
@@ -425,121 +493,131 @@ export function HomePage() {
 
       {/* 2. Before vs after */}
       <section id="compare" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-24">
-        <div className="mx-auto max-w-7xl space-y-8 px-5">
-          <SectionTitle Icon={ArrowRightLeft} title="Before Cargora AI vs After Cargora AI" sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
-          <Compare title="Process" rows={CORE_ROWS} />
-          <GroupHeading Icon={ShieldCheck}>Smart checks</GroupHeading>
-          <Compare title="Check" rows={SMART_ROWS} />
+        <div className="mx-auto max-w-7xl space-y-10 px-5">
+          <BrandHeading lead="Before Cargora AI vs" hl="After Cargora AI" sub="Every repetitive step moves to the AI. Your team keeps the decisions." />
+          <Compare title="Process" rows={CORE_ROWS} result={{ title: "The result", Icon: Target, items: CORE_RESULT }} />
 
-          <div className="rounded-3xl bg-white p-6 ring-1 ring-slate-200 sm:p-8">
-            <h3 className="text-xl font-bold text-ink">Client-Specific Product Description</h3>
-            <div className="mt-5 divide-y divide-slate-100 rounded-2xl ring-1 ring-slate-200">
+          <div className="pt-10"><BrandHeading as="h3" lead="Cargora AI" hl="Intelligence" sub="Built-in intelligence that understands your clients, checks every detail and prevents operational errors." /></div>
+          <Compare title="Smart check" rows={SMART_ROWS} result={{ title: "What Cargora AI brings to your operations", Icon: BarChart3, items: SMART_RESULT }} />
+
+          <div className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-8">
+            <h3 className="flex items-center gap-3 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-900/20"><Layers className="h-6 w-6" /></span>
+              Client-Specific Product Description
+            </h3>
+            <div className="mt-6 space-y-3">
               {DESCRIPTION_EXAMPLES.map(([client, text]) => (
-                <div key={client} className="grid gap-1 px-4 py-3 sm:grid-cols-[14rem_1fr] sm:gap-4">
-                  <p className="text-sm font-semibold text-ink">{client}</p>
-                  <p className="break-words font-mono text-sm text-slate-700">{text}</p>
+                <div key={client} className="grid gap-2 sm:grid-cols-[16rem_1fr] sm:gap-3">
+                  <p className="flex items-center gap-3 rounded-xl bg-brand-50 px-4 py-3 font-bold text-ink"><Building2 className="h-5 w-5 shrink-0 text-brand-600" /> {client}</p>
+                  <p className="break-words rounded-xl bg-slate-50 px-4 py-3 font-mono text-sm text-slate-700 ring-1 ring-slate-200">{text}</p>
                 </div>
               ))}
             </div>
           </div>
 
-          <GroupHeading Icon={Sparkles}>Advanced Customs Operations Features</GroupHeading>
-          <Compare title="Feature" rows={EXTRA_ROWS} />
+          <div className="pt-10"><BrandHeading as="h3" lead="Advanced Customs" hl="Operations Features" sub="Powerful tools that complete your customs operations end to end." /></div>
+          <Compare title="Feature" rows={EXTRA_ROWS} result={{ title: "The result for your team", Icon: BarChart3, items: EXTRA_RESULT }} />
         </div>
       </section>
 
       {/* 3. Skills */}
       <section id="skills" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-24">
-        <div className="mx-auto max-w-4xl text-center">
-          <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-600 to-cyan-500 text-white shadow-lg shadow-brand-900/20"><Brain className="h-7 w-7" /></span>
-          <h2 className="mt-5 text-4xl font-extrabold tracking-tight sm:text-6xl sm:leading-[1.05]">
-            <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">Cargora AI Document Specialist Skills</span>
-          </h2>
-          <p className="mt-5 text-2xl font-bold text-ink sm:text-3xl">AI that learns and preserves your company's knowledge.</p>
-          <p className="mx-auto mt-4 max-w-3xl text-lg leading-relaxed text-slate-600">
-            Every CHA has different clients, branches and working practices, and much of that knowledge sits with experienced document specialists. Cargora AI captures it as reusable AI Skills: it learns your team's practices, suggests Skills for future jobs, and takes new instructions by voice or text.
-          </p>
-        </div>
-        <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {SKILLS.map(({ Icon, title, body }) => (
-            <div key={title} className="group rounded-2xl bg-white p-6 ring-1 ring-slate-200 transition hover:-translate-y-1 hover:shadow-xl hover:shadow-brand-900/10 hover:ring-brand-200">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600 group-hover:bg-brand-600 group-hover:text-white"><Icon className="h-5 w-5" /></span>
-              <h3 className="mt-4 font-semibold text-ink">{title}</h3>
-              <p className="mt-1 text-sm text-slate-600">{body}</p>
+        <BrandHeading lead="Cargora AI" hl="Document Specialist Skills" sub="AI that learns and preserves your company's knowledge." />
+        <p className="mx-auto mt-5 max-w-3xl text-center text-lg leading-relaxed text-slate-600">
+          Every CHA has different clients, branches and working practices. Cargora AI captures this valuable know-how as reusable AI Skills, learns from your team, and keeps improving over time.
+        </p>
+        <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {SKILLS.map(({ Icon, title, body, tone }) => (
+            <div key={title} className={`flex items-start gap-4 rounded-2xl p-6 ring-1 transition hover:-translate-y-1 hover:shadow-xl hover:shadow-brand-900/10 ${TONE[tone].card} ${TONE[tone].ring}`}>
+              <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${TONE[tone].tile}`}><Icon className="h-7 w-7" /></span>
+              <div>
+                <h3 className="text-lg font-bold text-ink">{title}</h3>
+                <p className="mt-1 text-sm text-slate-600">{body}</p>
+              </div>
             </div>
           ))}
         </div>
 
-        <h3 className="mt-20 text-center text-3xl font-extrabold tracking-tight sm:text-5xl sm:leading-tight">
-          <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 bg-clip-text text-transparent">From individual knowledge to company intelligence</span>
-        </h3>
-        <div className="mx-auto mt-8 grid max-w-4xl gap-5 md:grid-cols-2">
-          <div className="rounded-3xl bg-slate-50 p-7 ring-1 ring-slate-200">
-            <p className="text-sm font-bold uppercase tracking-widest text-rose-600">Without Cargora AI Skills</p>
-            <ul className="mt-4 space-y-3">
+        <div className="mt-20"><BrandHeading as="h3" lead="From individual knowledge to" hl="company intelligence" /></div>
+        <div className="mx-auto mt-10 grid max-w-5xl items-center gap-5 md:grid-cols-[1fr_auto_1fr]">
+          <div className="overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-slate-200">
+            <p className="flex items-center gap-2 bg-rose-50 px-6 py-4 font-bold text-rose-700"><XCircle className="h-5 w-5" /> Without Cargora AI Skills</p>
+            <ul className="space-y-3 px-6 py-5">
               {WITHOUT_SKILLS.map((t) => (
-                <li key={t} className="flex items-center gap-3 text-slate-600"><X className="h-5 w-5 shrink-0 text-rose-400" /> {t}</li>
+                <li key={t} className="flex items-center gap-3 text-slate-700"><X className="h-5 w-5 shrink-0 text-rose-400" /> {t}</li>
               ))}
             </ul>
           </div>
-          <div className="rounded-3xl bg-gradient-to-br from-brand-600 to-ink p-7 text-white shadow-xl shadow-brand-900/20">
-            <p className="text-sm font-bold uppercase tracking-widest text-cyan-200">With Cargora AI Skills</p>
-            <ul className="mt-4 space-y-3">
+          <ChevronsRight className="mx-auto hidden h-10 w-10 text-brand-600 md:block" aria-hidden />
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 to-ink text-white shadow-xl shadow-brand-900/30">
+            <p className="flex items-center gap-2 border-b border-white/10 px-6 py-4 font-bold"><CheckCircle2 className="h-5 w-5 text-emerald-400" /> With Cargora AI Skills</p>
+            <ul className="relative space-y-3 px-6 py-5">
               {WITH_SKILLS.map((t) => (
-                <li key={t} className="flex items-center gap-3 text-white/90"><CheckCircle2 className="h-5 w-5 shrink-0 text-accent-300" /> {t}</li>
+                <li key={t} className="flex items-center gap-3 text-white/90"><CheckCircle2 className="h-5 w-5 shrink-0 text-cyan-300" /> {t}</li>
               ))}
             </ul>
+            <span className="pointer-events-none absolute -bottom-12 -right-12 h-28 w-48 -rotate-12 rounded-full bg-gradient-to-r from-cyan-500 via-brand-500 to-accent-500 opacity-50 blur-2xl" aria-hidden />
           </div>
         </div>
-        <p className="mt-8 text-center text-lg font-semibold text-ink">Your company's knowledge stays with your company, not just with individual employees.</p>
+        <p className="mx-auto mt-10 flex max-w-4xl items-center justify-center gap-3 rounded-full bg-brand-50 px-6 py-4 text-center text-base font-bold text-ink ring-1 ring-brand-100 sm:text-lg">
+          <Layers className="h-6 w-6 shrink-0 text-brand-600" /> Your company's knowledge stays with your company, not just with individual employees.
+        </p>
       </section>
 
       {/* 4. Capacity */}
       <section id="impact" className="relative scroll-mt-20 overflow-hidden bg-ink text-white">
         <div className="pointer-events-none absolute -left-40 top-0 h-[30rem] w-[30rem] rounded-full bg-brand-600/30 blur-3xl" />
         <div className="pointer-events-none absolute -right-40 bottom-0 h-[26rem] w-[26rem] rounded-full bg-accent-500/20 blur-3xl" />
-        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--color-white)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-white)_1px,transparent_1px)] bg-[size:56px_56px] opacity-[0.03]" />
         <div className="relative mx-auto max-w-7xl px-5 py-24">
           <div className="mx-auto max-w-3xl text-center">
-            <Eyebrow light>Business impact</Eyebrow>
-            <h2 className="mt-5 text-4xl font-extrabold tracking-tight sm:text-6xl sm:leading-[1.05]">
-              More jobs. Same team.{" "}
-              <span className="bg-gradient-to-r from-accent-300 via-accent-400 to-amber-300 bg-clip-text text-transparent">Higher profits.</span>
+            <span className="inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-white ring-1 ring-brand-400/60"><BarChart3 className="h-4 w-4 text-sun-500" /> Business impact</span>
+            <h2 className="mt-6 text-4xl font-extrabold tracking-tight sm:text-6xl sm:leading-[1.05]">
+              More jobs. Same team.<br />
+              <span className="bg-gradient-to-r from-accent-500 to-sun-500 bg-clip-text text-transparent">Higher profits.</span>
             </h2>
-            <p className="mt-5 text-lg text-white/75 sm:text-xl">Double your team's capacity. Reduce manpower dependency. Increase profit margins.</p>
+            <span className="mx-auto mt-3 block h-1 w-40 rounded-full bg-gradient-to-r from-accent-500 to-sun-500" aria-hidden />
+            <p className="mt-5 text-lg text-white/80 sm:text-xl">Double your team's capacity. Reduce manpower dependency. Increase profit margins.</p>
           </div>
 
-          <div className="mt-16 grid gap-6 lg:grid-cols-3">
-            {CAPACITY.map(({ Icon, label, before, after, change, beforeW, afterW }) => (
-              <div key={label} className="group relative overflow-hidden rounded-3xl bg-white/[0.06] p-7 ring-1 ring-white/10 backdrop-blur transition hover:-translate-y-1 hover:bg-white/[0.09] hover:ring-white/20">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-cyan-500 shadow-lg shadow-brand-900/40"><Icon className="h-5 w-5" /></span>
-                  <p className="text-lg font-semibold">{label}</p>
-                </div>
-
-                <div className="mt-7 flex items-end justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-widest text-white/50">Before</p>
-                    <p className="mt-1 text-3xl font-bold text-white/60">{before}</p>
+          <div className="mt-14 grid gap-6 lg:grid-cols-3">
+            {CAPACITY.map(({ Icon, label, before, after, change, bar, tone }) => {
+              const t = {
+                brand: { card: "from-brand-600/25 ring-brand-500/50", tile: "bg-brand-600", chip: "bg-brand-600", bar: "from-accent-500 to-sun-500" },
+                cyan: { card: "from-cyan-500/20 ring-cyan-400/50", tile: "bg-cyan-600", chip: "bg-cyan-700", bar: "from-cyan-400 to-cyan-300" },
+                violet: { card: "from-violet-500/25 ring-violet-400/50", tile: "bg-violet-600", chip: "bg-violet-600", bar: "from-violet-400 to-violet-300" },
+              }[tone];
+              return (
+                <div key={label} className={`rounded-3xl bg-gradient-to-br to-white/[0.03] p-7 ring-1 transition hover:-translate-y-1 ${t.card}`}>
+                  <div className="flex items-center gap-3">
+                    <span className={`flex h-12 w-12 items-center justify-center rounded-xl shadow-lg shadow-ink/40 ${t.tile}`}><Icon className="h-6 w-6" /></span>
+                    <p className="text-xl font-bold">{label}</p>
                   </div>
-                  <ArrowRight className="mb-2 h-6 w-6 shrink-0 text-white/40" />
-                  <div className="text-right">
-                    <p className="text-xs font-semibold uppercase tracking-widest text-cyan-200">With Cargora AI</p>
-                    <p className="mt-1 whitespace-nowrap text-3xl font-extrabold text-accent-300 xl:text-4xl">{after}</p>
+                  <div className="mt-7 flex items-end justify-between gap-3">
+                    <div>
+                      <span className="rounded-md bg-white/10 px-2.5 py-1 text-xs font-bold uppercase tracking-widest text-cyan-200">Before</span>
+                      <p className="mt-3 text-3xl font-extrabold text-white">{before}</p>
+                    </div>
+                    <ArrowRight className="mb-2 h-6 w-6 shrink-0 text-cyan-300" />
+                    <div className="text-right">
+                      <span className={`rounded-md px-2.5 py-1 text-xs font-bold uppercase tracking-widest text-white ${t.chip}`}>With Cargora AI</span>
+                      <p className="mt-3 whitespace-nowrap text-3xl font-extrabold text-accent-400">{after}</p>
+                    </div>
                   </div>
+                  <div className="mt-6 h-3 rounded-full bg-white/10" aria-hidden>
+                    <div className={`h-3 rounded-full bg-gradient-to-r ${t.bar}`} style={{ width: `${bar}%` }} />
+                  </div>
+                  <p className="mt-6 inline-flex items-center gap-2 rounded-xl bg-emerald-500/15 px-3 py-2 text-sm font-bold text-white ring-1 ring-emerald-400/30">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-400" /> {change}
+                  </p>
                 </div>
-
-                <div className="mt-6 space-y-2" aria-hidden>
-                  <div className="h-2 rounded-full bg-white/10"><div className="h-2 rounded-full bg-white/35" style={{ width: `${beforeW}%` }} /></div>
-                  <div className="h-2 rounded-full bg-white/10"><div className="h-2 rounded-full bg-gradient-to-r from-accent-500 to-amber-300" style={{ width: `${afterW}%` }} /></div>
-                </div>
-
-                <p className="mt-6 inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-400/30">
-                  <CheckCircle2 className="h-4 w-4" /> {change}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
+
+          <p className="mx-auto mt-10 flex max-w-4xl flex-wrap items-center justify-center gap-3 rounded-2xl px-6 py-4 text-center text-lg font-bold ring-1 ring-brand-400/50">
+            <Coins className="h-7 w-7 shrink-0 text-sun-500" />
+            <span><span className="text-accent-400">The result:</span> Higher productivity, lower cost and higher profits, with the same team.</span>
+          </p>
         </div>
       </section>
 
