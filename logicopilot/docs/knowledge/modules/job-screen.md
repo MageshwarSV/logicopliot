@@ -103,6 +103,26 @@ The backend also tracks "Dump Data" and "Manual Data Entry" as operator stages.
   re-checked after every save, on Required Details Review and ERP Submission.
 - Field labels come only from the template's `display_label` (since 2026-11-28).
 
+**No waybill, no mandatory waybill fields.** A job with no real air waybill or bill of lading -
+the slot is empty, or holds only the one-page "AIR WAYBILL (PRE-ALERT)" Cargora draws from the
+pre-alert mail - shows the waybill's fields as **optional**: still on the screen and editable,
+sent to the ERP if typed, but never blocking Approve or Submit. Upload the carrier's waybill and
+the same fields are mandatory again, as the template says. Nothing is stored; it is worked out
+each time the job is read (`core/waybill_fields.py`). The generated page is recognised by the
+note printed under its title, and - once parked and put back, when it is kept as an image with
+no text left - by the name it was generated under (`AWB_<HAWB>.pdf`, from the pre-alert's own
+HAWB on the job). A carrier's PDF is always judged by its content.
+
+The waybill's fields are: every field marked on a waybill document (template document type
+`BL`); a computed field whose every source document is a waybill (HAWB Date, Shipment Country,
+Shipment City ...); and a field looked up from keys that are all waybill data (Destination from
+Port of Entry, Customs House Code from Port of Entry + Transport Mode, Shipment Port Code from
+Shipment Country + City). A field that also reads another document keeps its own setting.
+
+Found on JOB-FDF01E (12 Dec 2026): the generated page held only the HAWB number and "AIR", and
+fifteen blank waybill fields - gross weight, packages, ports, supplier, HAWB date, destination,
+customs house - kept the job from being approved for want of a waybill that did not exist.
+
 ### 4a. Product lines: Delete and Add
 
 Each product card carries **Delete**, and the list ends with **+ Add product**. They exist for
@@ -294,6 +314,8 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 - **No "Missing Documents" while a mail job is still being classified** - the puller marks the
   job as "Document Classifying" until its attachments are placed.
 - **Auto ERP jobs** skip review entirely (see the Auto ERP page).
+- **The waybill's fields are mandatory only when a real waybill is on the job** - none, or only
+  the page drawn from the pre-alert, makes them optional (section 4).
 - **ERP importer suggested from the documents** - when a job's documents have been read and it
   goes to manual review, the empty ERP Consignee Name is matched from the document's Consignee
   against the Importer master; the branch (ERP Importer Address / Branch Code) is the one whose ERP
@@ -317,6 +339,7 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 | GK1 / GK2 | `backend/app/api/v1/jobs.py` - `submit_for_gk2_approval`, `reopen_gk2_submission`, `gk2_approve`, `_gk2_required_for_job`, `_finalize_job_approval` |
 | Importer suggestion | `backend/app/core/importer_suggest.py` - `suggest_importer`, `nearest_branch`; called from `jobs._suggest_importer_for_review` |
 | Job table | `backend/app/models/job.py` - `Job` |
+| Waybill fields optional without a waybill | `backend/app/core/waybill_fields.py` (`optional_on_this_job`); used by `jobs._build_detail` and `jobs._unanswered_operator_fields` |
 
 ## Settings
 - Tenant: `gk2_required_by_mode`.
