@@ -22,6 +22,8 @@ from pathlib import Path
 
 from app.core.classifier_common import AIServiceUnavailable, headed_packing_list_only
 from app.core.config import get_settings
+from app.core.doc_sets import PAGE_INVOICE_NUMBER_QUESTION
+from app.core.scanned_invoice_numbers import remember as remember_number
 from app.core.page_turn import TURN_QUESTION, image_for_ai, record as record_turn
 from app.core.extraction_engines import DOCUMENT_TEXT, reads_page_images
 
@@ -779,8 +781,11 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         'Return JSON: {"key": "..." or null, "confidence": 0.00, '
         '"evidence": "what on the page tells you this", "turn": 0}. Use null for key if none '
         "of the types fit this page."
-        # The same answer also says which way up the page is - see app/core/page_turn.py.
+        # The same answer also says which way up the page is - see app/core/page_turn.py -
+        # and what invoice number the page prints, which is what splits a pack of invoices
+        # without a second call per page (app/core/doc_sets.py).
         + TURN_QUESTION
+        + PAGE_INVOICE_NUMBER_QUESTION
     )
     try:
         from openai import APIError
@@ -829,7 +834,12 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
                         filename, page_no, key, confidence,
                         settings.vision_classification_confidence_threshold)
             return None
-        return {"key": key, "confidence": confidence, "evidence": ev[:300]}
+        # Kept beside the page picture, so the invoice split can read it later
+        # without a call of its own - app/core/scanned_invoice_numbers.py.
+        number = str(data.get("invoice_number") or "").strip()[:40]
+        remember_number(image_path, number)
+        return {"key": key, "confidence": confidence, "evidence": ev[:300],
+                "invoice_number": number}
     except APIError as exc:
         raise AIServiceUnavailable(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001

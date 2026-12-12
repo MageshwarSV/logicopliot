@@ -31,10 +31,18 @@ their text and are left alone; **146** are blank scans; **512** have text that y
 A genuine multi-page invoice printing its number on page 1 only is in that first group - one
 number found means the text has answered.
 
-Cost: one small vision call per page, and only for a document the text could not judge -
-about **61 calls a day** at production's current volume. Nothing is ever split on a single
-number: two different numbers must be read before a document is cut, so a failed or
-unanimous reading leaves it whole.
+**It costs nothing.** The number is not asked for in a call of its own - it rides along in
+the per-page classification call, which already shows that same picture to the model and
+already returns JSON, exactly as `page_turn`'s own turn question does. A few more words in an
+answer we pay for anyway.
+
+The answer is written beside the page picture (`page_3.png.invoiceno.txt`, the same shape as
+`page_turn`'s sidecar) and read back when the split needs it. A page classification could not
+answer for - and only such a page - still costs one small call, so the ordinary job adds
+nothing at all.
+
+Nothing is ever split on a single number: two DIFFERENT numbers must be read before a document
+is cut, so a failed or unanimous reading leaves it whole.
 
 ## "CI NO" is an invoice number
 

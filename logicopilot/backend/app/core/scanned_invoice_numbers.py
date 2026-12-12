@@ -49,6 +49,41 @@ _PROMPT = (
 )
 
 
+#: Written beside a page picture by classification, which already looked at that picture and
+#: already returns JSON - see doc_sets.PAGE_INVOICE_NUMBER_QUESTION. Read back here, so the
+#: split costs no call of its own. Same shape as page_turn's own sidecar, for the same reason.
+SIDECAR_SUFFIX = ".invoiceno.txt"
+
+
+def _sidecar(image_path: Path) -> Path:
+    return image_path.with_name(image_path.name + SIDECAR_SUFFIX)
+
+
+def remember(image_path: Path, number) -> None:
+    """Keep what classification read off this page. Never raises - a page whose number cannot
+    be kept is simply asked about again later, which is what used to happen every time."""
+    try:
+        value = str(number or "").strip()[:40]
+        side = _sidecar(Path(image_path))
+        if value:
+            side.write_text(value, encoding="utf-8")
+        elif side.exists():
+            side.unlink()
+    except Exception:  # noqa: BLE001
+        logger.debug("could not keep the invoice number beside %s", image_path, exc_info=True)
+
+
+def recall(image_path: Path) -> str | None:
+    """What classification read off this page, or None. Never raises."""
+    try:
+        side = _sidecar(Path(image_path))
+        if side.exists():
+            return (side.read_text(encoding="utf-8").strip() or None)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def _read_number(image: Path, tenant_id: str | None) -> str | None:
     from app.core.config import get_settings
     from app.core.extraction import extract_document_fields_from_images
@@ -94,7 +129,20 @@ def fill_scanned_page_texts(doc_type: str | None, page_texts: dict[int, str],
               if page_images.get(p) and Path(page_images[p]).exists()}
     if len(images) < 2:
         return page_texts
-    read = reader or (lambda path: _read_number(path, tenant_id))
+    # What classification already read off this very picture, kept beside it. Only a page it
+    # could not answer for costs a call here, so the ordinary job adds nothing at all.
+    def read_one(path: Path) -> str | None:
+        known = recall(path)
+        if known and doc_sets.looks_like_invoice_number(known):
+            return known
+        return _read_number(path, tenant_id)
+
+    read = reader or read_one
+    if reader is None:
+        kept = sum(1 for path in images.values() if recall(path))
+        if kept:
+            logger.info("invoice numbers for %d of %d page(s) came from classification - "
+                        "no extra call", kept, len(images))
     try:
         with ThreadPoolExecutor(max_workers=min(6, len(images))) as pool:
             numbers = dict(zip(images, pool.map(read, images.values())))

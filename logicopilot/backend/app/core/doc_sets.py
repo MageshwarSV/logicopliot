@@ -32,6 +32,24 @@ INVOICE_LABELS = (
     "invoice",
 )
 
+#: Asked inside the per-page classification call, which already shows every page to the model
+#: and already returns JSON - exactly how page_turn.TURN_QUESTION rides along. A few more
+#: words in an answer we pay for anyway, instead of a second call per page.
+#:
+#: This is what makes splitting a pack independent of the LABEL a customer happens to print.
+#: INVOICE_LABELS below only knows the spellings somebody has taught it: Flex and Altera head
+#: theirs "CI NO", nobody had, and MAA/AI/37725's three invoices read as one and went to the
+#: ERP carrying each other's goods (12 Dec 2026). The model is looking at the page, so it does
+#: not need the list.
+PAGE_INVOICE_NUMBER_QUESTION = (
+    ' Also return "invoice_number": the number of THIS commercial invoice or packing list as '
+    'printed on this page - whatever this page heads it with ("Invoice No", "Invoice Number", '
+    '"Commercial Invoice No", "CI No", "Comm. Inv.", or anything else). On a packing list, the '
+    'invoice number it names, else its delivery number. Never a purchase order, sales order, '
+    'billing reference, waybill, customer or tax number, and never a date. Use "" when this '
+    'page is not an invoice or packing list, or prints no such number of its own.'
+)
+
 # A number is only a usable key if there is enough of it to be distinctive. "1" appears on
 # every document ever printed; "505" is worth matching on.
 MIN_KEY_LEN = 3
