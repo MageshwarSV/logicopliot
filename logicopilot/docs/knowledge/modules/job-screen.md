@@ -212,6 +212,18 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 - If the ERP refused values, the **Fix card** (`ErpFixCard`) lists one row per Cargora box: what
   was sent, what the ERP wants, a Fix button that opens the box outlined in red, and a tick once
   it is changed. A column no box feeds says it needs Cargora support.
+- **Approve all remaining** (12 Dec 2026). Every uploaded document needs its own
+  "Approved and Proceed", and that was fine when a job carried three or four. It no longer
+  is: an attachment holding several invoices is now split into one document each, so
+  JOB-FDF01E - one file named `INV 426120684-694,698-700.pdf`, fourteen invoices in a single
+  PDF - carries **39 documents**. Thirty-nine presses for GK1, and thirty-nine again for GK2,
+  over pages the operator has already read as one file. The counter line now offers
+  **Approve all N remaining** when more than one is left. It opens a window **naming every
+  document it is about to approve**, numbered, with the file it came from and which invoice
+  it belongs to, because the point is a reviewer who has looked - not a faster way of not
+  looking. Per document it records exactly what the individual button records, on the
+  reviewer's own column (GK2's press never counts as GK1's), so nothing downstream can tell
+  the difference.
 - **Retry & Proceed offers the bulk confirm itself** (11 Dec 2026). A job sent to the ERP
   automatically never passed the operator gate - auto submission skips it - so a failure is
   the first time anyone is asked to confirm its "ask the operator" fields. Pressing Retry

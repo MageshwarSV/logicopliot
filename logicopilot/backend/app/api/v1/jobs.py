@@ -3293,6 +3293,54 @@ def approve_document(
     return _build_detail(db, job)
 
 
+@router.post("/jobs/{job_id}/documents/approve-all", response_model=JobDetailOut)
+def approve_all_documents(
+    job_id: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
+) -> JobDetailOut:
+    """Every document on this job that this reviewer has not approved yet, in one press.
+
+    Per document it does exactly what approve_document does and nothing more - the same
+    column for the same reviewer (GK2's press stays on gk2_approved, never GK1's), the same
+    review-started stamp. Nothing downstream can tell the difference between this and the
+    operator pressing through them one at a time.
+
+    It exists because a job can now genuinely hold dozens of documents. JOB-FDF01E (12 Dec
+    2026) arrived with one attachment named "INV 426120684-694,698-700.pdf" - fourteen
+    invoices in a single PDF - which splits correctly into fourteen documents, and the job
+    carries 39 in all. Approving them one at a time is 39 presses for GK1 and 39 again for
+    GK2, for pages the operator has already read as one file.
+
+    The screen names every document before asking (see the Approve-all window in
+    JobRunPage.tsx): the point is a reviewer who has looked, not a faster way of not looking.
+    """
+    job = _load_job(db, job_id, scope, user)
+    is_gk2 = user.role == GK2
+    pending = [
+        d for d in db.query(JobDocument).filter(JobDocument.job_id == job.id).all()
+        if d.file_path and not (d.gk2_approved if is_gk2 else d.approved)
+    ]
+    for jdoc in pending:
+        if is_gk2:
+            jdoc.gk2_approved = True
+        else:
+            jdoc.approved = True
+    if pending:
+        _mark_review_started(job)
+        db.add(JobEvent(
+            tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="Data Validation",
+            note=("%d document(s) approved together by %s"
+                  % (len(pending), user.full_name or user.email)),
+        ))
+        logger.info("job %s: %d document(s) approved together by %s",
+                    job.reference, len(pending), user.email)
+    db.commit()
+    db.refresh(job)
+    return _build_detail(db, job)
+
+
 @router.post("/jobs/{job_id}/validation/approve", response_model=JobDetailOut)
 def approve_validation(
     job_id: str,

@@ -1017,6 +1017,13 @@ export async function approveDocument(
   return data;
 }
 
+/** Every document this reviewer has not approved yet, in one press. Per document it does
+ *  exactly what approveDocument does - the screen names them all before asking. */
+export async function approveAllDocuments(jobId: string): Promise<JobDetail> {
+  const { data } = await apiClient.post<JobDetail>(`/jobs/${jobId}/documents/approve-all`, {});
+  return data;
+}
+
 /** Operator presses "Approved and Proceed" on Data Validation. Refused (400) while a
  *  cross-check is still open — the screen should not offer this until blockedBecause
  *  agrees there is nothing left to decide. */
