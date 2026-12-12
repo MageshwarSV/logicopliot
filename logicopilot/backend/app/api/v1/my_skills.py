@@ -191,17 +191,19 @@ def _one(db: Session, r: SkillRule, t: Tenant, user: User) -> dict:
 
 @router.get("/allowed")
 def my_skills_allowed(db: Session = Depends(get_db), user: User = Depends(_reader)) -> dict:
-    """For the menu: is Skills on for this company; for a Tenant Admin, what waits for them."""
+    """For the menu: is Skills on for this company; for a Tenant Admin, what waits for them.
+    checklist = Skills from Checklists is on (its own SaaS Admin switch, Tenant.checklist_skills_enabled)."""
     t = _tenant(db, user)
+    checklist = bool(t.checklist_skills_enabled)
     if not t.skills_customer_access:
-        return {"allowed": False, "to_check": 0, "news": 0}
+        return {"allowed": False, "to_check": 0, "news": 0, "checklist": checklist}
     n = 0
     if user.role == TENANT_ADMIN:
         n = db.query(SkillRequest).filter(SkillRequest.tenant_id == t.id, SkillRequest.status == "pending",
                                           SkillRequest.stage == "company").count()
         n += db.query(SkillRule).filter(SkillRule.tenant_id == t.id, SkillRule.status.in_(["draft", "paused"]),
                                         SkillRule.taught_by_name == _learned_by()).count()
-    return {"allowed": True, "to_check": n, "news": _unseen(db, t, user).count()}
+    return {"allowed": True, "to_check": n, "news": _unseen(db, t, user).count(), "checklist": checklist}
 
 
 def _unseen(db: Session, t: Tenant, user: User):

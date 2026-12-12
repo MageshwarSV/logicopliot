@@ -1,8 +1,9 @@
 """Acquire skills from checklist comparison (Dec 2026, 4S) - manual. Part A: pick jobs, upload the latest
 Live IMPEX checklists, match each to its job. (Comparison, suggestions and review follow.)
 
-Open to the company's Tenant Admin, Manager and Operators once Skills is switched on for the company
-(Tenant.skills_customer_access) - the suggestions it makes become skills through the normal Skills flow.
+Open to the company's Tenant Admin, Manager and Operators once the SaaS Admin has switched Skills from
+Checklists on for the company (Tenant.checklist_skills_enabled, Skill Studio > Customer access) - its own
+switch, separate from the Skills page. The suggestions it makes become skills through the normal Skills flow.
 
   GET    /checklist-compare/options?stream=          shipment types; for one: its clients and branches
   GET    /checklist-compare/jobs?stream=&client=&branch=&date_from=&date_to=
@@ -47,8 +48,8 @@ def _tenant(db: Session, user: User) -> Tenant:
     t = db.get(Tenant, user.tenant_id) if user.tenant_id else None
     if t is None:
         raise HTTPException(status_code=403, detail="No company")
-    if not t.skills_customer_access:
-        raise HTTPException(status_code=403, detail="Skills are not switched on for your company yet - ask the Cargora team.")
+    if not t.checklist_skills_enabled:
+        raise HTTPException(status_code=403, detail="Skills from Checklists is not switched on for your company yet - ask the Cargora team.")
     return t
 
 

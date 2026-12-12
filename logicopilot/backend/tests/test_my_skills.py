@@ -43,13 +43,13 @@ def test_nothing_until_the_saas_admin_switches_it_on(client, db_session):
     t, _g, rid, users = _setup(db_session, on=False)
     login(client, users[TENANT_ADMIN])
     assert client.get("/api/v1/my-skills").json() == {"allowed": False}
-    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": False, "to_check": 0, "news": 0}
+    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": False, "to_check": 0, "news": 0, "checklist": False}
     assert client.post(f"/api/v1/my-skills/{rid}/test").status_code == 403
     assert client.get("/api/v1/skills/rules").status_code == 403                 # Skill Studio stays Cargora's
     login(client, users[SUPER_ADMIN])
     assert client.put(f"/api/v1/skills/apply/{t.id}", json={"kind": "customer", "enabled": True}).json()["enabled"] is True
     login(client, users[TENANT_ADMIN])
-    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": True, "to_check": 1, "news": 0}   # the learned draft
+    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": True, "to_check": 1, "news": 0, "checklist": False}   # the learned draft
 
 
 def test_tenant_admin_tests_and_sends_cargora_approves(client, db_session):

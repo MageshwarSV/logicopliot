@@ -2089,8 +2089,9 @@ function ApplyPanel() {
 
 /** Skills > Apply to jobs (moved out of Settings, 2026-12-04): the last step of a skill's life -
  *  per customer, do approved skills set their values in the ERP Excel, with how often they were right. */
-/** Settings > Customer access (2026-12-05): per customer, the SaaS Admin's three switches - its own
- *  Skills page (customer manages its skills), and applying created / Cargora-learned skills on its jobs.
+/** Settings > Customer access (2026-12-05): per customer, the SaaS Admin's switches - its own
+ *  Skills page (customer manages its skills), its Skills from Checklists menu (2026-12-12), and applying
+ *  created / Cargora-learned skills on its jobs.
  *  The same switches as Apply to jobs, one card per customer. */
 function CustomerAccess() {
   const [data, setData] = useState<api.ApplyOverview | null>(null);
@@ -2098,10 +2099,15 @@ function CustomerAccess() {
   const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState("");
   useEffect(() => { api.getApply().then(setData).catch((e) => setError(apiError(e, "Could not load the customers."))); }, []);
-  const set = async (c: api.ApplyCustomer, kind: "customer" | api.SkillOrigin) => {
-    const now = kind === "customer" ? c.customer_access : c[kind].enabled;
+  type Kind = "customer" | "checklist" | api.SkillOrigin;
+  const isOn = (c: api.ApplyCustomer, kind: Kind) =>
+    kind === "customer" ? c.customer_access : kind === "checklist" ? c.checklist_skills : c[kind].enabled;
+  const set = async (c: api.ApplyCustomer, kind: Kind) => {
+    const now = isOn(c, kind);
     if (!now) {
-      const msg = kind === "customer"
+      const msg = kind === "checklist"
+        ? `Switch on Skills from Checklists for ${c.name}?\n\nIts Tenant Admin, Managers and Operators get the "Skills from Checklists" menu: pick jobs already in the ERP, upload the final checklists, and see what the team changed. Suggested skills still need approval; nothing changes on its jobs.`
+        : kind === "customer"
         ? `Let ${c.name} manage its own skills?\n\nIts users get a "Skills" page in Cargora: operators and GK2 create and test skills and send them to their Tenant Admin; the Tenant Admin sends them on to you. Every approval comes to Customer requests for your yes. A stop by the customer works at once and comes to you for review.`
         : `Switch on ${ORIGIN_LABEL[kind].toLowerCase()} for ${c.name}?\n\nTheir approved ${ORIGIN_LABEL[kind].toLowerCase()} will set values in the ERP Excel of every new job. The job screen keeps what was read, and a value corrected by hand is never changed.`;
       if (!window.confirm(msg)) return;
@@ -2110,12 +2116,13 @@ function CustomerAccess() {
     try {
       const out = await api.setApply(c.id, kind, !now);
       setData((d) => d && { ...d, customers: d.customers.map((x) => (x.id !== c.id ? x : kind === "customer"
-        ? { ...x, customer_access: out.enabled } : { ...x, [kind]: { ...x[kind], enabled: out.enabled } })) });
+        ? { ...x, customer_access: out.enabled } : kind === "checklist" ? { ...x, checklist_skills: out.enabled }
+        : { ...x, [kind]: { ...x[kind], enabled: out.enabled } })) });
     } catch (e) { setError(apiError(e, "Could not change the switch.")); } finally { setBusy(null); }
   };
   const list = (data?.customers || []).filter((c) => !q.trim() || c.name.toLowerCase().includes(q.toLowerCase()));
-  const row = (c: api.ApplyCustomer, kind: "customer" | api.SkillOrigin, title: string, on: string, off: string) => {
-    const enabled = kind === "customer" ? c.customer_access : c[kind].enabled;
+  const row = (c: api.ApplyCustomer, kind: Kind, title: string, on: string, off: string) => {
+    const enabled = isOn(c, kind);
     return (
       <div className="flex items-start gap-3 rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-slate-800/50">
         <Switch on={enabled} busy={busy === `${c.id}-${kind}`} onClick={() => set(c, kind)} />
@@ -2149,6 +2156,9 @@ function CustomerAccess() {
                 {row(c, "customer", "Skills page for the customer",
                   "On - Tenant Admin reviews and sends to you, operators and GK2 teach and test, Manager reads. Menu: Skills.",
                   "Off - the customer does not see skills; only the Cargora team works on them.")}
+                {row(c, "checklist", "Skills from Checklists",
+                  "On - Tenant Admin, Managers and Operators compare jobs with the final ERP checklists. Menu: Skills from Checklists.",
+                  "Off - the customer does not see the Skills from Checklists menu.")}
                 {row(c, "created", "Apply created skills on its jobs",
                   `On - ${c.created.approved} approved skills taught by a person set values in its ERP Excel.`,
                   `Off - ${c.created.approved} approved skills are only checked against the ERP (preview).`)}

@@ -887,7 +887,8 @@ def apply_overview(db: Session = Depends(get_db), _u: User = Depends(_admin)) ->
     customers = [{"id": t.id, "name": t.name,
                   "created": {"enabled": bool(t.skills_apply_enabled), **per.get((t.id, "created"), blank())},
                   "learned": {"enabled": bool(t.skills_apply_learned_enabled), **per.get((t.id, "learned"), blank())},
-                  "customer_access": bool(t.skills_customer_access)}
+                  "customer_access": bool(t.skills_customer_access),
+                  "checklist_skills": bool(t.checklist_skills_enabled)}
                  for t in db.query(Tenant).filter(Tenant.is_active.is_(True)).order_by(Tenant.name).all()]
     from app.core.system_settings import get_system_settings
     from app.models.erp_learning import ErpLearningRun
@@ -920,6 +921,7 @@ class ApplyIn(BaseModel):
     enabled: bool
     kind: str = "created"          # created (taught by a person) | learned (Cargora, from ERP corrections)
     #                                | customer = the customer's own Tenant Admin manages its skills (My Skills)
+    #                                | checklist = the customer's Skills from Checklists menu
 
 
 @router.put("/apply/{tenant_id}")
@@ -931,10 +933,10 @@ def apply_switch(tenant_id: str, payload: ApplyIn, db: Session = Depends(get_db)
     t = db.get(Tenant, tenant_id)
     if t is None:
         raise HTTPException(status_code=404, detail="No such customer")
-    if payload.kind not in ("created", "learned", "customer"):
-        raise HTTPException(status_code=400, detail="kind must be created, learned or customer")
+    if payload.kind not in ("created", "learned", "customer", "checklist"):
+        raise HTTPException(status_code=400, detail="kind must be created, learned, customer or checklist")
     col = {"created": "skills_apply_enabled", "learned": "skills_apply_learned_enabled",
-           "customer": "skills_customer_access"}[payload.kind]
+           "customer": "skills_customer_access", "checklist": "checklist_skills_enabled"}[payload.kind]
     setattr(t, col, payload.enabled)
     db.commit()
     logging.getLogger(__name__).info("%s skills apply %s for %s by %s", payload.kind, "ON" if payload.enabled else "OFF",
