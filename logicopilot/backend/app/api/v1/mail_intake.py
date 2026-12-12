@@ -57,12 +57,49 @@ def _source_or_404(db: Session, source_id: str) -> MailIntakeSource:
     return s
 
 
-def _check_destination(db: Session, tenant_id: str, mailbox_id: str) -> None:
+def _box_type(db: Session, box: ConnectedMailbox) -> str | None:
+    """A Cargora mailbox's shipment type: its template's mode (None = no template picked yet)."""
+    from app.models.template_group import TemplateGroup
+
+    g = db.get(TemplateGroup, box.group_id) if box.group_id else None
+    return (g.mode or None) if g else None
+
+
+def _check_destination(db: Session, source: MailIntakeSource, mailbox_id: str) -> None:
     box = db.get(ConnectedMailbox, mailbox_id)
     if box is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cargora mailbox not found")
-    if box.tenant_id != tenant_id:
+    if box.tenant_id != source.tenant_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That Cargora mailbox belongs to another customer.")
+    want = source.shipment_type
+    if want:
+        got = _box_type(db, box)
+        if got is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"{box.email} has no template yet, so its shipment type is unknown - pick its "
+                                       f"{want} template on the Email Puller page first.")
+        if got != want:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"{source.email} carries {want} mail, but {box.email} is a {got} mailbox.")
+
+
+@router.get("/destinations")
+def list_destinations(tenant_id: str | None = None, db: Session = Depends(get_db),
+                      _: User = Depends(require_role(SUPER_ADMIN))) -> list[dict]:
+    """The Cargora mailboxes rules can copy into, with their template and its shipment type - the Add
+    dialog shows where a shipment type's mail will go, and a rule offers only the matching ones."""
+    from app.models.template_group import TemplateGroup
+
+    q = db.query(ConnectedMailbox).filter(ConnectedMailbox.tenant_id.isnot(None))
+    if tenant_id:
+        q = q.filter(ConnectedMailbox.tenant_id == tenant_id)
+    groups = {g.id: g for g in db.query(TemplateGroup).all()}
+    out = []
+    for b in q.order_by(ConnectedMailbox.email).all():
+        g = groups.get(b.group_id) if b.group_id else None
+        out.append({"id": b.id, "email": b.email, "tenant_id": b.tenant_id, "group_id": b.group_id,
+                    "group_name": g.name if g else None, "shipment_type": (g.mode or None) if g else None})
+    return out
 
 
 # --------------------------------------------------------------------------------- master switch
@@ -128,6 +165,7 @@ def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
         provider, host = _detect_and_verify_mailbox(email, pw)
     s = MailIntakeSource(tenant_id=payload.tenant_id, email=email, provider=provider, host=host,
                          app_password_encrypted=encrypt_secret(pw), mode=payload.mode, folder="INBOX",
+                         shipment_type=payload.shipment_type,
                          check_every_minutes=payload.check_every_minutes or None, start_from=payload.start_from)
     db.add(s)
     db.commit()
@@ -138,7 +176,7 @@ def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
 @router.patch("/sources/{source_id}", response_model=IntakeSourceOut)
 def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Depends(get_db),
                   _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
-    """Watch / on / paused, how often it is checked, from when it reads, or a new app password (tested)."""
+    """Watch / on / paused, how often it is checked, from when it reads, its shipment type, or a new app password (tested)."""
     from app.api.v1.users import _normalize_app_password, _verify_mailbox
 
     s = _source_or_404(db, source_id)
@@ -155,6 +193,17 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                 detail="Approve forwarding first: check the rules on the Approval tab, then Approve and switch On.")
         s.mode = data["mode"]
+    if data.get("shipment_type") and data["shipment_type"] != s.shipment_type:
+        old = s.shipment_type
+        s.shipment_type = data["shipment_type"]
+        try:
+            for r in db.query(MailIntakeRule).filter(MailIntakeRule.source_id == s.id, MailIntakeRule.active.is_(True)):
+                _check_destination(db, s, r.destination_mailbox_id)
+        except HTTPException as exc:
+            s.shipment_type = old
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"A rule still forwards elsewhere ({exc.detail}) - change or switch off that rule first.")
     if "check_every_minutes" in data:
         s.check_every_minutes = data["check_every_minutes"] or None
     if data.get("start_from") or data.get("clear_start"):
@@ -305,7 +354,7 @@ def list_rules(source_id: str, db: Session = Depends(get_db), _: User = Depends(
 def add_rule(payload: IntakeRuleIn, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeRuleOut:
     """A rule needs at least one word to look for (must contain or any of) - an empty rule would copy everything."""
     s = _source_or_404(db, payload.source_id)
-    _check_destination(db, s.tenant_id, payload.destination_mailbox_id)
+    _check_destination(db, s, payload.destination_mailbox_id)
     if not (payload.must_contain or payload.any_of):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Give at least one word under 'must contain' or 'any of' - otherwise every mail would be copied.")
@@ -327,7 +376,7 @@ def update_rule(rule_id: str, payload: IntakeRuleUpdate, db: Session = Depends(g
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
     data = payload.model_dump(exclude_unset=True)
     if data.get("destination_mailbox_id"):
-        _check_destination(db, r.tenant_id, data["destination_mailbox_id"])
+        _check_destination(db, _source_or_404(db, r.source_id), data["destination_mailbox_id"])
     for k in ("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked", "to_contains",
               "body_contains", "attachment_name_contains"):
         if k in data and data[k] is not None:

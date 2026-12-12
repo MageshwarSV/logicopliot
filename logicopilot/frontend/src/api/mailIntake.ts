@@ -29,6 +29,8 @@ export interface IntakeSource {
   email: string;
   provider: string;
   folder: string;
+  /** One customer mailbox = one shipment type; its rules forward only to that type's Cargora mailbox. null = added before 2026-12-12. */
+  shipment_type: string | null;
   mode: IntakeMode;
   last_check_at: string | null;
   /** How often this mailbox is checked, in minutes; null = the server's default. */
@@ -90,13 +92,24 @@ export async function listSources(tenantId?: string): Promise<IntakeSource[]> {
   const { data } = await apiClient.get<IntakeSource[]>("/mail-intake/sources", { params: tenantId ? { tenant_id: tenantId } : {} });
   return data;
 }
+/** The shipment types a customer mailbox can carry (the server accepts every template mode). */
+export const SHIPMENT_TYPES = ["Air Import", "Air Export", "Sea Import", "Sea Export"];
+
+/** A Cargora mailbox rules can copy into, with its template and that template's shipment type. */
+export interface IntakeDestination { id: string; email: string; tenant_id: string; group_id: string | null;
+  group_name: string | null; shipment_type: string | null }
+export async function listDestinations(tenantId?: string): Promise<IntakeDestination[]> {
+  const { data } = await apiClient.get<IntakeDestination[]>("/mail-intake/destinations", { params: tenantId ? { tenant_id: tenantId } : {} });
+  return data;
+}
+
 export async function addSource(tenantId: string, email: string, appPassword: string,
-  opts: { mode?: IntakeMode; check_every_minutes?: number; start_from?: string | null } = {}): Promise<IntakeSource> {
+  opts: { shipment_type: string; mode?: IntakeMode; check_every_minutes?: number; start_from?: string | null }): Promise<IntakeSource> {
   const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword, ...opts });
   return data;
 }
 export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
-  start_from?: string; clear_start?: boolean }): Promise<IntakeSource> {
+  start_from?: string; clear_start?: boolean; shipment_type?: string }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;
 }
