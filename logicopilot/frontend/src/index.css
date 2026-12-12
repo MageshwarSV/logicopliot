@@ -220,6 +220,14 @@ body {
 
 @keyframes fadein { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
+/* Home page hero animation (HomePage.tsx HERO_STAGES): the progress bar on the laptop screen fills,
+   and a card / message fades in. Nothing moves for visitors who ask for reduced motion. */
+@keyframes hero-fill { from { width: 6%; } to { width: 94%; } }
+@keyframes hero-pop { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: none; } }
+.hero-fill { animation: hero-fill 1.3s ease-out forwards; }
+.hero-pop { animation: hero-pop 0.35s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .hero-fill, .hero-pop { animation: none; } }
+
 /* Collapsed desktop sidebar (AppShell, 2026-12-06): an icon rail - labels, counts, group headings
    and sub-menus hidden; hovering the rail shows the full menu again. */
 .sb-mini .sb-hide { display: none !important; }
