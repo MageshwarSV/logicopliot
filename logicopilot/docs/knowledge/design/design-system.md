@@ -116,7 +116,7 @@ everywhere. See them all live: **SaaS Admin > Platform Settings > Design System*
 | Filters | `ui/FilterBar` + `DateRangeFilter` (`inline` = label beside, one row) + `FilterField` + `FilterSelect` | quick picks Today ... Last Month, Custom (weeks start Monday); the apply button is primary; Reset link |
 | Table | `ui/DataTable` | `headClassName="bg-slate-50"` for the light header row; empty message; `ui/Pagination` below |
 | Status / tag | `ui/StatusBadge`, `Pill` | the colour comes from the status word (fixed table above) |
-| Form field | `ui/Input`, `ui/Select` (in `Input.tsx`) | label above, error below in rose |
+| Form field | `ui/Input`, `ui/Select`, `ui/Textarea` (in `Input.tsx`) | label above, error below in rose; Textarea takes a grey `hint` below |
 | Pop-up | `ui/Modal` | buttons bottom-right, primary (or danger) last |
 | Empty page / card | `ui/EmptyState` | icon, title, one line why, one action |
 | Logo | `BrandLogo` | from `src/brand.ts` + `public/brand/` only |

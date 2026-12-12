@@ -6,6 +6,10 @@ export interface TableRunColumn {
   column: string;
   field: string;
   per_line: boolean;
+  /** Other headings the same column comes under in another customer's file. */
+  also?: string[];
+  /** Used when a file has no such column (or the cell is blank); the column is then optional. */
+  default?: string;
 }
 
 /** A mailbox's "Mail table → ERP" setup (Ex-Bond). See backend app/core/mail_table_runs.py. */
@@ -27,6 +31,10 @@ export interface TableRunConfig {
   dry_run: boolean;
   dry_run_before_step: number | null;
   workers: number;
+  /** Only lines whose column holds one of these values are entered. */
+  only_if?: { column: string; in: string[] } | null;
+  /** The mailbox's rules in plain words: which groups to enter and on which branch. */
+  rules?: string;
 }
 
 export const DEFAULT_TABLE_RUN_CONFIG: TableRunConfig = {
@@ -51,6 +59,8 @@ export const DEFAULT_TABLE_RUN_CONFIG: TableRunConfig = {
   dry_run: true,
   dry_run_before_step: null,
   workers: 3,
+  only_if: null,
+  rules: "",
 };
 
 export interface TableRun {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Workflow } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Input, Select } from "../../components/ui/Input";
+import { Input, Select, Textarea } from "../../components/ui/Input";
 
 import { Toggle } from "../../components/ui/Toggle";
 import { SectionHeading } from "../../components/ui/SectionHeading";
@@ -104,6 +104,15 @@ export function TableRunSetup({
           + Add column
         </Button>
       </div>
+
+      <Textarea
+        label="Rules for this mailbox — which groups to enter, and on which branch"
+        rows={5}
+        value={cfg.rules ?? ""}
+        onChange={(e) => set("rules", e.target.value)}
+        placeholder={"Only sea: enter a BOE only when its Custom House ends in 1 (INMAA1, INKAT1, INENR1).\nCustom House ending in 4 or 6 is air - do not enter it for now.\nSea BOEs go to the Chennai branch.\nIf the mail subject says BLR, it is a Bangalore bond - use the Bangalore branch."}
+        hint={"Plain words, one rule per line. For every mail the AI reads these rules, the mail's subject and each group's values, and decides per group: enter it or not (a group not entered is answered NOT ENTERED with the reason) and the branch. Empty = every group is entered and the script picks the branch."}
+      />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="flex items-center gap-2 text-sm text-slate-700">

@@ -144,6 +144,16 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    enters only the lines holding one of those values; a BOE with no line left is *skipped* and
    answered *NOT ENTERED - Custom House INMAA4*, and the reply's count says how many were left out.
    Both are set through the mailbox API (`table_run_config`), not on a screen yet.
+   **Rules for this mailbox** (since 12 Dec 2026, a text box in the Ex-Bond setup): plain words, one
+   rule per line - which groups to enter and on which branch. For every mail one AI call reads the
+   rules, the mail's subject and each group's values and answers per group: enter or not (a group not
+   entered is answered *NOT ENTERED - reason*) and the branch, one of the script's branch options
+   (`apply_rules`). The branch goes into the group's values under the script's branch field, so the
+   login and every AI step that reads [Branch] use it. Nothing is fixed in code - e.g. "only sea:
+   Custom House ending in 1 (INMAA1, INKAT1, INENR1); 4 or 6 is air, not for now; sea = Chennai
+   branch; subject BLR = Bangalore branch". When the rules cannot be applied, nothing of the mail is
+   entered (the run is failed with the reason). Empty = every group entered, the script picks the
+   branch.
 2. **Group** by one column (WH.BOE NO). Each group = one ERP run. Group-level columns become its
    values (BE No, Custom House), per-line columns its lines (Part No, Sum of Match Quantity) - the
    script's *Fill in same row* step ticks and fills every line. A group the mail already carries a
@@ -271,7 +281,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
 - Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
 - Per mailbox (API only for now): `exbond_attachment_words` (FATP, MLB) and `prealert_subjects` (default PRE ALERT, PRE ADVICE).
-- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also` and a `default`, `only_if` line filter, result column, reply, dry run).
+- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also` and a `default`, `only_if` line filter, `rules` (plain-word rules: enter or not, branch), result column, reply, dry run).
 
 ## Design decisions
 - **Harvest then process.** Fetching is cheap and runs one thread per mailbox. The expensive
