@@ -172,8 +172,48 @@ def _branch_options(script) -> list[str]:
     return []
 
 
+def _plain_text(msg, limit: int = 3000) -> str:
+    """The mail's own words - plain text parts, else the HTML stripped - for the rules to read
+    hints in (a plant, a city, a warehouse named only in the body)."""
+    import re as _re
+
+    texts = []
+    for part in msg.walk():
+        if part.get_filename() or part.get_content_type() not in ("text/plain", "text/html"):
+            continue
+        raw = (part.get_payload(decode=True) or b"").decode(part.get_content_charset() or "utf-8", "replace")
+        if part.get_content_type() == "text/html":
+            raw = _re.sub(r"<[^>]+>", " ", _re.sub(r"(?is)<(style|script).*?</\1>", " ", raw))
+        texts.append(raw)
+        if sum(len(t) for t in texts) > limit * 2:
+            break
+    return " ".join(" ".join(texts).split())[:limit]
+
+
+def rules_context(msg, table: dict, groups: list[dict]) -> tuple[dict, dict[str, list[dict]]]:
+    """What the rules get to look at, so a branch or a skip can be decided from an INDIRECT hint
+    (12 Dec 2026: a Bangalore or Chennai bond is not always given as a Custom House code): the
+    attachment and attached-mail names, the mail's text, and every column of each group's lines -
+    not only the columns the script uses."""
+    from app.core.exbond import attachment_names
+
+    try:
+        names = attachment_names(msg)[:20]
+    except Exception:  # noqa: BLE001
+        names = []
+    mail = {"attachments": names, "text": _plain_text(msg)}
+    headers = [str(h or "").strip() for h in table.get("headers") or []]
+    lines: dict[str, list[dict]] = {}
+    for g in groups:
+        rows = [table["rows"][n] for n in (g.get("lines") or [])[:8]]
+        lines[g["key"]] = [{h: str(v).strip() for h, v in zip(headers, r) if h and str(v).strip()}
+                           for r in rows]
+    return mail, lines
+
+
 def apply_rules(rules: str, subject: str, groups: list[dict], branches: list[str],
-                tenant_id: str | None = None) -> dict[str, dict]:
+                tenant_id: str | None = None, mail: dict | None = None,
+                lines: dict[str, list[dict]] | None = None) -> dict[str, dict]:
     """The mailbox's rules (plain words, typed in Email Puller > the mailbox > Ex-Bond setup)
     applied to every group of one mail in a single AI call:
     {group key: {"enter": bool, "reason": str, "branch": one of `branches` or ""}}.
@@ -186,8 +226,8 @@ def apply_rules(rules: str, subject: str, groups: list[dict], branches: list[str
     from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
 
     model = get_settings().openai_model
-    lines = [{"key": g["key"], "values": g.get("values") or {},
-              "lines": len(g.get("lines") or [])} for g in groups]
+    group_info = [{"key": g["key"], "values": g.get("values") or {},
+                   "lines": (lines or {}).get(g["key"]) or len(g.get("lines") or [])} for g in groups]
     branch_line = (f' "branch" must be exactly one of {branches}, or "" when the rules do not say.'
                    if branches else ' "branch" is "" (this setup has no branches).')
     resp = create_chat_completion_with_retry(
@@ -200,15 +240,21 @@ def apply_rules(rules: str, subject: str, groups: list[dict], branches: list[str
                 "An operator wrote rules for the mails one mailbox receives. A mail carries a table "
                 "split into groups (one ERP entry each). For EVERY group decide, by following the "
                 "rules exactly: enter it in the ERP or not, and on which branch. A group the rules "
-                "do not exclude is entered. Use the mail subject and each group's values. Reply "
+                "do not exclude is entered. A place, branch or customs house may be given "
+                "indirectly - in the subject, an attachment's name, the mail's text or any column "
+                "of the group's lines (a city, plant, port, warehouse or code) - read all of it "
+                "the way the rules say. Reply "
                 'with JSON: {"groups": [{"key": <the group key>, "enter": true|false, '
                 '"reason": <short reason, the rule that decided>, "branch": <string>}]}.'
                 + branch_line)},
             {"role": "user", "content": (
                 f"Rules:\n{rules}\n\nMail subject: {subject}\n\n"
-                f"Groups: {json.dumps(lines, ensure_ascii=False)}")},
+                f"Attachments: {json.dumps((mail or {}).get('attachments') or [], ensure_ascii=False)}\n"
+                f"Mail text: {(mail or {}).get('text') or ''}\n\n"
+                f"Groups (values = the columns the ERP script uses; lines = every column of the "
+                f"group's lines): {json.dumps(group_info, ensure_ascii=False)}")},
         ],
-        **reasoning_safe_chat_params(model, temperature=0, max_tokens=200 + 80 * len(groups)),
+        **reasoning_safe_chat_params(model, temperature=0, max_tokens=300 + 100 * len(groups)),
     )
     data = json.loads(resp.choices[0].message.content or "{}")
     by_lower = {b.casefold(): b for b in branches}
@@ -290,8 +336,10 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
         script = db.get(ErpScript, cfg["script_id"])
         branch_field = (getattr(script, "branch_field", None) or "").strip()
         try:
-            decisions = apply_rules(cfg["rules"], subject, [g for g in groups if g["lines"]],
-                                    _branch_options(script), tenant_id=mailbox.tenant_id)
+            to_decide = [g for g in groups if g["lines"]]
+            mail_info, group_lines = rules_context(msg, table, to_decide)
+            decisions = apply_rules(cfg["rules"], subject, to_decide, _branch_options(script),
+                                    tenant_id=mailbox.tenant_id, mail=mail_info, lines=group_lines)
         except Exception as exc:  # noqa: BLE001 - never enter a group the rules did not decide
             logger.exception("table run %s: rules could not be applied", run.id)
             run.status = "failed"
@@ -543,7 +591,14 @@ def run_item(item_id: str) -> None:
             steps = steps[:max(0, int(cfg["dry_run_before_step"]) - 1)]
 
         branch = branch_sessions.branch_for_job(db, script, values)
-        if branch is not None and not branch.get("missing"):
+        if branch is not None and branch.get("missing"):
+            # The script IS routed by branch, but this group's branch has no login (e.g. the rules
+            # chose Bangalore and no Bangalore login is set up). Never fall back to the script's
+            # own login: its "kill the other session" step logs the live branch user out (SIT,
+            # 12 Dec 2026). Failed with the reason; Retry once the login is there.
+            _finish(db, item, "failed", error=str(branch["missing"])[:500])
+            return
+        if branch is not None:
             result = branch_sessions.play_on_branch(branch, lambda sess: play_steps(
                 script.url, None, steps, values, headless=True, rows=rows,
                 checkpoint_index=script.checkpoint_index, branch_session=sess, ai_scope="marked"))

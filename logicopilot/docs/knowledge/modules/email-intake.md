@@ -153,7 +153,13 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    Custom House ending in 1 (INMAA1, INKAT1, INENR1); 4 or 6 is air, not for now; sea = Chennai
    branch; subject BLR = Bangalore branch". When the rules cannot be applied, nothing of the mail is
    entered (the run is failed with the reason). Empty = every group entered, the script picks the
-   branch.
+   branch. The rules see everything the mail gives, not only the configured columns: the subject,
+   the attachment and attached-mail names, the mail's text and every column of each group's lines
+   (`rules_context`) - a Bangalore or Chennai bond is often given only indirectly (a city, plant,
+   port, warehouse or code), and the rules say how to read it.
+   **No branch login = the group fails** (since 12 Dec 2026): when the branch chosen for a group has
+   no login, it fails with that reason (add the login, then Retry). It never falls back to the
+   script's own login - that one's "kill the other session" step would log the live branch user out.
 2. **Group** by one column (WH.BOE NO). Each group = one ERP run. Group-level columns become its
    values (BE No, Custom House), per-line columns its lines (Part No, Sum of Match Quantity) - the
    script's *Fill in same row* step ticks and fills every line. A group the mail already carries a

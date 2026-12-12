@@ -6992,11 +6992,16 @@ def _play_steps(
                                 f"step {i + 1} assert_text FAILED: expected {want!r} "
                                 f"but the page does not contain it"
                             )
+                            what = (step.get("description") or "").strip()
                             value_error = {
                                 "field": f"assert_text: {want}",
                                 "field_label": step.get("field_label"),
                                 "value": want,
                                 "attempts": 1,
+                                # said plainly, not "Field ... rejected the value" - e.g. a BE
+                                # number the branch's search does not find
+                                "message": (f"Step {i + 1}{' (' + what + ')' if what else ''}: "
+                                            f"'{want}' is not on the screen - stopped here."),
                             }
                             break
                         log.append(f"step {i + 1} assert_text ok ({want!r} present)")

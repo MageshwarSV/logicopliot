@@ -126,6 +126,10 @@ submit.
   part the ERP record does not have (Foxconn BOE 4417180): check the mail against the ERP, a
   robot change cannot fix it. A grid that reloads after a choice (Exbond = Specific items) needs a
   wait step before the fill - SOFTLINK Ex-Bond has "wait full load" (90s) + 5s there.
+- **A whole-page text check says plainly what is missing** (since 12 Dec 2026): an `assert_text`
+  step with no selector that fails reads "Step N (its description): '9992660' is not on the screen -
+  stopped here", not "Field rejected the value". Used to stop an Ex-Bond entry whose BE number the
+  branch's search does not find, instead of going on to a misleading failure further down.
   **Recorder:** the **▦ Fill in same row** button (next to Search & Click) sets it up - the
   field that finds the row, the column heading (typed: clicking a grid heading can sort it), the
   field whose value is typed, tick yes/no, and examples (`;` between lines) that it performs on
