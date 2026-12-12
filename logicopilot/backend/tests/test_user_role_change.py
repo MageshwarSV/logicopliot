@@ -1,4 +1,4 @@
-"""A Tenant Admin moves a user between Gate Keeper 1 (operator), Gate Keeper 2 and Manager, and a
+"""A Tenant Admin moves a user between Gate Keeper 1 (operator), Gate Keeper 2, Manager and Tenant Admin, and a
 Manager works only the templates assigned to it (2026-12-06)."""
 from app.models.template_group import TemplateGroup
 from app.models.user import User
@@ -54,12 +54,31 @@ def test_manager_becomes_gk2_needs_a_mode(client, db_session):
     assert u.role == "gk2" and u.assigned_modes == ["Sea Import"]
 
 
-def test_tenant_admin_cannot_make_a_tenant_admin(client, db_session):
+def test_tenant_admin_can_make_a_manager_a_tenant_admin(client, db_session):
+    """2026-12-12: a Manager / Gate Keeper can be made a Tenant Admin of the same company; its
+    templates, modes and operator list no longer matter and the custom type is dropped."""
     tenant = make_tenant(db_session)
     ta = make_user(db_session, role="tenant_admin", tenant=tenant, email="ta-rc3@example.com")
-    op = make_user(db_session, role="operator", tenant=tenant, email="op-rc3@example.com")
+    mg = make_user(db_session, role="manager", tenant=tenant, email="mg-rc3@example.com")
+    mg.assigned_modes = ["Sea Import"]
+    db_session.commit()
     login(client, ta.email)
 
-    assert client.patch(f"/api/v1/users/{op.id}", json={"role": "tenant_admin"}).status_code == 400
+    resp = client.patch(f"/api/v1/users/{mg.id}", json={"role": "tenant_admin"})
+    assert resp.status_code == 200, resp.text
+    db_session.expire_all()
+    u = db_session.get(User, mg.id)
+    assert u.role == "tenant_admin" and u.tenant_id == tenant.id and u.assigned_modes is None
+    # From now on only the Super Admin changes it.
+    assert client.patch(f"/api/v1/users/{mg.id}", json={"role": "manager"}).status_code == 403
+
+
+def test_a_user_cannot_be_made_super_admin(client, db_session):
+    tenant = make_tenant(db_session)
+    ta = make_user(db_session, role="tenant_admin", tenant=tenant, email="ta-rc5@example.com")
+    op = make_user(db_session, role="operator", tenant=tenant, email="op-rc5@example.com")
+    login(client, ta.email)
+
+    assert client.patch(f"/api/v1/users/{op.id}", json={"role": "super_admin"}).status_code == 400
     db_session.expire_all()
     assert db_session.get(User, op.id).role == "operator"

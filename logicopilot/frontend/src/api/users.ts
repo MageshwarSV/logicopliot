@@ -42,7 +42,7 @@ export async function updateUser(
     modes?: string[];
     assigned_operator_ids?: string[];
     /** Tenant Admin: move the user to Gate Keeper 1, Gate Keeper 2 or Manager. */
-    role?: "operator" | "gk2" | "manager";
+    role?: "operator" | "gk2" | "manager" | "tenant_admin";
   },
 ): Promise<User> {
   const response = await apiClient.patch<User>(`/users/${userId}`, payload);

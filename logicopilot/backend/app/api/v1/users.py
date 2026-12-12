@@ -163,17 +163,22 @@ def create_user(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
         tenant_id = tenant.id
     else:  # TENANT_ADMIN
-        if payload.user_type_id:
+        # A Tenant Admin may add another Tenant Admin of its own company (2026-12-12) - same
+        # full access, no templates or modes. Managing or removing a Tenant Admin stays with
+        # the Super Admin (update / delete below), so one admin can never lock out another.
+        if payload.role == TENANT_ADMIN and not payload.user_type_id:
+            effective_role = TENANT_ADMIN
+        elif payload.user_type_id:
             user_type = db.get(UserType, payload.user_type_id)
             if user_type is None or user_type.tenant_id != creator.tenant_id:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That user type does not exist.")
             # The type decides the real role — never trust payload.role once a custom type
             # is given, the same way tenant_id below is never trusted from a non-super-admin.
             effective_role = user_type.base_role
-        if effective_role not in (OPERATOR, GK2, MANAGER):
+        if effective_role not in (OPERATOR, GK2, MANAGER, TENANT_ADMIN):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Tenant admins may only create operator, GK2, or manager accounts",
+                detail="Tenant admins may only create operator, GK2, manager or tenant admin accounts",
             )
         if effective_role == GK2 and not payload.modes:
             raise HTTPException(
@@ -267,7 +272,7 @@ def create_user(
     db.add(user)
     try:
         db.flush()  # assign user.id before creating assignments, all in one transaction
-        if payload.template_ids:
+        if payload.template_ids and effective_role != TENANT_ADMIN:   # a Tenant Admin sees every template
             from app.models.template_group import TemplateGroup
             from app.models.user_template import UserTemplateAssignment
 
@@ -462,16 +467,23 @@ def update_user(
 
 def _change_tenant_role(db: Session, user: User, payload: UserUpdate, actor: User) -> None:
     """A Tenant Admin moves one of their users between Gate Keeper 1 (operator), Gate Keeper 2
-    and Manager. The account then behaves like one created with that role: a Manager must have
+    and Manager, or makes one of them a Tenant Admin of the same company (2026-12-12 - full
+    access; only the Super Admin can change or remove it after that). The account then behaves like one created with that role: a Manager must have
     at least one template (it works only those), a Gate Keeper 2 at least one shipment mode,
     and an Operator keeps no operator list. A custom user type belongs to one base role, so it
     is dropped. Jobs already assigned to the user stay as they are."""
     from app.models.user_template import assigned_group_ids
 
     new = payload.role
-    if actor.role != TENANT_ADMIN or new not in (OPERATOR, GK2, MANAGER):
+    if actor.role != TENANT_ADMIN or new not in (OPERATOR, GK2, MANAGER, TENANT_ADMIN):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="A user can be changed to Gate Keeper 1 (Operator), Gate Keeper 2 or Manager only.")
+                            detail="A user can be changed to Gate Keeper 1 (Operator), Gate Keeper 2, Manager or Tenant Admin only.")
+    if new == TENANT_ADMIN:
+        user.role = TENANT_ADMIN
+        user.user_type_id = None
+        user.assigned_operator_ids = None
+        user.assigned_modes = None
+        return
     if new == GK2 and not (payload.modes or user.assigned_modes):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="A GK2 user needs at least one shipment mode to review.")

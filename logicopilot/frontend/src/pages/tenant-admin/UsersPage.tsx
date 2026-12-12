@@ -18,13 +18,14 @@ import type { User } from "../../types/auth";
 import { Crown, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { Tabs } from "../../components/ui/Tabs";
 
-type CreatableRole = "operator" | "gk2" | "manager";
+type CreatableRole = "operator" | "gk2" | "manager" | "tenant_admin";
 type StatusFilter = "all" | "active" | "disabled";
 
 const USER_TYPES: { value: CreatableRole; label: string; tabLabel: string; description: string }[] = [
   { value: "operator", label: "Gate Keeper 1 (Operator)", tabLabel: "Gate Keeper 1", description: "Can review, validate and process jobs." },
   { value: "gk2", label: "Gate Keeper 2", tabLabel: "Gate Keeper 2", description: "Gives the final approval before a job goes to the ERP." },
   { value: "manager", label: "Manager", tabLabel: "Manager", description: "Works the jobs of its templates, plus reports." },
+  { value: "tenant_admin", label: "Tenant Admin", tabLabel: "Tenant Admin", description: "Full access to the company. Only the Cargora team can change or remove a Tenant Admin." },
 ];
 
 const MODE_OPTIONS = ["Air Export", "Air Import", "Sea Export", "Sea Import"];
@@ -219,7 +220,7 @@ export function UsersPage() {
     loadPrinting();
     try {
       const [userList, types] = await Promise.all([usersApi.listUsers(), userTypesApi.listUserTypes()]);
-      setUsers(userList.filter((u) => u.role === "operator" || u.role === "gk2" || u.role === "manager"));
+      setUsers(userList.filter((u) => u.role === "operator" || u.role === "gk2" || u.role === "manager" || u.role === "tenant_admin"));
       setUserTypes(types);
     } catch {
       setError("Failed to load users. Try refreshing the page.");
@@ -332,7 +333,10 @@ export function UsersPage() {
     {
       header: "Actions",
       className: "text-right",
-      render: (u) => (
+      // A Tenant Admin is changed or removed only by the Cargora team - no actions here.
+      render: (u) => u.role === "tenant_admin" ? (
+        <span className="text-xs text-slate-400">Cargora team only</span>
+      ) : (
         <RowActions
           user={u}
           onEdit={() => { setEditUserState(u); setModalOpen(true); }}

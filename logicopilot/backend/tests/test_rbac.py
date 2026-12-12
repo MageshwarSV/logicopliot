@@ -48,19 +48,43 @@ def test_tenant_admin_can_create_operator(client, db_session):
     assert body["tenant_id"] == tenant.id
 
 
-def test_tenant_admin_cannot_create_tenant_admin(client, db_session):
+def test_tenant_admin_can_add_a_tenant_admin_of_its_own_company_only(client, db_session):
+    """2026-12-12: a Tenant Admin may add another Tenant Admin - always in its own company, and
+    after that it cannot change, disable or delete that Tenant Admin (Super Admin only)."""
     tenant = make_tenant(db_session, name="Tenant A")
+    other = make_tenant(db_session, name="Tenant B")
     make_user(db_session, role=TENANT_ADMIN, tenant=tenant, email="ta@example.com")
     login(client, "ta@example.com")
 
     response = client.post(
         "/api/v1/users",
         json={
-            "email": "sneaky@example.com",
+            "email": "second-admin@example.com",
             "password": "OpPass1234",
-            "full_name": "Sneaky",
+            "full_name": "Second Admin",
             "role": TENANT_ADMIN,
+            "tenant_id": other.id,
+            "template_ids": ["not-used"],
         },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["role"] == TENANT_ADMIN and body["tenant_id"] == tenant.id
+    new_id = body["id"]
+
+    assert client.patch(f"/api/v1/users/{new_id}", json={"is_active": False}).status_code == 403
+    assert client.patch(f"/api/v1/users/{new_id}", json={"role": "operator"}).status_code == 403
+    assert client.delete(f"/api/v1/users/{new_id}").status_code == 403
+
+
+def test_tenant_admin_cannot_create_a_super_admin(client, db_session):
+    tenant = make_tenant(db_session, name="Tenant A")
+    make_user(db_session, role=TENANT_ADMIN, tenant=tenant, email="ta@example.com")
+    login(client, "ta@example.com")
+
+    response = client.post(
+        "/api/v1/users",
+        json={"email": "sneaky@example.com", "password": "OpPass1234", "full_name": "Sneaky", "role": SUPER_ADMIN},
     )
     assert response.status_code == 403
 
