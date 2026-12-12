@@ -25,7 +25,7 @@ export function PublicIrnShell({
       <aside className="flex h-svh w-64 shrink-0 flex-col text-white"
         style={{ background: `linear-gradient(180deg, ${shade(COLOUR, 0.08)} 0%, ${COLOUR} 45%, ${shade(COLOUR, -0.25)} 100%)` }}>
         <div className="px-5 pb-2 pt-4">
-          <BrandLogo dark size={38} />
+          <BrandLogo dark size={30} />
           <span className="mt-3 inline-flex rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white ring-1 ring-white/20">IRN Documents</span>
         </div>
 

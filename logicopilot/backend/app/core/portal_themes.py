@@ -19,6 +19,7 @@ PORTALS: dict[str, str] = {
 
 # name -> hex; all dark enough for white text.
 PALETTE: dict[str, str] = {
+    "Cargora Navy": "#09153a",
     "Brand Blue": "#0a4fd6",
     "Dark Navy": "#0f1b3d",
     "Indigo": "#3730a3",
@@ -34,7 +35,7 @@ PALETTE: dict[str, str] = {
 DEFAULTS: dict[str, str] = {
     "saas": PALETTE["Brand Blue"],
     "tenant": PALETTE["Dark Navy"],
-    "operations": PALETTE["Indigo"],
+    "operations": PALETTE["Cargora Navy"],
     "finance": PALETTE["Green"],
     "support": PALETTE["Slate Blue"],
     "product": PALETTE["Purple"],
