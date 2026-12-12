@@ -6,7 +6,6 @@ import {
   MapPin,
   ArrowRight,
   BarChart3,
-  Bot,
   Brain,
   Briefcase,
   Building2,
@@ -55,6 +54,8 @@ import {
   Target,
   XCircle,
   Zap,
+  LoaderCircle,
+  Package,
 } from "lucide-react";
 import { useAuth } from "../auth/useAuth";
 import { ROLE_HOME } from "../auth/roleHome";
@@ -211,58 +212,74 @@ function SectionTitle({ Icon, title, sub }: { Icon: Icon; title: ReactNode; sub?
   );
 }
 
-const HERO_FLOW: { Icon: Icon; label: string }[] = [
-  { Icon: Mail, label: "Pre-alert email" },
-  { Icon: Bot, label: "AI processing & data extraction" },
-  { Icon: Monitor, label: "Post to your ERP" },
-  { Icon: ListChecks, label: "Client checklist" },
-];
+// The four steps above the laptop: each card draws its own coloured icon.
+function FlowStep({ step }: { step: 0 | 1 | 2 | 3 }) {
+  const label = ["Pre-alert Email", "AI Processing & Data Extraction", "Post to your ERP", "Client Checklist"][step];
+  const icon = [
+    <span key="m" className="relative"><Mail className="h-11 w-11 text-brand-600" strokeWidth={1.6} /><span className="absolute -right-1 -top-0.5 h-3.5 w-3.5 rounded-full bg-accent-500 ring-2 ring-white" /></span>,
+    <span key="a" className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-xl font-black text-white shadow-lg shadow-brand-600/40 ring-4 ring-brand-100">AI</span>,
+    <span key="e" className="flex h-11 w-12 items-center justify-center rounded-lg border-[3px] border-brand-600 text-base font-black text-brand-600">ERP</span>,
+    <span key="c" className="relative"><ListChecks className="h-11 w-11 text-brand-600" strokeWidth={1.6} /><CheckCircle2 className="absolute -bottom-1 -right-2 h-6 w-6 rounded-full bg-white fill-emerald-500 text-white" /></span>,
+  ][step];
+  return (
+    <div className="flex h-full min-w-0 flex-col items-center justify-center gap-2 rounded-2xl bg-white/95 px-1 py-3 text-center sm:px-2 sm:py-4 shadow-xl shadow-brand-900/10 ring-1 ring-brand-100">
+      <span className="flex h-12 items-center justify-center">{icon}</span>
+      <p className="text-[10px] font-bold leading-tight text-ink sm:text-sm">{label}</p>
+    </div>
+  );
+}
 
-// An illustration of the Jobs screen drawn with page elements: sample values, not a screenshot
-// (and no real customer names).
+// The Jobs screen on a laptop, drawn with page elements: sample values, not a screenshot.
 function JobsWindow() {
-  const menu: [Icon, string][] = [[Briefcase, "Jobs"], [FileText, "Missing documents"], [Monitor, "ERP submitted"], [CheckCircle2, "ERP verified"], [Brain, "AI Skills"]];
-  const jobs: { no: string; who: string; Icon: Icon; mode: string; status: string; tone: string }[] = [
-    { no: "CJ-78456", who: "ABC Ltd", Icon: Plane, mode: "Air Import", status: "Ready for review", tone: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-    { no: "CJ-78455", who: "Zen Traders", Icon: Ship, mode: "Sea Import", status: "Ready for review", tone: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-    { no: "CJ-78454", who: "Prime Co", Icon: Plane, mode: "Air Import", status: "AI processing", tone: "bg-accent-50 text-accent-700 ring-accent-200" },
-    { no: "CJ-78453", who: "Sun Exports", Icon: Ship, mode: "Sea Export", status: "ERP submitted", tone: "bg-brand-50 text-brand-700 ring-brand-200" },
+  const menu: [Icon, string][] = [[Briefcase, "Jobs"], [FileText, "Missing Documents"], [Monitor, "ERP Submitted"], [CheckCircle2, "ERP Verified"], [Brain, "AI Skills"]];
+  const jobs: { no: string; who: string; mode: string; status: string; done: boolean }[] = [
+    { no: "CHA-78456", who: "Flextronics", mode: "Air Import", status: "Ready for Review", done: true },
+    { no: "CHA-78455", who: "Vestas", mode: "Sea Import", status: "Ready for Review", done: true },
+    { no: "CHA-78454", who: "Wurth", mode: "Air Import", status: "AI Processing", done: false },
+    { no: "CHA-78453", who: "Flextronics", mode: "Sea Export", status: "ERP Submitted", done: true },
   ];
   return (
-    <div className="overflow-hidden rounded-2xl border-[6px] border-ink bg-white shadow-2xl shadow-brand-900/25" aria-hidden>
-      <div className="flex text-left">
-        <div className="hidden w-36 shrink-0 flex-col gap-1 bg-ink p-3 text-white/75 sm:flex">
-          <p className="mb-2 px-2 pt-1 text-sm font-bold text-white">Cargora <span className="text-brand-400">AI</span></p>
-          {menu.map(([I, label], i) => (
-            <span key={label} className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs ${i === 0 ? "bg-brand-600 text-white" : ""}`}>
-              <I className="h-3.5 w-3.5" /> {label}
-            </span>
-          ))}
-        </div>
-        <div className="min-w-0 flex-1 bg-slate-50/60 p-4">
-          <div className="flex items-center gap-3 sm:pr-20">
-            <p className="text-lg font-bold text-ink">Jobs</p>
-            <span className="flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" /> Live</span>
+    <div aria-hidden>
+      <div className="rounded-t-2xl bg-ink p-2 shadow-2xl shadow-brand-900/30 ring-1 ring-slate-700">
+        <div className="flex overflow-hidden rounded-lg text-left">
+          <div className="hidden w-28 shrink-0 flex-col gap-1 bg-gradient-to-b from-ink to-brand-900 p-2.5 text-white/80 sm:flex">
+            <p className="mb-2 px-1 pt-1 text-sm font-bold italic text-white">Cargora AI</p>
+            {menu.map(([I, label], i) => (
+              <span key={label} className={`flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[10px] font-medium ${i === 0 ? "bg-brand-600 text-white shadow-md shadow-brand-600/40" : ""}`}>
+                <I className="h-3.5 w-3.5 shrink-0" /> {label}
+              </span>
+            ))}
           </div>
-          <div className="mt-3 flex flex-wrap gap-1.5 text-xs font-semibold sm:pr-16">
-            <span className="rounded-full bg-brand-600 px-2.5 py-1 text-white">All jobs (204)</span>
-            <span className="rounded-full bg-white px-2.5 py-1 text-slate-600 ring-1 ring-slate-200">AI completed (47)</span>
-            <span className="rounded-full bg-white px-2.5 py-1 text-slate-600 ring-1 ring-slate-200">Needs review (157)</span>
-          </div>
-          <div className="mt-3 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
-            <div className="grid grid-cols-[4.5rem_1fr_auto] gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-500 md:grid-cols-[4.5rem_1fr_6rem_auto]">
-              <span>Job no.</span><span>Client</span><span className="hidden md:block">Shipment</span><span>Status</span>
+          <div className="min-w-0 flex-1 bg-white p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xl font-extrabold text-ink">Jobs</p>
+              <span className="flex items-center gap-1 rounded-full bg-emerald-500 px-2.5 py-0.5 text-xs font-bold text-white"><span className="h-2 w-2 rounded-full border-2 border-white" /> Live</span>
             </div>
-            {jobs.map(({ no, who, Icon: I, mode, status, tone }) => (
-              <div key={no} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-600 last:border-0 md:grid-cols-[4.5rem_1fr_6rem_auto]">
-                <span className="font-semibold text-ink">{no}</span>
+            <div className="mt-3 flex flex-wrap gap-1 text-[10px] font-semibold">
+              <span className="rounded-full bg-brand-600 px-3 py-1 text-white">All Jobs (204)</span>
+              <span className="px-2 py-1 text-ink">AI Completed (47)</span>
+              <span className="px-2 py-1 text-ink">Needs Review (157)</span>
+            </div>
+            <div className="mt-2 grid grid-cols-[4rem_1fr_auto] gap-1.5 rounded-md bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-ink md:grid-cols-[4rem_1fr_4.25rem_auto]">
+              <span>Job No.</span><span>Client</span><span className="hidden md:block">Shipment</span><span className="w-[6.5rem]">Status</span>
+            </div>
+            {jobs.map(({ no, who, mode, status, done }) => (
+              <div key={no} className="grid grid-cols-[4rem_1fr_auto] items-center gap-1.5 border-b border-slate-100 px-2 py-2 text-[11px] font-medium text-ink last:border-0 md:grid-cols-[4rem_1fr_4.25rem_auto]">
+                <span>{no}</span>
                 <span className="truncate">{who}</span>
-                <span className="hidden items-center gap-1 md:flex"><I className="h-3.5 w-3.5 text-brand-600" />{mode}</span>
-                <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${tone}`}>{status}</span>
+                <span className="hidden md:block">{mode}</span>
+                <span className={`flex w-[6.5rem] items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${done ? "bg-emerald-50 text-emerald-800" : "bg-sun-100 text-accent-800"}`}>
+                  {done ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-emerald-500 text-white" /> : <LoaderCircle className="h-3.5 w-3.5 shrink-0 text-accent-500" />} {status}
+                </span>
               </div>
             ))}
           </div>
         </div>
+      </div>
+      {/* the laptop's base */}
+      <div className="relative -mx-2 h-4 rounded-b-2xl sm:-mx-6 bg-gradient-to-b from-slate-200 to-slate-400 shadow-lg shadow-brand-900/20">
+        <span className="absolute left-1/2 top-0 h-1.5 w-24 -translate-x-1/2 rounded-b-lg bg-slate-400" />
+        <span className="absolute right-6 top-1.5 flex gap-1"><span className="h-1 w-3 rounded-full bg-ink/40" /><span className="h-1 w-3 rounded-full bg-ink/40" /></span>
       </div>
     </div>
   );
@@ -362,102 +379,115 @@ export function HomePage() {
   return (
     <div className="min-h-svh overflow-x-clip bg-white text-ink antialiased">
       {/* Top bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/90 backdrop-blur-xl">
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-4 px-5">
-          <a href="/" aria-label="Cargora AI home" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex shrink-0"><BrandLogo size={40} /></a>
-          <nav className="hidden items-center gap-0.5 text-sm font-medium text-slate-700 xl:flex">
+          <div className="flex shrink-0 items-center gap-5">
+            <a href="/" aria-label="Cargora AI home" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex shrink-0"><BrandLogo size={38} /></a>
+            <span className="hidden h-8 w-px bg-slate-300 xl:block" aria-hidden />
+          </div>
+          <nav className="hidden items-center text-sm font-semibold text-ink xl:flex 2xl:gap-1 2xl:text-[15px]">
             {[["#compare", "How It Works"], ["#skills", "AI Skills"], ["#smart", "Smart Checks"], ["#impact", "Business Impact"], ["#erp", "ERP Integration"], ["#pricing", "Pricing"], ["#story", "Customer Success"]].map(([href, label]) => (
-              <a key={href} href={href} className="whitespace-nowrap rounded-lg px-2.5 py-2 hover:bg-slate-100 hover:text-ink">{label}</a>
+              <a key={href} href={href} className="whitespace-nowrap rounded-lg px-2 py-2 hover:bg-brand-50 hover:text-brand-700 2xl:px-2.5">{label}</a>
             ))}
           </nav>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => navigate("/login")}>
-              <LogIn className="h-4 w-4" /> Login
+          <div className="flex items-center gap-3">
+            <Button variant="ghost" onClick={() => navigate("/login")} className="text-[15px] font-semibold text-ink">
+              <LogIn className="h-5 w-5" /> Login
             </Button>
-            <span className="hidden sm:inline-flex"><Button size="sm" onClick={goDemo} className="whitespace-nowrap">Book a Demo</Button></span>
+            <span className="hidden sm:inline-flex"><Button onClick={goDemo} className="h-11 whitespace-nowrap rounded-xl px-5 text-[15px] shadow-lg shadow-brand-600/25">Book a Demo</Button></span>
           </div>
         </div>
       </header>
 
       {/* 1. Hero */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-brand-50 via-white to-white">
-        <div className="pointer-events-none absolute -right-40 -top-40 h-[36rem] w-[36rem] rounded-full bg-cyan-100 opacity-60 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-40 -right-20 h-[22rem] w-[30rem] rounded-full bg-accent-100 opacity-60 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-40 -left-40 h-[24rem] w-[32rem] rounded-full bg-brand-100 opacity-60 blur-3xl" />
+      <section className="relative overflow-hidden bg-gradient-to-br from-brand-50 via-white to-cyan-50">
+        <div className="pointer-events-none absolute -right-32 -top-32 h-[34rem] w-[34rem] rounded-full bg-cyan-100/80 blur-3xl" />
+        <div className="pointer-events-none absolute left-1/3 top-10 h-[24rem] w-[30rem] rounded-full bg-brand-100/70 blur-3xl" />
+        {/* the waves: blue bottom-left, orange bottom-right */}
+        <div className="pointer-events-none absolute -bottom-24 -left-24 h-56 w-[34rem] rotate-6 rounded-[100%] bg-gradient-to-r from-brand-200 to-cyan-100 opacity-80" />
+        <div className="pointer-events-none absolute -bottom-28 -right-20 h-64 w-[30rem] -rotate-12 rounded-[100%] bg-gradient-to-l from-accent-400 via-sun-300 to-transparent opacity-80" />
 
-        <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 pb-10 pt-12 sm:pt-16 lg:grid-cols-[1fr_1.15fr]">
+        <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-8 pt-10 sm:pt-14 lg:grid-cols-[1fr_1.15fr]">
           {/* left: the message */}
           <div>
-            <span className="inline-flex items-center gap-2 rounded-full bg-brand-100/70 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-brand-700 ring-1 ring-brand-200 sm:text-sm">
-              <Sparkles className="h-4 w-4" /> AI customs clearance workforce
+            <span className="inline-flex items-center gap-2 rounded-full bg-brand-100/80 px-5 py-2 text-sm font-extrabold uppercase tracking-wide text-brand-700 shadow-sm ring-1 ring-brand-200/70">
+              <Sparkles className="h-5 w-5" /> AI Customs Clearance Workforce
             </span>
-            <h1 className="mt-6 text-4xl font-extrabold tracking-tight text-ink sm:text-6xl sm:leading-[1.05]">
+            <h1 className="mt-7 text-[2.6rem] font-black leading-[1.04] tracking-tighter text-ink sm:text-6xl xl:text-[4.1rem]">
               From pre-alert to client checklist in{" "}
-              <span className="relative inline-block text-brand-600">
-                just 10 minutes.
-                <span className="absolute -bottom-2 left-6 right-4 h-1.5 rounded-full bg-gradient-to-r from-accent-500 to-sun-500" aria-hidden />
-              </span>
+              <span className="text-brand-600">just 10 minutes.</span>
             </h1>
-            <p className="mt-7 max-w-xl text-lg leading-relaxed text-slate-700 sm:text-xl">
+            {/* the orange swoosh under "minutes" */}
+            <span className="ml-[30%] mt-1 block h-4 w-[42%] rounded-[100%] border-t-[5px] border-accent-500" aria-hidden />
+            <p className="max-w-xl text-xl leading-snug text-ink sm:text-2xl">
               AI does the heavy lifting. Your team reviews, approves and sends the checklist to the client.
             </p>
 
-            <div className="mt-7 flex flex-wrap gap-x-6 gap-y-4">
-              {([[Zap, "More jobs,", "same team", "accent"], [Users, "Lower", "manual effort", "brand"], [Database, "Works with", "your ERP", "cyan"]] as const).map(([I, a, b, tone]) => (
+            <div className="mt-7 flex flex-wrap items-center gap-y-4 xl:flex-nowrap">
+              {([[Zap, "More jobs,", "same team", "bg-accent-50 text-accent-500 fill-accent-400"], [Users, "Lower", "manual effort", "bg-brand-50 text-brand-600 fill-brand-200"], [Database, "Works with", "your ERP", "bg-brand-50 text-brand-600 fill-brand-100"]] as const).map(([I, a, b, c], i) => (
                 <div key={b} className="flex items-center gap-3">
-                  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${TONE[tone].tile}`}><I className="h-6 w-6" /></span>
-                  <p className="text-sm font-bold leading-tight text-ink">{a}<br />{b}</p>
+                  {i > 0 && <span className="mx-3 hidden h-10 w-px bg-slate-300 sm:block" aria-hidden />}
+                  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${c.split(" ").slice(0, 1).join(" ")}`}><I className={`h-7 w-7 ${c.split(" ").slice(1).join(" ")}`} /></span>
+                  <p className="whitespace-nowrap text-[15px] font-bold leading-tight tracking-tight text-ink">{a}<br />{b}</p>
                 </div>
               ))}
             </div>
 
-            <div className="mt-9 flex flex-wrap gap-3">
-              <Button onClick={goDemo} className="h-12 px-6 text-base shadow-lg shadow-brand-600/25">
-                <CalendarCheck className="h-5 w-5" /> Book a 30-minute demo <ArrowRight className="h-5 w-5" />
+            <div className="mt-9 flex flex-wrap gap-4">
+              <Button onClick={goDemo} className="h-14 rounded-xl bg-gradient-to-r from-brand-600 to-brand-700 px-7 text-lg shadow-xl shadow-brand-600/30">
+                <CalendarCheck className="h-6 w-6" /> Book a 30-minute demo <ArrowRight className="h-6 w-6" />
               </Button>
-              <Button variant="secondary" onClick={() => document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" })} className="h-12 px-6 text-base">
-                <Play className="h-5 w-5" /> See how it works
+              <Button variant="secondary" onClick={() => document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" })} className="h-14 rounded-xl px-7 text-lg shadow-lg shadow-brand-900/10">
+                <Play className="h-6 w-6" /> See how it works
               </Button>
             </div>
           </div>
 
-          {/* right: the flow and the product */}
-          <div className="relative">
-            <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] items-center gap-1 sm:gap-2" aria-label="Pre-alert email, AI processing, post to your ERP, client checklist">
-              {HERO_FLOW.map(({ Icon: I, label }, i) => (
-                <Fragment key={label}>
-                  {i > 0 && <ChevronsRight className="h-5 w-5 text-brand-600 sm:h-6 sm:w-6" aria-hidden />}
-                  <div className="flex h-full flex-col items-center gap-2 rounded-2xl bg-white px-2 py-3 text-center shadow-lg shadow-brand-900/10 ring-1 ring-brand-100">
-                    <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${i === 1 ? "bg-brand-600 text-white" : "bg-brand-50 text-brand-600"}`}><I className="h-6 w-6" /></span>
-                    <p className="text-xs font-bold leading-tight text-ink sm:text-sm">{label}</p>
-                  </div>
-                </Fragment>
-              ))}
+          {/* right: the flow, the laptop and the results */}
+          <div className="relative min-w-0">
+            <div className="relative">
+              <span className="pointer-events-none absolute inset-x-6 top-1/2 h-24 -translate-y-1/2 rounded-[100%] border-2 border-cyan-300/70 shadow-[0_0_24px] shadow-cyan-300/60" aria-hidden />
+              <div className="relative grid grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] items-stretch gap-1 sm:gap-2" aria-label="Pre-alert email, AI processing, post to your ERP, client checklist">
+                {([0, 1, 2, 3] as const).map((i) => (
+                  <Fragment key={i}>
+                    {i > 0 && <ChevronsRight className="h-6 w-6 self-center text-brand-600 sm:h-8 sm:w-8" strokeWidth={2.75} aria-hidden />}
+                    <FlowStep step={i} />
+                  </Fragment>
+                ))}
+              </div>
             </div>
 
-            <div className="relative mt-8 lg:pl-24">
-              <div className="absolute -left-4 top-6 z-10 hidden flex-col gap-3 lg:flex" aria-hidden>
-                {([[FileText, "Invoice"], [Layers, "Packing List"], [Ship, "BL"], [Paperclip, "Others"]] as const).map(([I, t], i) => (
-                  <span key={t} className={`flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-ink shadow-lg shadow-brand-900/10 ring-1 ring-slate-200 ${i % 2 ? "-rotate-3" : "rotate-3"}`}>
-                    <I className="h-4 w-4 text-brand-600" /> {t}
+            <div className="relative mt-8 lg:pl-24 lg:pr-14">
+              <span className="pointer-events-none absolute left-16 top-1/3 hidden h-40 w-56 -rotate-12 rounded-[100%] bg-gradient-to-r from-transparent via-cyan-300/60 to-brand-400/50 blur-xl lg:block" aria-hidden />
+              <div className="absolute -left-2 top-4 z-10 hidden flex-col gap-3 lg:flex" aria-hidden>
+                {([[FileText, "Invoice", "text-brand-600", "rotate-6"], [Package, "Packing List", "text-accent-500", "rotate-3"], [Ship, "BL", "text-brand-600", "-rotate-2"], [FileText, "Others", "text-violet-500", "-rotate-6"]] as const).map(([I, t, c, r]) => (
+                  <span key={t} className={`flex w-32 items-center gap-2 rounded-xl bg-white px-3 py-2.5 text-sm font-bold text-ink shadow-xl shadow-brand-900/15 ring-1 ring-slate-200 ${r}`}>
+                    <I className={`h-6 w-6 ${c}`} /> {t}
                   </span>
                 ))}
               </div>
               <JobsWindow />
-              <div className="absolute -right-5 -top-12 hidden h-28 w-28 flex-col items-center justify-center rounded-full bg-white text-center shadow-xl shadow-accent-500/30 ring-[6px] ring-accent-500 sm:flex" aria-hidden>
-                <span className="text-sm font-bold italic text-ink">Just</span>
-                <span className="text-3xl font-extrabold leading-none text-accent-500">10</span>
-                <span className="text-sm font-bold italic text-ink">Minutes</span>
+              {/* the stopwatch badge */}
+              <div className="absolute -right-3 top-[18%] hidden flex-col items-center sm:flex" aria-hidden>
+                <span className="h-3 w-8 rounded-t-md bg-ink" />
+                <span className="-mt-px h-2 w-3 bg-ink" />
+                <div className="flex h-32 w-32 flex-col items-center justify-center rounded-full bg-white text-center shadow-2xl shadow-accent-500/40 ring-[10px] ring-accent-500">
+                  <span className="text-xl font-black italic leading-none text-ink">Just</span>
+                  <span className="bg-gradient-to-b from-sun-500 to-accent-600 bg-clip-text text-5xl font-black italic leading-none text-transparent">10</span>
+                  <span className="text-xl font-black italic leading-none text-ink">Minutes</span>
+                </div>
+                <span className="absolute -right-3 top-2 h-5 w-1.5 rotate-45 rounded-full bg-accent-500" />
+                <span className="absolute right-3 -top-1 h-5 w-1.5 rotate-12 rounded-full bg-accent-500" />
               </div>
             </div>
 
-            <div className="relative mt-6 grid gap-4 rounded-2xl bg-white/90 p-4 shadow-lg shadow-brand-900/10 ring-1 ring-brand-100 sm:grid-cols-3 sm:divide-x sm:divide-slate-200">
-              {([[Zap, "Speed", "Deliver customer checklists in minutes.", "text-accent-500"], [Target, "Accuracy", "Stop paying penalties.", "text-brand-600"], [BarChart3, "Higher profits", "More jobs. Same team.", "text-brand-600"]] as const).map(([I, t, b, c]) => (
-                <div key={t} className="flex items-center gap-3 sm:px-2">
-                  <I className={`h-8 w-8 shrink-0 ${c}`} />
+            <div className="relative -mt-2 grid gap-4 rounded-2xl bg-white/95 p-5 shadow-xl shadow-brand-900/10 ring-1 ring-brand-100 sm:grid-cols-3 sm:divide-x sm:divide-slate-200">
+              {([[Zap, "Speed", "Deliver customer checklists in minutes.", "text-accent-500 fill-sun-400"], [Target, "Accuracy", "Stop paying penalties.", "text-brand-600"], [BarChart3, "Higher Profits", "More jobs. Same team.", "text-brand-600"]] as const).map(([I, t, b, c]) => (
+                <div key={t} className="flex items-center gap-3 sm:px-3">
+                  <I className={`h-11 w-11 shrink-0 ${c}`} strokeWidth={2.25} />
                   <div>
-                    <p className="whitespace-nowrap text-base font-extrabold leading-tight text-ink">{t}</p>
-                    <p className="text-sm text-slate-600">{b}</p>
+                    <p className="whitespace-nowrap text-2xl font-black leading-tight tracking-tight text-ink">{t}</p>
+                    <p className="text-sm font-medium leading-snug text-ink">{b}</p>
                   </div>
                 </div>
               ))}
@@ -465,19 +495,19 @@ export function HomePage() {
           </div>
         </div>
 
-        <div className="relative mx-auto max-w-7xl px-5 pb-14">
-          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-6 gap-y-3 rounded-2xl bg-white/90 px-5 py-4 shadow-sm ring-1 ring-slate-200">
-            <a href="#erp" className="inline-flex items-center gap-2 rounded-xl bg-accent-50 px-4 py-2 text-base font-bold text-accent-700 ring-1 ring-accent-200 hover:bg-accent-100">
-              <Plug className="h-5 w-5" /> Works with your existing ERP
+        <div className="relative mx-auto max-w-7xl px-5 pb-12">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-7 gap-y-3 rounded-3xl bg-white/95 sm:rounded-full px-4 py-3 shadow-lg shadow-brand-900/10 ring-1 ring-slate-100">
+            <a href="#erp" className="inline-flex items-center gap-2 rounded-full bg-accent-50 px-5 py-2 text-lg font-extrabold tracking-tight text-accent-600 hover:bg-accent-100">
+              <Plug className="h-6 w-6" strokeWidth={2.5} /> Works with your existing ERP
             </a>
+            <span className="hidden h-8 w-px bg-slate-300 lg:block" aria-hidden />
             {["No API required", "API integration", "No ERP replacement", "Live in 7 days"].map((t) => (
-              <span key={t} className="flex items-center gap-1.5 font-semibold text-ink"><Check className="h-5 w-5 text-emerald-600" /> {t}</span>
+              <span key={t} className="flex items-center gap-2 text-lg font-semibold tracking-tight text-ink"><Check className="h-6 w-6 text-emerald-600" strokeWidth={3} /> {t}</span>
             ))}
           </div>
-          <a href="#story" className="mx-auto mt-5 flex w-fit items-center gap-2 rounded-full bg-white py-1.5 pl-1.5 pr-4 text-sm font-semibold text-ink shadow-sm ring-1 ring-slate-200 hover:ring-brand-300 sm:text-base">
-            <span className="rounded-full bg-accent-500 px-3 py-0.5 text-sm font-bold text-white">Live</span>
+          <a href="#story" className="mx-auto mt-5 flex w-fit items-center gap-3 rounded-2xl bg-white/95 py-2 pl-2 pr-6 text-base font-semibold sm:rounded-full sm:text-lg tracking-tight text-ink shadow-lg shadow-brand-900/10 ring-1 ring-slate-100 hover:ring-brand-300">
+            <span className="rounded-full bg-accent-500 px-4 py-1 text-lg font-bold text-white">Live</span>
             At 4S Logistics, Chennai · 7,500+ shipment jobs a month
-            <ArrowRight className="h-4 w-4 text-slate-400" />
           </a>
         </div>
       </section>
