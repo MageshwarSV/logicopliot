@@ -34,7 +34,8 @@ export async function deleteUserType(id: string): Promise<void> {
  *  types plus every custom type — and need the same "which one is this" encoding for a
  *  single <select>. A built-in role's own name IS its value; a custom type is `custom:<id>`,
  *  since two tenants (or two custom types) can share a display name but never an id. */
-export type TypeSelection = "operator" | "gk2" | "manager" | `custom:${string}`;
+/** tenant_admin: a Tenant Admin may add or promote another Tenant Admin of its company (2026-12-12). */
+export type TypeSelection = "operator" | "gk2" | "manager" | "tenant_admin" | `custom:${string}`;
 
 export function customTypeIdOf(selection: string): string | null {
   return selection.startsWith("custom:") ? selection.slice("custom:".length) : null;

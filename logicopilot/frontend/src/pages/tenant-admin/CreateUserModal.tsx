@@ -13,12 +13,13 @@ import { customTypeIdOf, selectionFor, type TypeSelection, type UserType } from 
 import type { Role, User } from "../../types/auth";
 import { PlaneIcon, ShipIcon } from "../../components/ui/icons";
 
-type CreatableRole = "operator" | "gk2" | "manager";
+type CreatableRole = "operator" | "gk2" | "manager" | "tenant_admin";
 
 const ROLE_OPTIONS: { value: CreatableRole; label: string }[] = [
   { value: "operator", label: "Gate Keeper 1 (Operator)" },
   { value: "gk2", label: "Gate Keeper 2" },
   { value: "manager", label: "Manager" },
+  { value: "tenant_admin", label: "Tenant Admin" },
 ];
 
 /** One consolidated form for every user type a Tenant Admin creates — a type picker at the
@@ -180,6 +181,10 @@ export function CreateUserModal({
       setError("Pick at least one template for this Manager.");
       return;
     }
+    if (role === "tenant_admin" && editUser?.role !== "tenant_admin" && !window.confirm(
+      `Make ${fullName || "this user"} a Tenant Admin?\n\nThey get the same full access as you: every user, template, job and setting of your company. Only the Cargora team can change or remove a Tenant Admin after this.`)) {
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -252,6 +257,7 @@ export function CreateUserModal({
                   {role === "gk2" ? " Pick the templates this user reviews below." : ""}
                 </p>
               )}
+              {role === "tenant_admin" && <TenantAdminNote />}
             </>
           ) : (
             <select
@@ -273,6 +279,7 @@ export function CreateUserModal({
               )}
             </select>
           )}
+          {!isEdit && role === "tenant_admin" && <TenantAdminNote />}
         </div>
 
         <Input label="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Doe" required />
@@ -435,5 +442,15 @@ export function CreateUserModal({
         </Button>
       </form>
     </Modal>
+  );
+}
+
+/** Shown when Tenant Admin is picked: what that role gets, and that only Cargora can undo it. */
+function TenantAdminNote() {
+  return (
+    <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+      A Tenant Admin has the same full access as you - every user, template, job and setting of your company.
+      No templates or shipment types to pick. After saving, only the Cargora team can change, disable or remove a Tenant Admin.
+    </p>
   );
 }

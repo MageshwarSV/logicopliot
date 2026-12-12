@@ -19,7 +19,7 @@ The full list is `ROLES` in `backend/app/models/user.py`.
 | Role (code) | Name on screen | Belongs to | Created by | What they can do | Lands on |
 |---|---|---|---|---|---|
 | `super_admin` | Super Admin | Axiora (no tenant) | - | Everything: customers, templates, onboarding, ERP scripts, rules, settings, users, Knowledge Hub | `/super-admin` |
-| `tenant_admin` | Tenant Admin | One customer | Super Admin | The customer's own admin: their users, roles, masters, reports; and, since 2026-12-06, every Gate Keeper 1 action on every job of the company (correct, submit, Retry a failed ERP run, assign, ETA) | `/tenant-admin` |
+| `tenant_admin` | Tenant Admin | One customer | Super Admin, or another Tenant Admin of the company (since 2026-12-12) | The customer's own admin: their users, roles, masters, reports; and, since 2026-12-06, every Gate Keeper 1 action on every job of the company (correct, submit, Retry a failed ERP run, assign, ETA) | `/tenant-admin` |
 | `operator` | Gate Keeper 1 (Operator) | One customer | Tenant Admin | Works jobs: review, correct, submit; may retry a **failed** ERP run | `/operator` |
 | `gk2` | Gate Keeper 2 | One customer | Tenant Admin | Second approval before the ERP, only for the modes (and operators) assigned | `/jobs` |
 | `manager` | Manager | One customer | Tenant Admin | Works the jobs of **the templates assigned to them** (at least one; none = no jobs) as Gate Keeper 1 does (correct, submit to the ERP, assign, Check Email, New Job, teach skills), plus Productivity & Growth and User Job Summary (not Reports, not Live Job Monitoring, no Executive Dashboard). The jobs open in their own tab (**Work as Operator** icon at the top; **← Back to Manager menu** returns) | `/tenant-admin/coverage` (Productivity & Growth) |
@@ -69,7 +69,7 @@ write rule. A Tenant Admin can also set operator / gk2 / manager users to read-o
 On **Users > Edit** (the **Role** field; screens say "Role", not "User type"), a Tenant Admin can move a user between Gate Keeper 1 (Operator), Gate Keeper 2
 and Manager. A Manager must be given at least one template, a Gate Keeper 2 at least one template
 to review. A custom type is dropped with the
-old role. Jobs already assigned to the user stay assigned.
+old role. Jobs already assigned to the user stay assigned. The Role can also be set to **Tenant Admin** (since 2026-12-12; confirmed first, and only the Super Admin can undo it).
 
 ## Templates vs modes - who sees which jobs
 Two different fields, often confused:
@@ -129,6 +129,7 @@ This only hides screens. **The real check is always on the server** (`require_ro
 ## Business rules
 - **One role per user.** Reason: simple, predictable access.
 - **Creation hierarchy**: Super Admin creates tenant admins, app logins, admins, finance and support users; Tenant Admin creates operators, GK2s and managers (or their custom types) in their own company only. Reason: customers manage their own staff; Axiora issues its own and paid logins.
+- **A Tenant Admin can add more Tenant Admins** (since 2026-12-12): on **Users & Access**, *+ Add New Member* with Role **Tenant Admin**, or *Edit* a Gate Keeper / Manager and change its Role to Tenant Admin. Same full access, no templates or shipment types; always in the admin's own company. After that only the Super Admin can change, disable or delete a Tenant Admin - the **Tenant Admin** tab lists them with no actions. Reason: a company needs more than one admin, but one admin must never lock out another, and deleting a Tenant Admin also removes the users it created and their jobs.
 - **A tenant id sent by a Tenant Admin is ignored** - their own tenant is always used. Reason: no way to create users in another company.
 - **A Manager works jobs as Gate Keeper 1 does, on the templates assigned to it** (since 2026-12-06; before, a Manager read every job, read-only). Unlike Gate Keeper 1, no template ticked means no jobs, never all. Productivity & Growth and User Job Summary stay company-wide; Reports (activity & billing), the Executive Dashboard and Live Job Monitoring are the Tenant Admin's only. Reason: in a small team the manager also does the work. Their Write switch on Masters works as for Gate Keeper 1; a custom type built on Manager that was saved before keeps Write off until it is switched on.
 - **GK2 and App logins must have at least one mode.** Reason: the mode list is their only scope; empty would mean nothing visible.
