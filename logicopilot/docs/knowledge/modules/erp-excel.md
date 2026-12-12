@@ -133,6 +133,46 @@ belongs to invoice 1 - never a guess.
 - While an edited copy exists, the pre-ERP rule check is skipped (the hand-edited file replaces
   the generated one).
 
+## The supplier on the entry comes from the INVOICE
+
+`INVOICES.Supplier_Name` and `INVOICES.Supplier_Address` read the invoice's own **`shipper`**
+and **`Shipper Address`** (12 Dec 2026). Until then they read `Supplier Name` /
+`Supplier Address`, which are marked on the **Bill of Lading** - so the entry was filed with
+the BL's shipper while the invoice's was read, shown on the job screen, and used by nothing.
+
+The two are not interchangeable. Measured across production import jobs that carry both:
+
+| | jobs |
+|---|---|
+| invoice and BL agree | 358 |
+| **they disagree** | **551** |
+
+Most differences are spelling (`SEALED AIR (CHINA) CO., LTD.` against `CO.,LTD.`), but some
+are a different legal entity altogether - MAA/AI/35896's invoice says
+`VISHAY INTERTECHNOLOGY ASIA PTE LIMITED` where its BL says `Vishay Hong Kong Limited`, and
+MAA/AI/37625's says `ALTERA SEMICONDUCTOR TECH INC.` in San Jose where its BL says
+`ALTERA SEMICONDUCTOR TECHNOLOGY (M)` c/o a DHL warehouse in Malaysia. The declaration is made
+from the invoice, so the invoice is what goes.
+
+`ITEMS.MFG_Name` / `MFG_Address` are deliberately **left on the BL**: MFG is the
+*manufacturer* of the goods on that line, a different party from the supplier.
+
+The BL's `Supplier Name` / `Supplier Address` are still read, and still shown - they are what
+the cross-document check compares the invoice against.
+
+### Three lines of 100, and never two addresses joined
+
+The ERP holds that address as **three lines of 100 characters**, so the `Shipper Address`
+prompt now asks for at most 3 lines, none over 100, **300 in total**, and for ONE address -
+the shipper's own.
+
+The cap is not arbitrary: 1,221 of 1,231 addresses read so far are already under 165
+characters, and the ten that are not turned out to be **several addresses run together**
+rather than one long one. The worst, 540 characters on MAA/AI/37546, was the shipper's own
+91-character Taipei address followed by five other offices printed elsewhere on the page -
+Zhuhai, two in Hong Kong, Singapore and Kowloon. BLR/AI/3915's 205 was two addresses. A
+genuine `c/o` line is part of the address and stays.
+
 ## Business rules
 - **Everything fails loudly.** A wrong figure in a customs import is worse than a job that
   stops, so a missing template file, a renamed sheet or an unmapped workbook raises an error
