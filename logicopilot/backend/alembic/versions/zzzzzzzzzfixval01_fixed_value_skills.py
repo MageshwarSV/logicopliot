@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "zzzzzzzzzfixval01"
-down_revision = "zzzzzzzzzchklat01"
+down_revision = "zzzzzzexbatt01"  # production: follows production head (main: zzzzzzzzzchklat01)
 branch_labels = None
 depends_on = None
 
