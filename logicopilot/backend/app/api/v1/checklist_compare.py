@@ -21,6 +21,9 @@ switch, separate from the Skills page. The suggestions it makes become skills th
   POST   /checklist-compare/batches/{id}/download    the robot downloads the latest checklists (all, or the
                                                      rows given - Retry); app/core/checklist_latest.py
   GET    /checklist-compare/batches/{id}/jobs/{batch_job_id}/latest   the latest checklist the robot downloaded
+  POST   /checklist-compare/batches/{id}/compare     step 3: read each latest checklist and compare it with
+                                                     what Cargora sent (all ready jobs, or the rows given);
+                                                     runs in the background - app/core/checklist_read.py
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -103,7 +106,10 @@ def _upload_out(u: ChecklistUpload) -> dict:
 
 
 def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
+    from app.core import checklist_read
+
     rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    states = [(r.diff or {}).get("state") if isinstance(r.diff, dict) else None for r in rows]
     out = {"id": b.id, "name": b.name, "stream": b.stream, "client": b.client, "branch": b.branch,
            "date_from": b.date_from.isoformat() if b.date_from else None,
            "date_to": b.date_to.isoformat() if b.date_to else None, "status": b.status,
@@ -113,7 +119,10 @@ def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
            "downloaded": sum(1 for r in rows if r.latest_status == "done"),
            "download_waiting": sum(1 for r in rows if r.latest_status in ("waiting", "running")),
            "download_failed": sum(1 for r in rows if r.latest_status == "failed"),
-           "ready": sum(1 for r in rows if r.upload_id or r.latest_status == "done")}
+           "ready": sum(1 for r in rows if r.upload_id or r.latest_status == "done"),
+           # step 3: compared (done), comparing now, could not be compared
+           "compared": states.count("done"), "compare_failed": states.count("failed"),
+           "comparing": sum(1 for r in rows if checklist_read.is_running(r))}
     if not full:
         return out
     uploads = {u.id: u for u in db.query(ChecklistUpload).filter(ChecklistUpload.batch_id == b.id).all()}
@@ -123,6 +132,7 @@ def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
         "before_source": r.before_source, "before_file": r.before_file,
         "after": _upload_out(uploads[r.upload_id]) if r.upload_id in uploads else None,
         "compared_at": r.compared_at.isoformat() if r.compared_at else None,
+        "compare": _compare_out(r),
         "latest": {"status": r.latest_status or "", "reason": r.latest_reason, "file": r.latest_file,
                    "at": r.latest_at.isoformat() if r.latest_at else None, "tries": r.latest_tries or 0,
                    "queued_at": r.latest_queued_at.isoformat() if r.latest_queued_at else None},
@@ -139,7 +149,21 @@ def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
     out["download"] = {"script_ready": bool(t and t.checklist_latest_script_id),
                        "queue": waiting_count(db, b.tenant_id)}
     out["waiting"] = [_upload_out(u) for u in uploads.values() if not u.batch_job_id]
+    out["by_field"] = checklist_read.by_field(rows)
     return out
+
+
+def _compare_out(r: ChecklistBatchJob) -> dict:
+    from app.core import checklist_read
+
+    d = r.diff if isinstance(r.diff, dict) else {}
+    state = d.get("state") or ""
+    if state == "running" and not checklist_read.is_running(r):
+        state = "failed"                         # cut off (a restart) - may be compared again
+    return {"state": state, "error": r.compare_error if state == "failed" else None,
+            "at": r.compared_at.isoformat() if r.compared_at else None,
+            "counts": d.get("counts") or {}, "fields_read": d.get("fields_read") or 0,
+            "items": (d.get("items") or []) if state == "done" else []}
 
 
 @router.post("/batches")
@@ -346,3 +370,33 @@ def latest_file(batch_id: str, batch_job_id: str, db: Session = Depends(get_db),
         raise HTTPException(status_code=404, detail="File missing")
     return FileResponse(path, media_type="application/pdf", filename=Path(r.latest_file).name,
                         content_disposition_type="inline")
+
+
+class CompareIn(BaseModel):
+    batch_job_ids: list[str] | None = None      # None = every job with a latest checklist not being compared now
+
+
+@router.post("/batches/{batch_id}/compare")
+def compare(batch_id: str, background: BackgroundTasks, payload: CompareIn | None = None,
+            db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    """Step 3: the AI reads each job's latest checklist into the template's fields and Cargora sets it beside
+    what it sent. Runs in the background (about half a minute a job); the page shows each job as it finishes.
+    Comparing again replaces the earlier result."""
+    from datetime import datetime, timezone
+
+    from app.core import checklist_read
+
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    ids = set(payload.batch_job_ids) if payload and payload.batch_job_ids is not None else None
+    pick = [r for r in rows if (ids is None or r.id in ids) and (r.upload_id or r.latest_status == "done")
+            and not checklist_read.is_running(r)]
+    if not pick:
+        raise HTTPException(status_code=400, detail="No job is ready to compare - each needs its latest checklist first.")
+    now = datetime.now(timezone.utc).isoformat()
+    for r in pick:
+        r.diff, r.compare_error = {"state": "running", "started": now}, None
+    db.commit()
+    background.add_task(checklist_read.run_batch, b.id, [r.id for r in pick])
+    return _batch_out(db, b, full=True)

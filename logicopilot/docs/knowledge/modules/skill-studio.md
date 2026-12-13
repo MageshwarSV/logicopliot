@@ -112,8 +112,24 @@ Built so far:
 1. **Select jobs** - shipment type, client, branch, dates; only jobs already in Live IMPEX; tick the ones to review.
 2. **Get latest checklists** - *Download latest checklists* puts the selected jobs in their own queue and the
    robot downloads each job's latest Live IMPEX checklist. *Upload by hand* stays as a fallback (matched by the
-   ERP job number printed on the PDF). When every job has its latest checklist the step shows *Ready to compare*.
-Reading, comparing and suggesting skills follow.
+   ERP job number printed on the PDF).
+3. **Compare** - *Compare N jobs* reads each latest checklist and sets it beside what Cargora sent. It runs in
+   the background (about half a minute a job) and the page refreshes by itself. It shows **What the team
+   changed**: each field that differs, in how many of the jobs, with examples (sent → checklist), and each job's own
+   differences. *Compare again* redoes one job.
+Suggested skills and review follow.
+
+**How the compare works** (`app/core/checklist_read.py`):
+- **Before** = what Cargora sent, by template field: the learning loop's *sent* snapshot (the operator's saved
+  Excel, else the workbook rebuilt the way the robot's upload builds it). The job is never changed. Needs an
+  Excel-entry template.
+- **After** = the latest checklist (one uploaded by hand wins over the robot's download), read by the AI into the
+  same template fields. The AI gets the field names, their screen labels and ERP columns - **never the sent
+  values**, so it cannot copy them. One AI call a job (the page images plus their text).
+- Only the fields the checklist shows are compared. The same value written another way (8.37 = 8.370, case,
+  spaces) is no difference. *ERP format* = probably the ERP's own way of writing it (BLR → INBLR4), listed apart;
+  *Changed* = the team changed the value. Item lines pair by position.
+- A job that cannot be compared (no checklist, template not Excel-entry, AI failure) says why; the others go on.
 
 **How the robot download works** (`app/core/checklist_latest.py`):
 - **ERP entry always comes first.** It runs on the branch's **existing** ERP login and takes a tab only while
