@@ -754,7 +754,13 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
   - The last two views count the jobs **created** in the period.
   Its **Fix** screen (in every view) does four things:
   - asks the extraction model to suggest a better prompt from the AI-vs-corrected values;
-  - tests a candidate prompt on recent corrected jobs, read-only;
+  - tests a candidate prompt on recent corrected jobs, read-only. Test reads each job the way extraction did:
+    - it uses the text extraction saved on the document. OCR may have been switched off since then, and a scanned
+      page has no text of its own;
+    - with no text at all, it sends the page images;
+    - a computed field also gets every document's record and the same clean-up afterwards (MAWB shape, a BL date
+      never in the future, day/month settled by the day the job came in);
+    - a date written another way counts as the same answer (10-Dec-2026 = 10/12/2026, day first);
   - applies the prompt and keeps the old one in prompt history;
   - reverts to an earlier prompt.
 - **Remembered values** (`CustomFieldReferenceValue`): when a lookup finds nothing and the

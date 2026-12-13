@@ -102,3 +102,41 @@ def test_same_value_is_strict():
     assert prompt_fix.same_value("1,450.00", "1450")
     assert not prompt_fix.same_value("95670", "9AN5670")
     assert prompt_fix.same_value("", None)
+
+
+def test_same_value_reads_a_date_written_another_way_as_the_same_day():
+    assert prompt_fix.same_value("10-Dec-2026", "10/12/2026")          # JOB-9BF7F8
+    assert prompt_fix.same_value("04-Dec-2026", "2026-12-04")
+    assert not prompt_fix.same_value("10-Dec-2026", "12/10/2026")      # day first: 12 Oct
+    assert not prompt_fix.same_value("10-Dec-2026", "11-Dec-2026")
+
+
+def test_doc_text_uses_the_text_extraction_saved_before_page_ocr(monkeypatch):
+    def no_ocr(*a, **k):
+        raise AssertionError("page OCR read although extraction saved the text")
+
+    monkeypatch.setattr("app.core.docai.get_page_ocr", no_ocr)
+    jd = SimpleNamespace(id="d1", page_count=2, source_kind="pdf",
+                         extracted_json={"text": "CC Charges in Dest. Currency 04-Dec-26 | Executed on (date)"})
+    assert "04-Dec-26" in prompt_fix._doc_text(jd)
+
+
+def test_computed_field_with_no_text_is_read_from_page_images(monkeypatch, tmp_path):
+    """The heading line "=== name ===" is not text: with nothing else the pages go as images
+    (production MAWB Date: scanned waybills, OCR off, Test answered blank 4 times)."""
+    monkeypatch.setattr(prompt_fix, "_doc_dir", lambda i: tmp_path / i)
+    (tmp_path / "d1" / "pages").mkdir(parents=True)
+    (tmp_path / "d1" / "pages" / "page_1.png").write_bytes(b"png")
+    monkeypatch.setattr(prompt_fix, "_doc_text", lambda jd: "")
+    sent = {}
+
+    def fake(prompt, text, **kw):
+        sent.update(kw, text=text)
+        return "04-Dec-2026"
+
+    monkeypatch.setattr("app.core.llm.compute_custom_field", fake)
+    jd = SimpleNamespace(id="d1", page_count=1, source_kind="pdf", original_name="awb.pdf")
+    cf = SimpleNamespace(label_name="MAWB Date")
+    out = prompt_fix._read_custom(None, cf, "Return the date.", [jd], None)
+    assert out == {None: "04-Dec-2026"}
+    assert [p.name for p in sent["images"]] == ["page_1.png"]
