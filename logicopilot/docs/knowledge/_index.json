@@ -12,6 +12,7 @@
     {"key": "erp-robot", "name": "ERP robot & scripts"},
     {"key": "auto-erp", "name": "Auto ERP Submission"},
     {"key": "cth-tariff", "name": "Customs tariff (CTH)"},
+    {"key": "product-master", "name": "Product Master (being built)"},
     {"key": "bond-documents", "name": "Bond documents"},
     {"key": "support", "name": "Production Support"},
     {"key": "public-pages", "name": "Public pages & Book a demo"},

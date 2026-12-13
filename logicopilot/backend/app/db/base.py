@@ -67,6 +67,9 @@ from app.models.erp_learning import (  # noqa: F401
 from app.models.erp_job_register import ErpJobRegister  # noqa: F401
 from app.models.dashboard_screen import DashboardScreen  # noqa: F401
 from app.models.fixed_value_skill import FixedValueSkill, FixedValueSkillChange, FixedValueSkillHide, FixedValueSkillUse  # noqa: F401
+from app.models.product_master import (  # noqa: F401
+    DutyNotification, DutyType, Product, ProductDutyTreatment, ProductExtraField, ProductMasterChange,
+    ProductMasterSwitch, ProductOutputMapping)
 
 # Importing this installs the before_flush listener that writes a job's history. It
 # lives here so every entry point that touches the database gets it - the API, the
