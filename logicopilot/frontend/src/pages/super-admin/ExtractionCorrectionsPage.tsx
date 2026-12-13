@@ -348,7 +348,7 @@ export function ExtractionCorrectionsPage() {
         {view === "erp" && (
           <DataTable columns={erpCols} rows={erp?.fields ?? []} keyFor={fieldKey}
             emptyMessage={loading ? "Loading…" : erp && !erp.jobs_learned
-              ? "No checklist compared for these jobs yet - compare them in Skill Studio › Skills from Checklists."
+              ? "No checklist compared for these jobs yet - compare them in Skills › Skills from Checklists."
               : `No field was changed after sending on ${minJobs} or more jobs.`} />)}
       </Card>
 

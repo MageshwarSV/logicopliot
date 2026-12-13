@@ -520,7 +520,7 @@ def suggestions(db: Session, tenant_id: str) -> list[dict]:
         p["jobs"][_key(value)].add(job_ref)
         p["sources"][source] += 1
 
-    # checklist comparisons (Skill Studio > Skills from Checklists): their own one-value suggestions
+    # checklist comparisons (Skills portal > Skills from Checklists): their own one-value suggestions
     try:
         from app.core import checklist_suggest
         from app.models.checklist_compare import ChecklistBatch
@@ -582,7 +582,7 @@ def suggestions(db: Session, tenant_id: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------- from the checklist comparisons
-# Skill Studio > Skills from Checklists: "Make draft skill" on a one-value suggestion makes a fixed value skill
+# Skills portal > Skills from Checklists: "Make draft skill" on a one-value suggestion makes a fixed value skill
 # draft (since 13 Dec 2026 - before, a Skills draft). A Manager or Tenant Admin approves it: live at once.
 
 STAGE = {"draft": "draft", "live": "approved", "stopped": "stopped"}     # the checklist card's status words

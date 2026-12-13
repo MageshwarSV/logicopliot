@@ -99,7 +99,8 @@ A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a
    approval* (Tenant Admin) or *Send to my admin* (operator). The Cargora team approves last.
 The Skills menu: **Teach Cargora**; **Skill Review** - *Learned by Cargora* (from the ERP) and
 *Created by Your Team*; **Waiting for Approval**; **Live Skills** - a table (last used, jobs, status)
-with tiles and filters: All Companies (Cargora's own), Your Company, Shipment Type, One Client; **Fixed values** -
+with tiles and filters: All Companies (Cargora's own), Your Company, Shipment Type, One Client; **Learn from
+checklists** - Skills from Checklists (below); **Fixed values** -
 *Fixed value skills* and *Suggestions* (see the Fixed value skills page; moved here from Master Data 13 Dec 2026).
 Skill Studio has the same screen for every customer under Skills > *Fixed value skills*, and an Overview tile.
 Whether approved skills fill new jobs is switched only by the Cargora team (Skill Studio > Apply to
@@ -107,9 +108,13 @@ jobs); customers do not see that switch. Opening Skills lands on Teach Cargora; 
 "Teach Cargora - how it works" intro, then *Let's Teach a Skill* starts the wizard. Live skills are listed by
 who they cover: All Companies, Your Company, Shipment Type, One Client (narrowest wins).
 
-## Skills from Checklists (customer menu)
-A customer's Tenant Admin, Managers and Operators compare jobs already in the ERP with the final
+## Skills from Checklists (Skills portal)
+A customer's Tenant Admin and Managers compare jobs already in the ERP with the final
 ERP checklist (after the client approved) and turn repeated corrections into suggested skills.
+It is in the **Skills** portal, menu group **Learn from checklists** (moved there from its own page on
+13 Dec 2026; old links open the new place). It shows only when the Cargora team has switched it on for the
+customer (Skill Studio > Customer access) - and then the Skills link shows in the main menu even if the rest
+of Skills is off. SaaS Admin's Skill Studio does not show comparisons: each belongs to one customer.
 Built so far:
 1. **Select jobs** - shipment type, client, branch, dates; only jobs already in Live IMPEX; tick the ones to review.
 2. **Get latest checklists** - *Download latest checklists* puts the selected jobs in their own queue and the

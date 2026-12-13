@@ -74,7 +74,6 @@ import { SaasFinanceBusinessPerformancePage } from "../pages/saas-finance/Busine
 import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
-import { ChecklistSkillsPage } from "../pages/tenant-admin/ChecklistSkillsPage";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
 import { SalesPortal } from "../pages/sales/SalesPortal";
 import { SupportOverviewPage } from "../pages/support/SupportOverviewPage";
@@ -505,30 +504,9 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/checklist-skills"
-        element={
-          <ProtectedRoute allowedRoles={["tenant_admin", "manager", "operator"]}>
-            <ChecklistSkillsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/checklist-skills/new"
-        element={
-          <ProtectedRoute allowedRoles={["tenant_admin", "manager", "operator"]}>
-            <ChecklistSkillsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/checklist-skills/:batchId"
-        element={
-          <ProtectedRoute allowedRoles={["tenant_admin", "manager", "operator"]}>
-            <ChecklistSkillsPage />
-          </ProtectedRoute>
-        }
-      />
+      {/* Skills from Checklists moved into the Skills portal (13 Dec 2026): old links open the new place */}
+      <Route path="/checklist-skills" element={<Navigate to="/my-skills/checklists" replace />} />
+      <Route path="/checklist-skills/:batchId" element={<ChecklistRedirect />} />
       <Route
         path="/my-skills/*"
         element={
@@ -885,4 +863,10 @@ function CaseStudyRedirect() {
   const { name = "" } = useParams();
   useEffect(() => { window.location.replace(`/case-studies/${encodeURIComponent(name)}.html${window.location.hash}`); }, [name]);
   return null;
+}
+
+/** /checklist-skills/<id or "new"> -> the same comparison in the Skills portal. */
+function ChecklistRedirect() {
+  const { batchId } = useParams();
+  return <Navigate to={`/my-skills/checklists/${batchId ?? ""}`} replace />;
 }

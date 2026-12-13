@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import axios from "axios";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Download, FileSearch, FileText, GitCompare, Lightbulb, Loader2, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
-import { AppShell } from "../../components/AppShell";
+import { useNavigate } from "react-router-dom";
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Download, FileText, GitCompare, Lightbulb, Loader2, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
@@ -15,8 +14,8 @@ import * as api from "../../api/checklistCompare";
 import { moveOldDraft } from "../../api/fixedValueSkills";
 import { useAuth } from "../../auth/useAuth";
 
-/** Acquire skills from checklist comparison (manual, Dec 2026). /checklist-skills = the comparisons made;
- *  /checklist-skills/new = pick a shipment type, client, branch and dates, then the jobs; /checklist-skills/:id =
+/** Acquire skills from checklist comparison (manual, Dec 2026) - in the Skills portal since 13 Dec 2026.
+ *  /my-skills/checklists = the comparisons made; /my-skills/checklists/new = pick a shipment type, client, branch and dates, then the jobs; /my-skills/checklists/:id =
  *  one comparison: upload the latest Live IMPEX checklists (matched to their jobs by the ERP job number on
  *  them), then compare: the checklist saved when the job was created against the latest checklist, PDF against
  *  PDF - one AI read of both into the template's fields (app/core/checklist_read.py). The Excel is never used. */
@@ -49,15 +48,19 @@ function Steps({ at }: { at: number }) {
   );
 }
 
-export function ChecklistSkillsPage() {
-  const { batchId } = useParams();
-  const isNew = useLocation().pathname.endsWith("/new");
-  return (
-    <AppShell title="Acquire Skills from Checklist Comparison" icon={<FileSearch className="h-6 w-6" />}
-      subtitle="Compare the checklist saved at job entry with the latest Live IMPEX checklist, and turn repeated corrections into skills.">
-      {isNew ? <NewComparison /> : batchId ? <BatchView id={batchId} /> : <BatchList />}
-    </AppShell>
-  );
+/** Where Skills from Checklists lives: the Skills portal (moved from its own page, 13 Dec 2026). */
+export const BASE = "/my-skills/checklists";
+
+/** What frames the screen (the Skills portal's shell). */
+export type ChecklistFrame = (p: { title: string; subtitle: string; children: ReactNode }) => ReactNode;
+
+/** Skills from Checklists: `sub` "" = the comparisons, "new" = a new one, else a comparison's id. */
+export function ChecklistSkillsView({ frame, sub }: { frame: ChecklistFrame; sub: string }) {
+  return frame({
+    title: "Acquire Skills from Checklist Comparison",
+    subtitle: "Compare the checklist saved at job entry with the latest Live IMPEX checklist, and turn repeated corrections into skills.",
+    children: sub === "new" ? <NewComparison /> : sub ? <BatchView key={sub} id={sub} /> : <BatchList />,
+  });
 }
 
 function BatchList() {
@@ -81,12 +84,12 @@ function BatchList() {
     <div className="flex flex-col gap-5">
       {error && <Alert>{error}</Alert>}
       <Card className="p-5">
-        <SectionHeading title="Comparisons" actions={<Button onClick={() => navigate("/checklist-skills/new")}><Plus className="h-4 w-4" /> New comparison</Button>} />
+        <SectionHeading title="Comparisons" actions={<Button onClick={() => navigate(`${BASE}/new`)}><Plus className="h-4 w-4" /> New comparison</Button>} />
         <p className="mb-4 text-sm text-slate-600">
           Pick jobs that are already in Live IMPEX; the robot downloads the latest checklist of each (or upload it by hand), and
           Cargora sets it beside the checklist saved when the job was created - what the team changed. Corrections that repeat become suggested skills; nothing changes until a person approves.
         </p>
-        <DataTable columns={columns} rows={rows ?? []} keyFor={(b) => b.id} onRowClick={(b) => navigate(`/checklist-skills/${b.id}`)}
+        <DataTable columns={columns} rows={rows ?? []} keyFor={(b) => b.id} onRowClick={(b) => navigate(`${BASE}/${b.id}`)}
           emptyMessage={rows ? "No comparison yet - press New comparison." : "Loading…"} />
       </Card>
     </div>
@@ -127,7 +130,7 @@ function NewComparison() {
     setBusy("create"); setError(null);
     try {
       const b = await api.createBatch({ stream, client, branch, date_from: from || null, date_to: to || null, job_ids: Array.from(picked) });
-      navigate(`/checklist-skills/${b.id}`);
+      navigate(`${BASE}/${b.id}`);
     } catch (e) { setError(errText(e)); setBusy(null); }
   }
   const eligible = (jobs ?? []).filter((j) => j.has_checklist);
@@ -153,7 +156,7 @@ function NewComparison() {
 
   return (
     <div className="flex flex-col gap-5">
-      <button type="button" onClick={() => navigate("/checklist-skills")} className="inline-flex items-center gap-1 self-start text-sm font-medium text-brand-600 hover:underline">
+      <button type="button" onClick={() => navigate(BASE)} className="inline-flex items-center gap-1 self-start text-sm font-medium text-brand-600 hover:underline">
         <ArrowLeft className="h-4 w-4" /> All comparisons
       </button>
       <Card className="p-5"><Steps at={0} /></Card>
@@ -277,7 +280,7 @@ function BatchView({ id }: { id: string }) {
   const failed = rows.filter((r) => r.latest.status === "failed").map((r) => r.id);
   return (
     <div className="flex flex-col gap-5">
-      <button type="button" onClick={() => navigate("/checklist-skills")} className="inline-flex items-center gap-1 self-start text-sm font-medium text-brand-600 hover:underline">
+      <button type="button" onClick={() => navigate(BASE)} className="inline-flex items-center gap-1 self-start text-sm font-medium text-brand-600 hover:underline">
         <ArrowLeft className="h-4 w-4" /> All comparisons
       </button>
       <Card className="flex flex-col gap-3 p-5">
@@ -289,7 +292,7 @@ function BatchView({ id }: { id: string }) {
           </div>
           <Button size="sm" variant="ghost" aria-label="Delete this comparison" onClick={() => run("delbatch", async () => {
             if (!window.confirm("Delete this comparison and its uploaded checklists? The jobs are not touched.")) return;
-            await api.deleteBatch(id); navigate("/checklist-skills"); })}><Trash2 className="h-4 w-4" /></Button>
+            await api.deleteBatch(id); navigate(BASE); })}><Trash2 className="h-4 w-4" /></Button>
         </div>
         <Steps at={skills.made > 0 && skills.live === skills.made ? STEPS.length : skills.made > 0 ? 4
           : b.compared > 0 && b.compared + b.compare_failed === b.jobs ? 3 : b.ready > 0 ? 2 : 1} />

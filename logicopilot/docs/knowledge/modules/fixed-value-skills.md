@@ -87,7 +87,7 @@ and is not saved. You can choose whether the uploaded skills are approved straig
 as drafts.
 
 ## Suggestions (learnt from the checklists)
-The **Suggestions** tab lists values that the checklist comparisons (Skill Studio > Skills from
+The **Suggestions** tab lists values that the checklist comparisons (Skills > Skills from
 Checklists) show the team keeps putting in for one client. A value is listed when at least two jobs
 agree on it, and when at least 80% of the jobs where it was put in have that value. Each suggestion
 shows the jobs and any other values seen.
@@ -99,7 +99,7 @@ A value that a live or draft skill already sets is not suggested again. The chec
 only learning source.
 
 ## From a checklist comparison
-On **Skills from Checklists**, step 4, *Make draft skill* on a "field should be X" suggestion makes a
+On **Skills > Skills from Checklists**, step 4, *Make draft skill* on a "field should be X" suggestion makes a
 **fixed value skill draft** here, for that Shipment Type, client, field and value, with the checklist
 evidence as its note. *Open Skills* on the card opens that skill here, in the editor. Check it and
 approve it - it is live at once.
