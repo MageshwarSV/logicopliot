@@ -24,6 +24,9 @@ switch, separate from the Skills page. The suggestions it makes become skills th
   POST   /checklist-compare/batches/{id}/compare     step 3: read each latest checklist and compare it with
                                                      what Cargora sent (all ready jobs, or the rows given);
                                                      runs in the background - app/core/checklist_read.py
+  GET    /checklist-compare/batches/{id}/suggestions step 4: suggested skills from the compared jobs
+  POST   /checklist-compare/batches/{id}/suggestions/{sid}/draft   make one a DRAFT skill of the company
+                                                     (tested and approved in Skills) - app/core/checklist_suggest.py
 """
 from __future__ import annotations
 
@@ -400,3 +403,33 @@ def compare(batch_id: str, background: BackgroundTasks, payload: CompareIn | Non
     db.commit()
     background.add_task(checklist_read.run_batch, b.id, [r.id for r in pick])
     return _batch_out(db, b, full=True)
+
+
+@router.get("/batches/{batch_id}/suggestions")
+def suggestions(batch_id: str, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    """Step 4: what the compared jobs suggest - skills to make, ones held (one shipment), ones that can never
+    be a skill, and changes a person has to teach by hand."""
+    from app.core import checklist_suggest
+
+    t = _tenant(db, user)
+    out = checklist_suggest.suggestions(db, _batch(db, t, batch_id))
+    out["skills_on"] = bool(t.skills_customer_access)
+    for k in ("suggested", "held", "never"):
+        for s in out[k]:
+            s.pop("job_ids", None)
+    return out
+
+
+@router.post("/batches/{batch_id}/suggestions/{suggestion_id}/draft")
+def make_draft(batch_id: str, suggestion_id: str, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
+    """Make a suggestion a DRAFT skill of the company. Nothing changes on any job: the draft is tested, sent to the
+    Tenant Admin and approved by the Cargora team in Skills, like any skill the team teaches."""
+    from app.core import checklist_suggest
+
+    t = _tenant(db, user)
+    b = _batch(db, t, batch_id)
+    try:
+        res = checklist_suggest.make_draft(db, b, suggestion_id, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**res, "suggestions": suggestions(batch_id, db, user)}

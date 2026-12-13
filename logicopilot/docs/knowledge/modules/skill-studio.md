@@ -117,7 +117,18 @@ Built so far:
    the background (about half a minute a job) and the page refreshes by itself. It shows **What the team
    changed**: each field that differs, in how many of the jobs, with examples (sent → checklist), and each job's own
    differences. *Compare again* redoes one job.
-Suggested skills and review follow.
+4. **Suggested skills** - a job-level field where most compared jobs end with **one value** on the checklist
+   (at least 2 jobs and 80% of the jobs that show it) and the team changed what Cargora sent on at least one of
+   them becomes a suggestion: "this field should be X", for the comparison's client (or the one client all those
+   jobs are for; else every client of the shipment type). *Make draft skill* adds it to the company's Skills as a
+   **draft** (its evidence kept as the skill's note); nothing changes on any job.
+   - **Held**: every agreeing job went to the ERP within 2 days - most likely one shipment, so the shared value
+     may be chance. Shown apart; *Make draft anyway* is allowed.
+   - **Never a skill**: a fixed date, or a field marked *Not for skills*.
+   - **Changed, but no one value**: a different value on each job, or item lines - listed with examples for a
+     person to teach the rule behind it (Skills > Teach).
+   - The same suggestion is never drafted twice: one already made shows its status (draft / live / retired).
+Step 5 is the normal Skills flow: test the draft, the Tenant Admin sends it on, the Cargora team approves it.
 
 **How the compare works** (`app/core/checklist_read.py`):
 - **Before** = what Cargora sent, by template field: the learning loop's *sent* snapshot (the operator's saved
