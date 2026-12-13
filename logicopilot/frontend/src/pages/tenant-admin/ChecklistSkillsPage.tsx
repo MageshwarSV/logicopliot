@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import axios from "axios";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Download, FileSearch, FileText, Loader2, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Download, FileSearch, FileText, GitCompare, Loader2, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -16,7 +16,8 @@ import * as api from "../../api/checklistCompare";
 /** Acquire skills from checklist comparison (manual, Dec 2026). /checklist-skills = the comparisons made;
  *  /checklist-skills/new = pick a shipment type, client, branch and dates, then the jobs; /checklist-skills/:id =
  *  one comparison: upload the latest Live IMPEX checklists (matched to their jobs by the ERP job number on
- *  them), then compare (Before = checklist saved at submission, else what Cargora sent). */
+ *  them), then compare: the AI reads each latest checklist into the template's fields and it is set beside what
+ *  Cargora sent (app/core/checklist_read.py). */
 
 function errText(e: unknown): string {
   if (axios.isAxiosError(e)) {
@@ -197,13 +198,14 @@ function BatchView({ id }: { id: string }) {
 
   const load = useCallback(() => api.getBatch(id).then(setB).catch((e) => setError(errText(e))), [id]);
   useEffect(() => { load(); }, [load]);
-  // while the robot is downloading, look again every 10 seconds
+  // while the robot is downloading or the checklists are being compared, look again every 10 seconds
   const downloading = (b?.download_waiting ?? 0) > 0;
+  const comparing = (b?.comparing ?? 0) > 0;
   useEffect(() => {
-    if (!downloading) return;
+    if (!downloading && !comparing) return;
     const t = setInterval(() => { api.getBatch(id).then(setB).catch(() => undefined); }, 10000);
     return () => clearInterval(t);
-  }, [downloading, id]);
+  }, [downloading, comparing, id]);
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label); setError(null); setNotice(null);
@@ -262,7 +264,6 @@ function BatchView({ id }: { id: string }) {
   ];
 
   if (!b) return error ? <Alert>{error}</Alert> : <p className="text-sm text-slate-500">Loading…</p>;
-  const all = b.ready === b.jobs;
   const toDownload = rows.filter((r) => r.latest.status !== "done" && r.latest.status !== "waiting" && r.latest.status !== "running").length;
   const failed = rows.filter((r) => r.latest.status === "failed").map((r) => r.id);
   return (
@@ -281,7 +282,7 @@ function BatchView({ id }: { id: string }) {
             if (!window.confirm("Delete this comparison and its uploaded checklists? The jobs are not touched.")) return;
             await api.deleteBatch(id); navigate("/checklist-skills"); })}><Trash2 className="h-4 w-4" /></Button>
         </div>
-        <Steps at={all ? 2 : 1} />
+        <Steps at={b.compared > 0 && b.compared + b.compare_failed === b.jobs ? 3 : b.ready > 0 ? 2 : 1} />
       </Card>
       {error && <Alert>{error}</Alert>}
       {notice && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{notice}</p>}
@@ -340,12 +341,124 @@ function BatchView({ id }: { id: string }) {
 
       </Card>
 
-      <Card className="p-5">
-        <SectionHeading title="Compare" />
-        {all ? <EmptyState icon={<CheckCircle2 className="h-6 w-6" />} title="Ready to compare"
-          text="Every job has its latest checklist. Reading the checklists and showing what changed is the next part being built." />
-          : <p className="text-sm text-slate-600">Every job needs its latest checklist first ({b.jobs - b.ready} to go) - downloaded by the robot or uploaded by hand.</p>}
-      </Card>
+      <CompareCard b={b} busy={busy} onCompare={(ids) => run(ids ? `cmp-${ids[0]}` : "compare", async () => {
+        setB(await api.compareBatch(id, ids));
+        setNotice("Comparing. The AI reads each checklist - about half a minute a job. This page refreshes by itself.");
+      })} />
     </div>
+  );
+}
+
+const NATURE: Record<api.CompareItem["nature"], { label: string; tone: "rose" | "slate" | "amber" | "violet" }> = {
+  changed: { label: "Changed", tone: "rose" },
+  format: { label: "ERP format", tone: "slate" },
+  added: { label: "Added in ERP", tone: "amber" },
+  missing: { label: "Not on checklist", tone: "violet" },
+};
+
+/** Step 3: compare each job's latest checklist with what Cargora sent - the fields the team changed across
+ *  the jobs (what suggested skills will start from), then each job's own differences. */
+function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null; onCompare: (ids?: string[]) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const rows = b.job_rows ?? [];
+  const ready = rows.filter((r) => (r.after || r.latest.status === "done") && r.compare.state !== "running");
+  const fresh = ready.filter((r) => r.compare.state === "" || r.compare.state === "failed").length;
+  const changes = (b.by_field ?? []).filter((f) => f.kind === "change");
+  const formats = (b.by_field ?? []).filter((f) => f.kind === "format");
+  const fieldCols: Column<api.FieldChange>[] = [
+    { header: "Field", render: (f) => <span className="font-semibold text-ink">{f.label}{f.sheet ? <span className="ml-1 text-xs font-normal text-slate-500">({f.sheet})</span> : null}</span> },
+    { header: "Jobs", render: (f) => <Pill tone={f.jobs > 1 ? "rose" : "slate"}>{f.jobs} of {b.compared}</Pill> },
+    { header: "Cargora sent → checklist", render: (f) => (
+      <span className="flex flex-col gap-1">
+        {f.examples.map((x) => (
+          <span key={`${x.job}-${x.sent}-${x.checklist}`} className="flex flex-wrap items-center gap-1.5 text-sm">
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">{x.sent || "(empty)"}</span>
+            <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+            <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800">{x.checklist || "(empty)"}</span>
+            <span className="text-xs text-slate-400">{x.job}</span>
+          </span>))}
+      </span>) },
+  ];
+  const state = (r: api.BatchJobRow) => {
+    const c = r.compare;
+    if (c.state === "running") return <span className="inline-flex items-center gap-1.5 text-sm text-brand-700"><Loader2 className="h-4 w-4 animate-spin" /> Reading the checklist…</span>;
+    if (c.state === "failed") return <span className="text-sm text-rose-600">Could not compare: {c.error}</span>;
+    if (c.state === "done") {
+      const n = (c.counts.changed ?? 0) + (c.counts.added ?? 0) + (c.counts.missing ?? 0);
+      return (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Pill tone={n ? "rose" : "emerald"}>{n ? `${n} changed` : "No change"}</Pill>
+          {!!c.counts.format && <Pill tone="slate">{c.counts.format} ERP format</Pill>}
+          <span className="text-xs text-slate-400">{c.fields_read} fields read · {when(c.at)}</span>
+        </span>);
+    }
+    return r.after || r.latest.status === "done" ? <span className="text-sm text-slate-500">Not compared yet</span>
+      : <span className="text-sm text-slate-400">Needs its latest checklist</span>;
+  };
+  return (
+    <Card className="p-5">
+      <SectionHeading title={`Compare (${b.compared} of ${b.jobs})`} icon={<GitCompare />} actions={
+        <Button size="sm" disabled={!fresh} isLoading={busy === "compare"} onClick={() => onCompare()}>
+          <GitCompare className="h-4 w-4" /> Compare {fresh} job{fresh === 1 ? "" : "s"}</Button>} />
+      <p className="mb-4 text-sm text-slate-600">
+        The AI reads each latest checklist into your template's fields - without seeing what Cargora sent - and Cargora sets it beside
+        what it sent. The same value written another way (8.37 = 8.370) is not a change; a field the checklist does not show is left out.
+        {b.ready < b.jobs && ` ${b.jobs - b.ready} job${b.jobs - b.ready === 1 ? "" : "s"} still need${b.jobs - b.ready === 1 ? "s" : ""} the latest checklist.`}
+      </p>
+
+      {b.compared > 0 && (
+        <div className="mb-5 flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-ink">What the team changed ({changes.length} field{changes.length === 1 ? "" : "s"})</h3>
+          {changes.length
+            ? <DataTable columns={fieldCols} rows={changes} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" />
+            : <EmptyState icon={<CheckCircle2 className="h-6 w-6" />} title="Nothing changed" text="Every field the checklists show matches what Cargora sent." />}
+          {formats.length > 0 && (
+            <details className="rounded-xl border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-600">Probably the ERP's own way of writing it ({formats.length})</summary>
+              <div className="mt-3"><DataTable columns={fieldCols} rows={formats} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" /></div>
+            </details>)}
+          <p className="text-xs text-slate-500">A change that repeats across jobs is where a skill can come from - suggested skills are the next step.</p>
+        </div>
+      )}
+
+      <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+        {rows.map((r) => {
+          const isOpen = open === r.id && r.compare.state === "done";
+          return (
+            <div key={r.id}>
+              <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                <button type="button" disabled={r.compare.state !== "done"} onClick={() => setOpen(isOpen ? null : r.id)}
+                  className="inline-flex min-w-[11rem] items-center gap-1.5 text-left text-sm font-medium text-ink disabled:cursor-default">
+                  {r.compare.state === "done" ? (isOpen ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />) : <span className="w-4" />}
+                  {r.erp_job_no}
+                </button>
+                <span className="flex-1">{state(r)}</span>
+                {(r.compare.state === "done" || r.compare.state === "failed") && (
+                  <Button size="sm" variant="ghost" isLoading={busy === `cmp-${r.id}`} onClick={() => onCompare([r.id])}>
+                    <RotateCcw className="h-4 w-4" /> Compare again</Button>)}
+              </div>
+              {isOpen && (
+                <div className="px-4 pb-3">
+                  {r.compare.items.length ? (
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                        <th className="py-1.5 pr-3 font-semibold">Field</th><th className="py-1.5 pr-3 font-semibold">Cargora sent</th>
+                        <th className="py-1.5 pr-3 font-semibold">Latest checklist</th><th className="py-1.5 font-semibold" /></tr></thead>
+                      <tbody>
+                        {r.compare.items.map((it) => (
+                          <tr key={`${it.sheet}|${it.line}|${it.field}`} className="border-t border-slate-100 align-top">
+                            <td className="py-1.5 pr-3 font-medium text-ink">{it.label}{it.line ? <span className="ml-1 text-xs text-slate-500">line {it.line}</span> : null}</td>
+                            <td className="py-1.5 pr-3 text-slate-600">{it.sent || "—"}</td>
+                            <td className="py-1.5 pr-3 font-medium text-ink">{it.checklist || "—"}</td>
+                            <td className="py-1.5"><Pill tone={NATURE[it.nature].tone}>{NATURE[it.nature].label}</Pill></td>
+                          </tr>))}
+                      </tbody>
+                    </table>
+                  ) : <p className="text-sm text-slate-500">Every field the checklist shows matches what Cargora sent.</p>}
+                </div>)}
+            </div>);
+        })}
+      </div>
+    </Card>
   );
 }

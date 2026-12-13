@@ -12,10 +12,25 @@ export interface ChecklistUpload {
   id: string; file_name: string; erp_job_no: string; batch_job_id: string | null;
   matched_by: "auto" | "hand" | ""; uploaded_by: string; uploaded_at: string | null;
 }
+/** One difference: what Cargora sent vs what the latest checklist shows. format = probably the ERP's own way of
+ *  writing the same value; changed = the team changed it; added / missing = only one side has a value. */
+export interface CompareItem {
+  field: string; label: string; sheet: string; line: number | null; sent: string; checklist: string;
+  nature: "changed" | "format" | "added" | "missing";
+}
+export interface RowCompare {
+  state: "" | "running" | "done" | "failed"; error: string | null; at: string | null;
+  counts: Partial<Record<CompareItem["nature"], number>>; fields_read: number; items: CompareItem[];
+}
+/** Across the comparison's jobs: a field the team changed (or the ERP wrote its own way), in how many jobs. */
+export interface FieldChange {
+  field: string; label: string; sheet: string; kind: "change" | "format"; jobs: number; times: number;
+  examples: { sent: string; checklist: string; job: string }[];
+}
 export interface BatchJobRow {
   id: string; job_id: string; reference: string; erp_job_no: string;
   before_source: "checklist" | "sent"; before_file: string | null;
-  after: ChecklistUpload | null; compared_at: string | null;
+  after: ChecklistUpload | null; compared_at: string | null; compare: RowCompare;
   /** The latest checklist the robot downloads (its own queue, on the branch login while idle). */
   latest: { status: "" | "waiting" | "running" | "done" | "failed"; reason: string | null; file: string | null;
     at: string | null; tries: number; queued_at: string | null; position: number | null };
@@ -26,6 +41,8 @@ export interface Batch {
   created_by: string; created_at: string | null; jobs: number; uploaded: number;
   /** Robot downloads: done / waiting or running / failed; ready = jobs with a latest checklist (robot or by hand). */
   downloaded: number; download_waiting: number; download_failed: number; ready: number;
+  /** Step 3: jobs compared / could not be compared / being compared now. */
+  compared: number; compare_failed: number; comparing: number; by_field?: FieldChange[];
   job_rows?: BatchJobRow[]; waiting?: ChecklistUpload[];
   download?: { script_ready: boolean; queue: number };
 }
@@ -56,6 +73,10 @@ export const deleteUpload = (id: string, uploadId: string) =>
 /** The robot downloads the latest checklists: every job without one (or failed), or these rows (Retry). */
 export const downloadLatest = (id: string, batchJobIds?: string[]) =>
   apiClient.post<Batch>(`${B}/batches/${id}/download`, { batch_job_ids: batchJobIds ?? null }).then((r) => r.data);
+
+/** Step 3: read the latest checklists and compare them with what Cargora sent (all ready jobs, or these rows). */
+export const compareBatch = (id: string, batchJobIds?: string[]) =>
+  apiClient.post<Batch>(`${B}/batches/${id}/compare`, { batch_job_ids: batchJobIds ?? null }).then((r) => r.data);
 
 /** Open a PDF of the comparison in a new tab (the session cookie goes with the request). */
 export async function openPdf(path: string) {
