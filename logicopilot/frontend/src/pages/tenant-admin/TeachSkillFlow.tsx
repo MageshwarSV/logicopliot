@@ -771,7 +771,7 @@ export function TeachSkillFlow({ skill, head, onClose, onDone }: {
             </label>
             <button type="button" className={btnPrimary} disabled={!saved || !!working || sig !== savedSig} onClick={() => void send()}>
               <Icon name="check" className="h-4 w-4" />{working === "send" ? "Sending…" : head ? "Send for approval" : "Send to my admin"}</button>
-            <button type="button" className={btn} disabled={!!working} onClick={() => onDone(false)}><Icon name="doc" className="h-4 w-4" />Save for later</button>
+            {/* No "Save for later": the drafts piles (Created by Your Team) left the menu on 13 Dec 2026 - send it or throw it away. */}
             <button type="button" className="inline-flex items-center gap-2 px-2 text-sm font-semibold text-slate-600 hover:text-rose-600 disabled:opacity-50 dark:text-slate-300" disabled={!!working} onClick={() => void drop()}>
               <Icon name="trash" className="h-4 w-4" />{saved && !editing ? "Throw away" : "Cancel"}</button>
           </div>

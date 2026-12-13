@@ -97,11 +97,14 @@ A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a
    value, and whether it is used **always** or **only when the documents leave it empty**.
 4. **Review & Apply** - the skill is saved and tested on the recent jobs at once; then *Send for
    approval* (Tenant Admin) or *Send to my admin* (operator). The Cargora team approves last.
-The Skills menu: **Teach Cargora**; **Skill Review** - *Learned by Cargora* (from the ERP) and
-*Created by Your Team*; **Waiting for Approval**; **Live Skills** - a table (last used, jobs, status)
+The Skills menu (13 Dec 2026): **Teach** - *Teach Cargora* and *Fixed value skills* (see the Fixed value
+skills page; moved here from Master Data); **Skill Review** - *Suggestions* (fixed values learnt from the
+checklist comparisons); **Waiting for Approval**; **Live Skills** - a table (last used, jobs, status)
 with tiles and filters: All Companies (Cargora's own), Your Company, Shipment Type, One Client; **Learn from
-checklists** - Skills from Checklists (below); **Fixed values** -
-*Fixed value skills* and *Suggestions* (see the Fixed value skills page; moved here from Master Data 13 Dec 2026).
+checklists** - Skills from Checklists (below). The *Learned by Cargora* and *Created by Your Team* piles were
+removed from the menu (old links open Suggestions); their drafts stay in the database, unused. Teaching ends with
+*Send for approval* or *Throw away* - there is no "Save for later" any more, and the menu count shows only what
+the team sent on.
 Skill Studio has the same screen for every customer under Skills > *Fixed value skills*, and an Overview tile.
 Whether approved skills fill new jobs is switched only by the Cargora team (Skill Studio > Apply to
 jobs); customers do not see that switch. Opening Skills lands on Teach Cargora; its first page is always the

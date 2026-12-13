@@ -199,10 +199,10 @@ def my_skills_allowed(db: Session = Depends(get_db), user: User = Depends(_reade
         return {"allowed": False, "to_check": 0, "news": 0, "checklist": checklist}
     n = 0
     if user.role == TENANT_ADMIN:
+        # what the team sent on (Waiting for Approval). Drafts are not counted: the Skill Review piles
+        # (Learned by Cargora / Created by Your Team) left the menu on 13 Dec 2026.
         n = db.query(SkillRequest).filter(SkillRequest.tenant_id == t.id, SkillRequest.status == "pending",
                                           SkillRequest.stage == "company").count()
-        n += db.query(SkillRule).filter(SkillRule.tenant_id == t.id, SkillRule.status.in_(["draft", "paused"]),
-                                        SkillRule.taught_by_name == _learned_by()).count()
     return {"allowed": True, "to_check": n, "news": _unseen(db, t, user).count(), "checklist": checklist}
 
 
@@ -231,12 +231,6 @@ def my_requests_seen(db: Session = Depends(get_db), user: User = Depends(_reader
         n += 1
     db.commit()
     return {"seen": n}
-
-
-def _learned_by() -> str:
-    from app.core.erp_learning_suggest import LEARNED_BY
-
-    return LEARNED_BY
 
 
 @router.get("")
