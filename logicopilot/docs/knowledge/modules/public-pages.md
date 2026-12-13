@@ -42,6 +42,10 @@ go-live in 7 days, security, pricing and the 4S story. Its Book a demo buttons g
 - The hero fits exactly one screen at 100% zoom on laptops and desktops (1024 px wide and up): when the
   window is shorter than the hero, `useFitToScreen` in HomePage.tsx zooms the whole hero down - same layout,
   nothing cut, no scrolling. Phones and tablets scroll normally.
+- Every other section fits one laptop screen too (1470 x 760 checked): the page is up to 96rem wide, the
+  before / after tables use compact rows, and each table is its own section (before / after, Cargora AI
+  Intelligence `#smart`, product description, advanced features). "From individual knowledge to company
+  intelligence" is its own band after Skills. Keep a new section under one screen's height.
 - Since 12 Dec 2026 the before / after, Cargora AI Intelligence (smart checks), product description, advanced
   features, Skills and Business Impact sections follow the brand slides: navy headings with the key words in
   blue and an orange underline, each before / after table with an icon per row, tinted Before (rose) and
