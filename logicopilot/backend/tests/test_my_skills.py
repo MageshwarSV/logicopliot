@@ -49,7 +49,7 @@ def test_nothing_until_the_saas_admin_switches_it_on(client, db_session):
     login(client, users[SUPER_ADMIN])
     assert client.put(f"/api/v1/skills/apply/{t.id}", json={"kind": "customer", "enabled": True}).json()["enabled"] is True
     login(client, users[TENANT_ADMIN])
-    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": True, "to_check": 1, "news": 0, "checklist": False}   # the learned draft
+    assert client.get("/api/v1/my-skills/allowed").json() == {"allowed": True, "to_check": 0, "news": 0, "checklist": False}   # drafts are not counted
 
 
 def test_tenant_admin_tests_and_sends_cargora_approves(client, db_session):
@@ -85,7 +85,7 @@ def test_operator_sends_to_the_tenant_admin_first(client, db_session):
     login(client, users[SUPER_ADMIN])
     assert all(x["rule_id"] != mine["id"] for x in client.get("/api/v1/skills/requests").json()["requests"])  # not yet
     login(client, users[TENANT_ADMIN])
-    assert client.get("/api/v1/my-skills/allowed").json()["to_check"] == 2       # the team's + the learned draft
+    assert client.get("/api/v1/my-skills/allowed").json()["to_check"] == 1       # the team's request (drafts are not counted)
     req = out["waiting"]["id"]
     assert client.post(f"/api/v1/my-skills/requests/{req}/forward", json={"note": "agreed"}).json()["stage"] == "cargora"
     assert _decide(client, users, mine["id"], approve=False)["status"] == "rejected"

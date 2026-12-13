@@ -610,7 +610,7 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
     } catch (e) { setError(errText(e)); } finally { setBusy(null); }
   }
   const openSkill = (k: NonNullable<api.SkillSuggestion["skill"]>) =>
-    navigate(k.kind === "fixed" ? `/my-skills/fixed?open=${encodeURIComponent(k.id)}` : "/my-skills/todo/team");
+    navigate(k.kind === "fixed" ? `/my-skills/fixed?open=${encodeURIComponent(k.id)}` : "/my-skills/fixed");
 
   const card = (x: api.SkillSuggestion, held = false) => (
     <div key={x.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 md:flex-row md:items-start md:justify-between">

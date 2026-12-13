@@ -14,8 +14,8 @@ loading is always INMAA for this client" and "IGST_LevyNotn is always 50/2017 fo
 at Chennai". A fixed value skill writes that knowledge down once. Cargora then fills the value
 on every job the skill covers, so nobody types it again.
 
-Find it in **Skills > Fixed values > Fixed value skills** (Tenant Admin and Manager; *Suggestions* is
-the second item) and in **Skill Studio > Skills > Fixed value skills** (SaaS Admin, every customer).
+Find it in **Skills > Teach > Fixed value skills** (Tenant Admin and Manager; its *Suggestions* are
+**Skills > Skill Review > Suggestions**) and in **Skill Studio > Skills > Fixed value skills** (SaaS Admin, every customer).
 It moved there from Master Data on 13 Dec 2026; the old links open the new place. It works whether
 or not the rest of Skills is switched on for the customer.
 

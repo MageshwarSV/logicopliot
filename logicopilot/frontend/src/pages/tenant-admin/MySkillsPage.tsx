@@ -180,12 +180,9 @@ export function MySkillsPage() {
   const rules = useMemo(() => data?.rules || [], [data]);
   // The apply switch is the Cargora team's (SaaS Admin) only: an old /my-skills/use link opens Teach Cargora.
   useEffect(() => { if (view === "use") navigate("/my-skills/teach", { replace: true }); }, [view, navigate]);
-  // /my-skills/todo (old links, the To check count) opens a Skill Review pile: Cargora's if it has any, else the team's.
-  useEffect(() => {
-    if (view !== "todo" || rev || !data) return;
-    const learnedWaiting = (data.rules || []).some((r) => tabOf(r) === "todo" && revOf(r) === "learned");
-    navigate(`/my-skills/todo/${learnedWaiting ? "learned" : "team"}`, { replace: true });
-  }, [view, rev, data, navigate]);
+  // The Skill Review piles (Learned by Cargora / Created by Your Team) left the menu on 13 Dec 2026 - user
+  // decision: Skill Review is the fixed value Suggestions now. Old /my-skills/todo links open those.
+  useEffect(() => { if (view === "todo") navigate("/my-skills/fixed/ideas", { replace: true }); }, [view, navigate]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
   const liveAll = rules.filter((r) => tabOf(r) === "live");
@@ -264,14 +261,15 @@ export function MySkillsPage() {
        ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
 
   const menu: { group: string; items: MenuItem[] }[] = [
-    ...(maker ? [{ group: "Teach", items: [["teach", "Teach Cargora", "🎙"] as MenuItem] }] : [{ group: "", items: [["overview", "Overview", "🏠"] as MenuItem] }]),
-    { group: "Skill Review", items: REVS.map((r) => ["todo", r.label, r.icon, r.key] as MenuItem) },
+    // 13 Dec 2026 (user decision): Fixed value skills under Teach; Skill Review = the fixed value Suggestions
+    // (learnt from the checklist comparisons). The Learned by Cargora / Created by Your Team piles are gone.
+    ...(maker ? [{ group: "Teach", items: [["teach", "Teach Cargora", "🎙"], ["fixed", "Fixed value skills", "📌"]] as MenuItem[] }]
+      : [{ group: "", items: [["overview", "Overview", "🏠"], ["fixed", "Fixed value skills", "📌"]] as MenuItem[] }]),
+    { group: "Skill Review", items: [["fixed", "Suggestions", "💡", "ideas"]] },
     { group: "Waiting for Approval", items: [["waiting", "Waiting for Approval", "⏳"]] },
     { group: "Live Skills", items: [["live", "All Live Skills", "✅"], ...CATS.map((c) => ["live", c.label, c.icon, c.key] as MenuItem)] },
     // Its own SaaS Admin switch (Tenant.checklist_skills_enabled) - shown only when it is on.
     ...(checklistOn ? [{ group: "Learn from checklists", items: [["checklists", "Skills from Checklists", "📋"] as MenuItem] }] : []),
-    // One field = one value, by Shipment Type / branch / client: approved = live at once (no Cargora approval).
-    { group: "Fixed values", items: [["fixed", "Fixed value skills", "📌"], ["fixed", "Suggestions", "💡", "ideas"]] },
     // Unused Skills / Requests are off the menu, and "Apply skills to new jobs" is the Cargora team's switch
     // only (Skill Studio > Apply to jobs) - user decision 2026-12-05.
   ];
@@ -367,8 +365,8 @@ export function MySkillsPage() {
             )}
 
             {view === "teach" && (maker ? <TeachSkillFlow key={editing && editing !== "new" ? editing.id : "new"} skill={editing && editing !== "new" ? editing : null} head={head}
-              onClose={() => { setEditing(null); setTab("todo", "team"); void load(); }}
-              onDone={(sent) => { setEditing(null); if (sent) setTab("waiting"); else setTab("todo", "team"); void load(); }} />
+              onClose={() => { setEditing(null); setTab("teach"); void load(); }}
+              onDone={(sent) => { setEditing(null); setTab(sent ? "waiting" : "teach"); void load(); }} />
               : <p className="text-sm text-slate-400">Your Tenant Admin and operators teach skills.</p>)}
 
             {view === "live" && (
