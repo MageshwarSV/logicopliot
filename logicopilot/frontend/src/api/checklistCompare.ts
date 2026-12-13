@@ -78,6 +78,25 @@ export const downloadLatest = (id: string, batchJobIds?: string[]) =>
 export const compareBatch = (id: string, batchJobIds?: string[]) =>
   apiClient.post<Batch>(`${B}/batches/${id}/compare`, { batch_job_ids: batchJobIds ?? null }).then((r) => r.data);
 
+/** Step 4: a suggested skill - this field should be this value (for this client), with its evidence. */
+export interface SkillSuggestion {
+  id: string; field: string; label: string; value: string; party: string; template_id: string; stream: string; branch: string;
+  jobs_agree: number; jobs_shown: number; jobs_changed: number; sent_before: string[];
+  examples: { job: string; sent: string; checklist: string }[];
+  /** A skill already made for it (its status in Skills), or null. */
+  skill: { id: string; status: string; title: string } | null;
+  why?: string;
+}
+export interface ByHand { field: string; label: string; sheet: string; jobs: number; why: string;
+  examples: { job: string; line?: number | null; sent: string; checklist: string }[] }
+export interface Suggestions {
+  suggested: SkillSuggestion[]; held: SkillSuggestion[]; never: SkillSuggestion[]; by_hand: ByHand[];
+  jobs: number; skills_on: boolean;
+}
+export const getSuggestions = (id: string) => apiClient.get<Suggestions>(`${B}/batches/${id}/suggestions`).then((r) => r.data);
+export const makeDraft = (id: string, sid: string) =>
+  apiClient.post<{ rule_id: string; existing: boolean; suggestions: Suggestions }>(`${B}/batches/${id}/suggestions/${sid}/draft`).then((r) => r.data);
+
 /** Open a PDF of the comparison in a new tab (the session cookie goes with the request). */
 export async function openPdf(path: string) {
   const r = await apiClient.get(`${B}${path}`, { responseType: "blob" });

@@ -391,3 +391,76 @@ def test_compare_failure_is_kept_per_job(db_session, world, monkeypatch):
     db_session.commit()
     cr.compare_row(db_session, row)
     assert row.diff["state"] == "failed" and "No latest checklist" in row.compare_error
+
+
+# ---- step 4: suggested skills (app/core/checklist_suggest.py) ----
+
+def _compared(db_session, t, g, specs, *, client="", days_apart=5):
+    """A comparison whose jobs are compared: specs = [(job_no, sent {field: v}, checklist {field: v})]."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.core import checklist_read as cr
+    from app.models.checklist_compare import ChecklistBatch
+
+    b = ChecklistBatch(tenant_id=t.id, name="Air Import · Juniper", stream="Air Import", client=client, status="compared")
+    db_session.add(b)
+    db_session.flush()
+    cat = {"job": [{"field": f, "label": f, "column": ""} for f in specs[0][1]], "lines": {}}
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for i, (no, sent, seen) in enumerate(specs):
+        j = Job(tenant_id=t.id, group_id=g.id, reference=no, status="completed", erp_captured={"ERP_Job_No": {"value": no}},
+                erp_submitted_at=start + timedelta(days=i * days_apart))
+        db_session.add(j)
+        db_session.flush()
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="ERP Consignee Name",
+                                     extracted_value="JUNIPER NETWORKS SOLUTION INDIA PRIVATE LIMITED"))
+        read = cr.clean_read({"job": seen}, cat)
+        items = cr.differences({"job": sent}, read, cat)
+        db_session.add(ChecklistBatchJob(batch_id=b.id, job_id=j.id, erp_job_no=no, before_data={"job": sent}, after_data=read,
+                                         diff={"state": "done", "items": items, "counts": cr.counts(items)}))
+    db_session.commit()
+    return b
+
+
+SPECS = [(f"BLR/AI/42{n}/26-27",
+          {"Incoterms": "FOB", "Exchange Rate": "93.70", "BE Date": "10-Dec-2026", "Port Code": "INBLR4"},
+          {"Incoterms": "CIF", "Exchange Rate": rate, "BE Date": "11-Dec-2026", "Port Code": "INBLR4"})
+         for n, rate in (("29", "93.80"), ("30", "94.10"), ("31", "92.55"))]
+
+
+def test_suggests_one_value_the_team_set_and_explains_the_rest(db_session, world):
+    from app.core import checklist_suggest as cs
+
+    t, g, _ = world
+    s = cs.suggestions(db_session, _compared(db_session, t, g, SPECS))
+    assert [(x["field"], x["value"], x["jobs_agree"], x["jobs_shown"]) for x in s["suggested"]] == [("Incoterms", "CIF", 3, 3)]
+    assert s["suggested"][0]["party"] == "JUNIPER NETWORKS SOLUTION INDIA PRIVATE LIMITED"   # every job is one client
+    assert [x["field"] for x in s["never"]] == ["BE Date"]                                  # a date: never a skill
+    assert [x["field"] for x in s["by_hand"]] == ["Exchange Rate"]                          # a different value each job
+    assert s["held"] == []
+
+
+def test_one_shipment_is_held_and_a_draft_is_made_once(client, db_session, world):
+    from app.models.skill import SkillNote, SkillRule
+
+    t, g, jobs = world
+    t.skills_customer_access = True
+    make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
+    make_user(db_session, role=OPERATOR, email="op@4s.example.com", tenant=t)
+    db_session.commit()
+    b = _compared(db_session, t, g, SPECS, days_apart=0)          # all sent the same day: most likely one flight
+    assert login(client, "op@4s.example.com").status_code == 200
+    s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
+    assert s["suggested"] == [] and [x["field"] for x in s["held"]] == ["Incoterms"] and s["skills_on"] is True
+    sid = s["held"][0]["id"]
+    r = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()
+    rule = db_session.get(SkillRule, r["rule_id"])
+    assert r["existing"] is False and rule.status == "draft" and rule.then == {"field": "Incoterms", "value": "CIF"}
+    assert rule.tenant_id == t.id and rule.template_id == g.id and rule.taught_by_name
+    assert db_session.get(SkillNote, rule.note_id).source == "checklist"
+    # the suggestion now shows its draft, and pressing again makes no second one
+    assert r["suggestions"]["held"][0]["skill"]["status"] == "draft"
+    again = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()
+    assert again == {**again, "rule_id": rule.id, "existing": True}
+    assert db_session.query(SkillRule).filter(SkillRule.job_field == "Incoterms").count() == 1
+    assert client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/nope/draft").status_code == 400

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import axios from "axios";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Download, FileSearch, FileText, GitCompare, Loader2, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Download, FileSearch, FileText, GitCompare, Lightbulb, Loader2, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -12,6 +12,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as api from "../../api/checklistCompare";
+import { useAuth } from "../../auth/useAuth";
 
 /** Acquire skills from checklist comparison (manual, Dec 2026). /checklist-skills = the comparisons made;
  *  /checklist-skills/new = pick a shipment type, client, branch and dates, then the jobs; /checklist-skills/:id =
@@ -345,6 +346,7 @@ function BatchView({ id }: { id: string }) {
         setB(await api.compareBatch(id, ids));
         setNotice("Comparing. The AI reads each checklist - about half a minute a job. This page refreshes by itself.");
       })} />
+      {b.compared > 0 && <SuggestionsCard id={id} compared={b.compared} comparing={comparing} />}
     </div>
   );
 }
@@ -459,6 +461,105 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
             </div>);
         })}
       </div>
+    </Card>
+  );
+}
+
+const SKILL_STATUS: Record<string, { label: string; tone: "slate" | "amber" | "emerald" | "rose" | "violet" }> = {
+  draft: { label: "Draft in Skills", tone: "amber" }, approved: { label: "Live skill", tone: "emerald" },
+  paused: { label: "Paused skill", tone: "violet" }, retired: { label: "Retired before", tone: "slate" },
+};
+
+/** Step 4: what the compared jobs suggest. Make draft skill adds a draft to the company's Skills - testing it, the
+ *  Tenant Admin's review and the Cargora team's approval follow there (step 5). Nothing changes on any job. */
+function SuggestionsCard({ id, compared, comparing }: { id: string; compared: number; comparing: boolean }) {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [s, setS] = useState<api.Suggestions | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [made, setMade] = useState<string | null>(null);
+  useEffect(() => { if (!comparing) api.getSuggestions(id).then(setS).catch((e) => setError(errText(e))); }, [id, compared, comparing]);
+  const canOpenSkills = user?.role === "tenant_admin" || user?.role === "manager";
+
+  async function draft(sid: string) {
+    setBusy(sid); setError(null);
+    try {
+      const r = await api.makeDraft(id, sid);
+      setS(r.suggestions);
+      setMade(r.existing ? "That skill was already made - see it in Skills." : canOpenSkills
+        ? "Draft skill made. Test it and send it for approval in Skills."
+        : "Draft skill made. Your Tenant Admin tests it and sends it to the Cargora team for approval.");
+    } catch (e) { setError(errText(e)); } finally { setBusy(null); }
+  }
+
+  const card = (x: api.SkillSuggestion, held = false) => (
+    <div key={x.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 md:flex-row md:items-start md:justify-between">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-ink">{x.label} should be <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-800">{x.value}</span></p>
+        <p className="mt-1 text-sm text-slate-600">
+          For {x.party || `every client of ${x.stream}`}. On {x.jobs_agree} of {x.jobs_shown} checklists it was {x.value}; the team changed
+          what Cargora sent on {x.jobs_changed} (Cargora had sent: {x.sent_before.join(", ")}).
+        </p>
+        {held && x.why && <p className="mt-1 text-xs text-amber-700">{x.why}</p>}
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+          {x.examples.map((e) => (
+            <span key={e.job} className="flex items-center gap-1.5 text-xs text-slate-500">{e.job}:
+              <span className="text-slate-700">{e.sent || "(empty)"}</span><ArrowRight className="h-3 w-3" /><span className="font-medium text-emerald-800">{e.checklist}</span></span>))}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {x.skill
+          ? <>
+              <Pill tone={(SKILL_STATUS[x.skill.status] ?? SKILL_STATUS.draft).tone}>{(SKILL_STATUS[x.skill.status] ?? { label: x.skill.status }).label}</Pill>
+              {canOpenSkills && <Button size="sm" variant="ghost" onClick={() => navigate("/my-skills")}>Open Skills</Button>}
+            </>
+          : <Button size="sm" variant={held ? "secondary" : "primary"} isLoading={busy === x.id} onClick={() => draft(x.id)}>
+              <Plus className="h-4 w-4" /> {held ? "Make draft anyway" : "Make draft skill"}</Button>}
+      </div>
+    </div>);
+
+  return (
+    <Card className="p-5">
+      <SectionHeading title={`Suggested skills${s ? ` (${s.suggested.length})` : ""}`} icon={<Lightbulb />} />
+      <p className="mb-4 text-sm text-slate-600">
+        A field becomes a suggestion when most compared jobs end with the same value on the checklist and the team changed what Cargora sent.
+        Make draft skill adds it to your Skills as a draft - it is tested, reviewed by your Tenant Admin and approved by the Cargora team
+        before it fills any job.
+      </p>
+      {error && <Alert>{error}</Alert>}
+      {made && <p className="mb-3 rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{made}</p>}
+      {s && !s.skills_on && <Alert>Skills are not switched on for your company yet - drafts are kept, and can be tested once the Cargora team switches Skills on.</Alert>}
+      {!s ? <p className="text-sm text-slate-500">{comparing ? "Waiting for the comparison to finish…" : "Loading…"}</p> : (
+        <div className="flex flex-col gap-4">
+          {s.suggested.length ? <div className="flex flex-col gap-3">{s.suggested.map((x) => card(x))}</div>
+            : <EmptyState icon={<Lightbulb className="h-6 w-6" />} title="No suggestion yet"
+                text={`No field ends with one value on most of the ${s.jobs} compared jobs. Compare more jobs of the same client and shipment type.`} />}
+          {s.held.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-ink">Held - most likely one shipment ({s.held.length})</h3>
+              {s.held.map((x) => card(x, true))}
+            </div>)}
+          {s.by_hand.length > 0 && (
+            <details className="rounded-xl border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-600">Changed, but no one value to teach ({s.by_hand.length})</summary>
+              <div className="mt-3 flex flex-col gap-2">
+                {s.by_hand.map((h) => (
+                  <div key={`${h.sheet}|${h.field}`} className="border-t border-slate-100 pt-2 text-sm first:border-t-0 first:pt-0">
+                    <p className="font-medium text-ink">{h.label}{h.sheet ? <span className="ml-1 text-xs text-slate-500">({h.sheet})</span> : null}
+                      <span className="ml-2 text-xs font-normal text-slate-500">{h.jobs} job{h.jobs === 1 ? "" : "s"} · {h.why}</span></p>
+                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                      {h.examples.map((e, i) => (
+                        <span key={`${e.job}-${i}`} className="flex items-center gap-1.5 text-xs text-slate-500">{e.job}{e.line ? ` line ${e.line}` : ""}:
+                          <span className="text-slate-700">{e.sent || "(empty)"}</span><ArrowRight className="h-3 w-3" /><span className="font-medium text-ink">{e.checklist || "(empty)"}</span></span>))}
+                    </div>
+                  </div>))}
+                <p className="text-xs text-slate-500">These need a person: teach the rule behind them in Skills &gt; Teach.</p>
+              </div>
+            </details>)}
+          {s.never.length > 0 && (
+            <p className="text-xs text-slate-500">Never a skill: {s.never.map((x) => `${x.label} (${x.why})`).join(" · ")}</p>)}
+        </div>)}
     </Card>
   );
 }
