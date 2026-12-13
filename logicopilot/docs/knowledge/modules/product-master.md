@@ -50,8 +50,8 @@ Rollback at any time = set the switch back to Off; the dump files and their look
 |---|---|---|
 | 1 | Foundation: tables, duty types, the switch (Off / Shadow), change history | Built |
 | 2 | Duty Types and Notifications lists (Super Admin page) | Built |
-| 3 | Copy the existing dumps in + upload with column mapping; re-sync while the dump is still in use | Next |
-| 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | |
+| 3 | Copy the existing dumps in + upload with column mapping; re-sync while the dump is still in use | Built |
+| 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | Next |
 | 5 | Lookup engine (same match order as the dump) | |
 | 6 | Output mapping per Shipment Type | |
 | 7 | Shadow comparison against past jobs and checklists | |
@@ -75,6 +75,26 @@ Super Admin > Platform Master Data > **Duty Notifications** keeps the two global
   no., flag, type), order, in use or switched off. Add a new duty here; the code never changes.
 
 No job reads these lists yet.
+
+## Loading products in (Super Admin > Product Master setup)
+Pick the company. The page shows its product counts, each Shipment Type's **CTH dump**, and every load.
+
+- **Copy / Re-sync a dump**: reads the dump file (never changes it) with the same columns and spelling
+  rules the job lookup uses. A product is one row per importer + part code + description, so a part
+  listed under two CTHs (told apart by description) stays two products. Dumps have no importer column:
+  their products are company-wide. A product in both the Air and Sea dump is one product.
+  "Dump changed" shows when the file was replaced or edited since the last copy - press Re-sync.
+- **Upload product file**: any Excel / CSV. Pick which column is the part code, description, CTH,
+  General Description, End Use, importer (a guess is filled in; a layout mapped before is remembered).
+  Optionally one importer for the whole file - those products become importer-specific.
+- **Always counted first**: New / Changed / Already the same / Conflicts / Switched off / Skipped /
+  Repeated, with the first rows of each. Nothing is loaded until **Load into Product Master**.
+- **Conflicts are never overwritten quietly**: a product that already has another CTH from another
+  source keeps it and is listed. A re-sync changes only products that dump alone brought in and nobody
+  edited; an upload changes them only when "Take the file's CTH" is chosen.
+- **Re-sync switches off, never deletes**: a product only this dump had, now gone from it, becomes
+  inactive. If the dump is changed between counting and loading, the load stops - count again.
+- Rows without an 8-digit CTH, or with neither part code nor description, are skipped and listed.
 
 ## Settings
 - Super Admin: the switch per company and Shipment Type (Off / Shadow for now).

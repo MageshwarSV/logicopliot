@@ -29,6 +29,8 @@ export const superAdminFeatures = [
   { path: "/super-admin/customs-tariff", navLabel: "Indian Customs Tariff (ICEGATE)", group: "Platform Master Data", order: 5.4 },
   // Duty Types + government Notifications - the global lists the Product Master is checked against.
   { path: "/super-admin/duty-notifications", navLabel: "Duty Notifications", group: "Platform Master Data", order: 5.42 },
+  // Each company's Product Master: copy the CTH dumps in (read only), upload product files with a mapping.
+  { path: "/super-admin/product-master", navLabel: "Product Master setup", group: "Platform Master Data", order: 5.43 },
   // "For these jobs, this field is always this value" - every customer's, the trade-level ones, and the
   // final approval of what a customer approved (app/core/fixed_value_skills.py).
   { path: "/super-admin/fixed-value-skills", navLabel: "Fixed value skills", group: "Platform Master Data", order: 5.45 },

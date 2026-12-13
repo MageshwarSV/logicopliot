@@ -90,6 +90,9 @@ class Product(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="")              # dump | checklist | operator | manual
     source_ref: Mapped[str] = mapped_column(String(255), nullable=False, default="")         # e.g. the dump file name
+    # Every file the row is in: "dump:<group_id>" (a Shipment Type's CTH dump), "upload:<import id>".
+    # A dump re-sync only changes or switches off rows that dump alone owns.
+    sources: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
@@ -186,3 +189,42 @@ class ProductMasterChange(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     by_role: Mapped[str] = mapped_column(String(30), nullable=False, default="")
     reviewed_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class ProductImport(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One load into a company's Product Master: a copy / re-sync of a Shipment Type's CTH dump
+    (kind "dump", read only - the dump file is never changed) or an uploaded product file (kind
+    "upload", with its column mapping). Always previewed first, then applied.
+    status: reading -> ready (preview counted) -> applying -> done | failed"""
+
+    __tablename__ = "product_imports"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)                            # dump | upload
+    group_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)      # the dump's Shipment Type
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    stored_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")        # an upload's saved copy
+    dump_stamp: Mapped[str] = mapped_column(String(100), nullable=False, default="")         # the dump file's size + time
+    headers: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    mapping: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)                # field -> column heading
+    options: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)                # importer, on_conflict
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="reading", index=True)
+    counts: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    samples: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)                # a few rows per outcome
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    applied_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class ProductColumnMapping(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A saved column mapping for one file layout (its headings), so the next upload of the same
+    layout is mapped in one click."""
+
+    __tablename__ = "product_column_mappings"
+    __table_args__ = (UniqueConstraint("tenant_id", "signature", name="uq_product_column_mappings_sig"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    signature: Mapped[str] = mapped_column(String(64), nullable=False)
+    headers: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    mapping: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
