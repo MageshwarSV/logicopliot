@@ -135,3 +135,52 @@ def test_date_window_is_india_calendar_days():
     since, until = _window(date(2026, 11, 23), date(2026, 11, 23))
     assert since.isoformat() == "2026-11-23T00:00:00+05:30"
     assert until.isoformat() == "2026-11-24T00:00:00+05:30"
+
+
+# ---- Empty at extraction / Changed in the ERP (app/core/extraction_signals.py) ----
+
+def test_empty_at_extraction_counts_blanks_nobody_fixed_and_flags_always_empty(db_session):
+    from app.core import extraction_signals as es
+
+    tenant = make_tenant(db_session)
+    group, tdoc, fvs = _setup(db_session, tenant, n_jobs=6)
+    for i, fv in enumerate(fvs):
+        fv.extracted_value = "" if i < 4 else fv.extracted_value     # blank on 4 of 6 jobs
+        if i == 0:
+            fv.corrected_value = "95999"                              # a person filled one of them
+        db_session.add(JobFieldValue(tenant_id=tenant.id, job_id=fv.job_id, template_document_id=tdoc.id,
+                                     label_name="IGM No", extracted_value=None))     # never on the documents
+        if i < 3:
+            db_session.get(Job, fv.job_id).auto_erp_submitted = True
+    db_session.commit()
+    s = es.empty_summary(db_session, min_jobs=3)
+    got = {f["label_name"]: f for f in s["fields"]}
+    hbl = got["HBL No"]
+    assert (hbl["jobs_with_field"], hbl["jobs_empty"], hbl["still_empty"], hbl["filled_by_person"], hbl["always_empty"]) == (6, 4, 3, 1, False)
+    assert got["IGM No"]["always_empty"] is True and s["fields"][-1]["label_name"] == "IGM No"     # listed apart, last
+    # only the jobs sent to the ERP without review
+    auto = {f["label_name"]: f for f in es.empty_summary(db_session, min_jobs=1, auto_only=True)["fields"]}
+    assert auto["HBL No"]["jobs_with_field"] == 3 and auto["HBL No"]["jobs_empty"] == 3
+    jobs = es.empty_jobs(db_session, group_id=group.id, label_name="HBL No", template_document_id=tdoc.id)
+    assert jobs["jobs"] == 4 and {r["final_value"] for r in jobs["lines"]} == {"", "95999"}
+    assert [t["name"] for t in es.templates(db_session)] == ["Air import"]
+
+
+def test_changed_in_the_erp_counts_team_changes_after_the_erp(db_session):
+    from app.core import extraction_signals as es
+    from app.models.erp_learning import ErpCorrection
+
+    tenant = make_tenant(db_session)
+    group, tdoc, fvs = _setup(db_session, tenant, n_jobs=4)
+    for i, fv in enumerate(fvs):
+        c = dict(tenant_id=tenant.id, job_id=fv.job_id, template_id=group.id, nature="business")
+        db_session.add(ErpCorrection(**c, job_field="HBL No", sent_value=f"9567{i}", final_value=f"9AN567{i}", kind="changed"))
+        db_session.add(ErpCorrection(**c, job_field="IsHSS", sent_value="N", final_value="", kind="removed"))
+        db_session.add(ErpCorrection(**c, job_field="ITEMS|CVD_Rate", sent_value="", final_value="0.00", kind="added"))
+        db_session.add(ErpCorrection(**{**c, "nature": "format"}, job_field="Gross Wt", sent_value="8", final_value="8.000", kind="changed"))
+    db_session.commit()
+    s = es.erp_summary(db_session, min_jobs=3)
+    assert s["jobs_learned"] == 4
+    assert [(f["label_name"], f["jobs_changed"], f["change_rate"], f["document"], f["template_document_id"] == tdoc.id)
+            for f in s["fields"]] == [("HBL No", 4, 100.0, "Air Waybill", True)]
+    assert s["fields"][0]["examples"][0]["sent"].startswith("9567")

@@ -96,6 +96,68 @@ export async function getEdits(field: CorrectedField, range: DateRange, tenant_i
   return data;
 }
 
+// ---------------------------------------------------------------- Empty at extraction / Changed in the ERP
+
+export interface TemplateOption { id: string; name: string; tenant: string; jobs: number }
+
+export async function getTemplates(tenant_id?: string): Promise<TemplateOption[]> {
+  const { data } = await apiClient.get<TemplateOption[]>("/extraction-corrections/templates", { params: clean({ tenant_id }) });
+  return data;
+}
+
+export interface SignalFilters extends DateRange {
+  min_jobs: number;
+  tenant_id?: string;
+  group_id?: string;
+  include_operator_fields?: boolean;
+  /** Only jobs sent to the ERP without review (Auto ERP Submission). */
+  auto_only?: boolean;
+}
+
+/** A field the AI left blank: on how many jobs (created in the period), and whether a person filled it later.
+ *  always_empty = blank on (nearly) every job - most likely not printed on the documents at all. */
+export interface EmptyField {
+  group_id: string; template_document_id: string | null; label_name: string; template: string; document: string;
+  tenant: string; jobs_with_field: number; jobs_empty: number; empty_rate: number; still_empty: number;
+  filled_by_person: number; lines_empty: number; lines: number; always_empty: boolean;
+}
+export interface EmptySummary { fields: EmptyField[]; jobs: number; min_jobs: number }
+
+export async function getEmpty(filters: SignalFilters): Promise<EmptySummary> {
+  const { data } = await apiClient.get<EmptySummary>("/extraction-corrections/empty", { params: clean(filters) });
+  return data;
+}
+
+export interface EmptyJobLine {
+  job_id: string; job_reference: string; created_at: string | null; auto: boolean; erp_status: string;
+  row_index: number | null; final_value: string;
+}
+export interface EmptyJobs { lines: EmptyJobLine[]; jobs: number; total_lines: number }
+
+export async function getEmptyJobs(field: { group_id: string; label_name: string; template_document_id: string | null },
+  range: DateRange, tenant_id?: string, auto_only?: boolean): Promise<EmptyJobs> {
+  const { data } = await apiClient.get<EmptyJobs>("/extraction-corrections/empty-jobs", {
+    params: clean({ group_id: field.group_id, label_name: field.label_name,
+      template_document_id: field.template_document_id ?? undefined, ...range, tenant_id, auto_only }),
+  });
+  return data;
+}
+
+/** A field the team changed after Cargora's value reached the ERP (learning from ERP, checklist comparisons). */
+export interface ErpChangedField {
+  group_id: string; template_document_id: string | null; label_name: string; template: string; document: string;
+  in_template: boolean; tenant: string; jobs_changed: number; jobs_learned: number; change_rate: number | null;
+  changed: number; added: number; removed: number; sources: ("erp" | "checklist")[];
+  examples: { job_reference: string; sent: string; final: string; source: "erp" | "checklist" }[];
+  last_seen: string | null;
+}
+export interface ErpChangedSummary { fields: ErpChangedField[]; jobs: number; jobs_learned: number; min_jobs: number }
+
+export async function getErpChanges(filters: SignalFilters): Promise<ErpChangedSummary> {
+  const { data } = await apiClient.get<ErpChangedSummary>("/extraction-corrections/erp-changes", { params: clean(filters) });
+  return data;
+}
+
 // ---------------------------------------------------------------- Fix (prompt editor)
 
 export interface PromptHistoryItem {
