@@ -321,3 +321,66 @@ export async function notificationsUsed() {
 export async function replaceNotification(body: { from_number: string; to_number: string; duty_type: string; new_serial: string; effective_from: string; apply: boolean }) {
   return (await apiClient.post<ReplaceResult>(`${MY}/duties/replace`, body)).data;
 }
+
+// ---------------------------------------------------------------- phase 5: the lookup engine (Super Admin)
+
+export interface LineDuty {
+  notification: string;
+  serial: string;
+  [key: string]: unknown;
+}
+export interface LineAnswer {
+  cth: string;
+  matched_on: string;
+  scope: "importer" | "company" | "";
+  product_id: string | null;
+  duties: Record<string, LineDuty>;
+}
+export interface TryResult {
+  new: LineAnswer;
+  old: { ready: boolean; cth?: string; matched_on?: string } | null;
+  product: { part_code: string; description: string; importer: string; verified: boolean } | null;
+}
+export interface TryLineIn {
+  tenant_id: string;
+  group_id?: string;
+  part_code?: string;
+  description?: string;
+  importer?: string;
+  origin?: string;
+  on?: string;
+}
+export type CheckOutcome = "same" | "different" | "new_only" | "old_only" | "none";
+export interface CheckSample {
+  row: number;
+  part_code: string;
+  description: string;
+  old: string;
+  old_on: string;
+  new: string;
+  new_on: string;
+}
+export interface LookupCheck {
+  id: string;
+  group_id: string;
+  status: "running" | "done" | "failed";
+  counts: Partial<Record<CheckOutcome | "rows", number>>;
+  samples?: Partial<Record<CheckOutcome, CheckSample[]>>;
+  error: string;
+  by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function tryLine(body: TryLineIn) {
+  return (await apiClient.post<TryResult>(`${BASE}/lookup/try`, body)).data;
+}
+export async function startCheck(tenantId: string, groupId: string) {
+  return (await apiClient.post<LookupCheck>(`${BASE}/lookup/checks`, { tenant_id: tenantId, group_id: groupId })).data;
+}
+export async function listChecks(tenantId: string) {
+  return (await apiClient.get<LookupCheck[]>(`${BASE}/lookup/checks`, { params: { tenant_id: tenantId } })).data;
+}
+export async function getCheck(id: string) {
+  return (await apiClient.get<LookupCheck>(`${BASE}/lookup/checks/${id}`)).data;
+}

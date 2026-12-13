@@ -5,7 +5,7 @@ Read only towards everything that exists: the dump workbook is opened read-only 
 sidecar made), and the dump lookup's own column choice and spelling rules are reused so a product is
 keyed exactly as the job lookup keys it. Nothing on a job reads the Product Master yet.
 
-A product is one row per (importer, part code, description). Outcomes of a load:
+A product is one row per (importer, part code, description, CTH), like a dump row. Outcomes of a load:
     add        new product
     update     same product, CTH or texts changed (only where this file may change it - below)
     same       nothing to change
@@ -215,101 +215,129 @@ def dump_name(group_id: str) -> str:
 
 # ---------------------------------------------------------------- the plan
 
-def _existing(db: Session, tenant_id: str) -> dict[tuple, dict]:
+def _existing(db: Session, tenant_id: str) -> list[dict]:
     cols = (Product.id, Product.importer_key, Product.part_key, Product.description_key, Product.cth,
             Product.general_description, Product.end_use, Product.status, Product.source, Product.sources)
-    out = {}
-    for r in db.query(*cols).filter(Product.tenant_id == tenant_id).all():
-        out[(r.importer_key, r.part_key, r.description_key)] = {
-            "id": r.id, "cth": r.cth, "general_description": r.general_description, "end_use": r.end_use,
-            "status": r.status, "source": r.source, "sources": list(r.sources or [])}
-    return out
+    return [{"id": r.id, "key": (r.importer_key, r.part_key, r.description_key), "cth": r.cth,
+             "general_description": r.general_description, "end_use": r.end_use, "status": r.status,
+             "source": r.source, "sources": list(r.sources or [])}
+            for r in db.query(*cols).filter(Product.tenant_id == tenant_id).all()]
 
 
 def plan(db: Session, imp: ProductImport, path: Path) -> dict:
-    """What loading this file would do. Returns counts, samples and the row changes."""
+    """What loading this file would do. Returns counts, samples and the row changes.
+
+    A product row is importer + part code + description + CTH, like a row of a dump: when a file lists
+    the same part and description under two CTHs, both are kept, so the lookup sees the same ambiguity
+    the dump lookup sees (and asks the operator instead of guessing)."""
     tenant_id, tag = imp.tenant_id, (f"dump:{imp.group_id}" if imp.kind == "dump" else f"upload:{imp.id}")
     replace = imp.kind == "upload" and (imp.options or {}).get("on_conflict") == "replace"
     fixed_importer = _text((imp.options or {}).get("importer"))
-    existing = _existing(db, tenant_id)
+    rows = _existing(db, tenant_id)
+    by4 = {(*r["key"], r["cth"]): r for r in rows}
+    by3: dict[tuple, list] = {}
+    for r in rows:
+        by3.setdefault(r["key"], []).append(r)
     counts = {k: 0 for k in ("rows", "add", "update", "same", "conflict", "skip", "repeat", "switch_off")}
     samples: dict[str, list] = {k: [] for k in ("add", "update", "conflict", "skip", "repeat", "switch_off")}
-    inserts, updates, seen = [], {}, {}
+    inserts, updates = [], {}
+    seen4, seen3, seen_ids = set(), {}, set()
 
     def note(kind, item):
         counts[kind] += 1
         if kind in samples and len(samples[kind]) < SAMPLES:
             samples[kind].append(item)
 
-    for n, r in mapped_rows(path, imp.mapping):
+    def owned(r) -> bool:
+        return r["sources"] in ([tag], []) and r["source"] == imp.kind
+
+    def change_of(r) -> dict:
+        return updates.setdefault(r["id"], {"id": r["id"]})
+
+    for n, row in mapped_rows(path, imp.mapping):
         counts["rows"] += 1
-        part, desc = r.get("part_code", ""), r.get("description", "")
-        importer = fixed_importer or r.get("importer", "")
+        part, desc = row.get("part_code", ""), row.get("description", "")
+        importer = fixed_importer or row.get("importer", "")
         key = (pm.importer_key(importer), pm.part_key(part), pm.description_key(desc))
-        cth = pm.cth_code(r.get("cth", ""))
-        show = {"row": n, "part_code": part, "description": desc[:120], "cth": cth or r.get("cth", "")}
+        cth = pm.cth_code(row.get("cth", ""))
+        show = {"row": n, "part_code": part, "description": desc[:120], "cth": cth or row.get("cth", "")}
         if not key[1] and not key[2]:
             note("skip", {**show, "reason": "no part code or description"})
             continue
         if len(cth) != 8:
             note("skip", {**show, "reason": "no 8-digit CTH"})
             continue
-        if key in seen:
-            if seen[key] != cth:
-                note("conflict", {**show, "reason": f"repeated in the file with CTH {seen[key]} - the first row is kept",
-                                  "current": seen[key]})
-            else:
-                note("repeat", show)
+        if (*key, cth) in seen4:
+            note("repeat", show)
             continue
-        seen[key] = cth
-        gen, use = r.get("general_description", ""), r.get("end_use", "")
-        cur = existing.get(key)
+        seen4.add((*key, cth))
+        in_file_multi = bool(seen3.get(key))
+        seen3.setdefault(key, set()).add(cth)
+        gen, use = row.get("general_description", ""), row.get("end_use", "")
+        cur = by4.get((*key, cth))
+        if cur is None and not in_file_multi:
+            others = [r for r in by3.get(key, []) if r["id"] not in seen_ids]
+            if others:
+                movable = [r for r in others if owned(r) or replace]
+                if len(movable) == 1 and len(others) == 1:
+                    # This file changed the product's CTH (its own dump, or an upload told to replace).
+                    cur = movable[0]
+                    change_of(cur)["cth"] = cth
+                    by4.pop((*key, cur["cth"]), None)
+                    cur["cth"] = cth
+                    by4[(*key, cth)] = cur
+                    note("update", {**show, "current": others[0]["cth"], "changed": ["cth"]})
+                else:
+                    note("conflict", {**show, "current": ", ".join(sorted({r["cth"] for r in others})),
+                                      "reason": "the Product Master has another CTH"})
+                    for r in others:
+                        if tag not in r["sources"]:
+                            change_of(r)["sources"] = r["sources"] + [tag]
+                            r["sources"] = r["sources"] + [tag]
+                        seen_ids.add(r["id"])
+                    continue
         if cur is None:
-            inserts.append({"id": new_uuid(), "tenant_id": tenant_id, "part_code": part, "part_key": key[1],
+            pid = new_uuid()
+            inserts.append({"id": pid, "tenant_id": tenant_id, "part_code": part, "part_key": key[1],
                             "description": desc, "description_key": key[2], "cth": cth,
                             "general_description": gen, "end_use": use, "importer": importer,
                             "importer_key": key[0], "extra": {}, "status": "active", "verified": False,
                             "source": imp.kind, "source_ref": imp.file_name[:255], "sources": [tag],
                             "created_by_name": imp.applied_by_name or imp.by_name,
                             "updated_by_name": imp.applied_by_name or imp.by_name})
-            note("add", show)
+            seen_ids.add(pid)
+            note("add", {**show, **({"reason": "the file lists this product under another CTH too"} if in_file_multi else {})})
             continue
-        owned = cur["sources"] in ([tag], []) and cur["source"] == imp.kind
+        seen_ids.add(cur["id"])
+        was_update = cur["id"] in updates and "cth" in updates[cur["id"]]
         change: dict = {}
         if tag not in cur["sources"]:
             change["sources"] = cur["sources"] + [tag]
-        if cur["status"] != "active" and (owned or replace):
+            cur["sources"] = change["sources"]
+        if cur["status"] != "active" and (owned(cur) or replace):
             change["status"] = "active"
-        if cur["cth"] != cth:
-            if owned or replace:
-                change["cth"] = cth
-            else:
-                note("conflict", {**show, "current": cur["cth"], "reason": "the Product Master has another CTH"})
-                if change:
-                    updates[cur["id"]] = {"id": cur["id"], **change}
-                continue
         for f, v in (("general_description", gen), ("end_use", use)):
-            if v and cur[f] != v and (owned or replace or not cur[f]):
+            if v and cur[f] != v and (owned(cur) or replace or not cur[f]):
                 change[f] = v
         if change:
-            updates[cur["id"]] = {"id": cur["id"], **change}
+            change_of(cur).update(change)
             visible = {k for k in change if k != "sources"}
-            if visible:
+            if visible and not was_update:
                 note("update", {**show, "current": cur["cth"], "changed": sorted(visible)})
-            else:
+            elif not was_update:
                 counts["same"] += 1
-        else:
+        elif not was_update:
             counts["same"] += 1
 
     if imp.kind == "dump":
-        for key, cur in existing.items():
-            if tag in cur["sources"] and key not in seen:
-                left = [s for s in cur["sources"] if s != tag]
-                change = {"id": cur["id"], "sources": left}
-                if not left and cur["source"] == "dump" and cur["status"] == "active":
+        for r in rows:
+            if tag in r["sources"] and r["id"] not in seen_ids:
+                left = [s for s in r["sources"] if s != tag]
+                change = change_of(r)
+                change["sources"] = left
+                if not left and r["source"] == "dump" and r["status"] == "active":
                     change["status"] = "inactive"
-                    note("switch_off", {"part_code": key[1], "description": key[2][:120], "cth": cur["cth"]})
-                updates[cur["id"]] = change
+                    note("switch_off", {"part_code": r["key"][1], "description": r["key"][2][:120], "cth": r["cth"]})
     return {"counts": counts, "samples": samples, "inserts": inserts, "updates": list(updates.values())}
 
 

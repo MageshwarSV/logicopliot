@@ -52,8 +52,8 @@ Rollback at any time = set the switch back to Off; the dump files and their look
 | 2 | Duty Types and Notifications lists (Super Admin page) | Built |
 | 3 | Copy the existing dumps in + upload with column mapping; re-sync while the dump is still in use | Built |
 | 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | Built |
-| 5 | Lookup engine (same match order as the dump) | Next |
-| 6 | Output mapping per Shipment Type | |
+| 5 | Lookup engine (same match order as the dump) + same-answer check | Built |
+| 6 | Output mapping per Shipment Type | Next |
 | 7 | Shadow comparison against past jobs and checklists | |
 | 8 | Switch On, per Shipment Type (with Mageshwar - job screen and ERP Excel) | |
 
@@ -80,8 +80,9 @@ No job reads these lists yet.
 Pick the company. The page shows its product counts, each Shipment Type's **CTH dump**, and every load.
 
 - **Copy / Re-sync a dump**: reads the dump file (never changes it) with the same columns and spelling
-  rules the job lookup uses. A product is one row per importer + part code + description, so a part
-  listed under two CTHs (told apart by description) stays two products. Dumps have no importer column:
+  rules the job lookup uses. A product is one row per importer + part code + description + CTH, like
+  a dump row: a part listed under two CTHs stays two products, and the same part + description under
+  two CTHs stays two products too, so the lookup still asks the operator, as the dump does. Dumps have no importer column:
   their products are company-wide. A product in both the Air and Sea dump is one product.
   "Dump changed" shows when the file was replaced or edited since the last copy - press Re-sync.
 - **Upload product file**: any Excel / CSV. Pick which column is the part code, description, CTH,
@@ -95,6 +96,24 @@ Pick the company. The page shows its product counts, each Shipment Type's **CTH 
 - **Re-sync switches off, never deletes**: a product only this dump had, now gone from it, becomes
   inactive. If the dump is changed between counting and loading, the load stops - count again.
 - Rows without an 8-digit CTH, or with neither part code nor description, are skipped and listed.
+
+## Lookup engine and same-answer check (Super Admin > Product Master setup)
+The engine answers a job line (part code, description, importer, origin country, Shipment Type, date)
+with a CTH and the duty values. Nothing on a job calls it yet.
+
+- **CTH: exactly the dump's matching.** The products are turned into the same index the dump lookup
+  builds, and the same matching code runs on it: part code, a part with several CTHs (its description
+  decides), squashed spaces, variant suffix (094624A = 094624A.101), exact description (only when the
+  list agrees), close description. So the two cannot drift apart.
+- **Importer first**: the importer's own products are tried before the company-wide ones.
+- **Duty values**: those in force on the date whose conditions fit the line; the narrowest wins -
+  importer, then Shipment Type, then origin country; then a verified value, then the latest start.
+- **Try a line**: type a line and see the Product Master's answer (CTH, what it matched on, the
+  product, duty values) next to today's dump lookup for the chosen Shipment Type.
+- **Compare** (per copied dump): every different part code + description of the dump through both
+  lookups. Counts: same CTH / different CTH / only the dump answers / only the Product Master answers /
+  neither (lines the dump itself cannot settle, both ask the operator), with the first 50 of each.
+  Before a Shipment Type is switched, it must show no differences.
 
 ## Product Master page (Tenant Admin > Master Data > Product Master)
 The company's products: part code, description, CTH, General Description, End Use, and whether a
