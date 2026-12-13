@@ -104,7 +104,14 @@ On **Skills > Skills from Checklists**, step 4, *Make draft skill* on a "field s
 evidence as its note. *Open Skills* on the card opens that skill here, in the editor. Check it and
 approve it - it is live at once.
 
-**Checklist drafts still in Skills** - suggestions drafted before 13 Dec 2026 became Skills drafts. They
-are listed at the top of this page (and on the checklist card) with *Move to Fixed value skills*: a
-person moves each one. The move makes a draft here with the same field, client, value and evidence,
-and sets the old Skills draft aside. Nothing moves by itself.
+**Fixed values still in Skills** - a Skills skill that only sets one field to one value (from Teach
+Cargora or an old checklist draft) belongs here. They are listed at the top of this page (and on the
+checklist card), each with its status, and a person decides for each one:
+- *Move here* - makes the same skill here (field, client, value, evidence). A live one comes over live at
+  once (its approval is kept and open jobs refresh), a stopped one comes over stopped, a draft as a draft.
+  The old Skills one is retired, so the two never both fill the field.
+- *Set aside* - retires the old Skills one without moving it. Not for a live one: move it or stop it first.
+Nothing moves by itself.
+
+**Live Skills shows them too** - live and stopped fixed value skills are rows of Skills > Live Skills, with a
+*Fixed value* label, so everything that fills jobs is in one list. Changing one opens it here.

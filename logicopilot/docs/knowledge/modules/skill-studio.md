@@ -100,7 +100,9 @@ A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a
 The Skills menu (13 Dec 2026, kept simple): **Teach** - *Teach Cargora*, *Skills from Checklists* (only when
 switched on; below) and *Fixed value skills* (see the Fixed value skills page; moved here from Master Data);
 **Skill Review** - *Suggestions* (fixed values learnt from the checklist comparisons); **Live Skills** - one item: a
-table (last used, jobs, status) with tiles and filters for Your Company, Shipment Type and One Client. Skills that
+table (last used, jobs, status) with tiles and filters for Your Company, Shipment Type and One Client. Live and
+stopped fixed value skills are rows of the same table (label *Fixed value*; *Open in Fixed value skills* changes
+them). The menu count shows active skills; the tiles follow the Status filter, so they match the list. Skills that
 wait for approval (with the Tenant Admin or the Cargora team) are listed at the top of Live Skills - there is no
 Waiting for Approval menu; a Tenant Admin forwards the team's skills from there too. Removed from the customer's
 menu: *All Companies*, *Show built-in skills* (built-in skills are shown to the SaaS Admin only, in Skill Studio),

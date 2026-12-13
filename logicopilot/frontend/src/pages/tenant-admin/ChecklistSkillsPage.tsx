@@ -11,7 +11,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as api from "../../api/checklistCompare";
-import { moveOldDraft } from "../../api/fixedValueSkills";
+import { moveSkill } from "../../api/fixedValueSkills";
 import { useAuth } from "../../auth/useAuth";
 
 /** Acquire skills from checklist comparison (manual, Dec 2026) - in the Skills portal since 13 Dec 2026.
@@ -604,9 +604,9 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
   async function moveOld(ruleId: string) {
     setBusy(ruleId); setError(null);
     try {
-      await moveOldDraft(ruleId);
+      await moveSkill(ruleId);
       setS(await api.getSuggestions(id));
-      setMade("Moved to Fixed value skills as a draft. Open it, check it and approve it.");
+      setMade("Moved to Fixed value skills. Open it there to check it.");
     } catch (e) { setError(errText(e)); } finally { setBusy(null); }
   }
   const openSkill = (k: NonNullable<api.SkillSuggestion["skill"]>) =>

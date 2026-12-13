@@ -361,3 +361,44 @@ def test_deleting_a_live_skill_gives_unsent_jobs_their_value_back_and_keeps_the_
     assert _ins(db, job).value == "1.125"
     last = db.query(FixedValueSkillChange).filter(FixedValueSkillChange.skill_id == sid).one()
     assert (last.action, last.by_name, last.before["value"]) == ("deleted", "Admin A", "0.03")
+
+
+def test_a_live_taught_skill_moves_here_and_stays_live_a_stopped_one_comes_over_stopped(client, db_session):
+    """One kind of skill in one place: a live "field = value" skill from Skills moves here live (open jobs follow it),
+    a stopped one stopped; a stopped one may be set aside instead, a live one may not."""
+    from app.core.erp_learning_suggest import _learned_skill
+    from app.models.skill import SkillRule
+
+    db = db_session
+    tenant, group = _world(db)
+    job = _job(db, tenant, group, "J1", "Nokia", "BLR")
+    def rule(value, active, party="", field=INS):
+        r = SkillRule(skill_id=_learned_skill(db).id, rule_type="default_value", title=f"Ins {value}", plain="p", when=[],
+                      then={"field": field, "value": value}, scope_kind="customer", tenant_id=tenant.id, applies_in="cargora",
+                      stream="Air Import", party_name=party, job_field=field, job_field_display="Insurance Rate (%)",
+                      template_id=group.id, status="approved", active=active, approved_by_name="Cargora")
+        db.add(r)
+        db.commit()
+        return r
+    live, stopped, other = rule("0.0115", True), rule("0.01", False, "Hyundai"), rule("9", False, "Kia")
+    make_user(db, role=TENANT_ADMIN, tenant=tenant, email="ta@example.com")
+    login(client, "ta@example.com")
+    got = {x["id"]: x["status"] for x in client.get("/api/v1/fixed-value-skills/to-move").json()["skills"]}
+    assert got == {live.id: "live", stopped.id: "stopped", other.id: "stopped"}
+    assert client.post(f"/api/v1/fixed-value-skills/to-move/{live.id}/set-aside").status_code == 400
+    r = client.post(f"/api/v1/fixed-value-skills/to-move/{live.id}/move")
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    s = db.get(FixedValueSkill, r.json()["id"])
+    assert (s.status, s.value, s.approved_by_name, s.group_id) == ("live", "0.0115", "Cargora", group.id)
+    assert _ins(db, job).value == "0.0115"                                  # open jobs follow it at once
+    assert (db.get(SkillRule, live.id).status, db.get(SkillRule, live.id).active) == ("retired", False)
+    r = client.post(f"/api/v1/fixed-value-skills/to-move/{stopped.id}/move")
+    db.expire_all()
+    assert db.get(FixedValueSkill, r.json()["id"]).status == "stopped"
+    assert client.post(f"/api/v1/fixed-value-skills/to-move/{other.id}/set-aside").status_code == 200
+    db.expire_all()
+    assert db.get(SkillRule, other.id).status == "retired"
+    assert client.get("/api/v1/fixed-value-skills/to-move").json()["skills"] == []
+    listed = client.get("/api/v1/fixed-value-skills").json()["skills"]
+    assert [x["last_used_at"] is not None for x in listed if x["value"] == "0.0115"] == [True]
