@@ -392,8 +392,8 @@ export async function tryLine(body: TryLineIn) {
 export async function startCheck(tenantId: string, groupId: string) {
   return (await apiClient.post<LookupCheck>(`${BASE}/lookup/checks`, { tenant_id: tenantId, group_id: groupId })).data;
 }
-export async function listChecks(tenantId: string) {
-  return (await apiClient.get<LookupCheck[]>(`${BASE}/lookup/checks`, { params: { tenant_id: tenantId } })).data;
+export async function listChecks(tenantId: string, kind: "dump" | "jobs" = "dump") {
+  return (await apiClient.get<LookupCheck[]>(`${BASE}/lookup/checks`, { params: { tenant_id: tenantId, kind } })).data;
 }
 export async function getCheck(id: string) {
   return (await apiClient.get<LookupCheck>(`${BASE}/lookup/checks/${id}`)).data;
@@ -430,4 +430,57 @@ export async function getOutputs(tenantId: string, groupId: string) {
 }
 export async function saveOutputs(tenantId: string, groupId: string, mapping: Record<string, OutputTarget>) {
   return (await apiClient.put<{ mapping: Record<string, OutputTarget> }>(`${BASE}/outputs`, { tenant_id: tenantId, group_id: groupId, mapping })).data;
+}
+
+// ---------------------------------------------------------------- phase 7: against past jobs (Super Admin)
+
+export type JobOutcome = "same" | "different" | "pm_blank" | "pm_only";
+export interface JobSample {
+  job: string;
+  job_id: string;
+  sheet: string;
+  line: number;
+  part_code: string;
+  description: string;
+  slot: string;
+  label: string;
+  sent: string;
+  final: string;
+  new: string;
+}
+export interface JobCheckCounts {
+  jobs?: number;
+  jobs_no_excel?: number;
+  lines?: number;
+  values?: number;
+  team_changed?: number;
+  pm_had_it?: number;
+  same?: number;
+  different?: number;
+  pm_blank?: number;
+  pm_only?: number;
+  slots?: Record<string, Record<JobOutcome, number>>;
+  no_product_columns?: string[];
+}
+export interface JobCheck {
+  id: string;
+  group_id: string;
+  kind: "jobs";
+  status: "running" | "done" | "failed";
+  counts: JobCheckCounts;
+  samples?: Partial<Record<JobOutcome | "team_changed", JobSample[]>>;
+  options: { limit?: number; date_from?: string | null; date_to?: string | null };
+  error: string;
+  by_name: string;
+  created_at: string;
+}
+
+export async function startJobCheck(body: { tenant_id: string; group_id: string; limit?: number; date_from?: string; date_to?: string }) {
+  return (await apiClient.post<JobCheck>(`${BASE}/lookup/job-checks`, body)).data;
+}
+export async function listJobChecks(tenantId: string) {
+  return (await apiClient.get<JobCheck[]>(`${BASE}/lookup/checks`, { params: { tenant_id: tenantId, kind: "jobs" } })).data;
+}
+export async function getJobCheck(id: string) {
+  return (await apiClient.get<JobCheck>(`${BASE}/lookup/checks/${id}`)).data;
 }

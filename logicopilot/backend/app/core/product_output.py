@@ -67,10 +67,10 @@ def suggest(db: Session, cols: list[dict]) -> dict[str, dict]:
             slot = CTH_SLOT
         else:
             code = pi._duty_of(tokens, codes)
-            parts = [p for p, words in pi._PART_WORDS.items() if any(pi._has(tokens, w) for w in words)]
-            if code is None or len(parts) != 1:
+            part = pi.part_of(tokens)
+            if code is None or part is None:
                 continue
-            slot = (code, parts[0])
+            slot = (code, part)
         k = f"{slot[0]}.{slot[1]}"
         if slot in valid and k not in out:
             out[k] = {"sheet": c["sheet"], "column": c["column"]}

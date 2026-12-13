@@ -17,6 +17,7 @@ from app.core import product_import as pi
 from app.core import product_lookup as pl
 from app.core import product_master as pm
 from app.core import product_output as po
+from app.core import product_shadow as ps
 from app.core.deps import get_db, require_role
 from app.models.product_master import (
     DutyNotification, DutyType, Product, ProductImport, ProductLookupCheck, ProductMasterChange, ProductMasterSwitch)
@@ -545,7 +546,8 @@ def try_line(body: TryIn, db: Session = Depends(get_db), user: User = _SA):
 
 def _check_out(c: ProductLookupCheck, full: bool = False) -> dict:
     out = {"id": c.id, "group_id": c.group_id, "status": c.status, "counts": c.counts or {}, "error": c.error,
-           "by_name": c.by_name, "created_at": c.created_at, "updated_at": c.updated_at}
+           "by_name": c.by_name, "created_at": c.created_at, "updated_at": c.updated_at,
+           "kind": c.kind or "dump", "options": c.options or {}}
     if full:
         out["samples"] = c.samples or {}
     return out
@@ -573,8 +575,9 @@ def start_check(body: CheckIn, db: Session = Depends(get_db), user: User = _SA):
 
 
 @router.get("/lookup/checks")
-def list_checks(tenant_id: str, db: Session = Depends(get_db), user: User = _SA):
-    rows = (db.query(ProductLookupCheck).filter(ProductLookupCheck.tenant_id == tenant_id)
+def list_checks(tenant_id: str, kind: str = "dump", db: Session = Depends(get_db), user: User = _SA):
+    rows = (db.query(ProductLookupCheck).filter(ProductLookupCheck.tenant_id == tenant_id,
+                                                ProductLookupCheck.kind == kind)
             .order_by(ProductLookupCheck.created_at.desc()).limit(20).all())
     return [_check_out(c) for c in rows]
 
@@ -622,3 +625,35 @@ def put_outputs(body: OutputsIn, db: Session = Depends(get_db), user: User = _SA
         raise HTTPException(status_code=400, detail=str(exc))
     db.commit()
     return {"mapping": clean}
+
+
+# ---------------------------------------------------------------- phase 7: against past jobs
+
+class JobCheckIn(BaseModel):
+    tenant_id: str
+    group_id: str
+    limit: int = ps.DEFAULT_LIMIT
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+@router.post("/lookup/job-checks")
+def start_job_check(body: JobCheckIn, db: Session = Depends(get_db), user: User = _SA):
+    """Compare past jobs of a Shipment Type (their sent ERP Excel + the team's later checklist changes) with
+    what the Product Master would have put in each mapped column. Read only; runs in the background."""
+    _group_of(db, body.tenant_id, body.group_id)
+    if not po.mapping(db, body.group_id):
+        raise HTTPException(status_code=400, detail='Choose the columns first ("Where the answers go").')
+    try:
+        opts = {"limit": max(1, min(int(body.limit), ps.MAX_LIMIT)),
+                "date_from": pm.parse_date(body.date_from).isoformat() if body.date_from else None,
+                "date_to": pm.parse_date(body.date_to).isoformat() if body.date_to else None}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    c = ProductLookupCheck(tenant_id=body.tenant_id, group_id=body.group_id, status="running", kind="jobs",
+                           options=opts, by_name=_who(user)["by_name"])
+    db.add(c)
+    db.commit()
+    ps.start(db, c.id)
+    db.refresh(c)
+    return _check_out(c, full=True)

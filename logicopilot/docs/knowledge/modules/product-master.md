@@ -54,8 +54,8 @@ Rollback at any time = set the switch back to Off; the dump files and their look
 | 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | Built |
 | 5 | Lookup engine (same match order as the dump) + same-answer check | Built |
 | 6 | Output mapping per Shipment Type (+ duty values in uploads) | Built |
-| 7 | Shadow comparison against past jobs and checklists | Next |
-| 8 | Switch On, per Shipment Type (with Mageshwar - job screen and ERP Excel) | |
+| 7 | Shadow comparison against past jobs and checklists | Built |
+| 8 | Switch On, per Shipment Type (with Mageshwar - job screen and ERP Excel) | Next |
 
 ## Duty Notifications page (Super Admin)
 Super Admin > Platform Master Data > **Duty Notifications** keeps the two global lists:
@@ -134,6 +134,22 @@ headings ("IGST_LevyNotn", "BCD Sr No", "CTH") with **Fill them in**; check and 
 that set it - those are what the Product Master takes over when the Shipment Type is switched On.
 **Try a line** with a Shipment Type shows the value each chosen column would get. Nothing writes the
 Excel from this until the switch (phase 8).
+
+## Compare with past jobs (Super Admin > Product Master setup > Where the answers go)
+After the columns are saved, **Compare** takes the Shipment Type's past jobs that went to the ERP (the
+latest 50-1000, optionally between two dates) and, line by line, sets what the Product Master would have
+put in each chosen column beside what really happened. Only reads; nothing on the jobs changes.
+
+- **Sent**: the ERP Excel the robot uploaded, kept with the job's ERP files - it holds what the
+  operator confirmed and what Fixed value skills set. Jobs without it are left out (and counted).
+- **Final**: the sent value, unless a Skill Studio checklist comparison of that job shows the team
+  changed the field after entry - then the latest checklist's value.
+- **The line**: part code and description from the same Excel row, the importer = the job's client
+  (as Fixed value skills see it), the job's date.
+- **Result**: per column - same / different / no Product Master answer / only the Product Master -
+  and how many values the team changed after entry that the Product Master already had. Examples of
+  each are listed with the job and line. A Shipment Type is ready to switch when the differences are
+  understood (wrong products fixed in the Product Master, gaps filled).
 
 ## Product Master page (Tenant Admin > Master Data > Product Master)
 The company's products: part code, description, CTH, General Description, End Use, and whether a

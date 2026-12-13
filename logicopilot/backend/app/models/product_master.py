@@ -232,9 +232,11 @@ class ProductColumnMapping(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 class ProductLookupCheck(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """The same-answer check (phase 5): every row of a Shipment Type's CTH dump looked up with today's
-    dump lookup and with the Product Master engine, and the two answers compared.
-    status: running -> done | failed. counts: same / different / new_only / old_only / none."""
+    """A check of the Product Master engine for one Shipment Type. status: running -> done | failed.
+    kind "dump" (phase 5): every row of the CTH dump looked up with today's dump lookup and with the
+         engine; counts same / different / new_only / old_only / none.
+    kind "jobs" (phase 7): past jobs' sent ERP Excel (+ the team's later checklist changes) against what
+         the engine would have put in each mapped column; see app/core/product_shadow.py."""
 
     __tablename__ = "product_lookup_checks"
 
@@ -245,3 +247,5 @@ class ProductLookupCheck(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     samples: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="dump", server_default="dump")
+    options: Mapped[dict | None] = mapped_column(JSON, nullable=True)

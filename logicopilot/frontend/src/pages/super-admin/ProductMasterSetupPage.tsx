@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowRight, Boxes, Building2, CheckCircle2, CircleSlash, Database, FileSpreadsheet, GitCompare, Loader2,
-  Plane, RefreshCw, Save, Search, Ship, Sparkles, Upload, UserRound, Wand2,
+  History, Plane, RefreshCw, Save, Search, Ship, Sparkles, Upload, UserRound, Wand2,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
@@ -26,7 +26,7 @@ import type { Tenant } from "../../types/tenant";
 import * as api from "../../api/productMaster";
 import type {
   CheckOutcome, CheckSample, DumpInfo, DutyOutcome, ImportField, ImportOutcome, ImportSample, ImportsOverview, LookupCheck,
-  OutputSlot, OutputTarget, OutputsInfo, ProductImport, TryResult,
+  JobCheck, JobOutcome, JobSample, OutputSlot, OutputTarget, OutputsInfo, ProductImport, TryResult,
 } from "../../api/productMaster";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
@@ -624,7 +624,10 @@ function OutputsCard({ tenantId, groups }: { tenantId: string; groups: Group[] }
   const useGuesses = () => { if (info) { setSaved(false); setMapping({ ...info.suggested, ...mapping }); } };
   const save = async () => {
     setBusy(true); setError("");
-    try { const r = await api.saveOutputs(tenantId, groupId, mapping); setMapping(r.mapping); setSaved(true); }
+    try {
+      const r = await api.saveOutputs(tenantId, groupId, mapping);
+      setMapping(r.mapping); setInfo((cur) => (cur ? { ...cur, mapping: r.mapping } : cur)); setSaved(true);
+    }
     catch (e) { setError(apiError(e, "Could not save.")); }
     setBusy(false);
   };
@@ -687,8 +690,152 @@ function OutputsCard({ tenantId, groups }: { tenantId: string; groups: Group[] }
                 {saved && !changed && <span className="inline-flex items-center gap-1 text-sm text-emerald-700"><CheckCircle2 className="h-4 w-4" />Saved</span>}
                 <Button onClick={() => void save()} isLoading={busy} disabled={!changed}><Save className="h-4 w-4" />Save</Button>
               </div>
+              <PastJobs tenantId={tenantId} groupId={groupId} ready={Object.keys(info.mapping).length > 0 && !changed} labels={Object.fromEntries(info.slots.map((s) => [keyOf(s), s.label]))} />
             </>}
       </div>
     </Card>
+  );
+}
+
+const JOB_OUTCOMES: { key: JobOutcome | "team_changed"; label: string; cls: string }[] = [
+  { key: "different", label: "Different", cls: "bg-rose-50 text-rose-800" },
+  { key: "pm_blank", label: "No Product Master answer", cls: "bg-amber-50 text-amber-800" },
+  { key: "pm_only", label: "Only the Product Master", cls: "bg-cyan-50 text-cyan-800" },
+  { key: "team_changed", label: "Changed by the team after entry", cls: "bg-violet-50 text-violet-800" },
+];
+const pct = (a?: number, b?: number) => (b ? `${Math.round(((a ?? 0) * 1000) / b) / 10}%` : "—");
+
+function PastJobs({ tenantId, groupId, ready, labels }: { tenantId: string; groupId: string; ready: boolean; labels: Record<string, string> }) {
+  const [checks, setChecks] = useState<JobCheck[]>([]);
+  const [limit, setLimit] = useState("200");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try { setChecks((await api.listJobChecks(tenantId)).filter((c) => c.group_id === groupId)); } catch { /* the list is optional */ }
+  }, [tenantId, groupId]);
+  useEffect(() => { void load(); }, [load]);
+  const run = async () => {
+    setBusy(true); setError("");
+    try {
+      const c = await api.startJobCheck({ tenant_id: tenantId, group_id: groupId, limit: Number(limit), date_from: from || undefined, date_to: to || undefined });
+      setOpen(c.id); void load();
+    } catch (e) { setError(apiError(e, "Could not start the comparison.")); }
+    setBusy(false);
+  };
+  return (
+    <div className="grid gap-3 rounded-xl border border-slate-200 p-4">
+      <div>
+        <p className="font-semibold text-ink">Compare with past jobs</p>
+        <p className="text-xs text-slate-500">Each past job's ERP Excel (and what the team changed after entry, from Skill Studio's checklist comparisons) beside what the Product Master would have put in these columns. Only reads; nothing on the jobs changes.</p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex w-40 flex-col gap-1.5"><span className="text-sm font-medium text-slate-700">Jobs</span>
+          <FilterSelect value={limit} onChange={(e) => setLimit(e.target.value)}>
+            {["50", "100", "200", "500", "1000"].map((v) => <option key={v} value={v}>Latest {v}</option>)}
+          </FilterSelect>
+        </label>
+        <div className="w-44"><Input label="From (optional)" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
+        <div className="w-44"><Input label="To (optional)" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
+        <Button onClick={() => void run()} isLoading={busy} disabled={!ready}><History className="h-4 w-4" />Compare</Button>
+        {!ready && <span className="text-xs text-slate-500">Save the columns first.</span>}
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {checks.length > 0 && (
+        <DataTable<JobCheck>
+          rows={checks}
+          keyFor={(c) => c.id}
+          onRowClick={(c) => setOpen(c.id)}
+          columns={[
+            { header: "When", render: (c) => <span><span className="block text-slate-800">{formatDateTime(c.created_at)}</span><span className="block text-xs text-slate-500">by {c.by_name || "—"}</span></span> },
+            { header: "Jobs", render: (c) => <span className="text-slate-800">{c.status === "done" ? `${n(c.counts.jobs)} jobs, ${n(c.counts.lines)} lines` : "—"}</span> },
+            { header: "Result", render: (c) => (c.status === "running"
+              ? <span className="inline-flex items-center gap-1 rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-medium text-cyan-700"><Loader2 className="h-3.5 w-3.5 animate-spin" />Comparing…</span>
+              : c.status === "failed" ? <span className="rounded-full bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700">Failed</span>
+                : <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{pct(c.counts.same, c.counts.values)} the same</span>) },
+          ]}
+        />
+      )}
+      {open && <JobCheckModal id={open} labels={labels} onClose={() => { setOpen(null); void load(); }} />}
+    </div>
+  );
+}
+
+function JobCheckModal({ id, labels, onClose }: { id: string; labels: Record<string, string>; onClose: () => void }) {
+  const [c, setC] = useState<JobCheck | null>(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<JobOutcome | "team_changed">("different");
+  useEffect(() => { void api.getJobCheck(id).then(setC).catch((e) => setError(apiError(e, "Could not load the comparison."))); }, [id]);
+  useEffect(() => {
+    if (!c || c.status !== "running") return;
+    const t = window.setTimeout(() => { void api.getJobCheck(id).then(setC).catch(() => undefined); }, 2000);
+    return () => window.clearTimeout(t);
+  }, [c, id]);
+  useEffect(() => {
+    if (!c?.samples) return;
+    const first = JOB_OUTCOMES.find((o) => (c.samples?.[o.key]?.length ?? 0) > 0);
+    if (first) setTab((cur) => ((c.samples?.[cur]?.length ?? 0) > 0 ? cur : first.key));
+  }, [c]);
+  if (!c) return <Modal open onClose={onClose} title="Compare with past jobs">{error ? <Alert>{error}</Alert> : <p className="text-sm text-slate-400">Loading…</p>}</Modal>;
+  const k = c.counts;
+  const samples: JobSample[] = c.samples?.[tab] ?? [];
+  const slotRows = Object.entries(k.slots ?? {}).map(([slot, v]) => ({ slot, ...v }));
+  return (
+    <Modal open onClose={onClose} maxWidth="max-w-5xl" title="Compare with past jobs">
+      <div className="grid gap-4">
+        {c.status === "running" ? (
+          <div className="flex flex-col items-center gap-3 py-10 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-brand-600" />
+            <p className="font-medium text-ink">Reading the past jobs' ERP Excel files…</p>
+            <p className="text-sm text-slate-500">200 jobs take a minute or two. You can close this - it keeps going.</p>
+          </div>
+        ) : c.status === "failed" ? <Alert>{c.error || "The comparison failed."}</Alert> : <>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <span className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700"><b className="block text-lg text-ink">{n(k.jobs)}</b>jobs ({n(k.lines)} lines)</span>
+            <span className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><b className="block text-lg">{pct(k.same, k.values)}</b>the same ({n(k.same)} of {n(k.values)} values)</span>
+            <span className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800"><b className="block text-lg">{n(k.team_changed)}</b>changed by the team after entry</span>
+            <span className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><b className="block text-lg">{n(k.pm_had_it)}</b>of those the Product Master already had</span>
+          </div>
+          {(k.jobs_no_excel ?? 0) > 0 && <p className="text-xs text-slate-500">{n(k.jobs_no_excel)} job(s) left out: no ERP Excel kept for them.</p>}
+          {(k.no_product_columns?.length ?? 0) > 0 && <Alert>Sheet {k.no_product_columns?.join(", ")} has no part code or description column, so its lines cannot be looked up.</Alert>}
+          <div className="rounded-xl border border-slate-200">
+            <DataTable<{ slot: string } & Record<JobOutcome, number>>
+              rows={slotRows}
+              keyFor={(r) => r.slot}
+              emptyMessage="No values to compare."
+              columns={[
+                { header: "Column", render: (r) => <span className="font-medium text-ink">{labels[r.slot] ?? r.slot}</span> },
+                { header: "Same", render: (r) => <span className="text-emerald-700">{n(r.same)} <span className="text-xs text-slate-500">({pct(r.same, r.same + r.different + r.pm_blank + r.pm_only)})</span></span> },
+                { header: "Different", render: (r) => <span className={r.different ? "font-medium text-rose-700" : "text-slate-500"}>{n(r.different)}</span> },
+                { header: "No PM answer", render: (r) => <span className={r.pm_blank ? "text-amber-700" : "text-slate-500"}>{n(r.pm_blank)}</span> },
+                { header: "Only PM", render: (r) => <span className={r.pm_only ? "text-cyan-700" : "text-slate-500"}>{n(r.pm_only)}</span> },
+              ]}
+            />
+          </div>
+          <Tabs value={tab} onChange={(x) => setTab(x as JobOutcome | "team_changed")}
+            items={JOB_OUTCOMES.filter((o) => (c.samples?.[o.key]?.length ?? 0) > 0).map((o) => ({ key: o.key, label: o.label, count: o.key === "team_changed" ? k.team_changed : k[o.key as JobOutcome] }))} />
+          {samples.length > 0 && (
+            <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
+              <DataTable<JobSample>
+                rows={samples}
+                keyFor={(s) => `${s.job_id}|${s.sheet}|${s.line}|${s.slot}`}
+                columns={[
+                  { header: "Job", render: (s) => <span className="text-xs"><span className="block font-medium text-ink">{s.job}</span><span className="text-slate-500">line {s.line}</span></span> },
+                  { header: "Part / description", render: (s) => <span className="block w-48 whitespace-normal text-xs"><span className="font-mono">{s.part_code || "—"}</span> {s.description}</span> },
+                  { header: "Column", render: (s) => <span className="block w-32 whitespace-normal text-xs">{labels[s.slot] ?? s.slot}</span> },
+                  { header: "Sent", render: (s) => <span className="font-mono text-xs">{s.sent || "—"}</span> },
+                  { header: "Final", render: (s) => <span className="font-mono text-xs">{s.final || "—"}</span> },
+                  { header: "Product Master", render: (s) => <span className="font-mono text-xs font-semibold">{s.new || "—"}</span> },
+                ]}
+              />
+            </div>
+          )}
+          {samples.length > 0 && <p className="text-xs text-slate-500">The first 50 of each kind are shown. "Final" is the latest checklist's value where the team changed it after entry, otherwise what was sent.</p>}
+        </>}
+        <div className="flex justify-end"><Button variant="secondary" onClick={onClose}>Close</Button></div>
+      </div>
+    </Modal>
   );
 }
