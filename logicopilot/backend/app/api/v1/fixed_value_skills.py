@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core import fixed_value_skills as fvs
 from app.core.deps import get_db, require_role
-from app.models.fixed_value_skill import FixedValueSkill, FixedValueSkillChange, FixedValueSkillUse
+from app.models.fixed_value_skill import FixedValueSkill, FixedValueSkillChange, FixedValueSkillHide, FixedValueSkillUse
 from app.models.template_group import TemplateGroup
 from app.models.user import MANAGER, SUPER_ADMIN, TENANT_ADMIN, User
 
@@ -25,7 +25,7 @@ _any = require_role(TENANT_ADMIN, MANAGER, SUPER_ADMIN)
 _sa = require_role(SUPER_ADMIN)
 
 MODE_WORDS = {"always": "Always", "if_empty": "Only if empty"}
-TARGET_WORDS = {"field": "Cargora field", "excel": "Excel column"}
+TARGET_WORDS = {"field": "Cargora field", "excel": "Excel column", "erp": "ERP screen"}
 
 
 def _now():
@@ -108,12 +108,13 @@ def choices(tenant_id: str | None = None, group_id: str | None = None, db: Sessi
     tid = _tenant(user, tenant_id)
     groups = [{"id": g.id, "name": g.name, "shipment_type": g.mode or ""}
               for g in sorted(_groups(db, tid).values(), key=lambda g: g.name or "")] if tid else []
-    out = {"templates": groups, "fields": [], "excel_columns": [], "branches": []}
+    out = {"templates": groups, "fields": [], "excel_columns": [], "erp_fields": [], "branches": []}
     if group_id:
         if tid and group_id not in {g["id"] for g in groups}:
             raise HTTPException(status_code=404, detail="Template not found.")
         out["fields"] = fvs.template_fields(db, group_id)
         out["excel_columns"] = fvs.excel_columns(db, group_id)
+        out["erp_fields"] = fvs.erp_fields(db, group_id)
     if tid:
         out["branches"] = fvs.branches(db, tid, group_id)
     return out
@@ -168,6 +169,8 @@ def _check(db: Session, user: User, data: dict, tenant_id: str | None) -> None:
             raise HTTPException(status_code=404, detail="Template not found.")
     elif data.get("target") == "excel":
         raise HTTPException(status_code=400, detail="An Excel column belongs to one Shipment Type: pick it.")
+    elif data.get("target") == "erp":
+        raise HTTPException(status_code=400, detail="An ERP-screen field belongs to one Shipment Type's ERP script: pick it.")
 
 
 @router.post("")
@@ -263,6 +266,36 @@ def confirm(skill_id: str, body: ActionBody | None = None, db: Session = Depends
     return {"id": s.id}
 
 
+@router.get("/suggestions")
+def list_suggestions(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """Values people keep putting in by hand for one client - on the job screen, in the ERP after sending,
+    or on checklists - offered as ready-made skills (app/core/fixed_value_skills.suggestions)."""
+    tid = _tenant(user, tenant_id)
+    if not tid:
+        return {"suggestions": [], "need_customer": True}
+    return {"suggestions": fvs.suggestions(db, tid), "need_customer": False}
+
+
+class HideBody(BaseModel):
+    key: str
+    tenant_id: str | None = None
+
+
+@router.post("/suggestions/hide")
+def hide_suggestion(body: HideBody, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """"Not a skill": this suggestion is not offered again."""
+    tid = _tenant(user, body.tenant_id)
+    if not tid:
+        raise HTTPException(status_code=400, detail="Pick a customer.")
+    key = (body.key or "").strip()[:600]
+    if not key:
+        raise HTTPException(status_code=400, detail="Nothing to hide.")
+    if not db.query(FixedValueSkillHide).filter(FixedValueSkillHide.tenant_id == tid, FixedValueSkillHide.key == key).first():
+        db.add(FixedValueSkillHide(tenant_id=tid, key=key, by_name=fvs._who(user)))
+        db.commit()
+    return {"ok": True}
+
+
 @router.get("/{skill_id}/history")
 def history(skill_id: str, db: Session = Depends(get_db), user: User = Depends(_any)) -> list[dict]:
     s = _skill(db, user, skill_id)
@@ -346,8 +379,18 @@ async def import_sheet(file: UploadFile = File(...), approve: bool = Form(False)
             g = by_name.get(fvs._key(tname)) if tname else None
             if tname and g is None:
                 raise ValueError(f"no template called {tname!r}")
-            target = "excel" if fvs._key(cell(r, "Goes to")).startswith("EXCEL") else "field"
+            goes = fvs._key(cell(r, "Goes to"))
+            target = "excel" if goes.startswith("EXCEL") else "erp" if goes.startswith("ERP") else "field"
             field, display = "", ""
+            if target == "erp":
+                want = cell(r, "Field")
+                if not g:
+                    raise ValueError("an ERP-screen field needs its Shipment Type (template)")
+                opts = fields_of.setdefault(("erp", g.id), fvs.erp_fields(db, g.id))
+                hit = next((f for f in opts if fvs._key(want) in (fvs._key(f["field"]), fvs._key(f["display"]))), None)
+                if hit is None:
+                    raise ValueError(f"the ERP script of {g.name} fills no field {want!r} outside the Excel")
+                field, display = hit["field"], hit["display"]
             if target == "field":
                 want = cell(r, "Field")
                 if not g:

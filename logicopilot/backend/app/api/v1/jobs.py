@@ -5878,6 +5878,12 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     from app.core.excel_entry import LINE_EXTRA_KEY, LINE_SET_KEY, SET_VALUES_KEY
     from app.models.custom_field import CustomField
 
+    # Fixed value skills first (app/core/fixed_value_skills): the ERP robot, the Entry Browser and the
+    # ERP Excel all read the values from here, so an ERP-screen-only field or an item-line value set by
+    # a skill reaches them without the robot knowing about skills. Unsent jobs only; never raises.
+    from app.core.fixed_value_skills import safe_apply_to_job as _fixed_values
+    _fixed_values(db, job)
+
     group = db.get(TemplateGroup, job.group_id)
     job_fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
     # A custom field ticked "multiple values in this document" (multi_value_from_document),

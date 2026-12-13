@@ -5,7 +5,7 @@ import { apiClient } from "./client";
 
 const BASE = "/fixed-value-skills";
 
-export type Target = "field" | "excel";
+export type Target = "field" | "excel" | "erp";
 export type Mode = "always" | "if_empty";
 
 export interface FixedValueSkill {
@@ -57,12 +57,16 @@ export interface SkillInput {
   approve?: boolean;
 }
 
-export interface TemplateField { field: string; display: string; tab: string }
+/** lines: an item-line field - a skill on it sets every line. */
+export interface TemplateField { field: string; display: string; tab: string; lines?: boolean }
+/** A field only the ERP screen shows: the ERP script types it, the Excel does not carry it. */
+export interface ErpScreenField { field: string; display: string; on_screen: boolean; lines: boolean; script: string }
 export interface ExcelColumn { sheet: string; column: string; field: string; on_screen: boolean; now: string }
 export interface Choices {
   templates: { id: string; name: string; shipment_type: string }[];
   fields: TemplateField[];
   excel_columns: ExcelColumn[];
+  erp_fields: ErpScreenField[];
   branches: string[];
 }
 export interface HistoryEntry {
@@ -128,4 +132,34 @@ export async function uploadSheet(file: File, approve: boolean, tenant_id?: stri
   if (tenant_id) form.append("tenant_id", tenant_id);
   const { data } = await apiClient.post<ImportResult>(`${BASE}/import`, form);
   return data;
+}
+
+/** A value people keep putting in by hand for one client, offered as a ready-made skill. */
+export interface Suggestion {
+  key: string;
+  group_id: string;
+  template: string;
+  shipment_type: string;
+  client: string;
+  target: Target;
+  field: string;
+  field_display: string;
+  excel_sheet: string;
+  excel_column: string;
+  value: string;
+  jobs: number;
+  share: number;
+  /** operators (typed on the job screen) / erp (changed in the ERP) / checklist -> how many times */
+  sources: Record<string, number>;
+  examples: string[];
+  other_values: { value: string; times: number }[];
+}
+
+export async function listSuggestions(tenant_id?: string) {
+  const { data } = await apiClient.get<{ suggestions: Suggestion[]; need_customer: boolean }>(`${BASE}/suggestions`, { params: { tenant_id } });
+  return data;
+}
+
+export async function hideSuggestion(key: string, tenant_id?: string) {
+  await apiClient.post(`${BASE}/suggestions/hide`, { key, tenant_id });
 }

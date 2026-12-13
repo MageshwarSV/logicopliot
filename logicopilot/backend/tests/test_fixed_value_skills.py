@@ -238,3 +238,109 @@ def test_excel_upload_creates_changes_and_reports_bad_rows(client, db_session):
     assert (terex.branch, terex.mode, terex.status) == ("BLR", "if_empty", "live")
     got = client.get("/api/v1/fixed-value-skills/export")
     assert got.status_code == 200 and got.content[:2] == b"PK"
+
+
+# ---------------------------------------------------------------- P3-P5: suggestions, ERP-screen fields, item lines
+
+COO = "Country of Origin"
+
+
+def test_a_line_field_skill_sets_every_line_and_gives_each_line_its_own_value_back(db_session):
+    db = db_session
+    tenant, group = _world(db)
+    db.add(CustomField(tenant_id=tenant.id, group_id=group.id, label_name=COO, kind="ai", per_row=True))
+    db.commit()
+    assert next(f for f in fvs.template_fields(db, group.id) if f["field"] == COO)["lines"] is True
+    job = _job(db, tenant, group, "J1", "A", "BLR")
+    for i, v in enumerate(["JP", "", "DE"]):
+        db.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name=COO, row_index=i, extracted_value=v))
+    db.commit()
+    db.query(JobFieldValue).filter(JobFieldValue.label_name == COO, JobFieldValue.row_index == 2).one().corrected_value = "US"
+    db.commit()
+    s = _skill(db, tenant, group, "CN", field=COO)
+    done = fvs.apply_to_job(db, job)
+    db.commit()
+    lines = lambda: [fv.value for fv in db.query(JobFieldValue).filter(JobFieldValue.label_name == COO)  # noqa: E731
+                     .order_by(JobFieldValue.row_index)]
+    assert lines() == ["CN", "CN", "US"]                                  # the person's line is kept
+    assert any("(line 1)" in d for d in done)
+    s.status = "stopped"
+    db.commit()
+    fvs.refresh_open_jobs(db, s)
+    db.commit()
+    assert lines() == ["JP", "", "US"]                                    # each line gets its own reading back
+
+
+def _script(db, tenant, group):
+    from app.models.erp_script import ErpScript
+
+    db.add(ErpScript(tenant_id=tenant.id, name="Live IMPEX import", url="https://erp.example", status="ready",
+                     template_ids=[group.id], branch_field="ERP Branch",
+                     steps=[{"action": "type", "field_label": "ERP Branch"},
+                            {"action": "type", "value": "[[Quotation Ref]] / [[%s]]" % INS}]))
+    db.commit()
+
+
+def test_an_erp_screen_field_reaches_the_values_the_robot_reads(db_session):
+    from app.api.v1.jobs import entry_values_and_rows
+
+    db = db_session
+    tenant, group = _world(db)
+    _script(db, tenant, group)
+    names = [f["field"] for f in fvs.erp_fields(db, group.id)]
+    assert names == ["ERP Branch", "Quotation Ref"]                       # INS is an Excel column: not ERP-only
+    job = _job(db, tenant, group, "J1", "A", "BLR")
+    _skill(db, tenant, group, "QT-77", target="erp", field="Quotation Ref")
+    values, _rows = entry_values_and_rows(db, job)                         # what the robot is given
+    assert values.get("Quotation Ref") == "QT-77"
+    fv = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name == "Quotation Ref").one()
+    assert fv.value_source == "skill" and fv.row_index is None
+
+
+def test_an_erp_screen_skill_needs_its_shipment_type(client, db_session):
+    db = db_session
+    tenant, group = _world(db)
+    make_user(db, role=TENANT_ADMIN, tenant=tenant, email="ta@x.com")
+    login(client, "ta@x.com")
+    r = client.post("/api/v1/fixed-value-skills", json={"target": "erp", "field": "Quotation Ref", "value": "Q"})
+    assert r.status_code == 400 and "ERP script" in r.json()["detail"]
+
+
+def test_suggestions_come_from_the_checklist_comparisons_and_can_be_hidden(client, db_session, monkeypatch):
+    from app.core import checklist_suggest
+    from app.models.checklist_compare import ChecklistBatch
+
+    db = db_session
+    tenant, group = _world(db)
+    jobs = [_job(db, tenant, group, f"N{i}", "Nokia Solutions", "BLR") for i in range(3)]
+    db.add(ChecklistBatch(tenant_id=tenant.id, name="Nokia Nov", stream="Air Import", status="compared"))
+    db.commit()
+
+    def fake(_db, _batch):
+        return {"suggested": [
+            {"template_id": group.id, "party": "Nokia Solutions", "field": INS, "label": "Insurance Rate (%)",
+             "value": "0.03", "job_ids": [j.id for j in jobs]},
+            {"template_id": group.id, "party": "Juniper", "field": INS, "label": "Insurance Rate (%)",
+             "value": "0.5", "job_ids": [jobs[0].id]}]}                    # one job: under the minimum
+    monkeypatch.setattr(checklist_suggest, "suggestions", fake)
+    got = fvs.suggestions(db, tenant.id)
+    assert len(got) == 1
+    s = got[0]
+    assert (s["client"], s["field"], s["value"], s["jobs"]) == ("Nokia Solutions", INS, "0.03", 3)
+    assert s["field_display"] == "Insurance Rate (%)" and s["sources"] == {"checklist": 3}
+    assert s["examples"] == ["N0", "N1", "N2"]
+
+    make_user(db, role=TENANT_ADMIN, tenant=tenant, email="ta@x.com")
+    login(client, "ta@x.com")
+    assert client.post("/api/v1/fixed-value-skills/suggestions/hide", json={"key": s["key"]}).status_code == 200
+    assert client.get("/api/v1/fixed-value-skills/suggestions").json()["suggestions"] == []
+    db.query(fvs_hide()).delete()
+    db.commit()
+    _skill(db, tenant, group, "0.03", client="Nokia Solutions", client_key=fvs_key("Nokia Solutions"), live=False)
+    assert fvs.suggestions(db, tenant.id) == []                          # a draft already sets it
+
+
+def fvs_hide():
+    from app.models.fixed_value_skill import FixedValueSkillHide
+
+    return FixedValueSkillHide

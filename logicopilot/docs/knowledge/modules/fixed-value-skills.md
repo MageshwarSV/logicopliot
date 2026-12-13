@@ -4,7 +4,7 @@ category: modules
 module: skill-studio
 owner: Senthil
 status: draft
-summary: A fixed value skill puts one agreed value into a field or an ERP Excel column for every job it covers. You can set it for all customers, a customer, a Shipment Type, Import or Export, a branch or a client. Only approved skills are used. The most specific skill wins, and an operator's correction always wins.
+summary: A fixed value skill puts one agreed value into a field, an item-line field, an ERP Excel column or an ERP-screen field for every job it covers. Suggestions come from the checklist comparisons. You can set it for all customers, a customer, a Shipment Type, Import or Export, a branch or a client. Only approved skills are used. The most specific skill wins, and an operator's correction always wins.
 ---
 # Fixed value skills
 
@@ -35,8 +35,13 @@ specific, the one approved last wins.
   "Fixed value skill". Hover over the tag to see which skill set it.
 - **Excel column**: a column that is only in the ERP Excel sheet, for example IGST_LevyNotn.
   The value is written when the Excel is built.
-- An ERP-screen-only value (in neither the Cargora screen nor the Excel sheet) is planned for
-  a later phase.
+- **ERP-screen field**: a value only the ERP screen asks for (in neither the job screen nor the
+  Excel). The list holds every field the Shipment Type's ERP script types that the Excel does not
+  carry. The robot reads the job's own values, so the skill fills the value the robot types. The
+  robot itself does not change.
+- **Item lines**: a skill on an item-line field (a column of the invoice table, such as Country of
+  Origin) puts the value on every line of every invoice. Cargora keeps each line's own reading, so
+  stopping the skill gives every line its own value back.
 
 Every picker is **type to search**: Branch, Client (with its job count), Field and Excel column.
 - For a field, first pick the **Screen** it is on (BL / Airway bill, Invoice, Packing list, Freight,
@@ -71,6 +76,14 @@ back with **Upload**. Each row is checked. A row with a problem is reported with
 and is not saved. You can choose whether the uploaded skills are approved straight away or kept
 as drafts.
 
-## Not yet
-- Item-line values (one value per invoice line) are planned for a later phase.
-- Learning fixed values from the checklist comparison is planned for a later phase.
+## Suggestions (learnt from the checklists)
+The **Suggestions** tab lists values that the checklist comparisons (Skill Studio > Skills from
+Checklists) show the team keeps putting in for one client. A value is listed when at least two jobs
+agree on it, and when at least 80% of the jobs where it was put in have that value. Each suggestion
+shows the jobs and any other values seen.
+- **Create skill** opens the editor with everything filled in. Check it, then save it as a draft or
+  approve it.
+- **Not a skill** hides the suggestion for good.
+
+A value that a live or draft skill already sets is not suggested again. The checklist comparison is the
+only learning source.
