@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { FileSearch, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
+import { FileSearch, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Pin, Ship, UserCheck } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -628,6 +628,7 @@ export function AppShell({
                         { label: "Returnable Packaging", to: "/tenant-admin/master-data/returnable" },
                         { label: "Bonded Warehouses", to: "/tenant-admin/master-data/bonded-warehouses" },
                         { label: "Indian Customs Tariff (ICEGATE)", to: "/tenant-admin/master-data/customs-tariff" },
+                        { label: "Fixed value skills", to: "/tenant-admin/master-data/fixed-value-skills" },
                         { label: "Zip Passwords", to: "/tenant-admin/master-data/zip-passwords" },
                         { label: "Shipments", to: "/tenant-admin/customers" },
                         { label: "Shipment Type", to: "/tenant-admin/masters" },
@@ -716,6 +717,9 @@ export function AppShell({
                 </Link>
                 {skillsLink()}
                 {checklistSkillsLink()}
+                <Link to="/tenant-admin/master-data/fixed-value-skills" className={navClass("/tenant-admin/master-data/fixed-value-skills")}>
+                  <Pin className="h-4 w-4 shrink-0" /> Fixed value skills
+                </Link>
               </div>
             </div>
           )}
