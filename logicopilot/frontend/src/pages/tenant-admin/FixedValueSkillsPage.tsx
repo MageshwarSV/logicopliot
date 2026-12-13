@@ -6,6 +6,7 @@ import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Input, Select, Textarea } from "../../components/ui/Input";
+import { SearchSelect, type SearchOption } from "../../components/ui/SearchSelect";
 import { Pill } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
 import { DataTable, type Column } from "../../components/ui/DataTable";
@@ -66,6 +67,9 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
   } : EMPTY);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [clients, setClients] = useState<{ name: string; jobs: number }[]>([]);
+  const [clientQ, setClientQ] = useState("");
+  const [screen, setScreen] = useState("");
+  const [sheet, setSheet] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof SkillInput, v: string | null) => setF((x) => ({ ...x, [k]: v }));
@@ -75,22 +79,34 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
   }, [tenantId, f.group_id]);
   useEffect(() => {
     const t = setTimeout(() => {
-      api.getClients({ tenant_id: tenantId, group_id: f.group_id ?? undefined, q: f.client })
+      api.getClients({ tenant_id: tenantId, group_id: f.group_id ?? undefined, q: clientQ })
         .then(setClients).catch(() => setClients([]));
     }, 250);
     return () => clearTimeout(t);
-  }, [tenantId, f.group_id, f.client]);
+  }, [tenantId, f.group_id, clientQ]);
 
   const tabs = useMemo(() => {
     const by: Record<string, { field: string; display: string }[]> = {};
     for (const x of choices?.fields ?? []) (by[x.tab || "Other"] ||= []).push(x);
     return by;
   }, [choices]);
-  const sheets = useMemo(() => {
-    const by: Record<string, api.ExcelColumn[]> = {};
-    for (const c of choices?.excel_columns ?? []) (by[c.sheet] ||= []).push(c);
-    return by;
-  }, [choices]);
+  const sheets = useMemo(() => [...new Set((choices?.excel_columns ?? []).map((c) => c.sheet))], [choices]);
+  // Field picker: every job-level field of the template, by the screen tab it is on.
+  const fieldOptions = useMemo<SearchOption[]>(() => (choices?.fields ?? [])
+    .filter((x) => !screen || (x.tab || "Other") === screen)
+    .map((x) => ({ value: x.field, label: x.display, hint: x.display !== x.field ? `${x.tab || "Other"} · ${x.field}` : x.tab || "Other", group: x.tab || "Other" })),
+  [choices, screen]);
+  // Excel picker: every column, with the screen and field it reads - or "Only in the Excel".
+  const columnOptions = useMemo<SearchOption[]>(() => {
+    const byField = new Map((choices?.fields ?? []).map((x) => [x.field, x]));
+    return (choices?.excel_columns ?? []).filter((c) => !sheet || c.sheet === sheet).map((c) => {
+      const fd = byField.get(c.field);
+      const from = fd ? `Screen: ${fd.tab || "Other"} › ${fd.display}` : c.field ? `Reads ${c.field}` : "Only in the Excel - not on the job screen";
+      return { value: `${c.sheet}|||${c.column}`, label: c.column, hint: `${from}${c.now ? ` · now ${c.now}` : ""}`, group: c.sheet };
+    });
+  }, [choices, sheet]);
+  const clientOptions = useMemo<SearchOption[]>(() => clients.map((c) => ({ value: c.name, label: c.name, hint: `${c.jobs} jobs` })), [clients]);
+  const branchOptions = useMemo<SearchOption[]>(() => (choices?.branches ?? []).map((b) => ({ value: b, label: b })), [choices]);
   const live = skill?.status === "live";
 
   async function save(approve: boolean) {
@@ -127,12 +143,10 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
               <option value="Export">Export</option>
             </Select>
           ) : <div />}
-          <Input label="Branch" list="fvs-branches" placeholder="All branches" value={f.branch}
-            onChange={(e) => set("branch", e.target.value)} />
-          <datalist id="fvs-branches">{(choices?.branches ?? []).map((b) => <option key={b} value={b} />)}</datalist>
-          <Input label="Client" list="fvs-clients" placeholder="All clients" value={f.client}
-            onChange={(e) => set("client", e.target.value)} />
-          <datalist id="fvs-clients">{clients.map((c) => <option key={c.name} value={c.name}>{c.jobs} jobs</option>)}</datalist>
+          <SearchSelect label="Branch" placeholder="All branches - type to search" value={f.branch} allowFree
+            options={branchOptions} onChange={(v) => set("branch", v)} />
+          <SearchSelect label="Client" placeholder="All clients - type to search" value={f.client} allowFree
+            options={clientOptions} onQuery={setClientQ} onChange={(v) => set("client", v)} />
         </div>
 
         <div className="grid gap-3">
@@ -141,38 +155,36 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
             items={[{ key: "field", label: "A field on the job screen" }, { key: "excel", label: "An ERP Excel column" }]} />
           {f.target === "field" ? (
             f.group_id ? (
-              <Select label="Field" value={f.field} onChange={(e) => {
-                const hit = (choices?.fields ?? []).find((x) => x.field === e.target.value);
-                setF((x) => ({ ...x, field: e.target.value, field_display: hit?.display ?? e.target.value }));
-              }}>
-                <option value="">Pick a field…</option>
-                {Object.entries(tabs).map(([tab, list]) => (
-                  <optgroup key={tab} label={tab}>
-                    {list.map((x) => <option key={x.field} value={x.field}>{x.display}</option>)}
-                  </optgroup>
-                ))}
-              </Select>
+              <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
+                <Select label="Screen" value={screen} onChange={(e) => setScreen(e.target.value)}>
+                  <option value="">All screens</option>
+                  {Object.keys(tabs).map((t) => <option key={t} value={t}>{t}</option>)}
+                </Select>
+                <SearchSelect label="Field" placeholder="Type to search a field…" value={f.field} options={fieldOptions}
+                  emptyText="No field matches - try All screens"
+                  onChange={(v) => {
+                    const hit = (choices?.fields ?? []).find((x) => x.field === v);
+                    setF((x) => ({ ...x, field: v, field_display: hit?.display ?? v }));
+                  }} />
+              </div>
             ) : (
               <Input label="Field name (as in the template)" value={f.field}
                 onChange={(e) => setF((x) => ({ ...x, field: e.target.value, field_display: e.target.value }))} />
             )
           ) : f.group_id ? (
-            <Select label="Excel column" value={f.excel_sheet && f.excel_column ? `${f.excel_sheet}|||${f.excel_column}` : ""}
-              onChange={(e) => {
-                const [sheet, column] = e.target.value.split("|||");
-                setF((x) => ({ ...x, excel_sheet: sheet ?? "", excel_column: column ?? "" }));
-              }}>
-              <option value="">Pick a column…</option>
-              {Object.entries(sheets).map(([sheet, cols]) => (
-                <optgroup key={sheet} label={sheet}>
-                  {cols.map((c) => (
-                    <option key={c.column} value={`${sheet}|||${c.column}`}>
-                      {c.column}{c.on_screen ? "" : " · not on the job screen"}{c.now ? ` · now ${c.now}` : ""}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </Select>
+            <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
+              <Select label="Sheet" value={sheet} onChange={(e) => setSheet(e.target.value)}>
+                <option value="">All sheets</option>
+                {sheets.map((t) => <option key={t} value={t}>{t}</option>)}
+              </Select>
+              <SearchSelect label="Excel column" placeholder="Type to search a column or screen…"
+                value={f.excel_sheet && f.excel_column ? `${f.excel_sheet}|||${f.excel_column}` : ""}
+                options={columnOptions} emptyText="No column matches - try All sheets"
+                onChange={(v) => {
+                  const [sh, column] = v.split("|||");
+                  setF((x) => ({ ...x, excel_sheet: v ? sh ?? "" : "", excel_column: v ? column ?? "" : "" }));
+                }} />
+            </div>
           ) : (
             <p className="text-sm text-slate-500">An Excel column belongs to one Shipment Type: pick it above.</p>
           )}

@@ -38,6 +38,12 @@ specific, the one approved last wins.
 - An ERP-screen-only value (in neither the Cargora screen nor the Excel sheet) is planned for
   a later phase.
 
+Every picker is **type to search**: Branch, Client (with its job count), Field and Excel column.
+- For a field, first pick the **Screen** it is on (BL / Airway bill, Invoice, Packing list, Freight,
+  Additional details - the template's own tabs), or search all screens.
+- For an Excel column, pick the **Sheet** or search all sheets. Each column says where its value
+  comes from: "Screen: Invoice › Invoice currency", or "Only in the Excel - not on the job screen".
+
 **How** a skill fills the value:
 - **Always use** (the default) puts the skill's value in every time.
 - **Only if empty** uses the skill's value only when the documents gave nothing.
