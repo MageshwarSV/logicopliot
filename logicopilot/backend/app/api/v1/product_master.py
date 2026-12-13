@@ -1,30 +1,282 @@
 """Product Master - Super Admin endpoints (phase 1: foundation). See app/models/product_master.py.
 
-Phase 1 only lets Cargora see the duty type list and read / set each company's Shipment Type switch
-(Off or Shadow - On is not allowed until the switch phase). No job reads anything from here yet.
+Cargora (Super Admin) keeps the global lists here: Duty Types and Notifications (phase 2), and sets
+each company's Shipment Type switch (Off or Shadow - On is not allowed until the switch phase).
+No job reads anything from here yet.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import re
+from datetime import date
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core import product_master as pm
 from app.core.deps import get_db, require_role
-from app.models.product_master import ProductMasterSwitch
+from app.models.product_master import DutyNotification, DutyType, ProductMasterChange, ProductMasterSwitch
 from app.models.template_group import TemplateGroup
 from app.models.user import SUPER_ADMIN, User
 
 router = APIRouter(prefix="/product-master", tags=["product-master"])
 
 
+_SA = Depends(require_role(SUPER_ADMIN))
+
+
+def _who(user: User) -> dict:
+    return {"by_name": user.full_name or user.email, "by_role": user.role}
+
+
+def _duty_out(d: DutyType, used: int = 0) -> dict:
+    return {"code": d.code, "name": d.name, "description": d.description, "parts": d.parts,
+            "sort_order": d.sort_order, "is_active": d.is_active, "notifications": used}
+
+
+def _duty_dict(d: DutyType) -> dict:
+    return {"name": d.name, "description": d.description, "parts": d.parts, "sort_order": d.sort_order,
+            "is_active": d.is_active}
+
+
 @router.get("/duty-types")
-def duty_types(db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))):
-    """The global duty type list (the first six are added on first read)."""
+def duty_types(db: Session = Depends(get_db), user: User = _SA):
+    """The global duty type list (the first six are added on first read), with how many
+    notifications each is used by."""
     rows = pm.ensure_duty_types(db)
     db.commit()
-    return [{"code": d.code, "name": d.name, "description": d.description, "parts": d.parts,
-             "sort_order": d.sort_order, "is_active": d.is_active} for d in rows]
+    used: dict[str, int] = {}
+    for n in db.query(DutyNotification.duty_types).all():
+        for c in n.duty_types or []:
+            used[c] = used.get(c, 0) + 1
+    return [_duty_out(d, used.get(d.code, 0)) for d in rows]
+
+
+class DutyTypeIn(BaseModel):
+    code: str | None = None
+    name: str
+    description: str = ""
+    parts: list[str]
+    sort_order: int = 0
+    is_active: bool = True
+
+
+def _check_duty(body: DutyTypeIn) -> list[str]:
+    if not body.name.strip():
+        raise HTTPException(status_code=400, detail="Give the duty type a name.")
+    parts = pm.valid_parts(body.parts)
+    if "notification" not in parts:
+        raise HTTPException(status_code=400, detail="A duty type always has a notification.")
+    return parts
+
+
+@router.post("/duty-types")
+def add_duty_type(body: DutyTypeIn, db: Session = Depends(get_db), user: User = _SA):
+    code = re.sub(r"[^A-Z0-9]+", "_", (body.code or "").strip().upper()).strip("_")
+    if not code:
+        raise HTTPException(status_code=400, detail="Give the duty type a code, e.g. ADD or SAFEGUARD.")
+    parts = _check_duty(body)
+    pm.ensure_duty_types(db)
+    if db.query(DutyType).filter(DutyType.code == code).first():
+        raise HTTPException(status_code=409, detail=f"Duty type {code} already exists.")
+    d = DutyType(code=code, name=body.name.strip(), description=body.description.strip(), parts=parts,
+                 sort_order=body.sort_order, is_active=body.is_active)
+    db.add(d)
+    db.flush()
+    pm.record_change(db, None, "duty_type", d.id, "created", None, {"code": code, **_duty_dict(d)}, **_who(user))
+    db.commit()
+    return _duty_out(d)
+
+
+@router.put("/duty-types/{code}")
+def edit_duty_type(code: str, body: DutyTypeIn, db: Session = Depends(get_db), user: User = _SA):
+    """Name, description, parts, order, on/off. The code never changes (product values point to it)."""
+    d = db.query(DutyType).filter(DutyType.code == code).first()
+    if d is None:
+        raise HTTPException(status_code=404, detail="Duty type not found.")
+    parts = _check_duty(body)
+    before = _duty_dict(d)
+    d.name, d.description, d.parts = body.name.strip(), body.description.strip(), parts
+    d.sort_order, d.is_active = body.sort_order, body.is_active
+    if before != _duty_dict(d):
+        pm.record_change(db, None, "duty_type", d.id, "edited", before, _duty_dict(d), **_who(user))
+    db.commit()
+    return _duty_out(d)
+
+
+# ---------------------------------------------------------------- Notifications
+
+def _json(v):
+    return v.isoformat() if isinstance(v, date) else v
+
+
+def _jsonable(d: dict) -> dict:
+    return {k: _json(v) for k, v in d.items()}
+
+
+def _notn_out(n: DutyNotification, names: dict[str, str]) -> dict:
+    return {"id": n.id, "number": n.number, "issued_by": n.issued_by, "title": n.title,
+            "duty_types": n.duty_types or [], "valid_from": n.valid_from, "valid_until": n.valid_until,
+            "replaced_by_id": n.replaced_by_id, "replaced_by": names.get(n.replaced_by_id or "", ""),
+            "is_active": n.is_active, "note": n.note, "status": pm.notification_status(n),
+            "updated_at": n.updated_at}
+
+
+def _label(n: DutyNotification) -> str:
+    return f"{n.number}{' - ' + n.issued_by if n.issued_by else ''}"
+
+
+@router.get("/notifications")
+def notifications(db: Session = Depends(get_db), user: User = _SA):
+    """The whole list (a few hundred at most) - the page filters it."""
+    rows = db.query(DutyNotification).all()
+    names = {n.id: _label(n) for n in rows}
+    rows.sort(key=lambda n: (n.number_key.split("/")[-1], n.number_key), reverse=True)
+    return [_notn_out(n, names) for n in rows]
+
+
+class NotificationIn(BaseModel):
+    number: str
+    issued_by: str = ""
+    title: str = ""
+    duty_types: list[str]
+    valid_from: str | None = None
+    valid_until: str | None = None
+    note: str = ""
+    is_active: bool = True
+
+
+def _clean(db: Session, body: NotificationIn, exclude_id: str | None = None) -> dict:
+    try:
+        clean = pm.clean_notification(db, body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if pm.find_notification(db, clean["number"], clean["issued_by"], exclude_id=exclude_id):
+        raise HTTPException(status_code=409, detail=f"{clean['number']} from this issuer is already in the list.")
+    return clean
+
+
+@router.post("/notifications")
+def add_notification(body: NotificationIn, db: Session = Depends(get_db), user: User = _SA):
+    clean = _clean(db, body)
+    n = DutyNotification(**clean, number_key=pm.notification_key(clean["number"]), is_active=body.is_active)
+    db.add(n)
+    db.flush()
+    pm.record_change(db, None, "notification", n.id, "created", None, _jsonable(clean), **_who(user))
+    db.commit()
+    return _notn_out(n, {})
+
+
+def _notification(db: Session, nid: str) -> DutyNotification:
+    n = db.get(DutyNotification, nid)
+    if n is None:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    return n
+
+
+@router.put("/notifications/{nid}")
+def edit_notification(nid: str, body: NotificationIn, db: Session = Depends(get_db), user: User = _SA):
+    n = _notification(db, nid)
+    clean = _clean(db, body, exclude_id=n.id)
+    before = {**pm.notification_dict(n), "is_active": n.is_active}
+    for k, v in clean.items():
+        setattr(n, k, v)
+    n.number_key, n.is_active = pm.notification_key(clean["number"]), body.is_active
+    after = {**pm.notification_dict(n), "is_active": n.is_active}
+    if before != after:
+        pm.record_change(db, None, "notification", n.id, "edited", _jsonable(before), _jsonable(after), **_who(user))
+    db.commit()
+    names = {r.id: _label(r) for r in db.query(DutyNotification).all()}
+    return _notn_out(n, names)
+
+
+class EndIn(BaseModel):
+    valid_until: str
+    replaced_by_id: str | None = None
+    note: str = ""
+
+
+@router.post("/notifications/{nid}/end")
+def end_notification(nid: str, body: EndIn, db: Session = Depends(get_db), user: User = _SA):
+    """End a notification on a date, optionally naming the one that replaced it. It stays in the
+    list (a job that carries it still shows what it was)."""
+    n = _notification(db, nid)
+    try:
+        until = pm.parse_date(body.valid_until)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if until is None:
+        raise HTTPException(status_code=400, detail="Give the last day it applies.")
+    if n.valid_from and until < n.valid_from:
+        raise HTTPException(status_code=400, detail="The end date is before it started.")
+    if body.replaced_by_id:
+        if body.replaced_by_id == n.id:
+            raise HTTPException(status_code=400, detail="A notification cannot replace itself.")
+        _notification(db, body.replaced_by_id)
+    before = _jsonable({"valid_until": n.valid_until, "replaced_by_id": n.replaced_by_id})
+    n.valid_until, n.replaced_by_id = until, body.replaced_by_id or None
+    if body.note.strip():
+        n.note = (n.note + "\n" if n.note else "") + body.note.strip()
+    pm.record_change(db, None, "notification", n.id, "edited", before,
+                     _jsonable({"valid_until": until, "replaced_by_id": n.replaced_by_id}),
+                     note=body.note.strip(), **_who(user))
+    db.commit()
+    names = {r.id: _label(r) for r in db.query(DutyNotification).all()}
+    return _notn_out(n, names)
+
+
+@router.get("/notifications/{nid}/history")
+def notification_history(nid: str, db: Session = Depends(get_db), user: User = _SA):
+    rows = (db.query(ProductMasterChange)
+            .filter(ProductMasterChange.entity == "notification", ProductMasterChange.entity_id == nid)
+            .order_by(ProductMasterChange.created_at.desc()).all())
+    return [{"action": c.action, "before": c.before, "after": c.after, "by_name": c.by_name,
+             "note": c.note, "at": c.created_at} for c in rows]
+
+
+@router.get("/notifications/in-use")
+def notifications_in_use(db: Session = Depends(get_db), user: User = _SA):
+    """Notification numbers live Fixed value skills set on jobs today - to fill the list from."""
+    return pm.in_use_numbers(db)
+
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
+@router.post("/notifications/upload")
+def upload_notifications(file: UploadFile = File(...), apply: bool = Query(False),
+                         db: Session = Depends(get_db), user: User = _SA):
+    """Excel / CSV with Notification, Duty type (+ Issued by, Title, Valid from, Valid until, Note).
+    apply=false: what it would do. apply=true: do it. Adds new ones and changes the columns that
+    differ; never removes one."""
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=422, detail="That file is too big for a notifications list (5 MB at most).")
+    try:
+        parsed = pm.read_notifications_file(db, content, file.filename or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    plan = pm.upload_plan(db, parsed["rows"])
+    summary = {"add": len(plan["add"]), "change": len(plan["change"]), "same": plan["same"],
+               "skipped": parsed["skipped"][:50], "skipped_count": len(parsed["skipped"]),
+               "examples_add": [r["number"] for r in plan["add"][:10]],
+               "examples_change": [n.number for n, _ in plan["change"][:10]], "applied": False}
+    if not apply:
+        return summary
+    who = _who(user)
+    for r in plan["add"]:
+        n = DutyNotification(**r, number_key=pm.notification_key(r["number"]), is_active=True)
+        db.add(n)
+        db.flush()
+        pm.record_change(db, None, "notification", n.id, "created", None, _jsonable(r), note="upload", **who)
+    for n, diffs in plan["change"]:
+        before = {k: getattr(n, k) for k in diffs}
+        for k, v in diffs.items():
+            setattr(n, k, v)
+        pm.record_change(db, None, "notification", n.id, "edited", _jsonable(before), _jsonable(diffs),
+                         note="upload", **who)
+    db.commit()
+    return {**summary, "applied": True}
 
 
 @router.get("/switches")
