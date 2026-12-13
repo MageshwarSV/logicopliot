@@ -51,8 +51,8 @@ Rollback at any time = set the switch back to Off; the dump files and their look
 | 1 | Foundation: tables, duty types, the switch (Off / Shadow), change history | Built |
 | 2 | Duty Types and Notifications lists (Super Admin page) | Built |
 | 3 | Copy the existing dumps in + upload with column mapping; re-sync while the dump is still in use | Built |
-| 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | Next |
-| 5 | Lookup engine (same match order as the dump) | |
+| 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | Built |
+| 5 | Lookup engine (same match order as the dump) | Next |
 | 6 | Output mapping per Shipment Type | |
 | 7 | Shadow comparison against past jobs and checklists | |
 | 8 | Switch On, per Shipment Type (with Mageshwar - job screen and ERP Excel) | |
@@ -95,6 +95,32 @@ Pick the company. The page shows its product counts, each Shipment Type's **CTH 
 - **Re-sync switches off, never deletes**: a product only this dump had, now gone from it, becomes
   inactive. If the dump is changed between counting and loading, the load stops - count again.
 - Rows without an 8-digit CTH, or with neither part code nor description, are skipped and listed.
+
+## Product Master page (Tenant Admin > Master Data > Product Master)
+The company's products: part code, description, CTH, General Description, End Use, and whether a
+product is company-wide or for one importer. A banner says jobs still use the CTH Master until Cargora
+switches the Shipment Types over.
+
+- **Find**: search part code, description, importer or the start of a CTH; filter by company-wide /
+  one importer, with or without duty values, a duty type, "CTH not in the Customs Tariff",
+  "Notification to check" (a duty value on a notification that is not in Cargora's list or has ended),
+  or switched off.
+- **A product**: edit its fields, mark it **Verified** (a verified product's values win over Fixed
+  value skills once jobs use the Product Master), or switch it off. A product changed by hand is never
+  overwritten by a later dump re-sync - the re-sync lists it as a conflict.
+- **Duty values** (one row per duty): notification, and the serial no. / flag / exemption type the duty
+  has. Optional conditions: only for one importer, one Shipment Type, one origin country, and valid
+  from / until. Only one value per duty for the same conditions and dates. A notification not in
+  Cargora's list, ended, or listed for another duty can be saved but is shown "to check". A value is
+  switched off, never deleted.
+- **Replace notification** (Budget / GST change): pick the old notification (with how many values use
+  it), the duty, the new notification and the date. It counts first; then every value on the old one
+  ends the day before and the same value on the new one starts that day (serial kept unless a new one
+  is given).
+- **History**: every change to the product and its duty values - who, when, old -> new.
+
+Only the Tenant Admin sees this page for now; operators' corrections from the job screen come with
+the switch phase (applied to the job at once, sent to the Tenant Admin for the shared master).
 
 ## Settings
 - Super Admin: the switch per company and Shipment Type (Off / Shadow for now).

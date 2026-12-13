@@ -107,6 +107,7 @@ class ProductDutyTreatment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     product_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     duty_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)           # DutyType.code
     notification: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    notification_key: Mapped[str] = mapped_column(String(40), nullable=False, default="", index=True)  # 50/2017
     serial: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     flag: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     treatment_type: Mapped[str] = mapped_column(String(40), nullable=False, default="")

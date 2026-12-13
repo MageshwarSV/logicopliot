@@ -631,6 +631,7 @@ export function AppShell({
                         { label: "ERP Master Data – Importer", to: "/tenant-admin/master-data/importer" },
                         { label: "ERP Master Data – Quotation", to: "/tenant-admin/master-data/quotation" },
                         { label: "CTH Master", to: "/tenant-admin/master-data/cth" },
+                        { label: "Product Master", to: "/tenant-admin/master-data/product-master" },
                         { label: "Combined Descriptions", to: "/combined-descriptions" },
                         { label: "Returnable Packaging", to: "/tenant-admin/master-data/returnable" },
                         { label: "Bonded Warehouses", to: "/tenant-admin/master-data/bonded-warehouses" },
