@@ -323,8 +323,9 @@ function Section({ n, title, sub, boxRef, children }: {
   n: number; title: string; sub: string; boxRef: React.RefObject<HTMLDivElement | null>; children: React.ReactNode;
 }) {
   return (
-    <section ref={boxRef} className="scroll-mt-2 overflow-hidden rounded-2xl border border-slate-200">
-      <header className="flex items-start gap-3 bg-brand-50/60 px-4 py-3">
+    <section ref={boxRef} className="scroll-mt-2 rounded-2xl border border-slate-200">
+      {/* no overflow-hidden: a picker's list (SearchSelect) must open past the box's edge */}
+      <header className="flex items-start gap-3 rounded-t-2xl bg-brand-50/60 px-4 py-3">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">{n}</span>
         <span className="grid">
           <span className="text-base font-semibold text-ink">{title}</span>
