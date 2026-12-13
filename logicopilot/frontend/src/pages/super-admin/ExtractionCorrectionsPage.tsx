@@ -110,8 +110,8 @@ const VIEWS: { key: View; label: string; icon: ReactNode; title: string; help: s
     help: "What operators corrected in Cargora before the job went on. Jobs sent to the ERP without review are only here when they failed and someone fixed them." },
   { key: "empty", label: "Empty at extraction", icon: <CircleSlash className="h-4 w-4" />, title: "Fields the AI left blank",
     help: "On how many jobs (created in the period) the AI left each field blank, and whether a person filled it later. Fields blank on nearly every job are listed apart - most likely not printed on the documents." },
-  { key: "erp", label: "Changed in the ERP", icon: <Server className="h-4 w-4" />, title: "Fields the team changed in the ERP",
-    help: "What the team changed after Cargora's value reached the ERP - from learning from ERP and the checklist comparisons. ERP format differences and the ERP's own columns are not counted." },
+  { key: "erp", label: "Changed on the checklist", icon: <Server className="h-4 w-4" />, title: "Fields the team changed after sending",
+    help: "What the team changed after Cargora's value reached the ERP, from the checklist comparisons (the checklist at entry against the latest checklist). ERP format differences are not counted." },
 ];
 
 export function ExtractionCorrectionsPage() {
@@ -327,7 +327,7 @@ export function ExtractionCorrectionsPage() {
           </div>
           <span className="text-xs text-slate-500">{loading ? "Loading…"
             : view === "empty" && empty ? `${count} field(s) · ${empty.jobs} job(s)`
-            : view === "erp" && erp ? `${count} field(s) · final ERP values known for ${erp.jobs_learned} of ${erp.jobs} job(s)`
+            : view === "erp" && erp ? `${count} field(s) · latest checklist compared for ${erp.jobs_learned} of ${erp.jobs} job(s)`
             : `${count} field(s)`}</span>
         </div>
         {view === "edits" && (
@@ -348,8 +348,8 @@ export function ExtractionCorrectionsPage() {
         {view === "erp" && (
           <DataTable columns={erpCols} rows={erp?.fields ?? []} keyFor={fieldKey}
             emptyMessage={loading ? "Loading…" : erp && !erp.jobs_learned
-              ? "No final ERP values for these jobs yet - they come from learning from ERP and from the checklist comparisons."
-              : `No field was changed in the ERP on ${minJobs} or more jobs.`} />)}
+              ? "No checklist compared for these jobs yet - compare them in Skill Studio › Skills from Checklists."
+              : `No field was changed after sending on ${minJobs} or more jobs.`} />)}
       </Card>
 
       {view === "edits" && selected && (

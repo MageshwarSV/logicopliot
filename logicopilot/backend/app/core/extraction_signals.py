@@ -161,24 +161,15 @@ def _checklist_changes(db: Session, job_ids: set) -> list[dict]:
 def erp_summary(db: Session, *, min_jobs: int = 3, tenant_id=None, group_id=None, since: datetime | None = None,
                 until: datetime | None = None, auto_only: bool = False) -> dict:
     """Per field: on how many jobs the team changed (or added) what Cargora sent, after it reached the ERP -
-    of the jobs whose final ERP values are known (learning from ERP or a checklist comparison)."""
-    from app.models.erp_learning import ErpCorrection
+    of the jobs a checklist comparison read (the checklist at entry against the latest one). Learning from
+    the ERP's own data was removed on 13 Dec 2026: the checklist comparison is the only source."""
     from app.models.job import Job, JobFieldValue
     from app.core.field_edits import _names
 
     scope = _jobs_query(db, tenant_id=tenant_id, group_id=group_id, since=since, until=until, auto_only=auto_only)
     job_ids = {i for (i,) in scope.all()}
-    changes: list[dict] = []
-    for c in (db.query(ErpCorrection).filter(ErpCorrection.job_id.in_(job_ids or {""}),
-                                             ErpCorrection.nature != "format").all()):
-        if "|" in (c.job_field or "") or not c.job_field:
-            continue                                   # the ERP's own column - nothing Cargora fills
-        changes.append({"job_id": c.job_id, "field": c.job_field, "sent": c.sent_value or "", "final": c.final_value or "",
-                        "at": c.created_at, "source": "erp", "kind": c.kind})
-    learned_erp = {i for (i,) in db.query(ErpCorrection.job_id).filter(ErpCorrection.job_id.in_(job_ids or {""})).distinct().all()}
-    checklist = _checklist_changes(db, job_ids)
-    learned = learned_erp | {c["job_id"] for c in checklist}
-    changes += checklist
+    changes = _checklist_changes(db, job_ids)
+    learned = {c["job_id"] for c in changes}
     info = {j: (g, t, ref) for j, g, t, ref in db.query(Job.id, Job.group_id, Job.tenant_id, Job.reference)
             .filter(Job.id.in_(learned or {""})).all()}
     learned_by_group: dict[str, int] = defaultdict(int)

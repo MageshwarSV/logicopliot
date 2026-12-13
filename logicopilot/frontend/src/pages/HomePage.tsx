@@ -149,7 +149,7 @@ const DESCRIPTION_EXAMPLES: [client: string, text: string][] = [
 const SKILLS: { Icon: Icon; title: string; body: string; tone: Tone }[] = [
   { Icon: Mic, title: "Teach AI", body: "Give instructions by voice or text. Cargora AI turns them into Skills.", tone: "brand" },
   { Icon: UserCheck, title: "Learn from corrections", body: "Spots repeated operator corrections and suggests new Skills.", tone: "accent" },
-  { Icon: Database, title: "Learn from ERP", body: "Compares AI-prepared data with the final ERP data and finds the differences.", tone: "emerald" },
+  { Icon: Database, title: "Learn from checklists", body: "Compares the checklist at entry with the final checklist and turns repeated changes into Skills.", tone: "emerald" },
   { Icon: Layers, title: "Client-specific", body: "Apply a Skill to one client, branch or shipment type, or across the company.", tone: "violet" },
   { Icon: ShieldCheck, title: "You stay in control", body: "Review, approve and switch on Skills. Turn them off any time.", tone: "brand" },
   { Icon: TrendingUp, title: "Continuous learning", body: "Every approved Skill improves future jobs and cuts manual corrections.", tone: "accent" },

@@ -166,18 +166,26 @@ def test_empty_at_extraction_counts_blanks_nobody_fixed_and_flags_always_empty(d
     assert [t["name"] for t in es.templates(db_session)] == ["Air import"]
 
 
-def test_changed_in_the_erp_counts_team_changes_after_the_erp(db_session):
+def test_changed_after_sending_comes_from_the_checklist_comparisons_only(db_session):
     from app.core import extraction_signals as es
+    from app.core.checklist_read import SOURCE
+    from app.models.checklist_compare import ChecklistBatch, ChecklistBatchJob
     from app.models.erp_learning import ErpCorrection
 
     tenant = make_tenant(db_session)
     group, tdoc, fvs = _setup(db_session, tenant, n_jobs=4)
+    batch = ChecklistBatch(tenant_id=tenant.id, name="Nov", status="compared")
+    db_session.add(batch)
+    db_session.flush()
     for i, fv in enumerate(fvs):
-        c = dict(tenant_id=tenant.id, job_id=fv.job_id, template_id=group.id, nature="business")
-        db_session.add(ErpCorrection(**c, job_field="HBL No", sent_value=f"9567{i}", final_value=f"9AN567{i}", kind="changed"))
-        db_session.add(ErpCorrection(**c, job_field="IsHSS", sent_value="N", final_value="", kind="removed"))
-        db_session.add(ErpCorrection(**c, job_field="ITEMS|CVD_Rate", sent_value="", final_value="0.00", kind="added"))
-        db_session.add(ErpCorrection(**{**c, "nature": "format"}, job_field="Gross Wt", sent_value="8", final_value="8.000", kind="changed"))
+        db_session.add(ChecklistBatchJob(
+            batch_id=batch.id, job_id=fv.job_id, before_data={"source": SOURCE},
+            diff={"state": "done", "items": [
+                {"field": "HBL No", "sent": f"9567{i}", "checklist": f"9AN567{i}", "nature": "changed"},
+                {"field": "Gross Wt", "sent": "8", "checklist": "8.000", "nature": "format"}]}))
+        # the ERP's own learnt differences are no longer read
+        db_session.add(ErpCorrection(tenant_id=tenant.id, job_id=fv.job_id, template_id=group.id, nature="business",
+                                     job_field="IsHSS", sent_value="N", final_value="Y", kind="changed"))
     db_session.commit()
     s = es.erp_summary(db_session, min_jobs=3)
     assert s["jobs_learned"] == 4

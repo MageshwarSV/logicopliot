@@ -179,38 +179,18 @@ Built so far:
 access > Skills from Checklists**. It is its own switch, separate from the Skills page, and off for
 every customer until switched on. Off: the menu is hidden and the screens refuse the customer.
 
-## Learning from the ERP (Settings > Switches)
-At night the ERP server logs in to Live IMPEX with the spare read-only login, downloads the final
-data of jobs Cargora sent, compares it with what was sent and suggests skills. Nothing in the jobs
-or the ERP is changed. **Shipment types to learn:** any of Air / Sea Import and Air / Sea Export can
-be ticked - import jobs are read from the ERP's *Customs - IMP* job list, export jobs from
-*Customs - EXP* (only Air Import has been run on the ERP so far; the others show "not tried on the ERP
-yet"). Each ticked type has its own **days after sending** and its own **branches** (the code before
-the first "/" of the ERP job number, e.g. BLR; none = every branch), with each branch's sent jobs for
-that type. One login handles one job list: import and export jobs log in separately. **The branch
-belongs to the login** and Live IMPEX's job list shows only that branch's jobs, so each branch logs in
-to itself (the branch is the start of the job number: MAA = Chennai, BLR = Bangalore, MUM = Mumbai);
-the queue is grouped by branch, then job list, then mode.
-A job that cannot be downloaded **rests for 24 hours** before a run picks it again, so the other jobs
-get their turn: a job the ERP's job list does not show fails at once (no second try in that run), and
-any other job rests after its third failed try.
-**All due jobs in one run** (on by default): a night run works through every due job (up to 500) instead
-of "Jobs per run" every few minutes. The queue is grouped by shipment type, so each login serves one job
-list (a new login per type, and after 50 jobs at most), and the run stops taking jobs when the learning
-hours end; what is left waits for the next night. Off = the old batches. Beside the schedule, the
-screen shows the last night run's result: jobs downloaded, jobs failed, and jobs still waiting.
-**More logins (borrowed lanes):** other ERP users can download in their quiet hours, each with its own
-session. Their logins live only in the ERP server's `.env` (`ERP_LEARNING_LANES`, a JSON list of
-`id`, `label`, `branch`, `user`, `password`, `hours` such as `22-6`), and *borrow other logins* is
-switched on in the schedule. A borrowed lane never ends a person's session; a branch login kept on for
-ERP submissions is never borrowed.
-**Branch logins (Use the branch logins too, off by default):** the branch logins kept on for ERP
-submissions can download as well, without a login of their own: a branch lane opens one window from
-the keeper's saved session (as ERP submission jobs do), never logs in or out, and blocks any sign-out.
-It takes one of the login's tab slots only while every slot is free (no submission is using that
-login), never on a login with one tab, and stops taking jobs the moment an ERP submission waits. A
-dropped session is handed back to its keeper. Jobs go to the branch whose code starts their ERP job
-number (Chennai MAA, Bangalore BLR, Mumbai MUM; others added in the schedule's branch codes).
+## Learning from the ERP - removed (13 Dec 2026)
+Skills are learnt from the **checklist comparisons** only (Skills from Checklists, above). The night
+learning runs, the Learn-from-ERP switch and schedule, Run now, Night runs, What changed, Screen-only work
+and the ERP screen map are gone from Skill Studio. The ERP server's scheduler now runs only the ERP job
+register (below). The data the old runs collected is kept in the database, but no screen shows it.
+
+**Settings > Switches** now has two tabs:
+- **Not for skills**: the fields no skill is ever made of. The checklist suggestions use this list.
+- **Mail**: the mailbox that skill-request emails are sent from.
+
+On Extraction Corrections, the view **Changed on the checklist** (it was "Changed in the ERP") counts only
+what the checklist comparisons found.
 
 ## ERP job register (Skill Studio > ERP job register)
 Every job in the customer's ERP against the jobs Cargora created: the **gap** is work still made by

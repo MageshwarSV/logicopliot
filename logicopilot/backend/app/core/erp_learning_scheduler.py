@@ -386,7 +386,8 @@ def _fail_interrupted(db) -> None:
 
 
 def start() -> None:
-    """Start the loop (once per process). Called only where runs('learning') and the singleton hold."""
+    """Start the loop (once per process): the ERP job register's runs. Called only where runs('learning') and
+    the singleton hold."""
     global _started
     if _started or "pytest" in sys.modules:     # the test app must never start a real ERP visit
         return
@@ -406,8 +407,10 @@ def start() -> None:
         while True:
             db = SessionLocal()
             try:
-                if register_tick(db) == "idle":    # the register's turn first; learning when it has nothing
-                    tick(db)
+                # The ERP job register only. Learning from the ERP (tick) was removed on 13 Dec 2026 - skills
+                # are learnt from the checklist comparisons - so no learning run starts here any more, night or
+                # requested. tick() stays for its tests and the old runs' history.
+                register_tick(db)
             except Exception:  # noqa: BLE001 - the loop must keep going
                 db.rollback()
                 logger.exception("ERP learning scheduler tick failed")
