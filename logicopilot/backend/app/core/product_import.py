@@ -152,7 +152,7 @@ def fields(db: Session) -> list[dict]:
 
 # Words a heading uses for a duty / a part. A duty type added later is still found by its code and name.
 _DUTY_WORDS = {
-    "BCD": ("bcd", "basic customs", "basic duty"),
+    "BCD": ("bcd", "basic"),
     "SWS": ("sws", "social welfare"),
     "IGST_LEVY": ("igst",),
     "IGST_EXEMPTION": ("igst exem", "igst exm", "igst exmp", "igst exempt"),
@@ -186,6 +186,15 @@ def _has(tokens: list[str], phrase: str) -> bool:
     return False
 
 
+def part_of(tokens: list[str]) -> str | None:
+    """The part a heading is about. "Notn Sr No" / "NotnFlag" / "NotnType" are the serial / flag / type OF
+    the notification, so the notification counts only when nothing else is named."""
+    parts = [p for p, words in _PART_WORDS.items() if any(_has(tokens, w) for w in words)]
+    if len(parts) > 1 and "notification" in parts:
+        parts.remove("notification")
+    return parts[0] if len(parts) == 1 else None
+
+
 def _duty_of(tokens: list[str], codes: dict[str, str]) -> str | None:
     """The duty a heading is about: the one with the longest matching word."""
     best, length = None, 0
@@ -209,10 +218,10 @@ def suggest_duty_mapping(headers: list[str], db: Session, taken: set[str]) -> di
         code = _duty_of(tokens, codes)
         if code is None:
             continue
-        parts = [p for p, words in _PART_WORDS.items() if any(_has(tokens, w) for w in words)]
-        if len(parts) != 1:
+        part = part_of(tokens)
+        if part is None:
             continue
-        key = f"{DUTY_PREFIX}{code}.{parts[0]}"
+        key = f"{DUTY_PREFIX}{code}.{part}"
         if key in keys and key not in out:
             out[key] = h
     with_notn = {k.split(".")[1] for k in out if k.endswith(".notification")}

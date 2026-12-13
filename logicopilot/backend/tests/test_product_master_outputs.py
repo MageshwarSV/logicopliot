@@ -72,3 +72,23 @@ def test_try_a_line_shows_what_goes_in_each_column(client, db_session, air):
     got = {o["column"]: o["value"] for o in r["outputs"]}
     assert got == {"CTH": "85177990", "BCDNotn": "50/2017", "BCD Sr No": "368", "IGST_LevyNotn": ""}
     assert [o["column"] for o in r["outputs"]][0] == "CTH"
+
+
+def test_live_impex_item_headings_are_guessed(db_session):
+    """The headings of a real Live IMPEX ITEMS sheet (4S)."""
+    from app.core import product_output as po
+
+    heads = ["InvSrNo", "ItemSrNo", "Product_Description", "CTH", "RITC", "General_Description", "Exim_Notn",
+             "Exim_NotnSrNo", "Basic_Notn", "Basic_NotnSrNo", "SWS_Notn", "SWS_NotnSrNo", "IGST_LevyNotn",
+             "IGST_LevyNotnSrNo", "IGST_LevyNotnFlag", "IGST_ExemptionNotnType", "IGST_ExemptionNotn",
+             "IGST_ExemptionNotnSrNo", "IGST_ExemptionNotnFlag", "IGST_CompCessNotn", "IGST_CompCessNotnSrNo",
+             "IGST_CompCessNotnFlag", "IGST_CompCessExemptionNotn"]
+    got = {k: v["column"] for k, v in po.suggest(db_session, [{"sheet": "ITEMS", "column": h} for h in heads]).items()}
+    assert got == {
+        "CTH.code": "CTH", "BCD.notification": "Basic_Notn", "BCD.serial": "Basic_NotnSrNo",
+        "SWS.notification": "SWS_Notn", "SWS.serial": "SWS_NotnSrNo",
+        "IGST_LEVY.notification": "IGST_LevyNotn", "IGST_LEVY.serial": "IGST_LevyNotnSrNo", "IGST_LEVY.flag": "IGST_LevyNotnFlag",
+        "IGST_EXEMPTION.type": "IGST_ExemptionNotnType", "IGST_EXEMPTION.notification": "IGST_ExemptionNotn",
+        "IGST_EXEMPTION.serial": "IGST_ExemptionNotnSrNo", "IGST_EXEMPTION.flag": "IGST_ExemptionNotnFlag",
+        "COMP_CESS.notification": "IGST_CompCessNotn", "COMP_CESS.serial": "IGST_CompCessNotnSrNo",
+        "COMP_CESS.flag": "IGST_CompCessNotnFlag"}, got
