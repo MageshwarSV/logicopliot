@@ -229,3 +229,19 @@ class ProductColumnMapping(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     headers: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     mapping: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class ProductLookupCheck(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """The same-answer check (phase 5): every row of a Shipment Type's CTH dump looked up with today's
+    dump lookup and with the Product Master engine, and the two answers compared.
+    status: running -> done | failed. counts: same / different / new_only / old_only / none."""
+
+    __tablename__ = "product_lookup_checks"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    group_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="running")
+    counts: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    samples: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")

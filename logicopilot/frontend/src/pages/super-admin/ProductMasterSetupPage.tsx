@@ -4,10 +4,12 @@
 // a column mapping. Every load is counted first (what it will add, change, leave, and the conflicts
 // a person must look at) and only loaded on "Load into Product Master". No job reads the Product
 // Master yet (docs/knowledge/modules/product-master.md).
+// Phase 5: "Try a line" runs one line through the Product Master lookup (and today's dump lookup next to
+// it), and "Compare" checks every row of a dump gives the same CTH both ways.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle, Boxes, Building2, CheckCircle2, CircleSlash, Database, FileSpreadsheet, Loader2, Plane, RefreshCw,
-  Ship, Upload, UserRound,
+  AlertTriangle, Boxes, Building2, CheckCircle2, CircleSlash, Database, FileSpreadsheet, GitCompare, Loader2, Plane,
+  RefreshCw, Search, Ship, Upload, UserRound,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
@@ -21,7 +23,9 @@ import { Tabs } from "../../components/ui/Tabs";
 import { listTenants } from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 import * as api from "../../api/productMaster";
-import type { DumpInfo, ImportOutcome, ImportSample, ImportsOverview, ProductImport } from "../../api/productMaster";
+import type {
+  CheckOutcome, CheckSample, DumpInfo, ImportOutcome, ImportSample, ImportsOverview, LookupCheck, ProductImport, TryResult,
+} from "../../api/productMaster";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
 
@@ -41,6 +45,13 @@ const STATUS_CLS: Record<ProductImport["status"], string> = {
   mapping: "bg-slate-100 text-slate-700", reading: "bg-cyan-50 text-cyan-700", ready: "bg-amber-50 text-amber-700",
   applying: "bg-cyan-50 text-cyan-700", done: "bg-emerald-50 text-emerald-700", failed: "bg-rose-50 text-rose-700",
 };
+const CHECK_OUTCOMES: { key: CheckOutcome; label: string; cls: string }[] = [
+  { key: "same", label: "Same CTH", cls: "bg-emerald-50 text-emerald-800" },
+  { key: "different", label: "Different CTH", cls: "bg-rose-50 text-rose-800" },
+  { key: "old_only", label: "Only the dump answers", cls: "bg-amber-50 text-amber-800" },
+  { key: "new_only", label: "Only the Product Master answers", cls: "bg-cyan-50 text-cyan-800" },
+  { key: "none", label: "Neither (asks the operator)", cls: "bg-slate-100 text-slate-700" },
+];
 const n = (v: number | undefined) => (v ?? 0).toLocaleString();
 const TypeIcon = ({ t, className }: { t: string; className?: string }) => (/air/i.test(t) ? <Plane className={className} /> : <Ship className={className} />);
 
@@ -61,6 +72,8 @@ export function ProductMasterSetupPage() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
+  const [checks, setChecks] = useState<LookupCheck[]>([]);
+  const [openCheck, setOpenCheck] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -73,7 +86,10 @@ export function ProductMasterSetupPage() {
 
   const load = useCallback(async () => {
     if (!tenantId) return;
-    try { setData(await api.importsOverview(tenantId)); setError(""); } catch (e) { setError(apiError(e, "Could not load the Product Master.")); }
+    try {
+      const [o, c] = await Promise.all([api.importsOverview(tenantId), api.listChecks(tenantId)]);
+      setData(o); setChecks(c); setError("");
+    } catch (e) { setError(apiError(e, "Could not load the Product Master.")); }
   }, [tenantId]);
   useEffect(() => {
     setData(null);
@@ -86,6 +102,12 @@ export function ProductMasterSetupPage() {
     setStarting(d.group_id); setError("");
     try { const imp = await api.copyDump(tenantId, d.group_id); setOpen(imp.id); void load(); }
     catch (e) { setError(apiError(e, "Could not start the copy.")); }
+    setStarting(null);
+  };
+  const compare = async (d: DumpInfo) => {
+    setStarting(`check:${d.group_id}`); setError("");
+    try { const c = await api.startCheck(tenantId, d.group_id); setOpenCheck(c.id); void load(); }
+    catch (e) { setError(apiError(e, "Could not start the check.")); }
     setStarting(null);
   };
   const upload = async (f?: File) => {
@@ -147,9 +169,35 @@ export function ProductMasterSetupPage() {
                     ? <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700"><RefreshCw className="h-3.5 w-3.5" />Dump changed</span>
                     : <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" />Up to date</span>) },
                 { header: "Actions", className: "text-right", render: (d) => (
-                  <Button size="sm" variant={d.copied_at ? "secondary" : "primary"} isLoading={starting === d.group_id} onClick={() => void copy(d)}>
-                    {d.copied_at ? <><RefreshCw className="h-4 w-4" />Re-sync</> : <><Database className="h-4 w-4" />Copy</>}
-                  </Button>) },
+                  <span className="inline-flex gap-2">
+                    {d.copied_at && (
+                      <Button size="sm" variant="secondary" className="whitespace-nowrap" isLoading={starting === `check:${d.group_id}`} onClick={() => void compare(d)}>
+                        <GitCompare className="h-4 w-4" />Compare</Button>
+                    )}
+                    <Button size="sm" variant={d.copied_at ? "secondary" : "primary"} isLoading={starting === d.group_id} onClick={() => void copy(d)}>
+                      {d.copied_at ? <><RefreshCw className="h-4 w-4" />Re-sync</> : <><Database className="h-4 w-4" />Copy</>}
+                    </Button>
+                  </span>) },
+              ]}
+            />
+          </Card>
+
+          <TryLineCard tenantId={tenantId} dumps={data.dumps} />
+
+          <Card>
+            <div className="border-b border-slate-100 px-5 py-3">
+              <p className="font-semibold text-ink">Same-answer checks</p>
+              <p className="text-xs text-slate-500">Compare runs every row of a dump through today's dump lookup and the Product Master lookup. Before jobs switch, the two must agree.</p>
+            </div>
+            <DataTable<LookupCheck>
+              rows={checks}
+              keyFor={(c) => c.id}
+              emptyMessage="No check yet. Copy a dump, then press Compare."
+              onRowClick={(c) => setOpenCheck(c.id)}
+              columns={[
+                { header: "When", render: (c) => <span><span className="block text-slate-800">{formatDateTime(c.created_at)}</span><span className="block text-xs text-slate-500">by {c.by_name || "—"}</span></span> },
+                { header: "Shipment Type", render: (c) => <span className="text-slate-800">{data.dumps.find((d) => d.group_id === c.group_id)?.name ?? "—"}</span> },
+                { header: "Result", render: (c) => <CheckLine c={c} /> },
               ]}
             />
           </Card>
@@ -179,6 +227,7 @@ export function ProductMasterSetupPage() {
         </>}
       </div>
       {open && <ImportModal id={open} onClose={() => { setOpen(null); void load(); }} />}
+      {openCheck && <CheckModal id={openCheck} name={(g) => data?.dumps.find((d) => d.group_id === g)?.name ?? ""} onClose={() => { setOpenCheck(null); void load(); }} />}
     </AppShell>
   );
 }
@@ -316,5 +365,150 @@ function ImportModal({ id, onClose }: { id: string; onClose: () => void }) {
         </>}
       </div>
     </Modal>
+  );
+}
+
+function CheckLine({ c }: { c: LookupCheck }) {
+  if (c.status === "running") return <span className="inline-flex items-center gap-1 rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-medium text-cyan-700"><Loader2 className="h-3.5 w-3.5 animate-spin" />Comparing…</span>;
+  if (c.status === "failed") return <span className="rounded-full bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700">Failed</span>;
+  const bad = (c.counts.different ?? 0) + (c.counts.old_only ?? 0) + (c.counts.new_only ?? 0);
+  return bad === 0
+    ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" />Same answer on all {n(c.counts.rows)} rows</span>
+    : <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700"><AlertTriangle className="h-3.5 w-3.5" />{n(bad)} of {n(c.counts.rows)} rows differ</span>;
+}
+
+function CheckModal({ id, name, onClose }: { id: string; name: (groupId: string) => string; onClose: () => void }) {
+  const [c, setC] = useState<LookupCheck | null>(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<CheckOutcome>("different");
+  useEffect(() => { void api.getCheck(id).then(setC).catch((e) => setError(apiError(e, "Could not load the check."))); }, [id]);
+  useEffect(() => {
+    if (!c || c.status !== "running") return;
+    const t = window.setTimeout(() => { void api.getCheck(id).then(setC).catch(() => undefined); }, 2000);
+    return () => window.clearTimeout(t);
+  }, [c, id]);
+  useEffect(() => {
+    if (!c?.samples) return;
+    const first = CHECK_OUTCOMES.find((o) => (c.samples?.[o.key]?.length ?? 0) > 0);
+    if (first) setTab((cur) => ((c.samples?.[cur]?.length ?? 0) > 0 ? cur : first.key));
+  }, [c]);
+  if (!c) return <Modal open onClose={onClose} title="Same-answer check">{error ? <Alert>{error}</Alert> : <p className="text-sm text-slate-400">Loading…</p>}</Modal>;
+  const samples: CheckSample[] = c.samples?.[tab] ?? [];
+  return (
+    <Modal open onClose={onClose} maxWidth="max-w-4xl" title={`Same-answer check - ${name(c.group_id)}`}>
+      <div className="grid gap-4">
+        {c.status === "running" ? (
+          <div className="flex flex-col items-center gap-3 py-10 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-brand-600" />
+            <p className="font-medium text-ink">Comparing every row of the dump…</p>
+            <p className="text-sm text-slate-500">A big dump takes a minute or two. You can close this - it keeps going.</p>
+          </div>
+        ) : <>
+          {c.status === "failed" && <Alert>{c.error || "The check failed."}</Alert>}
+          <p className="text-sm text-slate-600">Each different part code + description in the dump, looked up the way a job line is today and through the Product Master (company-wide, no importer).</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <span className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700"><b className="block text-lg text-ink">{n(c.counts.rows)}</b>lines checked</span>
+            {CHECK_OUTCOMES.map((o) => <span key={o.key} className={`rounded-lg px-3 py-2 text-sm ${o.cls}`}><b className="block text-lg">{n(c.counts[o.key])}</b>{o.label}</span>)}
+          </div>
+          {(c.counts.none ?? 0) > 0 && <p className="text-xs text-slate-500">"Neither" lines are the ones the dump itself cannot settle (the same description under several CTHs): both ask the operator, so they count as agreeing.</p>}
+          <Tabs value={tab} onChange={(k) => setTab(k as CheckOutcome)}
+            items={CHECK_OUTCOMES.filter((o) => o.key !== "same" && (c.samples?.[o.key]?.length ?? 0) > 0).map((o) => ({ key: o.key, label: o.label, count: c.counts[o.key] }))} />
+          {samples.length > 0 && (
+            <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
+              <DataTable<CheckSample>
+                rows={samples}
+                keyFor={(s) => `${s.row}|${s.part_code}|${s.description}`}
+                columns={[
+                  { header: "Row", render: (s) => <span className="text-xs text-slate-500">{s.row}</span> },
+                  { header: "Part code", render: (s) => <span className="font-mono text-xs">{s.part_code || "—"}</span> },
+                  { header: "Description", render: (s) => <span className="block w-64 whitespace-normal text-xs">{s.description || "—"}</span> },
+                  { header: "Dump lookup", render: (s) => <span className="font-mono text-xs">{s.old || "—"}{s.old_on && <span className="block font-sans text-slate-500">{s.old_on}</span>}</span> },
+                  { header: "Product Master", render: (s) => <span className="font-mono text-xs">{s.new || "—"}{s.new_on && <span className="block font-sans text-slate-500">{s.new_on}</span>}</span> },
+                ]}
+              />
+            </div>
+          )}
+          {samples.length > 0 && <p className="text-xs text-slate-500">The first 50 of each kind are shown.</p>}
+        </>}
+        <div className="flex justify-end"><Button variant="secondary" onClick={onClose}>Close</Button></div>
+      </div>
+    </Modal>
+  );
+}
+
+const SCOPE_TEXT: Record<string, string> = { importer: "the importer's own product", company: "a company-wide product" };
+
+function TryLineCard({ tenantId, dumps }: { tenantId: string; dumps: DumpInfo[] }) {
+  const [f, setF] = useState({ part_code: "", description: "", importer: "", origin: "", group_id: "", on: "" });
+  const [res, setRes] = useState<TryResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { setRes(null); setError(""); }, [tenantId]);
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const go = async () => {
+    setBusy(true); setError("");
+    try { setRes(await api.tryLine({ tenant_id: tenantId, ...f, group_id: f.group_id || undefined, on: f.on || undefined })); }
+    catch (e) { setError(apiError(e, "Could not look it up.")); setRes(null); }
+    setBusy(false);
+  };
+  const duties = Object.entries(res?.new.duties ?? {});
+  return (
+    <Card>
+      <div className="border-b border-slate-100 px-5 py-3">
+        <p className="font-semibold text-ink">Try a line</p>
+        <p className="text-xs text-slate-500">What the Product Master would give a job line, and what today's dump lookup gives for the same line.</p>
+      </div>
+      <div className="grid gap-4 p-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Input label="Part code" value={f.part_code} onChange={set("part_code")} />
+          <Input label="Description" value={f.description} onChange={set("description")} />
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-slate-700">Shipment Type</span>
+            <FilterSelect value={f.group_id} onChange={set("group_id")}>
+              <option value="">Any (no dump to compare)</option>
+              {dumps.map((d) => <option key={d.group_id} value={d.group_id}>{d.name}</option>)}
+            </FilterSelect>
+          </label>
+          <Input label="Importer (optional)" value={f.importer} onChange={set("importer")} />
+          <Input label="Origin country (optional)" value={f.origin} onChange={set("origin")} />
+          <Input label="Date (optional)" type="date" value={f.on} onChange={set("on")} />
+        </div>
+        <div className="flex justify-end">
+          <Button onClick={() => void go()} isLoading={busy} disabled={!f.part_code.trim() && !f.description.trim()}><Search className="h-4 w-4" />Look up</Button>
+        </div>
+        {error && <Alert>{error}</Alert>}
+        {res && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 p-4">
+              <p className="text-xs font-medium uppercase text-slate-500">Product Master</p>
+              {res.new.cth ? <>
+                <p className="mt-1 font-mono text-lg font-semibold text-ink">{res.new.cth}</p>
+                <p className="text-xs text-slate-500">matched on {res.new.matched_on}, from {SCOPE_TEXT[res.new.scope] ?? "—"}</p>
+                {res.product && <p className="mt-2 text-sm text-slate-700">{res.product.part_code || "—"} · {res.product.description || "—"}{res.product.importer && ` · ${res.product.importer}`}</p>}
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {duties.length ? duties.map(([k, d]) => (
+                    <span key={k} className="max-w-64 truncate rounded-md bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-800">{k.replace(/_/g, " ")}: {d.notification}{d.serial ? ` / ${d.serial}` : ""}</span>
+                  )) : <span className="text-xs text-slate-500">No duty values for this line.</span>}
+                </div>
+              </> : <p className="mt-1 text-sm text-slate-600">No answer - the operator would be asked.</p>}
+            </div>
+            <div className="rounded-xl border border-slate-200 p-4">
+              <p className="text-xs font-medium uppercase text-slate-500">Today's dump lookup</p>
+              {!res.old ? <p className="mt-1 text-sm text-slate-500">Pick a Shipment Type with a dump to compare.</p>
+                : !res.old.ready ? <p className="mt-1 text-sm text-slate-500">The dump is being read - look up again in a minute.</p>
+                  : res.old.cth ? <>
+                    <p className="mt-1 font-mono text-lg font-semibold text-ink">{res.old.cth}</p>
+                    <p className="text-xs text-slate-500">matched on {res.old.matched_on}</p>
+                  </> : <p className="mt-1 text-sm text-slate-600">No answer - the operator would be asked.</p>}
+              {res.old?.ready && (
+                res.old.cth === res.new.cth
+                  ? <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" />Same answer</p>
+                  : <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-amber-700"><AlertTriangle className="h-3.5 w-3.5" />Different answer</p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }

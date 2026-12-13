@@ -197,9 +197,9 @@ def _clean_product(db: Session, tid: str, body: ProductIn, exclude_id: str | Non
         raise HTTPException(status_code=400, detail="status is active or inactive.")
     keys = {"tenant_id": tid, "importer_key": pm.importer_key(data["importer"]),
             "part_key": pm.part_key(data["part_code"]), "description_key": pm.description_key(data["description"])}
-    clash = db.query(Product).filter_by(**keys).first()
+    clash = db.query(Product).filter_by(**keys, cth=cth).first()
     if clash and clash.id != exclude_id:
-        raise HTTPException(status_code=409, detail="This product (same importer, part code and description) is already in the Product Master.")
+        raise HTTPException(status_code=409, detail="This product (same importer, part code, description and CTH) is already in the Product Master.")
     return {**data, **{k: v for k, v in keys.items() if k != "tenant_id"}}
 
 

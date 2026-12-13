@@ -14,10 +14,11 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core import product_import as pi
+from app.core import product_lookup as pl
 from app.core import product_master as pm
 from app.core.deps import get_db, require_role
 from app.models.product_master import (
-    DutyNotification, DutyType, Product, ProductImport, ProductMasterChange, ProductMasterSwitch)
+    DutyNotification, DutyType, Product, ProductImport, ProductLookupCheck, ProductMasterChange, ProductMasterSwitch)
 from app.models.template_group import TemplateGroup
 from app.models.user import SUPER_ADMIN, User
 
@@ -482,3 +483,94 @@ def apply_import(iid: str, db: Session = Depends(get_db), user: User = _SA):
     pi.start(db, imp.id, apply=True)
     db.refresh(imp)
     return _import_out(imp, full=True)
+
+
+# ---------------------------------------------------------------- phase 5: the lookup engine
+
+class TryIn(BaseModel):
+    tenant_id: str
+    part_code: str = ""
+    description: str = ""
+    importer: str = ""
+    origin: str = ""
+    group_id: str | None = None
+    on: str | None = None
+
+
+@router.post("/lookup/try")
+def try_line(body: TryIn, db: Session = Depends(get_db), user: User = _SA):
+    """One line through the Product Master engine - and, when a Shipment Type with a dump is given,
+    through today's dump lookup too (only if that dump is already read into memory; otherwise its
+    background read is started, exactly as the CTH Master page does)."""
+    from app.core import material_master as mm
+
+    if not body.part_code.strip() and not body.description.strip():
+        raise HTTPException(status_code=400, detail="Give a part code or a description.")
+    try:
+        on = pm.parse_date(body.on) if body.on else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if body.group_id:
+        g = db.get(TemplateGroup, body.group_id)
+        if g is None or g.tenant_id != body.tenant_id:
+            raise HTTPException(status_code=404, detail="Shipment Type not found for this company.")
+    new = pl.lookup_line(db, body.tenant_id, body.part_code, body.description, body.importer, body.origin,
+                         body.group_id, on)
+    old = None
+    if body.group_id and pi.dump_stamp(body.group_id):
+        master = mm.cached_mapping(body.group_id)
+        if master is None:
+            mm.start_background_parse(body.group_id)
+            old = {"ready": False}
+        else:
+            cth, on_ = mm.lookup_cth_with_source(mm.material_from(body.part_code, body.description), master,
+                                                 body.description)
+            old = {"ready": True, "cth": cth, "matched_on": on_}
+    product = db.get(Product, new.product_id) if new.product_id else None
+    return {"new": new.as_dict(), "old": old,
+            "product": {"part_code": product.part_code, "description": product.description,
+                        "importer": product.importer, "verified": product.verified} if product else None}
+
+
+def _check_out(c: ProductLookupCheck, full: bool = False) -> dict:
+    out = {"id": c.id, "group_id": c.group_id, "status": c.status, "counts": c.counts or {}, "error": c.error,
+           "by_name": c.by_name, "created_at": c.created_at, "updated_at": c.updated_at}
+    if full:
+        out["samples"] = c.samples or {}
+    return out
+
+
+class CheckIn(BaseModel):
+    tenant_id: str
+    group_id: str
+
+
+@router.post("/lookup/checks")
+def start_check(body: CheckIn, db: Session = Depends(get_db), user: User = _SA):
+    """Compare today's dump lookup with the Product Master engine on every row of the dump."""
+    g = db.get(TemplateGroup, body.group_id)
+    if g is None or g.tenant_id != body.tenant_id:
+        raise HTTPException(status_code=404, detail="Shipment Type not found for this company.")
+    if not pi.dump_stamp(g.id):
+        raise HTTPException(status_code=404, detail="This Shipment Type has no CTH dump.")
+    c = ProductLookupCheck(tenant_id=body.tenant_id, group_id=g.id, status="running", by_name=_who(user)["by_name"])
+    db.add(c)
+    db.commit()
+    pl.start_check(db, c.id)
+    db.refresh(c)
+    return _check_out(c, full=True)
+
+
+@router.get("/lookup/checks")
+def list_checks(tenant_id: str, db: Session = Depends(get_db), user: User = _SA):
+    rows = (db.query(ProductLookupCheck).filter(ProductLookupCheck.tenant_id == tenant_id)
+            .order_by(ProductLookupCheck.created_at.desc()).limit(20).all())
+    return [_check_out(c) for c in rows]
+
+
+@router.get("/lookup/checks/{cid}")
+def get_check(cid: str, db: Session = Depends(get_db), user: User = _SA):
+    c = db.get(ProductLookupCheck, cid)
+    if c is None:
+        raise HTTPException(status_code=404, detail="Check not found.")
+    return _check_out(c, full=True)
