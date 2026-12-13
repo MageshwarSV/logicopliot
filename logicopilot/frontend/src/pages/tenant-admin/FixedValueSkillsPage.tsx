@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Bot, Building2, Check, CheckCircle2, Circle, CirclePause, Clock3, Download, FileSpreadsheet,
-  History, Info, Layers, Lightbulb, Monitor, PencilLine, Play, Plus, Save, Search, ShieldCheck, Upload, Users, X,
+  History, Info, Layers, Lightbulb, Monitor, PencilLine, Play, Plus, Save, Search, ShieldCheck, Trash2, Upload, Users, X,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -360,7 +360,7 @@ function HistoryModal({ skill, onClose }: { skill: FixedValueSkill; onClose: () 
   const [rows, setRows] = useState<HistoryEntry[] | null>(null);
   useEffect(() => { api.getHistory(skill.id).then(setRows).catch(() => setRows([])); }, [skill.id]);
   const words: Record<string, string> = { created: "Created", edited: "Changed", approved: "Approved - live",
-    stopped: "Stopped", confirmed: "Final approval by Cargora", restarted: "Switched on again" };
+    stopped: "Stopped", confirmed: "Final approval by Cargora", restarted: "Switched on again", deleted: "Deleted" };
   return (
     <Modal open onClose={onClose} title={`History · ${skill.field_display || skill.excel_column || skill.field}`} maxWidth="max-w-xl">
       {rows === null ? <p className="text-sm text-slate-500">Loading…</p> : (
@@ -381,6 +381,50 @@ function HistoryModal({ skill, onClose }: { skill: FixedValueSkill; onClose: () 
           })}
         </ol>
       )}
+    </Modal>
+  );
+}
+
+/** "Delete this skill?" - says what goes and what happens to the jobs before anything is deleted. */
+function DeleteModal({ skill, onClose, onDone }: { skill: FixedValueSkill; onClose: () => void; onDone: (text: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const live = skill.status === "live";
+  const what = skill.field_display || skill.excel_column || skill.field;
+  const who = [skill.client, skill.branch].filter(Boolean).join(" · ") || "Every job in scope";
+
+  async function run() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.deleteSkill(skill.id);
+      const n = r.jobs_updated ?? 0;
+      onDone(live ? `Deleted - ${n} open job${n === 1 ? "" : "s"} got their value back.` : "Deleted.");
+    } catch (e) {
+      setError(errorText(e, "Could not delete. Try again."));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={busy ? () => undefined : onClose} title="Delete this skill?" maxWidth="max-w-lg">
+      <div className="space-y-4">
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+          <p className="font-medium text-ink">{what}: <span className="font-mono">{skill.value || "empty"}</span></p>
+          <p className="mt-1 text-slate-600">{who}</p>
+        </div>
+        <p className="text-sm text-slate-600">
+          {live
+            ? "The skill is live. It stops at once: jobs not sent yet get back the value the documents gave. Jobs already sent are not changed."
+            : "It is not live, so no job changes."}
+          {" "}It cannot be brought back - you would add it again. Its history is kept.
+        </p>
+        {error && <p className="text-sm text-rose-600">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="danger" onClick={run} isLoading={busy}><Trash2 className="h-4 w-4" /> Delete</Button>
+        </div>
+      </div>
     </Modal>
   );
 }
@@ -452,6 +496,7 @@ export function FixedValueSkillsPage() {
   const [ideas, setIdeas] = useState<Suggestion[] | null>(null);
   const [history, setHistory] = useState<FixedValueSkill | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [deleting, setDeleting] = useState<FixedValueSkill | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => { if (isSA) tenantsApi.listTenants().then(setTenants).catch(() => setTenants([])); }, [isSA]);
@@ -567,6 +612,9 @@ export function FixedValueSkillsPage() {
           <button type="button" className={iconBtn} title="Stop" aria-label="Stop" onClick={() => run(s, "stop")}><CirclePause className="h-4 w-4" /></button>
         )}
         <button type="button" className={iconBtn} title="History" aria-label="History" onClick={() => setHistory(s)}><History className="h-4 w-4" /></button>
+        {mine(s) && (
+          <button type="button" className={`${iconBtn} hover:bg-rose-50 hover:text-rose-600`} title="Delete" aria-label="Delete" onClick={() => setDeleting(s)}><Trash2 className="h-4 w-4" /></button>
+        )}
       </span>
     ) },
   ];
@@ -723,6 +771,10 @@ export function FixedValueSkillsPage() {
           onSaved={(msg) => { setEditing(null); setDraft(undefined); setMessage({ kind: "ok", text: msg }); load(); }} />
       )}
       {history && <HistoryModal skill={history} onClose={() => setHistory(null)} />}
+      {deleting && (
+        <DeleteModal skill={deleting} onClose={() => setDeleting(null)}
+          onDone={(text) => { setDeleting(null); setMessage({ kind: "ok", text }); load(); }} />
+      )}
       {uploading && <UploadModal tenantId={tenantId || undefined} onClose={() => setUploading(false)} onDone={load} />}
     </AppShell>
   );

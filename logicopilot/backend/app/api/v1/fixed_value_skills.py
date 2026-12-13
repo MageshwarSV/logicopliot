@@ -255,6 +255,25 @@ def stop(skill_id: str, body: ActionBody | None = None, db: Session = Depends(ge
     return {"id": s.id, "jobs_updated": changed}
 
 
+@router.delete("/{skill_id}")
+def delete(skill_id: str, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """Delete a skill for good. A live one is stopped first, so unsent jobs get back the value it
+    replaced. Its history stays, with a "deleted" line saying who deleted it and what it was."""
+    s = _skill(db, user, skill_id)
+    if not s.tenant_id and user.role != SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="A skill for every customer is Cargora's - ask Cargora.")
+    before = fvs.snapshot(s)
+    changed = 0
+    if s.status == "live":
+        s.status = "stopped"
+        db.flush()
+        changed = fvs.refresh_open_jobs(db, s)
+    fvs.record(db, s, "deleted", user, before)
+    db.delete(s)
+    db.commit()
+    return {"id": skill_id, "jobs_updated": changed}
+
+
 @router.post("/{skill_id}/confirm")
 def confirm(skill_id: str, body: ActionBody | None = None, db: Session = Depends(get_db), user: User = Depends(_sa)) -> dict:
     """The SaaS Admin's final approval of a skill a customer approved."""

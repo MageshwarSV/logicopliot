@@ -67,7 +67,14 @@ Every picker is **type to search**: Branch, Client (with its job count), Field a
    approval". The SaaS Admin either confirms it or stops it.
 3. Once the SaaS Admin has stopped a skill, the customer cannot edit it or approve it again.
 
-Every change is kept in the skill's **History**: created, edited, approved, confirmed, stopped,
+## Delete
+The bin icon in Actions deletes a skill for good, after a "Delete this skill?" check that shows
+the field, value and client. A live skill is stopped first, so open jobs not yet sent get back the
+value from the documents; sent jobs are not changed. A deleted skill cannot be brought back - add
+it again. Its History is kept with a "deleted" line (who and what it was). A skill for every
+customer can only be deleted by Cargora.
+
+Every change is kept in the skill's **History**: created, edited, approved, confirmed, stopped, deleted,
 with who did it and the value before and after.
 
 ## Excel download and upload

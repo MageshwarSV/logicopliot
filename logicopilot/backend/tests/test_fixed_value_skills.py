@@ -344,3 +344,27 @@ def fvs_hide():
     from app.models.fixed_value_skill import FixedValueSkillHide
 
     return FixedValueSkillHide
+
+
+def test_deleting_a_live_skill_gives_unsent_jobs_their_value_back_and_keeps_the_history(client, db_session):
+    db = db_session
+    tenant, group = _world(db)
+    job = _job(db, tenant, group, "J1", "Nokia", "BLR", ins="1.125")
+    s = _skill(db, tenant, group, "0.03")
+    fvs.apply_to_job(db, job)
+    db.commit()
+    assert _ins(db, job).value == "0.03"
+    other = make_tenant(db, name="Other")
+    theirs = _skill(db, other, None, "1")
+    make_user(db, role=TENANT_ADMIN, tenant=tenant, email="ta@example.com", full_name="Admin A")
+    login(client, "ta@example.com")
+    assert client.delete(f"/api/v1/fixed-value-skills/{theirs.id}").status_code == 404
+    r = client.delete(f"/api/v1/fixed-value-skills/{s.id}")
+    assert r.status_code == 200, r.text
+    assert r.json()["jobs_updated"] == 1
+    db.expire_all()
+    sid = r.json()["id"]
+    assert db.query(FixedValueSkill).filter(FixedValueSkill.id == sid).first() is None
+    assert _ins(db, job).value == "1.125"
+    last = db.query(FixedValueSkillChange).filter(FixedValueSkillChange.skill_id == sid).one()
+    assert (last.action, last.by_name, last.before["value"]) == ("deleted", "Admin A", "0.03")

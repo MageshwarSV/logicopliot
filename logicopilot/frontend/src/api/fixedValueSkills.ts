@@ -110,6 +110,11 @@ export async function act(id: string, action: "approve" | "stop" | "confirm", no
   return data;
 }
 
+export async function deleteSkill(id: string) {
+  const { data } = await apiClient.delete<{ id: string; jobs_updated: number }>(`${BASE}/${id}`);
+  return data;
+}
+
 export async function getHistory(id: string) {
   const { data } = await apiClient.get<HistoryEntry[]>(`${BASE}/${id}/history`);
   return data;
