@@ -198,6 +198,10 @@ export interface FixSuggestion {
 }
 
 export interface FixTestLine {
+  /** "fix" = a job the operator corrected; "right" = a job whose AI value was already right. */
+  group: "fix" | "right";
+  /** For "right": a person saw the value (reviewed, or the ERP / checklist final value is known). */
+  confirmed: boolean;
   job_id: string;
   job_reference: string;
   row_index: number | null;
@@ -214,6 +218,12 @@ export interface FixTestResult {
   old_correct: number;
   new_correct: number;
   total: number;
+  /** Jobs that were already right: lines and jobs re-read, kept right, broken, not confirmed. */
+  right_total: number;
+  right_kept: number;
+  right_jobs: number;
+  broken_jobs: number;
+  right_unconfirmed: number;
 }
 
 function ref(field: CorrectedField) {

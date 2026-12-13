@@ -140,3 +140,82 @@ def test_computed_field_with_no_text_is_read_from_page_images(monkeypatch, tmp_p
     out = prompt_fix._read_custom(None, cf, "Return the date.", [jd], None)
     assert out == {None: "04-Dec-2026"}
     assert [p.name for p in sent["images"]] == ["page_1.png"]
+
+
+def _right_job(db, tenant, group, tdoc, mark, ref, value, erp="ok", auto=False, importer=""):
+    from app.models.job import Job, JobDocument, JobFieldValue
+
+    job = Job(tenant_id=tenant.id, group_id=group.id, reference=ref, status="completed",
+              erp_status=erp, auto_erp_submitted=auto)
+    db.add(job)
+    db.commit()
+    jd = JobDocument(tenant_id=tenant.id, job_id=job.id, template_document_id=tdoc.id, file_path="fake.pdf", page_count=1)
+    db.add(jd)
+    db.commit()
+    db.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, mark_id=mark.id, job_document_id=jd.id,
+                         template_document_id=tdoc.id, label_name="HBL No", extracted_value=value))
+    if importer:
+        db.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="Consignee", extracted_value=importer))
+    db.commit()
+    return job
+
+
+def test_test_also_rereads_jobs_that_were_already_right_and_counts_what_the_new_prompt_breaks(
+        db_session, session_factory, monkeypatch):
+    from app.models.erp_learning import ErpCorrection
+
+    tenant, group, tdoc, mark, fvs = _field(db_session)
+    db = db_session
+    _right_job(db, tenant, group, tdoc, mark, "JOB-R1", "1111", importer="NOKIA SOLUTIONS")
+    _right_job(db, tenant, group, tdoc, mark, "JOB-R2", "2222", auto=True)              # auto, final unknown: not confirmed
+    _right_job(db, tenant, group, tdoc, mark, "JOB-R7", "", auto=True)                  # auto, unknown and blank: left out
+    r3 = _right_job(db, tenant, group, tdoc, mark, "JOB-R3", "3333", auto=True, importer="JUNIPER")
+    r4 = _right_job(db, tenant, group, tdoc, mark, "JOB-R4", "4444")                    # team changed it in the ERP
+    _right_job(db, tenant, group, tdoc, mark, "JOB-R5", "5555", erp="failed")           # never reached the ERP
+    _right_job(db, tenant, group, tdoc, mark, "JOB-R6", "", importer="TEREX")           # rightly blank
+    db.add(ErpCorrection(tenant_id=tenant.id, job_id=r3.id, job_field="Invoice No", sent_value="a", final_value="b"))
+    db.add(ErpCorrection(tenant_id=tenant.id, job_id=r4.id, job_field="HBL No", sent_value="4444", final_value="4445",
+                         nature="business"))
+    db.commit()
+
+    monkeypatch.setattr(prompt_fix, "TEST_WORKERS", 1)
+    monkeypatch.setattr(prompt_fix, "_doc_text", lambda jd: "x")
+    monkeypatch.setattr(prompt_fix, "extraction_model", lambda db: ("gpt-4o-mini", False))
+    monkeypatch.setattr("app.core.extraction.extract_document_fields",
+                        lambda text, specs, tenant_id=None: {"HBL No": "1111"})   # the new prompt reads 1111 everywhere
+    out = prompt_fix.test(session_factory, group.id, tdoc.id, "HBL No", "Keep every letter.", None)
+
+    right = {line["job_reference"]: line for line in out["lines"] if line["group"] == "right"}
+    assert set(right) == {"JOB-R1", "JOB-R2", "JOB-R3", "JOB-R6"}
+    assert right["JOB-R1"]["new_matches"] and not right["JOB-R3"]["new_matches"] and not right["JOB-R6"]["new_matches"]
+    assert [r for r, line in right.items() if not line["confirmed"]] == ["JOB-R2"]
+    assert (out["right_jobs"], out["right_kept"], out["broken_jobs"], out["right_unconfirmed"]) == (4, 1, 3, 1)
+    assert out["total"] == 3 and out["new_correct"] == 0           # the corrected jobs are counted apart
+    assert [line["group"] for line in out["lines"]][:3] == ["fix"] * 3
+
+
+def test_already_right_jobs_are_spread_over_clients_with_few_blanks(db_session, monkeypatch):
+    tenant, group, tdoc, mark, _ = _field(db_session)
+    for i in range(4):
+        _right_job(db_session, tenant, group, tdoc, mark, f"JOB-N{i}", f"N{i}", importer="NOKIA")
+    _right_job(db_session, tenant, group, tdoc, mark, "JOB-J0", "J0", importer="JUNIPER")
+    for i in range(3):
+        _right_job(db_session, tenant, group, tdoc, mark, f"JOB-B{i}", "", importer=f"BLANK CO {i}")
+    monkeypatch.setattr(prompt_fix, "RIGHT_JOBS", 4)
+    monkeypatch.setattr(prompt_fix, "RIGHT_BLANKS", 1)
+    lines = prompt_fix._right_lines(db_session, group.id, tdoc.id, "HBL No", set())
+    refs = [line["job_reference"] for line in lines]
+    assert len(refs) == 4 and "JOB-J0" in refs
+    assert sum(r.startswith("JOB-B") for r in refs) == 1
+    assert sum(r.startswith("JOB-N") for r in refs) == 2         # Nokia twice, not four times
+
+
+def test_confirmed_right_jobs_are_taken_before_jobs_sent_without_review(db_session, monkeypatch):
+    tenant, group, tdoc, mark, _ = _field(db_session)
+    for i in range(3):
+        _right_job(db_session, tenant, group, tdoc, mark, f"JOB-A{i}", f"A{i}", auto=True, importer=f"AUTO {i}")
+    _right_job(db_session, tenant, group, tdoc, mark, "JOB-OK", "OK1", importer="REVIEWED CO")
+    monkeypatch.setattr(prompt_fix, "RIGHT_JOBS", 2)
+    lines = prompt_fix._right_lines(db_session, group.id, tdoc.id, "HBL No", set())
+    assert lines[0]["job_reference"] == "JOB-OK" and lines[0]["confirmed"]
+    assert len(lines) == 2 and not lines[1]["confirmed"]

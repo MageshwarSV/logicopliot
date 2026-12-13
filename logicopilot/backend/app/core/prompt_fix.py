@@ -34,6 +34,9 @@ SAMPLE_JOBS = 5          # jobs whose pages go to AI Suggestion and which Test r
 MAX_IMAGES = 8           # page images in one suggestion request
 MAX_PAIRS = 200          # before/after pairs in one suggestion request
 TEST_WORKERS = 5         # documents re-read at the same time by Test
+RIGHT_JOBS = 10          # "already right" jobs Test also re-reads: does the new prompt keep them right?
+RIGHT_BLANKS = 3         # of those, at most this many where the right answer was blank
+RIGHT_SCAN = 300         # newest jobs of the template looked at to find them
 
 NOT_EDITABLE = {
     "lookup": "Its value comes from the reference sheet or saved values, not from a prompt.",
@@ -130,6 +133,99 @@ def _samples(lines: list[dict]) -> list[dict]:
         if len(jobs) == SAMPLE_JOBS:
             break
     return [line for line in lines if line["job_id"] in jobs]
+
+
+def _right_lines(db: Session, group_id: str, template_document_id: str | None, label_name: str,
+                 skip_jobs: set) -> list[dict]:
+    """Jobs where the AI's value for this field was right - Test re-reads them too, so a prompt
+    that fixes the corrected jobs but breaks jobs that were fine is seen before Apply.
+
+    Right means: the job went into the ERP (erp_status ok), nobody edited the field in Cargora,
+    and the team did not change it afterwards (learning from ERP / checklist comparison). Every
+    line of the field on the job must be unchanged.
+      confirmed      a person saw the value: the job was reviewed in Cargora, or it went to the
+                     ERP without review and learning / a checklist comparison shows the final
+                     value. Taken first.
+      not confirmed  sent to the ERP without review and nothing known after - only when fewer
+                     than RIGHT_JOBS are confirmed (13 Dec 2026: 297 of the latest 300 4S Air
+                     Import jobs were sent without review), and never a blank value, which on
+                     such a job was as often missed as right.
+    Newest first, spread over clients (one per client per round), at most RIGHT_BLANKS where the
+    right answer was blank (a page that has no such value - a prompt that stops returning blank
+    must not invent one there)."""
+    from app.core import skill_party
+    from app.core.extraction_signals import _checklist_changes
+    from app.models.erp_learning import ErpCorrection
+    from app.models.field_value_edit import FieldValueEdit
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    def same_doc(col):
+        return col.is_(None) if not template_document_id else col == template_document_id
+
+    jobs = (db.query(Job).filter(Job.group_id == group_id, Job.erp_status == "ok",
+                                 Job.id.notin_(skip_jobs or {""}))
+            .order_by(Job.created_at.desc()).limit(RIGHT_SCAN).all())
+    if not jobs:
+        return []
+    ids = [j.id for j in jobs]
+    rows: dict[str, list] = {}
+    for fv in (db.query(JobFieldValue).filter(JobFieldValue.job_id.in_(ids), JobFieldValue.label_name == label_name,
+                                              same_doc(JobFieldValue.template_document_id)).all()):
+        rows.setdefault(fv.job_id, []).append(fv)
+    edited = {i for (i,) in db.query(FieldValueEdit.job_id).filter(
+        FieldValueEdit.job_id.in_(ids), FieldValueEdit.label_name == label_name).distinct().all()}
+    learned, changed = set(), set()
+    for job_id, field, nature in (db.query(ErpCorrection.job_id, ErpCorrection.job_field, ErpCorrection.nature)
+                                  .filter(ErpCorrection.job_id.in_(ids)).all()):
+        learned.add(job_id)
+        if (field or "") == label_name and nature != "format":
+            changed.add(job_id)
+    for c in _checklist_changes(db, set(ids)):
+        learned.add(c["job_id"])
+        if c["field"] == label_name:
+            changed.add(c["job_id"])
+
+    def untouched(fv) -> bool:
+        return fv.corrected_value is None or (fv.corrected_value or "").strip() == (fv.extracted_value or "").strip()
+
+    def blank(j) -> bool:
+        return not any((fv.extracted_value or "").strip() for fv in rows[j.id])
+
+    keep = [j for j in jobs if rows.get(j.id) and j.id not in edited and j.id not in changed
+            and all(untouched(fv) for fv in rows[j.id])]
+    confirmed = {j.id for j in keep if not j.auto_erp_submitted or j.id in learned}
+    keep = [j for j in keep if j.id in confirmed or not blank(j)]
+    if not keep:
+        return []
+    group = db.get(TemplateGroup, group_id)
+    stream = (getattr(group, "mode", None) or "") if group is not None else ""   # the Shipment Type
+    values = skill_party.job_values(db, [j.id for j in keep], stream)
+    client = {j.id: skill_party.client_key(skill_party.party_from(values.get(j.id, {}), stream)) for j in keep}
+    picked: list = []
+    blanks = 0
+    for tier in ([j for j in keep if j.id in confirmed], [j for j in keep if j.id not in confirmed]):
+        while len(picked) < RIGHT_JOBS:
+            seen, added = set(), False
+            for j in tier:
+                if j in picked or client[j.id] in seen or len(picked) == RIGHT_JOBS:
+                    continue
+                if blank(j) and blanks >= RIGHT_BLANKS:
+                    continue
+                seen.add(client[j.id])
+                picked.append(j)
+                blanks += blank(j)
+                added = True
+            if not added:
+                break
+    out = []
+    for j in picked:
+        for fv in sorted(rows[j.id], key=lambda f: (f.row_index or 0, f.set_index or 0)):
+            out.append({"job_id": j.id, "job_reference": j.reference, "job_document_id": fv.job_document_id,
+                        "row_index": fv.row_index, "set_index": fv.set_index, "ai_value": fv.extracted_value,
+                        "final_value": fv.extracted_value or "", "job_exists": True, "group": "right",
+                        "confirmed": j.id in confirmed})
+    return out
 
 
 def _doc_dir(job_document_id: str) -> Path:
@@ -432,9 +528,13 @@ def test(db_factory, group_id: str, template_document_id: str | None, label_name
             raise HTTPException(status_code=400, detail=reason)
         if kind == "custom" and getattr(obj, "per_row", False):
             raise HTTPException(status_code=400, detail="Test is not available yet for a computed field with one value per line.")
-        lines = _samples(_corrected_lines(db, group_id, template_document_id, label_name))
+        lines = [{**line, "group": "fix"} for line in _samples(_corrected_lines(db, group_id, template_document_id, label_name))]
         if not lines:
             raise HTTPException(status_code=400, detail="No corrected job of this field still exists to test on.")
+        try:
+            lines += _right_lines(db, group_id, template_document_id, label_name, {line["job_id"] for line in lines})
+        except Exception:  # noqa: BLE001 - the corrected jobs are still tested
+            logger.warning("prompt test: could not pick already-right jobs for %s", label_name, exc_info=True)
         # One read per document (a line-item field is read once for all its lines).
         work: dict[tuple, dict] = {}
         for line in lines:
@@ -476,15 +576,23 @@ def test(db_factory, group_id: str, template_document_id: str | None, label_name
             new = None if values is None else values.get(line["row_index"] if kind == "mark" else None)
             target = line["final_value"] or ""
             out.append({
+                "group": line["group"], "confirmed": line.get("confirmed", True),
                 "job_id": line["job_id"], "job_reference": line["job_reference"],
                 "row_index": line["row_index"], "ai_value": line["ai_value"], "new_value": new,
                 "corrected_value": target, "error": error,
                 "old_matches": same_value(line["ai_value"], target),
                 "new_matches": error is None and same_value(new, target),
             })
-    out.sort(key=lambda r: (r["job_reference"], r["row_index"] or 0))
-    return {"lines": out, "old_correct": sum(r["old_matches"] for r in out),
-            "new_correct": sum(r["new_matches"] for r in out), "total": len(out)}
+    out.sort(key=lambda r: (r["group"] != "fix", r["job_reference"], r["row_index"] or 0))
+    fix = [r for r in out if r["group"] == "fix"]
+    right = [r for r in out if r["group"] == "right"]
+    return {"lines": out, "old_correct": sum(r["old_matches"] for r in fix),
+            "new_correct": sum(r["new_matches"] for r in fix), "total": len(fix),
+            # jobs that were already right: kept right by the new prompt, or broken by it
+            "right_total": len(right), "right_kept": sum(r["new_matches"] for r in right),
+            "right_jobs": len({r["job_id"] for r in right}),
+            "broken_jobs": len({r["job_id"] for r in right if not r["new_matches"]}),
+            "right_unconfirmed": len({r["job_id"] for r in right if not r["confirmed"]})}
 
 
 # ---------------------------------------------------------------------------- Apply / Revert
