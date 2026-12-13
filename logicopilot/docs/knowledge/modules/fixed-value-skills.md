@@ -1,0 +1,70 @@
+---
+title: Fixed value skills
+category: modules
+module: skill-studio
+owner: Senthil
+status: draft
+summary: A fixed value skill puts one agreed value into a field or an ERP Excel column for every job it covers. You can set it for all customers, a customer, a Shipment Type, Import or Export, a branch or a client. Only approved skills are used. The most specific skill wins, and an operator's correction always wins.
+---
+# Fixed value skills
+
+## What it does
+Some values never come from the documents. The office just knows them. Examples: "Port of
+loading is always INMAA for this client" and "IGST_LevyNotn is always 50/2017 for Air Import
+at Chennai". A fixed value skill writes that knowledge down once. Cargora then fills the value
+on every job the skill covers, so nobody types it again.
+
+Find it in Master Data > **Fixed value skills** (Tenant Admin and Manager) and in Super Admin >
+Platform Master Data > **Fixed value skills**.
+
+## Where a skill applies
+A skill is set for one of these, from widest to narrowest:
+
+| Level | Who can set it |
+|---|---|
+| All customers (trade level) | SaaS Admin only |
+| One customer, optionally narrowed by Shipment Type, Import / Export, branch and client | Tenant Admin, Manager, SaaS Admin |
+
+When two live skills set the same field on a job, **the more specific one wins**. The order is
+client, then branch, then Shipment Type, then Import / Export. If two skills are equally
+specific, the one approved last wins.
+
+## Where the value goes
+- **Cargora field**: a field on the job screen (BL / Airway bill, Invoice, Packing list,
+  Freight, Additional details). The job screen shows the value with the tag
+  "Fixed value skill". Hover over the tag to see which skill set it.
+- **Excel column**: a column that is only in the ERP Excel sheet, for example IGST_LevyNotn.
+  The value is written when the Excel is built.
+- An ERP-screen-only value (in neither the Cargora screen nor the Excel sheet) is planned for
+  a later phase.
+
+**How** a skill fills the value:
+- **Always use** (the default) puts the skill's value in every time.
+- **Only if empty** uses the skill's value only when the documents gave nothing.
+
+## Rules that always hold
+- Only an approved skill is used. A draft does nothing.
+- A value the operator typed always wins over a skill.
+- Jobs already sent to the ERP are never changed.
+- When a skill is approved, edited or stopped, Cargora updates the open jobs it covers (not yet
+  sent to the ERP). When a stopped skill no longer covers a job, the job gets back the value
+  read from the documents.
+
+## Approval
+1. A Tenant Admin or Manager creates the skill, then approves it. **The skill is live at once.**
+2. The skill then waits for the SaaS Admin's final approval, on the tab "Waiting for final
+   approval". The SaaS Admin either confirms it or stops it.
+3. Once the SaaS Admin has stopped a skill, the customer cannot edit it or approve it again.
+
+Every change is kept in the skill's **History**: created, edited, approved, confirmed, stopped,
+with who did it and the value before and after.
+
+## Excel download and upload
+**Download** gives every skill as one Excel sheet. Change the sheet, or add rows, and send it
+back with **Upload**. Each row is checked. A row with a problem is reported with its line number
+and is not saved. You can choose whether the uploaded skills are approved straight away or kept
+as drafts.
+
+## Not yet
+- Item-line values (one value per invoice line) are planned for a later phase.
+- Learning fixed values from the checklist comparison is planned for a later phase.

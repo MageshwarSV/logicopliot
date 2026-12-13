@@ -6214,6 +6214,16 @@ def _build_job_excel(db: Session, job: Job, out_dir=None, *, ignore_edited: bool
     from app.core.erp_rules import effective_config
 
     cfg = effective_config(grp)
+    # Fixed value skills: the job's fields once more (the branch is surely known now, and a value
+    # changed since extraction reaches this unsent job), and the Excel-only columns on this build's
+    # copy of the config. app/core/fixed_value_skills.py
+    from app.core import fixed_value_skills as _fvs
+
+    _fvs.safe_apply_to_job(db, job, force=True)
+    try:
+        cfg, _fv_cols = _fvs.apply_to_config(db, job, cfg)
+    except Exception:  # noqa: BLE001 - a skill problem never stops the ERP Excel
+        logger.warning("fixed value skills not applied to the Excel of %s", job.id, exc_info=True)
     values, rows = entry_values_and_rows(db, job)
     # Skill Studio phase 7: approved skills set their values in THIS WORKBOOK (the job keeps what was
     # read; a value the operator corrected by hand wins) - only for a customer the Cargora team
@@ -6225,6 +6235,10 @@ def _build_job_excel(db: Session, job: Job, out_dir=None, *, ignore_edited: bool
             apply_to_values(db, job, values)
     except Exception:  # noqa: BLE001 - a skill problem never stops the ERP Excel
         logger.warning("skills not applied to %s", job.id, exc_info=True)
+    try:                                       # a fixed value skill wins over an older default-value skill
+        _fvs.apply_to_values(db, job, values)
+    except Exception:  # noqa: BLE001
+        logger.warning("fixed value skills not applied to the values of %s", job.id, exc_info=True)
     # Auto ERP Submission: no mandatory ERP column may go out empty (app/core/auto_erp_complete.py).
     # Only the workbook gets the filled values; the job keeps what was read, and the note lists
     # every one for the customer to correct in the ERP.
@@ -13063,6 +13077,10 @@ def run_extraction(
     from app.core.email_facts import fill_from_mail
     if fill_from_mail(db, job):
         db.flush()
+    # Fixed value skills (Master Data > Fixed value skills): "for these jobs this field is always this
+    # value" - after every reading above, so the screen and Auto ERP see it. app/core/fixed_value_skills.py
+    from app.core.fixed_value_skills import safe_apply_to_job as _fixed_values
+    _fixed_values(db, job)
     keyouted: dict[str, dict] = {}
     for fv in sorted(
         db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all(),

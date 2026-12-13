@@ -6382,6 +6382,12 @@ function ExtractedField({
               : "Fallback: the subheading's \"Other\" code from the Indian Customs Tariff — not from the dump. Check it."}
         </p>
       )}
+      {/* Fixed value skills (backend core/fixed_value_skills): the value came from an approved skill. */}
+      {!(fv.corrected_value ?? "").trim() && fv.value_source === "skill" && (
+        <p className="mt-1 text-[11px] font-medium text-brand-700" title={fv.source_note || undefined}>
+          Fixed value skill
+        </p>
+      )}
       {note && <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">{note}</p>}
       {flagged && flagNote && (
         <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">{flagNote}</p>

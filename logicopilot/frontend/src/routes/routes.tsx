@@ -75,6 +75,7 @@ import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
 import { ChecklistSkillsPage } from "../pages/tenant-admin/ChecklistSkillsPage";
+import { FixedValueSkillsPage } from "../pages/tenant-admin/FixedValueSkillsPage";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
 import { SalesPortal } from "../pages/sales/SalesPortal";
 import { SupportOverviewPage } from "../pages/support/SupportOverviewPage";
@@ -255,6 +256,22 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>
             <CustomsTariffPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tenant-admin/master-data/fixed-value-skills"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
+            <FixedValueSkillsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/super-admin/fixed-value-skills"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <FixedValueSkillsPage />
           </ProtectedRoute>
         }
       />
