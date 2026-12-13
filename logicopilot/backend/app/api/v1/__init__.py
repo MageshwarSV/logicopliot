@@ -19,6 +19,7 @@ from app.api.v1.notifications import router as notifications_router
 from app.api.v1.zip_passwords import router as zip_passwords_router
 from app.api.v1.fixed_value_skills import router as fixed_value_skills_router
 from app.api.v1.combined_descriptions import router as combined_descriptions_router
+from app.api.v1.product_master import router as product_master_router
 from app.api.v1.reviews import router as reviews_router
 from app.api.v1.erp_scripts import router as erp_scripts_router
 from app.api.v1.erp_branch_sessions import router as erp_branch_sessions_router
@@ -76,6 +77,7 @@ api_router.include_router(auth_router)
 api_router.include_router(zip_passwords_router)
 api_router.include_router(fixed_value_skills_router)
 api_router.include_router(combined_descriptions_router)
+api_router.include_router(product_master_router)
 api_router.include_router(tenants_router)
 api_router.include_router(users_router)
 api_router.include_router(user_types_router)
