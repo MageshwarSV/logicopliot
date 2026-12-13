@@ -197,6 +197,34 @@ def fix_test(
                            body.label_name, body.prompt or "", body.format_hint)
 
 
+class ExplainLine(BaseModel):
+    job_id: str
+    job_reference: str | None = None
+    job_document_id: str | None = None
+    row_index: int | None = None
+    new_value: str | None = None
+    corrected_value: str | None = None
+
+
+class ExplainBody(FieldRef):
+    prompt: str
+    lines: list[ExplainLine]
+
+
+@router.post("/fix/explain")
+def fix_explain(
+    body: ExplainBody,
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    """Why the tested prompt still misses these lines: where the operator's value really is (this
+    document, another document, printed nowhere, several values), with evidence and what to do.
+    Read-only."""
+    from app.db.session import SessionLocal
+
+    return prompt_fix.explain(SessionLocal, body.group_id, body.template_document_id or None, body.label_name,
+                              body.prompt, [ln.model_dump() for ln in body.lines])
+
+
 @router.post("/fix/apply")
 def fix_apply(
     body: PromptBody,

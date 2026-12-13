@@ -767,7 +767,13 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
       Cargora, or sent without review but with the final value known from learning or a checklist comparison.
       If there are fewer than 10, jobs *sent without review* with a value nobody changed fill the rest
       (never a blank one). A different reading on those may be the new prompt fixing an old mistake, so
-      open the job before deciding. The screen shows "Kept right: n / m jobs" and lists any broken job first;
+      open the job before deciding. The screen shows "Kept right: n / m jobs" and lists any broken job first.
+      Each line shows the file it is on, because a job can have several invoices;
+    - when the new prompt still misses corrected jobs, **Why still wrong?** reads every document of each job
+      (up to 5 jobs) and says where the operator's value really is, quoting the evidence: *on this document*
+      (a better prompt can fix it), *on another document* (the field needs that document as a fallback, which is
+      a template setting), *not printed anywhere* (the operator knows it, so a fixed value per client or
+      supplier fits), or *several values printed* (the team's rule for choosing is needed). Read-only;
   - applies the prompt and keeps the old one in prompt history;
   - reverts to an earlier prompt.
 - **Remembered values** (`CustomFieldReferenceValue`): when a lookup finds nothing and the

@@ -570,6 +570,7 @@ def test(db_factory, group_id: str, template_document_id: str | None, label_name
     with ThreadPoolExecutor(max_workers=max(1, min(TEST_WORKERS, len(work)))) as pool:
         results = list(pool.map(run, list(work)))
 
+    names = _document_names(db_factory, {line.get("job_document_id") for line in lines} - {None})
     out = []
     for key, values, error in results:
         for line in work[key]["lines"]:
@@ -578,6 +579,7 @@ def test(db_factory, group_id: str, template_document_id: str | None, label_name
             out.append({
                 "group": line["group"], "confirmed": line.get("confirmed", True),
                 "job_id": line["job_id"], "job_reference": line["job_reference"],
+                "job_document_id": line.get("job_document_id"), "document": names.get(line.get("job_document_id")),
                 "row_index": line["row_index"], "ai_value": line["ai_value"], "new_value": new,
                 "corrected_value": target, "error": error,
                 "old_matches": same_value(line["ai_value"], target),
@@ -593,6 +595,144 @@ def test(db_factory, group_id: str, template_document_id: str | None, label_name
             "right_jobs": len({r["job_id"] for r in right}),
             "broken_jobs": len({r["job_id"] for r in right if not r["new_matches"]}),
             "right_unconfirmed": len({r["job_id"] for r in right if not r["confirmed"]})}
+
+
+def _document_names(db_factory, ids: set) -> dict:
+    """job_document_id -> its file name, so a job with several invoices shows which one a line is on."""
+    from app.models.job import JobDocument
+
+    if not ids:
+        return {}
+    db = db_factory()
+    try:
+        return {i: (n or "") for i, n in db.query(JobDocument.id, JobDocument.original_name)
+                .filter(JobDocument.id.in_(ids)).all()}
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------- Why still wrong
+
+EXPLAIN_JOBS = 5         # jobs explained in one go
+EXPLAIN_DOC_CHARS = 8000  # of each document's text given to the model
+EXPLAIN_DOCS = 8         # documents of one job given to the model
+WHERE = ("this_document", "other_document", "not_printed", "several_values")
+
+EXPLAIN_SYSTEM = (
+    "An AI model reads ONE field from a shipment's documents with an instruction. On this job it "
+    "still gives a different value from what the human operator saved, even with an improved "
+    "instruction. Find out why, from the documents' text.\n"
+    "Decide where the operator's value really comes from:\n"
+    "- this_document: it is printed on the document the field is read from, for the line(s) in "
+    "question - a better instruction can fix it. Say exactly where and how it is printed.\n"
+    "- other_document: it is not on that document but is on another document of the job (name "
+    "it, e.g. the packing list's COO column) - the field needs that document as a fallback.\n"
+    "- not_printed: no document states it - the operator knows it (client, supplier, habit); a "
+    "fixed value per client or supplier fits, not a prompt.\n"
+    "- several_values: the documents print more than one candidate and the operator chose one - "
+    "a business rule is needed (say which choice the operator made).\n"
+    "A code may be written as a name (CN = China, IT = Italy) and a number or date in another "
+    "format. Quote the evidence exactly as printed (short). Be concrete and brief.\n"
+    'Reply with JSON only: {"where": "this_document|other_document|not_printed|several_values", '
+    '"document": "the document name where the value is, or \"\"", "evidence": "short quote", '
+    '"reason": "1-3 sentences: why the model cannot get it", "fix": "1-2 sentences: what to do"}'
+)
+
+
+def _explain_job(db: Session, kind: str, obj, label_name: str, prompt: str, job_id: str, lines: list[dict]) -> dict:
+    from app.core.llm import _user_content, create_chat_completion_with_retry, reasoning_safe_chat_params
+    from app.models.job import Job, JobDocument
+    from app.models.template_document import TemplateDocument
+
+    job = db.get(Job, job_id)
+    if job is None:
+        return {"where": "", "reason": "The job no longer exists.", "fix": "", "evidence": "", "document": ""}
+    src = {jd.id for jd in _source_docs(db, kind, obj, job_id, lines[0].get("job_document_id"))}
+    docs = (db.query(JobDocument).filter(JobDocument.job_id == job_id, JobDocument.file_path.isnot(None))
+            .order_by(JobDocument.file_index).all())
+    docs = sorted(docs, key=lambda d: d.id not in src)[:EXPLAIN_DOCS]
+    tnames = {t.id: t.name for t in db.query(TemplateDocument).filter(
+        TemplateDocument.id.in_({d.template_document_id for d in docs} or {""})).all()}
+    parts, images = [], []
+    for d in docs:
+        text = _doc_text(d)
+        role = "THE FIELD IS READ FROM THIS DOCUMENT" if d.id in src else "another document of the job"
+        name = f"{tnames.get(d.template_document_id, 'Document')} - {d.original_name or d.id}"
+        if not text.strip() and d.id in src:
+            images += _pages(d)
+        parts.append(f"=== {name} ({role}) ===\n{text[:EXPLAIN_DOC_CHARS] or '(no text - a scan; see the page images)'}")
+    wrong = [{"line": ln.get("row_index"), "model_read": ln.get("new_value") or "",
+              "operator_saved": ln.get("corrected_value") or ""} for ln in lines[:20]]
+    text = (f"FIELD: {label_name}\nINSTRUCTION USED:\n{prompt}\n\n"
+            f"STILL DIFFERENT ON JOB {job.reference} ({len(lines)} line(s)):\n{json.dumps(wrong, ensure_ascii=False)}\n\n"
+            "DOCUMENTS:\n" + "\n\n".join(parts))
+    model, _ = extraction_model(db)
+    resp = create_chat_completion_with_retry(
+        timeout=180, tenant_id=job.tenant_id, model=model,
+        messages=[{"role": "system", "content": EXPLAIN_SYSTEM},
+                  {"role": "user", "content": _user_content(text, images[:4] or None)}],
+        response_format={"type": "json_object"},
+        **reasoning_safe_chat_params(model, temperature=0.1, max_tokens=1500),
+    )
+    try:
+        data = json.loads(resp.choices[0].message.content or "{}")
+    except ValueError:
+        data = {}
+    where = str(data.get("where") or "").strip()
+    return {"where": where if where in WHERE else "", "document": str(data.get("document") or "").strip(),
+            "evidence": str(data.get("evidence") or "").strip(), "reason": str(data.get("reason") or "").strip(),
+            "fix": str(data.get("fix") or "").strip()}
+
+
+def explain(db_factory, group_id: str, template_document_id: str | None, label_name: str,
+            prompt: str, lines: list[dict]) -> dict:
+    """Why the new prompt still misses these lines - where the operator's value really is (this
+    document / another document / printed nowhere / several values), with the evidence and what to
+    do. One read of all the job's documents per job, the first EXPLAIN_JOBS jobs. Read-only."""
+    db = db_factory()
+    try:
+        kind, obj = resolve(db, group_id, template_document_id, label_name)
+        obj_id = obj.id
+    finally:
+        db.close()
+    by_job: dict[str, list] = {}
+    for line in lines:
+        if line.get("job_id"):
+            by_job.setdefault(line["job_id"], []).append(line)
+    picked = list(by_job)[:EXPLAIN_JOBS]
+    if not picked:
+        raise HTTPException(status_code=400, detail="Every line is right: nothing to explain.")
+
+    def run(job_id):
+        session = db_factory()
+        try:
+            from app.models.custom_field import CustomField
+            from app.models.field_mark import FieldMark
+
+            fresh = session.get(FieldMark if kind == "mark" else CustomField, obj_id)
+            return job_id, _explain_job(session, kind, fresh, label_name, prompt, job_id, by_job[job_id])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("prompt explain failed for job %s", job_id, exc_info=True)
+            return job_id, {"where": "", "document": "", "evidence": "", "fix": "",
+                            "reason": f"Could not read: {exc}"[:200]}
+        finally:
+            session.close()
+
+    with ThreadPoolExecutor(max_workers=max(1, min(TEST_WORKERS, len(picked)))) as pool:
+        results = dict(pool.map(run, picked))
+    jobs = [{"job_id": j, "job_reference": by_job[j][0].get("job_reference") or j, "lines": len(by_job[j]),
+             **results[j]} for j in picked]
+    counts = {w: sum(1 for x in jobs if x["where"] == w) for w in WHERE}
+    model, _ = extraction_model_safe(db_factory)
+    return {"jobs": jobs, "counts": counts, "explained": len(jobs), "total_jobs": len(by_job), "model": model}
+
+
+def extraction_model_safe(db_factory) -> tuple[str, bool]:
+    db = db_factory()
+    try:
+        return extraction_model(db)
+    finally:
+        db.close()
 
 
 # ---------------------------------------------------------------------------- Apply / Revert

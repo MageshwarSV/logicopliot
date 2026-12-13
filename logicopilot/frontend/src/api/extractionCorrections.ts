@@ -204,6 +204,9 @@ export interface FixTestLine {
   confirmed: boolean;
   job_id: string;
   job_reference: string;
+  job_document_id: string | null;
+  /** The file the line is on - a job can have several invoices. */
+  document: string | null;
   row_index: number | null;
   ai_value: string | null;
   new_value: string | null;
@@ -226,6 +229,28 @@ export interface FixTestResult {
   right_unconfirmed: number;
 }
 
+/** Where the operator's value really is, for a job the new prompt still gets wrong. */
+export type ExplainWhere = "this_document" | "other_document" | "not_printed" | "several_values" | "";
+
+export interface ExplainJob {
+  job_id: string;
+  job_reference: string;
+  lines: number;
+  where: ExplainWhere;
+  document: string;
+  evidence: string;
+  reason: string;
+  fix: string;
+}
+
+export interface ExplainResult {
+  jobs: ExplainJob[];
+  counts: Record<Exclude<ExplainWhere, "">, number>;
+  explained: number;
+  total_jobs: number;
+  model: string;
+}
+
 function ref(field: CorrectedField) {
   return {
     group_id: field.group_id,
@@ -243,6 +268,15 @@ export async function getFix(field: CorrectedField): Promise<FixInfo> {
 
 export async function suggestFix(field: CorrectedField): Promise<FixSuggestion> {
   const { data } = await apiClient.post<FixSuggestion>("/extraction-corrections/fix/suggest", ref(field));
+  return data;
+}
+
+export async function explainFix(field: CorrectedField, prompt: string, lines: FixTestLine[]): Promise<ExplainResult> {
+  const { data } = await apiClient.post<ExplainResult>("/extraction-corrections/fix/explain", {
+    ...ref(field), prompt,
+    lines: lines.map((l) => ({ job_id: l.job_id, job_reference: l.job_reference, job_document_id: l.job_document_id,
+      row_index: l.row_index, new_value: l.new_value, corrected_value: l.corrected_value })),
+  });
   return data;
 }
 

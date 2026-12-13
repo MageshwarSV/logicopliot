@@ -7,7 +7,10 @@ import { DataTable } from "../../components/ui/DataTable";
 import { Pill } from "../../components/ui/StatusBadge";
 import { formatDateTime } from "../../utils/dateTime";
 import * as api from "../../api/extractionCorrections";
-import type { CorrectedField, FixInfo, FixSuggestion, FixTestLine, FixTestResult } from "../../api/extractionCorrections";
+import type { CorrectedField, ExplainResult, ExplainWhere, FixInfo, FixSuggestion, FixTestLine, FixTestResult } from "../../api/extractionCorrections";
+import type { Tone } from "../../components/ui/StatusBadge";
+import { Card } from "../../components/ui/Card";
+import { FileSearch } from "lucide-react";
 
 const AREA = "w-full rounded-lg border border-brand-200 bg-white px-3 py-2 font-mono text-xs leading-relaxed shadow-inner focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-200 dark:border-brand-500/30 dark:bg-slate-950 dark:focus:ring-brand-500/30";
 const READ = "w-full rounded-lg border border-slate-200 bg-white/70 px-3 py-2 font-mono text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300";
@@ -26,6 +29,95 @@ function Chip({ tone, label, value }: { tone: "slate" | "rose" | "sky" | "violet
       <span className="opacity-70">{label}</span>
       <span className="font-semibold">{value}</span>
     </span>
+  );
+}
+
+/** "1 · invoice-2.pdf" - the line, and on a job with several files, which file it is on. */
+function lineLabel(l: FixTestLine) {
+  return (
+    <span className="text-slate-500">
+      {l.row_index ?? "—"}
+      {l.document && <span className="block max-w-56 truncate text-xs" title={l.document}>{l.document}</span>}
+    </span>
+  );
+}
+
+const WHERE: Record<Exclude<ExplainWhere, "">, { tone: Tone; label: string; meaning: string }> = {
+  this_document: { tone: "emerald", label: "On this document", meaning: "A better prompt can fix it." },
+  other_document: { tone: "brand", label: "On another document", meaning: "The field needs that document as a fallback - a template setting, not a prompt." },
+  not_printed: { tone: "amber", label: "Not printed anywhere", meaning: "The operator knows it - a fixed value per client or supplier fits, not a prompt." },
+  several_values: { tone: "violet", label: "Several values printed", meaning: "The operator chose one - the team's rule for choosing is needed." },
+};
+
+/** Why the new prompt still misses some corrected jobs: one read of all each job's documents -
+ *  where the operator's value really is, the evidence, and what to do. Read-only, on demand. */
+function WhyStillWrong({ field, prompt, lines }: { field: CorrectedField; prompt: string; lines: FixTestLine[] }) {
+  const [result, setResult] = useState<ExplainResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const jobs = new Set(lines.map((l) => l.job_id)).size;
+
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await api.explainFix(field, prompt, lines));
+    } catch (e) {
+      setError(errorText(e, "Could not explain the jobs. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="grid gap-4 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-1">
+          <h3 className="text-sm font-semibold text-slate-900">Why the new prompt still misses {jobs} job{jobs === 1 ? "" : "s"}</h3>
+          <p className="text-xs text-slate-500">
+            Reads every document of each job and says where the operator's value really is - and so whether a prompt can fix it at all.
+          </p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={run} isLoading={busy} disabled={busy}>
+          <FileSearch className="h-4 w-4" /> {result ? "Explain again" : "Why still wrong?"}
+        </Button>
+      </div>
+      {error && <p className="text-sm text-rose-700">{error}</p>}
+      {result && (
+        <>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(WHERE) as Exclude<ExplainWhere, "">[]).filter((w) => result.counts[w]).map((w) => (
+              <Pill key={w} tone={WHERE[w].tone}>{WHERE[w].label}: {result.counts[w]}</Pill>
+            ))}
+            {result.total_jobs > result.explained && (
+              <span className="text-xs text-slate-500">The first {result.explained} of {result.total_jobs} jobs explained.</span>
+            )}
+          </div>
+          <ol className="grid gap-3">
+            {result.jobs.map((j) => {
+              const w = j.where ? WHERE[j.where] : null;
+              return (
+                <li key={j.job_id} className="grid gap-2 rounded-xl border border-slate-200 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link to={`/jobs/${j.job_id}`} target="_blank" className="font-mono text-sm text-brand-600 hover:underline">{j.job_reference}</Link>
+                    <span className="text-xs text-slate-500">{j.lines} line{j.lines === 1 ? "" : "s"}</span>
+                    {w && <Pill tone={w.tone}>{w.label}</Pill>}
+                    {j.document && <span className="text-xs text-slate-600">{j.document}</span>}
+                  </div>
+                  {j.evidence && (
+                    <p className="rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700">“{j.evidence}”</p>
+                  )}
+                  <p className="text-sm leading-relaxed text-slate-700"><b>Why:</b> {j.reason || "—"}</p>
+                  <p className="text-sm leading-relaxed text-slate-900"><b>What to do:</b> {j.fix || (w ? w.meaning : "—")}</p>
+                  {w && <p className="text-xs text-slate-500">{w.meaning}</p>}
+                </li>
+              );
+            })}
+          </ol>
+          <p className="text-xs text-slate-500">Read-only: nothing was changed. Read with {result.model}.</p>
+        </>
+      )}
+    </Card>
   );
 }
 
@@ -60,7 +152,7 @@ function AlreadyRight({ result }: { result: FixTestResult }) {
               { header: "Job", render: (l) => (
                 <Link to={`/jobs/${l.job_id}`} target="_blank" className="font-mono text-brand-600 hover:underline">{l.job_reference}</Link>
               ) },
-              { header: "Line", render: (l) => <span className="text-slate-500">{l.row_index ?? "—"}</span> },
+              { header: "Line", render: lineLabel },
               { header: "Right value", render: (l) => <span className="font-mono">{l.ai_value || <i className="text-slate-400">blank</i>}</span> },
               { header: "New prompt reads", render: (l) => l.error
                 ? <span className="text-rose-600">{l.error}</span>
@@ -106,6 +198,7 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
   const [suggesting, setSuggesting] = useState(false);
   const [testResult, setTestResult] = useState<FixTestResult | null>(null);
   const [testing, setTesting] = useState(false);
+  const [testedPrompt, setTestedPrompt] = useState("");
   const [applying, setApplying] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
@@ -142,6 +235,7 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
     setTestResult(null);
     try {
       setTestResult(await api.testFix(field, prompt, info?.has_format_hint ? hint : null));
+      setTestedPrompt(prompt);
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e, "The test could not be run. Try again.") });
     } finally {
@@ -306,7 +400,7 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
                           <td className="whitespace-nowrap px-3 py-2 font-mono">
                             <Link to={`/jobs/${l.job_id}`} target="_blank" className="text-brand-600 hover:underline dark:text-brand-300">{l.job_reference}</Link>
                           </td>
-                          <td className="px-3 py-2 text-slate-500">{l.row_index ?? "—"}</td>
+                          <td className="px-3 py-2">{lineLabel(l)}</td>
                           <td className="px-3 py-2 font-mono break-all">{l.old_matches ? "✓ " : "✗ "}{l.ai_value || <i className="text-slate-400">blank</i>}</td>
                           <td className="px-3 py-2 font-mono break-all">
                             {l.error ? <span className="font-sans text-rose-600">{l.error}</span>
@@ -320,6 +414,11 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
                 </div>
                 <p className="text-xs text-slate-500">Read-only: no job was changed. The field is read on its own here, so a line-item value can differ slightly from a full extraction.</p>
               </section>
+            )}
+
+            {testResult && testResult.lines.some((l) => l.group !== "right" && !l.new_matches) && (
+              <WhyStillWrong key={testedPrompt + testResult.new_correct} field={field} prompt={testedPrompt}
+                lines={testResult.lines.filter((l) => l.group !== "right" && !l.new_matches)} />
             )}
 
             {testResult && <AlreadyRight result={testResult} />}
