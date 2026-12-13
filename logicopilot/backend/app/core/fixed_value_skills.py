@@ -579,3 +579,83 @@ def suggestions(db: Session, tenant_id: str) -> list[dict]:
         })
     out.sort(key=lambda x: (-x["jobs"], x["client"], x["field_display"] or x["excel_column"]))
     return out
+
+
+# ---------------------------------------------------------------------------- from the checklist comparisons
+# Skill Studio > Skills from Checklists: "Make draft skill" on a one-value suggestion makes a fixed value skill
+# draft (since 13 Dec 2026 - before, a Skills draft). A Manager or Tenant Admin approves it: live at once.
+
+STAGE = {"draft": "draft", "live": "approved", "stopped": "stopped"}     # the checklist card's status words
+
+
+def checklist_skill(db: Session, tenant_id: str, group_id: str | None, field: str, client: str, value: str):
+    """The fixed value skill already on this field / client with this value (newest first), if any."""
+    from app.core.skill_party import client_key
+    from app.models.fixed_value_skill import FixedValueSkill
+
+    ck = client_key(client) if client else ""
+    want = _key(value)
+    for s in (db.query(FixedValueSkill).filter(FixedValueSkill.tenant_id == tenant_id, FixedValueSkill.group_id == group_id,
+                                               FixedValueSkill.target.in_(VALUE_TARGETS), FixedValueSkill.field == field,
+                                               FixedValueSkill.client_key == ck)
+              .order_by(FixedValueSkill.created_at.desc()).all()):
+        if _key(s.value) == want:
+            return s
+    return None
+
+
+def checklist_status(s) -> dict:
+    """How a checklist suggestion's skill stands, for its card."""
+    return {"id": s.id, "kind": "fixed", "status": s.status, "stage": STAGE.get(s.status, s.status),
+            "title": f"{s.field_display or s.field}: {s.value}"}
+
+
+def draft_from_checklist(db: Session, user, *, tenant_id: str, group_id: str | None, field: str, field_display: str,
+                         client: str, value: str, note: str):
+    """A fixed value skill DRAFT for one field / client / value, with the checklist evidence as its note.
+    An existing skill with the same field / client / value is returned instead."""
+    from app.models.fixed_value_skill import FixedValueSkill
+
+    have = checklist_skill(db, tenant_id, group_id, field, client, value)
+    if have is not None:
+        return have, True
+    data = clean({"group_id": group_id, "client": client, "target": "field", "field": field,
+                  "field_display": field_display, "value": value, "mode": "always", "note": note[:4000]})
+    s = FixedValueSkill(tenant_id=tenant_id, created_by_name=_who(user), status="draft", **data)
+    db.add(s)
+    db.flush()
+    record(db, s, "created", user, note="From a checklist comparison")
+    return s, False
+
+
+def old_checklist_drafts(db: Session, tenant_id: str) -> list:
+    """Skills drafts made from a checklist comparison before 13 Dec 2026 (one field = one value), not yet moved
+    to Fixed value skills: drafts and paused ones (a live one is stopped in Skills first)."""
+    from app.core.checklist_suggest import SOURCE as CHECKLIST
+    from app.models.skill import SkillNote, SkillRule
+
+    return (db.query(SkillRule).join(SkillNote, SkillNote.id == SkillRule.note_id)
+            .filter(SkillNote.source == CHECKLIST, SkillRule.tenant_id == tenant_id, SkillRule.rule_type == "default_value",
+                    SkillRule.status.in_(("draft", "paused")))
+            .order_by(SkillRule.created_at.desc()).all())
+
+
+def move_old_draft(db: Session, rule, user):
+    """Move one old checklist draft (a Skills draft) to Fixed value skills: a fixed value skill draft with the same
+    field / client / value and evidence; the old one is set aside. Returns (skill, already_there)."""
+    from app.models.skill import SkillNote, SkillRequest
+
+    then = rule.then or {}
+    field = rule.job_field or str(then.get("field") or "")
+    value = str(then.get("value") or "")
+    if not field:
+        raise ValueError("This skill has no field - it cannot be a fixed value skill.")
+    n = db.get(SkillNote, rule.note_id) if rule.note_id else None
+    note = "\n".join(x for x in [rule.plain or "", (n.transcript if n else "") or ""] if x)
+    s, had = draft_from_checklist(db, user, tenant_id=rule.tenant_id, group_id=rule.template_id, field=field,
+                                  field_display=rule.job_field_display or field, client=rule.party_name or "",
+                                  value=value, note=note)
+    for q in db.query(SkillRequest).filter(SkillRequest.rule_id == rule.id, SkillRequest.status == "pending").all():
+        q.status, q.answer = "withdrawn", "Moved to Fixed value skills."
+    rule.status = "retired"
+    return s, had

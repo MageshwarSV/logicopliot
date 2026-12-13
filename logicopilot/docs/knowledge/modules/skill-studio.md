@@ -99,7 +99,9 @@ A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a
    approval* (Tenant Admin) or *Send to my admin* (operator). The Cargora team approves last.
 The Skills menu: **Teach Cargora**; **Skill Review** - *Learned by Cargora* (from the ERP) and
 *Created by Your Team*; **Waiting for Approval**; **Live Skills** - a table (last used, jobs, status)
-with tiles and filters: All Companies (Cargora's own), Your Company, Shipment Type, One Client.
+with tiles and filters: All Companies (Cargora's own), Your Company, Shipment Type, One Client; **Fixed values** -
+*Fixed value skills* and *Suggestions* (see the Fixed value skills page; moved here from Master Data 13 Dec 2026).
+Skill Studio has the same screen for every customer under Skills > *Fixed value skills*, and an Overview tile.
 Whether approved skills fill new jobs is switched only by the Cargora team (Skill Studio > Apply to
 jobs); customers do not see that switch. Opening Skills lands on Teach Cargora; its first page is always the
 "Teach Cargora - how it works" intro, then *Let's Teach a Skill* starts the wizard. Live skills are listed by
@@ -120,18 +122,19 @@ Built so far:
 4. **Suggested skills** - a job-level field where most compared jobs end with **one value** on the checklist
    (at least 2 jobs and 80% of the jobs that show it) and the team changed it after entry on at least one of
    them becomes a suggestion: "this field should be X", for the comparison's client (or the one client all those
-   jobs are for; else every client of the shipment type). *Make draft skill* adds it to the company's Skills as a
-   **draft** (its evidence kept as the skill's note); nothing changes on any job.
+   jobs are for; else every client of the shipment type). *Make draft skill* adds it to **Skills > Fixed value
+   skills** as a **draft** (its evidence kept as the skill's note); nothing changes on any job. *Open Skills* opens
+   that skill there. (Before 13 Dec 2026 it made a Skills draft - those show *Move to Fixed value skills*.)
    - **Held**: every agreeing job went to the ERP within 2 days - most likely one shipment, so the shared value
      may be chance. Shown apart; *Make draft anyway* is allowed.
    - **Never a skill**: a fixed date, or a field marked *Not for skills*.
    - **Changed, but no one value**: a different value on each job, or item lines - listed with examples for a
      person to teach the rule behind it (Skills > Teach).
    - The same suggestion is never drafted twice: one already made shows where it stands.
-5. **Review and approve** - the normal Skills flow: test the draft, the Tenant Admin sends it on, the Cargora team
-   approves it (Skill Studio > Requests). The comparison shows each drafted skill's stage: *Draft*, *Waiting for
-   your Tenant Admin*, *Waiting for Cargora's approval*, *Sent back*, *Live skill*. The step tracker is on step 5
-   once a draft is made, and shows every step done when all drafted skills are live.
+5. **Review and approve** - in Fixed value skills: a Manager or Tenant Admin checks the draft and approves it; it is
+   **live at once** (no Cargora approval). The comparison shows each drafted skill's stage: *Draft*, *Live skill*,
+   *Stopped* (old Skills drafts may still show their Skills stage). The step tracker is on step 5 once a draft is
+   made, and shows every step done when all drafted skills are live.
 
 **How the compare works** (`app/core/checklist_read.py`):
 - **Checklist at entry** = the Live IMPEX checklist PDF the robot generates and saves right after it creates the job

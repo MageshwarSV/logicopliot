@@ -12,6 +12,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as api from "../../api/checklistCompare";
+import { moveOldDraft } from "../../api/fixedValueSkills";
 import { useAuth } from "../../auth/useAuth";
 
 /** Acquire skills from checklist comparison (manual, Dec 2026). /checklist-skills = the comparisons made;
@@ -552,19 +553,22 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
   );
 }
 
-/** Where a drafted skill stands in the Skills approval (step 5). */
+/** Where a drafted skill stands (step 5): a fixed value skill is draft / live / stopped; an old Skills draft
+ *  (made before 13 Dec 2026) may still be in the Skills approval. */
 const SKILL_STAGE: Record<string, { label: string; tone: "slate" | "amber" | "emerald" | "rose" | "violet" | "brand" }> = {
-  draft: { label: "Draft - test and send it in Skills", tone: "amber" },
+  draft: { label: "Draft - approve it in Fixed value skills", tone: "amber" },
   company: { label: "Waiting for your Tenant Admin", tone: "brand" },
   cargora: { label: "Waiting for Cargora's approval", tone: "brand" },
   sent_back: { label: "Sent back - see the note in Skills", tone: "rose" },
   approved: { label: "Live skill", tone: "emerald" },
   paused: { label: "Paused skill", tone: "violet" },
   retired: { label: "Retired", tone: "slate" },
+  stopped: { label: "Stopped", tone: "rose" },
 };
 
-/** Step 4: what the compared jobs suggest. Make draft skill adds a draft to the company's Skills - testing it, the
- *  Tenant Admin's review and the Cargora team's approval follow there (step 5). Nothing changes on any job. */
+/** Step 4: what the compared jobs suggest. Make draft skill adds a fixed value skill draft (Skills > Fixed value
+ *  skills); a Manager or Tenant Admin approves it there and it is live at once (step 5). Nothing changes on any job
+ *  until then. */
 function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; compared: number; comparing: boolean;
   onProgress: (p: { made: number; live: number }) => void }) {
   const { user } = useAuth();
@@ -587,11 +591,23 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
     try {
       const r = await api.makeDraft(id, sid);
       setS(r.suggestions);
-      setMade(r.existing ? "That skill was already made - see it in Skills." : canOpenSkills
-        ? "Draft skill made. Test it and send it for approval in Skills."
-        : "Draft skill made. Your Tenant Admin tests it and sends it to the Cargora team for approval.");
+      setMade(r.existing ? "That skill was already made - see it in Fixed value skills." : canOpenSkills
+        ? "Draft made in Fixed value skills. Open it, check it and approve it - it is live at once."
+        : "Draft made in Fixed value skills. Your Tenant Admin or Manager checks it and approves it.");
     } catch (e) { setError(errText(e)); } finally { setBusy(null); }
   }
+
+  /** An old Skills draft (made before 13 Dec 2026) -> a fixed value skill draft. */
+  async function moveOld(ruleId: string) {
+    setBusy(ruleId); setError(null);
+    try {
+      await moveOldDraft(ruleId);
+      setS(await api.getSuggestions(id));
+      setMade("Moved to Fixed value skills as a draft. Open it, check it and approve it.");
+    } catch (e) { setError(errText(e)); } finally { setBusy(null); }
+  }
+  const openSkill = (k: NonNullable<api.SkillSuggestion["skill"]>) =>
+    navigate(k.kind === "fixed" ? `/my-skills/fixed?open=${encodeURIComponent(k.id)}` : "/my-skills/todo/team");
 
   const card = (x: api.SkillSuggestion, held = false) => (
     <div key={x.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 md:flex-row md:items-start md:justify-between">
@@ -612,7 +628,10 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
         {x.skill
           ? <>
               <Pill tone={(SKILL_STAGE[x.skill.stage] ?? SKILL_STAGE.draft).tone}>{(SKILL_STAGE[x.skill.stage] ?? { label: x.skill.stage }).label}</Pill>
-              {canOpenSkills && <Button size="sm" variant="ghost" onClick={() => navigate("/my-skills")}>Open Skills</Button>}
+              {canOpenSkills && x.skill.kind === "rule" && x.skill.movable && (
+                <Button size="sm" variant="secondary" isLoading={busy === x.skill.id} onClick={() => moveOld(x.skill!.id)}>
+                  <ArrowRight className="h-4 w-4" /> Move to Fixed value skills</Button>)}
+              {canOpenSkills && <Button size="sm" variant="ghost" onClick={() => openSkill(x.skill!)}>Open Skills</Button>}
             </>
           : <Button size="sm" variant={held ? "secondary" : "primary"} isLoading={busy === x.id} onClick={() => draft(x.id)}>
               <Plus className="h-4 w-4" /> {held ? "Make draft anyway" : "Make draft skill"}</Button>}
@@ -624,12 +643,11 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
       <SectionHeading title={`Suggested skills${s ? ` (${s.suggested.length})` : ""}`} icon={<Lightbulb />} />
       <p className="mb-4 text-sm text-slate-600">
         A field becomes a suggestion when most compared jobs end with the same value on the latest checklist and the team changed it after entry.
-        Make draft skill adds it to your Skills as a draft - it is tested, reviewed by your Tenant Admin and approved by the Cargora team
-        before it fills any job.
+        Make draft skill adds it to Skills › Fixed value skills as a draft. A Manager or Tenant Admin checks it and approves it there -
+        it is live at once and fills new jobs.
       </p>
       {error && <Alert>{error}</Alert>}
       {made && <p className="mb-3 rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{made}</p>}
-      {s && !s.skills_on && <Alert>Skills are not switched on for your company yet - drafts are kept, and can be tested once the Cargora team switches Skills on.</Alert>}
       {!s ? <p className="text-sm text-slate-500">{comparing ? "Waiting for the comparison to finish…" : "Loading…"}</p> : (
         <div className="flex flex-col gap-4">
           {s.suggested.length ? <div className="flex flex-col gap-3">{s.suggested.map((x) => card(x))}</div>

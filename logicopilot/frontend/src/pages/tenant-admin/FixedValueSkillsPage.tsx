@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import axios from "axios";
 import {
-  ArrowDown, ArrowUp, ArrowUpDown, Bot, Building2, Check, CheckCircle2, Circle, CirclePause, Clock3, Download, FileSpreadsheet,
-  History, Info, Layers, Lightbulb, Monitor, PencilLine, Play, Plus, Save, Search, ShieldCheck, Trash2, Upload, Users, X,
+  ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Bot, Building2, Check, CheckCircle2, Circle, CirclePause, Clock3, Download, FileSpreadsheet,
+  History, Info, Layers, Lightbulb, Monitor, PencilLine, Play, Plus, Save, Search, Trash2, Upload, Users, X,
 } from "lucide-react";
-import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
@@ -21,10 +20,10 @@ import type { Choices, FixedValueSkill, HistoryEntry, ImportResult, SkillInput, 
 import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 
-/** Master Data > Fixed value skills: "for these jobs, this field is always this value" - by Shipment Type,
- *  branch and client. A Tenant Admin or Manager approves (live at once); the SaaS Admin gives the final
- *  approval afterwards. Applied after extraction and when the ERP Excel is built (backend
- *  app/core/fixed_value_skills.py). */
+/** Fixed value skills: "for these jobs, this field is always this value" - by Shipment Type, branch and client.
+ *  A Tenant Admin or Manager approves: live at once, no Cargora approval (13 Dec 2026). Shown in the Skills
+ *  portal (/my-skills/fixed) and Skill Studio (/skills/fixed) - FixedValueSkillsView. Applied after extraction
+ *  and when the ERP Excel is built (backend app/core/fixed_value_skills.py). */
 
 const MODE_WORDS = { always: "Always", if_empty: "Only if empty" } as const;
 
@@ -42,8 +41,6 @@ function StatusPills({ s }: { s: FixedValueSkill }) {
       {s.status === "live" && <Pill tone="emerald">Live</Pill>}
       {s.status === "draft" && <Pill tone="slate">Draft</Pill>}
       {s.status === "stopped" && <Pill tone="rose">Stopped</Pill>}
-      {s.review === "pending" && <Pill tone="amber">Waiting for Cargora</Pill>}
-      {s.review === "confirmed" && <Pill tone="brand">Confirmed by Cargora</Pill>}
       {s.review === "stopped" && <Pill tone="rose">Stopped by Cargora</Pill>}
     </span>
   );
@@ -127,7 +124,7 @@ function Editor({ skill, draft, tenantId, onClose, onSaved }: {
       const r = skill ? await api.editSkill(skill.id, body) : await api.createSkill(body);
       const goesLive = approve || live;
       onSaved(goesLive
-        ? `Saved and live. ${r.jobs_updated} open job${r.jobs_updated === 1 ? "" : "s"} updated now; Cargora gives the final approval.`
+        ? `Saved and live. ${r.jobs_updated} open job${r.jobs_updated === 1 ? "" : "s"} updated now.`
         : "Saved as a draft. It applies once it is approved.");
     } catch (e) {
       setError(errorText(e, "The skill could not be saved."));
@@ -299,7 +296,7 @@ function Editor({ skill, draft, tenantId, onClose, onSaved }: {
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-ink">{f.value || "(no value)"}</span>.
               </p>
               <p className="text-xs text-slate-500">
-                {live ? "This skill is live: a change applies at once." : "Save and approve makes it live at once; Cargora then gives the final approval. A draft does nothing until it is approved."}
+                {live ? "This skill is live: a change applies at once." : "Save and approve makes it live at once. A draft does nothing until it is approved."}
               </p>
             </div>
           </Section>
@@ -478,13 +475,38 @@ function UploadModal({ tenantId, onClose, onDone }: { tenantId?: string; onClose
   );
 }
 
-export function FixedValueSkillsPage() {
+/** What frames the screen: the Skills portal's shell or Skill Studio's panel. */
+export type FixedValueFrame = (p: { title: string; subtitle: string; icon: ReactNode; actions: ReactNode; children: ReactNode }) => ReactNode;
+
+/** Skill Studio's frame: a heading row with the buttons, inside the Studio's own shell. */
+export const panelFrame: FixedValueFrame = ({ title, subtitle, icon, actions, children }) => (
+  <section className="grid gap-5">
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex items-start gap-3">
+        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600">{icon}</span>
+        <div>
+          <h2 className="text-2xl font-bold text-ink">{title}</h2>
+          <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
+        </div>
+      </div>
+      {actions}
+    </div>
+    {children}
+  </section>
+);
+
+/** The Fixed value skills screen. `start` "ideas" opens Suggestions; `?open=<id>` in the address opens that skill
+ *  in the editor (from a checklist comparison's "Open Skills"). */
+export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame; start?: "ideas" }) {
   const { user } = useAuth();
   const isSA = user?.role === "super_admin";
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState<string>("");
   const [skills, setSkills] = useState<FixedValueSkill[] | null>(null);
-  const [tab, setTab] = useState<string>(isSA ? "review" : "live");
+  const [tab, setTab] = useState<string>(start ?? "all");
+  useEffect(() => { setTab(start ?? "all"); }, [start]);
+  const [openId, setOpenId] = useState(() => new URLSearchParams(window.location.search).get("open"));
+  const [oldDrafts, setOldDrafts] = useState<api.OldDraft[]>([]);
   const [template, setTemplate] = useState("");
   const [direction, setDirection] = useState("");
   const [branch, setBranch] = useState("");
@@ -504,16 +526,35 @@ export function FixedValueSkillsPage() {
   function load() {
     api.listSkills({ tenant_id: tenantId || undefined }).then((r) => setSkills(r.skills)).catch(() => setSkills([]));
     api.listSuggestions(tenantId || undefined).then((r) => setIdeas(r.suggestions)).catch(() => setIdeas([]));
+    api.listOldDrafts(tenantId || undefined).then((r) => setOldDrafts(r.drafts)).catch(() => setOldDrafts([]));
   }
   useEffect(load, [tenantId]);
+  // "Open Skills" on a checklist comparison: that skill, open in the editor
+  useEffect(() => {
+    if (!openId || !skills) return;
+    const s = skills.find((x) => x.id === openId);
+    if (s) { setTab(s.status === "live" ? "live" : s.status === "stopped" ? "stopped" : "draft"); setEditing(s); }
+    setOpenId(null);
+  }, [openId, skills]);
 
-  async function run(s: FixedValueSkill, action: "approve" | "stop" | "confirm") {
+  async function move(d: api.OldDraft) {
+    try {
+      const r = await api.moveOldDraft(d.id);
+      setMessage({ kind: "ok", text: r.existing ? "It was here already - the old draft in Skills is set aside."
+        : "Moved - it is a draft here now. Check it and approve it to make it live." });
+      setTab("draft");
+      load();
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e, "Could not move it. Try again.") });
+    }
+  }
+
+  async function run(s: FixedValueSkill, action: "approve" | "stop") {
     if (action === "stop" && !window.confirm("Stop this skill? Jobs not sent yet get back the value the documents gave.")) return;
     try {
       const r = await api.act(s.id, action);
       const n = r.jobs_updated ?? 0;
-      setMessage({ kind: "ok", text: action === "confirm" ? "Final approval given."
-        : `${action === "stop" ? "Stopped" : "Live"} - ${n} open job${n === 1 ? "" : "s"} updated.` });
+      setMessage({ kind: "ok", text: `${action === "stop" ? "Stopped" : "Live"} - ${n} open job${n === 1 ? "" : "s"} updated.` });
       load();
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e, "That did not work. Try again.") });
@@ -523,7 +564,6 @@ export function FixedValueSkillsPage() {
   const all = skills ?? [];
   const counts = {
     all: all.length,
-    review: all.filter((s) => s.review === "pending").length,
     live: all.filter((s) => s.status === "live").length,
     draft: all.filter((s) => s.status === "draft").length,
     stopped: all.filter((s) => s.status === "stopped").length,
@@ -533,7 +573,7 @@ export function FixedValueSkillsPage() {
   const branchList = uniq(all.map((s) => s.branch));
   const clientList = uniq(all.map((s) => s.client));
   const dirOf = (s: FixedValueSkill) => (s.direction || s.shipment_type || s.template).toLowerCase();
-  const shown = all.filter((s) => (tab === "all" ? true : tab === "review" ? s.review === "pending" : s.status === tab)
+  const shown = all.filter((s) => (tab === "all" ? true : s.status === tab)
     && (!template || s.template === template)
     && (!direction || dirOf(s).includes(direction.toLowerCase()))
     && (!branch || (branch === "-" ? !s.branch : s.branch === branch))
@@ -555,7 +595,7 @@ export function FixedValueSkillsPage() {
         : sort.desc ? <ArrowDown className="h-3.5 w-3.5" /> : <ArrowUp className="h-3.5 w-3.5" />}
     </button>
   );
-  const iconBtn = "rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-ink";
+  const iconBtn = "rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-ink";
 
   const columns: Column<FixedValueSkill>[] = [
     { header: "For (scope)", headerNode: sortHead("for", "For (scope)"), render: (s) => (
@@ -563,7 +603,7 @@ export function FixedValueSkillsPage() {
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${s.client ? "bg-brand-50 text-brand-600" : "bg-slate-100 text-slate-500"}`}>
           {s.client ? <Building2 className="h-4 w-4" /> : <Users className="h-4 w-4" />}
         </span>
-        <span className="grid w-44 gap-0.5 whitespace-normal">
+        <span className="grid w-40 gap-0.5 whitespace-normal">
           <span className="font-semibold leading-snug text-ink">{s.client || "All clients"}</span>
           <span className="text-xs text-slate-500">
             {s.shipment_type || s.template || (s.direction ? `Every ${s.direction}` : "Every Shipment Type")} · {s.branch || "All branches"}
@@ -600,10 +640,7 @@ export function FixedValueSkillsPage() {
         return <span className="grid text-sm text-slate-600">{day}<span className="text-xs text-slate-500">{time.join(", ")}</span></span>;
       } },
     { header: "Actions", className: "text-right", render: (s) => (
-      <span className="-mr-2 flex items-center justify-end">
-        {isSA && s.review === "pending" && (
-          <Button size="sm" variant="secondary" onClick={() => run(s, "confirm")}><ShieldCheck className="h-4 w-4" /> Final approval</Button>
-        )}
+      <span className="flex items-center justify-end">
         {mine(s) && s.status !== "live" && s.review !== "stopped" && (
           <Button size="sm" variant="secondary" onClick={() => run(s, "approve")}><CheckCircle2 className="h-4 w-4" /> Approve</Button>
         )}
@@ -666,26 +703,24 @@ export function FixedValueSkillsPage() {
 
   const canDownload = !isSA || !!tenantId;
   const tile = (key: string) => ({ onClick: () => setTab(key), active: tab === key, tinted: true });
-  return (
-    <AppShell
-      title="Fixed value skills"
-      icon={<Layers className="h-6 w-6" />}
-      subtitle="One value, set once - Cargora fills it by Shipment Type, branch and client."
-      actions={
+  return frame({
+      title: "Fixed value skills",
+      icon: <Layers className="h-6 w-6" />,
+      subtitle: "One value, set once - Cargora fills it by Shipment Type, branch and client. Approved = live at once.",
+      actions: (
         <div className="flex flex-wrap gap-2">
           {canDownload && <Button variant="secondary" onClick={() => api.downloadSheet(tenantId || undefined)}><Download className="h-4 w-4" /> Download Excel</Button>}
           {canDownload && <Button variant="secondary" onClick={() => setUploading(true)}><Upload className="h-4 w-4" /> Upload Excel</Button>}
           <Button variant="accent" onClick={() => { setDraft(undefined); setEditing("new"); }}><Plus className="h-4 w-4" /> Add skill</Button>
         </div>
-      }
-    >
+      ),
+      children: (<>
       <div className="grid gap-5">
-        <div className={`grid gap-4 sm:grid-cols-2 ${isSA ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard label="Total skills" value={counts.all} tone="brand" icon={<Layers className="h-5 w-5" />} {...tile("all")} />
           <StatCard label="Live" value={counts.live} tone="emerald" icon={<Play className="h-5 w-5" />} {...tile("live")} />
           <StatCard label="Drafts" value={counts.draft} tone="amber" icon={<Clock3 className="h-5 w-5" />} {...tile("draft")} />
           <StatCard label="Stopped" value={counts.stopped} tone="rose" icon={<CirclePause className="h-5 w-5" />} {...tile("stopped")} />
-          {isSA && <StatCard label="Waiting for final approval" value={counts.review} tone="violet" icon={<ShieldCheck className="h-5 w-5" />} {...tile("review")} />}
         </div>
         {message && (
           <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium ${message.kind === "ok"
@@ -695,8 +730,8 @@ export function FixedValueSkillsPage() {
             <button type="button" className={iconBtn} aria-label="Close" onClick={() => setMessage(null)}><X className="h-4 w-4" /></button>
           </div>
         )}
+        {oldDrafts.length > 0 && <OldDrafts drafts={oldDrafts} onMove={move} />}
         <Tabs value={tab} onChange={setTab} items={[
-          ...(isSA ? [{ key: "review", label: "Waiting for final approval", count: counts.review }] : []),
           { key: "live", label: "Live", count: counts.live },
           { key: "draft", label: "Drafts", count: counts.draft },
           { key: "stopped", label: "Stopped", count: counts.stopped },
@@ -760,8 +795,7 @@ export function FixedValueSkillsPage() {
         </FilterBar>
         <Card>
           <DataTable<FixedValueSkill> columns={columns} rows={shown} keyFor={(s) => s.id} headClassName="bg-slate-50"
-            emptyMessage={skills === null ? "Loading…" : tab === "review" ? "Nothing waiting for the final approval."
-              : "No skills here yet. Add skill sets a value for a Shipment Type, a branch or a client."} />
+            emptyMessage={skills === null ? "Loading…" : "No skills here yet. Add skill sets a value for a Shipment Type, a branch or a client."} />
         </Card>
         </>)}
       </div>
@@ -776,6 +810,33 @@ export function FixedValueSkillsPage() {
           onDone={(text) => { setDeleting(null); setMessage({ kind: "ok", text }); load(); }} />
       )}
       {uploading && <UploadModal tenantId={tenantId || undefined} onClose={() => setUploading(false)} onDone={load} />}
-    </AppShell>
+      </>),
+  });
+}
+
+/** Skills drafts made from a checklist comparison before 13 Dec 2026 - moved here by a person, one by one. */
+function OldDrafts({ drafts, onMove }: { drafts: api.OldDraft[]; onMove: (d: api.OldDraft) => void }) {
+  return (
+    <Card className="border-amber-200 p-5">
+      <div className="mb-3 flex items-start gap-3">
+        <Info className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+        <div>
+          <p className="font-semibold text-ink">Checklist drafts still in Skills ({drafts.length})</p>
+          <p className="text-sm text-slate-600">Made from a checklist comparison before these became fixed value skills. Move one to
+            make it a draft here - the old one in Skills is set aside.</p>
+        </div>
+      </div>
+      <div className="grid gap-2">
+        {drafts.map((d) => (
+          <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 px-4 py-2.5 text-sm">
+            <span className="min-w-0 flex-1">
+              <span className="font-medium text-ink">{d.field_display}</span>: <span className="font-mono">{d.value || "empty"}</span>
+              <span className="block text-xs text-slate-500">{[d.client || "All clients", d.template].filter(Boolean).join(" · ")}</span>
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => onMove(d)}><ArrowRight className="h-4 w-4" /> Move to Fixed value skills</Button>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }

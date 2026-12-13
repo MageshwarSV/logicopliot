@@ -75,7 +75,6 @@ import { ErpColumnRulesPage } from "../pages/super-admin/ErpColumnRulesPage";
 import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
 import { ChecklistSkillsPage } from "../pages/tenant-admin/ChecklistSkillsPage";
-import { FixedValueSkillsPage } from "../pages/tenant-admin/FixedValueSkillsPage";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
 import { SalesPortal } from "../pages/sales/SalesPortal";
 import { SupportOverviewPage } from "../pages/support/SupportOverviewPage";
@@ -259,22 +258,9 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/tenant-admin/master-data/fixed-value-skills"
-        element={
-          <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
-            <FixedValueSkillsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/super-admin/fixed-value-skills"
-        element={
-          <ProtectedRoute allowedRoles={["super_admin"]}>
-            <FixedValueSkillsPage />
-          </ProtectedRoute>
-        }
-      />
+      {/* Fixed value skills moved to the Skills portal / Skill Studio (13 Dec 2026) */}
+      <Route path="/tenant-admin/master-data/fixed-value-skills" element={<Navigate to="/my-skills/fixed" replace />} />
+      <Route path="/super-admin/fixed-value-skills" element={<Navigate to="/skills/fixed" replace />} />
       <Route
         path="/tenant-admin/master-data/customs-tariff"
         element={

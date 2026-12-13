@@ -155,7 +155,7 @@ def test_the_workbook_build_carries_the_skill_values(db_session, monkeypatch):
     assert seen["cfg"]["sheets"][0]["columns"][1]["value"] == "56/2018"
 
 
-def test_manager_approves_live_at_once_saas_admin_confirms_after_and_history_is_kept(client, db_session):
+def test_manager_approves_live_at_once_with_no_cargora_approval_and_history_is_kept(client, db_session):
     db = db_session
     tenant, group = _world(db)
     job = _job(db, tenant, group, "J1", "Nokia", "BLR")
@@ -170,7 +170,7 @@ def test_manager_approves_live_at_once_saas_admin_confirms_after_and_history_is_
     sid = r.json()["id"]
     db.expire_all()
     s = db.get(FixedValueSkill, sid)
-    assert (s.status, s.review, s.approved_by_name) == ("live", "pending", "Manager M")
+    assert (s.status, s.review, s.approved_by_name) == ("live", "", "Manager M")        # nothing waits for Cargora
     assert _ins(db, job).value == "0.03"
 
     r = client.put(f"/api/v1/fixed-value-skills/{sid}", json={
@@ -178,18 +178,11 @@ def test_manager_approves_live_at_once_saas_admin_confirms_after_and_history_is_
     assert r.status_code == 200, r.text
     db.expire_all()
     assert _ins(db, job).value == "0.04"
-    assert client.post(f"/api/v1/fixed-value-skills/{sid}/confirm").status_code == 403   # not the Manager's
-
-    make_user(db, role=SUPER_ADMIN, email="sa@example.com", full_name="Cargora")
-    client.cookies.clear()
-    login(client, "sa@example.com")
-    assert [x["id"] for x in client.get("/api/v1/fixed-value-skills?review=pending").json()["skills"]] == [sid]
-    assert client.post(f"/api/v1/fixed-value-skills/{sid}/confirm").status_code == 200
-    db.expire_all()
-    assert db.get(FixedValueSkill, sid).review == "confirmed"
+    assert db.get(FixedValueSkill, sid).review == ""
+    assert client.post(f"/api/v1/fixed-value-skills/{sid}/confirm").status_code in (404, 405)   # no final approval step
     actions = [c.action for c in db.query(FixedValueSkillChange).filter(FixedValueSkillChange.skill_id == sid)
                .order_by(FixedValueSkillChange.created_at)]
-    assert actions == ["created", "approved", "edited", "confirmed"]
+    assert actions == ["created", "approved", "edited"]
 
 
 def test_a_customer_cannot_make_a_trade_skill_or_touch_another_customers(client, db_session):

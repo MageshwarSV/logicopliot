@@ -597,51 +597,83 @@ def test_a_job_value_printed_on_each_invoice_is_suggested_like_a_job_field(db_se
 
 
 def test_one_shipment_is_held_and_a_draft_is_made_once(client, db_session, world):
-    from app.models.skill import SkillNote, SkillRule
+    """Make draft skill makes a FIXED VALUE SKILL draft (13 Dec 2026), once."""
+    from app.models.fixed_value_skill import FixedValueSkill
+    from app.models.skill import SkillRule
 
     t, g, jobs = world
-    t.skills_customer_access = True
     make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
     make_user(db_session, role=OPERATOR, email="op@4s.example.com", tenant=t)
     db_session.commit()
     b = _compared(db_session, t, g, SPECS, days_apart=0)
     assert login(client, "op@4s.example.com").status_code == 200
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
-    assert s["suggested"] == [] and [x["field"] for x in s["held"]] == ["Incoterms"] and s["skills_on"] is True
+    assert s["suggested"] == [] and [x["field"] for x in s["held"]] == ["Incoterms"]
     sid = s["held"][0]["id"]
     r = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()
-    rule = db_session.get(SkillRule, r["rule_id"])
-    assert r["existing"] is False and rule.status == "draft" and rule.then == {"field": "Incoterms", "value": "CIF"}
-    assert "checklist at entry" in rule.plain
-    assert db_session.get(SkillNote, rule.note_id).source == "checklist"
+    sk = db_session.get(FixedValueSkill, r["skill_id"])
+    assert r["existing"] is False and r["kind"] == "fixed"
+    assert (sk.status, sk.target, sk.field, sk.value, sk.group_id, sk.tenant_id) == ("draft", "field", "Incoterms", "CIF", g.id, t.id)
+    assert "checklist at entry" in sk.note
     assert r["suggestions"]["held"][0]["skill"]["status"] == "draft"
     again = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()
-    assert again["rule_id"] == rule.id and again["existing"] is True
-    assert db_session.query(SkillRule).filter(SkillRule.job_field == "Incoterms").count() == 1
+    assert again["skill_id"] == sk.id and again["existing"] is True
+    assert db_session.query(FixedValueSkill).filter(FixedValueSkill.field == "Incoterms").count() == 1
+    assert db_session.query(SkillRule).filter(SkillRule.job_field == "Incoterms").count() == 0       # no Skills draft
     assert client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/nope/draft").status_code == 400
 
 
-def test_step5_a_checklist_draft_goes_through_the_normal_skills_approval(client, db_session, world):
-    """Step 5 is the Skills flow: the draft shows in Skills, is tested, the Tenant Admin sends it to Cargora."""
-    from app.models.skill import SkillRequest, SkillRule
-
+def test_step5_the_manager_approves_the_checklist_draft_and_it_is_live_at_once(client, db_session, world):
+    """Step 5 is Fixed value skills: a Tenant Admin / Manager approves - live at once, no Cargora approval."""
     t, g, _ = world
-    t.skills_customer_access = True
     make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
     db_session.commit()
     b = _compared(db_session, t, g, SPECS)
     assert login(client, "ta@4s.example.com").status_code == 200
     sid = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()["suggested"][0]["id"]
-    rule_id = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()["rule_id"]
-    assert rule_id in str(client.get("/api/v1/my-skills").json())
-    assert client.post(f"/api/v1/my-skills/{rule_id}/test").status_code == 200
-    r = client.post(f"/api/v1/my-skills/{rule_id}/submit", json={"note": "from the Juniper checklists"})
-    assert r.status_code == 200, r.text
-    req = db_session.query(SkillRequest).filter(SkillRequest.rule_id == rule_id, SkillRequest.status == "pending").one()
-    assert req.kind == "approve" and req.stage == "cargora"
+    skill_id = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()["skill_id"]
+    assert skill_id in [x["id"] for x in client.get("/api/v1/fixed-value-skills").json()["skills"]]
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
-    assert s["suggested"][0]["skill"]["stage"] == "cargora"
-    db_session.get(SkillRule, rule_id).status = "approved"
-    db_session.commit()
+    assert s["suggested"][0]["skill"]["stage"] == "draft"
+    assert client.post(f"/api/v1/fixed-value-skills/{skill_id}/approve").status_code == 200
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
     assert s["suggested"][0]["skill"]["stage"] == "approved"
+
+
+def test_an_old_skills_draft_from_a_checklist_moves_to_fixed_value_skills(client, db_session, world):
+    """M5: a Skills draft made from a checklist before 13 Dec 2026 is listed and moved by a person, one by one."""
+    from app.core import checklist_suggest as cs
+    from app.models.fixed_value_skill import FixedValueSkill
+    from app.core.erp_learning_suggest import _learned_skill
+    from app.models.skill import SkillNote, SkillRule
+
+    t, g, _ = world
+    make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
+    b = _compared(db_session, t, g, SPECS)
+    item = cs.suggestions(db_session, b)["suggested"][0]
+    sk = _learned_skill(db_session)
+    note = SkillNote(source=cs.SOURCE, transcript="Checklist comparison", english="x")
+    db_session.add(note)
+    db_session.flush()
+    old = SkillRule(skill_id=sk.id, note_id=note.id, rule_type="default_value", title="Incoterms: CIF", plain="Incoterms should be CIF.",
+                    when=[], then={"field": item["field"], "value": item["value"]}, scope_kind="customer", tenant_id=t.id,
+                    applies_in="cargora", stream=item["stream"] or "", party_name=item["party"], job_field=item["field"],
+                    job_field_display="Incoterms", template_id=item["template_id"], status="draft")
+    db_session.add(old)
+    db_session.commit()
+    assert login(client, "ta@4s.example.com").status_code == 200
+    card = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()["suggested"][0]["skill"]
+    assert (card["kind"], card["movable"]) == ("rule", True)
+    drafts = client.get("/api/v1/fixed-value-skills/old-checklist-drafts").json()["drafts"]
+    assert [d["id"] for d in drafts] == [old.id]
+    r = client.post(f"/api/v1/fixed-value-skills/old-checklist-drafts/{old.id}/move")
+    assert r.status_code == 200, r.text
+    db_session.expire_all()
+    new = db_session.get(FixedValueSkill, r.json()["id"])
+    assert (new.status, new.field, new.value, new.client) == ("draft", item["field"], item["value"], item["party"])
+    assert "Incoterms should be CIF." in new.note
+    assert db_session.get(SkillRule, old.id).status == "retired"
+    assert client.get("/api/v1/fixed-value-skills/old-checklist-drafts").json()["drafts"] == []
+    card = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()["suggested"][0]["skill"]
+    assert (card["kind"], card["id"]) == ("fixed", new.id)
+    assert client.post(f"/api/v1/fixed-value-skills/old-checklist-drafts/{old.id}/move").status_code == 404
