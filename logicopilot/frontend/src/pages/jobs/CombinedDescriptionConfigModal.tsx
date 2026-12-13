@@ -92,6 +92,9 @@ interface Props {
   /** Opens on this branch's format (with defaultConsignee) - Settings > Combined Descriptions'
    *  Edit. Without it the list opens on "All branches", as before. */
   defaultBranch?: string;
+  /** Settings > Combined Descriptions' Add: the saved ones are already listed on that page, so the
+   *  importer box only searches (no list of saved names before anything is typed). */
+  searchOnly?: boolean;
   /** When set, Save & Apply also recomputes THIS job immediately and hands back its updated
    *  field values - opened from a job screen rather than a standalone configuration entry. */
   jobId?: string;
@@ -109,7 +112,7 @@ interface Props {
 }
 
 export function CombinedDescriptionConfigModal({
-  open, onClose, groupId, defaultConsignee, jobBranch, defaultBranch, jobId, productCount, fieldName, cardFields, onSaved,
+  open, onClose, groupId, defaultConsignee, jobBranch, defaultBranch, searchOnly, jobId, productCount, fieldName, cardFields, onSaved,
 }: Props) {
   const cardName = new Map((cardFields ?? []).map((f) => [f.label, f.name]));
   const nameOf = (label: string) => cardName.get(label) ?? (fieldName ? fieldName(label) : label);
@@ -155,7 +158,7 @@ export function CombinedDescriptionConfigModal({
     if (!open) return;
     const term = search.trim();
     if (term.length < 2) {
-      setConsignees(configured);
+      setConsignees(searchOnly ? [] : configured);
       return;
     }
     setLoadingConsignees(true);
@@ -166,6 +169,7 @@ export function CombinedDescriptionConfigModal({
         .finally(() => setLoadingConsignees(false));
     }, 250);
     return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, groupId, search, configured]);
 
   useEffect(() => {
@@ -486,7 +490,7 @@ export function CombinedDescriptionConfigModal({
             />
             <p className="mt-1 text-xs text-slate-500">
               {consignee ? <>Selected: <b className="text-slate-700 dark:text-slate-200">{consignee}</b>{configured.includes(consignee) ? " - has a saved format" : " - no saved format yet (description only)"}</>
-                : search.trim().length < 2 ? `${configured.length} with a saved format - search to pick any other`
+                : search.trim().length < 2 ? (searchOnly ? "Type 2 or more letters to find the company" : `${configured.length} with a saved format - search to pick any other`)
                 : loadingConsignees ? "Searching…" : `${consignees.length} match${consignees.length === 1 ? "" : "es"}`}
             </p>
             {consignees.length > 0 && consignees[0] !== consignee && (

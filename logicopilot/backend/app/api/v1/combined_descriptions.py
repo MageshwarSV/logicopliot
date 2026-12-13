@@ -62,6 +62,8 @@ class CombinedFormat(BaseModel):
     separators: list[str]
     updated_at: datetime | None
     updated_by: str
+    # The format applied to this party's latest real product line ("" = no job of theirs yet).
+    sample: str = ""
 
 
 class CombinedList(BaseModel):
@@ -101,10 +103,45 @@ def list_formats(
             id=r.id, template_id=g.id, template=g.name, shipment_type=g.mode or "", field=c.label_name,
             party=r.consignee_key, branch=r.branch_key or "", pieces=pieces,
             separators=(list(r.separators or [" "] * len(pieces)) + [""] * len(pieces))[:len(pieces)],
-            updated_at=r.updated_at, updated_by=r.updated_by_name or ""))
+            updated_at=r.updated_at, updated_by=r.updated_by_name or "",
+            sample=_sample(db, g.id, r.consignee_key, pieces, list(r.separators or []))))
     out.sort(key=lambda f: (f.party.lower(), f.shipment_type, f.branch))
     return CombinedList(formats=out, templates=sorted(templates.values(), key=lambda t: (t.shipment_type, t.name)),
                         can_delete=user.role in _DELETERS)
+
+
+def _sample(db: Session, group_id: str, party: str, pieces: list, separators: list) -> str:
+    """The format applied to the first product line of the party's latest job - what a job gets.
+    Reads that one job only. Never fails the list: no job yet, or anything unexpected, gives ""."""
+    from sqlalchemy import func
+
+    from app.api.v1.jobs import _CONSIGNEE_LABELS, _join_composite_pieces
+    from app.models.job import Job, JobFieldValue
+
+    try:
+        labels = [p for p in pieces if isinstance(p, str)]
+        if not labels:
+            return ""
+        job_id = db.query(Job.id).join(JobFieldValue, JobFieldValue.job_id == Job.id).filter(
+            Job.group_id == group_id, JobFieldValue.row_index.is_(None),
+            JobFieldValue.label_name.in_(_CONSIGNEE_LABELS),
+            func.coalesce(JobFieldValue.corrected_value, JobFieldValue.extracted_value) == party,
+        ).order_by(Job.created_at.desc()).limit(1).scalar()
+        if job_id is None:
+            return ""
+        lines: dict[tuple, dict[str, str]] = {}
+        for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job_id, JobFieldValue.row_index.isnot(None),
+                                                 JobFieldValue.label_name.in_(labels)).all():
+            val = (fv.corrected_value or fv.extracted_value or "").strip()
+            if val:
+                lines.setdefault((fv.set_index or 0, fv.row_index), {})[fv.label_name] = val
+        if not lines:
+            return ""
+        row = lines[min(lines)]
+        values = [row.get(p, "") if isinstance(p, str) else str(p.get("fixed") or "") for p in pieces]
+        return _join_composite_pieces(values, separators or None, cfg=pieces)[:300]
+    except Exception:  # noqa: BLE001 - an example must never break the list
+        return ""
 
 
 @router.delete("/{format_id}")

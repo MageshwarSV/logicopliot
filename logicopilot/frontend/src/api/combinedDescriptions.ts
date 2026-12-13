@@ -14,6 +14,8 @@ export interface CombinedFormat {
   separators: string[];
   updated_at: string | null;
   updated_by: string;
+  /** The format on the party's latest product line - "" = no job of theirs yet. */
+  sample: string;
 }
 /** A template with a Combined Description field - what Add can pick. */
 export interface CombinedTemplate { id: string; name: string; shipment_type: string; field: string }
