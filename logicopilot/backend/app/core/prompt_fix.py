@@ -139,11 +139,19 @@ def _doc_dir(job_document_id: str) -> Path:
 
 
 def _doc_text(jd) -> str:
-    """The document's OCR text, read the way extraction reads it (cached page OCR, repeated
-    page headers stripped). Excel sheets are read from their cells."""
+    """The document's text, read the way extraction read it: the text extraction saved on the
+    document first (jd.extracted_json["text"]), else its cached page OCR with repeated page
+    headers stripped. Excel sheets are read from their cells.
+
+    The saved text comes first because OCR can be switched off after a job was read: the page
+    OCR then falls back to the PDF's own text layer, which a scanned air waybill does not have,
+    and Test asked the AI about an empty page (production, 13 Dec 2026: MAWB Date 0 / 5)."""
     from app.core.docai import get_page_ocr
     from app.core.page_filter import strip_repeated_page_header
 
+    saved = getattr(jd, "extracted_json", None)
+    if isinstance(saved, dict) and str(saved.get("text") or "").strip():
+        return str(saved["text"])
     if getattr(jd, "source_kind", "pdf") == "excel":
         from app.api.v1.jobs import _excel_sheet_text
 
@@ -282,8 +290,21 @@ def suggest(db: Session, group_id: str, template_document_id: str | None, label_
 
 # ---------------------------------------------------------------------------- Test
 
-def _read_mark(db: Session, mark, prompt: str, format_hint: str | None, jd, tenant_id) -> dict:
-    """{row_index or None: value} for one document, read the way run_extraction reads it."""
+def _settle(label: str | None, value, job):
+    """A document's own date settled by the day the job came in - only where extraction does
+    it too (app/core/document_dates.py; a server without it reads the date as extraction did)."""
+    if job is None:
+        return value
+    try:
+        from app.core.document_dates import received_day, settle_day_month
+    except ImportError:
+        return value
+    return settle_day_month(label, value, received_day(job.created_at))
+
+
+def _read_mark(db: Session, mark, prompt: str, format_hint: str | None, jd, tenant_id, job=None) -> dict:
+    """{row_index or None: value} for one document, read the way run_extraction reads it
+    (a document's own date then settled by the day the job came in, as extraction does)."""
     from app.core import extraction as ex
 
     model, forced_images = extraction_model(db)
@@ -301,25 +322,67 @@ def _read_mark(db: Session, mark, prompt: str, format_hint: str | None, jd, tena
     if not multi:
         got = (ex.extract_document_fields_from_images(images, [spec], model=vision_model, tenant_id=tenant_id)
                if use_images else ex.extract_document_fields(text, [spec], tenant_id=tenant_id))
-        return {None: got.get(mark.label_name)}
+        return {None: _settle(mark.label_name, got.get(mark.label_name), job)}
     rows = (ex.extract_document_rows_from_images(images, [spec], model=vision_model,
                                                 tenant_id=tenant_id, doc_text=text)
             if use_images else ex.extract_document_rows(text, [spec], tenant_id=tenant_id))
     return {i + 1: r.get(mark.label_name) for i, r in enumerate(rows)}
 
 
-def _read_custom(db: Session, cf, prompt: str, docs: list, tenant_id) -> dict:
+def _has_body(text: str) -> bool:
+    """Is there document text beyond the "=== name ===" heading lines?"""
+    return any(ln.strip() and not (ln.startswith("=== ") and ln.endswith(" ===")) for ln in text.splitlines())
+
+
+def _custom_images(docs: list) -> list | None:
+    """Page images for a computed field with no text behind it - every file's first page first,
+    the same order extraction sends them (jobs._custom_field_page_images)."""
+    files = [jd for jd in docs if getattr(jd, "source_kind", "pdf") != "excel"]
+    pages: list = []
+    for p in range(1, 1 + max([jd.page_count or 0 for jd in files] or [0])):
+        for jd in files:
+            img = _doc_dir(jd.id) / "pages" / f"page_{p}.png"
+            if p <= (jd.page_count or 0) and img.exists():
+                pages.append(img)
+    return pages or None
+
+
+def _read_custom(db: Session, cf, prompt: str, docs: list, tenant_id, job=None) -> dict:
+    """{None: value} for a job-level computed field, read the way extraction computes it: the
+    documents' text (page images when there is none), every document's record, and the same
+    clean-up after (MAWB shape, a BL date never in the future, day/month settled by the day
+    the job came in)."""
     from app.core.llm import compute_custom_field
 
     text = "\n\n".join(f"=== {getattr(jd, 'original_name', None) or jd.id} ===\n{_doc_text(jd)}" for jd in docs)
-    images = None if text.strip() else [p for jd in docs for p in _pages(jd)] or None
-    return {None: compute_custom_field(prompt, text, tenant_id=tenant_id, field_label=cf.label_name,
-                                       images=images)}
+    images = None if _has_body(text) else _custom_images(docs)
+    records = None
+    if job is not None:
+        try:
+            from app.api.v1.jobs import _document_records
+            from app.models.template_group import TemplateGroup
+
+            group = db.get(TemplateGroup, job.group_id)
+            records = _document_records(db, job, group) if group is not None else None
+        except Exception:  # noqa: BLE001
+            logger.warning("prompt test: no document records for job %s", job.id, exc_info=True)
+    value = compute_custom_field(prompt, text, records=records, tenant_id=tenant_id,
+                                 field_label=cf.label_name, images=images)
+    if job is not None:
+        from app.api.v1.jobs import _apply_mawb_shape, _clamp_bl_date_not_future
+
+        try:
+            value = _apply_mawb_shape(db, job, cf, value, text)
+        except Exception:  # noqa: BLE001
+            logger.warning("prompt test: MAWB shape check failed for job %s", job.id, exc_info=True)
+        value = _clamp_bl_date_not_future(cf.label_name, value)
+    return {None: _settle(cf.label_name, value, job)}
 
 
 def same_value(a: str | None, b: str | None) -> bool:
     """Strict: what the operator saved, ignoring only case, spaces and number formatting
-    (1,450.00 = 1450). Not the cross-document check's word overlap - "95670" vs "9AN5670" is a
+    (1,450.00 = 1450), and a date written another way (10-Dec-2026 = 10/12/2026, day first).
+    Not the cross-document check's word overlap - "95670" vs "9AN5670" is a
     wrong answer here, not a near match."""
     import re
 
@@ -332,7 +395,28 @@ def same_value(a: str | None, b: str | None) -> bool:
             return float(ca.replace(",", "")) == float(cb.replace(",", ""))
         except ValueError:
             return False
-    return False
+    da, db_ = _as_date(a), _as_date(b)
+    return da is not None and da == db_
+
+
+# The forms a date is saved in on a job. Day first, as every date prompt and the ERP read it:
+# 10-Dec-2026 = 10/12/2026 = 10.12.2026 = 2026-12-10 (production MAWB Date, JOB-9BF7F8).
+_DATE_FORMS = ("%d-%b-%Y", "%d-%B-%Y", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y-%m-%d",
+               "%d %b %Y", "%d %B %Y", "%d/%b/%Y", "%d-%b-%y", "%d/%m/%y")
+
+
+def _as_date(value: str | None):
+    from datetime import datetime
+
+    text = " ".join(str(value or "").split())
+    if not text:
+        return None
+    for fmt in _DATE_FORMS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def test(db_factory, group_id: str, template_document_id: str | None, label_name: str,
@@ -356,7 +440,6 @@ def test(db_factory, group_id: str, template_document_id: str | None, label_name
         for line in lines:
             key = (line["job_id"], line["job_document_id"] if kind == "mark" else None)
             work.setdefault(key, {"lines": []})["lines"].append(line)
-        jobs = {j.id: j for j in db.query(Job).filter(Job.id.in_({k[0] for k in work})).all()}
         obj_id = obj.id
     finally:
         db.close()
@@ -371,10 +454,11 @@ def test(db_factory, group_id: str, template_document_id: str | None, label_name
             docs = _source_docs(session, kind, fresh, key[0], key[1])
             if not docs:
                 return key, None, "The document is no longer on this job."
-            tenant_id = jobs[key[0]].tenant_id if key[0] in jobs else None
+            job = session.get(Job, key[0])
+            tenant_id = job.tenant_id if job is not None else None
             if kind == "mark":
-                return key, _read_mark(session, fresh, prompt, format_hint, docs[0], tenant_id), None
-            return key, _read_custom(session, fresh, prompt, docs, tenant_id), None
+                return key, _read_mark(session, fresh, prompt, format_hint, docs[0], tenant_id, job), None
+            return key, _read_custom(session, fresh, prompt, docs, tenant_id, job), None
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001
