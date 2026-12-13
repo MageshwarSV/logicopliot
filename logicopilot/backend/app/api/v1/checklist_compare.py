@@ -174,7 +174,9 @@ def _compare_out(r: ChecklistBatchJob) -> dict:
             "counts": d.get("counts") or {}, "fields_read": d.get("fields_read") or 0,
             "same": bool(d.get("same")) if state == "done" else False,     # the two checklists print the same
             "entry_at": (r.before_data or {}).get("file_at") if state == "done" and isinstance(r.before_data, dict) else None,
-            "items": (d.get("items") or []) if state == "done" else []}
+            "items": (d.get("items") or []) if state == "done" else [],
+            "other": (d.get("other") or []) if state == "done" else [],
+            "pages": (d.get("pages") or {}) if state == "done" else {}}
 
 
 @router.post("/batches")

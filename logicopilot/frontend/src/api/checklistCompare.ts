@@ -17,16 +17,27 @@ export interface ChecklistUpload {
 export interface CompareItem {
   field: string; label: string; sheet: string; line: number | null; sent: string; checklist: string;
   nature: "changed" | "format" | "added" | "missing";
+  /** Long checklists are read invoice by invoice: the invoice of this line and its place in it. */
+  invoice?: number; pos?: number;
+}
+/** A value printed differently on the two checklists that the template does not fill (a duty notification, an SVB
+ *  reference...). amount = a calculated duty amount or total that follows from another change. */
+export interface OtherChange {
+  section: string; label: string; line: string; entry: string; latest: string; amount: boolean;
+  nature: CompareItem["nature"];
 }
 export interface RowCompare {
   state: "" | "running" | "done" | "failed"; error: string | null; at: string | null;
-  counts: Partial<Record<CompareItem["nature"], number>>; fields_read: number; items: CompareItem[];
+  counts: Partial<Record<CompareItem["nature"] | "other" | "amounts", number>>; fields_read: number; items: CompareItem[];
+  other: OtherChange[];
+  /** Pages of each checklist and how they were read: "" one go, "invoice" invoice by invoice, "pages" in page groups. */
+  pages: { entry?: number; latest?: number; parts?: number; split?: "" | "invoice" | "pages"; skipped?: number };
   /** The two checklists print the same (no AI read needed); when the checklist at entry was saved. */
   same: boolean; entry_at: string | null;
 }
 /** Across the comparison's jobs: a field the team changed (or the ERP wrote its own way), in how many jobs. */
 export interface FieldChange {
-  field: string; label: string; sheet: string; kind: "change" | "format"; jobs: number; times: number;
+  field: string; label: string; sheet: string; kind: "change" | "format" | "other"; jobs: number; times: number;
   examples: { sent: string; checklist: string; job: string }[];
 }
 export interface BatchJobRow {
@@ -95,8 +106,12 @@ export interface SkillSuggestion {
 }
 export interface ByHand { field: string; label: string; sheet: string; jobs: number; why: string;
   examples: { job: string; line?: number | null; sent: string; checklist: string }[] }
+/** The team changed a value the template does not fill - add the field to the template before a skill can set it. */
+export interface NotInTemplate { label: string; section: string; jobs: number;
+  examples: { job: string; line: string; sent: string; checklist: string }[] }
 export interface Suggestions {
   suggested: SkillSuggestion[]; held: SkillSuggestion[]; never: SkillSuggestion[]; by_hand: ByHand[];
+  not_in_template?: NotInTemplate[];
   jobs: number; skills_on: boolean;
 }
 export const getSuggestions = (id: string) => apiClient.get<Suggestions>(`${B}/batches/${id}/suggestions`).then((r) => r.data);

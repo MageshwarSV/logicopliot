@@ -139,10 +139,24 @@ Built so far:
   be selected or compared.
 - **Latest checklist** = the one the robot downloaded (step 2), or one uploaded by hand (that wins).
 - **The Excel sheet is used only to create the job** - the comparison never reads or rebuilds it.
-- **One AI call reads both PDFs** into the template's fields (the fields its ERP map fills, with their screen labels
-  and ERP columns), so both are read the same way. Two checklists that print the same need no AI call.
+- **Every page is read.** A short checklist is read in one AI call. A long one is read **invoice by invoice**: invoice k
+  of the checklist at entry beside invoice k of the latest (each invoice starts on a page printing *Invoice k / n*),
+  with the shared tables after the invoices (duty, manufacturer, general details). If the team added or removed an
+  invoice, the pages are read in groups instead. The supporting-documents list, declarations and signature page are
+  not read. Each job shows *All pages read: N at entry, M latest*.
+- **Each AI call reads both checklists** into the template's fields (the fields its ERP map fills, with their screen
+  labels and ERP columns), so both are read the same way. Two checklists that print the same need no AI call.
+  Notification numbers are read with their serial number (009/2025 I1), the same way on both checklists.
+- **Not in your template**: the same call lists anything else printed differently that the template does not fill
+  (a BCD notification, a duty rate, an SVB reference, a party reference). A value is kept only if it is really
+  printed on its checklist. These never become a skill directly - add the field to the template first. Duty amounts
+  and totals that only follow from another change are listed apart, folded away.
 - The same value written another way (8.37 = 8.370, case, spaces) is no difference. *Changed* = the team changed it
-  after entry; *Added later* / *Removed later* = only one checklist shows a value. Item lines pair by position.
+  after entry; *Added later* / *Removed later* = only one checklist shows a value. Item lines pair by position
+  within their invoice.
+- **Colours** are the same everywhere on the page: red = changed, amber = added later, violet = removed later,
+  blue = not in your template, grey = written another way. The old value is struck through, the new one is green.
+  *Every job* on a change means it happened on all compared jobs - the strongest skill candidate.
 - A result made before 13 Dec 2026 (against an Excel) counts as not compared - press Compare again.
 - A job that cannot be compared (no checklist at entry, no latest checklist, AI failure) says why; the others go on.
 

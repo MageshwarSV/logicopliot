@@ -5,16 +5,25 @@ field by field. PDF against PDF only.
             ERP files, "ERP Checklist" - app/core/checklist_compare.py:saved_checklist). A job without one cannot be
             compared. The Excel sheet is used only to create the job and is never read here.
   Latest    the latest checklist PDF (one uploaded by hand wins over the one the robot downloaded).
-  Reading   ONE AI call reads both PDFs into the same template fields (the fields the template's ERP map fills,
-            with their screen labels and ERP columns), so both are read the same way. Two PDFs with the same text
+  Reading   EVERY page is read. The pages are split into parts the same way on both checklists - invoice k of A with
+            invoice k of B (a Live IMPEX checklist starts each invoice on a page printing "Invoice k / n"), the
+            shared tables after the invoices (duty, manufacturer, general details) going with each part; a short
+            checklist is one part. ONE AI call per part reads both checklists into the same template fields (the
+            fields the template's ERP map fills, with their screen labels and ERP columns), so both are read the
+            same way. The supporting-documents list and the declarations are not read. Two PDFs with the same text
             are the same: no AI call, no difference.
+  Other     the same call also lists every other value printed differently on A and B that the template does not
+            fill (a duty notification, an SVB reference, a party reference...), so nothing the team changed is
+            skipped. Kept apart in diff["other"]; a value is kept only when it is really printed on its checklist.
+            "amount" = a duty amount or total that only follows from another change.
   Diff      a field differs when the two checklists show different values. Same meaning written differently (12 =
             12.00, case, spaces) is no difference; "format" = probably the same value written another way;
             "changed" = the team changed the value after entry (a skill may come from it); "added" / "missing" =
             only the latest / only the entry checklist shows a value.
 
 The result is kept on the comparison's job row (ChecklistBatchJob.before_data / after_data / diff), with
-diff = {"state": "running" | "done" | "failed", "started": iso, "items": [...], "counts": {...}} and
+diff = {"state": "running" | "done" | "failed", "started": iso, "items": [...], "other": [...], "counts": {...},
+"pages": {"entry", "latest", "parts", "split"}} and
 before_data.source = "entry_checklist" (a result made the older way, against an Excel, is shown as not compared).
 Nothing here runs by itself: a person presses Compare (app/api/v1/checklist_compare.py).
 """
@@ -23,7 +32,9 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,7 +44,9 @@ from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-MAX_PAGES = 6            # a BE checklist is 2-5 pages; more is a long item list
+MAX_PAGES = 6            # pages of each checklist read in ONE call; a longer checklist is read in parts
+SHARED_IMAGES = 3        # shared tables longer than this go to each part as text only
+PARALLEL = 3             # parts read at the same time
 DPI = 120
 STALE_MINUTES = 15       # a "running" row older than this was cut off (a restart) and may be run again
 SOURCE = "entry_checklist"
@@ -122,22 +135,115 @@ def _fields_text(catalog: dict) -> list[str]:
     return parts
 
 
-def _prompt(catalog: dict, entry_text: str, latest_text: str) -> str:
+_INVOICE = re.compile(r"Invoice\s+(\d+)\s*/\s*(\d+)")
+_CONTENT = ("ITEM DETAILS", "Invoice Detail", "GSTIN Details", "SINGLE WINDOW", "DUTY Details", "END USE",
+            "MANUFACTURER NAME", "GENERAL DETAILS")
+_SHARED = ("GSTIN Details", "SINGLE WINDOW", "DUTY Details", "END USE INFORMATION", "MANUFACTURER NAME", "GENERAL DETAILS")
+_SKIP = ("SUPPORTING DOCUMENTS", "Decl Code", "certify that the above entries are correct")
+
+
+def page_texts(path: Path) -> list[str]:
+    import fitz  # PyMuPDF
+
+    with fitz.open(path) as doc:
+        return [doc[i].get_text() for i in range(len(doc))]
+
+
+def pdf_text(path: Path) -> str:
+    return "\n".join(page_texts(path))
+
+
+def page_plan(texts: list[str]) -> dict:
+    """How a checklist's pages split: {"invoices": [[page, ...] per invoice], "shared": [...], "skipped": [...]}.
+    Skipped = only the supporting-documents list / the declarations / the signature page. No invoice heading found: one invoice of all
+    pages (the shared tables then stay in it)."""
+    skipped = [i for i, t in enumerate(texts) if any(m in t for m in _SKIP) and not any(m in t for m in _CONTENT)]
+    use = [i for i in range(len(texts)) if i not in skipped]
+    starts = [i for i in use if _INVOICE.search(texts[i])]
+    if not starts:
+        return {"invoices": [use] if use else [], "shared": [], "skipped": skipped}
+    first_shared = next((i for i in use if i > starts[-1] and any(m in texts[i] for m in _SHARED)), None)
+    end = first_shared if first_shared is not None else len(texts)
+    invoices = []
+    for k, st in enumerate(starts):
+        stop = starts[k + 1] if k + 1 < len(starts) else end
+        pages = [i for i in use if (st if k else 0) <= i < stop]
+        if k + 1 == len(starts) and first_shared is not None and "ITEM DETAILS" in texts[first_shared]:
+            pages.append(first_shared)            # the last invoice's items end on the page the shared tables start
+        invoices.append(pages)
+    shared = [i for i in use if first_shared is not None and i >= first_shared]
+    return {"invoices": invoices, "shared": shared, "skipped": skipped}
+
+
+def plan_parts(ta: list[str], tb: list[str]) -> tuple[list[dict], str]:
+    """The parts both checklists are read in, the same on both: [{"a": pages, "b": pages, "a_text": pages,
+    "b_text": pages, "invoice": k | None, "first": bool}], and how they were split ("" one part | "invoice" |
+    "pages")."""
+    pa, pb = page_plan(ta), page_plan(tb)
+    all_a = sorted(sum(pa["invoices"], []) + [i for i in pa["shared"] if i not in sum(pa["invoices"], [])])
+    all_b = sorted(sum(pb["invoices"], []) + [i for i in pb["shared"] if i not in sum(pb["invoices"], [])])
+    if len(all_a) <= MAX_PAGES and len(all_b) <= MAX_PAGES:
+        return [{"a": all_a, "b": all_b, "a_text": [], "b_text": [], "invoice": None, "first": True}], ""
+    n = len(pa["invoices"])
+    if n >= 2 and n == len(pb["invoices"]):
+        pictures = max(len(pa["shared"]), len(pb["shared"])) <= SHARED_IMAGES     # the same way on both checklists
+        sa = pa["shared"] if pictures else []
+        sb = pb["shared"] if pictures else []
+        parts = []
+        for k in range(n):
+            ia, ib = pa["invoices"][k], pb["invoices"][k]
+            parts.append({"a": ia + [i for i in sa if i not in ia], "b": ib + [i for i in sb if i not in ib],
+                          "a_text": [i for i in pa["shared"] if i not in sa], "b_text": [i for i in pb["shared"] if i not in sb],
+                          "invoice": k + 1, "of": n, "first": k == 0})
+        return parts, "invoice"
+    # no invoice headings to pair (or the team added / removed an invoice): page windows, A's window i with B's
+    wa = [all_a[i:i + MAX_PAGES] for i in range(0, len(all_a), MAX_PAGES)]
+    wb = [all_b[i:i + MAX_PAGES] for i in range(0, len(all_b), MAX_PAGES)]
+    return [{"a": wa[i] if i < len(wa) else [], "b": wb[i] if i < len(wb) else [], "a_text": [], "b_text": [],
+             "invoice": None, "first": i == 0} for i in range(max(len(wa), len(wb)))], "pages"
+
+
+def _part_catalog(catalog: dict, first: bool) -> dict:
+    """Job fields and job-wide lines (containers) are read in the first part only; invoice and item lines in every part."""
+    if first:
+        return catalog
+    return {"job": [], "lines": {k: v for k, v in catalog["lines"].items() if v.get("scope") in ("invoice", "line")}}
+
+
+def _prompt(catalog: dict, entry_text: str, latest_text: str, *, part: dict | None = None) -> str:
+    where: list[str] = []
+    if part and part.get("invoice"):
+        where = [f"These pages are INVOICE {part['invoice']} of {part['of']} of each checklist, plus the shared tables printed "
+                 "after the invoices (they list rows by Inv No / Item No): read ONLY what belongs to invoice "
+                 f"{part['invoice']} (its invoice row, its items, and the shared-table rows of Inv No {part['invoice']})."]
+    elif part and not part.get("first", True):
+        where = ["These are later pages of each checklist: read only the rows printed on these pages."]
     return "\n".join([
         "You get TWO customs checklists printed from the ERP (Live IMPEX) for the SAME job - for an import, the draft "
         "Bill of Entry. CHECKLIST A was printed when the job was created; CHECKLIST B is the latest one, after the team's "
         "work. The images come first for A, then for B; the page images are the truth, the extracted text helps with "
         "exact characters.",
+        *where,
         "Read what EACH checklist says for each field below, separately. Rules:",
         "- Copy each value exactly as printed on that checklist (same spelling, codes, units). Do not convert or correct.",
         "- null when that checklist does not show the field at all. Never guess, never copy from the other checklist.",
         "- Numbers as printed, without thousands separators. Dates as printed.",
+        "- A notification printed with its serial number (\"009/2025  I1\"): when the list has its own ...SrNo field, the "
+        "number goes in the notification field and the serial in the SrNo field; otherwise copy number AND serial "
+        "together, exactly as printed - on both checklists the same way.",
         "",
-        *_fields_text(catalog),
+        *(_fields_text(catalog) if catalog["job"] or catalog["lines"] else ["(no template field to read on these pages)"]),
         "",
-        'Answer JSON only: {"entry": {"job": {...}, "lines": {...}}, "latest": {"job": {...}, "lines": {...}}} where "job" is '
-        '{"<field>": "<value>" or null} and "lines" is {"<sheet>": [{"<field>": "<value>" or null}, ...]}, using exactly the '
-        "field and sheet names above. entry = CHECKLIST A, latest = CHECKLIST B.",
+        "OTHER CHANGES: also list every other value printed DIFFERENTLY on A and B that is NOT one of the fields above - "
+        "for example a duty notification or rate (BCD, IGST...), an SVB reference, a party reference, a row added or "
+        "removed. Not: the Printed On date, page numbers, the supporting-documents list, declarations. Each: "
+        '{"section": the heading it is printed under, "label": the printed label, "line": "" or e.g. "Invoice 1, item 2", '
+        '"entry": the value on A or "" when A does not show it, "latest": the value on B or "" when B does not show it, '
+        '"amount": true when it is a calculated duty amount, total or assessable value}.',
+        "",
+        'Answer JSON only: {"entry": {"job": {...}, "lines": {...}}, "latest": {"job": {...}, "lines": {...}}, "other": [...]} '
+        'where "job" is {"<field>": "<value>" or null} and "lines" is {"<sheet>": [{"<field>": "<value>" or null}, ...]}, '
+        "using exactly the field and sheet names above. entry = CHECKLIST A, latest = CHECKLIST B.",
         "",
         "EXTRACTED TEXT OF CHECKLIST A:",
         entry_text[:15000],
@@ -147,33 +253,49 @@ def _prompt(catalog: dict, entry_text: str, latest_text: str) -> str:
     ])
 
 
-def pdf_text(path: Path) -> str:
-    import fitz  # PyMuPDF
-
-    with fitz.open(path) as doc:
-        return "\n".join(doc[i].get_text() for i in range(min(len(doc), MAX_PAGES)))
-
-
 def _same_text(a: str, b: str) -> bool:
     """The two checklists print the same thing (only the "Printed On" date may differ)."""
-    import re
-
     norm = lambda t: re.sub(r"\d{1,2}-[A-Za-z]{3}-\d{4}\s*\n\s*Printed On", "", t)  # noqa: E731
     return " ".join(norm(a).split()) == " ".join(norm(b).split())
 
 
-def read_pair(entry: Path, latest: Path, catalog: dict, *, tenant_id: str | None = None) -> tuple[dict, dict]:
-    """Both checklist PDFs -> ({"job", "lines"} at entry, {"job", "lines"} latest) in the catalog's fields, in ONE
-    AI call so both are read the same way. Raises on a PDF that cannot be opened or an AI call that fails."""
+def _squash(v: str) -> str:
+    return re.sub(r"\s+", "", v or "").casefold()
+
+
+def clean_other(rows, a_text: str, b_text: str) -> list[dict]:
+    """The AI's other changes, kept only when they are real: the two values differ, and each value it gives is
+    printed on its own checklist (an invented value is dropped)."""
+    out: list[dict] = []
+    sa, sb = _squash(a_text), _squash(b_text)
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        e, l_ = _val(r.get("entry")) or "", _val(r.get("latest")) or ""
+        label = (_val(r.get("label")) or "").strip()
+        if not label or (not e and not l_) or _squash(e) == _squash(l_):
+            continue
+        if (e and _squash(e) not in sa) or (l_ and _squash(l_) not in sb):
+            continue
+        out.append({"section": (_val(r.get("section")) or "")[:80], "label": label[:80], "line": (_val(r.get("line")) or "")[:40],
+                    "entry": e[:300], "latest": l_[:300], "amount": bool(r.get("amount"))})
+    return out
+
+
+def _read_part(entry: Path, latest: Path, ta: list[str], tb: list[str], part: dict, catalog: dict,
+               tenant_id: str | None) -> tuple[dict, dict, list[dict]]:
     import fitz  # PyMuPDF
 
     from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
 
-    content: list[dict] = [{"type": "text", "text": _prompt(catalog, pdf_text(entry), pdf_text(latest))}]
+    cat = _part_catalog(catalog, part["first"])
+    a_text = "\n".join(ta[i] for i in part["a"] + part["a_text"])
+    b_text = "\n".join(tb[i] for i in part["b"] + part["b_text"])
+    content: list[dict] = [{"type": "text", "text": _prompt(cat, a_text, b_text, part=part)}]
     with tempfile.TemporaryDirectory(prefix="chk_read_") as tmp:
-        for tag, path in (("a", entry), ("b", latest)):
+        for tag, path, pages in (("a", entry, part["a"]), ("b", latest, part["b"])):
             with fitz.open(path) as doc:
-                for i in range(min(len(doc), MAX_PAGES)):
+                for i in pages:
                     png = Path(tmp) / f"{tag}{i}.png"
                     doc[i].get_pixmap(dpi=DPI).save(png)
                     content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{base64.b64encode(png.read_bytes()).decode()}"}})
@@ -185,8 +307,41 @@ def read_pair(entry: Path, latest: Path, catalog: dict, *, tenant_id: str | None
         messages=[{"role": "user", "content": content}],
     )
     data = json.loads(resp.choices[0].message.content or "{}")
-    return (clean_read(data.get("entry") if isinstance(data.get("entry"), dict) else {}, catalog),
-            clean_read(data.get("latest") if isinstance(data.get("latest"), dict) else {}, catalog))
+    return (clean_read(data.get("entry") if isinstance(data.get("entry"), dict) else {}, cat),
+            clean_read(data.get("latest") if isinstance(data.get("latest"), dict) else {}, cat),
+            clean_other(data.get("other"), a_text, b_text))
+
+
+def read_pair(entry: Path, latest: Path, catalog: dict, *, tenant_id: str | None = None) -> tuple[dict, dict]:
+    """Both checklist PDFs -> ({"job", "lines"} at entry, {"job", "lines", "other", "pages"} latest) in the catalog's
+    fields. Every page is read, part by part (plan_parts), ONE AI call per part reading both checklists. Line rows carry
+    "_part" (the part they were read in) so they pair within it. Raises on a PDF that cannot be opened or a call that fails."""
+    ta, tb = page_texts(entry), page_texts(latest)
+    parts, split = plan_parts(ta, tb)
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+        results = list(pool.map(lambda p: _read_part(entry, latest, ta, tb, p, catalog, tenant_id), parts))
+    first: dict = {"job": {}, "lines": {}}
+    last: dict = {"job": {}, "lines": {}}
+    other: list[dict] = []
+    seen: set[tuple] = set()
+    for k, (ra, rb, ro) in enumerate(results, start=1):
+        for got, into in ((ra, first), (rb, last)):
+            if parts[k - 1]["first"]:
+                into["job"] = got["job"]
+            for sheet, rows in got["lines"].items():
+                into["lines"].setdefault(sheet, []).extend({**r, "_part": k} for r in rows)
+        for o in ro:
+            key = (o["section"].casefold(), o["label"].casefold(), o["line"].casefold(), o["entry"], o["latest"])
+            if key not in seen:
+                seen.add(key)
+                other.append(o)
+    for sheet in catalog["lines"]:
+        first["lines"].setdefault(sheet, [])
+        last["lines"].setdefault(sheet, [])
+    last["other"] = other
+    last["pages"] = {"entry": len(ta), "latest": len(tb), "parts": len(parts), "split": split,
+                     "skipped": len(page_plan(ta)["skipped"]) + len(page_plan(tb)["skipped"])}
+    return first, last
 
 
 def _val(v) -> str | None:
@@ -207,10 +362,13 @@ def clean_read(data: dict, catalog: dict) -> dict:
     return out
 
 
-def differences(sent: dict, read: dict, catalog: dict) -> list[dict]:
+def differences(sent: dict, read: dict, catalog: dict, *, by_invoice: bool = False) -> list[dict]:
     """The fields that differ between the checklist at entry (`sent`) and the latest checklist (`read`). A field
-    neither shows is left out. Lines pair by position (Live IMPEX keeps the item order).
-    -> [{field, label, sheet, line, sent (at entry), checklist (latest), nature: changed | format | added | missing}]"""
+    neither shows is left out. Lines pair by position within the part they were read in ("_part" - Live IMPEX keeps
+    the item order), numbered across the job. by_invoice: the parts are the invoices, so each line also says its
+    invoice and its place in it.
+    -> [{field, label, sheet, line, invoice?, pos?, sent (at entry), checklist (latest),
+         nature: changed | format | added | missing}]"""
     from app.core.erp_learning import _same_text, maybe_format
 
     labels = {e["field"]: e["label"] for e in catalog["job"]}
@@ -219,38 +377,59 @@ def differences(sent: dict, read: dict, catalog: dict) -> list[dict]:
             labels.setdefault(e["field"], e["label"])
     out: list[dict] = []
 
-    def _one(field: str, sv, cv, sheet: str, line: int | None) -> None:
+    def _one(field: str, sv, cv, sheet: str, line: int | None, where: dict | None = None) -> None:
         sv, cv = str(sv or "").strip(), str(cv or "").strip()
         if not sv and not cv:
             return
         if sv and cv and _same_text(sv, cv):
             return
         nature = ("added" if not sv else "missing" if not cv else "format" if maybe_format(sv, cv) else "changed")
-        out.append({"field": field, "label": labels.get(field, field), "sheet": sheet, "line": line,
+        out.append({"field": field, "label": labels.get(field, field), "sheet": sheet, "line": line, **(where or {}),
                     "sent": sv, "checklist": cv, "nature": nature})
 
     sent_job = sent.get("job") or {}
     for e in catalog["job"]:
         _one(e["field"], sent_job.get(e["field"]), (read.get("job") or {}).get(e["field"]), "", None)
     for sheet, s in catalog["lines"].items():
-        a = [r for r in ((sent.get("lines") or {}).get(sheet) or [])]
+        a = (sent.get("lines") or {}).get(sheet) or []
         b = (read.get("lines") or {}).get(sheet) or []
         if not a and not b:
             continue                                # neither checklist shows such lines
         shown = {e["field"] for e in s["fields"] if any(r.get(e["field"]) is not None for r in a + b)}
-        for i in range(max(len(a), len(b))):
-            ra = a[i] if i < len(a) else {}
-            rb = b[i] if i < len(b) else {}
-            for e in s["fields"]:
-                if e["field"] in shown:
-                    _one(e["field"], ra.get(e["field"]), rb.get(e["field"]), sheet, i + 1)
+        parts = sorted({r.get("_part", 1) for r in a + b})
+        line = 0
+        for p in parts:
+            pa = [r for r in a if r.get("_part", 1) == p]
+            pb = [r for r in b if r.get("_part", 1) == p]
+            for i in range(max(len(pa), len(pb))):
+                line += 1
+                ra = pa[i] if i < len(pa) else {}
+                rb = pb[i] if i < len(pb) else {}
+                where = {"invoice": p, "pos": i + 1} if by_invoice else None
+                for e in s["fields"]:
+                    if e["field"] in shown:
+                        _one(e["field"], ra.get(e["field"]), rb.get(e["field"]), sheet, line, where)
     return out
 
 
-def counts(items: list[dict]) -> dict:
+def other_items(other: list[dict]) -> list[dict]:
+    """The other changes (values the template does not fill) with their nature, like the fields' differences."""
+    from app.core.erp_learning import maybe_format
+
+    out = []
+    for o in other or []:
+        e, l_ = o.get("entry") or "", o.get("latest") or ""
+        nature = "added" if not e else "missing" if not l_ else "format" if maybe_format(e, l_) else "changed"
+        out.append({**o, "nature": nature})
+    return out
+
+
+def counts(items: list[dict], other: list[dict] | None = None) -> dict:
     c = {"changed": 0, "format": 0, "added": 0, "missing": 0}
     for it in items:
         c[it["nature"]] = c.get(it["nature"], 0) + 1
+    c["other"] = sum(1 for o in other or [] if not o.get("amount") and o.get("nature") != "format")
+    c["amounts"] = sum(1 for o in other or [] if o.get("amount"))
     return c
 
 
@@ -287,19 +466,22 @@ def compare_row(db: Session, row, *, reader=None) -> None:
             raise ValueError("The template's ERP map has no fields to read.")
         if _same_text(pdf_text(entry), pdf_text(latest)):
             empty = {"job": {}, "lines": {}}
-            first, last, items, same = empty, empty, [], True
+            first, last, items, other, same = empty, empty, [], [], True
         else:
             first, last = (reader or read_pair)(entry, latest, catalog, tenant_id=job.tenant_id)
-            items, same = differences(first, last, catalog), False
+            split = (last.get("pages") or {}).get("split", "")
+            items, same = differences(first, last, catalog, by_invoice=split == "invoice"), False
+            other = other_items(last.get("other") or [])
         from app.core.checklist_compare import saved_checklist
 
         row.before_file = saved_checklist(job)
         row.before_source = "checklist"
         row.before_data = {**first, "source": SOURCE, "file": entry.name, "file_at": file_time(entry)}
         row.after_data = {**last, "file": latest.name}
-        row.diff = {"state": "done", "started": now.isoformat(), "items": items, "counts": counts(items), "same": same,
+        row.diff = {"state": "done", "started": now.isoformat(), "items": items, "other": other,
+                    "counts": counts(items, other), "same": same, "pages": last.get("pages") or {},
                     "fields_read": sum(1 for v in last["job"].values() if v is not None)
-                    + sum(1 for rows in last["lines"].values() for r in rows for v in r.values() if v is not None)}
+                    + sum(1 for rows in last["lines"].values() for r in rows for k, v in r.items() if v is not None and k != "_part")}
         row.compare_error = None
     except Exception as exc:  # noqa: BLE001 - one job's failure never stops the others
         if not isinstance(exc, ValueError):
@@ -340,19 +522,30 @@ def run_batch(batch_id: str, row_ids: list[str], *, session_factory=None, reader
 
 def by_field(rows: list) -> list[dict]:
     """Across the comparison's jobs: each field the team changed, in how many jobs, with examples -
-    what step 4 (suggested skills) starts from. Formats are listed apart."""
+    what step 4 (suggested skills) starts from. Formats are listed apart; kind "other" = a value the template does
+    not fill (grouped by its printed section and label; calculated amounts are left out)."""
     agg: dict[tuple[str, str, str], dict] = {}
+
+    def _add(k: tuple, field: str, label: str, sheet: str, job: str, sent: str, checklist: str) -> None:
+        a = agg.setdefault(k, {"field": field, "label": label, "sheet": sheet, "kind": k[2],
+                               "jobs": set(), "times": 0, "examples": []})
+        a["jobs"].add(job)
+        a["times"] += 1
+        pair = {"sent": sent, "checklist": checklist, "job": job}
+        if len(a["examples"]) < 3 and all((x["sent"], x["checklist"]) != (pair["sent"], pair["checklist"]) for x in a["examples"]):
+            a["examples"].append(pair)
+
     for r in rows:
         if not current(r):
             continue
         for it in (r.diff.get("items") or []):
-            k = (it["sheet"], it["field"], "format" if it["nature"] == "format" else "change")
-            a = agg.setdefault(k, {"field": it["field"], "label": it["label"], "sheet": it["sheet"], "kind": k[2],
-                                   "jobs": set(), "times": 0, "examples": []})
-            a["jobs"].add(r.erp_job_no)
-            a["times"] += 1
-            pair = {"sent": it["sent"], "checklist": it["checklist"], "job": r.erp_job_no}
-            if len(a["examples"]) < 3 and all((x["sent"], x["checklist"]) != (pair["sent"], pair["checklist"]) for x in a["examples"]):
-                a["examples"].append(pair)
+            _add((it["sheet"], it["field"], "format" if it["nature"] == "format" else "change"),
+                 it["field"], it["label"], it["sheet"], r.erp_job_no, it["sent"], it["checklist"])
+        for o in (r.diff.get("other") or []):
+            if o.get("amount") or o.get("nature") == "format":
+                continue
+            _add((o["section"].casefold(), o["label"].casefold(), "other"), o["label"], o["label"], o["section"],
+                 r.erp_job_no, o["entry"], o["latest"])
+    order = {"change": 0, "other": 1, "format": 2}
     out = [{**a, "jobs": len(a["jobs"])} for a in agg.values()]
-    return sorted(out, key=lambda a: (a["kind"] != "change", -a["jobs"], -a["times"], a["label"]))
+    return sorted(out, key=lambda a: (order[a["kind"]], -a["jobs"], -a["times"], a["label"]))
