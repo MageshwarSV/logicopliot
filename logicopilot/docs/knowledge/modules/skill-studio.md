@@ -97,8 +97,8 @@ A customer's Tenant Admin and operators teach from **Skills > Teach a skill**, a
    value, and whether it is used **always** or **only when the documents leave it empty**.
 4. **Review & Apply** - the skill is saved and tested on the recent jobs at once; then *Send for
    approval* (Tenant Admin) or *Send to my admin* (operator). The Cargora team approves last.
-The Skills menu (13 Dec 2026, kept simple): **Teach** - *Teach Cargora*, *Skills from Checklists* (only when
-switched on; below) and *Fixed value skills* (see the Fixed value skills page; moved here from Master Data);
+The Skills menu (13 Dec 2026, kept simple): **Teach** - in this order *Fixed value skills* (see the Fixed value skills page; moved
+here from Master Data), *Skills from Checklists* (only when switched on; below) and *Teach Cargora*;
 **Skill Review** - *Suggestions* (fixed values learnt from the checklist comparisons); **Live Skills** - one item: a
 table (last used, jobs, status) with tiles and filters for Your Company, Shipment Type and One Client. Live and
 stopped fixed value skills are rows of the same table (label *Fixed value*; *Open in Fixed value skills* changes
