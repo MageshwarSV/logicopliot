@@ -487,3 +487,10 @@ def test_step5_a_checklist_draft_goes_through_the_normal_skills_approval(client,
     assert req.kind == "approve" and req.stage == "cargora"              # waits for the Cargora team's final yes
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
     assert s["suggested"][0]["skill"]["status"] == "draft"               # live only after Cargora approves
+    assert s["suggested"][0]["skill"]["stage"] == "cargora"              # the page says: waiting for Cargora
+    from app.models.skill import SkillRule
+
+    db_session.get(SkillRule, rule_id).status = "approved"
+    db_session.commit()
+    s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
+    assert s["suggested"][0]["skill"]["stage"] == "approved"

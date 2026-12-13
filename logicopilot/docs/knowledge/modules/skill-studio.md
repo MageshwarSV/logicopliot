@@ -127,8 +127,11 @@ Built so far:
    - **Never a skill**: a fixed date, or a field marked *Not for skills*.
    - **Changed, but no one value**: a different value on each job, or item lines - listed with examples for a
      person to teach the rule behind it (Skills > Teach).
-   - The same suggestion is never drafted twice: one already made shows its status (draft / live / retired).
-Step 5 is the normal Skills flow: test the draft, the Tenant Admin sends it on, the Cargora team approves it.
+   - The same suggestion is never drafted twice: one already made shows where it stands.
+5. **Review and approve** - the normal Skills flow: test the draft, the Tenant Admin sends it on, the Cargora team
+   approves it (Skill Studio > Requests). The comparison shows each drafted skill's stage: *Draft*, *Waiting for
+   your Tenant Admin*, *Waiting for Cargora's approval*, *Sent back*, *Live skill*. The step tracker is on step 5
+   once a draft is made, and shows every step done when all drafted skills are live.
 
 **How the compare works** (`app/core/checklist_read.py`):
 - **Before** = what Cargora sent, by template field: the learning loop's *sent* snapshot (the operator's saved

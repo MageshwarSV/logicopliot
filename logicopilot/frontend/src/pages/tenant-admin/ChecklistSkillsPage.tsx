@@ -195,6 +195,7 @@ function BatchView({ id }: { id: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
+  const [skills, setSkills] = useState({ made: 0, live: 0 });
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => api.getBatch(id).then(setB).catch((e) => setError(errText(e))), [id]);
@@ -283,7 +284,8 @@ function BatchView({ id }: { id: string }) {
             if (!window.confirm("Delete this comparison and its uploaded checklists? The jobs are not touched.")) return;
             await api.deleteBatch(id); navigate("/checklist-skills"); })}><Trash2 className="h-4 w-4" /></Button>
         </div>
-        <Steps at={b.compared > 0 && b.compared + b.compare_failed === b.jobs ? 3 : b.ready > 0 ? 2 : 1} />
+        <Steps at={skills.made > 0 && skills.live === skills.made ? STEPS.length : skills.made > 0 ? 4
+          : b.compared > 0 && b.compared + b.compare_failed === b.jobs ? 3 : b.ready > 0 ? 2 : 1} />
       </Card>
       {error && <Alert>{error}</Alert>}
       {notice && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{notice}</p>}
@@ -346,7 +348,7 @@ function BatchView({ id }: { id: string }) {
         setB(await api.compareBatch(id, ids));
         setNotice("Comparing. The AI reads each checklist - about half a minute a job. This page refreshes by itself.");
       })} />
-      {b.compared > 0 && <SuggestionsCard id={id} compared={b.compared} comparing={comparing} />}
+      {b.compared > 0 && <SuggestionsCard id={id} compared={b.compared} comparing={comparing} onProgress={setSkills} />}
     </div>
   );
 }
@@ -465,14 +467,21 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
   );
 }
 
-const SKILL_STATUS: Record<string, { label: string; tone: "slate" | "amber" | "emerald" | "rose" | "violet" }> = {
-  draft: { label: "Draft in Skills", tone: "amber" }, approved: { label: "Live skill", tone: "emerald" },
-  paused: { label: "Paused skill", tone: "violet" }, retired: { label: "Retired before", tone: "slate" },
+/** Where a drafted skill stands in the Skills approval (step 5). */
+const SKILL_STAGE: Record<string, { label: string; tone: "slate" | "amber" | "emerald" | "rose" | "violet" | "brand" }> = {
+  draft: { label: "Draft - test and send it in Skills", tone: "amber" },
+  company: { label: "Waiting for your Tenant Admin", tone: "brand" },
+  cargora: { label: "Waiting for Cargora's approval", tone: "brand" },
+  sent_back: { label: "Sent back - see the note in Skills", tone: "rose" },
+  approved: { label: "Live skill", tone: "emerald" },
+  paused: { label: "Paused skill", tone: "violet" },
+  retired: { label: "Retired", tone: "slate" },
 };
 
 /** Step 4: what the compared jobs suggest. Make draft skill adds a draft to the company's Skills - testing it, the
  *  Tenant Admin's review and the Cargora team's approval follow there (step 5). Nothing changes on any job. */
-function SuggestionsCard({ id, compared, comparing }: { id: string; compared: number; comparing: boolean }) {
+function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; compared: number; comparing: boolean;
+  onProgress: (p: { made: number; live: number }) => void }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [s, setS] = useState<api.Suggestions | null>(null);
@@ -481,6 +490,12 @@ function SuggestionsCard({ id, compared, comparing }: { id: string; compared: nu
   const [made, setMade] = useState<string | null>(null);
   useEffect(() => { if (!comparing) api.getSuggestions(id).then(setS).catch((e) => setError(errText(e))); }, [id, compared, comparing]);
   const canOpenSkills = user?.role === "tenant_admin" || user?.role === "manager";
+  // the step tracker: drafts made (step 5 under way) and how many of them are live
+  useEffect(() => {
+    if (!s) return;
+    const made = [...s.suggested, ...s.held].filter((x) => x.skill && x.skill.stage !== "retired");
+    onProgress({ made: made.length, live: made.filter((x) => x.skill?.stage === "approved").length });
+  }, [s, onProgress]);
 
   async function draft(sid: string) {
     setBusy(sid); setError(null);
@@ -511,7 +526,7 @@ function SuggestionsCard({ id, compared, comparing }: { id: string; compared: nu
       <div className="flex shrink-0 items-center gap-2">
         {x.skill
           ? <>
-              <Pill tone={(SKILL_STATUS[x.skill.status] ?? SKILL_STATUS.draft).tone}>{(SKILL_STATUS[x.skill.status] ?? { label: x.skill.status }).label}</Pill>
+              <Pill tone={(SKILL_STAGE[x.skill.stage] ?? SKILL_STAGE.draft).tone}>{(SKILL_STAGE[x.skill.stage] ?? { label: x.skill.stage }).label}</Pill>
               {canOpenSkills && <Button size="sm" variant="ghost" onClick={() => navigate("/my-skills")}>Open Skills</Button>}
             </>
           : <Button size="sm" variant={held ? "secondary" : "primary"} isLoading={busy === x.id} onClick={() => draft(x.id)}>
