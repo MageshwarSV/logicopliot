@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { Box, Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, GripVertical, Plus, Search, Type, X } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
 import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
@@ -231,6 +232,7 @@ export function CombinedDescriptionConfigModal({
   const [view, setView] = useState<"wrap" | "row">("wrap");
   const [drag, setDrag] = useState<{ setId: string; from?: number; label?: string; fixed?: boolean } | null>(null);
   const [sepOpen, setSepOpen] = useState<string | null>(null);
+  const [fieldQ, setFieldQ] = useState("");      // the palette's field search
 
   // ---- editing one set ---------------------------------------------------------------
   function patchSet(id: string, patch: Partial<FormatSet>) {
@@ -538,8 +540,8 @@ export function CombinedDescriptionConfigModal({
         </div>
 
         {savedNote && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
-            <span>✅</span> {savedNote}
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> {savedNote}
           </div>
         )}
         {error && <Alert>{error}</Alert>}
@@ -553,36 +555,44 @@ export function CombinedDescriptionConfigModal({
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[15rem_1fr]">
             {/* Palette */}
-            <aside className="h-fit rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/40 lg:sticky lg:top-0">
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">Add to description</p>
-              <p className="mb-2 text-xs text-slate-500">Click to add to the last set, or drag into place.</p>
+            <aside className="h-fit rounded-2xl border border-slate-200 bg-slate-50 p-4 lg:sticky lg:top-0">
+              <p className="font-semibold text-ink">Add to description</p>
+              <p className="mb-3 text-xs text-slate-500">Click to add to the last set, or drag into place.</p>
               <button type="button" draggable
                 onDragStart={() => setDrag({ setId: "", fixed: true })} onDragEnd={() => setDrag(null)}
                 onClick={() => activeSetId && addPiece(activeSetId, { kind: "fixed", fieldLabel: "", fixedText: "", separator: "" })}
-                className="mb-2 flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left text-sm hover:border-brand-300 hover:bg-brand-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-brand-500/10">
-                <span className="flex h-7 w-7 items-center justify-center rounded-md bg-violet-100 font-serif font-bold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">T</span>
-                <span><b className="block text-slate-900 dark:text-slate-50">Fixed text</b><span className="text-xs text-slate-500">e.g. ( ) / -</span></span>
+                className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm shadow-sm hover:border-brand-300 hover:bg-brand-50">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-100 text-violet-700"><Type className="h-4 w-4" /></span>
+                <span className="flex-1"><b className="block text-ink">Fixed text</b><span className="text-xs text-slate-500">e.g. ( ) / -</span></span>
+                <Plus className="h-4 w-4 text-brand-600" />
               </button>
-              <p className="mb-1 mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields on the product card</p>
+              <p className="mb-2 mt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields on the product card</p>
+              <label className="relative mb-2 block">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input value={fieldQ} onChange={(e) => setFieldQ(e.target.value)} placeholder="Search field…"
+                  className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2 text-sm outline-none focus:border-brand-500" />
+              </label>
               <div className="flex max-h-80 flex-col gap-1 overflow-y-auto pr-1">
-                {offered.map((f) => {
+                {offered.filter((f) => !fieldQ.trim() || f.name.toLowerCase().includes(fieldQ.trim().toLowerCase())).map((f) => {
                   const usedAt = (sets.find((x) => x.id === activeSetId)?.rows ?? []).findIndex((r) => r.kind === "field" && r.fieldLabel === f.label);
                   return (
                     <button key={f.label} type="button" draggable
                       onDragStart={() => setDrag({ setId: "", label: f.label })} onDragEnd={() => setDrag(null)}
                       onClick={() => activeSetId && addPiece(activeSetId, { kind: "field", fieldLabel: f.label, fixedText: "", separator: "" })}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-left text-sm hover:border-brand-300 hover:bg-brand-50 dark:bg-slate-900 dark:hover:bg-brand-500/10">
-                      <span className="flex items-center gap-2 text-slate-800 dark:text-slate-100">
-                        <span className="text-slate-400">⋮⋮</span>{f.name}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-left text-sm hover:border-brand-300 hover:bg-brand-50">
+                      <span className="flex min-w-0 items-center gap-2 text-slate-800">
+                        <GripVertical className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate">{f.name}</span>
                       </span>
-                      {usedAt >= 0 && <span className="shrink-0 rounded-full bg-emerald-100 px-1.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">#{usedAt + 1}</span>}
+                      {usedAt >= 0
+                        ? <span className="shrink-0 rounded-full bg-emerald-100 px-1.5 text-[10px] font-semibold text-emerald-700">#{usedAt + 1}</span>
+                        : <Plus className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
                     </button>
                   );
                 })}
                 {offered.length === 0 && <p className="text-xs text-slate-500">No product fields found on this template.</p>}
               </div>
-              <p className="mt-3 rounded-lg bg-white p-2 text-[11px] text-slate-500 dark:bg-slate-900">
-                <b>Separators</b> sit between the cards - click a chip to choose one. A separator only prints when there is text on both sides.
+              <p className="mt-3 rounded-lg bg-white p-2 text-[11px] text-slate-500">
+                <b>Separators</b> sit between the pieces - click the small chip between two pieces to choose one. A separator only prints when there is text on both sides.
               </p>
             </aside>
 
@@ -621,7 +631,7 @@ export function CombinedDescriptionConfigModal({
                     </div>
 
                     <p className="mb-2 text-xs text-slate-500">Drag the cards to reorder. Click a field name to change it.</p>
-                    <div className={`flex items-stretch gap-1 rounded-lg bg-slate-50 p-2 dark:bg-slate-800/40 ${view === "wrap" ? "flex-wrap" : "overflow-x-auto"}`}
+                    <div className={`flex items-center gap-1.5 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 ${view === "wrap" ? "flex-wrap" : "overflow-x-auto"}`}
                       onDragOver={(e) => e.preventDefault()} onDrop={() => dropAt(s.id, s.rows.length)}>
                       {s.rows.length === 0 && (
                         <p className="w-full p-4 text-center text-xs text-slate-400">Drop or click a field on the left to start.</p>
@@ -630,12 +640,12 @@ export function CombinedDescriptionConfigModal({
                         const value = rowValue(row, previewSample);
                         const key = `${s.id}:${i}`;
                         return (
-                          <div key={key} className="flex items-stretch">
+                          <div key={key} className="flex items-center">
                             {i > 0 && (
                               <div className="relative flex items-center px-0.5">
                                 <button type="button" onClick={() => setSepOpen(sepOpen === key ? null : key)}
                                   title="Separator before this piece"
-                                  className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${row.separator ? "border-brand-300 bg-brand-50 text-brand-700 dark:border-brand-500/40 dark:bg-brand-500/15 dark:text-brand-300" : "border-dashed border-slate-300 bg-white text-slate-400 dark:border-slate-600 dark:bg-slate-900"}`}>
+                                  className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${row.separator ? "border-brand-300 bg-brand-50 text-brand-700" : "border-dashed border-slate-300 bg-white text-slate-400"}`}>
                                   {row.separator ? (row.separator.trim() === "" ? "␣" : `“${row.separator}”`) : "+"}
                                 </button>
                                 {sepOpen === key && (
@@ -657,49 +667,46 @@ export function CombinedDescriptionConfigModal({
                             )}
                             <div draggable onDragStart={() => setDrag({ setId: s.id, from: i })} onDragEnd={() => setDrag(null)}
                               onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.stopPropagation(); dropAt(s.id, i); }}
-                              className={`flex w-44 cursor-grab flex-col gap-1.5 rounded-xl border bg-white p-2.5 shadow-sm active:cursor-grabbing dark:bg-slate-900 ${drag?.setId === s.id && drag.from === i ? "opacity-40" : ""} ${row.kind === "fixed" ? "border-violet-200 dark:border-violet-500/30" : "border-slate-200 dark:border-slate-700"}`}>
-                              <div className="flex items-center justify-between">
-                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[10px] font-bold text-white">{i + 1}</span>
-                                <span className="flex items-center gap-0.5">
-                                  <button type="button" title="Move left" disabled={i === 0} onClick={() => moveRow(s.id, i, -1)}
-                                    className="rounded px-0.5 text-[10px] text-slate-400 hover:text-brand-600 disabled:opacity-30">◀</button>
-                                  <button type="button" title="Move right" disabled={i === s.rows.length - 1} onClick={() => moveRow(s.id, i, 1)}
-                                    className="rounded px-0.5 text-[10px] text-slate-400 hover:text-brand-600 disabled:opacity-30">▶</button>
-                                  <span className="text-slate-300" title="Drag to move">⋮⋮</span>
-                                  <button type="button" title="Delete" onClick={() => removeRow(s.id, i)} className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600">✕</button>
-                                </span>
-                              </div>
+                              title={row.kind === "field" ? (value ? `On the sample: ${value}` : "Empty on the sample line") : undefined}
+                              className={`flex cursor-grab items-center gap-1.5 rounded-xl border bg-white py-1.5 pl-1.5 pr-1 shadow-sm active:cursor-grabbing ${drag?.setId === s.id && drag.from === i ? "opacity-40" : ""} ${row.kind === "fixed" ? "border-violet-200" : "border-slate-200"}`}>
+                              <GripVertical className="h-4 w-4 shrink-0 text-slate-300" />
                               {row.kind === "fixed" ? (
                                 <>
-                                  <span className="text-xs font-semibold text-violet-700 dark:text-violet-300">Fixed text</span>
+                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-violet-100 text-violet-700"><Type className="h-3.5 w-3.5" /></span>
                                   <input value={row.fixedText} onChange={(e) => patchRow(s.id, i, { fixedText: e.target.value })} placeholder="e.g. ("
-                                    className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-center text-sm dark:border-slate-700 dark:bg-slate-900" />
+                                    size={Math.min(40, Math.max(6, row.fixedText.length + 1))}
+                                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-sm font-medium text-ink" />
                                 </>
                               ) : (
                                 <>
+                                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${value ? "bg-brand-50 text-brand-600" : "bg-slate-100 text-slate-400"}`}><Box className="h-3.5 w-3.5" /></span>
                                   <select value={row.fieldLabel} onChange={(e) => patchRow(s.id, i, { fieldLabel: e.target.value })}
-                                    className="w-full truncate rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xs font-semibold text-slate-800 hover:border-slate-200 dark:text-slate-100">
+                                    className="max-w-[12rem] truncate rounded-md border border-transparent bg-transparent px-1 py-0.5 text-sm font-medium text-ink hover:border-slate-200">
                                     {row.fieldLabel && !offered.some((f) => f.label === row.fieldLabel) && <option value={row.fieldLabel}>{nameOf(row.fieldLabel)}</option>}
                                     {offered.map((f) => <option key={f.label} value={f.label}>{f.name}</option>)}
                                   </select>
-                                  <span className={`truncate rounded-md px-2 py-1 text-center text-sm font-medium ${value ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200" : "bg-slate-100 text-slate-400 dark:bg-slate-800"}`} title={value}>
-                                    {value || "empty on sample"}
-                                  </span>
                                 </>
                               )}
+                              <button type="button" title="Move left" aria-label="Move left" disabled={i === 0} onClick={() => moveRow(s.id, i, -1)}
+                                className="rounded p-0.5 text-slate-400 hover:text-brand-600 disabled:opacity-30"><ChevronLeft className="h-3.5 w-3.5" /></button>
+                              <button type="button" title="Move right" aria-label="Move right" disabled={i === s.rows.length - 1} onClick={() => moveRow(s.id, i, 1)}
+                                className="rounded p-0.5 text-slate-400 hover:text-brand-600 disabled:opacity-30"><ChevronRight className="h-3.5 w-3.5" /></button>
+                              <button type="button" title="Remove" aria-label="Remove" onClick={() => removeRow(s.id, i)} className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><X className="h-4 w-4" /></button>
                             </div>
                           </div>
                         );
                       })}
                     </div>
 
-                    <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
-                      <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Live output</span>
-                      <span className="flex-1 break-all font-medium text-emerald-900 dark:text-emerald-100">{liveOutput || "—"}</span>
-                      <button type="button" onClick={() => copyOutput(s)}
-                        className="rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/30 dark:bg-slate-900 dark:text-emerald-300">
-                        {copiedId === s.id ? "Copied!" : "Copy"}
-                      </button>
+                    <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+                      <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-emerald-800"><Eye className="h-4 w-4" />Live Output (Sample)</p>
+                      <div className="flex items-center gap-3 rounded-xl border border-emerald-100 bg-white px-4 py-3">
+                        <span className="flex-1 break-all font-semibold text-ink">{liveOutput || "—"}</span>
+                        <button type="button" onClick={() => copyOutput(s)}
+                          className="flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-sm font-medium text-emerald-700 hover:bg-emerald-50">
+                          {copiedId === s.id ? <><Check className="h-4 w-4" />Copied</> : <><Copy className="h-4 w-4" />Copy</>}
+                        </button>
+                      </div>
                     </div>
 
                     {canRange && (
@@ -732,7 +739,7 @@ export function CombinedDescriptionConfigModal({
 
         <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleSave} isLoading={saving} disabled={loadingConfig || !consignee}>✓ Save &amp; Apply</Button>
+          <Button onClick={handleSave} isLoading={saving} disabled={loadingConfig || !consignee}><CheckCircle2 className="h-4 w-4" />Save &amp; Apply</Button>
         </div>
       </div>
     </Modal>
