@@ -165,8 +165,6 @@ export interface LearningLane {
   hours: string; weekdays: number[];        // a borrowed lane's own hours and nights (empty = every night)
   used_now: boolean; why_not: string;       // e.g. "borrowing is off", "outside its hours", "... a branch login ..."
 }
-export const setLearningSchedule = (s: Pick<LearningSchedule, "from_hour" | "to_hour" | "every_minutes" | "batch" | "streams" | "branches" | "stream_branches" | "sent_from" | "sent_to" | "windows" | "daytime_run_now"> & { customers?: Record<string, LearningCustomerPlan>; borrowed_lanes?: boolean; continuous?: boolean; branch_lanes?: boolean }) =>
-  apiClient.put<LearningSchedule>("/skills/learning/schedule", s).then((r) => r.data);
 /** One learning run (night schedule or Run now) - app/core/erp_learning_scheduler.py. */
 export interface LearningRun {
   id: string; status: "requested" | "running" | "done" | "failed" | "skipped"; trigger: "night" | "manual" | "";
@@ -178,16 +176,6 @@ export interface LearningRun {
     jobs?: string[]; at?: string; results?: { job: string; ok: boolean; error: string; seconds?: number }[] } | null;
   result?: { due?: { job_no: string; age_days: number; sent?: string }[]; pulls?: { mode: string; error: string; jobs: { job_no: string; error: string; snapshot: string }[] }[]; skipped?: string } | null;
 }
-export const runLearningNow = (limit: number, stream = "") => apiClient.post<LearningRun>("/skills/learning/run-now", { limit, stream }).then((r) => r.data);
-/** Jobs ready to learn from now with the saved schedule: the total (streams ticked) and per stream. */
-export interface LearningEligible {
-  total: number; streams: { stream: string; jobs: number; on: boolean; supported: boolean; branches?: string[] }[];
-  branches: string[]; sent_from: string; sent_to: string; checked_at: string;
-}
-export const getLearningEligible = () => apiClient.get<LearningEligible>("/skills/learning/eligible").then((r) => r.data);
-export const getLearningRuns = () => apiClient.get<{ runs: LearningRun[] }>("/skills/learning/runs").then((r) => r.data.runs);
-export const setLearning = (on: boolean) =>
-  apiClient.put<{ on: boolean; changed_by: string; changed_at: string }>("/skills/learning", { on }).then((r) => r.data);
 export const setChecklistScript = (tenantId: string, scriptId: string | null) =>
   apiClient.put<{ id: string; checklist_script_id: string | null }>(`/skills/checklist-script/${tenantId}`, { script_id: scriptId }).then((r) => r.data);
 export const applyAllOff = () => apiClient.post<{ switched_off: number }>("/skills/apply/all-off").then((r) => r.data);
