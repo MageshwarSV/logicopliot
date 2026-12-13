@@ -741,12 +741,12 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
         {tab === "ideas" ? (
           <Card>
             <p className="border-b border-slate-100 px-5 py-3 text-sm text-slate-600">
-              Learnt from <b>Skill Studio › Skills from Checklists</b>: a value the team keeps putting in for one client.
+              Learnt from <b>Skills › Skills from Checklists</b>: a value the team keeps putting in for one client.
               Create skill opens it ready to check; Not a skill hides it for good.
             </p>
             <DataTable<Suggestion> columns={ideaColumns} rows={ideas ?? []} keyFor={(x) => x.key} headClassName="bg-slate-50"
               emptyMessage={ideas === null ? "Loading…" : isSA && !tenantId ? "Pick a customer to see its suggestions."
-                : "No suggestions now. Compare more checklists in Skill Studio › Skills from Checklists."} />
+                : "No suggestions now. Compare more checklists in Skills › Skills from Checklists."} />
           </Card>
         ) : (<>
         <FilterBar onReset={() => { setTemplate(""); setDirection(""); setBranch(""); setClient(""); setSearch(""); }}>

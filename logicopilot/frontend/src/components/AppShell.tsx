@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { FileSearch, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
+import { MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -299,9 +299,10 @@ export function AppShell({
     ? Object.values(categoryCounts).reduce((a, b) => a + b, 0)
     : null;
 
-  // Skills (My Skills): shown once the Cargora team has switched it on for the company.
+  // Skills (My Skills): shown once the Cargora team has switched it on for the company - or Skills from
+  // Checklists (its own switch), which lives inside Skills since 13 Dec 2026.
   function skillsLink() {
-    if (!mySkills.allowed) return null;
+    if (!mySkills.allowed && !mySkills.checklist) return null;
     return (
       <Link to="/my-skills" target="_blank" rel="noopener" title="Opens Skills in a new tab" className={navClass("/my-skills")}>
         <CheckBadgeIcon /> <span className="min-w-0 flex-1 truncate">Skills <span className="text-[10px] opacity-60">↗</span></span>
@@ -309,17 +310,6 @@ export function AppShell({
           <span title={`${mySkills.to_check} waiting for you · ${mySkills.news} new decision${mySkills.news === 1 ? "" : "s"}`}
             className="rounded-full bg-violet-600 px-1.5 text-[10px] font-bold text-white">{mySkills.to_check + mySkills.news}</span>
         )}
-      </Link>
-    );
-  }
-
-  // Acquire skills from checklist comparison: beside Skills; its own switch, set only by the SaaS Admin
-  // (Skill Studio > Customer access > Skills from Checklists).
-  function checklistSkillsLink() {
-    if (!mySkills.checklist) return null;
-    return (
-      <Link to="/checklist-skills" className={navClass("/checklist-skills")}>
-        <FileSearch className="h-4 w-4 shrink-0" /> <span className="min-w-0 flex-1 truncate">Skills from Checklists</span>
       </Link>
     );
   }
@@ -562,7 +552,6 @@ export function AppShell({
                     </div>
                   )}
                   {skillsLink()}
-                  {checklistSkillsLink()}
                 </div>
               </div>
 
@@ -715,7 +704,6 @@ export function AppShell({
                   <MailCheck className="h-4 w-4 shrink-0" /> Checklist Approval
                 </Link>
                 {skillsLink()}
-                {checklistSkillsLink()}
               </div>
             </div>
           )}
