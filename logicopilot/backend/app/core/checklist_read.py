@@ -1,20 +1,21 @@
-"""Skills from Checklists, step 3 (compare) - read the latest Live IMPEX checklist and set it beside what
-Cargora sent, field by field.
+"""Skills from Checklists, step 3 (compare) - the checklist saved at job entry set beside the latest checklist,
+field by field. PDF against PDF only.
 
-  Before  what Cargora SENT to the ERP, by template field: the Excel workbook the robot really uploaded to
-          Live IMPEX (it is built into the job's ERP files at entry - jobs/_erp_captured/<job>/*.xlsx, the
-          newest one), read through the template's ERP map. Only for a job without that file: the learning
-          loop's "sent" snapshot (app/core/erp_learning.py:record_sent - the operator's saved Excel, else the
-          workbook rebuilt from the job's values now). The job itself is never changed. Never a checklist PDF.
-  After   the latest checklist (a PDF uploaded by hand wins over the one the robot downloaded), read by
-          the AI into the SAME template fields: the AI gets the field names, how the screen shows them and
-          the ERP column each goes to - never the sent values, so it cannot copy them.
-  Diff    only the fields the checklist shows. Same meaning written differently (12 = 12.00, case,
-          spaces) is no difference; "format" = probably the ERP's own way of writing the same value
-          (BLR -> INBLR4, NOS -> NUMBERS); "changed" = the team changed the value (a skill may come from it).
+  At entry  the Live IMPEX checklist PDF the robot generated and saved right after it created the job (the job's
+            ERP files, "ERP Checklist" - app/core/checklist_compare.py:saved_checklist). A job without one cannot be
+            compared. The Excel sheet is used only to create the job and is never read here.
+  Latest    the latest checklist PDF (one uploaded by hand wins over the one the robot downloaded).
+  Reading   ONE AI call reads both PDFs into the same template fields (the fields the template's ERP map fills,
+            with their screen labels and ERP columns), so both are read the same way. Two PDFs with the same text
+            are the same: no AI call, no difference.
+  Diff      a field differs when the two checklists show different values. Same meaning written differently (12 =
+            12.00, case, spaces) is no difference; "format" = probably the same value written another way;
+            "changed" = the team changed the value after entry (a skill may come from it); "added" / "missing" =
+            only the latest / only the entry checklist shows a value.
 
 The result is kept on the comparison's job row (ChecklistBatchJob.before_data / after_data / diff), with
-diff = {"state": "running" | "done", "started": iso, "items": [...], "counts": {...}}.
+diff = {"state": "running" | "done" | "failed", "started": iso, "items": [...], "counts": {...}} and
+before_data.source = "entry_checklist" (a result made the older way, against an Excel, is shown as not compared).
 Nothing here runs by itself: a person presses Compare (app/api/v1/checklist_compare.py).
 """
 from __future__ import annotations
@@ -33,8 +34,9 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 MAX_PAGES = 6            # a BE checklist is 2-5 pages; more is a long item list
-DPI = 130
+DPI = 120
 STALE_MINUTES = 15       # a "running" row older than this was cut off (a restart) and may be run again
+SOURCE = "entry_checklist"
 
 
 def after_file(db: Session, row) -> Path | None:
@@ -55,39 +57,25 @@ def after_file(db: Session, row) -> Path | None:
     return None
 
 
-def uploaded_excel(job) -> Path | None:
-    """The workbook the robot uploaded to the ERP for this job (the newest .xlsx in its ERP files), or None."""
-    folder = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id
-    books = [p for p in folder.glob("*.xlsx") if p.is_file()] if folder.is_dir() else []
-    return max(books, key=lambda p: p.stat().st_mtime) if books else None
+def entry_file(job) -> Path | None:
+    """The checklist PDF saved when the job was created in the ERP, or None."""
+    from app.core.checklist_compare import captured_path, saved_checklist
+
+    name = saved_checklist(job) if job is not None else None
+    if not name or ".." in name.split("/"):
+        return None
+    p = captured_path(job, name)
+    return p if p.exists() else None
 
 
-def sent_fields(db: Session, job) -> tuple[dict, str, str]:
-    """What Cargora sent, by template field -> (fields, source, file name). source: "uploaded" (the Excel the
-    robot uploaded to the ERP) | "edited" / "rebuilt" (the learning loop's snapshot, for a job without it)."""
-    from datetime import datetime as _dt
-
-    from app.core.erp_learning import record_sent
-    from app.core.erp_learning_map import read_as_fields
-    from app.core.erp_rules import effective_config
-    from app.models.erp_learning import ErpJobSnapshot
-    from app.models.template_group import TemplateGroup
-
-    book = uploaded_excel(job)
-    grp = db.get(TemplateGroup, job.group_id)
-    if book is not None and grp is not None and grp.excel_config:
-        when = _dt.fromtimestamp(book.stat().st_mtime, timezone.utc).isoformat()
-        return read_as_fields(book, effective_config(grp)), "uploaded", f"{book.name}|{when}"
-    res = record_sent(db, job.id)
-    if res.get("error"):
-        raise ValueError(f"What Cargora sent cannot be read: {res['error']}.")
-    snap = db.get(ErpJobSnapshot, res["snapshot_id"])
-    return (snap.fields if snap is not None else {}), (snap.source if snap is not None else ""), ""
+def file_time(p: Path | None) -> str | None:
+    """When a saved file was written (the checklist at entry: when the robot saved it), ISO."""
+    return datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat() if p is not None and p.exists() else None
 
 
-def field_catalog(db: Session, job, sent: dict) -> dict:
-    """What the AI is asked to read: {"job": [{field, label, column}], "lines": {sheet: {"scope", "fields": [...]}}}
-    - the fields of the sent snapshot, with the screen label (display_label) and the ERP column header."""
+def field_catalog(db: Session, job) -> dict:
+    """What the AI reads from both checklists: the fields the template's ERP map fills -
+    {"job": [{field, label, column}], "lines": {sheet: {"scope", "fields": [...]}}}."""
     from app.core.erp_learning_map import field_map
     from app.core.erp_rules import effective_config
     from app.models.custom_field import CustomField
@@ -104,86 +92,101 @@ def field_catalog(db: Session, job, sent: dict) -> dict:
     for c in db.query(CustomField).filter(CustomField.group_id == job.group_id).all():
         if c.display_label and c.label_name not in labels:
             labels[c.label_name] = c.display_label
-    fmap = field_map(effective_config(grp)) if grp is not None else []
-    column: dict[tuple[str, str], str] = {}
-    scope: dict[str, str] = {}
-    for e in fmap:
-        if e["kind"] == "field":
-            column.setdefault((e["sheet"], e["field"]), e["header"])
-            scope.setdefault(e["sheet"], e["scope"])
-    job_cols = {f: h for (_s, f), h in column.items()}
-
-    def _entry(field: str, sheet: str | None) -> dict:
-        col = column.get((sheet, field)) if sheet is not None else job_cols.get(field)
-        return {"field": field, "label": labels.get(field, field), "column": col or ""}
-
-    out = {"job": [_entry(f, None) for f in (sent.get("job") or {}) if not f.startswith("#")], "lines": {}}
-    for sheet, rows in (sent.get("lines") or {}).items():
-        names: list[str] = []
-        for r in rows or []:
-            for f in r:
-                if not f.startswith("#") and f not in names:
-                    names.append(f)
-        if names:
-            out["lines"][sheet] = {"scope": scope.get(sheet, "item"), "fields": [_entry(f, sheet) for f in names]}
+    out: dict = {"job": [], "lines": {}}
+    seen_job: set[str] = set()
+    for e in field_map(effective_config(grp)) if grp is not None and grp.excel_config else []:
+        if e["kind"] != "field" or e["field"].startswith("#"):
+            continue
+        entry = {"field": e["field"], "label": labels.get(e["field"], e["field"]), "column": e["header"]}
+        if e["scope"] == "job":
+            if e["field"] not in seen_job:
+                seen_job.add(e["field"])
+                out["job"].append(entry)
+        else:
+            s = out["lines"].setdefault(e["sheet"], {"scope": e["scope"], "fields": []})
+            if all(x["field"] != e["field"] for x in s["fields"]):
+                s["fields"].append(entry)
     return out
 
 
-def _prompt(catalog: dict, text: str) -> str:
+def _fields_text(catalog: dict) -> list[str]:
     def _line(e: dict) -> str:
         extra = [f'shown as "{e["label"]}"' if e["label"] != e["field"] else "", f'ERP column "{e["column"]}"' if e["column"] else ""]
         extra = [x for x in extra if x]
         return f'- "{e["field"]}"' + (f" ({', '.join(extra)})" if extra else "")
 
-    parts = [
-        "You read a customs checklist printed from the ERP (Live IMPEX) - for an import, the draft Bill of Entry. "
-        "The page images are the truth; the extracted text below helps with exact characters.",
-        "Read what the CHECKLIST says for each field below. Rules:",
-        "- Copy the value exactly as printed (same spelling, codes, units). Do not convert or correct it.",
-        "- null when the checklist does not show that field at all. Never guess and never fill from other fields.",
-        "- Numbers as printed, without thousands separators. Dates as printed.",
-        "",
-        "JOB FIELDS (one value each):",
-        *[_line(e) for e in catalog["job"]],
-    ]
+    parts = ["JOB FIELDS (one value each):", *[_line(e) for e in catalog["job"]]]
     for sheet, s in catalog["lines"].items():
         parts += ["", f'LINES "{sheet}" (one row per {s["scope"] or "item"} on the checklist, in the checklist\'s order):',
                   *[_line(e) for e in s["fields"]]]
-    parts += [
-        "",
-        'Answer JSON only: {"job": {"<field>": "<value>" or null, ...}, "lines": {"<sheet>": [{"<field>": "<value>" or null, ...}, ...]}}',
-        "using exactly the field and sheet names above.",
-        "",
-        "EXTRACTED TEXT:",
-        text[:20000],
-    ]
-    return "\n".join(parts)
+    return parts
 
 
-def read_checklist(path: Path, catalog: dict, *, tenant_id: str | None = None) -> dict:
-    """The checklist PDF -> {"job": {field: value|None}, "lines": {sheet: [{field: value|None}]}} in the
-    catalog's fields. Raises on a PDF that cannot be opened or an AI call that fails."""
+def _prompt(catalog: dict, entry_text: str, latest_text: str) -> str:
+    return "\n".join([
+        "You get TWO customs checklists printed from the ERP (Live IMPEX) for the SAME job - for an import, the draft "
+        "Bill of Entry. CHECKLIST A was printed when the job was created; CHECKLIST B is the latest one, after the team's "
+        "work. The images come first for A, then for B; the page images are the truth, the extracted text helps with "
+        "exact characters.",
+        "Read what EACH checklist says for each field below, separately. Rules:",
+        "- Copy each value exactly as printed on that checklist (same spelling, codes, units). Do not convert or correct.",
+        "- null when that checklist does not show the field at all. Never guess, never copy from the other checklist.",
+        "- Numbers as printed, without thousands separators. Dates as printed.",
+        "",
+        *_fields_text(catalog),
+        "",
+        'Answer JSON only: {"entry": {"job": {...}, "lines": {...}}, "latest": {"job": {...}, "lines": {...}}} where "job" is '
+        '{"<field>": "<value>" or null} and "lines" is {"<sheet>": [{"<field>": "<value>" or null}, ...]}, using exactly the '
+        "field and sheet names above. entry = CHECKLIST A, latest = CHECKLIST B.",
+        "",
+        "EXTRACTED TEXT OF CHECKLIST A:",
+        entry_text[:15000],
+        "",
+        "EXTRACTED TEXT OF CHECKLIST B:",
+        latest_text[:15000],
+    ])
+
+
+def pdf_text(path: Path) -> str:
+    import fitz  # PyMuPDF
+
+    with fitz.open(path) as doc:
+        return "\n".join(doc[i].get_text() for i in range(min(len(doc), MAX_PAGES)))
+
+
+def _same_text(a: str, b: str) -> bool:
+    """The two checklists print the same thing (only the "Printed On" date may differ)."""
+    import re
+
+    norm = lambda t: re.sub(r"\d{1,2}-[A-Za-z]{3}-\d{4}\s*\n\s*Printed On", "", t)  # noqa: E731
+    return " ".join(norm(a).split()) == " ".join(norm(b).split())
+
+
+def read_pair(entry: Path, latest: Path, catalog: dict, *, tenant_id: str | None = None) -> tuple[dict, dict]:
+    """Both checklist PDFs -> ({"job", "lines"} at entry, {"job", "lines"} latest) in the catalog's fields, in ONE
+    AI call so both are read the same way. Raises on a PDF that cannot be opened or an AI call that fails."""
     import fitz  # PyMuPDF
 
     from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
 
-    content: list[dict] = []
-    with fitz.open(path) as doc, tempfile.TemporaryDirectory(prefix="chk_read_") as tmp:
-        text = "\n".join(doc[i].get_text() for i in range(min(len(doc), MAX_PAGES)))
-        content.append({"type": "text", "text": _prompt(catalog, text)})
-        for i in range(min(len(doc), MAX_PAGES)):
-            png = Path(tmp) / f"p{i}.png"
-            doc[i].get_pixmap(dpi=DPI).save(png)
-            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{base64.b64encode(png.read_bytes()).decode()}"}})
+    content: list[dict] = [{"type": "text", "text": _prompt(catalog, pdf_text(entry), pdf_text(latest))}]
+    with tempfile.TemporaryDirectory(prefix="chk_read_") as tmp:
+        for tag, path in (("a", entry), ("b", latest)):
+            with fitz.open(path) as doc:
+                for i in range(min(len(doc), MAX_PAGES)):
+                    png = Path(tmp) / f"{tag}{i}.png"
+                    doc[i].get_pixmap(dpi=DPI).save(png)
+                    content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{base64.b64encode(png.read_bytes()).decode()}"}})
     model = get_settings().openai_model
     resp = create_chat_completion_with_retry(
-        timeout=180, tenant_id=tenant_id, model=model,
-        **reasoning_safe_chat_params(model, temperature=0, max_tokens=6000),
+        timeout=240, tenant_id=tenant_id, model=model,
+        **reasoning_safe_chat_params(model, temperature=0, max_tokens=12000),
         response_format={"type": "json_object"},
         messages=[{"role": "user", "content": content}],
     )
     data = json.loads(resp.choices[0].message.content or "{}")
-    return clean_read(data, catalog)
+    return (clean_read(data.get("entry") if isinstance(data.get("entry"), dict) else {}, catalog),
+            clean_read(data.get("latest") if isinstance(data.get("latest"), dict) else {}, catalog))
 
 
 def _val(v) -> str | None:
@@ -205,9 +208,9 @@ def clean_read(data: dict, catalog: dict) -> dict:
 
 
 def differences(sent: dict, read: dict, catalog: dict) -> list[dict]:
-    """The fields that differ between what Cargora sent and what the checklist shows. A field the checklist
-    does not show (None) is left out. Lines pair by position (the checklist keeps the order Cargora sent).
-    -> [{field, label, sheet, line, sent, checklist, nature: changed | format | added | missing}]"""
+    """The fields that differ between the checklist at entry (`sent`) and the latest checklist (`read`). A field
+    neither shows is left out. Lines pair by position (Live IMPEX keeps the item order).
+    -> [{field, label, sheet, line, sent (at entry), checklist (latest), nature: changed | format | added | missing}]"""
     from app.core.erp_learning import _same_text, maybe_format
 
     labels = {e["field"]: e["label"] for e in catalog["job"]}
@@ -217,8 +220,6 @@ def differences(sent: dict, read: dict, catalog: dict) -> list[dict]:
     out: list[dict] = []
 
     def _one(field: str, sv, cv, sheet: str, line: int | None) -> None:
-        if cv is None and line is None:
-            return                                  # not on the checklist
         sv, cv = str(sv or "").strip(), str(cv or "").strip()
         if not sv and not cv:
             return
@@ -234,9 +235,9 @@ def differences(sent: dict, read: dict, catalog: dict) -> list[dict]:
     for sheet, s in catalog["lines"].items():
         a = [r for r in ((sent.get("lines") or {}).get(sheet) or [])]
         b = (read.get("lines") or {}).get(sheet) or []
-        if not b:
-            continue                                # the checklist shows no such lines
-        shown = {e["field"] for e in s["fields"] if any(r.get(e["field"]) is not None for r in b)}
+        if not a and not b:
+            continue                                # neither checklist shows such lines
+        shown = {e["field"] for e in s["fields"] if any(r.get(e["field"]) is not None for r in a + b)}
         for i in range(max(len(a), len(b))):
             ra = a[i] if i < len(a) else {}
             rb = b[i] if i < len(b) else {}
@@ -266,8 +267,8 @@ def is_running(row, now: datetime | None = None) -> bool:
 
 
 def compare_row(db: Session, row, *, reader=None) -> None:
-    """Compare one job of a comparison: Before (sent), After (the checklist read), the differences.
-    The outcome (or the reason it could not be done) is saved on the row."""
+    """Compare one job of a comparison: the checklist at entry against the latest checklist. The outcome (or the
+    reason it could not be done) is saved on the row."""
     from app.models.job import Job
 
     now = datetime.now(timezone.utc)
@@ -275,29 +276,45 @@ def compare_row(db: Session, row, *, reader=None) -> None:
     try:
         if job is None:
             raise ValueError("The job was deleted.")
-        path = after_file(db, row)
-        if path is None:
+        entry = entry_file(job)
+        if entry is None:
+            raise ValueError("No checklist was saved when this job was created in the ERP - it cannot be compared.")
+        latest = after_file(db, row)
+        if latest is None:
             raise ValueError("No latest checklist yet - download it or upload it by hand.")
-        sent, source, sent_file = sent_fields(db, job)
-        catalog = field_catalog(db, job, sent)
+        catalog = field_catalog(db, job)
         if not catalog["job"] and not catalog["lines"]:
-            raise ValueError("The template sends no fields to the ERP.")
-        read = (reader or read_checklist)(path, catalog, tenant_id=job.tenant_id)
-        items = differences(sent, read, catalog)
-        row.before_data = {"job": sent.get("job") or {}, "lines": sent.get("lines") or {}, "source": source,
-                           "file": sent_file.split("|")[0], "file_at": sent_file.split("|")[1] if "|" in sent_file else None}
-        row.after_data = {**read, "file": path.name}
-        row.diff = {"state": "done", "started": now.isoformat(), "items": items, "counts": counts(items),
-                    "fields_read": sum(1 for v in read["job"].values() if v is not None)
-                    + sum(1 for rows in read["lines"].values() for r in rows for v in r.values() if v is not None)}
+            raise ValueError("The template's ERP map has no fields to read.")
+        if _same_text(pdf_text(entry), pdf_text(latest)):
+            empty = {"job": {}, "lines": {}}
+            first, last, items, same = empty, empty, [], True
+        else:
+            first, last = (reader or read_pair)(entry, latest, catalog, tenant_id=job.tenant_id)
+            items, same = differences(first, last, catalog), False
+        from app.core.checklist_compare import saved_checklist
+
+        row.before_file = saved_checklist(job)
+        row.before_source = "checklist"
+        row.before_data = {**first, "source": SOURCE, "file": entry.name, "file_at": file_time(entry)}
+        row.after_data = {**last, "file": latest.name}
+        row.diff = {"state": "done", "started": now.isoformat(), "items": items, "counts": counts(items), "same": same,
+                    "fields_read": sum(1 for v in last["job"].values() if v is not None)
+                    + sum(1 for rows in last["lines"].values() for r in rows for v in r.values() if v is not None)}
         row.compare_error = None
     except Exception as exc:  # noqa: BLE001 - one job's failure never stops the others
         if not isinstance(exc, ValueError):
             logger.exception("checklist compare failed for row %s", row.id)
         row.diff = {"state": "failed", "started": now.isoformat()}
-        row.compare_error = str(exc)[:500] if isinstance(exc, ValueError) else "Reading the checklist failed - try again."
+        row.compare_error = str(exc)[:500] if isinstance(exc, ValueError) else "Reading the checklists failed - try again."
     row.compared_at = datetime.now(timezone.utc)
     db.commit()
+
+
+def current(row) -> bool:
+    """A finished result made the current way (entry checklist vs latest checklist)."""
+    d = row.diff if isinstance(row.diff, dict) else {}
+    b = row.before_data if isinstance(row.before_data, dict) else {}
+    return d.get("state") == "done" and b.get("source") == SOURCE
 
 
 def run_batch(batch_id: str, row_ids: list[str], *, session_factory=None, reader=None) -> None:
@@ -326,10 +343,9 @@ def by_field(rows: list) -> list[dict]:
     what step 4 (suggested skills) starts from. Formats are listed apart."""
     agg: dict[tuple[str, str, str], dict] = {}
     for r in rows:
-        d = r.diff if isinstance(r.diff, dict) else {}
-        if d.get("state") != "done":
+        if not current(r):
             continue
-        for it in d.get("items") or []:
+        for it in (r.diff.get("items") or []):
             k = (it["sheet"], it["field"], "format" if it["nature"] == "format" else "change")
             a = agg.setdefault(k, {"field": it["field"], "label": it["label"], "sheet": it["sheet"], "kind": k[2],
                                    "jobs": set(), "times": 0, "examples": []})

@@ -47,6 +47,17 @@ def saved_checklist(job) -> str | None:
     return found[-1] if found else None
 
 
+def _entry_at(job) -> str | None:
+    """When the checklist at entry was saved (ISO), or None when the job has none on disk."""
+    from datetime import datetime as _dt
+
+    name = saved_checklist(job)
+    if not name or ".." in name.split("/"):
+        return None
+    p = captured_path(job, name)
+    return _dt.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat() if p.exists() else None
+
+
 def captured_path(job, file_name: str) -> Path:
     return Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id / file_name
 
@@ -116,7 +127,7 @@ def candidates(db: Session, tenant_id: str, stream: str, *, client: str = "", br
             continue
         out.append({"job_id": j.id, "reference": j.reference, "erp_job_no": erp_job_no(j), "client": party,
                     "branch": br, "created_at": j.created_at.isoformat() if j.created_at else None,
-                    "status": j.status, "has_checklist": saved_checklist(j) is not None})
+                    "status": j.status, "has_checklist": _entry_at(j) is not None, "checklist_at": _entry_at(j)})
         if len(out) >= MAX_CANDIDATES:
             break
     return out

@@ -38,7 +38,7 @@ def world(db_session, monkeypatch, tmp_path):
     db_session.flush()
     jobs = []
     for i, (no, client, saved) in enumerate((("MAA/AI/37515/26-27", "FLEXTRONICS TECHNOLOGIES (INDIA) PRIVATELIMITED", True),
-                                             ("MAA/AI/37528/26-27", "NOKIA SOLUTIONS AND NETWORKS INDIA PVT LTD", False),
+                                             ("MAA/AI/37528/26-27", "NOKIA SOLUTIONS AND NETWORKS INDIA PVT LTD", True),
                                              ("", "FLEXTRONICS TECHNOLOGIES (INDIA) PVT LTD", False))):
         cap = {"ERP_Job_No": {"value": no}} if no else {"note": {"value": "not in the ERP"}}
         if saved:
@@ -74,7 +74,8 @@ def test_pick_jobs_upload_and_match(client, db_session, world):
                                                               "job_ids": [jobs[0].id, jobs[1].id, jobs[2].id]}).json()
     rows = {r["erp_job_no"]: r for r in b["job_rows"]}
     assert set(rows) == {"MAA/AI/37515/26-27", "MAA/AI/37528/26-27"}
-    assert rows["MAA/AI/37515/26-27"]["before_source"] == "checklist" and rows["MAA/AI/37528/26-27"]["before_source"] == "sent"
+    assert rows["MAA/AI/37515/26-27"]["before_source"] == "checklist" and rows["MAA/AI/37528/26-27"]["before_source"] == "checklist"
+    assert rows["MAA/AI/37515/26-27"]["before_at"]                      # when the checklist at entry was saved
     assert client.get(f"/api/v1/checklist-compare/batches/{b['id']}/jobs/{rows['MAA/AI/37515/26-27']['id']}/before").status_code == 200
 
     files = [("files", ("latest1.pdf", _pdf("IMPORT CHECKLIST  Job No: MAA/AI/37528/26-27"), "application/pdf")),
@@ -303,7 +304,7 @@ def test_saas_admin_sets_the_latest_checklist_script(client, db_session, world):
     assert client.put(f"/api/v1/skills/checklist-script/{t.id}", json={"script_id": None}).json()["checklist_script_id"] is None
 
 
-# ---- step 3: compare what Cargora sent with the latest checklist (app/core/checklist_read.py) ----
+# ---- step 3: the checklist at entry against the latest checklist, PDF against PDF (app/core/checklist_read.py) ----
 
 CATALOG = {"job": [{"field": "Invoice Number", "label": "Invoice No", "column": "INV_NO"},
                    {"field": "Incoterms", "label": "Incoterms", "column": "TOI"},
@@ -312,91 +313,115 @@ CATALOG = {"job": [{"field": "Invoice Number", "label": "Invoice No", "column": 
                    {"field": "Marks", "label": "Marks", "column": "MARKS"}],
            "lines": {"ITEMS": {"scope": "item", "fields": [{"field": "CTH", "label": "CTH", "column": "CTH"},
                                                           {"field": "Description", "label": "Description", "column": "DESC"}]}}}
-SENT = {"job": {"Invoice Number": "P347612", "Incoterms": "FOB", "Port Code": "BLR", "Gross Weight": "8.37", "Marks": "NOMAWB"},
-        "lines": {"ITEMS": [{"#row": "1", "CTH": "85238020", "Description": "SOFTWARE KIT"},
-                            {"#row": "2", "CTH": "90189099", "Description": "SENSOR"}]}}
+ENTRY = {"job": {"Invoice Number": "P347612", "Incoterms": "FOB", "Port Code": "BLR", "Gross Weight": "8.37", "Marks": None},
+         "lines": {"ITEMS": [{"CTH": "85238020", "Description": "SOFTWARE KIT"}, {"CTH": "90189099", "Description": "SENSOR"}]}}
 
 
-def test_differences_only_where_the_checklist_shows_another_value():
+def test_differences_between_the_entry_and_the_latest_checklist():
     from app.core import checklist_read as cr
 
-    read = cr.clean_read({"job": {"Invoice Number": "P347612", "Incoterms": "CIF", "Port Code": "INBLR4",
-                                  "Gross Weight": "8.370", "Marks": None},
-                          "lines": {"ITEMS": [{"CTH": "85238020", "Description": "software kit"},
-                                              {"CTH": "90189090", "Description": "SENSOR"}]}}, CATALOG)
-    items = cr.differences(SENT, read, CATALOG)
+    latest = cr.clean_read({"job": {"Invoice Number": "P347612", "Incoterms": "CIF", "Port Code": "INBLR4",
+                                    "Gross Weight": "8.370", "Marks": "93279205722"},
+                            "lines": {"ITEMS": [{"CTH": "85238020", "Description": "software kit"},
+                                                {"CTH": "90189090", "Description": "SENSOR"}]}}, CATALOG)
+    entry = cr.clean_read(ENTRY, CATALOG)
+    items = cr.differences(entry, latest, CATALOG)
     got = {(i["field"], i["line"]): i["nature"] for i in items}
-    # same value written differently (8.37 = 8.370, case) and a field the checklist does not show: no difference
-    assert got == {("Incoterms", None): "changed", ("Port Code", None): "format", ("CTH", 2): "changed"}
-    assert cr.counts(items) == {"changed": 2, "format": 1, "added": 0, "missing": 0}
-    assert next(i for i in items if i["field"] == "Incoterms")["label"] == "Incoterms"
+    # 8.37 = 8.370 and case are no difference; a value only the latest shows is "added"
+    assert got == {("Incoterms", None): "changed", ("Port Code", None): "format", ("Marks", None): "added", ("CTH", 2): "changed"}
 
 
-def test_compare_reads_the_latest_checklist_and_lists_changes_by_field(client, db_session, world, session_factory, monkeypatch):
+def _job_with_checklists(db_session, t, g, no, entry_text, latest_text, *, entry=True):
+    """A job in the ERP with its checklist at entry (and a latest one downloaded by the robot)."""
+    from app.core.checklist_latest import latest_path
+
+    j = Job(tenant_id=t.id, group_id=g.id, reference=no, status="completed",
+            erp_captured={"ERP_Job_No": {"value": no}, **({"ERP Checklist": {"file": "checklist/ERP_Checklist.pdf"}} if entry else {})})
+    db_session.add(j)
+    db_session.flush()
+    if entry:
+        p = core.captured_path(j, "checklist/ERP_Checklist.pdf")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(_pdf(entry_text))
+    lp = latest_path(j.id, "latest_checklist/1/ERP_Checklist.pdf")
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    lp.write_bytes(_pdf(latest_text))
+    db_session.commit()
+    return j
+
+
+def test_compare_reads_both_checklists_never_the_excel(client, db_session, world, session_factory, monkeypatch):
     import app.db.session as dbs
     from app.core import checklist_read as cr
     from app.core import erp_learning as el
-    from app.models.erp_learning import ErpJobSnapshot
 
-    t, g, jobs = world
+    t, g, _ = world
     make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
     make_user(db_session, role=OPERATOR, email="op@4s.example.com", tenant=t)
+    a = _job_with_checklists(db_session, t, g, "BLR/AI/4323/26-27", "Job No BLR/AI/4323/26-27 TOI FOB", "Job No BLR/AI/4323/26-27 TOI CIF")
+    same = _job_with_checklists(db_session, t, g, "BLR/AI/4324/26-27", "Job No BLR/AI/4324/26-27 TOI FOB", "Job No BLR/AI/4324/26-27 TOI FOB")
+    none = _job_with_checklists(db_session, t, g, "BLR/AI/4325/26-27", "", "Job No BLR/AI/4325/26-27", entry=False)
     assert login(client, "op@4s.example.com").status_code == 200
+    calls = []
 
-    def fake_sent(db, job_id, **_kw):          # what Cargora sent (the Excel build is tested in test_erp_learning)
-        snap = ErpJobSnapshot(tenant_id=t.id, job_id=job_id, kind="sent", source="rebuilt", fields=SENT)
-        db.add(snap)
-        db.commit()
-        return {"snapshot_id": snap.id, "source": "rebuilt"}
+    def fake_pair(entry, latest, catalog, tenant_id=None):
+        calls.append((entry.name, latest.name))
+        return (cr.clean_read({"job": {"Incoterms": "FOB"}}, catalog), cr.clean_read({"job": {"Incoterms": "CIF"}}, catalog))
 
-    seen = {}
-
-    def fake_read(path, catalog, tenant_id=None):
-        seen["catalog"] = catalog
-        return cr.clean_read({"job": {"Incoterms": "CIF", "Port Code": "BLR"}, "lines": {}}, catalog)
-
-    monkeypatch.setattr(el, "record_sent", fake_sent)
-    monkeypatch.setattr(cr, "read_checklist", fake_read)
+    monkeypatch.setattr(cr, "read_pair", fake_pair)
+    monkeypatch.setattr(cr, "field_catalog", lambda db, job: {"job": [{"field": "Incoterms", "label": "Incoterms", "column": "TOI"}], "lines": {}})
+    monkeypatch.setattr(el, "record_sent", lambda *a, **k: (_ for _ in ()).throw(AssertionError("the Excel is never rebuilt")))
     monkeypatch.setattr(dbs, "SessionLocal", session_factory)
 
-    b = client.post("/api/v1/checklist-compare/batches", json={"stream": "Air Import", "job_ids": [jobs[0].id, jobs[1].id]}).json()
-    # nothing ready yet: refused
-    assert client.post(f"/api/v1/checklist-compare/batches/{b['id']}/compare", json={}).status_code == 400
-    files = [("files", ("l1.pdf", _pdf("Job No: MAA/AI/37528/26-27"), "application/pdf")),
-             ("files", ("l2.pdf", _pdf("Job No: MAA/AI/37515/26-27"), "application/pdf"))]
-    client.post(f"/api/v1/checklist-compare/batches/{b['id']}/uploads", files=files)
-    r = client.post(f"/api/v1/checklist-compare/batches/{b['id']}/compare", json={})
-    assert r.status_code == 200
-    # the AI never sees what was sent - only the field names, labels and ERP columns
-    assert "FOB" not in str(seen["catalog"]) and {e["field"] for e in seen["catalog"]["job"]} == set(SENT["job"])
+    # a job without a checklist at entry cannot be picked
+    b = client.post("/api/v1/checklist-compare/batches", json={"stream": "Air Import", "job_ids": [a.id, same.id, none.id]}).json()
+    assert {r["erp_job_no"] for r in b["job_rows"]} == {"BLR/AI/4323/26-27", "BLR/AI/4324/26-27"}
+    for r in db_session.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b["id"]).all():
+        r.latest_status, r.latest_file = "done", "latest_checklist/1/ERP_Checklist.pdf"
+    db_session.commit()
+    assert client.post(f"/api/v1/checklist-compare/batches/{b['id']}/compare", json={}).status_code == 200
     batch = client.get(f"/api/v1/checklist-compare/batches/{b['id']}").json()
-    assert batch["compared"] == 2 and batch["comparing"] == 0 and batch["status"] == "compared"
-    row = batch["job_rows"][0]["compare"]
-    assert row["state"] == "done" and row["counts"]["changed"] == 1
-    assert [i["field"] for i in row["items"]] == ["Incoterms"]
-    top = batch["by_field"][0]
-    assert (top["field"], top["jobs"], top["kind"]) == ("Incoterms", 2, "change") and top["examples"][0]["checklist"] == "CIF"
+    assert batch["compared"] == 2 and batch["status"] == "compared"
+    rows = {r["erp_job_no"]: r["compare"] for r in batch["job_rows"]}
+    # the same text on both checklists: no AI call, no difference
+    assert rows["BLR/AI/4324/26-27"]["same"] is True and rows["BLR/AI/4324/26-27"]["items"] == []
+    assert calls == [("ERP_Checklist.pdf", "ERP_Checklist.pdf")]
+    c = rows["BLR/AI/4323/26-27"]
+    assert [(i["field"], i["sent"], i["checklist"]) for i in c["items"]] == [("Incoterms", "FOB", "CIF")] and c["entry_at"]
+    assert batch["by_field"][0]["field"] == "Incoterms"
 
 
-def test_compare_failure_is_kept_per_job(db_session, world, monkeypatch):
+def test_compare_needs_the_checklist_at_entry(db_session, world):
     from app.core import checklist_read as cr
     from app.models.checklist_compare import ChecklistBatch
 
-    t, g, jobs = world
+    t, g, _ = world
+    j = _job_with_checklists(db_session, t, g, "BLR/AI/4325/26-27", "", "Job No BLR/AI/4325/26-27", entry=False)
     b = ChecklistBatch(tenant_id=t.id, name="x", stream="Air Import")
     db_session.add(b)
     db_session.flush()
-    row = ChecklistBatchJob(batch_id=b.id, job_id=jobs[1].id, erp_job_no="MAA/AI/37528/26-27")
+    row = ChecklistBatchJob(batch_id=b.id, job_id=j.id, erp_job_no="BLR/AI/4325/26-27", latest_status="done",
+                            latest_file="latest_checklist/1/ERP_Checklist.pdf")
     db_session.add(row)
     db_session.commit()
     cr.compare_row(db_session, row)
-    assert row.diff["state"] == "failed" and "No latest checklist" in row.compare_error
+    assert row.diff["state"] == "failed" and "No checklist was saved when this job was created" in row.compare_error
+
+
+def test_an_older_excel_result_counts_as_not_compared(db_session, world):
+    from app.core import checklist_read as cr
+
+    row = ChecklistBatchJob(batch_id="b", job_id="j", erp_job_no="x", diff={"state": "done", "items": []},
+                            before_data={"job": {}, "source": "rebuilt"})
+    assert cr.current(row) is False
+    row.before_data = {"job": {}, "source": cr.SOURCE}
+    assert cr.current(row) is True
 
 
 # ---- step 4: suggested skills (app/core/checklist_suggest.py) ----
 
 def _compared(db_session, t, g, specs, *, client="", days_apart=5):
-    """A comparison whose jobs are compared: specs = [(job_no, sent {field: v}, checklist {field: v})]."""
+    """A comparison whose jobs are compared: specs = [(job_no, at entry {field: v}, latest {field: v})]."""
     from datetime import datetime, timedelta, timezone
 
     from app.core import checklist_read as cr
@@ -407,17 +432,17 @@ def _compared(db_session, t, g, specs, *, client="", days_apart=5):
     db_session.flush()
     cat = {"job": [{"field": f, "label": f, "column": ""} for f in specs[0][1]], "lines": {}}
     start = datetime(2026, 12, 1, tzinfo=timezone.utc)
-    for i, (no, sent, seen) in enumerate(specs):
+    for i, (no, first, seen) in enumerate(specs):
         j = Job(tenant_id=t.id, group_id=g.id, reference=no, status="completed", erp_captured={"ERP_Job_No": {"value": no}},
                 erp_submitted_at=start + timedelta(days=i * days_apart))
         db_session.add(j)
         db_session.flush()
         db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="ERP Consignee Name",
                                      extracted_value="JUNIPER NETWORKS SOLUTION INDIA PRIVATE LIMITED"))
-        read = cr.clean_read({"job": seen}, cat)
-        items = cr.differences({"job": sent}, read, cat)
-        db_session.add(ChecklistBatchJob(batch_id=b.id, job_id=j.id, erp_job_no=no, before_data={"job": sent}, after_data=read,
-                                         diff={"state": "done", "items": items, "counts": cr.counts(items)}))
+        entry, read = cr.clean_read({"job": first}, cat), cr.clean_read({"job": seen}, cat)
+        items = cr.differences(entry, read, cat)
+        db_session.add(ChecklistBatchJob(batch_id=b.id, job_id=j.id, erp_job_no=no, before_data={**entry, "source": cr.SOURCE},
+                                         after_data=read, diff={"state": "done", "items": items, "counts": cr.counts(items)}))
     db_session.commit()
     return b
 
@@ -434,9 +459,9 @@ def test_suggests_one_value_the_team_set_and_explains_the_rest(db_session, world
     t, g, _ = world
     s = cs.suggestions(db_session, _compared(db_session, t, g, SPECS))
     assert [(x["field"], x["value"], x["jobs_agree"], x["jobs_shown"]) for x in s["suggested"]] == [("Incoterms", "CIF", 3, 3)]
-    assert s["suggested"][0]["party"] == "JUNIPER NETWORKS SOLUTION INDIA PRIVATE LIMITED"   # every job is one client
-    assert [x["field"] for x in s["never"]] == ["BE Date"]                                  # a date: never a skill
-    assert [x["field"] for x in s["by_hand"]] == ["Exchange Rate"]                          # a different value each job
+    assert s["suggested"][0]["party"] == "JUNIPER NETWORKS SOLUTION INDIA PRIVATE LIMITED"
+    assert [x["field"] for x in s["never"]] == ["BE Date"]
+    assert [x["field"] for x in s["by_hand"]] == ["Exchange Rate"]
     assert s["held"] == []
 
 
@@ -448,7 +473,7 @@ def test_one_shipment_is_held_and_a_draft_is_made_once(client, db_session, world
     make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
     make_user(db_session, role=OPERATOR, email="op@4s.example.com", tenant=t)
     db_session.commit()
-    b = _compared(db_session, t, g, SPECS, days_apart=0)          # all sent the same day: most likely one flight
+    b = _compared(db_session, t, g, SPECS, days_apart=0)
     assert login(client, "op@4s.example.com").status_code == 200
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
     assert s["suggested"] == [] and [x["field"] for x in s["held"]] == ["Incoterms"] and s["skills_on"] is True
@@ -456,19 +481,18 @@ def test_one_shipment_is_held_and_a_draft_is_made_once(client, db_session, world
     r = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()
     rule = db_session.get(SkillRule, r["rule_id"])
     assert r["existing"] is False and rule.status == "draft" and rule.then == {"field": "Incoterms", "value": "CIF"}
-    assert rule.tenant_id == t.id and rule.template_id == g.id and rule.taught_by_name
+    assert "checklist at entry" in rule.plain
     assert db_session.get(SkillNote, rule.note_id).source == "checklist"
-    # the suggestion now shows its draft, and pressing again makes no second one
     assert r["suggestions"]["held"][0]["skill"]["status"] == "draft"
     again = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()
-    assert again == {**again, "rule_id": rule.id, "existing": True}
+    assert again["rule_id"] == rule.id and again["existing"] is True
     assert db_session.query(SkillRule).filter(SkillRule.job_field == "Incoterms").count() == 1
     assert client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/nope/draft").status_code == 400
 
 
 def test_step5_a_checklist_draft_goes_through_the_normal_skills_approval(client, db_session, world):
     """Step 5 is the Skills flow: the draft shows in Skills, is tested, the Tenant Admin sends it to Cargora."""
-    from app.models.skill import SkillRequest
+    from app.models.skill import SkillRequest, SkillRule
 
     t, g, _ = world
     t.skills_customer_access = True
@@ -478,42 +502,15 @@ def test_step5_a_checklist_draft_goes_through_the_normal_skills_approval(client,
     assert login(client, "ta@4s.example.com").status_code == 200
     sid = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()["suggested"][0]["id"]
     rule_id = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()["rule_id"]
-    mine = client.get("/api/v1/my-skills").json()
-    assert rule_id in str(mine)                                          # listed in Skills
+    assert rule_id in str(client.get("/api/v1/my-skills").json())
     assert client.post(f"/api/v1/my-skills/{rule_id}/test").status_code == 200
     r = client.post(f"/api/v1/my-skills/{rule_id}/submit", json={"note": "from the Juniper checklists"})
     assert r.status_code == 200, r.text
     req = db_session.query(SkillRequest).filter(SkillRequest.rule_id == rule_id, SkillRequest.status == "pending").one()
-    assert req.kind == "approve" and req.stage == "cargora"              # waits for the Cargora team's final yes
+    assert req.kind == "approve" and req.stage == "cargora"
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
-    assert s["suggested"][0]["skill"]["status"] == "draft"               # live only after Cargora approves
-    assert s["suggested"][0]["skill"]["stage"] == "cargora"              # the page says: waiting for Cargora
-    from app.models.skill import SkillRule
-
+    assert s["suggested"][0]["skill"]["stage"] == "cargora"
     db_session.get(SkillRule, rule_id).status = "approved"
     db_session.commit()
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
     assert s["suggested"][0]["skill"]["stage"] == "approved"
-
-
-def test_before_is_the_excel_uploaded_to_the_erp_not_a_rebuild(db_session, world, monkeypatch):
-    """Cargora sent = the workbook the robot uploaded (jobs/_erp_captured/<job>/*.xlsx); rebuilt only without it."""
-    import app.core.erp_learning as el
-    import app.core.erp_learning_map as elm
-    import app.core.erp_rules as er
-    from app.core import checklist_read as cr
-
-    t, g, jobs = world
-    g.excel_config = {"sheets": []}
-    db_session.commit()
-    job = jobs[1]
-    folder = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "JOB-134FC3.xlsx").write_bytes(b"workbook")
-    read = []
-    monkeypatch.setattr(er, "effective_config", lambda grp: grp.excel_config)
-    monkeypatch.setattr(elm, "read_as_fields", lambda path, cfg: read.append(Path(path).name) or {"job": {"Incoterms": "FOB"}, "lines": {}})
-    monkeypatch.setattr(el, "record_sent", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not rebuild")))
-    fields, source, name = cr.sent_fields(db_session, job)
-    assert source == "uploaded" and name.startswith("JOB-134FC3.xlsx|") and read == ["JOB-134FC3.xlsx"]
-    assert fields["job"] == {"Incoterms": "FOB"}

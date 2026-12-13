@@ -113,12 +113,12 @@ Built so far:
 2. **Get latest checklists** - *Download latest checklists* puts the selected jobs in their own queue and the
    robot downloads each job's latest Live IMPEX checklist. *Upload by hand* stays as a fallback (matched by the
    ERP job number printed on the PDF).
-3. **Compare** - *Compare N jobs* reads each latest checklist and sets it beside what Cargora sent. It runs in
-   the background (about half a minute a job) and the page refreshes by itself. It shows **What the team
-   changed**: each field that differs, in how many of the jobs, with examples (sent → checklist), and each job's own
-   differences. *Compare again* redoes one job.
+3. **Compare** - *Compare N jobs* sets each job's **checklist at entry** beside its **latest checklist** - PDF
+   against PDF. It runs in the background (about half a minute a job) and the page refreshes by itself. It shows
+   **What the team changed**: each field that differs, in how many of the jobs, with examples (at entry → latest),
+   and each job's own differences. *Compare again* redoes one job.
 4. **Suggested skills** - a job-level field where most compared jobs end with **one value** on the checklist
-   (at least 2 jobs and 80% of the jobs that show it) and the team changed what Cargora sent on at least one of
+   (at least 2 jobs and 80% of the jobs that show it) and the team changed it after entry on at least one of
    them becomes a suggestion: "this field should be X", for the comparison's client (or the one client all those
    jobs are for; else every client of the shipment type). *Make draft skill* adds it to the company's Skills as a
    **draft** (its evidence kept as the skill's note); nothing changes on any job.
@@ -134,17 +134,17 @@ Built so far:
    once a draft is made, and shows every step done when all drafted skills are live.
 
 **How the compare works** (`app/core/checklist_read.py`):
-- **Before** = what Cargora sent, by template field: the **Excel the robot uploaded to Live IMPEX** (kept in the
-  job's ERP files at entry; the newest if it was uploaded again), read through the template's ERP map. Only a job
-  without that file falls back to the operator's saved Excel, else the workbook rebuilt from the job's values.
-  Each compared job says which one was used. Never the checklist saved at entry. Needs an Excel-entry template.
-- **After** = the latest checklist (one uploaded by hand wins over the robot's download), read by the AI into the
-  same template fields. The AI gets the field names, their screen labels and ERP columns - **never the sent
-  values**, so it cannot copy them. One AI call a job (the page images plus their text).
-- Only the fields the checklist shows are compared. The same value written another way (8.37 = 8.370, case,
-  spaces) is no difference. *ERP format* = probably the ERP's own way of writing it (BLR → INBLR4), listed apart;
-  *Changed* = the team changed the value. Item lines pair by position.
-- A job that cannot be compared (no checklist, template not Excel-entry, AI failure) says why; the others go on.
+- **Checklist at entry** = the Live IMPEX checklist PDF the robot generates and saves right after it creates the job
+  (the job's ERP files). It is shown as *Checklist at entry · date and time it was saved*. A job without one cannot
+  be selected or compared.
+- **Latest checklist** = the one the robot downloaded (step 2), or one uploaded by hand (that wins).
+- **The Excel sheet is used only to create the job** - the comparison never reads or rebuilds it.
+- **One AI call reads both PDFs** into the template's fields (the fields its ERP map fills, with their screen labels
+  and ERP columns), so both are read the same way. Two checklists that print the same need no AI call.
+- The same value written another way (8.37 = 8.370, case, spaces) is no difference. *Changed* = the team changed it
+  after entry; *Added later* / *Removed later* = only one checklist shows a value. Item lines pair by position.
+- A result made before 13 Dec 2026 (against an Excel) counts as not compared - press Compare again.
+- A job that cannot be compared (no checklist at entry, no latest checklist, AI failure) says why; the others go on.
 
 **How the robot download works** (`app/core/checklist_latest.py`):
 - **ERP entry always comes first.** It runs on the branch's **existing** ERP login and takes a tab only while

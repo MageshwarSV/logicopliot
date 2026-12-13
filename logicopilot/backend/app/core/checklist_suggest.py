@@ -1,11 +1,11 @@
 """Skills from Checklists, step 4 (suggested skills) - the compared jobs of one comparison -> skill suggestions.
 
-Works on step 3's results (app/core/checklist_read.py: what Cargora sent vs what the latest checklist shows).
+Works on step 3's results (app/core/checklist_read.py: the checklist at entry vs the latest checklist).
 Nothing becomes a skill by itself: a person presses "Make draft skill", which adds a DRAFT to the company's
 Skills; testing it, the Tenant Admin's review and the Cargora team's final approval are the normal Skills flow.
 
-  suggested  a JOB-LEVEL field where most compared jobs that show it end with ONE value on the checklist and the
-             team changed what Cargora sent on at least one of them: at least MIN_JOBS jobs and MIN_SHARE of
+  suggested  a JOB-LEVEL field where most compared jobs that show it end with ONE value on the latest checklist and
+             the team changed it after entry (checklist at entry -> latest) on at least one of them: at least MIN_JOBS jobs and MIN_SHARE of
              the jobs that show the field. -> "this field should be <value>", for the comparison's client (or
              the one client every agreeing job is for; else every client of that shipment type).
   held       would be suggested, but every agreeing job went to the ERP within a couple of days - most likely one
@@ -42,8 +42,10 @@ def suggestion_id(template_id: str, field: str, party: str, value: str) -> str:
 def _done_rows(db: Session, batch_id: str) -> list:
     from app.models.checklist_compare import ChecklistBatchJob
 
+    from app.core.checklist_read import current
+
     return [r for r in db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == batch_id).all()
-            if isinstance(r.diff, dict) and r.diff.get("state") == "done" and isinstance(r.after_data, dict)]
+            if current(r) and isinstance(r.after_data, dict)]
 
 
 def _existing(db: Session, tenant_id: str, template_id: str, field: str, party: str, value: str):
@@ -166,9 +168,9 @@ def make_draft(db: Session, batch, suggestion_id_: str, user) -> dict:
     who = item["party"] or f"every client of {item['stream'] or 'this shipment type'}"
     name = (getattr(user, "full_name", None) or getattr(user, "email", None) or "")[:255]
     plain = (f"For {who}, {place['display']} should be {item['value']}. On the latest Live IMPEX checklists of "
-             f"{item['jobs_agree']} of {item['jobs_shown']} compared jobs it was {item['value']}; the team changed what "
-             f"Cargora sent on {item['jobs_changed']} of them (Cargora had sent: {', '.join(item['sent_before'])}).")
-    evidence = "\n".join(f"{e['job']}: Cargora sent {e['sent'] or '(empty)'} -> checklist {e['checklist']}" for e in item["examples"])
+             f"{item['jobs_agree']} of {item['jobs_shown']} compared jobs it was {item['value']}; the team changed it after "
+             f"the job was created on {item['jobs_changed']} of them (the checklist at entry had: {', '.join(item['sent_before'])}).")
+    evidence = "\n".join(f"{e['job']}: checklist at entry {e['sent'] or '(empty)'} -> latest checklist {e['checklist']}" for e in item["examples"])
     note = SkillNote(source=SOURCE, transcript=f"Checklist comparison \"{batch.name}\"\n{evidence}", english=plain,
                      taught_by_id=getattr(user, "id", None), taught_by_name=name)
     db.add(note)
