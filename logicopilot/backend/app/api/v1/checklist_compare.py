@@ -166,6 +166,10 @@ def _compare_out(r: ChecklistBatchJob) -> dict:
     return {"state": state, "error": r.compare_error if state == "failed" else None,
             "at": r.compared_at.isoformat() if r.compared_at else None,
             "counts": d.get("counts") or {}, "fields_read": d.get("fields_read") or 0,
+            # what "Cargora sent" was read from: the Excel uploaded to the ERP (normal), or rebuilt / edited
+            "sent_from": (r.before_data or {}).get("source", "") if isinstance(r.before_data, dict) else "",
+            "sent_file": (r.before_data or {}).get("file") if isinstance(r.before_data, dict) else None,
+            "sent_at": (r.before_data or {}).get("file_at") if isinstance(r.before_data, dict) else None,
             "items": (d.get("items") or []) if state == "done" else []}
 
 

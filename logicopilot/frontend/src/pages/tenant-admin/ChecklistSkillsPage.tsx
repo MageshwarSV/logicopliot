@@ -394,6 +394,9 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
           <Pill tone={n ? "rose" : "emerald"}>{n ? `${n} changed` : "No change"}</Pill>
           {!!c.counts.format && <Pill tone="slate">{c.counts.format} ERP format</Pill>}
           <span className="text-xs text-slate-400">{c.fields_read} fields read · {when(c.at)}</span>
+          <span className="w-full text-xs text-slate-500">Cargora sent: {c.sent_from === "uploaded"
+            ? `the Excel uploaded to Live IMPEX${c.sent_file ? ` (${c.sent_file}${c.sent_at ? `, ${when(c.sent_at)}` : ""})` : ""}`
+            : c.sent_from === "edited" ? "the operator's saved Excel" : c.sent_from === "rebuilt" ? "rebuilt from the job's values (no uploaded Excel kept)" : "—"}</span>
         </span>);
     }
     return r.after || r.latest.status === "done" ? <span className="text-sm text-slate-500">Not compared yet</span>
@@ -406,7 +409,7 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
           <GitCompare className="h-4 w-4" /> Compare {fresh} job{fresh === 1 ? "" : "s"}</Button>} />
       <p className="mb-4 text-sm text-slate-600">
         The AI reads each latest checklist into your template's fields - without seeing what Cargora sent - and Cargora sets it beside
-        what it sent. The same value written another way (8.37 = 8.370) is not a change; a field the checklist does not show is left out.
+        the Excel it uploaded to Live IMPEX. The same value written another way (8.37 = 8.370) is not a change; a field the checklist does not show is left out.
         {b.ready < b.jobs && ` ${b.jobs - b.ready} job${b.jobs - b.ready === 1 ? "" : "s"} still need${b.jobs - b.ready === 1 ? "s" : ""} the latest checklist.`}
       </p>
 

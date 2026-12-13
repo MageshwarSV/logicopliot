@@ -134,9 +134,10 @@ Built so far:
    once a draft is made, and shows every step done when all drafted skills are live.
 
 **How the compare works** (`app/core/checklist_read.py`):
-- **Before** = what Cargora sent, by template field: the learning loop's *sent* snapshot (the operator's saved
-  Excel, else the workbook rebuilt the way the robot's upload builds it). The job is never changed. Needs an
-  Excel-entry template.
+- **Before** = what Cargora sent, by template field: the **Excel the robot uploaded to Live IMPEX** (kept in the
+  job's ERP files at entry; the newest if it was uploaded again), read through the template's ERP map. Only a job
+  without that file falls back to the operator's saved Excel, else the workbook rebuilt from the job's values.
+  Each compared job says which one was used. Never the checklist saved at entry. Needs an Excel-entry template.
 - **After** = the latest checklist (one uploaded by hand wins over the robot's download), read by the AI into the
   same template fields. The AI gets the field names, their screen labels and ERP columns - **never the sent
   values**, so it cannot copy them. One AI call a job (the page images plus their text).
