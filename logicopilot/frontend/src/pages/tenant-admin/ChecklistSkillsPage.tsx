@@ -17,8 +17,8 @@ import { useAuth } from "../../auth/useAuth";
 /** Acquire skills from checklist comparison (manual, Dec 2026). /checklist-skills = the comparisons made;
  *  /checklist-skills/new = pick a shipment type, client, branch and dates, then the jobs; /checklist-skills/:id =
  *  one comparison: upload the latest Live IMPEX checklists (matched to their jobs by the ERP job number on
- *  them), then compare: the AI reads each latest checklist into the template's fields and it is set beside what
- *  Cargora sent (app/core/checklist_read.py). */
+ *  them), then compare: the checklist saved when the job was created against the latest checklist, PDF against
+ *  PDF - one AI read of both into the template's fields (app/core/checklist_read.py). The Excel is never used. */
 
 function errText(e: unknown): string {
   if (axios.isAxiosError(e)) {
@@ -53,7 +53,7 @@ export function ChecklistSkillsPage() {
   const isNew = useLocation().pathname.endsWith("/new");
   return (
     <AppShell title="Acquire Skills from Checklist Comparison" icon={<FileSearch className="h-6 w-6" />}
-      subtitle="Compare what Cargora sent with the final Live IMPEX checklist, and turn repeated corrections into skills.">
+      subtitle="Compare the checklist saved at job entry with the latest Live IMPEX checklist, and turn repeated corrections into skills.">
       {isNew ? <NewComparison /> : batchId ? <BatchView id={batchId} /> : <BatchList />}
     </AppShell>
   );
@@ -83,7 +83,7 @@ function BatchList() {
         <SectionHeading title="Comparisons" actions={<Button onClick={() => navigate("/checklist-skills/new")}><Plus className="h-4 w-4" /> New comparison</Button>} />
         <p className="mb-4 text-sm text-slate-600">
           Pick jobs that are already in Live IMPEX; the robot downloads the latest checklist of each (or upload it by hand), and
-          Cargora shows what the team changed. Corrections that repeat become suggested skills; nothing changes until a person approves.
+          Cargora sets it beside the checklist saved when the job was created - what the team changed. Corrections that repeat become suggested skills; nothing changes until a person approves.
         </p>
         <DataTable columns={columns} rows={rows ?? []} keyFor={(b) => b.id} onRowClick={(b) => navigate(`/checklist-skills/${b.id}`)}
           emptyMessage={rows ? "No comparison yet - press New comparison." : "Loading…"} />
@@ -129,20 +129,25 @@ function NewComparison() {
       navigate(`/checklist-skills/${b.id}`);
     } catch (e) { setError(errText(e)); setBusy(null); }
   }
-  const all = !!jobs?.length && jobs.every((j) => picked.has(j.job_id));
-  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const eligible = (jobs ?? []).filter((j) => j.has_checklist);
+  const all = !!eligible.length && eligible.every((j) => picked.has(j.job_id));
+  const toggle = (id: string) => {
+    if (!eligible.some((j) => j.job_id === id)) return;           // no checklist at entry: cannot be compared
+    setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  };
   const columns: Column<api.CandidateJob>[] = [
     { header: "", headerNode: <input type="checkbox" aria-label="Select every job" className="h-4 w-4 rounded border-slate-300 text-brand-600"
-        checked={all} onChange={() => setPicked(all ? new Set() : new Set((jobs ?? []).map((j) => j.job_id)))} />,
-      render: (j) => <input type="checkbox" aria-label={`Select ${j.erp_job_no}`} className="h-4 w-4 rounded border-slate-300 text-brand-600"
-        checked={picked.has(j.job_id)} onChange={() => toggle(j.job_id)} onClick={(e) => e.stopPropagation()} /> },
+        checked={all} onChange={() => setPicked(all ? new Set() : new Set(eligible.map((j) => j.job_id)))} />,
+      render: (j) => <input type="checkbox" aria-label={`Select ${j.erp_job_no}`} className="h-4 w-4 rounded border-slate-300 text-brand-600 disabled:opacity-40"
+        checked={picked.has(j.job_id)} disabled={!j.has_checklist} onChange={() => toggle(j.job_id)} onClick={(e) => e.stopPropagation()} /> },
     { header: "ERP job no", render: (j) => <span className="font-medium text-ink">{j.erp_job_no}</span> },
     { header: "Cargora job", render: (j) => <span className="text-slate-600">{j.reference}</span> },
     { header: "Client", render: (j) => <span className="block whitespace-normal text-slate-600">{j.client || "—"}</span> },
     { header: "Branch", render: (j) => <span className="text-slate-600">{j.branch || "—"}</span> },
     { header: "Created", render: (j) => <span className="whitespace-nowrap text-slate-600">{day(j.created_at)}</span> },
-    { header: "Before", render: (j) => (j.has_checklist ? <Pill tone="emerald">Checklist saved</Pill>
-      : <span className="text-xs text-slate-500">What Cargora sent</span>) },
+    { header: "Checklist at entry", render: (j) => (j.has_checklist
+      ? <Pill tone="emerald">Saved {when(j.checklist_at)}</Pill>
+      : <span className="text-xs text-rose-600">None - cannot be compared</span>) },
   ];
 
   return (
@@ -178,7 +183,8 @@ function NewComparison() {
           <SectionHeading title={`Jobs in Live IMPEX (${jobs.length})`} actions={
             <Button disabled={!picked.size} isLoading={busy === "create"} onClick={create}>Compare {picked.size} job{picked.size === 1 ? "" : "s"}</Button>} />
           <p className="mb-3 text-sm text-slate-600">
-            Select as many as you like. "Before" is the checklist saved at submission (Get checklist) when there is one, else what Cargora sent to the ERP.
+            Select as many as you like. Each job's checklist saved when it was created in the ERP is compared with its latest checklist;
+            a job without a checklist at entry cannot be selected.
           </p>
           <DataTable columns={columns} rows={jobs} keyFor={(j) => j.job_id} onRowClick={(j) => toggle(j.job_id)}
             emptyMessage="No job in Live IMPEX matches these filters." />
@@ -247,10 +253,10 @@ function BatchView({ id }: { id: string }) {
   const columns: Column<api.BatchJobRow>[] = [
     { header: "ERP job no", render: (r) => <span className="font-medium text-ink">{r.erp_job_no}</span> },
     { header: "Cargora job", render: (r) => <span className="text-slate-600">{r.reference}</span> },
-    { header: "At entry", render: (r) => (r.before_source === "checklist"
+    { header: "Checklist at entry", render: (r) => (r.before_file
       ? <button type="button" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline"
-          onClick={() => run("pdf", () => api.openPdf(`/batches/${id}/jobs/${r.id}/before`))}><FileText className="h-4 w-4" /> Checklist at entry</button>
-      : <span className="text-sm text-slate-500">— (job values)</span>) },
+          onClick={() => run("pdf", () => api.openPdf(`/batches/${id}/jobs/${r.id}/before`))}><FileText className="h-4 w-4" /> Checklist at entry{r.before_at ? ` · ${when(r.before_at)}` : ""}</button>
+      : <span className="text-sm text-rose-600">None saved - cannot be compared</span>) },
     { header: "Latest (robot)", render: latestCell },
     { header: "By hand", render: (r) => (r.after ? (
       <span className="flex items-center gap-2">
@@ -355,13 +361,13 @@ function BatchView({ id }: { id: string }) {
 
 const NATURE: Record<api.CompareItem["nature"], { label: string; tone: "rose" | "slate" | "amber" | "violet" }> = {
   changed: { label: "Changed", tone: "rose" },
-  format: { label: "ERP format", tone: "slate" },
-  added: { label: "Added in ERP", tone: "amber" },
-  missing: { label: "Not on checklist", tone: "violet" },
+  format: { label: "Written another way", tone: "slate" },
+  added: { label: "Added later", tone: "amber" },
+  missing: { label: "Removed later", tone: "violet" },
 };
 
-/** Step 3: compare each job's latest checklist with what Cargora sent - the fields the team changed across
- *  the jobs (what suggested skills will start from), then each job's own differences. */
+/** Step 3: each job's checklist at entry against its latest checklist (PDF against PDF) - the fields the team
+ *  changed across the jobs (what suggested skills will start from), then each job's own differences. */
 function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null; onCompare: (ids?: string[]) => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const rows = b.job_rows ?? [];
@@ -372,7 +378,7 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
   const fieldCols: Column<api.FieldChange>[] = [
     { header: "Field", render: (f) => <span className="font-semibold text-ink">{f.label}{f.sheet ? <span className="ml-1 text-xs font-normal text-slate-500">({f.sheet})</span> : null}</span> },
     { header: "Jobs", render: (f) => <Pill tone={f.jobs > 1 ? "rose" : "slate"}>{f.jobs} of {b.compared}</Pill> },
-    { header: "Cargora sent → checklist", render: (f) => (
+    { header: "At entry → latest checklist", render: (f) => (
       <span className="flex flex-col gap-1">
         {f.examples.map((x) => (
           <span key={`${x.job}-${x.sent}-${x.checklist}`} className="flex flex-wrap items-center gap-1.5 text-sm">
@@ -385,20 +391,19 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
   ];
   const state = (r: api.BatchJobRow) => {
     const c = r.compare;
-    if (c.state === "running") return <span className="inline-flex items-center gap-1.5 text-sm text-brand-700"><Loader2 className="h-4 w-4 animate-spin" /> Reading the checklist…</span>;
+    if (c.state === "running") return <span className="inline-flex items-center gap-1.5 text-sm text-brand-700"><Loader2 className="h-4 w-4 animate-spin" /> Reading both checklists…</span>;
     if (c.state === "failed") return <span className="text-sm text-rose-600">Could not compare: {c.error}</span>;
     if (c.state === "done") {
       const n = (c.counts.changed ?? 0) + (c.counts.added ?? 0) + (c.counts.missing ?? 0);
       return (
         <span className="flex flex-wrap items-center gap-1.5">
-          <Pill tone={n ? "rose" : "emerald"}>{n ? `${n} changed` : "No change"}</Pill>
-          {!!c.counts.format && <Pill tone="slate">{c.counts.format} ERP format</Pill>}
-          <span className="text-xs text-slate-400">{c.fields_read} fields read · {when(c.at)}</span>
-          <span className="w-full text-xs text-slate-500">Cargora sent: {c.sent_from === "uploaded"
-            ? `the Excel uploaded to Live IMPEX${c.sent_file ? ` (${c.sent_file}${c.sent_at ? `, ${when(c.sent_at)}` : ""})` : ""}`
-            : c.sent_from === "edited" ? "the operator's saved Excel" : c.sent_from === "rebuilt" ? "rebuilt from the job's values (no uploaded Excel kept)" : "—"}</span>
+          <Pill tone={n ? "rose" : "emerald"}>{n ? `${n} changed` : c.same ? "Same on both checklists" : "No change"}</Pill>
+          {!!c.counts.format && <Pill tone="slate">{c.counts.format} written another way</Pill>}
+          <span className="text-xs text-slate-400">{c.same ? "" : `${c.fields_read} fields read · `}{when(c.at)}</span>
+          {c.entry_at && <span className="w-full text-xs text-slate-500">Checklist at entry saved {when(c.entry_at)}</span>}
         </span>);
     }
+    if (!r.before_file) return <span className="text-sm text-rose-600">No checklist at entry - cannot be compared</span>;
     return r.after || r.latest.status === "done" ? <span className="text-sm text-slate-500">Not compared yet</span>
       : <span className="text-sm text-slate-400">Needs its latest checklist</span>;
   };
@@ -408,8 +413,9 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
         <Button size="sm" disabled={!fresh} isLoading={busy === "compare"} onClick={() => onCompare()}>
           <GitCompare className="h-4 w-4" /> Compare {fresh} job{fresh === 1 ? "" : "s"}</Button>} />
       <p className="mb-4 text-sm text-slate-600">
-        The AI reads each latest checklist into your template's fields - without seeing what Cargora sent - and Cargora sets it beside
-        the Excel it uploaded to Live IMPEX. The same value written another way (8.37 = 8.370) is not a change; a field the checklist does not show is left out.
+        Each job's checklist saved when it was created in the ERP is set beside its latest checklist - PDF against PDF. The AI reads both
+        in one go into your template's fields; two checklists that print the same need no reading. The same value written another way
+        (8.37 = 8.370) is not a change.
         {b.ready < b.jobs && ` ${b.jobs - b.ready} job${b.jobs - b.ready === 1 ? "" : "s"} still need${b.jobs - b.ready === 1 ? "s" : ""} the latest checklist.`}
       </p>
 
@@ -418,10 +424,10 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
           <h3 className="text-sm font-semibold text-ink">What the team changed ({changes.length} field{changes.length === 1 ? "" : "s"})</h3>
           {changes.length
             ? <DataTable columns={fieldCols} rows={changes} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" />
-            : <EmptyState icon={<CheckCircle2 className="h-6 w-6" />} title="Nothing changed" text="Every field the checklists show matches what Cargora sent." />}
+            : <EmptyState icon={<CheckCircle2 className="h-6 w-6" />} title="Nothing changed" text="Every latest checklist shows what its checklist at entry showed." />}
           {formats.length > 0 && (
             <details className="rounded-xl border border-slate-200 p-3">
-              <summary className="cursor-pointer text-sm font-semibold text-slate-600">Probably the ERP's own way of writing it ({formats.length})</summary>
+              <summary className="cursor-pointer text-sm font-semibold text-slate-600">Same value, written another way ({formats.length})</summary>
               <div className="mt-3"><DataTable columns={fieldCols} rows={formats} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" /></div>
             </details>)}
           <p className="text-xs text-slate-500">A change that repeats across jobs is where a skill can come from - suggested skills are the next step.</p>
@@ -449,7 +455,7 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
                   {r.compare.items.length ? (
                     <table className="w-full text-sm">
                       <thead><tr className="text-left text-xs uppercase tracking-wide text-slate-500">
-                        <th className="py-1.5 pr-3 font-semibold">Field</th><th className="py-1.5 pr-3 font-semibold">Cargora sent</th>
+                        <th className="py-1.5 pr-3 font-semibold">Field</th><th className="py-1.5 pr-3 font-semibold">Checklist at entry</th>
                         <th className="py-1.5 pr-3 font-semibold">Latest checklist</th><th className="py-1.5 font-semibold" /></tr></thead>
                       <tbody>
                         {r.compare.items.map((it) => (
@@ -461,7 +467,7 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
                           </tr>))}
                       </tbody>
                     </table>
-                  ) : <p className="text-sm text-slate-500">Every field the checklist shows matches what Cargora sent.</p>}
+                  ) : <p className="text-sm text-slate-500">The latest checklist shows what the checklist at entry showed.</p>}
                 </div>)}
             </div>);
         })}
@@ -516,8 +522,8 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold text-ink">{x.label} should be <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-800">{x.value}</span></p>
         <p className="mt-1 text-sm text-slate-600">
-          For {x.party || `every client of ${x.stream}`}. On {x.jobs_agree} of {x.jobs_shown} checklists it was {x.value}; the team changed
-          what Cargora sent on {x.jobs_changed} (Cargora had sent: {x.sent_before.join(", ")}).
+          For {x.party || `every client of ${x.stream}`}. On {x.jobs_agree} of {x.jobs_shown} latest checklists it was {x.value}; the team changed
+          it after entry on {x.jobs_changed} (the checklist at entry had: {x.sent_before.join(", ")}).
         </p>
         {held && x.why && <p className="mt-1 text-xs text-amber-700">{x.why}</p>}
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
@@ -541,7 +547,7 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
     <Card className="p-5">
       <SectionHeading title={`Suggested skills${s ? ` (${s.suggested.length})` : ""}`} icon={<Lightbulb />} />
       <p className="mb-4 text-sm text-slate-600">
-        A field becomes a suggestion when most compared jobs end with the same value on the checklist and the team changed what Cargora sent.
+        A field becomes a suggestion when most compared jobs end with the same value on the latest checklist and the team changed it after entry.
         Make draft skill adds it to your Skills as a draft - it is tested, reviewed by your Tenant Admin and approved by the Cargora team
         before it fills any job.
       </p>

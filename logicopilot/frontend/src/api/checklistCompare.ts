@@ -5,15 +5,15 @@ export interface CompareOptions { streams: string[]; clients?: string[]; branche
 export interface CandidateJob {
   job_id: string; reference: string; erp_job_no: string; client: string; branch: string;
   created_at: string | null; status: string;
-  /** A checklist was saved with Get checklist at submission ("Before"); else what Cargora sent is used. */
-  has_checklist: boolean;
+  /** The checklist was saved when the job was created in the ERP (and when). Only such jobs can be compared. */
+  has_checklist: boolean; checklist_at: string | null;
 }
 export interface ChecklistUpload {
   id: string; file_name: string; erp_job_no: string; batch_job_id: string | null;
   matched_by: "auto" | "hand" | ""; uploaded_by: string; uploaded_at: string | null;
 }
-/** One difference: what Cargora sent vs what the latest checklist shows. format = probably the ERP's own way of
- *  writing the same value; changed = the team changed it; added / missing = only one side has a value. */
+/** One difference: the checklist at entry (`sent`) vs the latest checklist (`checklist`). format = probably the same
+ *  value written another way; changed = the team changed it after entry; added / missing = only one side has a value. */
 export interface CompareItem {
   field: string; label: string; sheet: string; line: number | null; sent: string; checklist: string;
   nature: "changed" | "format" | "added" | "missing";
@@ -21,8 +21,8 @@ export interface CompareItem {
 export interface RowCompare {
   state: "" | "running" | "done" | "failed"; error: string | null; at: string | null;
   counts: Partial<Record<CompareItem["nature"], number>>; fields_read: number; items: CompareItem[];
-  /** What "Cargora sent" was read from: the Excel uploaded to the ERP (normal), else rebuilt / edited. */
-  sent_from: "" | "uploaded" | "rebuilt" | "edited"; sent_file: string | null; sent_at: string | null;
+  /** The two checklists print the same (no AI read needed); when the checklist at entry was saved. */
+  same: boolean; entry_at: string | null;
 }
 /** Across the comparison's jobs: a field the team changed (or the ERP wrote its own way), in how many jobs. */
 export interface FieldChange {
@@ -32,6 +32,8 @@ export interface FieldChange {
 export interface BatchJobRow {
   id: string; job_id: string; reference: string; erp_job_no: string;
   before_source: "checklist" | "sent"; before_file: string | null;
+  /** When the checklist at entry was saved (right after the robot created the job). */
+  before_at: string | null;
   after: ChecklistUpload | null; compared_at: string | null; compare: RowCompare;
   /** The latest checklist the robot downloads (its own queue, on the branch login while idle). */
   latest: { status: "" | "waiting" | "running" | "done" | "failed"; reason: string | null; file: string | null;

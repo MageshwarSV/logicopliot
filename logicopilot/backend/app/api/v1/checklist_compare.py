@@ -21,8 +21,8 @@ switch, separate from the Skills page. The suggestions it makes become skills th
   POST   /checklist-compare/batches/{id}/download    the robot downloads the latest checklists (all, or the
                                                      rows given - Retry); app/core/checklist_latest.py
   GET    /checklist-compare/batches/{id}/jobs/{batch_job_id}/latest   the latest checklist the robot downloaded
-  POST   /checklist-compare/batches/{id}/compare     step 3: read each latest checklist and compare it with
-                                                     what Cargora sent (all ready jobs, or the rows given);
+  POST   /checklist-compare/batches/{id}/compare     step 3: compare each job's checklist at entry with its
+                                                     latest checklist, PDF against PDF (all ready jobs, or the rows given);
                                                      runs in the background - app/core/checklist_read.py
   GET    /checklist-compare/batches/{id}/suggestions step 4: suggested skills from the compared jobs
   POST   /checklist-compare/batches/{id}/suggestions/{sid}/draft   make one a DRAFT skill of the company
@@ -112,7 +112,7 @@ def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
     from app.core import checklist_read
 
     rows = db.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
-    states = [(r.diff or {}).get("state") if isinstance(r.diff, dict) else None for r in rows]
+    states = ["done" if checklist_read.current(r) else (r.diff or {}).get("state") if isinstance(r.diff, dict) else None for r in rows]
     out = {"id": b.id, "name": b.name, "stream": b.stream, "client": b.client, "branch": b.branch,
            "date_from": b.date_from.isoformat() if b.date_from else None,
            "date_to": b.date_to.isoformat() if b.date_to else None, "status": b.status,
@@ -129,10 +129,14 @@ def _batch_out(db: Session, b: ChecklistBatch, full: bool = False) -> dict:
     if not full:
         return out
     uploads = {u.id: u for u in db.query(ChecklistUpload).filter(ChecklistUpload.batch_id == b.id).all()}
-    refs = {j.id: j.reference for j in db.query(Job).filter(Job.id.in_([r.job_id for r in rows])).all()} if rows else {}
+    jobs_by = {j.id: j for j in db.query(Job).filter(Job.id.in_([r.job_id for r in rows])).all()} if rows else {}
+    refs = {k: j.reference for k, j in jobs_by.items()}
     out["job_rows"] = sorted(({
         "id": r.id, "job_id": r.job_id, "reference": refs.get(r.job_id, ""), "erp_job_no": r.erp_job_no,
         "before_source": r.before_source, "before_file": r.before_file,
+        # when the checklist at entry was saved (the robot saves it right after it creates the job)
+        "before_at": checklist_read.file_time(core.captured_path(jobs_by.get(r.job_id), r.before_file))
+        if r.before_file and jobs_by.get(r.job_id) is not None and ".." not in r.before_file.split("/") else None,
         "after": _upload_out(uploads[r.upload_id]) if r.upload_id in uploads else None,
         "compared_at": r.compared_at.isoformat() if r.compared_at else None,
         "compare": _compare_out(r),
@@ -163,25 +167,29 @@ def _compare_out(r: ChecklistBatchJob) -> dict:
     state = d.get("state") or ""
     if state == "running" and not checklist_read.is_running(r):
         state = "failed"                         # cut off (a restart) - may be compared again
+    if state == "done" and not checklist_read.current(r):
+        state = ""                               # made the older way (against an Excel): compare again
     return {"state": state, "error": r.compare_error if state == "failed" else None,
             "at": r.compared_at.isoformat() if r.compared_at else None,
             "counts": d.get("counts") or {}, "fields_read": d.get("fields_read") or 0,
-            # what "Cargora sent" was read from: the Excel uploaded to the ERP (normal), or rebuilt / edited
-            "sent_from": (r.before_data or {}).get("source", "") if isinstance(r.before_data, dict) else "",
-            "sent_file": (r.before_data or {}).get("file") if isinstance(r.before_data, dict) else None,
-            "sent_at": (r.before_data or {}).get("file_at") if isinstance(r.before_data, dict) else None,
+            "same": bool(d.get("same")) if state == "done" else False,     # the two checklists print the same
+            "entry_at": (r.before_data or {}).get("file_at") if state == "done" and isinstance(r.before_data, dict) else None,
             "items": (d.get("items") or []) if state == "done" else []}
 
 
 @router.post("/batches")
 def create_batch(payload: BatchIn, db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
-    """A comparison of the selected jobs. Each job's Before is the checklist saved at submission, else what
-    Cargora sent to the ERP."""
+    """A comparison of the selected jobs: each job's checklist saved when it was created in the ERP against its
+    latest checklist. Jobs without a checklist at entry are left out."""
     t = _tenant(db, user)
     picked = db.query(Job).filter(Job.tenant_id == t.id, Job.id.in_(payload.job_ids)).all()
     picked = [j for j in picked if core.erp_job_no(j)]
     if not picked:
         raise HTTPException(status_code=400, detail="None of the selected jobs is in the ERP yet.")
+    # the comparison is checklist at entry against the latest checklist: a job without the first cannot be compared
+    picked = [j for j in picked if core.saved_checklist(j) and core.captured_path(j, core.saved_checklist(j)).exists()]
+    if not picked:
+        raise HTTPException(status_code=400, detail="None of the selected jobs has a checklist saved when it was created in the ERP - they cannot be compared.")
     name = payload.name.strip() or f"{payload.stream}{' · ' + payload.client if payload.client else ''}{' · ' + payload.branch if payload.branch else ''}"
     b = ChecklistBatch(tenant_id=t.id, name=name[:255], stream=payload.stream[:50], client=payload.client[:255],
                        branch=payload.branch[:100], date_from=payload.date_from, date_to=payload.date_to,
@@ -386,9 +394,9 @@ class CompareIn(BaseModel):
 @router.post("/batches/{batch_id}/compare")
 def compare(batch_id: str, background: BackgroundTasks, payload: CompareIn | None = None,
             db: Session = Depends(get_db), user: User = Depends(_user)) -> dict:
-    """Step 3: the AI reads each job's latest checklist into the template's fields and Cargora sets it beside
-    what it sent. Runs in the background (about half a minute a job); the page shows each job as it finishes.
-    Comparing again replaces the earlier result."""
+    """Step 3: each job's checklist at entry against its latest checklist - one AI call reads both PDFs into the
+    template's fields. Runs in the background (about half a minute a job); the page shows each job as it finishes.
+    Comparing again replaces the earlier result. The Excel sheet is never read here."""
     from datetime import datetime, timezone
 
     from app.core import checklist_read
