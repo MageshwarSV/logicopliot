@@ -719,7 +719,7 @@ function LiveTable({ rows, card, onOpenFixed, speaking, onListen, head, busy, on
                   <td className="px-5 py-4 font-semibold text-slate-700 dark:text-slate-200">{n}</td>
                   <td className="max-w-sm py-4 pr-4">
                     <KindChip r={r} />
-                    <button type="button" className="mt-1 block text-left text-base font-bold text-slate-900 hover:text-brand-700 dark:text-slate-50" onClick={toggle}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
+                    <button type="button" className="mt-1 block text-left text-base font-bold text-slate-900 hover:text-brand-700" onClick={toggle}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
                     {what && <p className="text-slate-600 dark:text-slate-300">{what}</p>}
                   </td>
                   <td className="py-4 pr-4">
