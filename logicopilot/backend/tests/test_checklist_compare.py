@@ -464,3 +464,26 @@ def test_one_shipment_is_held_and_a_draft_is_made_once(client, db_session, world
     assert again == {**again, "rule_id": rule.id, "existing": True}
     assert db_session.query(SkillRule).filter(SkillRule.job_field == "Incoterms").count() == 1
     assert client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/nope/draft").status_code == 400
+
+
+def test_step5_a_checklist_draft_goes_through_the_normal_skills_approval(client, db_session, world):
+    """Step 5 is the Skills flow: the draft shows in Skills, is tested, the Tenant Admin sends it to Cargora."""
+    from app.models.skill import SkillRequest
+
+    t, g, _ = world
+    t.skills_customer_access = True
+    make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
+    db_session.commit()
+    b = _compared(db_session, t, g, SPECS)
+    assert login(client, "ta@4s.example.com").status_code == 200
+    sid = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()["suggested"][0]["id"]
+    rule_id = client.post(f"/api/v1/checklist-compare/batches/{b.id}/suggestions/{sid}/draft").json()["rule_id"]
+    mine = client.get("/api/v1/my-skills").json()
+    assert rule_id in str(mine)                                          # listed in Skills
+    assert client.post(f"/api/v1/my-skills/{rule_id}/test").status_code == 200
+    r = client.post(f"/api/v1/my-skills/{rule_id}/submit", json={"note": "from the Juniper checklists"})
+    assert r.status_code == 200, r.text
+    req = db_session.query(SkillRequest).filter(SkillRequest.rule_id == rule_id, SkillRequest.status == "pending").one()
+    assert req.kind == "approve" and req.stage == "cargora"              # waits for the Cargora team's final yes
+    s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
+    assert s["suggested"][0]["skill"]["status"] == "draft"               # live only after Cargora approves
