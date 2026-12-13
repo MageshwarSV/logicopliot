@@ -418,6 +418,83 @@ def test_an_older_excel_result_counts_as_not_compared(db_session, world):
     assert cr.current(row) is True
 
 
+def test_every_page_is_read_split_by_invoice():
+    from app.core import checklist_read as cr
+
+    long_ = ["Invoice 1 / 3 ITEM DETAILS", "ITEM DETAILS more items", "Invoice 2 / 3 ITEM DETAILS", "Invoice 3 / 3 ITEM DETAILS",
+             "ITEM DETAILS", "ITEM DETAILS", "GSTIN Details DUTY Details", "GENERAL DETAILS (continued)",
+             "SUPPORTING DOCUMENTS", "Decl Code Declaration Text"]
+    plan = cr.page_plan(long_)
+    assert plan == {"invoices": [[0, 1], [2], [3, 4, 5]], "shared": [6, 7], "skipped": [8, 9]}
+    parts, split = cr.plan_parts(long_, long_ + ["SUPPORTING DOCUMENTS"])
+    assert split == "invoice" and [(p["invoice"], p["a"], p["first"]) for p in parts] == [
+        (1, [0, 1, 6, 7], True), (2, [2, 6, 7], False), (3, [3, 4, 5, 6, 7], False)]
+    # a short checklist is one part; the supporting documents and declarations are never read
+    short = ["Invoice 1 / 1 ITEM DETAILS", "GSTIN Details GENERAL DETAILS", "SUPPORTING DOCUMENTS DECLARATIONS DETAILS", "Decl Code"]
+    parts, split = cr.plan_parts(short, short)
+    assert split == "" and parts[0]["a"] == [0, 1]
+    # the team added an invoice: page windows instead, still every page
+    parts, split = cr.plan_parts(long_, long_[:3] + long_[2:])
+    assert split == "pages" and sorted(sum((p["a"] for p in parts), [])) == [0, 1, 2, 3, 4, 5, 6, 7]
+
+
+def _pdf_pages(texts: list[str]) -> bytes:
+    import fitz
+
+    doc = fitz.open()
+    for t in texts:
+        doc.new_page().insert_text((50, 72), t)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_read_pair_reads_each_invoice_and_keeps_only_printed_other_changes(tmp_path, monkeypatch):
+    import json
+    import re
+    from types import SimpleNamespace
+
+    import app.core.llm as llm
+    from app.core import checklist_read as cr
+
+    monkeypatch.setattr(cr, "MAX_PAGES", 2)
+    a_pages = ["Invoice 1 / 2 ITEM DETAILS 009/2025 I1", "Invoice 2 / 2 ITEM DETAILS", "DUTY Details BCD 20%"]
+    b_pages = ["Invoice 1 / 2 ITEM DETAILS 009/2025 II490 057/2017 20", "Invoice 2 / 2 ITEM DETAILS", "DUTY Details BCD 10%"]
+    entry, latest = tmp_path / "a.pdf", tmp_path / "b.pdf"
+    entry.write_bytes(_pdf_pages(a_pages))
+    latest.write_bytes(_pdf_pages(b_pages))
+    cat = {"job": [{"field": "Incoterms", "label": "TOI", "column": ""}],
+           "lines": {"ITEMS": {"scope": "line", "fields": [{"field": "IGST_LevyNotn", "label": "IGST Notn", "column": ""}]}}}
+    asked = []
+
+    def fake(**kw):
+        text = kw["messages"][0]["content"][0]["text"]
+        k = int(re.search(r"INVOICE (\d) of", text).group(1))
+        asked.append((k, '"Incoterms"' in text, len(kw["messages"][0]["content"]) - 1))
+        other = [{"section": "Item", "label": "Cus. Notn", "line": "Invoice 1, item 1", "entry": "", "latest": "057/2017 20"},
+                 {"section": "Duty", "label": "BCD rate", "line": "", "entry": "20%", "latest": "10%"},
+                 {"section": "Item", "label": "Invented", "line": "", "entry": "", "latest": "999/2099"}]
+        ans = {"entry": {"job": {"Incoterms": "FOB"}, "lines": {"ITEMS": [{"IGST_LevyNotn": "009/2025 I1" if k == 1 else "009/2025"}]}},
+               "latest": {"job": {"Incoterms": "CIF"}, "lines": {"ITEMS": [{"IGST_LevyNotn": "009/2025 II490" if k == 1 else "009/2025"}]}},
+               "other": other}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(ans)))])
+
+    monkeypatch.setattr(llm, "create_chat_completion_with_retry", fake)
+    first, last = cr.read_pair(entry, latest, cat)
+    # one call per invoice, each with its invoice page + the shared duty page of both checklists; job fields once
+    assert sorted(asked) == [(1, True, 4), (2, False, 4)]
+    assert last["pages"] == {"entry": 3, "latest": 3, "parts": 2, "split": "invoice", "skipped": 0}
+    assert [r["_part"] for r in last["lines"]["ITEMS"]] == [1, 2] and last["job"] == {"Incoterms": "CIF"}
+    # an invented value is dropped; the same other change read in both parts is kept once
+    assert [(o["label"], o["entry"], o["latest"]) for o in last["other"]] == [("Cus. Notn", "", "057/2017 20"), ("BCD rate", "20%", "10%")]
+    items = cr.differences(first, last, cat, by_invoice=True)
+    # lines pair within their invoice: invoice 1's notification changed, invoice 2's did not
+    assert [(i["field"], i["line"], i.get("invoice"), i.get("pos"), i["nature"]) for i in items] == [
+        ("Incoterms", None, None, None, "changed"), ("IGST_LevyNotn", 1, 1, 1, "changed")]
+    other = cr.other_items(last["other"])
+    assert cr.counts(items, other)["other"] == 2
+
+
 # ---- step 4: suggested skills (app/core/checklist_suggest.py) ----
 
 def _compared(db_session, t, g, specs, *, client="", days_apart=5):
@@ -463,6 +540,25 @@ def test_suggests_one_value_the_team_set_and_explains_the_rest(db_session, world
     assert [x["field"] for x in s["never"]] == ["BE Date"]
     assert [x["field"] for x in s["by_hand"]] == ["Exchange Rate"]
     assert s["held"] == []
+
+
+def test_other_changes_are_listed_apart_and_never_become_skills(db_session, world):
+    from app.core import checklist_read as cr
+    from app.core import checklist_suggest as cs
+
+    t, g, _ = world
+    b = _compared(db_session, t, g, SPECS)
+    rows = db_session.query(ChecklistBatchJob).filter(ChecklistBatchJob.batch_id == b.id).all()
+    for r in rows:
+        r.diff = {**r.diff, "other": cr.other_items([
+            {"section": "Item", "label": "Cus. Notn", "line": "Invoice 1, item 1", "entry": "", "latest": "057/2017 20", "amount": False},
+            {"section": "Duty", "label": "BCD Amt", "line": "", "entry": "933877.65", "latest": "461787.50", "amount": True}])}
+    db_session.commit()
+    summary = cr.by_field(rows)
+    assert [(f["label"], f["kind"], f["jobs"]) for f in summary if f["kind"] == "other"] == [("Cus. Notn", "other", 3)]
+    s = cs.suggestions(db_session, b)
+    assert [(x["label"], x["jobs"]) for x in s["not_in_template"]] == [("Cus. Notn", 3)]
+    assert [x["field"] for x in s["suggested"]] == ["Incoterms"]          # calculated amounts and other values: never a skill
 
 
 def test_one_shipment_is_held_and_a_draft_is_made_once(client, db_session, world):

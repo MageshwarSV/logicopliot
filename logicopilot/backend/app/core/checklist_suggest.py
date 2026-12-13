@@ -13,6 +13,8 @@ Skills; testing it, the Tenant Admin's review and the Cargora team's final appro
   never      a fixed date, or a field the company marked "Not for skills" - listed so nobody wonders why.
   by_hand    the team changed it, but to different values per job (or an item line): no one value to teach -
              shown with examples so a person can teach the rule behind it (Skills > Teach).
+  not_in_template  the team changed a value the template does not fill (a duty notification, an SVB reference...):
+             no skill can set it until the field is added to the template - listed with examples.
 
 The same suggestion is never drafted twice: a skill already on that field / value / client shows its status.
 """
@@ -79,13 +81,14 @@ def stage_of(db: Session, rule) -> str:
 
 
 def suggestions(db: Session, batch) -> dict:
-    """The comparison's suggestions: {"suggested", "held", "never", "by_hand", "jobs"} (see the module doc)."""
+    """The comparison's suggestions: {"suggested", "held", "never", "by_hand", "not_in_template", "jobs"} (see the
+    module doc)."""
     from app.core.erp_learning_suggest import looks_like_date, one_shipment, skip_marks, skipped_by
     from app.core.skill_party import client_key, job_party
     from app.models.job import Job
 
     rows = _done_rows(db, batch.id)
-    out: dict = {"suggested": [], "held": [], "never": [], "by_hand": [], "jobs": len(rows)}
+    out: dict = {"suggested": [], "held": [], "never": [], "by_hand": [], "not_in_template": [], "jobs": len(rows)}
     if not rows:
         return out
     jobs = {j.id: j for j in db.query(Job).filter(Job.id.in_([r.job_id for r in rows])).all()}
@@ -146,6 +149,17 @@ def suggestions(db: Session, batch) -> dict:
             out["suggested"].append(item)
     for g in lines.values():
         out["by_hand"].append({**g, "jobs": len(g["jobs"]), "why": "Item lines - the rule behind it needs a person"})
+    others: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        for o in r.diff.get("other") or []:
+            if o.get("amount") or o.get("nature") not in ("changed", "added"):
+                continue                                   # a calculated amount, an ERP format or a removed value
+            g = others.setdefault((o["section"].casefold(), o["label"].casefold()),
+                                  {"label": o["label"], "section": o["section"], "jobs": set(), "examples": []})
+            g["jobs"].add(r.erp_job_no)
+            if len(g["examples"]) < EXAMPLES:
+                g["examples"].append({"job": r.erp_job_no, "line": o.get("line") or "", "sent": o["entry"], "checklist": o["latest"]})
+    out["not_in_template"] = sorted(({**g, "jobs": len(g["jobs"])} for g in others.values()), key=lambda g: (-g["jobs"], g["label"]))
     out["suggested"].sort(key=lambda s: (-s["jobs_agree"], s["label"]))
     out["held"].sort(key=lambda s: (-s["jobs_agree"], s["label"]))
     out["by_hand"].sort(key=lambda s: (-s["jobs"], s["label"]))

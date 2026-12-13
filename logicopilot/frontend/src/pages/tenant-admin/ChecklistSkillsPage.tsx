@@ -352,55 +352,142 @@ function BatchView({ id }: { id: string }) {
 
       <CompareCard b={b} busy={busy} onCompare={(ids) => run(ids ? `cmp-${ids[0]}` : "compare", async () => {
         setB(await api.compareBatch(id, ids));
-        setNotice("Comparing. The AI reads each checklist - about half a minute a job. This page refreshes by itself.");
+        setNotice("Comparing. The AI reads every page of both checklists - about half a minute a job, a few minutes for a long checklist. This page refreshes by itself.");
       })} />
       {b.compared > 0 && <SuggestionsCard id={id} compared={b.compared} comparing={comparing} onProgress={setSkills} />}
     </div>
   );
 }
 
-const NATURE: Record<api.CompareItem["nature"], { label: string; tone: "rose" | "slate" | "amber" | "violet" }> = {
-  changed: { label: "Changed", tone: "rose" },
-  format: { label: "Written another way", tone: "slate" },
-  added: { label: "Added later", tone: "amber" },
-  missing: { label: "Removed later", tone: "violet" },
+/** One colour per kind of difference, used the same way everywhere on this page (legend, counts, rows). */
+type Kind = api.CompareItem["nature"] | "other" | "amount";
+const KIND: Record<Kind, { label: string; tone: "rose" | "slate" | "amber" | "violet" | "brand"; bar: string }> = {
+  changed: { label: "Changed", tone: "rose", bar: "border-l-rose-400" },
+  added: { label: "Added later", tone: "amber", bar: "border-l-amber-400" },
+  missing: { label: "Removed later", tone: "violet", bar: "border-l-violet-400" },
+  other: { label: "Not in your template", tone: "brand", bar: "border-l-brand-400" },
+  format: { label: "Written another way", tone: "slate", bar: "border-l-slate-300" },
+  amount: { label: "Follows from a change", tone: "slate", bar: "border-l-slate-200" },
 };
+const KIND_ORDER: Exclude<Kind, "amount">[] = ["changed", "added", "missing", "other", "format"];
 
-/** Step 3: each job's checklist at entry against its latest checklist (PDF against PDF) - the fields the team
- *  changed across the jobs (what suggested skills will start from), then each job's own differences. */
+function Legend() {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+      {KIND_ORDER.map((k) => <Pill key={k} tone={KIND[k].tone}>{KIND[k].label}</Pill>)}
+    </div>);
+}
+
+/** At entry -> latest, coloured by what happened: the old value struck through when it was changed or removed,
+ *  the new one in green when it was changed or added. */
+function Values({ sent, latest, kind }: { sent: string; latest: string; kind: Kind }) {
+  const gone = kind === "changed" || kind === "missing" || kind === "amount";
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-sm">
+      <span className={`whitespace-pre-line rounded px-1.5 py-0.5 ${sent ? "bg-slate-100 text-slate-600" : "text-slate-400"} ${gone && sent ? "line-through decoration-rose-400" : ""}`}>{sent || "(empty)"}</span>
+      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+      <span className={`whitespace-pre-line rounded px-1.5 py-0.5 ${latest ? (kind === "format" || kind === "amount" ? "bg-slate-100 text-slate-700" : "bg-emerald-50 font-medium text-emerald-800") : "text-slate-400"}`}>{latest || "(empty)"}</span>
+    </span>);
+}
+
+/** Where a field's line sits, under its group heading: "item 3" inside an invoice (read invoice by invoice), else "line 3". */
+function lineLabel(it: api.CompareItem): string {
+  if (!it.line) return "";
+  if (it.invoice) return it.sheet.toUpperCase().startsWith("INVOICE") ? "" : `item ${it.pos}`;
+  return `line ${it.line}`;
+}
+
+/** Each job's differences, grouped Job / Invoice k, a colour bar per kind; then what the template does not fill. */
+function JobDifferences({ c }: { c: api.RowCompare }) {
+  const groups = new Map<string, api.CompareItem[]>();
+  for (const it of c.items) {
+    const g = !it.sheet ? "Job" : it.invoice ? `Invoice ${it.invoice}` : it.sheet;
+    groups.set(g, [...(groups.get(g) ?? []), it]);
+  }
+  const values = c.other.filter((o) => !o.amount);
+  const amounts = c.other.filter((o) => o.amount);
+  const row = (key: string, kind: Kind, label: string, where: string, sent: string, latest: string) => (
+    <div key={key} className={`grid grid-cols-1 gap-1 border-l-4 py-1.5 pl-3 md:grid-cols-[16rem_1fr_auto] md:items-center md:gap-3 ${KIND[kind].bar}`}>
+      <span className="text-sm font-medium text-ink">{label}{where && <span className="ml-1.5 text-xs font-normal text-slate-500">{where}</span>}</span>
+      <Values sent={sent} latest={latest} kind={kind} />
+      <Pill tone={KIND[kind].tone}>{KIND[kind].label}</Pill>
+    </div>);
+  if (!c.items.length && !c.other.length) return <p className="text-sm text-slate-500">The latest checklist shows what the checklist at entry showed.</p>;
+  return (
+    <div className="flex flex-col gap-4">
+      {[...groups.entries()].map(([g, items]) => (
+        <div key={g}>
+          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{g}</h4>
+          <div className="flex flex-col gap-1">
+            {items.map((it) => row(`${it.sheet}|${it.line}|${it.field}`, it.nature, it.label, g === "Job" ? "" : lineLabel(it), it.sent, it.checklist))}
+          </div>
+        </div>))}
+      {values.length > 0 && (
+        <div className="rounded-xl bg-brand-50 p-3">
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-brand-700">Not in your template ({values.length})</h4>
+          <p className="mb-2 text-xs text-slate-600">The team changed these, but Cargora does not fill them yet. Add the field to the template to learn a skill from it.</p>
+          <div className="flex flex-col gap-1">
+            {values.map((o, i) => row(`o${i}`, o.nature === "format" ? "format" : "other", o.label, [o.section, o.line].filter(Boolean).join(" · "), o.entry, o.latest))}
+          </div>
+        </div>)}
+      {amounts.length > 0 && (
+        <details className="rounded-xl border border-slate-200 p-3">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-600">Duty amounts and totals that follow from the changes above ({amounts.length})</summary>
+          <div className="mt-2 flex flex-col gap-1">
+            {amounts.map((o, i) => row(`a${i}`, "amount", o.label, [o.section, o.line].filter(Boolean).join(" · "), o.entry, o.latest))}
+          </div>
+        </details>)}
+    </div>);
+}
+
+/** Step 3: each job's checklist at entry against its latest checklist (PDF against PDF, every page) - the fields the
+ *  team changed across the jobs (what suggested skills will start from), then each job's own differences. */
 function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null; onCompare: (ids?: string[]) => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const rows = b.job_rows ?? [];
   const ready = rows.filter((r) => (r.after || r.latest.status === "done") && r.compare.state !== "running");
   const fresh = ready.filter((r) => r.compare.state === "" || r.compare.state === "failed").length;
   const changes = (b.by_field ?? []).filter((f) => f.kind === "change");
+  const others = (b.by_field ?? []).filter((f) => f.kind === "other");
   const formats = (b.by_field ?? []).filter((f) => f.kind === "format");
-  const fieldCols: Column<api.FieldChange>[] = [
-    { header: "Field", render: (f) => <span className="font-semibold text-ink">{f.label}{f.sheet ? <span className="ml-1 text-xs font-normal text-slate-500">({f.sheet})</span> : null}</span> },
-    { header: "Jobs", render: (f) => <Pill tone={f.jobs > 1 ? "rose" : "slate"}>{f.jobs} of {b.compared}</Pill> },
+  const fieldCols = (kind: Kind): Column<api.FieldChange>[] => [
+    { header: "Field", render: (f) => (
+      <span className={`block border-l-4 pl-2 font-semibold text-ink ${KIND[kind].bar}`}>{f.label}
+        {f.sheet ? <span className="ml-1 text-xs font-normal text-slate-500">({f.sheet})</span> : null}</span>) },
+    { header: "Jobs", render: (f) => (
+      <Pill tone={kind === "format" ? "slate" : f.jobs === b.compared && f.jobs > 1 ? KIND[kind].tone : f.jobs > 1 ? "amber" : "slate"}>
+        {f.jobs === b.compared && f.jobs > 1 ? `Every job (${f.jobs})` : `${f.jobs} of ${b.compared}`}</Pill>) },
     { header: "At entry → latest checklist", render: (f) => (
       <span className="flex flex-col gap-1">
         {f.examples.map((x) => (
-          <span key={`${x.job}-${x.sent}-${x.checklist}`} className="flex flex-wrap items-center gap-1.5 text-sm">
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">{x.sent || "(empty)"}</span>
-            <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-            <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800">{x.checklist || "(empty)"}</span>
+          <span key={`${x.job}-${x.sent}-${x.checklist}`} className="flex flex-wrap items-center gap-1.5">
+            <Values sent={x.sent} latest={x.checklist} kind={kind === "format" ? "format" : !x.sent ? "added" : !x.checklist ? "missing" : "changed"} />
             <span className="text-xs text-slate-400">{x.job}</span>
           </span>))}
       </span>) },
   ];
+  const coverage = (c: api.RowCompare) => {
+    const p = c.pages;
+    if (!p?.entry) return null;
+    const how = p.split === "invoice" ? ` · read invoice by invoice (${p.parts})` : p.split === "pages" ? ` · read in ${p.parts} page groups` : "";
+    return <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" /> All pages read: {p.entry} at entry, {p.latest} latest{how}</span>;
+  };
   const state = (r: api.BatchJobRow) => {
     const c = r.compare;
-    if (c.state === "running") return <span className="inline-flex items-center gap-1.5 text-sm text-brand-700"><Loader2 className="h-4 w-4 animate-spin" /> Reading both checklists…</span>;
+    if (c.state === "running") return <span className="inline-flex items-center gap-1.5 text-sm text-brand-700"><Loader2 className="h-4 w-4 animate-spin" /> Reading both checklists, every page…</span>;
     if (c.state === "failed") return <span className="text-sm text-rose-600">Could not compare: {c.error}</span>;
     if (c.state === "done") {
-      const n = (c.counts.changed ?? 0) + (c.counts.added ?? 0) + (c.counts.missing ?? 0);
+      const shown = KIND_ORDER.filter((k) => (c.counts[k] ?? 0) > 0);
       return (
         <span className="flex flex-wrap items-center gap-1.5">
-          <Pill tone={n ? "rose" : "emerald"}>{n ? `${n} changed` : c.same ? "Same on both checklists" : "No change"}</Pill>
-          {!!c.counts.format && <Pill tone="slate">{c.counts.format} written another way</Pill>}
+          {shown.length
+            ? shown.map((k) => <Pill key={k} tone={KIND[k].tone}>{c.counts[k]} {KIND[k].label.toLowerCase()}</Pill>)
+            : <Pill tone="emerald">{c.same ? "Same on both checklists" : "No change"}</Pill>}
           <span className="text-xs text-slate-400">{c.same ? "" : `${c.fields_read} fields read · `}{when(c.at)}</span>
-          {c.entry_at && <span className="w-full text-xs text-slate-500">Checklist at entry saved {when(c.entry_at)}</span>}
+          <span className="flex w-full flex-wrap gap-x-4 gap-y-0.5">
+            {c.entry_at && <span className="text-xs text-slate-500">Checklist at entry saved {when(c.entry_at)}</span>}
+            {coverage(c)}
+          </span>
         </span>);
     }
     if (!r.before_file) return <span className="text-sm text-rose-600">No checklist at entry - cannot be compared</span>;
@@ -412,25 +499,32 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
       <SectionHeading title={`Compare (${b.compared} of ${b.jobs})`} icon={<GitCompare />} actions={
         <Button size="sm" disabled={!fresh} isLoading={busy === "compare"} onClick={() => onCompare()}>
           <GitCompare className="h-4 w-4" /> Compare {fresh} job{fresh === 1 ? "" : "s"}</Button>} />
-      <p className="mb-4 text-sm text-slate-600">
-        Each job's checklist saved when it was created in the ERP is set beside its latest checklist - PDF against PDF. The AI reads both
-        in one go into your template's fields; two checklists that print the same need no reading. The same value written another way
-        (8.37 = 8.370) is not a change.
+      <p className="mb-3 text-sm text-slate-600">
+        Each job's checklist saved when it was created in the ERP is set beside its latest checklist - PDF against PDF, every page (a long
+        checklist invoice by invoice). The AI reads both into your template's fields, and also lists anything else the team changed that
+        your template does not fill. The same value written another way (8.37 = 8.370) is not a change.
         {b.ready < b.jobs && ` ${b.jobs - b.ready} job${b.jobs - b.ready === 1 ? "" : "s"} still need${b.jobs - b.ready === 1 ? "s" : ""} the latest checklist.`}
       </p>
+      <div className="mb-4"><Legend /></div>
 
       {b.compared > 0 && (
         <div className="mb-5 flex flex-col gap-3">
           <h3 className="text-sm font-semibold text-ink">What the team changed ({changes.length} field{changes.length === 1 ? "" : "s"})</h3>
           {changes.length
-            ? <DataTable columns={fieldCols} rows={changes} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" />
+            ? <DataTable columns={fieldCols("changed")} rows={changes} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" />
             : <EmptyState icon={<CheckCircle2 className="h-6 w-6" />} title="Nothing changed" text="Every latest checklist shows what its checklist at entry showed." />}
+          {others.length > 0 && (
+            <>
+              <h3 className="mt-2 text-sm font-semibold text-ink">Changed, but not in your template ({others.length})</h3>
+              <p className="-mt-2 text-xs text-slate-500">Cargora does not fill these yet. Add the field to the template, and the next comparison can suggest a skill for it.</p>
+              <DataTable columns={fieldCols("other")} rows={others} keyFor={(f) => `${f.sheet}|${f.label}`} emptyMessage="" />
+            </>)}
           {formats.length > 0 && (
             <details className="rounded-xl border border-slate-200 p-3">
               <summary className="cursor-pointer text-sm font-semibold text-slate-600">Same value, written another way ({formats.length})</summary>
-              <div className="mt-3"><DataTable columns={fieldCols} rows={formats} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" /></div>
+              <div className="mt-3"><DataTable columns={fieldCols("format")} rows={formats} keyFor={(f) => `${f.sheet}|${f.field}`} emptyMessage="" /></div>
             </details>)}
-          <p className="text-xs text-slate-500">A change that repeats across jobs is where a skill can come from - suggested skills are the next step.</p>
+          <p className="text-xs text-slate-500">A change on every job is where a skill most likely comes from - suggested skills are the next step.</p>
         </div>
       )}
 
@@ -450,25 +544,7 @@ function CompareCard({ b, busy, onCompare }: { b: api.Batch; busy: string | null
                   <Button size="sm" variant="ghost" isLoading={busy === `cmp-${r.id}`} onClick={() => onCompare([r.id])}>
                     <RotateCcw className="h-4 w-4" /> Compare again</Button>)}
               </div>
-              {isOpen && (
-                <div className="px-4 pb-3">
-                  {r.compare.items.length ? (
-                    <table className="w-full text-sm">
-                      <thead><tr className="text-left text-xs uppercase tracking-wide text-slate-500">
-                        <th className="py-1.5 pr-3 font-semibold">Field</th><th className="py-1.5 pr-3 font-semibold">Checklist at entry</th>
-                        <th className="py-1.5 pr-3 font-semibold">Latest checklist</th><th className="py-1.5 font-semibold" /></tr></thead>
-                      <tbody>
-                        {r.compare.items.map((it) => (
-                          <tr key={`${it.sheet}|${it.line}|${it.field}`} className="border-t border-slate-100 align-top">
-                            <td className="py-1.5 pr-3 font-medium text-ink">{it.label}{it.line ? <span className="ml-1 text-xs text-slate-500">line {it.line}</span> : null}</td>
-                            <td className="py-1.5 pr-3 text-slate-600">{it.sent || "—"}</td>
-                            <td className="py-1.5 pr-3 font-medium text-ink">{it.checklist || "—"}</td>
-                            <td className="py-1.5"><Pill tone={NATURE[it.nature].tone}>{NATURE[it.nature].label}</Pill></td>
-                          </tr>))}
-                      </tbody>
-                    </table>
-                  ) : <p className="text-sm text-slate-500">The latest checklist shows what the checklist at entry showed.</p>}
-                </div>)}
+              {isOpen && <div className="px-4 pb-4"><JobDifferences c={r.compare} /></div>}
             </div>);
         })}
       </div>
@@ -579,6 +655,23 @@ function SuggestionsCard({ id, compared, comparing, onProgress }: { id: string; 
                     </div>
                   </div>))}
                 <p className="text-xs text-slate-500">These need a person: teach the rule behind them in Skills &gt; Teach.</p>
+              </div>
+            </details>)}
+          {!!s.not_in_template?.length && (
+            <details className="rounded-xl border border-brand-100 bg-brand-50 p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-brand-700">Changed, but not in your template ({s.not_in_template.length})</summary>
+              <div className="mt-3 flex flex-col gap-2">
+                {s.not_in_template.map((h) => (
+                  <div key={`${h.section}|${h.label}`} className="border-t border-brand-100 pt-2 text-sm first:border-t-0 first:pt-0">
+                    <p className="font-medium text-ink">{h.label}{h.section ? <span className="ml-1 text-xs text-slate-500">({h.section})</span> : null}
+                      <span className="ml-2 text-xs font-normal text-slate-500">{h.jobs} job{h.jobs === 1 ? "" : "s"}</span></p>
+                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                      {h.examples.map((e, i) => (
+                        <span key={`${e.job}-${i}`} className="flex items-center gap-1.5 text-xs text-slate-500">{e.job}{e.line ? ` · ${e.line}` : ""}:
+                          <span className="text-slate-700">{e.sent || "(empty)"}</span><ArrowRight className="h-3 w-3" /><span className="font-medium text-ink">{e.checklist || "(empty)"}</span></span>))}
+                    </div>
+                  </div>))}
+                <p className="text-xs text-slate-500">Cargora does not fill these fields yet - add them to the template first; then a comparison can suggest a skill.</p>
               </div>
             </details>)}
           {s.never.length > 0 && (
