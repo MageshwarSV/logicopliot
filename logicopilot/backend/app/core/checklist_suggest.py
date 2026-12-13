@@ -11,6 +11,9 @@ Skills; testing it, the Tenant Admin's review and the Cargora team's final appro
   held       would be suggested, but every agreeing job went to the ERP within a couple of days - most likely one
              flight / vessel, so the shared value may be a coincidence. A person may still make the draft.
   never      a fixed date, or a field the company marked "Not for skills" - listed so nobody wonders why.
+  job value on invoice lines  a value Cargora keeps once per job but the checklist prints on each invoice (the
+             insurance rate) is treated like a job-level field when every invoice of a job shows the same value
+             (a percent sign is dropped when Cargora keeps the value without one).
   by_hand    the team changed it, but to different values per job (or an item line): no one value to teach -
              shown with examples so a person can teach the rule behind it (Skills > Teach).
   not_in_template  the team changed a value the template does not fill (a duty notification, an SVB reference...):
@@ -80,6 +83,43 @@ def stage_of(db: Session, rule) -> str:
     return "sent_back" if last.status == "rejected" else "draft"
 
 
+MIXED = object()        # the invoices of one job show different values
+
+
+def _job_values_on_lines(db: Session, group_ids: set) -> set[str]:
+    """Fields Cargora keeps ONCE per job (a job-level custom field) that a checklist may print on each invoice line."""
+    from app.models.custom_field import CustomField
+
+    if not group_ids:
+        return set()
+    return {n for (n,) in db.query(CustomField.label_name).filter(
+        CustomField.group_id.in_(group_ids), CustomField.multi_value_from_document.is_(False)).all()}
+
+
+def _value_of(data: dict | None, field: str):
+    """A field's one value on a checklist read: the job value, else the value every line shows (MIXED when the
+    lines disagree, None when no line shows it)."""
+    data = data or {}
+    v = (data.get("job") or {}).get(field)
+    if v is not None:
+        return v
+    seen = {str(r.get(field)).strip() for rows in (data.get("lines") or {}).values() if isinstance(rows, list)
+            for r in rows if isinstance(r, dict) and r.get(field) is not None}
+    return None if not seen else seen.pop() if len(seen) == 1 else MIXED
+
+
+def _as_cargora_keeps(db: Session, job_id: str, field: str, value: str) -> str:
+    """"0.0007%" -> "0.0007" when Cargora keeps the field without a percent sign (the checklist prints one)."""
+    from app.models.job import JobFieldValue
+
+    if not value.endswith("%"):
+        return value
+    fv = (db.query(JobFieldValue).filter(JobFieldValue.job_id == job_id, JobFieldValue.label_name == field)
+          .order_by(JobFieldValue.row_index.is_(None).desc()).first())
+    own = str((fv.corrected_value if fv is not None and fv.corrected_value is not None else fv.extracted_value if fv is not None else "") or "")
+    return value if own.strip().endswith("%") else value[:-1].strip()
+
+
 def suggestions(db: Session, batch) -> dict:
     """The comparison's suggestions: {"suggested", "held", "never", "by_hand", "not_in_template", "jobs"} (see the
     module doc)."""
@@ -98,10 +138,15 @@ def suggestions(db: Session, batch) -> dict:
     # every job-level field the team changed somewhere, and every line field (taught by hand)
     changed: dict[str, dict] = {}
     lines: dict[tuple[str, str], dict] = {}
+    on_lines = _job_values_on_lines(db, {jobs[r.job_id].group_id for r in rows if r.job_id in jobs})
     for r in rows:
         for it in r.diff.get("items") or []:
             if it["nature"] not in ("changed", "added"):
                 continue                                   # an ERP format or a value the checklist leaves out
+            if it["sheet"] and it["field"] in on_lines:
+                if _value_of(r.after_data, it["field"]) not in (None, MIXED):
+                    changed.setdefault(it["field"], {"label": it["label"], "rows": {}})["rows"].setdefault(r.id, it)
+                continue
             if it["sheet"]:
                 g = lines.setdefault((it["sheet"], it["field"]), {"field": it["field"], "label": it["label"], "sheet": it["sheet"],
                                                                 "jobs": set(), "examples": []})
@@ -112,14 +157,13 @@ def suggestions(db: Session, batch) -> dict:
             changed.setdefault(it["field"], {"label": it["label"], "rows": {}})["rows"][r.id] = it
 
     for field, info in changed.items():
-        shown = [(r, str(r.after_data["job"].get(field))) for r in rows
-                 if (r.after_data.get("job") or {}).get(field) is not None]
+        shown = [(r, str(v)) for r in rows if (v := _value_of(r.after_data, field)) not in (None, MIXED)]
         if not shown:
             continue
         counts = Counter(_key(v) for _r, v in shown)
         top, n = counts.most_common(1)[0]
         agree = [(r, v) for r, v in shown if _key(v) == top]
-        value = Counter(v for _r, v in agree).most_common(1)[0][0]
+        value = _as_cargora_keeps(db, agree[0][0].job_id, field, Counter(v for _r, v in agree).most_common(1)[0][0])
         fixed = [r for r, _v in agree if r.id in info["rows"]]      # agreeing jobs where the team changed it
         share = n / len(shown)
         examples = [{"job": r.erp_job_no, "sent": info["rows"][r.id]["sent"], "checklist": info["rows"][r.id]["checklist"]}

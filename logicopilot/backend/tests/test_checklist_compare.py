@@ -561,6 +561,41 @@ def test_other_changes_are_listed_apart_and_never_become_skills(db_session, worl
     assert [x["field"] for x in s["suggested"]] == ["Incoterms"]          # calculated amounts and other values: never a skill
 
 
+def test_a_job_value_printed_on_each_invoice_is_suggested_like_a_job_field(db_session, world):
+    """The insurance rate: one value per job in Cargora (a custom field), printed on every invoice of the checklist."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.core import checklist_read as cr
+    from app.core import checklist_suggest as cs
+    from app.models.checklist_compare import ChecklistBatch
+    from app.models.custom_field import CustomField
+
+    t, g, _ = world
+    db_session.add(CustomField(tenant_id=t.id, group_id=g.id, label_name="insurance_percentage", kind="hardcoded",
+                               hardcoded_value="1.125"))
+    b = ChecklistBatch(tenant_id=t.id, name="Air Import · Nokia", stream="Air Import", client="NOKIA", status="compared")
+    db_session.add(b)
+    db_session.flush()
+    cat = {"job": [], "lines": {"INVOICES": {"scope": "invoice", "fields": [{"field": "insurance_percentage", "label": "Insurance Rate (%)", "column": ""}]}}}
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for i, latest in enumerate((["0.03%", "0.03%"], ["0.03%"], ["0.03%"], ["0.03%", "0.5%"])):
+        j = Job(tenant_id=t.id, group_id=g.id, reference=f"MAA/AI/3{i}", status="completed",
+                erp_captured={"ERP_Job_No": {"value": f"MAA/AI/3{i}"}}, erp_submitted_at=start + timedelta(days=5 * i))
+        db_session.add(j)
+        db_session.flush()
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="insurance_percentage", extracted_value="1.125"))
+        entry = cr.clean_read({"lines": {"INVOICES": [{"insurance_percentage": "1.125%"} for _ in latest]}}, cat)
+        read = cr.clean_read({"lines": {"INVOICES": [{"insurance_percentage": v} for v in latest]}}, cat)
+        items = cr.differences(entry, read, cat)
+        db_session.add(ChecklistBatchJob(batch_id=b.id, job_id=j.id, erp_job_no=j.reference, before_data={**entry, "source": cr.SOURCE},
+                                         after_data=read, diff={"state": "done", "items": items, "counts": cr.counts(items)}))
+    db_session.commit()
+    s = cs.suggestions(db_session, b)
+    # 3 jobs show 0.03% on every invoice (the 4th mixes two rates and is left out); Cargora keeps it without the % sign
+    assert [(x["field"], x["value"], x["jobs_agree"], x["jobs_shown"]) for x in s["suggested"]] == [("insurance_percentage", "0.03", 3, 3)]
+    assert not [x for x in s["by_hand"] if x["field"] == "insurance_percentage"]
+
+
 def test_one_shipment_is_held_and_a_draft_is_made_once(client, db_session, world):
     from app.models.skill import SkillNote, SkillRule
 
