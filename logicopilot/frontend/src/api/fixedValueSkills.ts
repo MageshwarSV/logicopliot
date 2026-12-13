@@ -28,7 +28,7 @@ export interface FixedValueSkill {
   mode: Mode;
   note: string;
   status: "draft" | "live" | "stopped";
-  /** The SaaS Admin's final approval: "" (draft), pending, confirmed, stopped. */
+  /** "stopped" = Cargora stopped it. (pending / confirmed: the SaaS Admin's final approval, removed 13 Dec 2026.) */
   review: "" | "pending" | "confirmed" | "stopped";
   created_by: string;
   approved_by: string;
@@ -105,13 +105,29 @@ export async function editSkill(id: string, body: SkillInput) {
   return data;
 }
 
-export async function act(id: string, action: "approve" | "stop" | "confirm", note = "") {
+export async function act(id: string, action: "approve" | "stop", note = "") {
   const { data } = await apiClient.post<{ id: string; jobs_updated?: number }>(`${BASE}/${id}/${action}`, { note });
   return data;
 }
 
 export async function deleteSkill(id: string) {
   const { data } = await apiClient.delete<{ id: string; jobs_updated: number }>(`${BASE}/${id}`);
+  return data;
+}
+
+/** A Skills draft made from a checklist comparison before 13 Dec 2026, to move to Fixed value skills. */
+export interface OldDraft {
+  id: string; title: string; field: string; field_display: string; client: string; value: string;
+  template: string; status: string; created_at: string | null;
+}
+
+export async function listOldDrafts(tenant_id?: string) {
+  const { data } = await apiClient.get<{ drafts: OldDraft[] }>(`${BASE}/old-checklist-drafts`, { params: { tenant_id } });
+  return data;
+}
+
+export async function moveOldDraft(ruleId: string) {
+  const { data } = await apiClient.post<{ id: string; existing: boolean }>(`${BASE}/old-checklist-drafts/${ruleId}/move`);
   return data;
 }
 

@@ -98,10 +98,11 @@ export interface SkillSuggestion {
   id: string; field: string; label: string; value: string; party: string; template_id: string; stream: string; branch: string;
   jobs_agree: number; jobs_shown: number; jobs_changed: number; sent_before: string[];
   examples: { job: string; sent: string; checklist: string }[];
-  /** A skill already made for it (its status in Skills), or null. */
-  skill: { id: string; status: string; title: string;
-    /** Where it stands in the Skills approval (step 5). */
-    stage: "draft" | "company" | "cargora" | "sent_back" | "approved" | "paused" | "retired" } | null;
+  /** The skill already made for it, or null: a fixed value skill ("fixed", since 13 Dec 2026), or an old Skills
+   *  draft made before that ("rule" - "movable" when it can still move to Fixed value skills). */
+  skill: { id: string; status: string; title: string; kind: "fixed" | "rule"; movable?: boolean;
+    /** Where it stands (step 5). */
+    stage: "draft" | "company" | "cargora" | "sent_back" | "approved" | "paused" | "retired" | "stopped" } | null;
   why?: string;
 }
 export interface ByHand { field: string; label: string; sheet: string; jobs: number; why: string;
@@ -116,7 +117,7 @@ export interface Suggestions {
 }
 export const getSuggestions = (id: string) => apiClient.get<Suggestions>(`${B}/batches/${id}/suggestions`).then((r) => r.data);
 export const makeDraft = (id: string, sid: string) =>
-  apiClient.post<{ rule_id: string; existing: boolean; suggestions: Suggestions }>(`${B}/batches/${id}/suggestions/${sid}/draft`).then((r) => r.data);
+  apiClient.post<{ skill_id: string; kind: "fixed" | "rule"; existing: boolean; suggestions: Suggestions }>(`${B}/batches/${id}/suggestions/${sid}/draft`).then((r) => r.data);
 
 /** Open a PDF of the comparison in a new tab (the session cookie goes with the request). */
 export async function openPdf(path: string) {

@@ -4,7 +4,7 @@ category: modules
 module: skill-studio
 owner: Senthil
 status: draft
-summary: A fixed value skill puts one agreed value into a field, an item-line field, an ERP Excel column or an ERP-screen field for every job it covers. Suggestions come from the checklist comparisons. You can set it for all customers, a customer, a Shipment Type, Import or Export, a branch or a client. Only approved skills are used. The most specific skill wins, and an operator's correction always wins.
+summary: A fixed value skill puts one agreed value into a field, an item-line field, an ERP Excel column or an ERP-screen field for every job it covers. Suggestions come from the checklist comparisons. You can set it for all customers, a customer, a Shipment Type, Import or Export, a branch or a client. A Manager or Tenant Admin approves - live at once, no Cargora approval. The most specific skill wins, and an operator's correction always wins.
 ---
 # Fixed value skills
 
@@ -14,8 +14,10 @@ loading is always INMAA for this client" and "IGST_LevyNotn is always 50/2017 fo
 at Chennai". A fixed value skill writes that knowledge down once. Cargora then fills the value
 on every job the skill covers, so nobody types it again.
 
-Find it in Master Data > **Fixed value skills** (Tenant Admin and Manager) and in Super Admin >
-Platform Master Data > **Fixed value skills**.
+Find it in **Skills > Fixed values > Fixed value skills** (Tenant Admin and Manager; *Suggestions* is
+the second item) and in **Skill Studio > Skills > Fixed value skills** (SaaS Admin, every customer).
+It moved there from Master Data on 13 Dec 2026; the old links open the new place. It works whether
+or not the rest of Skills is switched on for the customer.
 
 ## Where a skill applies
 A skill is set for one of these, from widest to narrowest:
@@ -62,10 +64,11 @@ Every picker is **type to search**: Branch, Client (with its job count), Field a
   read from the documents.
 
 ## Approval
-1. A Tenant Admin or Manager creates the skill, then approves it. **The skill is live at once.**
-2. The skill then waits for the SaaS Admin's final approval, on the tab "Waiting for final
-   approval". The SaaS Admin either confirms it or stops it.
-3. Once the SaaS Admin has stopped a skill, the customer cannot edit it or approve it again.
+1. A Tenant Admin or Manager creates the skill (or makes it from a checklist suggestion), then
+   approves it. **The skill is live at once.** There is no Cargora approval after it (removed
+   13 Dec 2026).
+2. The SaaS Admin can still stop any skill. Once the SaaS Admin has stopped a skill, the customer
+   cannot edit it or approve it again.
 
 ## Delete
 The bin icon in Actions deletes a skill for good, after a "Delete this skill?" check that shows
@@ -74,7 +77,7 @@ value from the documents; sent jobs are not changed. A deleted skill cannot be b
 it again. Its History is kept with a "deleted" line (who and what it was). A skill for every
 customer can only be deleted by Cargora.
 
-Every change is kept in the skill's **History**: created, edited, approved, confirmed, stopped, deleted,
+Every change is kept in the skill's **History**: created, edited, approved, stopped, deleted (older skills may also show "Final approval by Cargora"),
 with who did it and the value before and after.
 
 ## Excel download and upload
@@ -94,3 +97,14 @@ shows the jobs and any other values seen.
 
 A value that a live or draft skill already sets is not suggested again. The checklist comparison is the
 only learning source.
+
+## From a checklist comparison
+On **Skills from Checklists**, step 4, *Make draft skill* on a "field should be X" suggestion makes a
+**fixed value skill draft** here, for that Shipment Type, client, field and value, with the checklist
+evidence as its note. *Open Skills* on the card opens that skill here, in the editor. Check it and
+approve it - it is live at once.
+
+**Checklist drafts still in Skills** - suggestions drafted before 13 Dec 2026 became Skills drafts. They
+are listed at the top of this page (and on the checklist card) with *Move to Fixed value skills*: a
+person moves each one. The move makes a draft here with the same field, client, value and evidence,
+and sets the old Skills draft aside. Nothing moves by itself.

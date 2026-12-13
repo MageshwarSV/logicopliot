@@ -1,8 +1,9 @@
 """Skills from Checklists, step 4 (suggested skills) - the compared jobs of one comparison -> skill suggestions.
 
 Works on step 3's results (app/core/checklist_read.py: the checklist at entry vs the latest checklist).
-Nothing becomes a skill by itself: a person presses "Make draft skill", which adds a DRAFT to the company's
-Skills; testing it, the Tenant Admin's review and the Cargora team's final approval are the normal Skills flow.
+Nothing becomes a skill by itself: a person presses "Make draft skill", which adds a fixed value skill DRAFT
+(Skill Studio > Fixed value skills, app/core/fixed_value_skills.py); a Manager or Tenant Admin approves it there and
+it is live at once (13 Dec 2026 - before, it was a Skills draft with Cargora's approval).
 
   suggested  a JOB-LEVEL field where most compared jobs that show it end with ONE value on the latest checklist and
              the team changed it after entry (checklist at entry -> latest) on at least one of them: at least MIN_JOBS jobs and MIN_SHARE of
@@ -81,6 +82,21 @@ def stage_of(db: Session, rule) -> str:
     if last.status == "pending":
         return "company" if last.stage == "company" else "cargora"
     return "sent_back" if last.status == "rejected" else "draft"
+
+
+def skill_of(db: Session, tenant_id: str, template_id: str, field: str, party: str, value: str) -> dict | None:
+    """The skill this suggestion already became: a fixed value skill (since 13 Dec 2026), else an old Skills
+    draft made before that ("kind": "rule", "movable" when it can still move to Fixed value skills)."""
+    from app.core import fixed_value_skills as fvs
+
+    s = fvs.checklist_skill(db, tenant_id, template_id, field, party, value)
+    if s is not None:
+        return fvs.checklist_status(s)
+    rule = _existing(db, tenant_id, template_id, field, party, value)
+    if rule is None or rule.status == "retired":
+        return None
+    return {"id": rule.id, "kind": "rule", "status": rule.status, "stage": stage_of(db, rule), "title": rule.title,
+            "movable": rule.status in ("draft", "paused") and rule.rule_type == "default_value"}
 
 
 MIXED = object()        # the invoices of one job show different values
@@ -185,8 +201,7 @@ def suggestions(db: Session, batch) -> dict:
         if mark is not None or looks_like_date(value):
             out["never"].append({**item, "why": "Marked \"Not for skills\"" if mark is not None else "A date is a fact of one shipment"})
             continue
-        rule = _existing(db, batch.tenant_id, template_id, field, party, value)
-        item["skill"] = {"id": rule.id, "status": rule.status, "stage": stage_of(db, rule), "title": rule.title} if rule is not None else None
+        item["skill"] = skill_of(db, batch.tenant_id, template_id, field, party, value)
         if one_shipment(db, {r.job_id for r, _v in agree}):
             out["held"].append({**item, "why": "Every agreeing job went to the ERP within 2 days - most likely one shipment. Add jobs from other days, or make the draft anyway."})
         else:
@@ -211,42 +226,26 @@ def suggestions(db: Session, batch) -> dict:
 
 
 def make_draft(db: Session, batch, suggestion_id_: str, user) -> dict:
-    """Turn one suggestion (or a held one) into a DRAFT skill of the company, with its evidence kept as the
-    skill's note. Returns {"rule_id", "existing": bool}. Raises ValueError when it is not (or no longer) offered."""
-    from app.core.erp_learning_suggest import _field_place, _learned_skill
-    from app.models.skill import SkillNote, SkillRule
+    """Turn one suggestion (or a held one) into a fixed value skill DRAFT of the company (Skill Studio > Fixed value
+    skills), with its evidence kept as the skill's note. A Manager or Tenant Admin approves it there - live at once.
+    Returns {"skill_id", "kind", "existing": bool}. Raises ValueError when it is not (or no longer) offered."""
+    from app.core import fixed_value_skills as fvs
+    from app.core.erp_learning_suggest import _field_place
 
     s = suggestions(db, batch)
     item = next((x for x in s["suggested"] + s["held"] if x["id"] == suggestion_id_), None)
     if item is None:
         raise ValueError("That suggestion is no longer offered - compare again.")
     if item.get("skill"):
-        return {"rule_id": item["skill"]["id"], "existing": True}
+        return {"skill_id": item["skill"]["id"], "kind": item["skill"]["kind"], "existing": True}
     place = _field_place(db, item["template_id"], item["field"])
     who = item["party"] or f"every client of {item['stream'] or 'this shipment type'}"
-    name = (getattr(user, "full_name", None) or getattr(user, "email", None) or "")[:255]
     plain = (f"For {who}, {place['display']} should be {item['value']}. On the latest Live IMPEX checklists of "
              f"{item['jobs_agree']} of {item['jobs_shown']} compared jobs it was {item['value']}; the team changed it after "
              f"the job was created on {item['jobs_changed']} of them (the checklist at entry had: {', '.join(item['sent_before'])}).")
     evidence = "\n".join(f"{e['job']}: checklist at entry {e['sent'] or '(empty)'} -> latest checklist {e['checklist']}" for e in item["examples"])
-    note = SkillNote(source=SOURCE, transcript=f"Checklist comparison \"{batch.name}\"\n{evidence}", english=plain,
-                     taught_by_id=getattr(user, "id", None), taught_by_name=name)
-    db.add(note)
-    db.flush()
-    title = f"{place['display']}: {item['value']}" + (f" for {item['party'][:60]}" if item["party"] else "")
-    rule = SkillRule(skill_id=_learned_skill(db).id, note_id=note.id, rule_type="default_value", title=title[:255], plain=plain,
-                     when=[], then={"field": item["field"], "value": item["value"]}, scope_kind="customer",
-                     tenant_id=batch.tenant_id, applies_in="cargora", stream=item["stream"] or "",
-                     party_name=item["party"][:255], job_field=item["field"][:100], job_field_display=place["display"][:255],
-                     template_id=item["template_id"], page_key=place["page_key"][:64], page_name=place["page_name"][:255],
-                     example_job_id=item["job_ids"][0] if item["job_ids"] else None,
-                     priority=100, status="draft", taught_by_id=getattr(user, "id", None), taught_by_name=name)
-    db.add(rule)
+    sk, had = fvs.draft_from_checklist(db, user, tenant_id=batch.tenant_id, group_id=item["template_id"], field=item["field"],
+                                       field_display=place["display"], client=item["party"], value=item["value"],
+                                       note=f"{plain}\nChecklist comparison \"{batch.name}\"\n{evidence}")
     db.commit()
-    try:
-        from app.core import skill_text
-
-        skill_text.kick()                      # plain wording for the new skill, in the background
-    except Exception:  # noqa: BLE001 - wording is display only
-        pass
-    return {"rule_id": rule.id, "existing": False}
+    return {"skill_id": sk.id, "kind": "fixed", "existing": had}

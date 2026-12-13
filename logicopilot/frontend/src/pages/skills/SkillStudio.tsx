@@ -19,6 +19,8 @@ import { formatDate, formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
 import { AppShell } from "../../components/AppShell";
 import { sideCount, sideHead, sideLink, sideSubLink } from "../../components/sideNav";
+import { FixedValueSkillsView, panelFrame } from "../tenant-admin/FixedValueSkillsPage";
+import * as fixedApi from "../../api/fixedValueSkills";
 
 const TYPE_LABEL: Record<string, string> = {
   match_preference: "Match preference", default_value: "Default value", field_source: "Field source",
@@ -55,7 +57,7 @@ function condText(c: Condition) {
 
 /** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
  *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
-type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "register" | "switches" | "skill" | "customers";
+type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "register" | "switches" | "skill" | "customers" | "fixed";
 /** All skills, one page per level (2026-12-04) - the same five levels as the tiles; inside a page,
  *  the kind (created / Cargora-learned / built-in) and the status are filters. */
 type Category = SkillLevel;
@@ -75,6 +77,7 @@ const NAV: { group: string; items: { view: View; label: string; icon: string; su
     { view: "requests", label: "Customer requests", icon: "📨" },
     { view: "all", label: "All skills", icon: "📚", sub: true },
     { view: "library", label: "Skill library", icon: "🗂" },
+    { view: "fixed", label: "Fixed value skills", icon: "📌" },
     { view: "apply", label: "Apply to jobs", icon: "🧩" },
   ] },
   // Learning from the ERP (night runs, What changed, screen-only work, ERP screen map) was removed on
@@ -175,6 +178,7 @@ export function SkillStudioPage() {
           {view === "register" && <ErpRegister />}
           {view === "switches" && <ApplyPanel />}
           {view === "customers" && <CustomerAccess />}
+          {view === "fixed" && <FixedValueSkillsView frame={panelFrame} />}
         </div>
     </AppShell>
   );
@@ -188,8 +192,10 @@ export function SkillStudioPage() {
 function Overview({ onGo }: { onGo: (v: View) => void }) {
   const [apply, setApply] = useState<api.ApplyOverview | null>(null);
   const [rules, setRules] = useState<SkillRule[] | null>(null);
+  const [fixed, setFixed] = useState<fixedApi.FixedValueSkill[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
+    fixedApi.listSkills().then((r) => setFixed(r.skills)).catch(() => setFixed([]));
     api.getApply().then(setApply).catch((e) => setError(apiError(e, "Could not load the switches.")));
     api.listRules({}).then(setRules).catch((e) => setError(apiError(e, "Could not load the skills.")));
   }, []);
@@ -229,7 +235,7 @@ function Overview({ onGo }: { onGo: (v: View) => void }) {
         )}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         <button type="button" onClick={() => onGo("review")} className={`${tile} hover:border-amber-300`}>
           <p className={small}>To review</p>
           <p className={big}>{rules === null ? "…" : drafts.length + paused.length}</p>
@@ -243,6 +249,11 @@ function Overview({ onGo }: { onGo: (v: View) => void }) {
           <p className={small}>Approved</p>
           <p className={big}>{rules === null ? "…" : approved.length}</p>
           <p className="text-xs text-slate-500">{inAction} in action (customer switched on)</p>
+        </button>
+        <button type="button" onClick={() => onGo("fixed")} className={`${tile} hover:border-brand-300`}>
+          <p className={small}>Fixed value skills</p>
+          <p className={big}>{fixed === null ? "…" : fixed.filter((x) => x.status === "live").length}</p>
+          <p className="text-xs text-slate-500">live · {fixed?.filter((x) => x.status === "draft").length ?? 0} drafts - approved by the customer, live at once</p>
         </button>
       </div>
 

@@ -1,8 +1,9 @@
 """Master Data > Fixed value skills - "for these jobs, this field is always this value".
 
-Tenant Admin and Manager: their own customer's skills - create, edit, approve (live at once), stop.
-SaaS Admin: every customer's, trade-level ones (all customers), and the final approval of what a
-customer approved (confirm, or stop). The engine is app/core/fixed_value_skills.py.
+Tenant Admin and Manager: their own customer's skills - create, edit, approve (live at once - no Cargora
+approval since 13 Dec 2026), stop, delete, and move old checklist drafts in from Skills.
+SaaS Admin: every customer's, and trade-level ones (all customers). The engine is app/core/fixed_value_skills.py.
+Shown in the Skills portal (customers) and Skill Studio (SaaS Admin).
 """
 from __future__ import annotations
 
@@ -153,10 +154,7 @@ class SkillBody(BaseModel):
 def _approve(db: Session, s: FixedValueSkill, user: User) -> None:
     s.status = "live"
     s.approved_by_name, s.approved_at = fvs._who(user), _now()
-    if user.role == SUPER_ADMIN:
-        s.review, s.reviewed_by_name, s.reviewed_at = "confirmed", fvs._who(user), _now()
-    else:
-        s.review = "pending"                     # the SaaS Admin's final approval comes after
+    s.review = ""                                # a Manager's or Tenant Admin's approval is final (13 Dec 2026)
 
 
 def _check(db: Session, user: User, data: dict, tenant_id: str | None) -> None:
@@ -274,15 +272,38 @@ def delete(skill_id: str, db: Session = Depends(get_db), user: User = Depends(_a
     return {"id": skill_id, "jobs_updated": changed}
 
 
-@router.post("/{skill_id}/confirm")
-def confirm(skill_id: str, body: ActionBody | None = None, db: Session = Depends(get_db), user: User = Depends(_sa)) -> dict:
-    """The SaaS Admin's final approval of a skill a customer approved."""
-    s = _skill(db, user, skill_id)
-    before = fvs.snapshot(s)
-    s.review, s.reviewed_by_name, s.reviewed_at = "confirmed", fvs._who(user), _now()
-    fvs.record(db, s, "confirmed", user, before, (body.note if body else ""))
+# ---------------------------------------------------------------------------- old checklist drafts (Skills)
+
+@router.get("/old-checklist-drafts")
+def old_drafts(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """Skills drafts made from a checklist comparison before they became fixed value skills - to move here."""
+    tid = _tenant(user, tenant_id)
+    if not tid:
+        return {"drafts": []}
+    names = {g.id: g.name for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tid).all()}
+    return {"drafts": [{"id": r.id, "title": r.title, "field": r.job_field, "field_display": r.job_field_display or r.job_field,
+                        "client": r.party_name or "", "value": str((r.then or {}).get("value") or ""),
+                        "template": names.get(r.template_id or "", ""), "status": r.status,
+                        "created_at": r.created_at.isoformat() if r.created_at else None}
+                       for r in fvs.old_checklist_drafts(db, tid)]}
+
+
+@router.post("/old-checklist-drafts/{rule_id}/move")
+def move_old_draft(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """Move one old checklist draft here: a fixed value skill draft with the same field / client / value; the old
+    one is set aside in Skills."""
+    from app.models.skill import SkillRule
+
+    r = db.get(SkillRule, rule_id)
+    if r is None or (user.role != SUPER_ADMIN and r.tenant_id != user.tenant_id) or \
+            r.id not in {x.id for x in fvs.old_checklist_drafts(db, r.tenant_id)}:
+        raise HTTPException(status_code=404, detail="Draft not found - it may be moved already.")
+    try:
+        s, had = fvs.move_old_draft(db, r, user)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     db.commit()
-    return {"id": s.id}
+    return {"id": s.id, "existing": had}
 
 
 @router.get("/suggestions")

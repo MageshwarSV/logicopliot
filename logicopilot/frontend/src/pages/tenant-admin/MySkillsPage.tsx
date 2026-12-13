@@ -11,6 +11,7 @@ import { formatDateTime } from "../../utils/dateTime";
 import { indianUtterance } from "../../utils/indianVoice";
 import { AppShell } from "../../components/AppShell";
 import { sideCount, sideHead, sideLink, sideSubLink } from "../../components/sideNav";
+import { FixedValueSkillsView } from "./FixedValueSkillsPage";
 
 /** Skills (My Skills): the company's own skills. Operators / GK2 create and send to the Tenant Admin;
  *  the Tenant Admin sends on to Cargora; the Cargora team gives every final approval. A Manager reads.
@@ -25,8 +26,8 @@ type Tab = "todo" | "waiting" | "live" | "retired" | "requests";
  *  /my-skills/<view>. "overview" = how it works + numbers; "teach" = Teach a skill on its own page;
  *  "todo" (menu: To review) = skills to check and send - Cargora-learned ones first; "use" = applying
  *  skills on new jobs. */
-type View = "overview" | "teach" | Tab | "use";
-const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live", "retired", "requests", "use"]);
+type View = "overview" | "teach" | Tab | "use" | "fixed";
+const VIEW_KEYS = new Set<string>(["overview", "teach", "todo", "waiting", "live", "retired", "requests", "use", "fixed"]);
 /** Live skills, by who they cover - the narrowest wins on a job: client > shipment type > your company > all companies (Cargora's own, for every customer). */
 type Cat = "trade" | "company" | "stream" | "client";
 const CATS: { key: Cat; label: string; icon: string; tile: string; glyph: string; tone: string; sub: string }[] = [
@@ -133,6 +134,8 @@ export function MySkillsPage() {
   const seg2 = location.pathname.replace(/^\/my-skills\/?/, "").split("/")[1] || "";
   const cat: Cat | null = view === "live" && CATS.some((c) => c.key === seg2) ? (seg2 as Cat) : null;
   const rev: Rev | null = view === "todo" && REVS.some((r) => r.key === seg2) ? (seg2 as Rev) : null;
+  // Fixed values (moved here from Master Data, 13 Dec 2026): /my-skills/fixed, /my-skills/fixed/ideas = Suggestions
+  const fixedSub: "ideas" | null = view === "fixed" && seg2 === "ideas" ? "ideas" : null;
   const setTab = (v: View, c?: string) => navigate(`/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
   // Built-in skills (what Cargora already does) - hidden until "Show built-in skills" is ticked (?builtin=1).
   const showBuiltin = new URLSearchParams(location.search).get("builtin") === "1";
@@ -260,6 +263,8 @@ export function MySkillsPage() {
     { group: "Skill Review", items: REVS.map((r) => ["todo", r.label, r.icon, r.key] as MenuItem) },
     { group: "Waiting for Approval", items: [["waiting", "Waiting for Approval", "⏳"]] },
     { group: "Live Skills", items: [["live", "All Live Skills", "✅"], ...CATS.map((c) => ["live", c.label, c.icon, c.key] as MenuItem)] },
+    // One field = one value, by Shipment Type / branch / client: approved = live at once (no Cargora approval).
+    { group: "Fixed values", items: [["fixed", "Fixed value skills", "📌"], ["fixed", "Suggestions", "💡", "ideas"]] },
     // Unused Skills / Requests are off the menu, and "Apply skills to new jobs" is the Cargora team's switch
     // only (Skill Studio > Apply to jobs) - user decision 2026-12-05.
   ];
@@ -272,6 +277,7 @@ export function MySkillsPage() {
     retired: ["Unused Skills", "Skills set aside. Nothing here runs on your jobs."],
     requests: ["Requests", "What your team asked and what the Cargora team decided."],
     use: ["Apply Skills to New Jobs", "Whether approved skills fill your new jobs' ERP Excel."],
+    fixed: ["Fixed value skills", "One value, set once - by Shipment Type, branch and client."],
   };
   /** One skill as a full card (Skill Review, Waiting, Unused; Live Skills' "View details"). */
   const cardFor = (r: MySkill, i: number) => {
@@ -291,6 +297,20 @@ export function MySkillsPage() {
 
     );
   };
+  // Fixed value skills: their own screen inside this shell - shown whether or not Skills are switched on.
+  if (view === "fixed") {
+    return (
+      <FixedValueSkillsView start={fixedSub ?? undefined} frame={(p) => (
+        <SkillsShell view={view} cat={fixedSub} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
+          title={p.title} subtitle={p.subtitle} icon="layers" action={p.actions} role={role}
+          badge={(v, c) => (v === "fixed" || v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
+            : c && v === "todo" ? rules.filter((r) => tabOf(r) === "todo" && revOf(r) === c).length
+            : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
+          {p.children}
+        </SkillsShell>
+      )} />
+    );
+  }
   return (
     <SkillsShell view={view} cat={cat || rev} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
       title={view === "live" ? "Live Skills" : rev ? REVS.find((r) => r.key === rev)!.title : titles[view][0]}
@@ -299,7 +319,7 @@ export function MySkillsPage() {
       action={maker && listView ? <button type="button" className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700"
         onClick={() => { setEditing(null); setTab("teach"); }}><Icon name="plus" className="h-5 w-5" />{view === "live" ? "Teach a New Skill" : "Create a New Skill"}</button> : undefined}
       subtitle={view === "live" ? (cat ? `${CATS.find((c) => c.key === cat)!.label}: ${CATS.find((c) => c.key === cat)!.sub}` : "Approved skills that Cargora is using on your jobs.") : rev ? REVS.find((r) => r.key === rev)!.sub : titles[view][1]} role={role}
-      badge={(v, c) => (v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
+      badge={(v, c) => (v === "fixed" || v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
         : c && v === "todo" ? rules.filter((r) => tabOf(r) === "todo" && revOf(r) === c).length
         : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
       <div className="grid gap-4">
