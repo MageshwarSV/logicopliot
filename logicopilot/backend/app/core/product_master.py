@@ -317,3 +317,114 @@ def in_use_numbers(db: Session) -> list[dict]:
         item["companies"] = len(item["companies"])
         out.append(item)
     return sorted(out, key=lambda x: (x["listed"], -x["skills"], x["number"]))
+
+
+# ---------------------------------------------------------------- phase 4: duty values per product
+
+TREATMENT_FIELDS = ("duty_type", "notification", "notification_key", "serial", "flag", "treatment_type", "importer_key",
+                    "origin_country", "group_id", "valid_from", "valid_until", "status", "verified")
+# What a duty value's notification looks like against Cargora's Notifications list.
+NOTN_OK, NOTN_NOT_LISTED, NOTN_ENDED, NOTN_NOT_YET, NOTN_OTHER_DUTY = "ok", "not_listed", "ended", "not_yet", "other_duty"
+
+
+def notification_index(db: Session) -> dict[str, list]:
+    """number_key -> the notifications with that number (any issuer)."""
+    from app.models.product_master import DutyNotification
+
+    out: dict[str, list] = {}
+    for n in db.query(DutyNotification).all():
+        out.setdefault(n.number_key, []).append(n)
+    return out
+
+
+def notification_check(index: dict[str, list], number: str, duty_type: str, today=None) -> str:
+    """ok | not_listed | ended | not_yet | other_duty - the best of the notifications with this number."""
+    key = notification_key(number)
+    found = index.get(key) or []
+    if not key or not found:
+        return NOTN_NOT_LISTED
+    for_duty = [n for n in found if duty_type in (n.duty_types or [])]
+    if not for_duty:
+        return NOTN_OTHER_DUTY
+    states = {notification_status(n, today) for n in for_duty}
+    if STATUS_IN_FORCE in states:
+        return NOTN_OK
+    return NOTN_NOT_YET if STATUS_NOT_YET in states else NOTN_ENDED
+
+
+def problem_notification_keys(db: Session, today=None) -> set[str]:
+    """Notification keys used on duty values that are not in force for any duty (not listed / ended)."""
+    from app.models.product_master import ProductDutyTreatment
+
+    index = notification_index(db)
+    keys = {k for (k,) in db.query(ProductDutyTreatment.notification_key).distinct().all() if k}
+    bad = set()
+    for k in keys:
+        found = index.get(k) or []
+        if not found or not any(notification_status(n, today) == STATUS_IN_FORCE for n in found):
+            bad.add(k)
+    return bad
+
+
+def clean_treatment(db: Session, tenant_id: str, data: dict) -> dict:
+    """Check and tidy one duty value. Raises ValueError with a message for the person.
+    The notification is checked against the list by the caller (a warning, not a block)."""
+    from app.models.template_group import TemplateGroup
+
+    duties = {d.code: d for d in ensure_duty_types(db)}
+    code = str(data.get("duty_type") or "").strip().upper()
+    duty = duties.get(code)
+    if duty is None:
+        raise ValueError("Pick a duty type.")
+    if not duty.is_active and data.get("status", "active") == "active":
+        raise ValueError(f"{duty.name} is switched off in Cargora's duty type list.")
+    out = {"duty_type": code}
+    for part, field in (("notification", "notification"), ("serial", "serial"), ("flag", "flag"),
+                        ("type", "treatment_type")):
+        value = " ".join(str(data.get(field) or "").split())
+        if value and part not in (duty.parts or []):
+            raise ValueError(f"{duty.name} has no {part.replace('type', 'exemption type')}.")
+        out[field] = value
+    if not out["notification"]:
+        raise ValueError("Give the notification number.")
+    if not _NOTN_RE.match(out["notification"]):
+        raise ValueError("Notification number must look like 50/2017 (number / year).")
+    out["notification_key"] = notification_key(out["notification"])
+    out["importer_key"] = importer_key(data.get("importer") or data.get("importer_key") or "")
+    out["origin_country"] = " ".join(str(data.get("origin_country") or "").split()).upper()
+    gid = data.get("group_id") or None
+    if gid:
+        g = db.get(TemplateGroup, gid)
+        if g is None or g.tenant_id != tenant_id:
+            raise ValueError("Shipment Type not found.")
+    out["group_id"] = gid
+    out["valid_from"], out["valid_until"] = parse_date(data.get("valid_from")), parse_date(data.get("valid_until"))
+    if out["valid_from"] and out["valid_until"] and out["valid_until"] < out["valid_from"]:
+        raise ValueError("Valid until is before Valid from.")
+    status = data.get("status") or "active"
+    if status not in ("active", "inactive"):
+        raise ValueError("status is active or inactive.")
+    out["status"] = status
+    out["verified"] = bool(data.get("verified", True))
+    return out
+
+
+def same_conditions(a, b: dict) -> bool:
+    """Two duty values for the same duty with the same conditions and overlapping dates."""
+    if a.duty_type != b["duty_type"] or a.importer_key != b["importer_key"] or \
+            a.origin_country != b["origin_country"] or (a.group_id or None) != (b["group_id"] or None):
+        return False
+    a_from, a_until = a.valid_from, a.valid_until
+    b_from, b_until = b["valid_from"], b["valid_until"]
+    if a_until and b_from and a_until < b_from:
+        return False
+    if b_until and a_from and b_until < a_from:
+        return False
+    return True
+
+
+def treatment_dict(t) -> dict:
+    out = {k: getattr(t, k) for k in TREATMENT_FIELDS}
+    for k in ("valid_from", "valid_until"):
+        out[k] = out[k].isoformat() if out[k] else None
+    return out

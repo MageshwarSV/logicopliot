@@ -189,3 +189,135 @@ export async function previewImport(id: string, body: { mapping: Record<string, 
 export async function applyImport(id: string) {
   return (await apiClient.post<ProductImport>(`${BASE}/imports/${id}/apply`)).data;
 }
+
+// ---------------------------------------------------------------- phase 4: the company's products (Tenant Admin)
+
+export type NotnCheck = "ok" | "not_listed" | "ended" | "not_yet" | "other_duty";
+export type ProductShow = "" | "company" | "importer" | "with_duties" | "no_duties" | "not_in_tariff" | "notification_problem" | "inactive";
+
+export interface ProductDuty {
+  id: string;
+  duty_type: string;
+  notification: string;
+  notification_key: string;
+  serial: string;
+  flag: string;
+  treatment_type: string;
+  importer_key: string;
+  origin_country: string;
+  group_id: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  status: "active" | "inactive";
+  verified: boolean;
+  notification_check: NotnCheck;
+  in_force: boolean;
+  shipment_type: string;
+  source: string;
+  updated_by_name: string;
+  updated_at: string;
+}
+
+export interface ProductChange {
+  entity: string;
+  action: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  by_name: string;
+  note: string;
+  at: string;
+}
+
+export interface ProductRow {
+  id: string;
+  part_code: string;
+  description: string;
+  cth: string;
+  cth_in_tariff: boolean | null;
+  general_description: string;
+  end_use: string;
+  importer: string;
+  extra: Record<string, unknown>;
+  status: "active" | "inactive";
+  verified: boolean;
+  source: string;
+  source_ref: string;
+  sources: string[];
+  duties: ProductDuty[];
+  updated_by_name: string;
+  updated_at: string;
+  history?: ProductChange[];
+}
+
+export interface ProductInput {
+  part_code: string;
+  description: string;
+  cth: string;
+  general_description: string;
+  end_use: string;
+  importer: string;
+  status: "active" | "inactive";
+  verified: boolean;
+}
+
+export interface DutyInput {
+  duty_type: string;
+  notification: string;
+  serial: string;
+  flag: string;
+  treatment_type: string;
+  importer: string;
+  origin_country: string;
+  group_id: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  status: "active" | "inactive";
+  verified: boolean;
+}
+
+export interface MyOverview {
+  counts: Record<string, number>;
+  duty_types: { code: string; name: string; parts: DutyPart[] }[];
+  notifications: { number: string; issued_by: string; duty_types: string[]; status: NotificationStatus }[];
+  shipment_types: { id: string; name: string }[];
+  tariff_loaded: boolean;
+}
+
+export interface NotificationUse { number: string; duty_types: Record<string, number>; total: number; check: NotnCheck }
+export interface ReplaceResult {
+  count: number;
+  products: number;
+  skipped: number;
+  sample: { part_code: string; description: string; duty_type: string; serial: string }[];
+  to_check: NotnCheck;
+  applied: boolean;
+}
+
+const MY = `${BASE}/my`;
+export async function myOverview() {
+  return (await apiClient.get<MyOverview>(`${MY}/overview`)).data;
+}
+export async function listProducts(params: { q?: string; show?: ProductShow; duty_type?: string; page: number; page_size: number }) {
+  return (await apiClient.get<{ total: number; rows: ProductRow[] }>(`${MY}/products`, { params })).data;
+}
+export async function getProduct(id: string) {
+  return (await apiClient.get<ProductRow>(`${MY}/products/${id}`)).data;
+}
+export async function addProduct(body: ProductInput) {
+  return (await apiClient.post<ProductRow>(`${MY}/products`, body)).data;
+}
+export async function editProduct(id: string, body: ProductInput) {
+  return (await apiClient.put<ProductRow>(`${MY}/products/${id}`, body)).data;
+}
+export async function addDuty(productId: string, body: DutyInput) {
+  return (await apiClient.post<ProductRow>(`${MY}/products/${productId}/duties`, body)).data;
+}
+export async function editDuty(id: string, body: DutyInput) {
+  return (await apiClient.put<ProductRow>(`${MY}/duties/${id}`, body)).data;
+}
+export async function notificationsUsed() {
+  return (await apiClient.get<NotificationUse[]>(`${MY}/duties/notifications`)).data;
+}
+export async function replaceNotification(body: { from_number: string; to_number: string; duty_type: string; new_serial: string; effective_from: string; apply: boolean }) {
+  return (await apiClient.post<ReplaceResult>(`${MY}/duties/replace`, body)).data;
+}

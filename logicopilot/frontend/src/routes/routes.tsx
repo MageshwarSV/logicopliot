@@ -70,6 +70,7 @@ import { ApiCostPage } from "../pages/super-admin/ApiCostPage";
 import { CustomsTariffPage } from "../pages/super-admin/CustomsTariffPage";
 import { DutyNotificationsPage } from "../pages/super-admin/DutyNotificationsPage";
 import { ProductMasterSetupPage } from "../pages/super-admin/ProductMasterSetupPage";
+import { ProductMasterPage } from "../pages/tenant-admin/ProductMasterPage";
 import { BillingUsagePage } from "../pages/billing/BillingUsagePage";
 import { AccountSettingsPage } from "../pages/AccountSettingsPage";
 import { SaasFinanceDashboardPage } from "../pages/saas-finance/DashboardPage";
@@ -284,6 +285,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>
             <CustomsTariffPage readOnly />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tenant-admin/master-data/product-master"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+            <ProductMasterPage />
           </ProtectedRoute>
         }
       />
