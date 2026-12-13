@@ -247,6 +247,10 @@ export interface ProductRow {
   description: string;
   cth: string;
   cth_in_tariff: boolean | null;
+  /** The Customs Tariff's own text for the CTH ("" when not in the tariff). */
+  tariff_description: string;
+  /** No part code: the part number at the start of the description (shown only, not used to match). */
+  part_from_description: string;
   general_description: string;
   end_use: string;
   importer: string;
@@ -260,6 +264,8 @@ export interface ProductRow {
   updated_by_name: string;
   updated_at: string;
   history?: ProductChange[];
+  /** Only on the single product: how a job line finds it, in words. */
+  finding?: { tone: "ok" | "warn" | "info"; text: string }[];
 }
 
 export interface ProductInput {
