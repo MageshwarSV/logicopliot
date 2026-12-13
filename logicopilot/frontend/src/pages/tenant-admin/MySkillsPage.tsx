@@ -143,17 +143,13 @@ export function MySkillsPage() {
   useEffect(() => { api.getMySkillsAllowed().then((a) => setChecklistOn(!!a.checklist)).catch(() => undefined); }, []);
   const setTab = (v: View, c?: string) => navigate(`/my-skills/${v}${c ? `/${c}` : ""}${v === "live" ? location.search : ""}`);
   // Built-in skills (what Cargora already does) - hidden until "Show built-in skills" is ticked (?builtin=1).
-  const showBuiltin = new URLSearchParams(location.search).get("builtin") === "1";
+  // Built-in skills are shown to the SaaS Admin only (Skill Studio) - they confused the team here (13 Dec 2026).
+  const showBuiltin = false;
   const [builtin, setBuiltin] = useState<MySkill[] | null>(null);
   useEffect(() => {
     if (!showBuiltin || builtin !== null) return;
     api.getMyBuiltin().then(setBuiltin).catch(() => setBuiltin([]));
   }, [showBuiltin, builtin]);
-  const toggleBuiltin = () => {
-    const q = new URLSearchParams(location.search);
-    if (showBuiltin) q.delete("builtin"); else q.set("builtin", "1");
-    navigate(`${location.pathname}${q.toString() ? `?${q}` : ""}`, { replace: true });
-  };
   const tab = view;
   const [data, setData] = useState<MySkills | null>(null);
   const [error, setError] = useState("");
@@ -183,9 +179,12 @@ export function MySkillsPage() {
   // The Skill Review piles (Learned by Cargora / Created by Your Team) left the menu on 13 Dec 2026 - user
   // decision: Skill Review is the fixed value Suggestions now. Old /my-skills/todo links open those.
   useEffect(() => { if (view === "todo") navigate("/my-skills/fixed/ideas", { replace: true }); }, [view, navigate]);
+  // Waiting for Approval left the menu (13 Dec 2026): what waits is shown at the top of Live Skills.
+  useEffect(() => { if (view === "waiting") navigate("/my-skills/live", { replace: true }); }, [view, navigate]);
   const requests = useMemo(() => data?.requests || [], [data]);
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
   const liveAll = rules.filter((r) => tabOf(r) === "live");
+  const waitingRules = rules.filter((r) => tabOf(r) === "waiting");
   const liveShown = [...liveAll, ...(showBuiltin ? builtin || [] : [])];
   const listView = !(tab === "requests" || tab === "overview" || tab === "use" || tab === "teach");
   const baseList = !listView ? []
@@ -261,15 +260,15 @@ export function MySkillsPage() {
        ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
 
   const menu: { group: string; items: MenuItem[] }[] = [
-    // 13 Dec 2026 (user decision): Fixed value skills under Teach; Skill Review = the fixed value Suggestions
-    // (learnt from the checklist comparisons). The Learned by Cargora / Created by Your Team piles are gone.
-    ...(maker ? [{ group: "Teach", items: [["teach", "Teach Cargora", "🎙"], ["fixed", "Fixed value skills", "📌"]] as MenuItem[] }]
-      : [{ group: "", items: [["overview", "Overview", "🏠"], ["fixed", "Fixed value skills", "📌"]] as MenuItem[] }]),
+    // 13 Dec 2026 (user decisions): a simple menu. Teach = Teach Cargora, Skills from Checklists (its own SaaS
+    // Admin switch), Fixed value skills; Skill Review = the fixed value Suggestions; Live Skills = one item (no
+    // All Companies; what waits for approval is shown at the top of it - no Waiting for Approval menu).
+    { group: maker ? "Teach" : "", items: [
+      ...(maker ? [["teach", "Teach Cargora", "🎙"] as MenuItem] : [["overview", "Overview", "🏠"] as MenuItem]),
+      ...(checklistOn ? [["checklists", "Skills from Checklists", "📋"] as MenuItem] : []),
+      ["fixed", "Fixed value skills", "📌"] as MenuItem] },
     { group: "Skill Review", items: [["fixed", "Suggestions", "💡", "ideas"]] },
-    { group: "Waiting for Approval", items: [["waiting", "Waiting for Approval", "⏳"]] },
-    { group: "Live Skills", items: [["live", "All Live Skills", "✅"], ...CATS.map((c) => ["live", c.label, c.icon, c.key] as MenuItem)] },
-    // Its own SaaS Admin switch (Tenant.checklist_skills_enabled) - shown only when it is on.
-    ...(checklistOn ? [{ group: "Learn from checklists", items: [["checklists", "Skills from Checklists", "📋"] as MenuItem] }] : []),
+    { group: "Live Skills", items: [["live", "Live Skills", "✅"]] },
     // Unused Skills / Requests are off the menu, and "Apply skills to new jobs" is the Cargora team's switch
     // only (Skill Studio > Apply to jobs) - user decision 2026-12-05.
   ];
@@ -317,7 +316,7 @@ export function MySkillsPage() {
   if (view === "fixed") return <FixedValueSkillsView start={fixedSub ?? undefined} frame={(p) => ownScreen(p, fixedSub, "layers")} />;
   if (view === "checklists") return <ChecklistSkillsView sub={checklistSub} frame={(p) => ownScreen(p, null, "search")} />;
   return (
-    <SkillsShell view={view} cat={cat || rev} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
+    <SkillsShell view={view} cat={view === "live" ? null : (cat || rev)} onGo={(v, c) => { if (v === "teach") setEditing(null); setTab(v, c); }} menu={menu}
       title={view === "live" ? "Live Skills" : rev ? REVS.find((r) => r.key === rev)!.title : titles[view][0]}
       icon={rev ? REVS.find((r) => r.key === rev)!.glyph : ({ waiting: "send", live: "check", retired: "layers", requests: "chat", use: "refresh" } as Partial<Record<View, string>>)[view]}
       iconTone={view === "live" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" : undefined}
@@ -345,7 +344,7 @@ export function MySkillsPage() {
             {view === "overview" && <Summary rules={rules} />}
 
 
-            {head && teamWaiting.length > 0 && (view === "overview" || view === "todo" || view === "waiting") && (
+            {head && teamWaiting.length > 0 && (view === "overview" || view === "live") && (
               <div className={`${box} border-brand-200 dark:border-brand-500/30`}>
                 <h3 className="font-semibold text-slate-900 dark:text-slate-50">From your team ({teamWaiting.length})</h3>
                 <div className="mt-2 grid gap-2">
@@ -354,7 +353,7 @@ export function MySkillsPage() {
                       <span className="font-semibold text-slate-800 dark:text-slate-100">{q.rule_title}</span>
                       <span className="text-xs text-slate-500">by {q.requested_by}{q.at ? ` · ${formatDateTime(q.at)}` : ""}{q.note ? ` · "${q.note}"` : ""}</span>
                       <span className="ml-auto flex gap-2">
-                        <button type="button" className={btn} onClick={() => { setTab("waiting"); setShown(q.rule_id); }}>See</button>
+                        <button type="button" className={btn} onClick={() => { setTab("live"); setShown(q.rule_id); }}>See</button>
                         <button type="button" className={btnPrimary} disabled={busy === `fwd:${q.id}`} onClick={() => forward(q)}>Send to Cargora</button>
                         <button type="button" className={btn} disabled={busy === `back:${q.id}`} onClick={() => sendBack(q)}>Send back</button>
                       </span>
@@ -366,12 +365,12 @@ export function MySkillsPage() {
 
             {view === "teach" && (maker ? <TeachSkillFlow key={editing && editing !== "new" ? editing.id : "new"} skill={editing && editing !== "new" ? editing : null} head={head}
               onClose={() => { setEditing(null); setTab("teach"); void load(); }}
-              onDone={(sent) => { setEditing(null); setTab(sent ? "waiting" : "teach"); void load(); }} />
+              onDone={(sent) => { setEditing(null); setTab(sent ? "live" : "teach"); void load(); }} />
               : <p className="text-sm text-slate-400">Your Tenant Admin and operators teach skills.</p>)}
 
             {view === "live" && (
-              <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                {[{ key: "", tile: "All Skills", glyph: "stack", tone: "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" }, ...CATS].map((c) => {
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {[{ key: "", tile: "All Skills", glyph: "stack", tone: "bg-brand-50 text-brand-700" }, ...CATS.filter((c) => c.key !== "trade")].map((c) => {
                   const n = c.key ? liveShown.filter((r) => catOf(r) === c.key).length : liveShown.length;
                   const on = (cat || "") === c.key;
                   return (
@@ -393,8 +392,8 @@ export function MySkillsPage() {
                 extra={tab === "live" ? <>
                   <label className="relative">
                     <select className="h-12 appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-10 text-sm font-semibold text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                      value={fKind} onChange={(e) => { const k = e.target.value as "" | Kind; setFKind(k); if (k === "builtin" && !showBuiltin) toggleBuiltin(); }}>
-                      <option value="">Type: All</option>{KINDS.map((k) => <option key={k.key} value={k.key}>Type: {k.label}</option>)}</select>
+                      value={fKind} onChange={(e) => setFKind(e.target.value as "" | Kind)}>
+                      <option value="">Type: All</option>{KINDS.filter((k) => k.key !== "builtin").map((k) => <option key={k.key} value={k.key}>Type: {k.label}</option>)}</select>
                     <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                   </label>
                   <label className="relative">
@@ -403,13 +402,16 @@ export function MySkillsPage() {
                       <option value="active">Status: Active</option><option value="stopped">Status: Stopped</option><option value="all">Status: All</option></select>
                     <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                   </label>
-                  <label className={`flex h-12 cursor-pointer items-center gap-2 rounded-xl border px-4 text-sm font-semibold shadow-sm ${showBuiltin ? "border-brand-400 bg-brand-50 text-brand-800 dark:bg-brand-500/10 dark:text-brand-200" : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}>
-                    <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={showBuiltin} onChange={() => { if (showBuiltin && fKind === "builtin") setFKind(""); toggleBuiltin(); }} />
-                    Show built-in skills{showBuiltin && builtin ? ` (${builtin.filter((r) => !cat || catOf(r) === cat).length})` : ""}</label>
                 </> : undefined} />}
               {tab === "live" ? <>
+                {waitingRules.length > 0 && (
+                  <div className="grid gap-3">
+                    <h3 className="text-sm font-semibold text-slate-700">Waiting for approval <span className="font-normal text-slate-400">({waitingRules.length}) - sent on, with your Tenant Admin or the Cargora team</span></h3>
+                    {waitingRules.map((r, i) => cardFor(r, i))}
+                  </div>
+                )}
                 <LiveTable rows={list} card={(r, i) => cardFor(r, i)} speaking={speaking} onListen={supported ? listen : undefined} head={head} busy={busy} onStop={stop} onResume={resume} />
-                <p className="text-xs text-slate-500">When two skills disagree on a job, the narrowest wins: <b>one client</b> › <b>shipment type</b> › <b>your company</b> › <b>all companies</b>.</p>
+                <p className="text-xs text-slate-500">When two skills disagree on a job, the narrowest wins: <b>one client</b> › <b>shipment type</b> › <b>your company</b>.</p>
               </>
               : list.length === 0 ? <p className="text-sm text-slate-400">{baseList.length ? "No skill matches the search." : tab === "todo" ? "Nothing to review right now." : "None."}</p>
               : (tab === "todo" ? reviewGroups(list) : [{ key: "all", head: "", rows: list }]).map((grp) => (
