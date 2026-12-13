@@ -59,6 +59,23 @@ def _existing(db: Session, tenant_id: str, template_id: str, field: str, party: 
     return None
 
 
+def stage_of(db: Session, rule) -> str:
+    """Where a drafted skill stands in the Skills approval (step 5): draft | company (waits for the Tenant
+    Admin) | cargora (waits for the Cargora team) | sent_back (the last request was turned down) | approved |
+    paused | retired."""
+    from app.models.skill import SkillRequest
+
+    if rule.status != "draft":
+        return rule.status
+    last = (db.query(SkillRequest).filter(SkillRequest.rule_id == rule.id, SkillRequest.kind == "approve")
+            .order_by(SkillRequest.created_at.desc()).first())
+    if last is None:
+        return "draft"
+    if last.status == "pending":
+        return "company" if last.stage == "company" else "cargora"
+    return "sent_back" if last.status == "rejected" else "draft"
+
+
 def suggestions(db: Session, batch) -> dict:
     """The comparison's suggestions: {"suggested", "held", "never", "by_hand", "jobs"} (see the module doc)."""
     from app.core.erp_learning_suggest import looks_like_date, one_shipment, skip_marks, skipped_by
@@ -120,7 +137,7 @@ def suggestions(db: Session, batch) -> dict:
             out["never"].append({**item, "why": "Marked \"Not for skills\"" if mark is not None else "A date is a fact of one shipment"})
             continue
         rule = _existing(db, batch.tenant_id, template_id, field, party, value)
-        item["skill"] = {"id": rule.id, "status": rule.status, "title": rule.title} if rule is not None else None
+        item["skill"] = {"id": rule.id, "status": rule.status, "stage": stage_of(db, rule), "title": rule.title} if rule is not None else None
         if one_shipment(db, {r.job_id for r, _v in agree}):
             out["held"].append({**item, "why": "Every agreeing job went to the ERP within 2 days - most likely one shipment. Add jobs from other days, or make the draft anyway."})
         else:

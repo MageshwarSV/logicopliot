@@ -84,7 +84,9 @@ export interface SkillSuggestion {
   jobs_agree: number; jobs_shown: number; jobs_changed: number; sent_before: string[];
   examples: { job: string; sent: string; checklist: string }[];
   /** A skill already made for it (its status in Skills), or null. */
-  skill: { id: string; status: string; title: string } | null;
+  skill: { id: string; status: string; title: string;
+    /** Where it stands in the Skills approval (step 5). */
+    stage: "draft" | "company" | "cargora" | "sent_back" | "approved" | "paused" | "retired" } | null;
   why?: string;
 }
 export interface ByHand { field: string; label: string; sheet: string; jobs: number; why: string;
