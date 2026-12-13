@@ -45,7 +45,9 @@ def test_list_shows_every_format_and_only_tenant_admin_or_manager_deletes(client
     # An operator cannot delete.
     assert client.delete(f"/api/v1/combined-descriptions/{f['id']}").status_code == 403
 
-    make_user(db_session, role=MANAGER, tenant=tenant, email="mgr-cd@example.com")
+    from app.models.user_template import UserTemplateAssignment
+    mgr = make_user(db_session, role=MANAGER, tenant=tenant, email="mgr-cd@example.com")
+    db_session.add(UserTemplateAssignment(tenant_id=tenant.id, user_id=mgr.id, group_id=group.id)); db_session.commit()
     login(client, "mgr-cd@example.com")
     assert client.get("/api/v1/combined-descriptions").json()["can_delete"] is True
     branch_id = body["formats"][1]["id"]
@@ -57,3 +59,32 @@ def test_list_shows_every_format_and_only_tenant_admin_or_manager_deletes(client
     login(client, "ta-cd@example.com")
     assert client.delete(f"/api/v1/combined-descriptions/{theirs.id}").status_code == 404
     assert len(client.get("/api/v1/combined-descriptions").json()["formats"]) == 1
+
+
+def test_each_person_sees_only_the_shipment_types_they_work_on(client, db_session):
+    from app.models.user_template import UserTemplateAssignment
+
+    tenant = make_tenant(db_session)
+    air = TemplateGroup(tenant_id=tenant.id, name="4S - Air Import", mode="Air Import", status="approved")
+    sea = TemplateGroup(tenant_id=tenant.id, name="4S - Sea Import", mode="Sea Import", status="approved")
+    db_session.add_all([air, sea]); db_session.commit()
+    make_user(db_session, role=TENANT_ADMIN, tenant=tenant, email="ta-acc@example.com")
+    login(client, "ta-acc@example.com")
+    _save(client, air.id, "ACME")
+    _save(client, sea.id, "NOKIA")
+    assert len(client.get("/api/v1/combined-descriptions").json()["formats"]) == 2
+
+    sea_op = make_user(db_session, role=OPERATOR, tenant=tenant, email="op-sea@example.com")
+    sea_op.assigned_modes = ["Sea Import"]; db_session.commit()
+    login(client, "op-sea@example.com")
+    body = client.get("/api/v1/combined-descriptions").json()
+    assert [f["party"] for f in body["formats"]] == ["NOKIA"]
+    assert [t["shipment_type"] for t in body["templates"]] == ["Sea Import"]
+
+    mgr = make_user(db_session, role=MANAGER, tenant=tenant, email="mgr-acc@example.com")
+    db_session.add(UserTemplateAssignment(tenant_id=tenant.id, user_id=mgr.id, group_id=air.id)); db_session.commit()
+    login(client, "mgr-acc@example.com")
+    body = client.get("/api/v1/combined-descriptions").json()
+    assert [f["party"] for f in body["formats"]] == ["ACME"]
+    sea_format = db_session.query(CompositeFieldConsigneeDefault).filter_by(consignee_key="NOKIA").one()
+    assert client.delete(f"/api/v1/combined-descriptions/{sea_format.id}").status_code == 404
