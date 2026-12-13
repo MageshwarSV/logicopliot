@@ -154,6 +154,9 @@ Built so far:
 - The same value written another way (8.37 = 8.370, case, spaces) is no difference. *Changed* = the team changed it
   after entry; *Added later* / *Removed later* = only one checklist shows a value. Item lines pair by position
   within their invoice.
+- **A value Cargora keeps once per job but the checklist prints on each invoice** (the insurance rate) is suggested
+  like a job-level field when every invoice of a job shows the same value. A percent sign is dropped when Cargora
+  keeps the value without one (0.0007% -> 0.0007).
 - **Colours** are the same everywhere on the page: red = changed, amber = added later, violet = removed later,
   blue = not in your template, grey = written another way. The old value is struck through, the new one is green.
   *Every job* on a change means it happened on all compared jobs - the strongest skill candidate.
