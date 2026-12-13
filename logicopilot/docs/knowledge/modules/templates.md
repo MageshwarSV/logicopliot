@@ -146,8 +146,11 @@ its text.
 
 **Settings > Combined Descriptions (2026-12-14).** Every saved format of the company in one list:
 importer / exporter, branch, Shipment Type, the format (each piece and the text between), and when
-and by whom it was last saved. Tiles count the formats per Shipment Type; filters by Shipment Type
-and name. *Add* (pick the Shipment Type when there are several) and *Edit* (or a click on the row)
+and by whom it was last saved. Each person sees only the templates they work on - the same access
+as their jobs list (operator: assigned Shipment Types, else assigned templates, else all; Manager:
+assigned templates; Tenant Admin: all). Tiles count the formats per Shipment Type; filters:
+Shipment Type (only theirs), Importer / Exporter (type to search) and Branch (a branch, or the
+All branches formats). *Add* (pick the Shipment Type when there are several) and *Edit* (or a click on the row)
 open the same Combined Description Configuration screen as the job screen, Edit on that party and
 branch. *Delete* asks to confirm first and is for the **Tenant Admin and Manager only** - a format
 is used on every new job of that party; operators add and edit. After a delete, new jobs use the

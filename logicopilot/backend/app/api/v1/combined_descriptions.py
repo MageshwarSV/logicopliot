@@ -4,7 +4,8 @@ see, add, edit and delete them outside a job.
 
 Add and Edit use the existing Combined Description Configuration screen and its endpoints
 (/template-groups/{id}/composite-field-config in jobs.py); this router only lists and deletes.
-Delete is for the Tenant Admin and Manager only: a format is used on every future job of that
+Each person sees only the templates (Shipment Types) they work on - the same access as their
+jobs list (_allowed_groups). Delete is for the Tenant Admin and Manager only: a format is used on every future job of that
 importer / exporter, so removing one is a company decision. Jobs already open keep their values.
 """
 from __future__ import annotations
@@ -23,6 +24,23 @@ from app.models.user import GK2, MANAGER, OPERATOR, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/combined-descriptions", tags=["combined-descriptions"])
 _DELETERS = (TENANT_ADMIN, MANAGER)
+
+
+def _allowed_groups(db: Session, user: User, groups: dict[str, TemplateGroup]) -> dict[str, TemplateGroup]:
+    """The templates this person works on, as their jobs list decides it: an operator with
+    Shipment Types assigned - those; else the templates assigned to them; neither - all of the
+    company's. GK2 - its Shipment Types. Manager - its assigned templates. Tenant Admin - all."""
+    from app.models.user_template import assigned_group_ids
+
+    if user.role == TENANT_ADMIN:
+        return groups
+    if user.role in (OPERATOR, GK2) and (user.assigned_modes or user.role == GK2):
+        modes = set(user.assigned_modes or [])
+        return {k: g for k, g in groups.items() if g.mode in modes}
+    assigned = set(assigned_group_ids(db, user.id))
+    if user.role == OPERATOR and not assigned:
+        return groups
+    return {k: g for k, g in groups.items() if k in assigned}
 
 
 class CombinedTemplate(BaseModel):
@@ -58,10 +76,12 @@ def list_formats(
     db: Session = Depends(get_db),
     user: User = Depends(require_role(OPERATOR, GK2, MANAGER, TENANT_ADMIN)),
 ) -> CombinedList:
-    """Every Combined Description format saved for this company's importers / exporters."""
+    """Every Combined Description format saved for this company's importers / exporters, on the
+    templates this person works on."""
     if not user.tenant_id:
         raise HTTPException(status_code=403, detail="Combined Descriptions belong to a company.")
-    groups = {g.id: g for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == user.tenant_id).all()}
+    groups = _allowed_groups(db, user, {g.id: g for g in db.query(TemplateGroup).filter(
+        TemplateGroup.tenant_id == user.tenant_id).all()})
     fields = {c.id: c for c in db.query(CustomField).filter(
         CustomField.group_id.in_(list(groups) or [""]), CustomField.kind == "composite",
         CustomField.per_row.is_(True)).all()}
@@ -96,7 +116,10 @@ def delete_format(
     """Deletes one saved format. That importer / exporter's next jobs use its All branches format
     (for a branch format), else the template's own; jobs already open are not changed."""
     r = db.get(CompositeFieldConsigneeDefault, format_id)
-    if r is None or r.tenant_id != user.tenant_id:
+    cf = db.get(CustomField, r.custom_field_id) if r is not None else None
+    groups = _allowed_groups(db, user, {g.id: g for g in db.query(TemplateGroup).filter(
+        TemplateGroup.tenant_id == user.tenant_id).all()})
+    if r is None or r.tenant_id != user.tenant_id or cf is None or cf.group_id not in groups:
         raise HTTPException(status_code=404, detail="Format not found - it may be deleted already.")
     db.delete(r)
     db.commit()

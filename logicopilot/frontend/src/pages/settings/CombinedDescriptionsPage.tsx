@@ -3,7 +3,7 @@
 // and who saved it last. Add and Edit open the same Combined Description Configuration screen the
 // job screen uses (so there is one editor); Delete is for the Tenant Admin and Manager only.
 import { useEffect, useMemo, useState } from "react";
-import { Layers, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Button } from "../../components/ui/Button";
 import { StatCard } from "../../components/ui/Card";
@@ -11,6 +11,7 @@ import { DataTable } from "../../components/ui/DataTable";
 import { FilterBar, FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { Modal } from "../../components/ui/Modal";
 import { Alert } from "../../components/ui/Alert";
+import { SearchSelect } from "../../components/ui/SearchSelect";
 import * as api from "../../api/combinedDescriptions";
 import type { CombinedFormat, CombinedTemplate } from "../../api/combinedDescriptions";
 import { apiError } from "../../api/onboardingTemplate";
@@ -48,7 +49,8 @@ export function CombinedDescriptionsPage() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [type, setType] = useState("");
-  const [q, setQ] = useState("");
+  const [party, setParty] = useState("");
+  const [branch, setBranch] = useState("");      // "" = any, "-" = the All branches formats
   // The editor: Add (pick a Shipment Type first) or Edit (opens on that party and branch).
   const [picking, setPicking] = useState(false);
   const [editing, setEditing] = useState<{ groupId: string; party?: string; branch?: string } | null>(null);
@@ -59,12 +61,21 @@ export function CombinedDescriptionsPage() {
     .catch((e) => setError(apiError(e, "Could not load the Combined Descriptions.")));
   useEffect(() => { void load(); }, []);
 
-  const types = useMemo(() => [...new Set((formats ?? []).map((f) => f.shipment_type).filter(Boolean))].sort(), [formats]);
-  const rows = (formats ?? []).filter((f) => (!type || f.shipment_type === type)
-    && (!q.trim() || f.party.toLowerCase().includes(q.trim().toLowerCase())));
+  // Shipment Types = the templates this person works on (the server sends only those).
+  const types = useMemo(() => [...new Set(templates.map((t) => t.shipment_type || t.name))].sort(), [templates]);
+  const ofType = (formats ?? []).filter((f) => !type || (f.shipment_type || f.template) === type);
+  const parties = useMemo(() => {
+    const n = new Map<string, number>();
+    ofType.forEach((f) => n.set(f.party, (n.get(f.party) ?? 0) + 1));
+    return [...n].sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([v, c]) => ({ value: v, label: v, hint: `${c} format${c === 1 ? "" : "s"}` }));
+  }, [ofType]);
+  const branches = [...new Set(ofType.filter((f) => !party || f.party === party).map((f) => f.branch).filter(Boolean))].sort();
+  const rows = ofType.filter((f) => (!party || f.party === party)
+    && (!branch || (branch === "-" ? !f.branch : f.branch === branch)));
 
   const companies = (t: string) => {
-    const n = new Set((formats ?? []).filter((f) => f.shipment_type === t).map((f) => f.party)).size;
+    const n = new Set((formats ?? []).filter((f) => (f.shipment_type || f.template) === t).map((f) => f.party)).size;
     return `${n} ${n === 1 ? "company" : "companies"}`;
   };
   const add = () => {
@@ -82,27 +93,31 @@ export function CombinedDescriptionsPage() {
 
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard tinted tone="brand" label="All formats" value={(formats?.length ?? 0).toLocaleString()} icon={<Layers className="h-5 w-5" />}
-            onClick={() => setType("")} active={!type} />
+            onClick={() => { setType(""); setParty(""); setBranch(""); }} active={!type} />
           {types.slice(0, 3).map((t) => (
-            <StatCard key={t} tinted tone="accent" label={t} value={(formats ?? []).filter((f) => f.shipment_type === t).length}
+            <StatCard key={t} tinted tone="accent" label={t} value={(formats ?? []).filter((f) => (f.shipment_type || f.template) === t).length}
               valueCaption={companies(t)}
-              onClick={() => setType(type === t ? "" : t)} active={type === t} />
+              onClick={() => { setType(type === t ? "" : t); setParty(""); setBranch(""); }} active={type === t} />
           ))}
         </div>
 
-        <FilterBar onReset={type || q ? () => { setType(""); setQ(""); } : undefined}>
+        <FilterBar onReset={type || party || branch ? () => { setType(""); setParty(""); setBranch(""); } : undefined}>
           <FilterField label="Shipment Type">
-            <FilterSelect value={type} onChange={(e) => setType(e.target.value)}>
+            <FilterSelect value={type} onChange={(e) => { setType(e.target.value); setParty(""); setBranch(""); }}>
               <option value="">All Shipment Types</option>
               {types.map((t) => <option key={t} value={t}>{t}</option>)}
             </FilterSelect>
           </FilterField>
-          <FilterField label="Search" width="w-72">
-            <span className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Importer / exporter name"
-                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-brand-400" />
-            </span>
+          <div className="w-80">
+            <SearchSelect label="Importer / Exporter" value={party} options={[{ value: "", label: "All importers / exporters" }, ...parties]}
+              onChange={(v) => { setParty(v); setBranch(""); }} placeholder="Type to search" emptyText="No importer / exporter found" />
+          </div>
+          <FilterField label="Branch">
+            <FilterSelect value={branch} onChange={(e) => setBranch(e.target.value)}>
+              <option value="">All</option>
+              <option value="-">All branches (one format)</option>
+              {branches.map((b) => <option key={b} value={b}>{b}</option>)}
+            </FilterSelect>
           </FilterField>
         </FilterBar>
 
