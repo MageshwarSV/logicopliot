@@ -19,6 +19,14 @@ WHERE IT GOES
                     extraction (the screen shows it) and again when the ERP Excel is built, when the
                     branch is surely known and a changed value reaches every unsent job.
     target "excel"  an ERP Excel column (apply_to_config, on that one build's copy of the config).
+    target "erp"    a field only the ERP screen shows: one the ERP script types from a job field ([[label]] / its
+                    field pill) that is not an Excel column. The robot reads the job's own values
+                    (jobs.entry_values_and_rows, which applies the skills first), so it is set exactly like a
+                    "field" - with a job-level value row made when the job has none. The robot is not changed.
+ITEM LINES: a skill on a line field (a column of the invoice's table) sets EVERY line of it; each line's own
+reading is kept (FixedValueSkillUse.value_id) and given back on its own.
+SUGGESTIONS (suggestions()): a value the checklist comparisons show the team keeps putting in for one client,
+offered as a ready-made skill.
 A value an operator typed (corrected_value) always wins. A skill that stops, or no longer covers a
 job that is not sent yet, gives the job back the value it replaced.
 """
@@ -35,7 +43,8 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "skill"                 # JobFieldValue.value_source of a value a fixed value skill set
 MODES = ("always", "if_empty")
-TARGETS = ("field", "excel")
+TARGETS = ("field", "excel", "erp")
+VALUE_TARGETS = ("field", "erp")   # both write the job's own value of a label
 REFRESH_JOBS = 500               # newest unsent jobs a saved skill is re-applied to
 EDITABLE = ("direction", "group_id", "branch", "client", "target", "field", "field_display",
             "excel_sheet", "excel_column", "value", "mode", "note")
@@ -97,7 +106,7 @@ def specificity(skill) -> tuple:
 
 
 def target_key(skill) -> tuple:
-    return ("field", skill.field) if skill.target == "field" else ("excel", _key(skill.excel_sheet), _key(skill.excel_column))
+    return ("field", skill.field) if skill.target in VALUE_TARGETS else ("excel", _key(skill.excel_sheet), _key(skill.excel_column))
 
 
 def winners(db: Session, job, lv: dict | None = None) -> dict:
@@ -124,59 +133,101 @@ def _sent(job) -> bool:
     return bool(job.erp_submitted_at or job.ai_submitted_at or job.status in ("completed",))
 
 
+def _template_links(db: Session, group_id: str | None, label: str) -> dict:
+    """The custom field / mark a new job-level value row of `label` belongs to (so the screen shows it)."""
+    from app.models.custom_field import CustomField
+    from app.models.field_mark import FieldMark
+    from app.models.template_document import TemplateDocument
+
+    if not group_id:
+        return {}
+    cf = db.query(CustomField).filter(CustomField.group_id == group_id, CustomField.label_name == label).first()
+    if cf is not None:
+        return {"custom_field_id": cf.id}
+    docs = [d.id for d in db.query(TemplateDocument.id).filter(TemplateDocument.group_id == group_id)]
+    m = (db.query(FieldMark).filter(FieldMark.document_id.in_(docs or [""]), FieldMark.label_name == label).first())
+    return {"mark_id": m.id, "template_document_id": m.document_id} if m is not None else {}
+
+
 def apply_to_job(db: Session, job, *, force: bool = False) -> list[str]:
-    """Write the winning "field" skills into the job's job-level values. Returns what changed
-    ("Insurance Rate (%): 1.125 -> 0.03"). A value an operator typed is never touched. A value a
-    skill set earlier that no skill covers any more is given back. Jobs already sent are left alone
-    unless `force` (the ERP Excel being built for them right now)."""
+    """Write the winning "field" / "erp" skills into the job's values - job level and every item line of
+    a line field. Returns what changed ("Insurance Rate (%): 1.125 -> 0.03"). A value an operator typed is
+    never touched. A value a skill set earlier that no skill covers any more is given back. Jobs already
+    sent are left alone unless `force` (the ERP Excel being built for them right now)."""
     from app.models.fixed_value_skill import FixedValueSkillUse
     from app.models.job import JobFieldValue
 
     if _sent(job) and not force:
         return []
     best = {k[1]: s for k, s in winners(db, job).items() if k[0] == "field"}
-    rows = (db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all())
-    uses = {(u.field, u.skill_id): u for u in db.query(FixedValueSkillUse).filter(FixedValueSkillUse.job_id == job.id,
-                                                                                  FixedValueSkillUse.target == "field")}
+    rows = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
+    if not best and not any(fv.value_source == SOURCE for fv in rows):
+        return []
+    uses = (db.query(FixedValueSkillUse).filter(FixedValueSkillUse.job_id == job.id,
+                                                FixedValueSkillUse.target.in_(VALUE_TARGETS)).all())
+    by_vid = {u.value_id: u for u in uses if u.value_id}
+    legacy = {u.field: u for u in uses if not u.value_id}         # set before item lines were known: job level
+
+    def prior(fv):
+        return by_vid.get(fv.id) or (legacy.get(fv.label_name) if fv.row_index is None else None)
+
+    # A job-level field the job has no value for at all (an ERP-screen field the documents never carry).
+    present = {fv.label_name for fv in rows}
+    job_level: set | None = None
+    for label, s in best.items():
+        if label in present:
+            continue
+        if s.target != "erp":
+            if job_level is None:
+                job_level = {f["field"] for f in template_fields(db, job.group_id) if not f.get("lines")} if job.group_id else set()
+            if label not in job_level:
+                continue                                    # a line field with no lines: nothing to set
+        fv = JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name=label[:100], row_index=None,
+                           extracted_value="", **_template_links(db, job.group_id, label))
+        db.add(fv)
+        db.flush()
+        rows.append(fv)
+
     done: list[str] = []
     for fv in rows:
-        if fv.corrected_value is not None and (fv.corrected_value or "").strip() != (fv.extracted_value or "").strip():
-            continue                                        # the operator decided
         s = best.get(fv.label_name)
         mine = fv.value_source == SOURCE
-        if s is None:
-            if mine:                                        # the skill stopped / no longer covers this job
-                prior = next((u for (f, _sid), u in uses.items() if f == fv.label_name), None)
-                fv.extracted_value = prior.before_value if prior else fv.extracted_value
-                fv.value_source, fv.source_note = None, None
-                done.append(f"{fv.label_name}: given back {fv.extracted_value or '(empty)'}")
+        if s is None and not mine:
+            continue
+        if fv.corrected_value is not None and (fv.corrected_value or "").strip() != (fv.extracted_value or "").strip():
+            continue                                        # the operator decided
+        u = prior(fv)
+        line = f" (line {fv.row_index + 1})" if fv.row_index is not None else ""
+        if s is None:                                       # the skill stopped / no longer covers this job
+            fv.extracted_value = u.before_value if u else fv.extracted_value
+            fv.value_source, fv.source_note = None, None
+            done.append(f"{fv.label_name}{line}: given back {fv.extracted_value or '(empty)'}")
             continue
         current = fv.extracted_value or ""
         if s.mode == "if_empty" and current.strip() and not mine:
             continue                                        # the documents gave a value: kept
         if mine and _key(current) == _key(s.value) and (fv.source_note or "").endswith(s.id[:8]):
             continue                                        # already this skill's value
-        before = current
-        if mine:                                            # another / changed skill: keep the ORIGINAL reading
-            prior = next((u for (f, _sid), u in uses.items() if f == fv.label_name), None)
-            before = prior.before_value if prior else current
-        u = uses.get((fv.label_name, s.id))
         if u is None:
-            u = FixedValueSkillUse(tenant_id=job.tenant_id, job_id=job.id, skill_id=s.id, target="field",
-                                   field=fv.label_name, before_value=before)
+            u = FixedValueSkillUse(tenant_id=job.tenant_id, job_id=job.id, skill_id=s.id, target=s.target,
+                                   field=fv.label_name, value_id=fv.id, row_index=fv.row_index, before_value=current)
             db.add(u)
-            uses[(fv.label_name, s.id)] = u
-        u.value = s.value
+            by_vid[fv.id] = u
+        else:
+            if not mine:
+                u.before_value = current                    # given back earlier: this is the reading now
+            u.value_id, u.row_index = u.value_id or fv.id, fv.row_index
+        u.skill_id, u.target, u.value = s.id, s.target, s.value
         fv.extracted_value = s.value
         if fv.corrected_value is not None:
             fv.corrected_value = None                       # it equalled the old reading - not a choice
         fv.value_source = SOURCE
         fv.source_note = f"Fixed value skill: {describe(s)} · {s.id[:8]}"[:500]
         if _key(current) != _key(s.value):
-            done.append(f"{s.field_display or s.field}: {current or '(empty)'} -> {s.value}")
+            done.append(f"{s.field_display or s.field}{line}: {current or '(empty)'} -> {s.value}")
     if done:
         db.flush()
-        logger.info("job %s: fixed value skills - %s", getattr(job, "reference", job.id), "; ".join(done))
+        logger.info("job %s: fixed value skills - %s", getattr(job, "reference", job.id), "; ".join(done[:20]))
     return done
 
 
@@ -240,7 +291,7 @@ def refresh_open_jobs(db: Session, skill) -> int:
     follow it now (the newest REFRESH_JOBS). Returns how many jobs changed."""
     from app.models.job import Job
 
-    if skill.target != "field":
+    if skill.target not in VALUE_TARGETS:
         return 0                                             # Excel columns are set when each workbook is built
     q = db.query(Job).filter(Job.erp_submitted_at.is_(None), Job.ai_submitted_at.is_(None),
                              Job.status.in_(("extracted", "possible_duplicate")))
@@ -288,12 +339,12 @@ def clean(data: dict) -> dict:
         if isinstance(v, str):
             out[k] = v.strip()
     if out.get("target", "field") not in TARGETS:
-        raise ValueError("Choose where the value goes: a Cargora field or an Excel column.")
+        raise ValueError("Choose where the value goes: a Cargora field, an Excel column or an ERP-screen field.")
     if out.get("mode", "always") not in MODES:
         raise ValueError("Choose how it applies: always, or only when empty.")
     if out.get("direction", "") not in ("", "Import", "Export"):
         raise ValueError("Import / Export must be Import, Export or empty.")
-    if (out.get("target") or "field") == "field" and "field" in out and not out["field"]:
+    if (out.get("target") or "field") in VALUE_TARGETS and "field" in out and not out["field"]:
         raise ValueError("Pick the field.")
     if out.get("target") == "excel" and not (out.get("excel_sheet") and out.get("excel_column")):
         raise ValueError("Pick the Excel sheet and column.")
@@ -312,26 +363,60 @@ _SKIP_KINDS = {"composite"}
 
 
 def template_fields(db: Session, group_id: str) -> list[dict]:
-    """The job-level fields of a template, grouped by the screen tab they are on (document name, or
-    "Additional details" for computed fields): [{field, display, tab}]. Line-item fields are not
-    offered (a later step)."""
+    """The fields of a template, by the screen tab they are on (document name, or "Additional details"
+    for computed fields): [{field, display, tab, lines}]. lines=True: an item-line field (a column of
+    the document's table) - a skill on it sets every line."""
     from app.models.custom_field import CustomField
     from app.models.field_mark import FieldMark
     from app.models.template_document import TemplateDocument
 
     docs = {d.id: d.name for d in db.query(TemplateDocument).filter(TemplateDocument.group_id == group_id).all()}
-    out, seen = [], set()
+    found: dict[str, dict] = {}
     for m in (db.query(FieldMark).filter(FieldMark.document_id.in_(docs or {""})).all()):
-        if getattr(m, "is_multi_value", False) or m.label_name in seen:
-            continue
-        seen.add(m.label_name)
-        out.append({"field": m.label_name, "display": (m.display_label or m.label_name).strip(), "tab": docs.get(m.document_id, "")})
+        lines = bool(getattr(m, "is_multi_value", False))
+        old = found.get(m.label_name)
+        if old is not None and (old["lines"] or not lines):
+            continue                                        # a job-level mark of the label wins
+        found[m.label_name] = {"field": m.label_name, "display": (m.display_label or m.label_name).strip(),
+                               "tab": docs.get(m.document_id, ""), "lines": lines}
     for cf in db.query(CustomField).filter(CustomField.group_id == group_id).all():
-        if cf.per_row or getattr(cf, "multi_value_from_document", False) or cf.kind in _SKIP_KINDS or cf.label_name in seen:
+        if cf.kind in _SKIP_KINDS or cf.label_name in found:
             continue
-        seen.add(cf.label_name)
-        out.append({"field": cf.label_name, "display": (cf.display_label or cf.label_name).strip(), "tab": "Additional details"})
-    out.sort(key=lambda f: (f["tab"], f["display"].lower()))
+        found[cf.label_name] = {"field": cf.label_name, "display": (cf.display_label or cf.label_name).strip(),
+                                "tab": "Additional details",
+                                "lines": bool(cf.per_row or getattr(cf, "multi_value_from_document", False))}
+    return sorted(found.values(), key=lambda f: (f["tab"], f["lines"], f["display"].lower()))
+
+
+def erp_fields(db: Session, group_id: str) -> list[dict]:
+    """The fields only the ERP screen shows for this template: every job field its ERP script types or
+    picks that the ERP Excel does not carry: [{field, display, on_screen, lines, script}]. on_screen = the
+    job screen shows it too (a skill on it then works like a "field" skill)."""
+    from app.core.erp_rules import effective_config
+    from app.core.erp_ui_fields import excel_labels, master_of, script_labels
+    from app.models.erp_script import ErpScript
+    from app.models.template_group import TemplateGroup
+
+    grp = db.get(TemplateGroup, group_id)
+    if grp is None:
+        return []
+    scripts = [sc for sc in db.query(ErpScript).filter(ErpScript.tenant_id == grp.tenant_id).all()
+               if group_id in (sc.template_ids or [])]
+    scripts.sort(key=lambda sc: (sc.status != "ready", sc.name or ""))
+    try:
+        in_excel = excel_labels(effective_config(grp))
+    except Exception:  # noqa: BLE001
+        in_excel = set()
+    screen = {f["field"]: f for f in template_fields(db, group_id)}
+    out, seen = [], set()
+    for sc in scripts:
+        for label in script_labels(sc.steps, sc.branch_field):
+            if label in in_excel or label in seen:
+                continue
+            seen.add(label)
+            f, m = screen.get(label), master_of(label)
+            out.append({"field": label, "display": (m or {}).get("display") or (f or {}).get("display") or label,
+                        "on_screen": f is not None, "lines": bool(f and f.get("lines")), "script": sc.name or ""})
     return out
 
 
@@ -389,3 +474,108 @@ def branches(db: Session, tenant_id: str, group_id: str | None) -> list[str]:
         if v and not re.fullmatch(r"(?i)n/?a|-+", v):
             seen.setdefault(_key(v), v)
     return sorted(seen.values())
+
+
+# ---------------------------------------------------------------------------- suggestions (learning)
+
+SUGGEST_MIN_JOBS = 2            # the checklist comparison's own minimum (checklist_suggest.MIN_JOBS)
+SUGGEST_SHARE = 0.8             # ... and on at least this share of that client's jobs where it was put in
+SUGGEST_BATCHES = 10            # newest checklist comparisons read
+EXAMPLES = 5
+
+
+def suggestion_key(group_id, client_key_: str, target: str, where: str, value: str) -> str:
+    return "|".join([group_id or "", client_key_ or "", target, _key(where), _key(value)])[:600]
+
+
+def suggestions(db: Session, tenant_id: str) -> list[dict]:
+    """Values the team keeps putting in for one client, learnt from the checklist comparisons (the only
+    learning source since 13 Dec 2026 - Learn from ERP is gone): the one-value suggestions of the newest
+    SUGGEST_BATCHES comparisons. One suggestion per template + client + field: the value at least
+    SUGGEST_MIN_JOBS jobs agree on, and at least SUGGEST_SHARE of them. Values a live or draft skill already
+    sets, and suggestions the customer hid ("Not a skill"), are left out."""
+    from collections import Counter, defaultdict
+
+    from app.core import skill_party
+    from app.models.fixed_value_skill import FixedValueSkill, FixedValueSkillHide
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    groups = {g.id: g for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tenant_id).all()}
+    # (group, client key, target, field or "sheet / column") -> evidence
+    pool: dict[tuple, dict] = {}
+
+    def add(gid, client, target, where, value, job_ref, source, display="", sheet="", column=""):
+        value = (value or "").strip()
+        if not gid or not value or len(value) > 200:
+            return
+        ck = skill_party.client_key(client) if client else ""
+        k = (gid, ck, target, _key(where))
+        p = pool.setdefault(k, {"group_id": gid, "client": client or "", "client_key": ck, "target": target,
+                                "field": where if target != "excel" else "", "field_display": display,
+                                "excel_sheet": sheet, "excel_column": column, "values": Counter(),
+                                "shown": {}, "jobs": defaultdict(set), "sources": Counter()})
+        p["values"][_key(value)] += 1
+        p["shown"].setdefault(_key(value), value)
+        p["jobs"][_key(value)].add(job_ref)
+        p["sources"][source] += 1
+
+    # checklist comparisons (Skill Studio > Skills from Checklists): their own one-value suggestions
+    try:
+        from app.core import checklist_suggest
+        from app.models.checklist_compare import ChecklistBatch
+
+        for b in (db.query(ChecklistBatch).filter(ChecklistBatch.tenant_id == tenant_id, ChecklistBatch.status == "compared")
+                  .order_by(ChecklistBatch.created_at.desc()).limit(SUGGEST_BATCHES).all()):
+            for it in checklist_suggest.suggestions(db, b).get("suggested") or []:
+                refs = {j.id: (j.reference or j.id) for j in db.query(Job.id, Job.reference)
+                        .filter(Job.id.in_(it.get("job_ids") or [""]))}
+                for jid in it.get("job_ids") or []:
+                    add(it["template_id"], it.get("party") or "", "field", it["field"], it["value"],
+                        refs.get(jid, jid), "checklist", display=it.get("label") or "")
+    except Exception:  # noqa: BLE001
+        logger.exception("fixed value suggestions: checklist comparisons not read")
+
+    skills = (db.query(FixedValueSkill).filter(FixedValueSkill.status != "stopped",
+                                               (FixedValueSkill.tenant_id == tenant_id)
+                                               | (FixedValueSkill.tenant_id.is_(None))).all())
+    hidden = {h.key for h in db.query(FixedValueSkillHide).filter(FixedValueSkillHide.tenant_id == tenant_id)}
+    shown_fields: dict[str, dict] = {}
+    out: list[dict] = []
+    for (gid, ck, target, where), p in pool.items():
+        top, n = p["values"].most_common(1)[0]
+        total = sum(p["values"].values())
+        agree_jobs = p["jobs"][top]
+        if len(agree_jobs) < SUGGEST_MIN_JOBS or n / total < SUGGEST_SHARE:
+            continue
+        value = p["shown"][top]
+        place = p["field"] if target != "excel" else f"{p['excel_sheet']} / {p['excel_column']}"
+        key = suggestion_key(gid, ck, target, place, value)
+        if key in hidden:
+            continue
+        covered = any(
+            (s.group_id in (gid, None)) and (s.client_key in (ck, "")) and
+            (((s.target in VALUE_TARGETS) and target != "excel" and _key(s.field) == _key(p["field"])) or
+             (s.target == "excel" and target == "excel" and (_key(s.excel_sheet), _key(s.excel_column))
+              == (_key(p["excel_sheet"]), _key(p["excel_column"])))) and
+            (s.client_key == ck or _key(s.value) == top)
+            for s in skills)
+        if covered:
+            continue
+        g = groups.get(gid)
+        display = p["field_display"]
+        if target != "excel" and not display:
+            if gid not in shown_fields:
+                shown_fields[gid] = {f["field"]: f for f in template_fields(db, gid)}
+            f = shown_fields[gid].get(p["field"])
+            display = f["display"] if f else p["field"]
+        others = [(p["shown"][v], c) for v, c in p["values"].most_common(4) if v != top]
+        out.append({
+            "key": key, "group_id": gid, "template": g.name if g else "", "shipment_type": (g.mode or "") if g else "",
+            "client": p["client"], "target": target, "field": p["field"], "field_display": display,
+            "excel_sheet": p["excel_sheet"], "excel_column": p["excel_column"], "value": value,
+            "jobs": len(agree_jobs), "share": round(n / total, 2), "sources": dict(p["sources"]),
+            "examples": sorted(agree_jobs)[:EXAMPLES], "other_values": [{"value": v, "times": c} for v, c in others],
+        })
+    out.sort(key=lambda x: (-x["jobs"], x["client"], x["field_display"] or x["excel_column"]))
+    return out

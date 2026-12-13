@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Bot, Building2, Check, CheckCircle2, Circle, CirclePause, Clock3, Download, FileSpreadsheet,
-  History, Info, Layers, Monitor, PencilLine, Play, Plus, Save, Search, ShieldCheck, Upload, Users, X,
+  History, Info, Layers, Lightbulb, Monitor, PencilLine, Play, Plus, Save, Search, ShieldCheck, Upload, Users, X,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -17,7 +17,7 @@ import { FilterBar, FilterField, FilterSelect } from "../../components/ui/Filter
 import { useAuth } from "../../auth/useAuth";
 import { formatDateTime } from "../../utils/dateTime";
 import * as api from "../../api/fixedValueSkills";
-import type { Choices, FixedValueSkill, HistoryEntry, ImportResult, SkillInput } from "../../api/fixedValueSkills";
+import type { Choices, FixedValueSkill, HistoryEntry, ImportResult, SkillInput, Suggestion } from "../../api/fixedValueSkills";
 import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 
@@ -55,14 +55,14 @@ const EMPTY: SkillInput = {
 };
 
 /** Add / edit one skill. */
-function Editor({ skill, tenantId, onClose, onSaved }: {
-  skill: FixedValueSkill | null; tenantId?: string; onClose: () => void; onSaved: (msg: string) => void;
+function Editor({ skill, draft, tenantId, onClose, onSaved }: {
+  skill: FixedValueSkill | null; draft?: Partial<SkillInput>; tenantId?: string; onClose: () => void; onSaved: (msg: string) => void;
 }) {
   const [f, setF] = useState<SkillInput>(skill ? {
     direction: skill.direction, group_id: skill.group_id, branch: skill.branch, client: skill.client,
     target: skill.target, field: skill.field, field_display: skill.field_display, excel_sheet: skill.excel_sheet,
     excel_column: skill.excel_column, value: skill.value, mode: skill.mode, note: skill.note,
-  } : EMPTY);
+  } : { ...EMPTY, ...draft });
   const [choices, setChoices] = useState<Choices | null>(null);
   const [clients, setClients] = useState<{ name: string; jobs: number }[]>([]);
   const [clientQ, setClientQ] = useState("");
@@ -92,7 +92,9 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
   // Field picker: every job-level field of the template, by the screen tab it is on.
   const fieldOptions = useMemo<SearchOption[]>(() => (choices?.fields ?? [])
     .filter((x) => !screen || (x.tab || "Other") === screen)
-    .map((x) => ({ value: x.field, label: x.display, hint: x.display !== x.field ? `${x.tab || "Other"} · ${x.field}` : x.tab || "Other", group: x.tab || "Other" })),
+    .map((x) => ({ value: x.field, label: x.display,
+      hint: [x.tab || "Other", x.lines ? "every item line" : "", x.display !== x.field ? x.field : ""].filter(Boolean).join(" · "),
+      group: x.tab || "Other" })),
   [choices, screen]);
   // Excel picker: every column, with the screen and field it reads - or "Only in the Excel".
   const columnOptions = useMemo<SearchOption[]>(() => {
@@ -103,9 +105,19 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
       return { value: `${c.sheet}|||${c.column}`, label: c.column, hint: `${from}${c.now ? ` · now ${c.now}` : ""}`, group: c.sheet };
     });
   }, [choices, sheet]);
+  // ERP-screen picker: the fields the ERP script types that the Excel does not carry.
+  const erpOptions = useMemo<SearchOption[]>(() => (choices?.erp_fields ?? []).map((x) => ({
+    value: x.field, label: x.display,
+    hint: [x.display !== x.field ? x.field : "", x.on_screen ? "also on the job screen" : "only on the ERP screen",
+      x.lines ? "every item line" : "", x.script].filter(Boolean).join(" · "),
+  })), [choices]);
+  const lineField = f.target === "field" && !!(choices?.fields ?? []).find((x) => x.field === f.field)?.lines;
   const clientOptions = useMemo<SearchOption[]>(() => clients.map((c) => ({ value: c.name, label: c.name, hint: `${c.jobs} jobs` })), [clients]);
   const branchOptions = useMemo<SearchOption[]>(() => (choices?.branches ?? []).map((b) => ({ value: b, label: b })), [choices]);
   const live = skill?.status === "live";
+  function pickTarget(t: string) {
+    setF((x) => (x.target === t ? x : { ...x, target: t as SkillInput["target"], field: "", field_display: "", excel_sheet: "", excel_column: "" }));
+  }
 
   async function save(approve: boolean) {
     setBusy(true);
@@ -126,9 +138,9 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
 
   const tpl = (choices?.templates ?? []).find((t) => t.id === f.group_id);
   const scopeDone = true;
-  const targetDone = f.target === "field" ? !!f.field : !!(f.excel_sheet && f.excel_column);
+  const targetDone = f.target === "excel" ? !!(f.excel_sheet && f.excel_column) : !!f.field;
   const valueDone = targetDone && f.value.trim() !== "";
-  const where = f.target === "field" ? (f.field_display || f.field) : `${f.excel_sheet} / ${f.excel_column}`;
+  const where = f.target === "excel" ? `${f.excel_sheet} / ${f.excel_column}` : (f.field_display || f.field);
   const forWhom = [f.client || "all clients", tpl ? tpl.name : f.direction ? `every ${f.direction}` : "every Shipment Type",
     f.branch || "all branches"].join(" · ");
   const refs = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
@@ -193,18 +205,29 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
 
           <Section n={2} title="Where does the value go?" sub="Choose where this fixed value is applied." boxRef={refs[1]}>
             <div className="grid gap-3 sm:grid-cols-3">
-              <TargetCard on={f.target === "field"} onPick={() => set("target", "field")} icon={<Monitor className="h-6 w-6 text-brand-600" />}
+              <TargetCard on={f.target === "field"} onPick={() => pickTarget("field")} icon={<Monitor className="h-6 w-6 text-brand-600" />}
                 title="A field on the job screen" example="e.g. Insurance Rate (%)" />
-              <TargetCard on={f.target === "excel"} onPick={() => set("target", "excel")} icon={<FileSpreadsheet className="h-6 w-6 text-emerald-600" />}
+              <TargetCard on={f.target === "excel"} onPick={() => pickTarget("excel")} icon={<FileSpreadsheet className="h-6 w-6 text-emerald-600" />}
                 title="An ERP Excel column" example="e.g. IGST_LevyNotn" />
-              <TargetCard on={false} disabled icon={<Bot className="h-6 w-6 text-violet-600" />}
-                title="An ERP-screen field" example="e.g. a field in Live IMPEX" badge={<Pill tone="slate">Coming later</Pill>} />
+              <TargetCard on={f.target === "erp"} onPick={() => pickTarget("erp")} icon={<Bot className="h-6 w-6 text-violet-600" />}
+                title="An ERP-screen field" example="e.g. a field the robot types in Live IMPEX" />
             </div>
           </Section>
 
           <Section n={3} title="Value & rule" sub="Pick the field, set the value and when to use it." boxRef={refs[2]}>
             <div className="grid gap-4">
-            {f.target === "field" ? (
+            {f.target === "erp" ? (
+              f.group_id ? (
+                <SearchSelect label="ERP-screen field" placeholder="Type to search a field the ERP script fills…" value={f.field}
+                  options={erpOptions} emptyText="The ERP script of this Shipment Type types no field outside the Excel"
+                  onChange={(v) => {
+                    const hit = (choices?.erp_fields ?? []).find((x) => x.field === v);
+                    setF((x) => ({ ...x, field: v, field_display: hit?.display ?? v }));
+                  }} />
+              ) : (
+                <p className="text-sm text-slate-500">An ERP-screen field comes from one Shipment Type's ERP script: pick the Shipment Type above.</p>
+              )
+            ) : f.target === "field" ? (
               f.group_id ? (
                 <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
                   <Select label="Screen" value={screen} onChange={(e) => setScreen(e.target.value)}>
@@ -239,6 +262,18 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
             ) : (
               <p className="text-sm text-slate-500">An Excel column belongs to one Shipment Type: pick it above.</p>
             )}
+              {lineField && (
+                <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                  An item-line field: the value goes on every line of every invoice of the job.
+                </p>
+              )}
+              {f.target === "erp" && (
+                <p className="flex items-start gap-2 rounded-lg bg-violet-50 px-3.5 py-2.5 text-sm text-violet-800">
+                  <Bot className="mt-0.5 h-4 w-4 shrink-0" />
+                  The robot types this value where the ERP script uses this field. The robot itself is not changed.
+                </p>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 <Input label="Value" value={f.value} onChange={(e) => set("value", e.target.value)} placeholder="e.g. 0.013" />
                 <Select label="Apply rule" value={f.mode} onChange={(e) => set("mode", e.target.value)}>
@@ -259,7 +294,7 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
             <div className="grid gap-2 text-sm text-slate-700">
               <p>
                 For <b className="text-ink">{forWhom}</b>,{" "}
-                <b className="text-ink">{where || "(pick a field)"}</b>{f.target === "excel" ? " in the ERP Excel" : ""}{" "}
+                <b className="text-ink">{where || "(pick a field)"}</b>{f.target === "excel" ? " in the ERP Excel" : f.target === "erp" ? " on the ERP screen" : lineField ? " on every item line" : ""}{" "}
                 {f.mode === "always" ? "is always" : "is, when the documents give nothing,"}{" "}
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-ink">{f.value || "(no value)"}</span>.
               </p>
@@ -412,6 +447,8 @@ export function FixedValueSkillsPage() {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ key: "for" | "jobs" | "updated"; desc: boolean }>({ key: "updated", desc: true });
   const [editing, setEditing] = useState<FixedValueSkill | null | "new">(null);
+  const [draft, setDraft] = useState<Partial<SkillInput> | undefined>(undefined);
+  const [ideas, setIdeas] = useState<Suggestion[] | null>(null);
   const [history, setHistory] = useState<FixedValueSkill | null>(null);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -420,6 +457,7 @@ export function FixedValueSkillsPage() {
 
   function load() {
     api.listSkills({ tenant_id: tenantId || undefined }).then((r) => setSkills(r.skills)).catch(() => setSkills([]));
+    api.listSuggestions(tenantId || undefined).then((r) => setIdeas(r.suggestions)).catch(() => setIdeas([]));
   }
   useEffect(load, [tenantId]);
 
@@ -490,10 +528,12 @@ export function FixedValueSkillsPage() {
     ) },
     { header: "Field / goes to", render: (s) => (
       <span className="flex items-center gap-3">
-        {s.target === "field" ? <Monitor className="h-5 w-5 shrink-0 text-brand-600" /> : <FileSpreadsheet className="h-5 w-5 shrink-0 text-emerald-600" />}
+        {s.target === "field" ? <Monitor className="h-5 w-5 shrink-0 text-brand-600" />
+          : s.target === "erp" ? <Bot className="h-5 w-5 shrink-0 text-violet-600" />
+            : <FileSpreadsheet className="h-5 w-5 shrink-0 text-emerald-600" />}
         <span className="grid w-36 gap-0.5 whitespace-normal">
-          <span className="font-medium leading-snug text-ink">{s.target === "field" ? (s.field_display || s.field) : s.excel_column}</span>
-          <span className="text-xs text-slate-500">{s.target === "field" ? "Job screen" : `ERP Excel column · ${s.excel_sheet}`}</span>
+          <span className="font-medium leading-snug text-ink">{s.target === "excel" ? s.excel_column : (s.field_display || s.field)}</span>
+          <span className="text-xs text-slate-500">{s.target === "field" ? "Job screen" : s.target === "erp" ? "ERP screen (robot)" : `ERP Excel column · ${s.excel_sheet}`}</span>
         </span>
       </span>
     ) },
@@ -530,6 +570,51 @@ export function FixedValueSkillsPage() {
     ) },
   ];
 
+  async function hide(x: Suggestion) {
+    try {
+      await api.hideSuggestion(x.key, tenantId || undefined);
+      setIdeas((all) => (all ?? []).filter((i) => i.key !== x.key));
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e, "That did not work. Try again.") });
+    }
+  }
+  function adopt(x: Suggestion) {
+    setDraft({ group_id: x.group_id, client: x.client, target: x.target, field: x.field, field_display: x.field_display,
+      excel_sheet: x.excel_sheet, excel_column: x.excel_column, value: x.value,
+      note: `From the checklist comparisons: ${x.jobs} jobs agree (${x.examples.join(", ")}).` });
+    setEditing("new");
+  }
+  const ideaColumns: Column<Suggestion>[] = [
+    { header: "For", render: (x) => (
+      <span className="grid w-48 gap-0.5 whitespace-normal">
+        <span className="font-semibold leading-snug text-ink">{x.client || "All clients"}</span>
+        <span className="text-xs text-slate-500">{x.shipment_type || x.template}</span>
+      </span>
+    ) },
+    { header: "Field", render: (x) => (
+      <span className="grid w-44 gap-0.5 whitespace-normal">
+        <span className="font-medium leading-snug text-ink">{x.target === "excel" ? x.excel_column : (x.field_display || x.field)}</span>
+        <span className="text-xs text-slate-500">{x.target === "excel" ? `ERP Excel column · ${x.excel_sheet}` : "Job screen"}</span>
+      </span>
+    ) },
+    { header: "Value", render: (x) => <span className="rounded-md bg-brand-50 px-2.5 py-1 font-mono text-sm font-semibold text-ink">{x.value}</span> },
+    { header: "Why", render: (x) => (
+      <span className="grid w-72 gap-0.5 whitespace-normal text-sm">
+        <span className="text-slate-700"><b>{x.jobs} jobs</b> on the checklists agree ({Math.round(x.share * 100)}%)</span>
+        <span className="text-xs text-slate-500">{x.examples.join(", ")}</span>
+        {x.other_values.length > 0 && (
+          <span className="text-xs text-slate-500">Also seen: {x.other_values.map((o) => `${o.value} (${o.times})`).join(", ")}</span>
+        )}
+      </span>
+    ) },
+    { header: "Actions", className: "text-right", render: (x) => (
+      <span className="flex justify-end gap-1">
+        <Button size="sm" variant="secondary" onClick={() => adopt(x)}><Plus className="h-4 w-4" /> Create skill</Button>
+        <Button size="sm" variant="ghost" onClick={() => hide(x)}>Not a skill</Button>
+      </span>
+    ) },
+  ];
+
   const canDownload = !isSA || !!tenantId;
   const tile = (key: string) => ({ onClick: () => setTab(key), active: tab === key, tinted: true });
   return (
@@ -541,7 +626,7 @@ export function FixedValueSkillsPage() {
         <div className="flex flex-wrap gap-2">
           {canDownload && <Button variant="secondary" onClick={() => api.downloadSheet(tenantId || undefined)}><Download className="h-4 w-4" /> Download Excel</Button>}
           {canDownload && <Button variant="secondary" onClick={() => setUploading(true)}><Upload className="h-4 w-4" /> Upload Excel</Button>}
-          <Button variant="accent" onClick={() => setEditing("new")}><Plus className="h-4 w-4" /> Add skill</Button>
+          <Button variant="accent" onClick={() => { setDraft(undefined); setEditing("new"); }}><Plus className="h-4 w-4" /> Add skill</Button>
         </div>
       }
     >
@@ -567,7 +652,19 @@ export function FixedValueSkillsPage() {
           { key: "draft", label: "Drafts", count: counts.draft },
           { key: "stopped", label: "Stopped", count: counts.stopped },
           { key: "all", label: "All", count: counts.all },
+          { key: "ideas", label: "Suggestions", icon: <Lightbulb className="h-4 w-4" />, count: ideas?.length ?? 0 },
         ]} />
+        {tab === "ideas" ? (
+          <Card>
+            <p className="border-b border-slate-100 px-5 py-3 text-sm text-slate-600">
+              Learnt from <b>Skill Studio › Skills from Checklists</b>: a value the team keeps putting in for one client.
+              Create skill opens it ready to check; Not a skill hides it for good.
+            </p>
+            <DataTable<Suggestion> columns={ideaColumns} rows={ideas ?? []} keyFor={(x) => x.key} headClassName="bg-slate-50"
+              emptyMessage={ideas === null ? "Loading…" : isSA && !tenantId ? "Pick a customer to see its suggestions."
+                : "No suggestions now. Compare more checklists in Skill Studio › Skills from Checklists."} />
+          </Card>
+        ) : (<>
         <FilterBar onReset={() => { setTemplate(""); setDirection(""); setBranch(""); setClient(""); setSearch(""); }}>
           {isSA && (
             <FilterField label="Customer">
@@ -617,10 +714,12 @@ export function FixedValueSkillsPage() {
             emptyMessage={skills === null ? "Loading…" : tab === "review" ? "Nothing waiting for the final approval."
               : "No skills here yet. Add skill sets a value for a Shipment Type, a branch or a client."} />
         </Card>
+        </>)}
       </div>
       {editing && (
-        <Editor skill={editing === "new" ? null : editing} tenantId={tenantId || undefined} onClose={() => setEditing(null)}
-          onSaved={(msg) => { setEditing(null); setMessage({ kind: "ok", text: msg }); load(); }} />
+        <Editor skill={editing === "new" ? null : editing} draft={editing === "new" ? draft : undefined} tenantId={tenantId || undefined}
+          onClose={() => { setEditing(null); setDraft(undefined); }}
+          onSaved={(msg) => { setEditing(null); setDraft(undefined); setMessage({ kind: "ok", text: msg }); load(); }} />
       )}
       {history && <HistoryModal skill={history} onClose={() => setHistory(null)} />}
       {uploading && <UploadModal tenantId={tenantId || undefined} onClose={() => setUploading(false)} onDone={load} />}

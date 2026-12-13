@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, String, Text
+from sqlalchemy import Integer, JSON, DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -35,7 +35,7 @@ class FixedValueSkill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     branch: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     client: Mapped[str] = mapped_column(String(255), nullable=False, default="")           # as shown
     client_key: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
-    target: Mapped[str] = mapped_column(String(10), nullable=False, default="field")       # field | excel
+    target: Mapped[str] = mapped_column(String(10), nullable=False, default="field")       # field | excel | erp
     field: Mapped[str] = mapped_column(String(150), nullable=False, default="")            # target field: label_name
     field_display: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     excel_sheet: Mapped[str] = mapped_column(String(100), nullable=False, default="")      # target excel
@@ -76,5 +76,17 @@ class FixedValueSkillUse(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     skill_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     target: Mapped[str] = mapped_column(String(10), nullable=False, default="field")
     field: Mapped[str] = mapped_column(String(150), nullable=False, default="")
+    # The JobFieldValue it set (each item line has its own) and that line's number - None = job level.
+    value_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    row_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     before_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
     value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class FixedValueSkillHide(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A suggested fixed value skill the customer said is not one ("Not a skill") - not suggested again."""
+    __tablename__ = "fixed_value_skill_hides"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(600), nullable=False)
+    by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
