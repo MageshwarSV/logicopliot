@@ -219,3 +219,48 @@ def test_confirmed_right_jobs_are_taken_before_jobs_sent_without_review(db_sessi
     lines = prompt_fix._right_lines(db_session, group.id, tdoc.id, "HBL No", set())
     assert lines[0]["job_reference"] == "JOB-OK" and lines[0]["confirmed"]
     assert len(lines) == 2 and not lines[1]["confirmed"]
+
+
+def test_explain_says_where_the_operators_value_really_is_reading_every_document_of_the_job(
+        db_session, session_factory, monkeypatch):
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    tenant, group, tdoc, mark, fvs = _field(db_session)
+    pl = TemplateDocument(tenant_id=tenant.id, group_id=group.id, name="Packing List", doc_type="PL")
+    db_session.add(pl)
+    db_session.commit()
+    db_session.add(JobDocument(tenant_id=tenant.id, job_id=fvs[0].job_id, template_document_id=pl.id,
+                               file_path="pl.pdf", page_count=1, original_name="pl.pdf"))
+    db_session.commit()
+    def doc_text(jd):
+        return "COO: CN" if jd.template_document_id == pl.id else "HAWB 95670"
+
+    sent = {}
+
+    def fake(**kw):
+        sent.update(kw)
+        content = ('{"where": "other_document", "document": "Packing List - pl.pdf", "evidence": "COO: CN", '
+                   '"reason": "Not on the waybill.", "fix": "Read it from the packing list."}')
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+    monkeypatch.setattr(prompt_fix, "_doc_text", doc_text)
+    monkeypatch.setattr(prompt_fix, "TEST_WORKERS", 1)
+    monkeypatch.setattr(prompt_fix, "extraction_model", lambda db: ("gpt-4o-mini", False))
+    monkeypatch.setattr("app.core.llm.create_chat_completion_with_retry", fake)
+    out = prompt_fix.explain(session_factory, group.id, tdoc.id, "HBL No", "Return the HAWB.",
+                             [{"job_id": fvs[0].job_id, "job_reference": "JOB-C0", "job_document_id": fvs[0].job_document_id,
+                               "row_index": None, "new_value": "", "corrected_value": "9AN5670"}])
+    job = out["jobs"][0]
+    assert (job["where"], job["document"], job["fix"]) == ("other_document", "Packing List - pl.pdf", "Read it from the packing list.")
+    assert out["counts"]["other_document"] == 1
+    user_text = sent["messages"][1]["content"]
+    user_text = user_text if isinstance(user_text, str) else " ".join(str(p) for p in user_text)
+    assert "THE FIELD IS READ FROM THIS DOCUMENT" in user_text and "COO: CN" in user_text   # every document went
+    assert user_text.index("HAWB 95670") < user_text.index("COO: CN")                    # its own document first
+
+
+def test_explain_refuses_when_nothing_is_wrong(session_factory, db_session):
+    _t, group, tdoc, _m, _ = _field(db_session)
+    with pytest.raises(HTTPException):
+        prompt_fix.explain(session_factory, group.id, tdoc.id, "HBL No", "x", [])
