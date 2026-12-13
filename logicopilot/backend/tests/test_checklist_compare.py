@@ -494,3 +494,26 @@ def test_step5_a_checklist_draft_goes_through_the_normal_skills_approval(client,
     db_session.commit()
     s = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()
     assert s["suggested"][0]["skill"]["stage"] == "approved"
+
+
+def test_before_is_the_excel_uploaded_to_the_erp_not_a_rebuild(db_session, world, monkeypatch):
+    """Cargora sent = the workbook the robot uploaded (jobs/_erp_captured/<job>/*.xlsx); rebuilt only without it."""
+    import app.core.erp_learning as el
+    import app.core.erp_learning_map as elm
+    import app.core.erp_rules as er
+    from app.core import checklist_read as cr
+
+    t, g, jobs = world
+    g.excel_config = {"sheets": []}
+    db_session.commit()
+    job = jobs[1]
+    folder = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "JOB-134FC3.xlsx").write_bytes(b"workbook")
+    read = []
+    monkeypatch.setattr(er, "effective_config", lambda grp: grp.excel_config)
+    monkeypatch.setattr(elm, "read_as_fields", lambda path, cfg: read.append(Path(path).name) or {"job": {"Incoterms": "FOB"}, "lines": {}})
+    monkeypatch.setattr(el, "record_sent", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not rebuild")))
+    fields, source, name = cr.sent_fields(db_session, job)
+    assert source == "uploaded" and name.startswith("JOB-134FC3.xlsx|") and read == ["JOB-134FC3.xlsx"]
+    assert fields["job"] == {"Incoterms": "FOB"}

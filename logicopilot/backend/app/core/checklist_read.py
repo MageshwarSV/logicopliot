@@ -1,9 +1,11 @@
 """Skills from Checklists, step 3 (compare) - read the latest Live IMPEX checklist and set it beside what
 Cargora sent, field by field.
 
-  Before  what Cargora SENT to the ERP, by template field: the "sent" snapshot of the learning loop
-          (app/core/erp_learning.py:record_sent - the operator's saved Excel, else the workbook rebuilt
-          the way the robot's upload builds it; the job itself is never changed).
+  Before  what Cargora SENT to the ERP, by template field: the Excel workbook the robot really uploaded to
+          Live IMPEX (it is built into the job's ERP files at entry - jobs/_erp_captured/<job>/*.xlsx, the
+          newest one), read through the template's ERP map. Only for a job without that file: the learning
+          loop's "sent" snapshot (app/core/erp_learning.py:record_sent - the operator's saved Excel, else the
+          workbook rebuilt from the job's values now). The job itself is never changed. Never a checklist PDF.
   After   the latest checklist (a PDF uploaded by hand wins over the one the robot downloaded), read by
           the AI into the SAME template fields: the AI gets the field names, how the screen shows them and
           the ERP column each goes to - never the sent values, so it cannot copy them.
@@ -51,6 +53,36 @@ def after_file(db: Session, row) -> Path | None:
         if p.exists():
             return p
     return None
+
+
+def uploaded_excel(job) -> Path | None:
+    """The workbook the robot uploaded to the ERP for this job (the newest .xlsx in its ERP files), or None."""
+    folder = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id
+    books = [p for p in folder.glob("*.xlsx") if p.is_file()] if folder.is_dir() else []
+    return max(books, key=lambda p: p.stat().st_mtime) if books else None
+
+
+def sent_fields(db: Session, job) -> tuple[dict, str, str]:
+    """What Cargora sent, by template field -> (fields, source, file name). source: "uploaded" (the Excel the
+    robot uploaded to the ERP) | "edited" / "rebuilt" (the learning loop's snapshot, for a job without it)."""
+    from datetime import datetime as _dt
+
+    from app.core.erp_learning import record_sent
+    from app.core.erp_learning_map import read_as_fields
+    from app.core.erp_rules import effective_config
+    from app.models.erp_learning import ErpJobSnapshot
+    from app.models.template_group import TemplateGroup
+
+    book = uploaded_excel(job)
+    grp = db.get(TemplateGroup, job.group_id)
+    if book is not None and grp is not None and grp.excel_config:
+        when = _dt.fromtimestamp(book.stat().st_mtime, timezone.utc).isoformat()
+        return read_as_fields(book, effective_config(grp)), "uploaded", f"{book.name}|{when}"
+    res = record_sent(db, job.id)
+    if res.get("error"):
+        raise ValueError(f"What Cargora sent cannot be read: {res['error']}.")
+    snap = db.get(ErpJobSnapshot, res["snapshot_id"])
+    return (snap.fields if snap is not None else {}), (snap.source if snap is not None else ""), ""
 
 
 def field_catalog(db: Session, job, sent: dict) -> dict:
@@ -236,8 +268,6 @@ def is_running(row, now: datetime | None = None) -> bool:
 def compare_row(db: Session, row, *, reader=None) -> None:
     """Compare one job of a comparison: Before (sent), After (the checklist read), the differences.
     The outcome (or the reason it could not be done) is saved on the row."""
-    from app.core.erp_learning import record_sent
-    from app.models.erp_learning import ErpJobSnapshot
     from app.models.job import Job
 
     now = datetime.now(timezone.utc)
@@ -248,17 +278,14 @@ def compare_row(db: Session, row, *, reader=None) -> None:
         path = after_file(db, row)
         if path is None:
             raise ValueError("No latest checklist yet - download it or upload it by hand.")
-        res = record_sent(db, job.id)
-        if res.get("error"):
-            raise ValueError(f"What Cargora sent cannot be rebuilt: {res['error']}.")
-        snap = db.get(ErpJobSnapshot, res["snapshot_id"])
-        sent = snap.fields if snap is not None else {}
+        sent, source, sent_file = sent_fields(db, job)
         catalog = field_catalog(db, job, sent)
         if not catalog["job"] and not catalog["lines"]:
             raise ValueError("The template sends no fields to the ERP.")
         read = (reader or read_checklist)(path, catalog, tenant_id=job.tenant_id)
         items = differences(sent, read, catalog)
-        row.before_data = {"job": sent.get("job") or {}, "lines": sent.get("lines") or {}, "source": snap.source if snap else ""}
+        row.before_data = {"job": sent.get("job") or {}, "lines": sent.get("lines") or {}, "source": source,
+                           "file": sent_file.split("|")[0], "file_at": sent_file.split("|")[1] if "|" in sent_file else None}
         row.after_data = {**read, "file": path.name}
         row.diff = {"state": "done", "started": now.isoformat(), "items": items, "counts": counts(items),
                     "fields_read": sum(1 for v in read["job"].values() if v is not None)

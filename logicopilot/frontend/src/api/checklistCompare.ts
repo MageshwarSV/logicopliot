@@ -21,6 +21,8 @@ export interface CompareItem {
 export interface RowCompare {
   state: "" | "running" | "done" | "failed"; error: string | null; at: string | null;
   counts: Partial<Record<CompareItem["nature"], number>>; fields_read: number; items: CompareItem[];
+  /** What "Cargora sent" was read from: the Excel uploaded to the ERP (normal), else rebuilt / edited. */
+  sent_from: "" | "uploaded" | "rebuilt" | "edited"; sent_file: string | null; sent_at: string | null;
 }
 /** Across the comparison's jobs: a field the team changed (or the ERP wrote its own way), in how many jobs. */
 export interface FieldChange {
