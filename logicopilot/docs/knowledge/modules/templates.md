@@ -150,8 +150,10 @@ the text between), a **Sample** - the format on the first product line of that p
 ("No job yet" when there is none) - and when and by whom it was last saved. Each person sees only the templates they work on - the same access
 as their jobs list (operator: assigned Shipment Types, else assigned templates, else all; Manager:
 assigned templates; Tenant Admin: all). Tiles count the formats per Shipment Type; filters:
-Shipment Type (only theirs), Importer / Exporter (type to search) and Branch (a branch, or the
-All branches formats). *Add* (pick the Shipment Type when there are several; the importer box then only searches - the
+Shipment Type (only theirs), Importer / Exporter (type to search), Branch (a branch, or the
+All branches formats) and a free search over the name, the format and the sample; 10 / 25 / 50 per
+page. The configuration screen's palette has a field search; the format is built from compact
+pieces (field or fixed text, the separator chip between two pieces) with a Live Output (Sample). *Add* (pick the Shipment Type when there are several; the importer box then only searches - the
 saved ones are already on the page) and *Edit* (or a click on the row)
 open the same Combined Description Configuration screen as the job screen, Edit on that party and
 branch. *Delete* asks to confirm first and is for the **Tenant Admin and Manager only** - a format
