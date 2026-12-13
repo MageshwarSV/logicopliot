@@ -27,6 +27,8 @@ export const superAdminFeatures = [
   // conditions, a recurring cover sheet) - the page existed but had no menu entry.
   // The global Indian Customs Tariff (ICEGATE) CTH master - every tenant, every stream.
   { path: "/super-admin/customs-tariff", navLabel: "Indian Customs Tariff (ICEGATE)", group: "Platform Master Data", order: 5.4 },
+  // Duty Types + government Notifications - the global lists the Product Master is checked against.
+  { path: "/super-admin/duty-notifications", navLabel: "Duty Notifications", group: "Platform Master Data", order: 5.42 },
   // "For these jobs, this field is always this value" - every customer's, the trade-level ones, and the
   // final approval of what a customer approved (app/core/fixed_value_skills.py).
   { path: "/super-admin/fixed-value-skills", navLabel: "Fixed value skills", group: "Platform Master Data", order: 5.45 },

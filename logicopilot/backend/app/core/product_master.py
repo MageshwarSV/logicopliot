@@ -121,3 +121,199 @@ def record_change(db: Session, tenant_id: str | None, entity: str, entity_id: st
     db.add(change)
     db.flush()
     return change
+
+
+# ---------------------------------------------------------------- phase 2: the Notifications list
+
+STATUS_IN_FORCE, STATUS_NOT_YET, STATUS_ENDED = "in_force", "not_yet", "ended"
+NOTIFICATION_FIELDS = ("number", "issued_by", "title", "duty_types", "valid_from", "valid_until", "note")
+# A value that looks like a notification number: "50/2017", "050/2017-Customs", "09/2025".
+_NOTN_RE = re.compile(r"^\s*0*(\d{1,4})\s*/\s*(\d{4})\b")
+
+
+def notification_status(n, today=None) -> str:
+    """in_force | not_yet | ended - from its dates (and is_active: a switched-off one is ended)."""
+    from datetime import date as _date
+
+    today = today or _date.today()
+    if not n.is_active or (n.valid_until and n.valid_until < today):
+        return STATUS_ENDED
+    if n.valid_from and n.valid_from > today:
+        return STATUS_NOT_YET
+    return STATUS_IN_FORCE
+
+
+def issuer_key(issued_by: str) -> str:
+    return " ".join(str(issued_by or "").split()).upper()
+
+
+def find_notification(db: Session, number: str, issued_by: str, exclude_id: str | None = None):
+    """The notification with this number from this issuer (one spelling), if any."""
+    from app.models.product_master import DutyNotification
+
+    key, issuer = notification_key(number), issuer_key(issued_by)
+    for n in db.query(DutyNotification).filter(DutyNotification.number_key == key).all():
+        if n.id != exclude_id and issuer_key(n.issued_by) == issuer:
+            return n
+    return None
+
+
+def notification_dict(n) -> dict:
+    return {k: getattr(n, k) for k in NOTIFICATION_FIELDS}
+
+
+def parse_date(raw):
+    """A date from a form or a spreadsheet cell: a date, "2025-09-22", "22-09-2025", "22/09/2025".
+    "" / None -> None. Raises ValueError for anything else."""
+    from datetime import date as _date, datetime as _dt
+
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, _dt):
+        return raw.date()
+    if isinstance(raw, _date):
+        return raw
+    text = str(raw).strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return _dt.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f'"{text}" is not a date (use 22-09-2025)')
+
+
+def clean_notification(db: Session, data: dict) -> dict:
+    """Check and tidy a notification's fields. Raises ValueError with a message for the person."""
+    known = {d.code for d in ensure_duty_types(db)}
+    number = " ".join(str(data.get("number") or "").split())
+    if not _NOTN_RE.match(number):
+        raise ValueError("Notification number must look like 50/2017 (number / year).")
+    codes = []
+    for c in data.get("duty_types") or []:
+        c = str(c).strip().upper()
+        if c not in known:
+            raise ValueError(f"Unknown duty type: {c}.")
+        if c not in codes:
+            codes.append(c)
+    if not codes:
+        raise ValueError("Pick at least one duty type.")
+    valid_from, valid_until = parse_date(data.get("valid_from")), parse_date(data.get("valid_until"))
+    if valid_from and valid_until and valid_until < valid_from:
+        raise ValueError("Valid until is before Valid from.")
+    return {
+        "number": number, "issued_by": " ".join(str(data.get("issued_by") or "").split()),
+        "title": str(data.get("title") or "").strip(), "duty_types": codes,
+        "valid_from": valid_from, "valid_until": valid_until, "note": str(data.get("note") or "").strip(),
+    }
+
+
+_UPLOAD_HEADERS = {
+    "number": ("notification", "notification no", "notification number", "number", "notn"),
+    "issued_by": ("issued by", "issuer", "ministry"),
+    "title": ("title", "description", "subject"),
+    "duty_types": ("duty type", "duty types", "duty"),
+    "valid_from": ("valid from", "from", "effective from", "start"),
+    "valid_until": ("valid until", "valid till", "until", "till", "end", "valid to"),
+    "note": ("note", "remarks", "remark"),
+}
+
+
+def _upload_kind(cell) -> str | None:
+    low = " ".join(str(cell or "").replace("_", " ").split()).lower()
+    for kind, names in _UPLOAD_HEADERS.items():
+        if low in names:
+            return kind
+    return None
+
+
+def read_notifications_file(db: Session, content: bytes, file_name: str) -> dict:
+    """Read an uploaded Notifications list (first sheet; header row with at least "Notification"
+    and "Duty type"). Returns {"rows": [clean dicts], "skipped": [{"row", "reason"}]}.
+    Duty types are separated by comma: "IGST_LEVY, COMP_CESS"."""
+    from app.core.customs_tariff import TariffError, _rows_of
+
+    try:
+        raw_rows = _rows_of(content, file_name)
+    except TariffError as exc:
+        raise ValueError(str(exc).replace("the tariff", "the list")) from exc
+    header_at, cols = None, {}
+    for i, row in enumerate(raw_rows[:15]):
+        found = {}
+        for j, cell in enumerate(row):
+            kind = _upload_kind(cell)
+            if kind and kind not in found:
+                found[kind] = j
+        if "number" in found and "duty_types" in found:
+            header_at, cols = i, found
+            break
+    if header_at is None:
+        raise ValueError('No header row found. The first sheet needs columns "Notification" and "Duty type" '
+                         '(and optionally Issued by, Title, Valid from, Valid until, Note).')
+    rows, skipped, seen = [], [], set()
+    for n, row in enumerate(raw_rows[header_at + 1:], start=header_at + 2):
+        cell = lambda k: row[cols[k]] if k in cols and cols[k] < len(row) else None  # noqa: E731
+        if not str(cell("number") or "").strip():
+            continue
+        data = {k: cell(k) for k in cols}
+        data["duty_types"] = [p for p in re.split(r"[,;/\s]+", str(data.get("duty_types") or "")) if p]
+        try:
+            clean = clean_notification(db, data)
+        except ValueError as exc:
+            skipped.append({"row": n, "reason": str(exc)})
+            continue
+        key = (notification_key(clean["number"]), issuer_key(clean["issued_by"]))
+        if key in seen:
+            skipped.append({"row": n, "reason": "repeated - the first row is kept"})
+            continue
+        seen.add(key)
+        rows.append(clean)
+    return {"rows": rows, "skipped": skipped}
+
+
+def upload_plan(db: Session, rows: list[dict]) -> dict:
+    """What an upload would do: add new ones, change existing ones (only the columns that differ).
+    Nothing is removed by an upload."""
+    add, change, same = [], [], 0
+    for r in rows:
+        cur = find_notification(db, r["number"], r["issued_by"])
+        if cur is None:
+            add.append(r)
+            continue
+        diffs = {k: v for k, v in r.items() if k not in ("number", "issued_by") and v not in (None, "", [])
+                 and getattr(cur, k) != v}
+        if diffs:
+            change.append((cur, diffs))
+        else:
+            same += 1
+    return {"add": add, "change": change, "same": same}
+
+
+def in_use_numbers(db: Session) -> list[dict]:
+    """Notification numbers that live Fixed value skills put on jobs today (read only), with whether
+    the Notifications list already has them - the starting point for filling the list."""
+    from app.models.fixed_value_skill import FixedValueSkill
+    from app.models.product_master import DutyNotification
+
+    listed = {n.number_key for n in db.query(DutyNotification.number_key).all()}
+    found: dict[str, dict] = {}
+    for s in db.query(FixedValueSkill).filter(FixedValueSkill.status == "live").all():
+        m = _NOTN_RE.match(str(s.value or ""))
+        if not m:
+            continue
+        key = notification_key(s.value)
+        item = found.setdefault(key, {"number": key, "examples": [], "columns": [], "skills": 0,
+                                      "companies": set(), "listed": key in listed})
+        item["skills"] += 1
+        item["companies"].add(s.tenant_id or "")
+        col = s.excel_column or s.field_display or s.field
+        if col and col not in item["columns"]:
+            item["columns"].append(col)
+        if s.value.strip() not in item["examples"]:
+            item["examples"].append(s.value.strip())
+    out = []
+    for item in found.values():
+        item["companies"] = len(item["companies"])
+        out.append(item)
+    return sorted(out, key=lambda x: (x["listed"], -x["skills"], x["number"]))

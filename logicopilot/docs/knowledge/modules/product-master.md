@@ -49,13 +49,32 @@ Rollback at any time = set the switch back to Off; the dump files and their look
 | Phase | Work | Status |
 |---|---|---|
 | 1 | Foundation: tables, duty types, the switch (Off / Shadow), change history | Built |
-| 2 | Duty Types and Notifications lists (Super Admin page) | Next |
-| 3 | Copy the existing dumps in + upload with column mapping; re-sync while the dump is still in use | |
+| 2 | Duty Types and Notifications lists (Super Admin page) | Built |
+| 3 | Copy the existing dumps in + upload with column mapping; re-sync while the dump is still in use | Next |
 | 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | |
 | 5 | Lookup engine (same match order as the dump) | |
 | 6 | Output mapping per Shipment Type | |
 | 7 | Shadow comparison against past jobs and checklists | |
 | 8 | Switch On, per Shipment Type (with Mageshwar - job screen and ERP Excel) | |
+
+## Duty Notifications page (Super Admin)
+Super Admin > Platform Master Data > **Duty Notifications** keeps the two global lists:
+
+- **Notifications** - number (e.g. 50/2017), issuer (Customs, Integrated Tax (Rate) ...), title, the
+  duty types it is used for, valid from / until. The same number from two issuers is two notifications;
+  "050/2017" and "50/2017" from one issuer are the same one (refused as a duplicate).
+  - A notification is **never deleted**. **End** it on its last day and pick the one that replaced it;
+    it stays in the list as Ended. Status (In force / Starts later / Ended) follows the dates.
+  - **Upload Excel**: first sheet with columns Notification and Duty type (codes, comma separated),
+    optionally Issued by, Title, Valid from, Valid until, Note. A preview shows what will be added and
+    changed before anything is saved; an upload never removes one.
+  - **Used by Fixed value skills, not listed**: the notification numbers live Fixed value skills put
+    on jobs today (read only), so the list can be filled from what customers really use.
+  - Every change is kept: the History button shows who changed what, when.
+- **Duty Types** - code, name, the parts a Bill of Entry item carries for it (notification, serial
+  no., flag, type), order, in use or switched off. Add a new duty here; the code never changes.
+
+No job reads these lists yet.
 
 ## Settings
 - Super Admin: the switch per company and Shipment Type (Off / Shadow for now).
