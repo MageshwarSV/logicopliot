@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
+import { Combine, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -301,6 +301,22 @@ export function AppShell({
 
   // Skills (My Skills): shown once the Cargora team has switched it on for the company - or Skills from
   // Checklists (its own switch), which lives inside Skills since 13 Dec 2026.
+  // Settings, below Workspace (operators, and the jobs tab of a Tenant Admin / Manager): the
+  // company's Combined Description formats in one list (14 Dec 2026).
+  function settingsGroup() {
+    return (
+      <div className="mt-8">
+        <h3 className={groupHead}>Settings</h3>
+        <div className="mt-2 space-y-1">
+          <Link to="/combined-descriptions" className={navClass("/combined-descriptions")}>
+            <Combine className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">Combined Descriptions</span>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   function skillsLink() {
     if (!mySkills.allowed && !mySkills.checklist) return null;
     return (
@@ -497,6 +513,7 @@ export function AppShell({
               <div className="mt-2 space-y-1">
                 {jobCategoryLinks()}
               </div>
+              {settingsGroup()}
             </div>
           )}
 
@@ -614,6 +631,7 @@ export function AppShell({
                         { label: "ERP Master Data – Importer", to: "/tenant-admin/master-data/importer" },
                         { label: "ERP Master Data – Quotation", to: "/tenant-admin/master-data/quotation" },
                         { label: "CTH Master", to: "/tenant-admin/master-data/cth" },
+                        { label: "Combined Descriptions", to: "/combined-descriptions" },
                         { label: "Returnable Packaging", to: "/tenant-admin/master-data/returnable" },
                         { label: "Bonded Warehouses", to: "/tenant-admin/master-data/bonded-warehouses" },
                         { label: "Indian Customs Tariff (ICEGATE)", to: "/tenant-admin/master-data/customs-tariff" },
@@ -628,7 +646,7 @@ export function AppShell({
                           key={item.label}
                           to={item.to}
                           className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
-                            location.pathname === item.to && item.to.startsWith("/tenant-admin/master-data")
+                            location.pathname === item.to && (item.to.startsWith("/tenant-admin/master-data") || item.to === "/combined-descriptions")
                               ? subActive
                               : subIdle
                           }`}
@@ -659,6 +677,7 @@ export function AppShell({
                   </Link>
                 )}
               </div>
+              {settingsGroup()}
             </div>
           )}
 
@@ -704,6 +723,9 @@ export function AppShell({
                   <MailCheck className="h-4 w-4 shrink-0" /> Checklist Approval
                 </Link>
                 {skillsLink()}
+                <Link to="/combined-descriptions" className={navClass("/combined-descriptions")}>
+                  <Combine className="h-4 w-4 shrink-0" /> Combined Descriptions
+                </Link>
               </div>
             </div>
           )}

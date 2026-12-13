@@ -43,6 +43,7 @@ import { IrnPendingListPage } from "../pages/irn/IrnPendingListPage";
 import { IrnPendingDetailPage } from "../pages/irn/IrnPendingDetailPage";
 import { CustomerListPage } from "../pages/tenant-admin/CustomerListPage";
 import { ZipPasswordsPage } from "../pages/tenant-admin/ZipPasswordsPage";
+import { CombinedDescriptionsPage } from "../pages/settings/CombinedDescriptionsPage";
 import { PrintersPage } from "../pages/tenant-admin/PrintersPage";
 import { WhatsAppReportsPage } from "../pages/tenant-admin/WhatsAppReportsPage";
 import { JobOwnersPage } from "../pages/tenant-admin/JobOwnersPage";
@@ -437,6 +438,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["tenant_admin", "manager"]}>
             <UserJobSummaryPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/combined-descriptions"
+        element={
+          <ProtectedRoute allowedRoles={["operator", "gk2", "manager", "tenant_admin"]}>
+            <CombinedDescriptionsPage />
           </ProtectedRoute>
         }
       />
