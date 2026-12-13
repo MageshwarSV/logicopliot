@@ -287,13 +287,13 @@ export function MySkillsPage() {
        ["3", "Send", "Your Tenant Admin checks it and sends it to Cargora."], ["4", "Live", "After Cargora's approval it fills new jobs."]];
 
   const menu: { group: string; items: MenuItem[] }[] = [
-    // 13 Dec 2026 (user decisions): a simple menu. Teach = Teach Cargora, Skills from Checklists (its own SaaS
-    // Admin switch), Fixed value skills; Skill Review = the fixed value Suggestions; Live Skills = one item (no
+    // 13 Dec 2026 (user decisions): a simple menu. Teach = Fixed value skills, Skills from Checklists (its own SaaS
+    // Admin switch), Teach Cargora - in that order; Skill Review = the fixed value Suggestions; Live Skills = one item (no
     // All Companies; what waits for approval is shown at the top of it - no Waiting for Approval menu).
     { group: maker ? "Teach" : "", items: [
-      ...(maker ? [["teach", "Teach Cargora", "🎙"] as MenuItem] : [["overview", "Overview", "🏠"] as MenuItem]),
+      ["fixed", "Fixed value skills", "📌"] as MenuItem,
       ...(checklistOn ? [["checklists", "Skills from Checklists", "📋"] as MenuItem] : []),
-      ["fixed", "Fixed value skills", "📌"] as MenuItem] },
+      ...(maker ? [["teach", "Teach Cargora", "🎙"] as MenuItem] : [["overview", "Overview", "🏠"] as MenuItem])] },
     { group: "Skill Review", items: [["fixed", "Suggestions", "💡", "ideas"]] },
     { group: "Live Skills", items: [["live", "Live Skills", "✅"]] },
     // Unused Skills / Requests are off the menu, and "Apply skills to new jobs" is the Cargora team's switch
