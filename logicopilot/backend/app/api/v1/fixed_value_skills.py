@@ -1,7 +1,7 @@
 """Master Data > Fixed value skills - "for these jobs, this field is always this value".
 
 Tenant Admin and Manager: their own customer's skills - create, edit, approve (live at once - no Cargora
-approval since 13 Dec 2026), stop, delete, and move old checklist drafts in from Skills.
+approval since 13 Dec 2026), stop, delete, and move "field = value" skills in from Skills.
 SaaS Admin: every customer's, and trade-level ones (all customers). The engine is app/core/fixed_value_skills.py.
 Shown in the Skills portal (customers) and Skill Studio (SaaS Admin).
 """
@@ -49,7 +49,7 @@ def _skill(db: Session, user: User, skill_id: str) -> FixedValueSkill:
     return s
 
 
-def _out(s: FixedValueSkill, groups: dict, uses: dict) -> dict:
+def _out(s: FixedValueSkill, groups: dict, uses: dict, last: dict | None = None) -> dict:
     g = groups.get(s.group_id)
     return {
         "id": s.id, "tenant_id": s.tenant_id, "level": "customer" if s.tenant_id else "trade",
@@ -62,6 +62,7 @@ def _out(s: FixedValueSkill, groups: dict, uses: dict) -> dict:
         "approved_at": s.approved_at.isoformat() if s.approved_at else None,
         "reviewed_by": s.reviewed_by_name, "reviewed_at": s.reviewed_at.isoformat() if s.reviewed_at else None,
         "updated_at": s.updated_at.isoformat() if s.updated_at else None, "jobs": uses.get(s.id, 0),
+        "last_used_at": (last or {}).get(s.id).isoformat() if (last or {}).get(s.id) else None,
     }
 
 
@@ -91,12 +92,15 @@ def list_skills(tenant_id: str | None = None, review: str | None = None, db: Ses
     uses = dict(db.query(FixedValueSkillUse.skill_id, func.count(func.distinct(FixedValueSkillUse.job_id)))
                 .filter(FixedValueSkillUse.skill_id.in_([s.id for s in skills] or [""]))
                 .group_by(FixedValueSkillUse.skill_id).all())
+    last = dict(db.query(FixedValueSkillUse.skill_id, func.max(FixedValueSkillUse.updated_at))
+                .filter(FixedValueSkillUse.skill_id.in_([s.id for s in skills] or [""]))
+                .group_by(FixedValueSkillUse.skill_id).all())
     groups = _groups(db, None) if tid is None else _groups(db, tid)
     from app.models.tenant import Tenant
 
     names = {t.id: t.name for t in db.query(Tenant.id, Tenant.name).filter(
         Tenant.id.in_({s.tenant_id for s in skills if s.tenant_id} or {""}))}
-    rows = [{**_out(s, groups, uses), "customer": names.get(s.tenant_id, "") if s.tenant_id else "All customers"}
+    rows = [{**_out(s, groups, uses, last), "customer": names.get(s.tenant_id, "") if s.tenant_id else "All customers"}
             for s in skills]
     return {"skills": rows, "can_review": user.role == SUPER_ADMIN}
 
@@ -272,38 +276,56 @@ def delete(skill_id: str, db: Session = Depends(get_db), user: User = Depends(_a
     return {"id": skill_id, "jobs_updated": changed}
 
 
-# ---------------------------------------------------------------------------- old checklist drafts (Skills)
+# ---------------------------------------------------------------------------- "field = value" skills still in Skills
 
-@router.get("/old-checklist-drafts")
-def old_drafts(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
-    """Skills drafts made from a checklist comparison before they became fixed value skills - to move here."""
-    tid = _tenant(user, tenant_id)
-    if not tid:
-        return {"drafts": []}
-    names = {g.id: g.name for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tid).all()}
-    return {"drafts": [{"id": r.id, "title": r.title, "field": r.job_field, "field_display": r.job_field_display or r.job_field,
-                        "client": r.party_name or "", "value": str((r.then or {}).get("value") or ""),
-                        "template": names.get(r.template_id or "", ""), "status": r.status,
-                        "created_at": r.created_at.isoformat() if r.created_at else None}
-                       for r in fvs.old_checklist_drafts(db, tid)]}
-
-
-@router.post("/old-checklist-drafts/{rule_id}/move")
-def move_old_draft(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
-    """Move one old checklist draft here: a fixed value skill draft with the same field / client / value; the old
-    one is set aside in Skills."""
+def _to_move(db: Session, user: User, rule_id: str):
     from app.models.skill import SkillRule
 
     r = db.get(SkillRule, rule_id)
     if r is None or (user.role != SUPER_ADMIN and r.tenant_id != user.tenant_id) or \
-            r.id not in {x.id for x in fvs.old_checklist_drafts(db, r.tenant_id)}:
-        raise HTTPException(status_code=404, detail="Draft not found - it may be moved already.")
+            r.id not in {x.id for x in fvs.skills_to_move(db, r.tenant_id)}:
+        raise HTTPException(status_code=404, detail="Skill not found - it may be moved already.")
+    return r
+
+
+@router.get("/to-move")
+def to_move(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """The customer's "field = value" skills still in Skills (taught, or made before 13 Dec 2026) - each one is moved
+    here or set aside by a person."""
+    tid = _tenant(user, tenant_id)
+    if not tid:
+        return {"skills": []}
+    names = {g.id: g.name for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tid).all()}
+    return {"skills": [{"id": r.id, "title": r.title, "field": r.job_field, "field_display": r.job_field_display or r.job_field,
+                        "client": r.party_name or "", "value": str((r.then or {}).get("value") or ""),
+                        "template": names.get(r.template_id or "", "") or r.stream,
+                        "status": "live" if r.status == "approved" and r.active else "stopped" if r.status == "approved" else "draft",
+                        "created_at": r.created_at.isoformat() if r.created_at else None}
+                       for r in fvs.skills_to_move(db, tid)]}
+
+
+@router.post("/to-move/{rule_id}/move")
+def move(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """Move one here: same field / client / value; a live one stays live, the old one in Skills is set aside."""
+    r = _to_move(db, user, rule_id)
     try:
-        s, had = fvs.move_old_draft(db, r, user)
+        s, had = fvs.move_skill(db, r, user)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     db.commit()
-    return {"id": s.id, "existing": had}
+    return {"id": s.id, "existing": had, "status": s.status}
+
+
+@router.post("/to-move/{rule_id}/set-aside")
+def set_aside(rule_id: str, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+    """Not worth moving: the old one in Skills is set aside (never a live one)."""
+    r = _to_move(db, user, rule_id)
+    try:
+        fvs.set_aside(db, r)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    db.commit()
+    return {"id": r.id}
 
 
 @router.get("/suggestions")

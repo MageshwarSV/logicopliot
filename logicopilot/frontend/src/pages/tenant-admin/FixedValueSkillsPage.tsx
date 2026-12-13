@@ -506,7 +506,7 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
   const [tab, setTab] = useState<string>(start ?? "all");
   useEffect(() => { setTab(start ?? "all"); }, [start]);
   const [openId, setOpenId] = useState(() => new URLSearchParams(window.location.search).get("open"));
-  const [oldDrafts, setOldDrafts] = useState<api.OldDraft[]>([]);
+  const [toMove, setToMove] = useState<api.ToMove[]>([]);
   const [template, setTemplate] = useState("");
   const [direction, setDirection] = useState("");
   const [branch, setBranch] = useState("");
@@ -526,7 +526,7 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
   function load() {
     api.listSkills({ tenant_id: tenantId || undefined }).then((r) => setSkills(r.skills)).catch(() => setSkills([]));
     api.listSuggestions(tenantId || undefined).then((r) => setIdeas(r.suggestions)).catch(() => setIdeas([]));
-    api.listOldDrafts(tenantId || undefined).then((r) => setOldDrafts(r.drafts)).catch(() => setOldDrafts([]));
+    api.listToMove(tenantId || undefined).then((r) => setToMove(r.skills)).catch(() => setToMove([]));
   }
   useEffect(load, [tenantId]);
   // "Open Skills" on a checklist comparison: that skill, open in the editor
@@ -537,15 +537,28 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
     setOpenId(null);
   }, [openId, skills]);
 
-  async function move(d: api.OldDraft) {
+  async function move(d: api.ToMove) {
     try {
-      const r = await api.moveOldDraft(d.id);
-      setMessage({ kind: "ok", text: r.existing ? "It was here already - the old draft in Skills is set aside."
-        : "Moved - it is a draft here now. Check it and approve it to make it live." });
-      setTab("draft");
+      const r = await api.moveSkill(d.id);
+      setMessage({ kind: "ok", text: r.existing ? "It was here already - the old one in Skills is set aside."
+        : r.status === "live" ? "Moved - it is live here, as it was. Open jobs follow it."
+          : r.status === "stopped" ? "Moved - it is here, stopped, as it was."
+            : "Moved - it is a draft here now. Check it and approve it to make it live." });
+      setTab(r.status === "live" ? "live" : r.status === "stopped" ? "stopped" : "draft");
       load();
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e, "Could not move it. Try again.") });
+    }
+  }
+
+  async function setAside(d: api.ToMove) {
+    if (!window.confirm(`Set "${d.field_display}: ${d.value}" aside? It is not moved here and is not used.`)) return;
+    try {
+      await api.setAsideSkill(d.id);
+      setMessage({ kind: "ok", text: "Set aside." });
+      load();
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e, "Could not set it aside. Try again.") });
     }
   }
 
@@ -730,7 +743,7 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
             <button type="button" className={iconBtn} aria-label="Close" onClick={() => setMessage(null)}><X className="h-4 w-4" /></button>
           </div>
         )}
-        {oldDrafts.length > 0 && <OldDrafts drafts={oldDrafts} onMove={move} />}
+        {toMove.length > 0 && <ToMoveCard skills={toMove} onMove={move} onSetAside={setAside} />}
         <Tabs value={tab} onChange={setTab} items={[
           { key: "live", label: "Live", count: counts.live },
           { key: "draft", label: "Drafts", count: counts.draft },
@@ -814,26 +827,30 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
   });
 }
 
-/** Skills drafts made from a checklist comparison before 13 Dec 2026 - moved here by a person, one by one. */
-function OldDrafts({ drafts, onMove }: { drafts: api.OldDraft[]; onMove: (d: api.OldDraft) => void }) {
+/** "field = value" skills still in Skills (taught in Teach Cargora, or made before 13 Dec 2026): one kind of skill
+ *  lives in one place - a person moves each one here (a live one stays live) or sets it aside. */
+function ToMoveCard({ skills, onMove, onSetAside }: { skills: api.ToMove[]; onMove: (d: api.ToMove) => void; onSetAside: (d: api.ToMove) => void }) {
+  const tone = { live: "emerald", stopped: "rose", draft: "slate" } as const;
   return (
     <Card className="border-amber-200 p-5">
       <div className="mb-3 flex items-start gap-3">
         <Info className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
         <div>
-          <p className="font-semibold text-ink">Checklist drafts still in Skills ({drafts.length})</p>
-          <p className="text-sm text-slate-600">Made from a checklist comparison before these became fixed value skills. Move one to
-            make it a draft here - the old one in Skills is set aside.</p>
+          <p className="font-semibold text-ink">Fixed values still in Skills ({skills.length})</p>
+          <p className="text-sm text-slate-600">These set one field to one value, so they belong here. Move each one - a live one stays
+            live, a stopped one stays stopped - or set it aside. The old one in Skills is then retired.</p>
         </div>
       </div>
       <div className="grid gap-2">
-        {drafts.map((d) => (
+        {skills.map((d) => (
           <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 px-4 py-2.5 text-sm">
             <span className="min-w-0 flex-1">
               <span className="font-medium text-ink">{d.field_display}</span>: <span className="font-mono">{d.value || "empty"}</span>
               <span className="block text-xs text-slate-500">{[d.client || "All clients", d.template].filter(Boolean).join(" · ")}</span>
             </span>
-            <Button size="sm" variant="secondary" onClick={() => onMove(d)}><ArrowRight className="h-4 w-4" /> Move to Fixed value skills</Button>
+            <Pill tone={tone[d.status]}>{d.status === "live" ? "Live" : d.status === "stopped" ? "Stopped" : "Draft"}</Pill>
+            <Button size="sm" variant="secondary" onClick={() => onMove(d)}><ArrowRight className="h-4 w-4" /> Move here</Button>
+            {d.status !== "live" && <Button size="sm" variant="ghost" onClick={() => onSetAside(d)}>Set aside</Button>}
           </div>
         ))}
       </div>

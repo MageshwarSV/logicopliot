@@ -641,39 +641,38 @@ def test_step5_the_manager_approves_the_checklist_draft_and_it_is_live_at_once(c
 
 
 def test_an_old_skills_draft_from_a_checklist_moves_to_fixed_value_skills(client, db_session, world):
-    """M5: a Skills draft made from a checklist before 13 Dec 2026 is listed and moved by a person, one by one."""
+    """A Skills draft made from a checklist before 13 Dec 2026 is listed and moved by a person, one by one."""
     from app.core import checklist_suggest as cs
-    from app.models.fixed_value_skill import FixedValueSkill
     from app.core.erp_learning_suggest import _learned_skill
+    from app.models.fixed_value_skill import FixedValueSkill
     from app.models.skill import SkillNote, SkillRule
 
     t, g, _ = world
     make_user(db_session, role=TENANT_ADMIN, email="ta@4s.example.com", tenant=t)
     b = _compared(db_session, t, g, SPECS)
     item = cs.suggestions(db_session, b)["suggested"][0]
-    sk = _learned_skill(db_session)
     note = SkillNote(source=cs.SOURCE, transcript="Checklist comparison", english="x")
     db_session.add(note)
     db_session.flush()
-    old = SkillRule(skill_id=sk.id, note_id=note.id, rule_type="default_value", title="Incoterms: CIF", plain="Incoterms should be CIF.",
-                    when=[], then={"field": item["field"], "value": item["value"]}, scope_kind="customer", tenant_id=t.id,
-                    applies_in="cargora", stream=item["stream"] or "", party_name=item["party"], job_field=item["field"],
-                    job_field_display="Incoterms", template_id=item["template_id"], status="draft")
+    old = SkillRule(skill_id=_learned_skill(db_session).id, note_id=note.id, rule_type="default_value", title="Incoterms: CIF",
+                    plain="Incoterms should be CIF.", when=[], then={"field": item["field"], "value": item["value"]},
+                    scope_kind="customer", tenant_id=t.id, applies_in="cargora", stream=item["stream"] or "",
+                    party_name=item["party"], job_field=item["field"], job_field_display="Incoterms",
+                    template_id=item["template_id"], status="draft")
     db_session.add(old)
     db_session.commit()
     assert login(client, "ta@4s.example.com").status_code == 200
     card = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()["suggested"][0]["skill"]
     assert (card["kind"], card["movable"]) == ("rule", True)
-    drafts = client.get("/api/v1/fixed-value-skills/old-checklist-drafts").json()["drafts"]
-    assert [d["id"] for d in drafts] == [old.id]
-    r = client.post(f"/api/v1/fixed-value-skills/old-checklist-drafts/{old.id}/move")
+    assert [d["id"] for d in client.get("/api/v1/fixed-value-skills/to-move").json()["skills"]] == [old.id]
+    r = client.post(f"/api/v1/fixed-value-skills/to-move/{old.id}/move")
     assert r.status_code == 200, r.text
     db_session.expire_all()
     new = db_session.get(FixedValueSkill, r.json()["id"])
     assert (new.status, new.field, new.value, new.client) == ("draft", item["field"], item["value"], item["party"])
     assert "Incoterms should be CIF." in new.note
     assert db_session.get(SkillRule, old.id).status == "retired"
-    assert client.get("/api/v1/fixed-value-skills/old-checklist-drafts").json()["drafts"] == []
+    assert client.get("/api/v1/fixed-value-skills/to-move").json()["skills"] == []
     card = client.get(f"/api/v1/checklist-compare/batches/{b.id}/suggestions").json()["suggested"][0]["skill"]
     assert (card["kind"], card["id"]) == ("fixed", new.id)
-    assert client.post(f"/api/v1/fixed-value-skills/old-checklist-drafts/{old.id}/move").status_code == 404
+    assert client.post(f"/api/v1/fixed-value-skills/to-move/{old.id}/move").status_code == 404

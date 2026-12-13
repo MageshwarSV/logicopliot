@@ -628,21 +628,37 @@ def draft_from_checklist(db: Session, user, *, tenant_id: str, group_id: str | N
     return s, False
 
 
-def old_checklist_drafts(db: Session, tenant_id: str) -> list:
-    """Skills drafts made from a checklist comparison before 13 Dec 2026 (one field = one value), not yet moved
-    to Fixed value skills: drafts and paused ones (a live one is stopped in Skills first)."""
-    from app.core.checklist_suggest import SOURCE as CHECKLIST
-    from app.models.skill import SkillNote, SkillRule
+def skills_to_move(db: Session, tenant_id: str) -> list:
+    """The customer's "field = value" skills still in Skills (taught in Teach Cargora, made from a checklist before
+    13 Dec 2026, or learnt from the ERP before that): draft, paused or approved, one job field, applied in Cargora.
+    Each is moved to Fixed value skills - or set aside - by a person, one at a time, so one kind of skill lives in
+    one place (13 Dec 2026)."""
+    from app.models.skill import SkillRule
 
-    return (db.query(SkillRule).join(SkillNote, SkillNote.id == SkillRule.note_id)
-            .filter(SkillNote.source == CHECKLIST, SkillRule.tenant_id == tenant_id, SkillRule.rule_type == "default_value",
-                    SkillRule.status.in_(("draft", "paused")))
-            .order_by(SkillRule.created_at.desc()).all())
+    return (db.query(SkillRule)
+            .filter(SkillRule.tenant_id == tenant_id, SkillRule.rule_type == "default_value", SkillRule.job_field != "",
+                    SkillRule.applies_in == "cargora", SkillRule.status.in_(("draft", "paused", "approved")))
+            .order_by(SkillRule.status.desc(), SkillRule.created_at.desc()).all())
 
 
-def move_old_draft(db: Session, rule, user):
-    """Move one old checklist draft (a Skills draft) to Fixed value skills: a fixed value skill draft with the same
-    field / client / value and evidence; the old one is set aside. Returns (skill, already_there)."""
+def _template_of(db: Session, rule) -> str | None:
+    """The rule's template, else the customer's one template of its Shipment Type (stream)."""
+    from app.models.template_group import TemplateGroup
+
+    if rule.template_id:
+        return rule.template_id
+    if rule.stream:
+        ids = [g.id for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == rule.tenant_id,
+                                                            TemplateGroup.mode == rule.stream).all()]
+        if len(ids) == 1:
+            return ids[0]
+    return None
+
+
+def move_skill(db: Session, rule, user):
+    """Move one Skills "field = value" skill to Fixed value skills, same field / client / value and evidence. A live
+    one stays live (and open unsent jobs follow it), a stopped one comes over stopped, a draft comes over as a draft.
+    The old one is set aside. Returns (skill, already_there)."""
     from app.models.skill import SkillNote, SkillRequest
 
     then = rule.then or {}
@@ -650,12 +666,35 @@ def move_old_draft(db: Session, rule, user):
     value = str(then.get("value") or "")
     if not field:
         raise ValueError("This skill has no field - it cannot be a fixed value skill.")
+    gid = _template_of(db, rule)
+    if gid is None and rule.stream:
+        raise ValueError("This skill's Shipment Type has more than one template - add it in Fixed value skills by hand.")
     n = db.get(SkillNote, rule.note_id) if rule.note_id else None
     note = "\n".join(x for x in [rule.plain or "", (n.transcript if n else "") or ""] if x)
-    s, had = draft_from_checklist(db, user, tenant_id=rule.tenant_id, group_id=rule.template_id, field=field,
+    s, had = draft_from_checklist(db, user, tenant_id=rule.tenant_id, group_id=gid, field=field,
                                   field_display=rule.job_field_display or field, client=rule.party_name or "",
                                   value=value, note=note)
+    if not had and rule.status == "approved":
+        before = snapshot(s)
+        s.status = "live" if rule.active else "stopped"
+        s.approved_by_name = (rule.approved_by_name or _who(user))[:255]
+        s.approved_at = datetime.now(timezone.utc)
+        record(db, s, "approved" if rule.active else "stopped", user, before, "Moved from Skills - it was approved there")
     for q in db.query(SkillRequest).filter(SkillRequest.rule_id == rule.id, SkillRequest.status == "pending").all():
         q.status, q.answer = "withdrawn", "Moved to Fixed value skills."
-    rule.status = "retired"
+    rule.status, rule.active = "retired", False
+    db.flush()
+    if s.status == "live":
+        refresh_open_jobs(db, s)
     return s, had
+
+
+def set_aside(db: Session, rule) -> None:
+    """Not worth moving: the old Skills skill is set aside. A live one is moved, not set aside."""
+    from app.models.skill import SkillRequest
+
+    if rule.status == "approved" and rule.active:
+        raise ValueError("This skill is live - move it, or stop it first.")
+    for q in db.query(SkillRequest).filter(SkillRequest.rule_id == rule.id, SkillRequest.status == "pending").all():
+        q.status, q.answer = "withdrawn", "Set aside."
+    rule.status, rule.active = "retired", False

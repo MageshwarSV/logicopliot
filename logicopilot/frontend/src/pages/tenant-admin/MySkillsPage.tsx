@@ -12,6 +12,8 @@ import { indianUtterance } from "../../utils/indianVoice";
 import { AppShell } from "../../components/AppShell";
 import { sideCount, sideHead, sideLink, sideSubLink } from "../../components/sideNav";
 import { FixedValueSkillsView } from "./FixedValueSkillsPage";
+import * as fixedApi from "../../api/fixedValueSkills";
+import type { FixedValueSkill } from "../../api/fixedValueSkills";
 import { ChecklistSkillsView } from "./ChecklistSkillsPage";
 
 /** Skills (My Skills): the company's own skills. Operators / GK2 create and send to the Tenant Admin;
@@ -46,14 +48,27 @@ const REVS: { key: Rev; label: string; icon: string; title: string; glyph: strin
 const revOf = (r: MySkill): Rev => (r.origin === "learned" ? "learned" : "team");
 /** Who made a skill, shown in its own colour on Live Skills: built into Cargora, learned by Cargora from
  *  the ERP, created by the customer's team, or set by the Cargora team for every customer. */
-type Kind = "builtin" | "learned" | "team" | "cargora";
+type Kind = "builtin" | "learned" | "team" | "cargora" | "fixed";
 const KINDS: { key: Kind; label: string; tone: string }[] = [
   { key: "builtin", label: "Built-in", tone: "bg-slate-100 text-slate-700 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700" },
   { key: "learned", label: "Learned by Cargora", tone: "bg-accent-50 text-accent-700 ring-accent-200 dark:bg-accent-500/10 dark:text-accent-300 dark:ring-accent-500/30" },
   { key: "team", label: "Created by Your Team", tone: "bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/30" },
   { key: "cargora", label: "Cargora team", tone: "bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-500/30" },
+  { key: "fixed", label: "Fixed value", tone: "bg-violet-50 text-violet-700 ring-violet-200" },
 ];
-const kindOf = (r: MySkill): Kind => (r.origin === "builtin" ? "builtin" : !r.own ? "cargora" : r.origin === "learned" ? "learned" : "team");
+/** A live or stopped fixed value skill, shown as a row of Live Skills (13 Dec 2026: one list of what is live).
+ *  It is changed on its own screen, Teach > Fixed value skills - the row only opens it there. */
+const isFixed = (r: MySkill) => (r.origin as string) === "fixed";
+const fixedRow = (f: FixedValueSkill): MySkill => {
+  const field = f.field_display || f.excel_column || f.field;
+  return {
+    id: `fixed:${f.id}`, origin: "fixed", own: true, tenant_id: f.tenant_id, status: "approved", active: f.status === "live", waiting: null,
+    title: `${field} = ${f.value}`, plain: `Always put ${f.value} in ${field}.`, simple: null, then: { field: f.field, value: f.value },
+    stream: f.shipment_type, template_name: f.template, party_name: f.client || "", job_field_display: field,
+    use: { jobs: f.jobs, last_at: f.last_used_at }, fixed_id: f.id,
+  } as unknown as MySkill;
+};
+const kindOf = (r: MySkill): Kind => (isFixed(r) ? "fixed" : r.origin === "builtin" ? "builtin" : !r.own ? "cargora" : r.origin === "learned" ? "learned" : "team");
 function KindChip({ r }: { r: MySkill }) {
   const k = KINDS.find((x) => x.key === kindOf(r))!;
   return <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${k.tone}`}>{k.label}</span>;
@@ -159,6 +174,13 @@ export function MySkillsPage() {
   const { speaking, listen, supported } = useListen();
 
   const load = () => api.getMySkills().then(setData).catch((e) => setError(apiError(e, "Could not load the skills.")));
+  // Live and stopped fixed value skills join Live Skills (drafts stay on the Fixed value skills screen).
+  const [fixedRows, setFixedRows] = useState<MySkill[]>([]);
+  useEffect(() => {
+    if (view !== "live" && view !== "overview") return;
+    fixedApi.listSkills().then((d) => setFixedRows(d.skills.filter((f) => f.level === "customer" && f.status !== "draft").map(fixedRow)))
+      .catch(() => setFixedRows([]));
+  }, [view]);
   useEffect(() => { void load(); }, []);
   // Opening Requests = the new decisions are seen (the menu count goes down).
   useEffect(() => {
@@ -185,7 +207,11 @@ export function MySkillsPage() {
   const teamWaiting = requests.filter((q) => q.status === "pending" && q.stage === "company");
   const liveAll = rules.filter((r) => tabOf(r) === "live");
   const waitingRules = rules.filter((r) => tabOf(r) === "waiting");
-  const liveShown = [...liveAll, ...(showBuiltin ? builtin || [] : [])];
+  const liveShown = [...liveAll, ...fixedRows, ...(showBuiltin ? builtin || [] : [])];
+  // The menu count and the tiles follow the Status filter (the menu: active only), so they match the list.
+  const isActive = (r: MySkill) => r.origin === "builtin" || r.active;
+  const statusOk = (r: MySkill) => fStatus === "all" || (fStatus === "active") === isActive(r);
+  const liveActive = liveShown.filter(isActive);
   const listView = !(tab === "requests" || tab === "overview" || tab === "use" || tab === "teach");
   const baseList = !listView ? []
     : tab === "live" ? liveShown.filter((r) => !cat || catOf(r) === cat)
@@ -202,12 +228,13 @@ export function MySkillsPage() {
   const list = baseList.filter((r) => {
     const words = fq.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const hay = `${r.simple?.title || ""} ${r.title} ${r.plain} ${r.job_field_display || ""} ${r.party_name || ""}`.toLowerCase();
-    if (tab === "live" && fStatus !== "all" && (fStatus === "active") !== (r.origin === "builtin" || r.active)) return false;
+    if (tab === "live" && !statusOk(r)) return false;
     if (tab === "live" && fKind && kindOf(r) !== fKind) return false;
     return words.every((w) => hay.includes(w)) && (!fType || (fType === "-" ? !r.stream : r.stream === fType))
       && (!fClient || (fClient === "-" ? !r.party_name : r.party_name === fClient));
   });
-  const count = (t: Tab): number => (t === "requests" ? requests.filter((q) => q.status === "pending").length : rules.filter((r) => tabOf(r) === t).length);
+  const count = (t: Tab): number => (t === "requests" ? requests.filter((q) => q.status === "pending").length
+    : t === "live" ? liveActive.length : rules.filter((r) => tabOf(r) === t).length);
 
   const run = async (key: string, fn: () => Promise<unknown>, fail: string) => {
     setBusy(key); setError("");
@@ -309,7 +336,7 @@ export function MySkillsPage() {
           title={p.title} subtitle={p.subtitle} icon={icon} action={p.actions} role={role}
           badge={(v, c) => (v === "fixed" || v === "checklists" || v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
             : c && v === "todo" ? rules.filter((r) => tabOf(r) === "todo" && revOf(r) === c).length
-            : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
+            : c ? liveActive.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
           {p.children}
         </SkillsShell>
   );
@@ -325,7 +352,7 @@ export function MySkillsPage() {
       subtitle={view === "live" ? (cat ? `${CATS.find((c) => c.key === cat)!.label}: ${CATS.find((c) => c.key === cat)!.sub}` : "Approved skills that Cargora is using on your jobs.") : rev ? REVS.find((r) => r.key === rev)!.sub : titles[view][1]} role={role}
       badge={(v, c) => (v === "fixed" || v === "checklists" || v === "overview" || v === "use" || v === "teach" || !data?.allowed ? 0
         : c && v === "todo" ? rules.filter((r) => tabOf(r) === "todo" && revOf(r) === c).length
-        : c ? liveAll.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
+        : c ? liveActive.filter((r) => catOf(r) === c).length : count(v))} news={data?.news || 0}>
       <div className="grid gap-4">
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {data === null ? <p className="text-sm text-slate-400">Loading…</p> : !data.allowed ? (
@@ -371,7 +398,7 @@ export function MySkillsPage() {
             {view === "live" && (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {[{ key: "", tile: "All Skills", glyph: "stack", tone: "bg-brand-50 text-brand-700" }, ...CATS.filter((c) => c.key !== "trade")].map((c) => {
-                  const n = c.key ? liveShown.filter((r) => catOf(r) === c.key).length : liveShown.length;
+                  const n = liveShown.filter((r) => statusOk(r) && (!c.key || catOf(r) === c.key)).length;
                   const on = (cat || "") === c.key;
                   return (
                     <button key={c.key || "all"} type="button" onClick={() => setTab("live", c.key || undefined)}
@@ -410,7 +437,7 @@ export function MySkillsPage() {
                     {waitingRules.map((r, i) => cardFor(r, i))}
                   </div>
                 )}
-                <LiveTable rows={list} card={(r, i) => cardFor(r, i)} speaking={speaking} onListen={supported ? listen : undefined} head={head} busy={busy} onStop={stop} onResume={resume} />
+                <LiveTable rows={list} card={(r, i) => cardFor(r, i)} onOpenFixed={(r) => navigate(`/my-skills/fixed?open=${r.id.slice(6)}`)} speaking={speaking} onListen={supported ? listen : undefined} head={head} busy={busy} onStop={stop} onResume={resume} />
                 <p className="text-xs text-slate-500">When two skills disagree on a job, the narrowest wins: <b>one client</b> › <b>shipment type</b> › <b>your company</b>.</p>
               </>
               : list.length === 0 ? <p className="text-sm text-slate-400">{baseList.length ? "No skill matches the search." : tab === "todo" ? "Nothing to review right now." : "None."}</p>
@@ -651,8 +678,8 @@ function SkillCard({ r, head, busy, shown, onShow, onListen, speaking, onProposa
 
 /** Live Skills as a table: what it is, who it applies to, field and value, last used, jobs, status;
  *  ⋮ = Listen, View details (the full card with every action), Stop now / Ask to switch on. 10/25/50 per page. */
-function LiveTable({ rows, card, speaking, onListen, head, busy, onStop, onResume }: {
-  rows: MySkill[]; card: (r: MySkill, i: number) => ReactNode; speaking: string | null; onListen?: (r: MySkill) => void;
+function LiveTable({ rows, card, onOpenFixed, speaking, onListen, head, busy, onStop, onResume }: {
+  rows: MySkill[]; card: (r: MySkill, i: number) => ReactNode; onOpenFixed: (r: MySkill) => void; speaking: string | null; onListen?: (r: MySkill) => void;
   head: boolean; busy: string | null; onStop: (r: MySkill) => void; onResume: (r: MySkill) => void;
 }) {
   const [per, setPer] = useState(10);
@@ -679,7 +706,9 @@ function LiveTable({ rows, card, speaking, onListen, head, busy, onStop, onResum
               const active = r.origin === "builtin" || r.active;
               const what = r.simple?.what || (r.plain && r.plain !== r.title ? r.plain : "");
               const value = r.then?.value != null && r.then.value !== "" ? String(r.then.value) : "";
-              const acts = [
+              const fixed = isFixed(r);
+              const toggle = () => (fixed ? onOpenFixed(r) : setOpen(open === r.id ? null : r.id));
+              const acts = fixed ? [{ label: "Open in Fixed value skills", on: () => onOpenFixed(r) }] : [
                 ...(onListen ? [{ label: speaking === r.id ? "Stop listening" : "Listen", on: () => onListen(r) }] : []),
                 { label: open === r.id ? "Hide details" : "View details", on: () => setOpen(open === r.id ? null : r.id) },
                 ...(r.own && head && r.status === "approved" && r.active ? [{ label: busy === `stop:${r.id}` ? "Stopping…" : "Stop now", on: () => onStop(r), danger: true }] : []),
@@ -690,7 +719,7 @@ function LiveTable({ rows, card, speaking, onListen, head, busy, onStop, onResum
                   <td className="px-5 py-4 font-semibold text-slate-700 dark:text-slate-200">{n}</td>
                   <td className="max-w-sm py-4 pr-4">
                     <KindChip r={r} />
-                    <button type="button" className="mt-1 block text-left text-base font-bold text-slate-900 hover:text-brand-700 dark:text-slate-50" onClick={() => setOpen(open === r.id ? null : r.id)}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
+                    <button type="button" className="mt-1 block text-left text-base font-bold text-slate-900 hover:text-brand-700 dark:text-slate-50" onClick={toggle}>{r.simple?.title || r.title || r.plain.slice(0, 80)}</button>
                     {what && <p className="text-slate-600 dark:text-slate-300">{what}</p>}
                   </td>
                   <td className="py-4 pr-4">

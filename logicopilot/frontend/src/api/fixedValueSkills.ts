@@ -36,6 +36,8 @@ export interface FixedValueSkill {
   reviewed_by: string;
   reviewed_at: string | null;
   updated_at: string | null;
+  /** When it last set a job's value (null = never yet). */
+  last_used_at: string | null;
   /** Jobs it has set a value on. */
   jobs: number;
 }
@@ -115,19 +117,24 @@ export async function deleteSkill(id: string) {
   return data;
 }
 
-/** A Skills draft made from a checklist comparison before 13 Dec 2026, to move to Fixed value skills. */
-export interface OldDraft {
+/** A "field = value" skill still in Skills (taught, or made before 13 Dec 2026) - moved here or set aside. */
+export interface ToMove {
   id: string; title: string; field: string; field_display: string; client: string; value: string;
-  template: string; status: string; created_at: string | null;
+  template: string; status: "live" | "stopped" | "draft"; created_at: string | null;
 }
 
-export async function listOldDrafts(tenant_id?: string) {
-  const { data } = await apiClient.get<{ drafts: OldDraft[] }>(`${BASE}/old-checklist-drafts`, { params: { tenant_id } });
+export async function listToMove(tenant_id?: string) {
+  const { data } = await apiClient.get<{ skills: ToMove[] }>(`${BASE}/to-move`, { params: { tenant_id } });
   return data;
 }
 
-export async function moveOldDraft(ruleId: string) {
-  const { data } = await apiClient.post<{ id: string; existing: boolean }>(`${BASE}/old-checklist-drafts/${ruleId}/move`);
+export async function moveSkill(ruleId: string) {
+  const { data } = await apiClient.post<{ id: string; existing: boolean; status: string }>(`${BASE}/to-move/${ruleId}/move`);
+  return data;
+}
+
+export async function setAsideSkill(ruleId: string) {
+  const { data } = await apiClient.post<{ id: string }>(`${BASE}/to-move/${ruleId}/set-aside`);
   return data;
 }
 

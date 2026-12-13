@@ -96,7 +96,7 @@ def skill_of(db: Session, tenant_id: str, template_id: str, field: str, party: s
     if rule is None or rule.status == "retired":
         return None
     return {"id": rule.id, "kind": "rule", "status": rule.status, "stage": stage_of(db, rule), "title": rule.title,
-            "movable": rule.status in ("draft", "paused") and rule.rule_type == "default_value"}
+            "movable": rule.status in ("draft", "paused", "approved") and rule.rule_type == "default_value"}
 
 
 MIXED = object()        # the invoices of one job show different values
