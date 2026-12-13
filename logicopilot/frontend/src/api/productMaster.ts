@@ -121,6 +121,7 @@ export async function uploadNotifications(file: File, apply: boolean) {
 
 export type ImportStatus = "mapping" | "reading" | "ready" | "applying" | "done" | "failed";
 export type ImportOutcome = "add" | "update" | "same" | "conflict" | "skip" | "repeat" | "switch_off";
+export type DutyOutcome = "duty_add" | "duty_same" | "duty_update" | "duty_conflict" | "duty_skip" | "duty_to_check";
 
 export interface ImportSample {
   row?: number;
@@ -130,6 +131,9 @@ export interface ImportSample {
   current?: string;
   reason?: string;
   changed?: string[];
+  /** Duty value samples. */
+  duty?: string;
+  new?: string;
 }
 
 export interface ProductImport {
@@ -138,18 +142,26 @@ export interface ProductImport {
   group_id: string | null;
   file_name: string;
   status: ImportStatus;
-  counts: Partial<Record<ImportOutcome | "rows", number>>;
+  counts: Partial<Record<ImportOutcome | DutyOutcome | "rows", number>>;
   error: string;
   by_name: string;
   applied_by_name: string;
   created_at: string;
   updated_at: string;
-  options: { importer?: string; on_conflict?: "keep" | "replace"; mapping_saved?: boolean };
+  options: { importer?: string; on_conflict?: "keep" | "replace"; mapping_saved?: boolean; duty_verified?: boolean };
   /** Only on the single-import calls. */
   headers?: string[];
   mapping?: Record<string, string>;
-  samples?: Partial<Record<ImportOutcome, ImportSample[]>> & { head?: string[][] };
-  fields?: { key: string; label: string }[];
+  samples?: Partial<Record<ImportOutcome | DutyOutcome, ImportSample[]>> & { head?: string[][] };
+  fields?: ImportField[];
+}
+
+export interface ImportField {
+  key: string;
+  label: string;
+  group: "product" | "duty";
+  duty_type?: string;
+  part?: string;
 }
 
 export interface DumpInfo {
@@ -183,7 +195,7 @@ export async function uploadProducts(tenantId: string, file: File) {
 export async function getImport(id: string) {
   return (await apiClient.get<ProductImport>(`${BASE}/imports/${id}`)).data;
 }
-export async function previewImport(id: string, body: { mapping: Record<string, string>; importer: string; on_conflict: "keep" | "replace" }) {
+export async function previewImport(id: string, body: { mapping: Record<string, string>; importer: string; on_conflict: "keep" | "replace"; duty_verified?: boolean }) {
   return (await apiClient.post<ProductImport>(`${BASE}/imports/${id}/preview`, body)).data;
 }
 export async function applyImport(id: string) {

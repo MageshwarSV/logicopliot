@@ -319,13 +319,14 @@ def set_switch(body: SwitchIn, db: Session = Depends(get_db), user: User = Depen
 
 # ---------------------------------------------------------------- phase 3: loading products in
 
-def _import_out(i: ProductImport, full: bool = False) -> dict:
+def _import_out(i: ProductImport, full: bool = False, db: Session | None = None) -> dict:
     out = {"id": i.id, "kind": i.kind, "group_id": i.group_id, "file_name": i.file_name, "status": i.status,
            "counts": i.counts or {}, "error": i.error, "by_name": i.by_name, "applied_by_name": i.applied_by_name,
            "created_at": i.created_at, "updated_at": i.updated_at, "options": i.options or {}}
     if full:
         out.update({"headers": i.headers or [], "mapping": i.mapping or {}, "samples": i.samples or {},
-                    "fields": [{"key": k, "label": label} for k, label in pi.FIELDS]})
+                    "fields": pi.fields(db) if db is not None else [{"key": k, "label": label, "group": "product"}
+                                                                     for k, label in pi.FIELDS]})
     return out
 
 
@@ -384,7 +385,7 @@ def copy_dump(body: DumpCopyIn, db: Session = Depends(get_db), user: User = _SA)
     db.commit()
     pi.start(db, imp.id, apply=False)
     db.refresh(imp)
-    return _import_out(imp, full=True)
+    return _import_out(imp, full=True, db=db)
 
 
 @router.post("/imports/upload")
@@ -417,11 +418,15 @@ def upload_products(tenant_id: str = Form(...), file: UploadFile = File(...), db
         raise HTTPException(status_code=422, detail=str(exc))
     saved = pi.saved_mapping(db, tenant_id, headers)
     imp.stored_path, imp.headers = str(path), headers
-    imp.mapping = saved or pi.suggest_mapping(headers)
+    if saved:
+        imp.mapping = saved
+    else:
+        base = pi.suggest_mapping(headers)
+        imp.mapping = {**base, **pi.suggest_duty_mapping(headers, db, set(base.values()))}
     imp.samples = {"head": head}
-    imp.options = {"mapping_saved": bool(saved), "on_conflict": "keep", "importer": ""}
+    imp.options = {"mapping_saved": bool(saved), "on_conflict": "keep", "importer": "", "duty_verified": False}
     db.commit()
-    return _import_out(imp, full=True)
+    return _import_out(imp, full=True, db=db)
 
 
 def _import(db: Session, iid: str) -> ProductImport:
@@ -433,13 +438,14 @@ def _import(db: Session, iid: str) -> ProductImport:
 
 @router.get("/imports/{iid}")
 def get_import(iid: str, db: Session = Depends(get_db), user: User = _SA):
-    return _import_out(_import(db, iid), full=True)
+    return _import_out(_import(db, iid), full=True, db=db)
 
 
 class PreviewIn(BaseModel):
     mapping: dict[str, str]
     importer: str = ""
     on_conflict: str = "keep"
+    duty_verified: bool = False
 
 
 @router.post("/imports/{iid}/preview")
@@ -449,17 +455,19 @@ def preview_import(iid: str, body: PreviewIn, db: Session = Depends(get_db), use
     if imp.kind != "upload" or imp.status not in ("mapping", "ready", "failed"):
         raise HTTPException(status_code=409, detail="This import cannot be changed any more.")
     try:
-        imp.mapping = pi.check_mapping(imp.headers or [], body.mapping)
+        imp.mapping = pi.check_mapping(imp.headers or [], body.mapping,
+                                       pi.FIELD_KEYS + tuple(k for k, *_ in pi.duty_fields(db)))
     except pi.ImportError_ as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if body.on_conflict not in ("keep", "replace"):
         raise HTTPException(status_code=400, detail="on_conflict is keep or replace.")
-    imp.options = {**(imp.options or {}), "importer": body.importer.strip(), "on_conflict": body.on_conflict}
+    imp.options = {**(imp.options or {}), "importer": body.importer.strip(), "on_conflict": body.on_conflict,
+                   "duty_verified": body.duty_verified}
     imp.status = "reading"
     db.commit()
     pi.start(db, imp.id, apply=False)
     db.refresh(imp)
-    return _import_out(imp, full=True)
+    return _import_out(imp, full=True, db=db)
 
 
 @router.post("/imports/{iid}/apply")
@@ -482,7 +490,7 @@ def apply_import(iid: str, db: Session = Depends(get_db), user: User = _SA):
     db.commit()
     pi.start(db, imp.id, apply=True)
     db.refresh(imp)
-    return _import_out(imp, full=True)
+    return _import_out(imp, full=True, db=db)
 
 
 # ---------------------------------------------------------------- phase 5: the lookup engine

@@ -88,6 +88,15 @@ Pick the company. The page shows its product counts, each Shipment Type's **CTH 
 - **Upload product file**: any Excel / CSV. Pick which column is the part code, description, CTH,
   General Description, End Use, importer (a guess is filled in; a layout mapped before is remembered).
   Optionally one importer for the whole file - those products become importer-specific.
+- **Duty values in an upload** (optional): the mapping also lists, for each duty type in the Duty
+  Types list, its Notification / Serial no. / Flag / Exemption type columns (a heading like "BCD Notn",
+  "IGST Sl No" is guessed). Each row's values go on that row's product for any importer, Shipment Type,
+  origin and date. Counted like products: new / the same / replaced / conflicts / skipped (a
+  notification that is not "number / year", or a serial without a notification) / notification to
+  check (not in force in the Notifications list - loaded, shown "to check"). A product that already has
+  another value keeps it unless "Take the file's CTH and duty values" is chosen; a replaced value keeps
+  the old one in the product's History. "Mark these duty values verified" when the customer confirmed
+  them. Dump copies never read duty columns.
 - **Always counted first**: New / Changed / Already the same / Conflicts / Switched off / Skipped /
   Repeated, with the first rows of each. Nothing is loaded until **Load into Product Master**.
 - **Conflicts are never overwritten quietly**: a product that already has another CTH from another

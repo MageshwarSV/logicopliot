@@ -16,6 +16,16 @@ A product is one row per (importer, part code, description, CTH), like a dump ro
 
 Who may change a product's CTH: a dump re-sync changes a product that this dump alone brought in and
 nobody edited; an upload changes one only when "replace" was chosen. Everything else is a conflict.
+
+Duty values (uploads only): the mapping may also name, per duty type in Cargora's Duty Types list, the
+column of its notification / serial no. / flag / exemption type. Each row's values go on that row's
+product as a value with no conditions (any importer, Shipment Type, origin, date). Outcomes:
+    duty_add        new value
+    duty_same       the product already has exactly this value
+    duty_update     another value was there and "replace" was chosen: changed in place
+    duty_conflict   another value is there (kept, listed), or several dated ones
+    duty_skip       a notification that is not "number / year", or a serial / flag without notification
+    duty_to_check   (counted on top) the notification is not in force in Cargora's Notifications list
 """
 from __future__ import annotations
 
@@ -23,6 +33,7 @@ import csv
 import hashlib
 import io
 import logging
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,11 +45,11 @@ from app.core import material_master as mm
 from app.core import product_master as pm
 from app.core.config import get_settings
 from app.models.mixins import new_uuid
-from app.models.product_master import Product, ProductColumnMapping, ProductImport
+from app.models.product_master import Product, ProductColumnMapping, ProductDutyTreatment, ProductImport
 
 logger = logging.getLogger(__name__)
 
-# Fields a file can be mapped to (duty values come in phase 4).
+# Fields a file can be mapped to; the duty value columns come from the Duty Types list (fields()).
 FIELDS = (
     ("part_code", "Part code"),
     ("description", "Description"),
@@ -48,6 +59,10 @@ FIELDS = (
     ("importer", "Importer / Exporter"),
 )
 FIELD_KEYS = tuple(k for k, _ in FIELDS)
+DUTY_PREFIX = "duty."
+PART_LABELS = {"notification": "Notification", "serial": "Serial no.", "flag": "Flag", "type": "Exemption type"}
+PART_FIELD = {"notification": "notification", "serial": "serial", "flag": "flag", "type": "treatment_type"}
+DUTY_OUTCOMES = ("duty_add", "duty_same", "duty_update", "duty_conflict", "duty_skip", "duty_to_check")
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 SAMPLES = 25
 # False in tests: the work runs inside the request on the test's own session.
@@ -117,6 +132,90 @@ def read_head(path: Path, n: int = 5) -> tuple[list[str], list[list[str]]]:
     return headers, sample
 
 
+def duty_fields(db: Session) -> list[tuple[str, str, str, str]]:
+    """(field key, duty code, part, label) for every part of every active duty type."""
+    out = []
+    for d in pm.ensure_duty_types(db):
+        if not d.is_active:
+            continue
+        for part in pm.valid_parts(d.parts):
+            out.append((f"{DUTY_PREFIX}{d.code}.{part}", d.code, part, f"{d.name} - {PART_LABELS[part]}"))
+    return out
+
+
+def fields(db: Session) -> list[dict]:
+    """What a column can be mapped to: the product fields, then the duty value columns (group "duty")."""
+    return ([{"key": k, "label": label, "group": "product"} for k, label in FIELDS]
+            + [{"key": k, "label": label, "group": "duty", "duty_type": code, "part": part}
+               for k, code, part, label in duty_fields(db)])
+
+
+# Words a heading uses for a duty / a part. A duty type added later is still found by its code and name.
+_DUTY_WORDS = {
+    "BCD": ("bcd", "basic customs", "basic duty"),
+    "SWS": ("sws", "social welfare"),
+    "IGST_LEVY": ("igst",),
+    "IGST_EXEMPTION": ("igst exem", "igst exm", "igst exempt"),
+    "COMP_CESS": ("comp cess", "compensation cess", "gst cess", "compensation"),
+    "AIDC": ("aidc", "agri"),
+}
+_PART_WORDS = {
+    "notification": ("notn", "noti", "notif", "not no"),
+    "serial": ("sr", "sl", "serial", "s no", "sno", "srno", "slno"),
+    "flag": ("flag",),
+    "type": ("type",),
+}
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def _has(tokens: list[str], phrase: str) -> bool:
+    """The phrase's words, in order, at the start of consecutive words of the heading. Short words
+    (3 letters or fewer: "sr", "bcd", "s no") must be the whole word, so "sws notn" is not "s no"."""
+    words = _tokens(phrase)
+    if not words:
+        return False
+    for i in range(len(tokens) - len(words) + 1):
+        if all(tokens[i + j] == w if len(w) <= 3 else tokens[i + j].startswith(w) for j, w in enumerate(words)):
+            return True
+    return False
+
+
+def _duty_of(tokens: list[str], codes: dict[str, str]) -> str | None:
+    """The duty a heading is about: the one with the longest matching word."""
+    best, length = None, 0
+    for code, name in codes.items():
+        for w in _DUTY_WORDS.get(code, ()) + (code.lower().replace("_", " "), name.lower()):
+            if len(w) > length and _has(tokens, w):
+                best, length = code, len(w)
+    return best
+
+
+def suggest_duty_mapping(headers: list[str], db: Session, taken: set[str]) -> dict[str, str]:
+    """Duty value columns by their headings, e.g. "BCD Notn" / "BCD Sr No" / "IGST Exm Flag". A duty
+    whose notification column is not found is left out (its other columns mean nothing alone)."""
+    codes = {d.code: d.name for d in pm.ensure_duty_types(db) if d.is_active}
+    keys = {k for k, *_ in duty_fields(db)}
+    out: dict[str, str] = {}
+    for h in headers:
+        if not h or h in taken:
+            continue
+        tokens = _tokens(h)
+        code = _duty_of(tokens, codes)
+        if code is None:
+            continue
+        parts = [p for p, words in _PART_WORDS.items() if any(_has(tokens, w) for w in words)]
+        if len(parts) != 1:
+            continue
+        key = f"{DUTY_PREFIX}{code}.{parts[0]}"
+        if key in keys and key not in out:
+            out[key] = h
+    with_notn = {k.split(".")[1] for k in out if k.endswith(".notification")}
+    return {k: v for k, v in out.items() if k.split(".")[1] in with_notn}
+
+
 def signature(headers: list[str]) -> str:
     return hashlib.sha1("|".join(h.strip().lower() for h in headers).encode()).hexdigest()
 
@@ -172,13 +271,17 @@ def remember_mapping(db: Session, tenant_id: str, headers: list[str], mapping: d
     row.headers, row.mapping, row.by_name = list(headers), dict(mapping), by_name
 
 
-def check_mapping(headers: list[str], mapping: dict) -> dict[str, str]:
+def check_mapping(headers: list[str], mapping: dict, keys=FIELD_KEYS) -> dict[str, str]:
     """Only known fields and headings that exist; CTH and (part code or description) required."""
-    clean = {k: v for k, v in (mapping or {}).items() if k in FIELD_KEYS and v and v in headers}
+    clean = {k: v for k, v in (mapping or {}).items() if k in keys and v and v in headers}
     if "cth" not in clean:
         raise ImportError_("Pick the column that holds the CTH.")
     if "part_code" not in clean and "description" not in clean:
         raise ImportError_("Pick the part code column, the description column, or both.")
+    duty_notn = {k.split(".")[1] for k in clean if k.startswith(DUTY_PREFIX) and k.endswith(".notification")}
+    lone = sorted({k.split(".")[1] for k in clean if k.startswith(DUTY_PREFIX)} - duty_notn)
+    if lone:
+        raise ImportError_(f"Pick the notification column for {', '.join(lone)} too, or none of its columns.")
     return clean
 
 
@@ -224,6 +327,27 @@ def _existing(db: Session, tenant_id: str) -> list[dict]:
             for r in db.query(*cols).filter(Product.tenant_id == tenant_id).all()]
 
 
+def _existing_duties(db: Session, tenant_id: str, today) -> dict[tuple, list[dict]]:
+    """(product id, duty type) -> its active values with no conditions that have not ended."""
+    T = ProductDutyTreatment
+    q = (db.query(T.id, T.product_id, T.duty_type, T.notification, T.notification_key, T.serial, T.flag,
+                  T.treatment_type, T.valid_until)
+         .filter(T.tenant_id == tenant_id, T.status == "active", T.importer_key == "", T.origin_country == "",
+                 T.group_id.is_(None)))
+    out: dict[tuple, list[dict]] = {}
+    for r in q.all():
+        if r.valid_until is not None and r.valid_until < today:
+            continue
+        out.setdefault((r.product_id, r.duty_type), []).append(
+            {"id": r.id, "notification": r.notification, "notification_key": r.notification_key,
+             "serial": r.serial, "flag": r.flag, "treatment_type": r.treatment_type})
+    return out
+
+
+def _duty_text(v: dict) -> str:
+    return " / ".join(x for x in (v["notification"], v["serial"], v["flag"], v["treatment_type"]) if x)
+
+
 def plan(db: Session, imp: ProductImport, path: Path) -> dict:
     """What loading this file would do. Returns counts, samples and the row changes.
 
@@ -241,6 +365,66 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
     counts = {k: 0 for k in ("rows", "add", "update", "same", "conflict", "skip", "repeat", "switch_off")}
     samples: dict[str, list] = {k: [] for k in ("add", "update", "conflict", "skip", "repeat", "switch_off")}
     inserts, updates = [], {}
+    # Duty value columns of this mapping: duty code -> {part: field}.
+    duty_cols: dict[str, dict[str, str]] = {}
+    for f in (imp.mapping or {}):
+        if f.startswith(DUTY_PREFIX):
+            _, code, part = f.split(".", 2)
+            duty_cols.setdefault(code, {})[part] = f
+    duty_inserts, duty_updates, duty_history, duty_seen = [], [], [], set()
+    if duty_cols:
+        today = _now().date()
+        old_duties = _existing_duties(db, tenant_id, today)
+        notn_index = pm.notification_index(db)
+        for k in DUTY_OUTCOMES:
+            counts[k] = 0
+        for k in ("duty_conflict", "duty_skip", "duty_update", "duty_to_check"):
+            samples[k] = []
+    who = imp.applied_by_name or imp.by_name
+    verified = bool((imp.options or {}).get("duty_verified"))
+
+    def duties_of(product_id: str, row: dict, show: dict) -> None:
+        """This row's duty values onto product_id (counted; inserts / updates collected)."""
+        for code, parts in duty_cols.items():
+            value = {PART_FIELD[p]: row.get(f, "") for p, f in parts.items()}
+            value = {k: value.get(k, "") for k in ("notification", "serial", "flag", "treatment_type")}
+            if not any(value.values()):
+                continue
+            item = {**show, "duty": code, "new": _duty_text(value)}
+            if not value["notification"]:
+                note("duty_skip", {**item, "reason": f"{code}: no notification"})
+                continue
+            if not pm._NOTN_RE.match(value["notification"]):
+                note("duty_skip", {**item, "reason": f"{code}: notification must look like 50/2017"})
+                continue
+            if (product_id, code) in duty_seen:
+                continue                      # the same product twice in the file: the first row counts
+            duty_seen.add((product_id, code))
+            value["notification_key"] = pm.notification_key(value["notification"])
+            if pm.notification_check(notn_index, value["notification"], code) != pm.NOTN_OK:
+                note("duty_to_check", {**item, "reason": "not in force in the Notifications list"})
+            have = old_duties.get((product_id, code), [])
+            same = [h for h in have if h["notification_key"] == value["notification_key"] and all(
+                h[k] == value[k] for k in ("serial", "flag", "treatment_type"))]
+            if same:
+                counts["duty_same"] += 1
+            elif not have:
+                duty_inserts.append({"id": new_uuid(), "tenant_id": tenant_id, "product_id": product_id,
+                                     "duty_type": code, **value, "importer_key": "", "origin_country": "",
+                                     "group_id": None, "valid_from": None, "valid_until": None, "status": "active",
+                                     "verified": verified, "source": imp.kind, "source_ref": imp.file_name[:255],
+                                     "created_by_name": who, "updated_by_name": who})
+                counts["duty_add"] += 1
+            elif replace and len(have) == 1:
+                duty_updates.append({"id": have[0]["id"], **value, "verified": verified, "source": imp.kind,
+                                     "source_ref": imp.file_name[:255], "updated_by_name": who})
+                duty_history.append((product_id, {**have[0], "duty_type": code},
+                                     {"id": have[0]["id"], "duty_type": code, **value}))
+                note("duty_update", {**item, "current": _duty_text(have[0])})
+            else:
+                note("duty_conflict", {**item, "current": "; ".join(_duty_text(h) for h in have),
+                                       "reason": "has another value"
+                                       if len(have) == 1 else "has several dated values"})
     seen4, seen3, seen_ids = set(), {}, set()
 
     def note(kind, item):
@@ -307,8 +491,12 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
                             "updated_by_name": imp.applied_by_name or imp.by_name})
             seen_ids.add(pid)
             note("add", {**show, **({"reason": "the file lists this product under another CTH too"} if in_file_multi else {})})
+            if duty_cols:
+                duties_of(pid, row, show)
             continue
         seen_ids.add(cur["id"])
+        if duty_cols:
+            duties_of(cur["id"], row, show)
         was_update = cur["id"] in updates and "cth" in updates[cur["id"]]
         change: dict = {}
         if tag not in cur["sources"]:
@@ -338,7 +526,8 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
                 if not left and r["source"] == "dump" and r["status"] == "active":
                     change["status"] = "inactive"
                     note("switch_off", {"part_code": r["key"][1], "description": r["key"][2][:120], "cth": r["cth"]})
-    return {"counts": counts, "samples": samples, "inserts": inserts, "updates": list(updates.values())}
+    return {"counts": counts, "samples": samples, "inserts": inserts, "updates": list(updates.values()),
+            "duty_inserts": duty_inserts, "duty_updates": duty_updates, "duty_history": duty_history}
 
 
 def _apply(db: Session, imp: ProductImport, result: dict) -> None:
@@ -351,6 +540,17 @@ def _apply(db: Session, imp: ProductImport, result: dict) -> None:
            for u in result["updates"]]
     for i in range(0, len(ups), 2000):
         db.bulk_update_mappings(Product, ups[i:i + 2000])
+    duty_ins = [{**r, "created_at": now, "updated_at": now} for r in result.get("duty_inserts", [])]
+    for i in range(0, len(duty_ins), 2000):
+        db.bulk_insert_mappings(ProductDutyTreatment, duty_ins[i:i + 2000])
+    duty_ups = [{**u, "updated_at": now} for u in result.get("duty_updates", [])]
+    for i in range(0, len(duty_ups), 2000):
+        db.bulk_update_mappings(ProductDutyTreatment, duty_ups[i:i + 2000])
+    # A value replaced in place keeps its old one in the product's history (added ones are counted
+    # on the import's own history row below).
+    for product_id, before, after in result.get("duty_history", []):
+        pm.record_change(db, imp.tenant_id, "treatment", product_id, "edited", before, after, by_name=who,
+                         note=f"replaced by upload {imp.file_name}"[:255])
     pm.record_change(db, imp.tenant_id, "import", imp.id, "created", None,
                      {"kind": imp.kind, "file": imp.file_name, "counts": result["counts"]},
                      by_name=who, note="product import")
