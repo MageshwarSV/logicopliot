@@ -77,8 +77,8 @@ Good examples: *Air Import*, *Air Import – Bangalore*, *Sea Import – Excel*,
 Other pages under **Templates**: **Data Transformation** (review and approve a template's marks
 and transformations - a template must be approved before Tenant Admins can assign it to users),
 **Filter Pages** (pages removed from every document before classification, such as a supplier's
-terms and conditions) and **Extraction Corrections** (fields operators keep correcting, where a
-prompt needs work).
+terms and conditions) and **Extraction Corrections** (where a prompt needs work: fields operators keep correcting, fields
+the AI leaves blank, and fields the team changes in the ERP - filter by template and period).
 
 ## 3. How to onboard a customer (Steps 0-6)
 **Templates → Template Creation** walks through one template from the customer's ERP Excel and one sample of

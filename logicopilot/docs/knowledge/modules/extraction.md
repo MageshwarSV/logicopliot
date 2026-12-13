@@ -738,8 +738,21 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
 ### Corrections and remembered values
 - **Operator corrections** are stored next to the AI value (`corrected_value` vs
   `extracted_value`) and every edit is logged (`field_edits.record`).
-- **Extraction Corrections** (Super Admin) lists the fields operators keep correcting on many
-  different jobs (default: 3 or more). Its **Fix** screen does four things:
+- **Extraction Corrections** (Super Admin) shows the fields whose extraction needs work, in three views. Every
+  view filters by customer, **template**, period (Today, Yesterday, **Last 7 days**, **Last 30 days**, This month,
+  custom) and the minimum number of jobs (default 3):
+  - **Operator edits**: the fields operators keep correcting in Cargora (the period is when the edit was made).
+    *Correction rate* = jobs corrected out of jobs with the field: higher is worse.
+  - **Empty at extraction**: on how many jobs the AI left each field blank, how many are still blank and how many
+    a person filled later. A field blank on 98% or more of jobs is listed apart: most likely it is not printed on
+    the documents (IGM, operator-picked branch). Click a field to see its jobs.
+  - **Changed in the ERP**: on how many jobs the team changed what Cargora sent after it reached the ERP, out of
+    the jobs whose final ERP values are known (learning from ERP and the checklist comparisons). ERP format
+    differences and the ERP's own columns are not counted.
+  - *Only jobs sent to the ERP without review* (the last two views) narrows to Auto ERP Submission jobs. Those are
+    never edited in Cargora unless they fail, so their errors show only in these two views.
+  - The last two views count the jobs **created** in the period.
+  Its **Fix** screen (in every view) does four things:
   - asks the extraction model to suggest a better prompt from the AI-vs-corrected values;
   - tests a candidate prompt on recent corrected jobs, read-only;
   - applies the prompt and keeps the old one in prompt history;

@@ -1,6 +1,8 @@
-"""Super Admin -> Extraction Corrections: which extracted fields operators keep correcting.
+"""Super Admin -> Extraction Corrections: which extracted fields need work.
 
-Read-only. See app.core.field_edits for how corrections are counted.
+Three views, all read-only: Operator edits (app.core.field_edits - what operators corrected in Cargora), Empty at
+extraction and Changed in the ERP (app.core.extraction_signals - the only signal for jobs sent to the ERP without
+review). The Fix endpoints below change a template's prompt.
 """
 from __future__ import annotations
 
@@ -45,6 +47,79 @@ def corrections_summary(
     return field_edits.summary(db, min_jobs=min_jobs, tenant_id=tenant_id, group_id=group_id,
                                since=since, until=until,
                                include_operator_fields=include_operator_fields)
+
+
+@router.get("/templates")
+def corrections_templates(
+    tenant_id: str | None = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> list[dict]:
+    """The templates that have jobs, for the Template filter."""
+    from app.core import extraction_signals
+
+    return extraction_signals.templates(db, tenant_id)
+
+
+@router.get("/empty")
+def corrections_empty(
+    min_jobs: int = Query(3, ge=1, le=1000),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    tenant_id: str | None = None,
+    group_id: str | None = None,
+    include_operator_fields: bool = False,
+    auto_only: bool = False,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    """Empty at extraction: per field, on how many jobs (created in the period) the AI left it blank."""
+    from app.core import extraction_signals
+
+    since, until = _window(date_from, date_to)
+    return extraction_signals.empty_summary(db, min_jobs=min_jobs, tenant_id=tenant_id, group_id=group_id,
+                                            since=since, until=until, include_operator_fields=include_operator_fields,
+                                            auto_only=auto_only)
+
+
+@router.get("/empty-jobs")
+def corrections_empty_jobs(
+    group_id: str,
+    label_name: str,
+    template_document_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    tenant_id: str | None = None,
+    auto_only: bool = False,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    from app.core import extraction_signals
+
+    since, until = _window(date_from, date_to)
+    return extraction_signals.empty_jobs(db, group_id=group_id, label_name=label_name,
+                                         template_document_id=template_document_id or None, tenant_id=tenant_id,
+                                         since=since, until=until, auto_only=auto_only)
+
+
+@router.get("/erp-changes")
+def corrections_erp_changes(
+    min_jobs: int = Query(3, ge=1, le=1000),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    tenant_id: str | None = None,
+    group_id: str | None = None,
+    auto_only: bool = False,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    """Changed in the ERP: per field, on how many jobs the team changed what Cargora sent (learning from ERP and
+    checklist comparisons)."""
+    from app.core import extraction_signals
+
+    since, until = _window(date_from, date_to)
+    return extraction_signals.erp_summary(db, min_jobs=min_jobs, tenant_id=tenant_id, group_id=group_id,
+                                          since=since, until=until, auto_only=auto_only)
 
 
 @router.get("/edits")
