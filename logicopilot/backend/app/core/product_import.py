@@ -155,7 +155,7 @@ _DUTY_WORDS = {
     "BCD": ("bcd", "basic customs", "basic duty"),
     "SWS": ("sws", "social welfare"),
     "IGST_LEVY": ("igst",),
-    "IGST_EXEMPTION": ("igst exem", "igst exm", "igst exempt"),
+    "IGST_EXEMPTION": ("igst exem", "igst exm", "igst exmp", "igst exempt"),
     "COMP_CESS": ("comp cess", "compensation cess", "gst cess", "compensation"),
     "AIDC": ("aidc", "agri"),
 }
@@ -168,6 +168,9 @@ _PART_WORDS = {
 
 
 def _tokens(text: str) -> list[str]:
+    """Words of a heading, also split where the case changes: "IGST_LevyNotn" -> igst, levy, notn."""
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(text or ""))
+    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
     return re.findall(r"[a-z0-9]+", text.lower())
 
 

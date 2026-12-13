@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core import product_import as pi
 from app.core import product_lookup as pl
 from app.core import product_master as pm
+from app.core import product_output as po
 from app.core.deps import get_db, require_role
 from app.models.product_master import (
     DutyNotification, DutyType, Product, ProductImport, ProductLookupCheck, ProductMasterChange, ProductMasterSwitch)
@@ -363,6 +364,7 @@ def imports_overview(tenant_id: str, db: Session = Depends(get_db), user: User =
                       "last_counts": last.counts if last else None})
     return {"counts": {"active": by.get("active", 0), "inactive": by.get("inactive", 0),
                        "importer_specific": importer_specific},
+            "groups": [{"id": g.id, "name": g.name, "mode": g.mode or ""} for g in _tenant_groups(db, tenant_id)],
             "dumps": dumps, "imports": [_import_out(i) for i in imports]}
 
 
@@ -536,6 +538,7 @@ def try_line(body: TryIn, db: Session = Depends(get_db), user: User = _SA):
             old = {"ready": True, "cth": cth, "matched_on": on_}
     product = db.get(Product, new.product_id) if new.product_id else None
     return {"new": new.as_dict(), "old": old,
+            "outputs": po.outputs(db, body.group_id, new) if body.group_id else [],
             "product": {"part_code": product.part_code, "description": product.description,
                         "importer": product.importer, "verified": product.verified} if product else None}
 
@@ -582,3 +585,40 @@ def get_check(cid: str, db: Session = Depends(get_db), user: User = _SA):
     if c is None:
         raise HTTPException(status_code=404, detail="Check not found.")
     return _check_out(c, full=True)
+
+
+# ---------------------------------------------------------------- phase 6: where the answers go
+
+def _group_of(db: Session, tenant_id: str, group_id: str) -> TemplateGroup:
+    g = db.get(TemplateGroup, group_id)
+    if g is None or g.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Shipment Type not found for this company.")
+    return g
+
+
+@router.get("/outputs")
+def get_outputs(tenant_id: str, group_id: str, db: Session = Depends(get_db), user: User = _SA):
+    """A Shipment Type's output mapping: the slots (CTH + each duty part), its ERP Excel columns (with
+    the live Fixed Value Skills on each), what is mapped, and a guess from the column headings."""
+    _group_of(db, tenant_id, group_id)
+    cols = po.columns(db, group_id)
+    return {"slots": po.slots(db), "columns": cols, "mapping": po.mapping_dict(po.mapping(db, group_id)),
+            "suggested": po.suggest(db, cols), "mode": pm.mode_for(db, tenant_id, group_id)}
+
+
+class OutputsIn(BaseModel):
+    tenant_id: str
+    group_id: str
+    mapping: dict[str, dict]
+
+
+@router.put("/outputs")
+def put_outputs(body: OutputsIn, db: Session = Depends(get_db), user: User = _SA):
+    """Save a Shipment Type's output mapping (replaces it). Nothing writes the Excel from it yet."""
+    _group_of(db, body.tenant_id, body.group_id)
+    try:
+        clean = po.save(db, body.tenant_id, body.group_id, body.mapping, by_name=_who(user)["by_name"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.commit()
+    return {"mapping": clean}

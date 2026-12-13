@@ -8,8 +8,8 @@
 // it), and "Compare" checks every row of a dump gives the same CTH both ways.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle, Boxes, Building2, CheckCircle2, CircleSlash, Database, FileSpreadsheet, GitCompare, Loader2, Plane,
-  RefreshCw, Search, Ship, Upload, UserRound,
+  AlertTriangle, ArrowRight, Boxes, Building2, CheckCircle2, CircleSlash, Database, FileSpreadsheet, GitCompare, Loader2,
+  Plane, RefreshCw, Save, Search, Ship, Sparkles, Upload, UserRound, Wand2,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
@@ -26,7 +26,7 @@ import type { Tenant } from "../../types/tenant";
 import * as api from "../../api/productMaster";
 import type {
   CheckOutcome, CheckSample, DumpInfo, DutyOutcome, ImportField, ImportOutcome, ImportSample, ImportsOverview, LookupCheck,
-  ProductImport, TryResult,
+  OutputSlot, OutputTarget, OutputsInfo, ProductImport, TryResult,
 } from "../../api/productMaster";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
@@ -193,7 +193,9 @@ export function ProductMasterSetupPage() {
             />
           </Card>
 
-          <TryLineCard tenantId={tenantId} dumps={data.dumps} />
+          <TryLineCard tenantId={tenantId} groups={data.groups} />
+
+          <OutputsCard tenantId={tenantId} groups={data.groups} />
 
           <Card>
             <div className="border-b border-slate-100 px-5 py-3">
@@ -499,7 +501,9 @@ function CheckModal({ id, name, onClose }: { id: string; name: (groupId: string)
 
 const SCOPE_TEXT: Record<string, string> = { importer: "the importer's own product", company: "a company-wide product" };
 
-function TryLineCard({ tenantId, dumps }: { tenantId: string; dumps: DumpInfo[] }) {
+type Group = ImportsOverview["groups"][number];
+
+function TryLineCard({ tenantId, groups }: { tenantId: string; groups: Group[] }) {
   const [f, setF] = useState({ part_code: "", description: "", importer: "", origin: "", group_id: "", on: "" });
   const [res, setRes] = useState<TryResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -527,7 +531,7 @@ function TryLineCard({ tenantId, dumps }: { tenantId: string; dumps: DumpInfo[] 
             <span className="text-sm font-medium text-slate-700">Shipment Type</span>
             <FilterSelect value={f.group_id} onChange={set("group_id")}>
               <option value="">Any (no dump to compare)</option>
-              {dumps.map((d) => <option key={d.group_id} value={d.group_id}>{d.name}</option>)}
+              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
             </FilterSelect>
           </label>
           <Input label="Importer (optional)" value={f.importer} onChange={set("importer")} />
@@ -567,8 +571,123 @@ function TryLineCard({ tenantId, dumps }: { tenantId: string; dumps: DumpInfo[] 
                   : <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-amber-700"><AlertTriangle className="h-3.5 w-3.5" />Different answer</p>
               )}
             </div>
+            {f.group_id && (
+              <div className="rounded-xl border border-slate-200 sm:col-span-2">
+                <p className="border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500">Into the ERP Excel (once switched on)</p>
+                {res.outputs.length ? (
+                  <div className="grid gap-x-6 gap-y-1 p-4 sm:grid-cols-2">
+                    {res.outputs.map((o) => (
+                      <span key={o.slot} className="flex items-center gap-2 text-sm">
+                        <span className="w-40 shrink-0 truncate font-mono text-xs text-slate-600">{o.column}</span>
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        {o.value ? <span className="font-mono text-xs font-semibold text-ink">{o.value}</span> : <span className="text-xs text-slate-400">left as it is</span>}
+                      </span>
+                    ))}
+                  </div>
+                ) : <p className="px-4 py-3 text-sm text-slate-500">No columns chosen for this Shipment Type yet - see "Where the answers go".</p>}
+              </div>
+            )}
           </div>
         )}
+      </div>
+    </Card>
+  );
+}
+
+function OutputsCard({ tenantId, groups }: { tenantId: string; groups: Group[] }) {
+  const [groupId, setGroupId] = useState("");
+  const [info, setInfo] = useState<OutputsInfo | null>(null);
+  const [mapping, setMapping] = useState<Record<string, OutputTarget>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { setGroupId(groups[0]?.id ?? ""); }, [groups]);
+  useEffect(() => {
+    setInfo(null); setError(""); setSaved(false);
+    if (!groupId) return;
+    void api.getOutputs(tenantId, groupId).then((i) => { setInfo(i); setMapping(i.mapping); })
+      .catch((e) => setError(apiError(e, "Could not load the ERP Excel columns.")));
+  }, [tenantId, groupId]);
+
+  const keyOf = (s: OutputSlot) => `${s.duty_type}.${s.part}`;
+  const colKey = (t?: OutputTarget) => (t ? `${t.sheet}\u0001${t.column}` : "");
+  const sheets = new Set(info?.columns.map((c) => c.sheet) ?? []);
+  const colLabel = (sheet: string, column: string) => (sheets.size > 1 ? `${sheet} / ${column}` : column);
+  const pick = (slot: string, value: string) => {
+    setSaved(false);
+    const next = { ...mapping };
+    if (!value) delete next[slot];
+    else { const [sheet, column] = value.split("\u0001"); next[slot] = { sheet, column }; }
+    setMapping(next);
+  };
+  const guessCount = info ? Object.keys(info.suggested).filter((k) => !mapping[k]).length : 0;
+  const useGuesses = () => { if (info) { setSaved(false); setMapping({ ...info.suggested, ...mapping }); } };
+  const save = async () => {
+    setBusy(true); setError("");
+    try { const r = await api.saveOutputs(tenantId, groupId, mapping); setMapping(r.mapping); setSaved(true); }
+    catch (e) { setError(apiError(e, "Could not save.")); }
+    setBusy(false);
+  };
+  const changed = info && JSON.stringify(Object.entries(mapping).sort()) !== JSON.stringify(Object.entries(info.mapping).sort());
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-3">
+        <div>
+          <p className="font-semibold text-ink">Where the answers go</p>
+          <p className="text-xs text-slate-500">Per Shipment Type: which ERP Excel column gets the CTH and each duty value. Used once the Shipment Type is switched on; nothing changes before that.</p>
+        </div>
+        <div className="w-72">
+          <FilterSelect value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+            {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </FilterSelect>
+        </div>
+      </div>
+      <div className="grid gap-3 p-5">
+        {error && <Alert>{error}</Alert>}
+        {!groupId ? <p className="text-sm text-slate-500">This company has no Shipment Types.</p>
+          : !info ? (!error && <p className="text-sm text-slate-400">Loading…</p>)
+            : !info.columns.length ? <p className="text-sm text-slate-500">This Shipment Type has no ERP Excel columns set up.</p> : <>
+              {guessCount > 0 && (
+                <p className="flex flex-wrap items-center gap-2 rounded-lg border border-cyan-200 bg-cyan-50 px-3.5 py-2.5 text-sm text-cyan-800">
+                  <Sparkles className="h-4 w-4" />{guessCount} column{guessCount === 1 ? "" : "s"} found by their headings.
+                  <Button size="sm" variant="secondary" onClick={useGuesses}><Wand2 className="h-4 w-4" />Fill them in</Button>
+                </p>
+              )}
+              <div className="rounded-xl border border-slate-200">
+                <DataTable<OutputSlot>
+                  rows={info.slots}
+                  keyFor={keyOf}
+                  columns={[
+                    { header: "Answer", render: (s) => <span><span className="block font-medium text-ink">{s.duty_name}</span>{s.duty_type !== "CTH" && <span className="block text-xs text-slate-500">{s.part_label}</span>}</span> },
+                    { header: "ERP Excel column", render: (s) => (
+                      <span className="block w-72">
+                        <FilterSelect value={colKey(mapping[keyOf(s)])} onChange={(e) => pick(keyOf(s), e.target.value)}>
+                          <option value="">Not sent</option>
+                          {info.columns.map((c) => {
+                            const used = Object.entries(mapping).find(([k, t]) => k !== keyOf(s) && colKey(t) === colKey(c));
+                            return <option key={colKey(c)} value={colKey(c)} disabled={!!used}>{colLabel(c.sheet, c.column)}{used ? " (used)" : ""}</option>;
+                          })}
+                        </FilterSelect>
+                      </span>) },
+                    { header: "Today", render: (s) => {
+                      const t = mapping[keyOf(s)];
+                      const c = t && info.columns.find((x) => colKey(x) === colKey(t));
+                      if (!c) return <span className="text-xs text-slate-400">—</span>;
+                      return (
+                        <span className="block w-64 whitespace-normal text-xs text-slate-600">
+                          {c.fixed_skills > 0 ? <span className="rounded-md bg-amber-50 px-2 py-0.5 font-medium text-amber-800">{c.fixed_skills} Fixed value skill{c.fixed_skills === 1 ? "" : "s"} fill it</span>
+                            : c.on_screen ? `From the job screen (${c.field})` : c.now ? `Always "${c.now}"` : "Empty"}
+                        </span>);
+                    } },
+                  ]}
+                />
+              </div>
+              <div className="flex items-center justify-end gap-3">
+                {saved && !changed && <span className="inline-flex items-center gap-1 text-sm text-emerald-700"><CheckCircle2 className="h-4 w-4" />Saved</span>}
+                <Button onClick={() => void save()} isLoading={busy} disabled={!changed}><Save className="h-4 w-4" />Save</Button>
+              </div>
+            </>}
       </div>
     </Card>
   );

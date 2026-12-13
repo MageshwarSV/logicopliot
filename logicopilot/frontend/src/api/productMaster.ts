@@ -176,6 +176,7 @@ export interface DumpInfo {
 
 export interface ImportsOverview {
   counts: { active: number; inactive: number; importer_specific: number };
+  groups: { id: string; name: string; mode: string }[];
   dumps: DumpInfo[];
   imports: ProductImport[];
 }
@@ -352,6 +353,7 @@ export interface TryResult {
   new: LineAnswer;
   old: { ready: boolean; cth?: string; matched_on?: string } | null;
   product: { part_code: string; description: string; importer: string; verified: boolean } | null;
+  outputs: { sheet: string; column: string; slot: string; label: string; value: string }[];
 }
 export interface TryLineIn {
   tenant_id: string;
@@ -395,4 +397,37 @@ export async function listChecks(tenantId: string) {
 }
 export async function getCheck(id: string) {
   return (await apiClient.get<LookupCheck>(`${BASE}/lookup/checks/${id}`)).data;
+}
+
+// ---------------------------------------------------------------- phase 6: where the answers go (Super Admin)
+
+export interface OutputSlot {
+  duty_type: string;
+  part: string;
+  label: string;
+  duty_name: string;
+  part_label: string;
+}
+export interface ExcelColumn {
+  sheet: string;
+  column: string;
+  field: string;
+  on_screen: boolean;
+  now: string;
+  fixed_skills: number;
+}
+export type OutputTarget = { sheet: string; column: string };
+export interface OutputsInfo {
+  slots: OutputSlot[];
+  columns: ExcelColumn[];
+  mapping: Record<string, OutputTarget>;
+  suggested: Record<string, OutputTarget>;
+  mode: "off" | "shadow" | "on";
+}
+
+export async function getOutputs(tenantId: string, groupId: string) {
+  return (await apiClient.get<OutputsInfo>(`${BASE}/outputs`, { params: { tenant_id: tenantId, group_id: groupId } })).data;
+}
+export async function saveOutputs(tenantId: string, groupId: string, mapping: Record<string, OutputTarget>) {
+  return (await apiClient.put<{ mapping: Record<string, OutputTarget> }>(`${BASE}/outputs`, { tenant_id: tenantId, group_id: groupId, mapping })).data;
 }
