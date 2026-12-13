@@ -144,6 +144,17 @@ Combined Description with the format of the new pick straight away (a bill enter
 branch and moved to the right one takes that branch's format); a line someone typed by hand keeps
 its text.
 
+**Settings > Combined Descriptions (2026-12-14).** Every saved format of the company in one list:
+importer / exporter, branch, Shipment Type, the format (each piece and the text between), and when
+and by whom it was last saved. Tiles count the formats per Shipment Type; filters by Shipment Type
+and name. *Add* (pick the Shipment Type when there are several) and *Edit* (or a click on the row)
+open the same Combined Description Configuration screen as the job screen, Edit on that party and
+branch. *Delete* asks to confirm first and is for the **Tenant Admin and Manager only** - a format
+is used on every new job of that party; operators add and edit. After a delete, new jobs use the
+party's All branches format (for a branch one), else the template's; jobs already open are not
+changed. Where it is: operators - a **Settings** group below Workspace (also in the jobs tab of a
+Tenant Admin / Manager); Tenant Admin - Administration > Master Data; Manager - Operations.
+
 ## Rename and the naming standard
 - **Rename** (All Templates > ⋯ > Rename, `rename_group`; Super Admin or the tenant's own Tenant
   Admin) changes only the name. Jobs, fields, scripts and assignments point to the template by

@@ -89,6 +89,9 @@ interface Props {
   /** The open job's own ERP branch - marked in the Branch list. The list still opens on
    *  "All branches", so a save keeps applying to every branch unless one is picked. */
   jobBranch?: string;
+  /** Opens on this branch's format (with defaultConsignee) - Settings > Combined Descriptions'
+   *  Edit. Without it the list opens on "All branches", as before. */
+  defaultBranch?: string;
   /** When set, Save & Apply also recomputes THIS job immediately and hands back its updated
    *  field values - opened from a job screen rather than a standalone configuration entry. */
   jobId?: string;
@@ -106,7 +109,7 @@ interface Props {
 }
 
 export function CombinedDescriptionConfigModal({
-  open, onClose, groupId, defaultConsignee, jobBranch, jobId, productCount, fieldName, cardFields, onSaved,
+  open, onClose, groupId, defaultConsignee, jobBranch, defaultBranch, jobId, productCount, fieldName, cardFields, onSaved,
 }: Props) {
   const cardName = new Map((cardFields ?? []).map((f) => [f.label, f.name]));
   const nameOf = (label: string) => cardName.get(label) ?? (fieldName ? fieldName(label) : label);
@@ -166,7 +169,7 @@ export function CombinedDescriptionConfigModal({
   }, [open, groupId, search, configured]);
 
   useEffect(() => {
-    setBranch("");
+    setBranch(consignee && consignee === defaultConsignee ? defaultBranch ?? "" : "");
     if (!open || !consignee) {
       setBranches([]);
       setBranchConfigured([]);
@@ -175,6 +178,7 @@ export function CombinedDescriptionConfigModal({
     jobsApi.getCompositeBranches(groupId, consignee)
       .then((b) => { setBranches(b.branches); setBranchConfigured(b.configured); })
       .catch(() => { setBranches([]); setBranchConfigured([]); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, groupId, consignee]);
 
   useEffect(() => {

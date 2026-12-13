@@ -1,0 +1,103 @@
+"""Settings > Combined Descriptions: every saved Combined Description format of the company in one
+list (importer / exporter, branch, Shipment Type, the format, who saved it last), so the team can
+see, add, edit and delete them outside a job.
+
+Add and Edit use the existing Combined Description Configuration screen and its endpoints
+(/template-groups/{id}/composite-field-config in jobs.py); this router only lists and deletes.
+Delete is for the Tenant Admin and Manager only: a format is used on every future job of that
+importer / exporter, so removing one is a company decision. Jobs already open keep their values.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.core.deps import get_db, require_role, require_write_access
+from app.models.composite_consignee_default import CompositeFieldConsigneeDefault
+from app.models.custom_field import CustomField
+from app.models.template_group import TemplateGroup
+from app.models.user import GK2, MANAGER, OPERATOR, TENANT_ADMIN, User
+
+router = APIRouter(prefix="/combined-descriptions", tags=["combined-descriptions"])
+_DELETERS = (TENANT_ADMIN, MANAGER)
+
+
+class CombinedTemplate(BaseModel):
+    id: str
+    name: str
+    shipment_type: str
+    field: str
+
+
+class CombinedFormat(BaseModel):
+    id: str
+    template_id: str
+    template: str
+    shipment_type: str
+    field: str
+    party: str
+    branch: str
+    pieces: list[str | dict[str, str]]
+    separators: list[str]
+    updated_at: datetime | None
+    updated_by: str
+
+
+class CombinedList(BaseModel):
+    formats: list[CombinedFormat]
+    # The templates that have a Combined Description field - what Add can pick.
+    templates: list[CombinedTemplate]
+    can_delete: bool
+
+
+@router.get("", response_model=CombinedList)
+def list_formats(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role(OPERATOR, GK2, MANAGER, TENANT_ADMIN)),
+) -> CombinedList:
+    """Every Combined Description format saved for this company's importers / exporters."""
+    if not user.tenant_id:
+        raise HTTPException(status_code=403, detail="Combined Descriptions belong to a company.")
+    groups = {g.id: g for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == user.tenant_id).all()}
+    fields = {c.id: c for c in db.query(CustomField).filter(
+        CustomField.group_id.in_(list(groups) or [""]), CustomField.kind == "composite",
+        CustomField.per_row.is_(True)).all()}
+    templates: dict[str, CombinedTemplate] = {}
+    for c in sorted(fields.values(), key=lambda c: c.label_name):
+        g = groups[c.group_id]
+        templates.setdefault(g.id, CombinedTemplate(id=g.id, name=g.name, shipment_type=g.mode or "", field=c.label_name))
+    rows = db.query(CompositeFieldConsigneeDefault).filter(
+        CompositeFieldConsigneeDefault.tenant_id == user.tenant_id,
+        CompositeFieldConsigneeDefault.custom_field_id.in_(list(fields) or [""])).all()
+    out = []
+    for r in rows:
+        c = fields[r.custom_field_id]
+        g = groups[c.group_id]
+        pieces = list(r.source_labels or [])
+        out.append(CombinedFormat(
+            id=r.id, template_id=g.id, template=g.name, shipment_type=g.mode or "", field=c.label_name,
+            party=r.consignee_key, branch=r.branch_key or "", pieces=pieces,
+            separators=(list(r.separators or [" "] * len(pieces)) + [""] * len(pieces))[:len(pieces)],
+            updated_at=r.updated_at, updated_by=r.updated_by_name or ""))
+    out.sort(key=lambda f: (f.party.lower(), f.shipment_type, f.branch))
+    return CombinedList(formats=out, templates=sorted(templates.values(), key=lambda t: (t.shipment_type, t.name)),
+                        can_delete=user.role in _DELETERS)
+
+
+@router.delete("/{format_id}")
+def delete_format(
+    format_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_write_access(*_DELETERS)),
+) -> dict:
+    """Deletes one saved format. That importer / exporter's next jobs use its All branches format
+    (for a branch format), else the template's own; jobs already open are not changed."""
+    r = db.get(CompositeFieldConsigneeDefault, format_id)
+    if r is None or r.tenant_id != user.tenant_id:
+        raise HTTPException(status_code=404, detail="Format not found - it may be deleted already.")
+    db.delete(r)
+    db.commit()
+    return {"deleted": format_id}

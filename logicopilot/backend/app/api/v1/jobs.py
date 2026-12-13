@@ -15178,6 +15178,7 @@ def save_composite_field_config(
     else:
         default_row.source_labels = payload.pieces
         default_row.separators = separators
+    default_row.updated_by_name = (user.full_name or user.email or "")[:255]
 
     db.commit()
     db.refresh(cf)

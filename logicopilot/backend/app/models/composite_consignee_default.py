@@ -51,3 +51,6 @@ class CompositeFieldConsigneeDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # immediately before piece i. None (a row saved before this existed) falls back to a single
     # space before every piece - see _join_composite_pieces in app/api/v1/jobs.py.
     separators: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Who saved it last (full name), for the Combined Descriptions list (Settings). "" = saved
+    # before this was kept (14 Dec 2026).
+    updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
