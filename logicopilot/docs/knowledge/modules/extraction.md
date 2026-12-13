@@ -761,6 +761,13 @@ platform's `large_job_parallel_calls` instead. Computed-field AI calls can also 
     - a computed field also gets every document's record and the same clean-up afterwards (MAWB shape, a BL date
       never in the future, day/month settled by the day the job came in);
     - a date written another way counts as the same answer (10-Dec-2026 = 10/12/2026, day first);
+    - it also re-reads up to 10 **jobs that were already right**, to check that the new prompt doesn't break them.
+      These are jobs that went into the ERP with the field nobody changed, newest first, spread over clients,
+      with at most 3 where the right answer was blank. *Checked by a person* jobs come first: reviewed in
+      Cargora, or sent without review but with the final value known from learning or a checklist comparison.
+      If there are fewer than 10, jobs *sent without review* with a value nobody changed fill the rest
+      (never a blank one). A different reading on those may be the new prompt fixing an old mistake, so
+      open the job before deciding. The screen shows "Kept right: n / m jobs" and lists any broken job first;
   - applies the prompt and keeps the old one in prompt history;
   - reverts to an earlier prompt.
 - **Remembered values** (`CustomFieldReferenceValue`): when a lookup finds nothing and the

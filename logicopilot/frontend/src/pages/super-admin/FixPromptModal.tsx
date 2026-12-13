@@ -3,9 +3,11 @@ import axios from "axios";
 import { Link } from "react-router-dom";
 import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
+import { DataTable } from "../../components/ui/DataTable";
+import { Pill } from "../../components/ui/StatusBadge";
 import { formatDateTime } from "../../utils/dateTime";
 import * as api from "../../api/extractionCorrections";
-import type { CorrectedField, FixInfo, FixSuggestion, FixTestResult } from "../../api/extractionCorrections";
+import type { CorrectedField, FixInfo, FixSuggestion, FixTestLine, FixTestResult } from "../../api/extractionCorrections";
 
 const AREA = "w-full rounded-lg border border-brand-200 bg-white px-3 py-2 font-mono text-xs leading-relaxed shadow-inner focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-200 dark:border-brand-500/30 dark:bg-slate-950 dark:focus:ring-brand-500/30";
 const READ = "w-full rounded-lg border border-slate-200 bg-white/70 px-3 py-2 font-mono text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300";
@@ -27,6 +29,61 @@ function Chip({ tone, label, value }: { tone: "slate" | "rose" | "sky" | "violet
   );
 }
 
+/** Jobs whose AI value was already right, read again with the new prompt: is it still right?
+ *  Broken ones first, so a prompt that fixes some jobs but breaks others is seen before Apply. */
+function AlreadyRight({ result }: { result: FixTestResult }) {
+  const rows = result.lines.filter((l) => l.group === "right")
+    .sort((a, b) => Number(a.new_matches) - Number(b.new_matches));
+  return (
+    <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Jobs that were already right</h3>
+        {result.right_jobs > 0 && (
+          <>
+            <Pill tone={result.broken_jobs ? "rose" : "emerald"}>
+              Kept right: {result.right_jobs - result.broken_jobs} / {result.right_jobs} jobs
+            </Pill>
+            {result.broken_jobs > 0 && <Pill tone="rose">New prompt breaks {result.broken_jobs}</Pill>}
+          </>
+        )}
+      </div>
+      {result.right_jobs === 0 ? (
+        <p className="text-xs text-slate-500">
+          No job of this template has this field right and went to the ERP yet, so only the corrected jobs were tested.
+        </p>
+      ) : (
+        <>
+          <DataTable<FixTestLine>
+            rows={rows}
+            keyFor={(l) => `${l.job_id}-${l.row_index ?? ""}`}
+            columns={[
+              { header: "Job", render: (l) => (
+                <Link to={`/jobs/${l.job_id}`} target="_blank" className="font-mono text-brand-600 hover:underline">{l.job_reference}</Link>
+              ) },
+              { header: "Line", render: (l) => <span className="text-slate-500">{l.row_index ?? "—"}</span> },
+              { header: "Right value", render: (l) => <span className="font-mono">{l.ai_value || <i className="text-slate-400">blank</i>}</span> },
+              { header: "New prompt reads", render: (l) => l.error
+                ? <span className="text-rose-600">{l.error}</span>
+                : <span className={`font-mono ${l.new_matches ? "text-emerald-700" : "text-rose-700"}`}>
+                    {l.new_matches ? "✓ " : "✗ "}{l.new_value || <i>blank</i>}
+                  </span> },
+              { header: "Checked", render: (l) => l.confirmed
+                ? <Pill tone="emerald">Checked by a person</Pill>
+                : <Pill tone="amber">Sent without review</Pill> },
+            ]}
+          />
+          {result.right_unconfirmed > 0 && (
+            <p className="text-xs text-slate-500">
+              <b>Sent without review</b>: nobody changed the value and the job went into the ERP, but no person confirmed it.
+              A different reading there may be the new prompt fixing an old mistake, so look at the job before deciding.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function errorText(e: unknown, fallback: string) {
   if (axios.isAxiosError(e)) {
     const d = e.response?.data?.detail;
@@ -36,7 +93,7 @@ function errorText(e: unknown, fallback: string) {
 }
 
 /** Fix one field's extraction prompt: current vs new, AI Suggestion (shown, never saved),
- *  Test on the latest corrected jobs (read-only), Apply Changes (saves into the template),
+ *  Test on the latest corrected jobs and on jobs that were already right (read-only), Apply Changes (saves into the template),
  *  history with Revert. */
 export function FixPromptModal({ field, onClose }: { field: CorrectedField; onClose: () => void }) {
   const [info, setInfo] = useState<FixInfo | null>(null);
@@ -244,7 +301,7 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
                       </tr>
                     </thead>
                     <tbody>
-                      {testResult.lines.map((l, i) => (
+                      {testResult.lines.filter((l) => l.group !== "right").map((l, i) => (
                         <tr key={i} className="border-t border-slate-100 align-top dark:border-slate-800">
                           <td className="whitespace-nowrap px-3 py-2 font-mono">
                             <Link to={`/jobs/${l.job_id}`} target="_blank" className="text-brand-600 hover:underline dark:text-brand-300">{l.job_reference}</Link>
@@ -264,6 +321,8 @@ export function FixPromptModal({ field, onClose }: { field: CorrectedField; onCl
                 <p className="text-xs text-slate-500">Read-only: no job was changed. The field is read on its own here, so a line-item value can differ slightly from a full extraction.</p>
               </section>
             )}
+
+            {testResult && <AlreadyRight result={testResult} />}
 
             {info.history.length > 0 && (
               <section className="grid gap-2">
