@@ -9,13 +9,15 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core import product_import as pi
 from app.core import product_master as pm
 from app.core.deps import get_db, require_role
-from app.models.product_master import DutyNotification, DutyType, ProductMasterChange, ProductMasterSwitch
+from app.models.product_master import (
+    DutyNotification, DutyType, Product, ProductImport, ProductMasterChange, ProductMasterSwitch)
 from app.models.template_group import TemplateGroup
 from app.models.user import SUPER_ADMIN, User
 
@@ -312,3 +314,171 @@ def set_switch(body: SwitchIn, db: Session = Depends(get_db), user: User = Depen
         raise HTTPException(status_code=400, detail=str(exc))
     db.commit()
     return {"group_id": row.group_id, "mode": row.mode}
+
+
+# ---------------------------------------------------------------- phase 3: loading products in
+
+def _import_out(i: ProductImport, full: bool = False) -> dict:
+    out = {"id": i.id, "kind": i.kind, "group_id": i.group_id, "file_name": i.file_name, "status": i.status,
+           "counts": i.counts or {}, "error": i.error, "by_name": i.by_name, "applied_by_name": i.applied_by_name,
+           "created_at": i.created_at, "updated_at": i.updated_at, "options": i.options or {}}
+    if full:
+        out.update({"headers": i.headers or [], "mapping": i.mapping or {}, "samples": i.samples or {},
+                    "fields": [{"key": k, "label": label} for k, label in pi.FIELDS]})
+    return out
+
+
+def _tenant_groups(db: Session, tenant_id: str) -> list[TemplateGroup]:
+    return sorted(db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tenant_id).all(),
+                  key=lambda g: (g.name or "").lower())
+
+
+@router.get("/imports/overview")
+def imports_overview(tenant_id: str, db: Session = Depends(get_db), user: User = _SA):
+    """A company's Product Master in numbers, its Shipment Types' dumps (with whether each changed
+    since it was last copied) and its recent imports."""
+    from sqlalchemy import func
+
+    by = dict(db.query(Product.status, func.count()).filter(Product.tenant_id == tenant_id)
+              .group_by(Product.status).all())
+    importer_specific = (db.query(func.count()).filter(Product.tenant_id == tenant_id, Product.importer_key != "",
+                                                        Product.status == "active").scalar() or 0)
+    imports = (db.query(ProductImport).filter(ProductImport.tenant_id == tenant_id)
+               .order_by(ProductImport.created_at.desc()).limit(30).all())
+    last_done = {}
+    for i in imports:
+        if i.kind == "dump" and i.status == "done" and i.group_id not in last_done:
+            last_done[i.group_id] = i
+    dumps = []
+    for g in _tenant_groups(db, tenant_id):
+        stamp = pi.dump_stamp(g.id)
+        if not stamp:
+            continue
+        last = last_done.get(g.id)
+        dumps.append({"group_id": g.id, "name": g.name, "mode": g.mode, "file_name": pi.dump_name(g.id),
+                      "copied_at": last.updated_at if last else None,
+                      "changed_since_copy": bool(last and last.dump_stamp != stamp),
+                      "last_counts": last.counts if last else None})
+    return {"counts": {"active": by.get("active", 0), "inactive": by.get("inactive", 0),
+                       "importer_specific": importer_specific},
+            "dumps": dumps, "imports": [_import_out(i) for i in imports]}
+
+
+class DumpCopyIn(BaseModel):
+    tenant_id: str
+    group_id: str
+
+
+@router.post("/imports/dump")
+def copy_dump(body: DumpCopyIn, db: Session = Depends(get_db), user: User = _SA):
+    """Copy / re-sync a Shipment Type's CTH dump: counts first (preview); the dump is only read."""
+    g = db.get(TemplateGroup, body.group_id)
+    if g is None or g.tenant_id != body.tenant_id:
+        raise HTTPException(status_code=404, detail="Shipment Type not found for this company.")
+    if not pi.dump_stamp(g.id):
+        raise HTTPException(status_code=404, detail="This Shipment Type has no CTH dump.")
+    imp = ProductImport(tenant_id=body.tenant_id, kind="dump", group_id=g.id, file_name=pi.dump_name(g.id),
+                        dump_stamp=pi.dump_stamp(g.id), status="reading", by_name=_who(user)["by_name"])
+    db.add(imp)
+    db.commit()
+    pi.start(db, imp.id, apply=False)
+    db.refresh(imp)
+    return _import_out(imp, full=True)
+
+
+@router.post("/imports/upload")
+def upload_products(tenant_id: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db),
+                    user: User = _SA):
+    """Step 1 of an upload: keep the file, read its headings and first rows, suggest the mapping
+    (the saved one when this layout was mapped before)."""
+    from app.models.tenant import Tenant
+
+    if db.get(Tenant, tenant_id) is None:
+        raise HTTPException(status_code=404, detail="Company not found.")
+    name = (file.filename or "").strip() or "products.xlsx"
+    ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in (".xlsx", ".xlsm", ".csv"):
+        raise HTTPException(status_code=422, detail="Upload an Excel (.xlsx) or CSV file.")
+    content = file.file.read(pi.MAX_UPLOAD_BYTES + 1)
+    if len(content) > pi.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=422, detail="That file is too big (50 MB at most).")
+    imp = ProductImport(tenant_id=tenant_id, kind="upload", file_name=name[:255], status="mapping",
+                        by_name=_who(user)["by_name"])
+    db.add(imp)
+    db.flush()
+    path = pi.imports_dir() / f"{imp.id}{ext}"
+    path.write_bytes(content)
+    try:
+        headers, head = pi.read_head(path)
+    except pi.ImportError_ as exc:
+        path.unlink(missing_ok=True)
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    saved = pi.saved_mapping(db, tenant_id, headers)
+    imp.stored_path, imp.headers = str(path), headers
+    imp.mapping = saved or pi.suggest_mapping(headers)
+    imp.samples = {"head": head}
+    imp.options = {"mapping_saved": bool(saved), "on_conflict": "keep", "importer": ""}
+    db.commit()
+    return _import_out(imp, full=True)
+
+
+def _import(db: Session, iid: str) -> ProductImport:
+    imp = db.get(ProductImport, iid)
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import not found.")
+    return imp
+
+
+@router.get("/imports/{iid}")
+def get_import(iid: str, db: Session = Depends(get_db), user: User = _SA):
+    return _import_out(_import(db, iid), full=True)
+
+
+class PreviewIn(BaseModel):
+    mapping: dict[str, str]
+    importer: str = ""
+    on_conflict: str = "keep"
+
+
+@router.post("/imports/{iid}/preview")
+def preview_import(iid: str, body: PreviewIn, db: Session = Depends(get_db), user: User = _SA):
+    """Step 2 of an upload: count what loading it with this mapping would do."""
+    imp = _import(db, iid)
+    if imp.kind != "upload" or imp.status not in ("mapping", "ready", "failed"):
+        raise HTTPException(status_code=409, detail="This import cannot be changed any more.")
+    try:
+        imp.mapping = pi.check_mapping(imp.headers or [], body.mapping)
+    except pi.ImportError_ as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if body.on_conflict not in ("keep", "replace"):
+        raise HTTPException(status_code=400, detail="on_conflict is keep or replace.")
+    imp.options = {**(imp.options or {}), "importer": body.importer.strip(), "on_conflict": body.on_conflict}
+    imp.status = "reading"
+    db.commit()
+    pi.start(db, imp.id, apply=False)
+    db.refresh(imp)
+    return _import_out(imp, full=True)
+
+
+@router.post("/imports/{iid}/apply")
+def apply_import(iid: str, db: Session = Depends(get_db), user: User = _SA):
+    """Load the previewed import into the Product Master (counted again at load time)."""
+    imp = _import(db, iid)
+    if imp.status != "ready":
+        raise HTTPException(status_code=409, detail="Preview the import first.")
+    from datetime import datetime, timedelta, timezone
+
+    # An "applying" import older than 30 minutes was cut off by a restart - it does not block.
+    recent = datetime.now(timezone.utc) - timedelta(minutes=30)
+    busy = (db.query(ProductImport).filter(ProductImport.tenant_id == imp.tenant_id, ProductImport.id != imp.id,
+                                            ProductImport.status == "applying", ProductImport.updated_at > recent).first())
+    if busy:
+        raise HTTPException(status_code=409, detail="Another import of this company is loading. Try again when it is done.")
+    imp.status, imp.applied_by_name = "applying", _who(user)["by_name"]
+    if imp.kind == "upload":
+        pi.remember_mapping(db, imp.tenant_id, imp.headers or [], imp.mapping or {}, imp.applied_by_name)
+    db.commit()
+    pi.start(db, imp.id, apply=True)
+    db.refresh(imp)
+    return _import_out(imp, full=True)

@@ -116,3 +116,76 @@ export async function uploadNotifications(file: File, apply: boolean) {
   f.append("file", file);
   return (await apiClient.post<UploadResult>(`${BASE}/notifications/upload`, f, { params: { apply } })).data;
 }
+
+// ---------------------------------------------------------------- phase 3: loading products in
+
+export type ImportStatus = "mapping" | "reading" | "ready" | "applying" | "done" | "failed";
+export type ImportOutcome = "add" | "update" | "same" | "conflict" | "skip" | "repeat" | "switch_off";
+
+export interface ImportSample {
+  row?: number;
+  part_code: string;
+  description: string;
+  cth: string;
+  current?: string;
+  reason?: string;
+  changed?: string[];
+}
+
+export interface ProductImport {
+  id: string;
+  kind: "dump" | "upload";
+  group_id: string | null;
+  file_name: string;
+  status: ImportStatus;
+  counts: Partial<Record<ImportOutcome | "rows", number>>;
+  error: string;
+  by_name: string;
+  applied_by_name: string;
+  created_at: string;
+  updated_at: string;
+  options: { importer?: string; on_conflict?: "keep" | "replace"; mapping_saved?: boolean };
+  /** Only on the single-import calls. */
+  headers?: string[];
+  mapping?: Record<string, string>;
+  samples?: Partial<Record<ImportOutcome, ImportSample[]>> & { head?: string[][] };
+  fields?: { key: string; label: string }[];
+}
+
+export interface DumpInfo {
+  group_id: string;
+  name: string;
+  mode: string;
+  file_name: string;
+  copied_at: string | null;
+  changed_since_copy: boolean;
+  last_counts: ProductImport["counts"] | null;
+}
+
+export interface ImportsOverview {
+  counts: { active: number; inactive: number; importer_specific: number };
+  dumps: DumpInfo[];
+  imports: ProductImport[];
+}
+
+export async function importsOverview(tenantId: string) {
+  return (await apiClient.get<ImportsOverview>(`${BASE}/imports/overview`, { params: { tenant_id: tenantId } })).data;
+}
+export async function copyDump(tenantId: string, groupId: string) {
+  return (await apiClient.post<ProductImport>(`${BASE}/imports/dump`, { tenant_id: tenantId, group_id: groupId })).data;
+}
+export async function uploadProducts(tenantId: string, file: File) {
+  const f = new FormData();
+  f.append("tenant_id", tenantId);
+  f.append("file", file);
+  return (await apiClient.post<ProductImport>(`${BASE}/imports/upload`, f)).data;
+}
+export async function getImport(id: string) {
+  return (await apiClient.get<ProductImport>(`${BASE}/imports/${id}`)).data;
+}
+export async function previewImport(id: string, body: { mapping: Record<string, string>; importer: string; on_conflict: "keep" | "replace" }) {
+  return (await apiClient.post<ProductImport>(`${BASE}/imports/${id}/preview`, body)).data;
+}
+export async function applyImport(id: string) {
+  return (await apiClient.post<ProductImport>(`${BASE}/imports/${id}/apply`)).data;
+}

@@ -1,0 +1,391 @@
+"""Product Master phase 3: loading products in - a copy / re-sync of a Shipment Type's CTH dump, or an
+uploaded product file with a column mapping. See app/models/product_master.py (ProductImport).
+
+Read only towards everything that exists: the dump workbook is opened read-only (never written, no
+sidecar made), and the dump lookup's own column choice and spelling rules are reused so a product is
+keyed exactly as the job lookup keys it. Nothing on a job reads the Product Master yet.
+
+A product is one row per (importer, part code, description). Outcomes of a load:
+    add        new product
+    update     same product, CTH or texts changed (only where this file may change it - below)
+    same       nothing to change
+    conflict   the product already has a different CTH from another source: kept, listed for a person
+    skip       no CTH / not 8 digits, or neither part code nor description
+    repeat     the same product twice in the file (the first row is kept)
+    switch_off (dump re-sync) a product only this dump had, now gone from it: status inactive, never deleted
+
+Who may change a product's CTH: a dump re-sync changes a product that this dump alone brought in and
+nobody edited; an upload changes one only when "replace" was chosen. Everything else is a conflict.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import logging
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
+
+from sqlalchemy.orm import Session
+
+from app.core import material_master as mm
+from app.core import product_master as pm
+from app.core.config import get_settings
+from app.models.mixins import new_uuid
+from app.models.product_master import Product, ProductColumnMapping, ProductImport
+
+logger = logging.getLogger(__name__)
+
+# Fields a file can be mapped to (duty values come in phase 4).
+FIELDS = (
+    ("part_code", "Part code"),
+    ("description", "Description"),
+    ("cth", "CTH"),
+    ("general_description", "General Description"),
+    ("end_use", "End Use"),
+    ("importer", "Importer / Exporter"),
+)
+FIELD_KEYS = tuple(k for k, _ in FIELDS)
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+SAMPLES = 25
+# False in tests: the work runs inside the request on the test's own session.
+BACKGROUND = True
+
+
+class ImportError_(Exception):
+    """Something to tell the person (bad file, missing column)."""
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _text(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return " ".join(str(v).split())
+
+
+# ---------------------------------------------------------------- files
+
+def imports_dir() -> Path:
+    d = Path(get_settings().uploads_dir) / "product_master" / "imports"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _rows(path: Path) -> Iterator[list]:
+    """Every row of the file's first sheet, as a list of cells (read only)."""
+    name = path.name.lower()
+    if name.endswith(".csv"):
+        raw = path.read_bytes()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")
+        yield from csv.reader(io.StringIO(text))
+        return
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001 - any unreadable workbook is the same answer
+        raise ImportError_("Could not open that file as Excel (.xlsx) or CSV.") from exc
+    try:
+        for row in wb[wb.sheetnames[0]].iter_rows(values_only=True):
+            yield list(row)
+    finally:
+        wb.close()
+
+
+def read_head(path: Path, n: int = 5) -> tuple[list[str], list[list[str]]]:
+    """The headings (row 1) and the first n data rows."""
+    it = _rows(path)
+    headers = [_text(h) for h in next(it, [])]
+    if not any(headers):
+        raise ImportError_("Row 1 of the first sheet must hold the column headings.")
+    sample = []
+    for row in it:
+        if any(c not in (None, "") for c in row):
+            sample.append([_text(c) for c in row])
+        if len(sample) >= n:
+            break
+    return headers, sample
+
+
+def signature(headers: list[str]) -> str:
+    return hashlib.sha1("|".join(h.strip().lower() for h in headers).encode()).hexdigest()
+
+
+_CTH_STRONG = ("cth", "hsn", "hs code", "hs_code", "hscode", "tariff", "ritc", "comm./imp", "itc")
+
+
+def suggest_mapping(headers: list[str], like_dump: bool = False) -> dict[str, str]:
+    """Field -> heading. For a dump (like_dump) part code, description and CTH use the dump lookup's
+    own heading hints, so a dump is read with exactly the columns jobs read. For an upload the CTH
+    column is looked for by its clear names first (HSN, CTH, HS code ...), and the part code column is
+    never the same as the CTH column."""
+    def at(i):
+        return headers[i] if i is not None else ""
+
+    if like_dump:
+        cth_i = mm._pick(headers, mm._CODE_HINTS, exclude=("desc",))
+    else:
+        cth_i = mm._pick(headers, _CTH_STRONG, exclude=("desc",))
+        if cth_i is None:
+            cth_i = mm._pick(headers, mm._CODE_HINTS, exclude=("desc", "item", "part", "material"))
+    part_i = mm._pick(headers, mm._MATERIAL_HINTS, exclude=("desc",))
+    if part_i == cth_i and not like_dump:
+        part_i = None
+    out = {
+        "part_code": at(part_i),
+        "description": at(mm._pick(headers, ("desc",))) or ("" if like_dump else at(mm._pick(headers, ("name",)))),
+        "cth": at(cth_i),
+        "general_description": at(mm._pick(headers, ("general desc", "general_desc"))),
+        "end_use": at(mm._pick(headers, ("end use", "end_use", "enduse"))),
+        "importer": at(mm._pick(headers, ("importer", "consignee", "customer", "exporter", "party"),
+                                exclude=("code", "desc"))),
+    }
+    if out["description"] and out["description"] == out["general_description"]:
+        out["description"] = ""
+    return {k: v for k, v in out.items() if v}
+
+
+def saved_mapping(db: Session, tenant_id: str, headers: list[str]) -> dict | None:
+    row = (db.query(ProductColumnMapping)
+           .filter(ProductColumnMapping.tenant_id == tenant_id, ProductColumnMapping.signature == signature(headers))
+           .first())
+    return dict(row.mapping) if row else None
+
+
+def remember_mapping(db: Session, tenant_id: str, headers: list[str], mapping: dict, by_name: str) -> None:
+    sig = signature(headers)
+    row = (db.query(ProductColumnMapping)
+           .filter(ProductColumnMapping.tenant_id == tenant_id, ProductColumnMapping.signature == sig).first())
+    if row is None:
+        row = ProductColumnMapping(tenant_id=tenant_id, signature=sig)
+        db.add(row)
+    row.headers, row.mapping, row.by_name = list(headers), dict(mapping), by_name
+
+
+def check_mapping(headers: list[str], mapping: dict) -> dict[str, str]:
+    """Only known fields and headings that exist; CTH and (part code or description) required."""
+    clean = {k: v for k, v in (mapping or {}).items() if k in FIELD_KEYS and v and v in headers}
+    if "cth" not in clean:
+        raise ImportError_("Pick the column that holds the CTH.")
+    if "part_code" not in clean and "description" not in clean:
+        raise ImportError_("Pick the part code column, the description column, or both.")
+    return clean
+
+
+def mapped_rows(path: Path, mapping: dict[str, str]) -> Iterator[tuple[int, dict]]:
+    """(sheet row number, {field: text}) for every non-empty data row."""
+    it = _rows(path)
+    headers = [_text(h) for h in next(it, [])]
+    idx = {f: headers.index(h) for f, h in mapping.items() if h in headers}
+    for n, row in enumerate(it, start=2):
+        if not any(c not in (None, "") for c in row):
+            continue
+        yield n, {f: _text(row[i]) if i < len(row) else "" for f, i in idx.items()}
+
+
+# ---------------------------------------------------------------- dumps (read only)
+
+def dump_path(group_id: str) -> Path | None:
+    p = mm.master_path(group_id)
+    return p if p.exists() else None
+
+
+def dump_stamp(group_id: str) -> str:
+    p = dump_path(group_id)
+    if p is None:
+        return ""
+    _, size, mtime = mm._stamp(p)
+    return f"{size}:{mtime}"
+
+
+def dump_name(group_id: str) -> str:
+    p = dump_path(group_id)
+    return (mm.original_name(group_id) or (p.name if p else ""))
+
+
+# ---------------------------------------------------------------- the plan
+
+def _existing(db: Session, tenant_id: str) -> dict[tuple, dict]:
+    cols = (Product.id, Product.importer_key, Product.part_key, Product.description_key, Product.cth,
+            Product.general_description, Product.end_use, Product.status, Product.source, Product.sources)
+    out = {}
+    for r in db.query(*cols).filter(Product.tenant_id == tenant_id).all():
+        out[(r.importer_key, r.part_key, r.description_key)] = {
+            "id": r.id, "cth": r.cth, "general_description": r.general_description, "end_use": r.end_use,
+            "status": r.status, "source": r.source, "sources": list(r.sources or [])}
+    return out
+
+
+def plan(db: Session, imp: ProductImport, path: Path) -> dict:
+    """What loading this file would do. Returns counts, samples and the row changes."""
+    tenant_id, tag = imp.tenant_id, (f"dump:{imp.group_id}" if imp.kind == "dump" else f"upload:{imp.id}")
+    replace = imp.kind == "upload" and (imp.options or {}).get("on_conflict") == "replace"
+    fixed_importer = _text((imp.options or {}).get("importer"))
+    existing = _existing(db, tenant_id)
+    counts = {k: 0 for k in ("rows", "add", "update", "same", "conflict", "skip", "repeat", "switch_off")}
+    samples: dict[str, list] = {k: [] for k in ("add", "update", "conflict", "skip", "repeat", "switch_off")}
+    inserts, updates, seen = [], {}, {}
+
+    def note(kind, item):
+        counts[kind] += 1
+        if kind in samples and len(samples[kind]) < SAMPLES:
+            samples[kind].append(item)
+
+    for n, r in mapped_rows(path, imp.mapping):
+        counts["rows"] += 1
+        part, desc = r.get("part_code", ""), r.get("description", "")
+        importer = fixed_importer or r.get("importer", "")
+        key = (pm.importer_key(importer), pm.part_key(part), pm.description_key(desc))
+        cth = pm.cth_code(r.get("cth", ""))
+        show = {"row": n, "part_code": part, "description": desc[:120], "cth": cth or r.get("cth", "")}
+        if not key[1] and not key[2]:
+            note("skip", {**show, "reason": "no part code or description"})
+            continue
+        if len(cth) != 8:
+            note("skip", {**show, "reason": "no 8-digit CTH"})
+            continue
+        if key in seen:
+            if seen[key] != cth:
+                note("conflict", {**show, "reason": f"repeated in the file with CTH {seen[key]} - the first row is kept",
+                                  "current": seen[key]})
+            else:
+                note("repeat", show)
+            continue
+        seen[key] = cth
+        gen, use = r.get("general_description", ""), r.get("end_use", "")
+        cur = existing.get(key)
+        if cur is None:
+            inserts.append({"id": new_uuid(), "tenant_id": tenant_id, "part_code": part, "part_key": key[1],
+                            "description": desc, "description_key": key[2], "cth": cth,
+                            "general_description": gen, "end_use": use, "importer": importer,
+                            "importer_key": key[0], "extra": {}, "status": "active", "verified": False,
+                            "source": imp.kind, "source_ref": imp.file_name[:255], "sources": [tag],
+                            "created_by_name": imp.applied_by_name or imp.by_name,
+                            "updated_by_name": imp.applied_by_name or imp.by_name})
+            note("add", show)
+            continue
+        owned = cur["sources"] in ([tag], []) and cur["source"] == imp.kind
+        change: dict = {}
+        if tag not in cur["sources"]:
+            change["sources"] = cur["sources"] + [tag]
+        if cur["status"] != "active" and (owned or replace):
+            change["status"] = "active"
+        if cur["cth"] != cth:
+            if owned or replace:
+                change["cth"] = cth
+            else:
+                note("conflict", {**show, "current": cur["cth"], "reason": "the Product Master has another CTH"})
+                if change:
+                    updates[cur["id"]] = {"id": cur["id"], **change}
+                continue
+        for f, v in (("general_description", gen), ("end_use", use)):
+            if v and cur[f] != v and (owned or replace or not cur[f]):
+                change[f] = v
+        if change:
+            updates[cur["id"]] = {"id": cur["id"], **change}
+            visible = {k for k in change if k != "sources"}
+            if visible:
+                note("update", {**show, "current": cur["cth"], "changed": sorted(visible)})
+            else:
+                counts["same"] += 1
+        else:
+            counts["same"] += 1
+
+    if imp.kind == "dump":
+        for key, cur in existing.items():
+            if tag in cur["sources"] and key not in seen:
+                left = [s for s in cur["sources"] if s != tag]
+                change = {"id": cur["id"], "sources": left}
+                if not left and cur["source"] == "dump" and cur["status"] == "active":
+                    change["status"] = "inactive"
+                    note("switch_off", {"part_code": key[1], "description": key[2][:120], "cth": cur["cth"]})
+                updates[cur["id"]] = change
+    return {"counts": counts, "samples": samples, "inserts": inserts, "updates": list(updates.values())}
+
+
+def _apply(db: Session, imp: ProductImport, result: dict) -> None:
+    now = _now()
+    who = imp.applied_by_name or imp.by_name
+    for i in range(0, len(result["inserts"]), 2000):
+        chunk = [{**r, "created_at": now, "updated_at": now} for r in result["inserts"][i:i + 2000]]
+        db.bulk_insert_mappings(Product, chunk)
+    ups = [{**u, "updated_at": now, **({"updated_by_name": who} if set(u) - {"id", "sources"} else {})}
+           for u in result["updates"]]
+    for i in range(0, len(ups), 2000):
+        db.bulk_update_mappings(Product, ups[i:i + 2000])
+    pm.record_change(db, imp.tenant_id, "import", imp.id, "created", None,
+                     {"kind": imp.kind, "file": imp.file_name, "counts": result["counts"]},
+                     by_name=who, note="product import")
+
+
+# ---------------------------------------------------------------- running
+
+def _source_path(imp: ProductImport) -> Path:
+    if imp.kind == "dump":
+        p = dump_path(imp.group_id or "")
+        if p is None:
+            raise ImportError_("This Shipment Type has no CTH dump any more.")
+        return p
+    p = Path(imp.stored_path)
+    if not p.exists():
+        raise ImportError_("The uploaded file is no longer on the server - upload it again.")
+    return p
+
+
+def work(db: Session, import_id: str, apply: bool) -> None:
+    """Count (apply=False) or load (apply=True) one import. Writes its status; never raises."""
+    imp = db.get(ProductImport, import_id)
+    if imp is None:
+        return
+    try:
+        path = _source_path(imp)
+        if imp.kind == "dump" and not imp.mapping:
+            headers, _ = read_head(path, 0)
+            imp.headers, imp.mapping = headers, check_mapping(headers, suggest_mapping(headers, like_dump=True))
+        if apply and imp.kind == "dump" and imp.dump_stamp and imp.dump_stamp != dump_stamp(imp.group_id or ""):
+            raise ImportError_("The dump was changed after this preview. Start a new copy to see the new counts.")
+        result = plan(db, imp, path)
+        imp.counts, imp.samples = result["counts"], result["samples"]
+        if apply:
+            _apply(db, imp, result)
+            imp.status = "done"
+        else:
+            imp.status = "ready"
+        imp.error = ""
+        db.commit()
+    except Exception as exc:  # noqa: BLE001 - the page shows the reason; the server log keeps the detail
+        db.rollback()
+        imp = db.get(ProductImport, import_id)
+        if imp is not None:
+            imp.status = "failed"
+            imp.error = str(exc) if isinstance(exc, ImportError_) else "Something went wrong reading the file."
+            db.commit()
+        if not isinstance(exc, ImportError_):
+            logger.exception("product import %s failed", import_id)
+
+
+def start(db: Session, import_id: str, apply: bool) -> None:
+    """Run work() on its own thread and session (a dump of 80,000 rows takes ~30 s to read)."""
+    if not BACKGROUND:
+        work(db, import_id, apply)
+        return
+    from app.db.session import SessionLocal
+
+    def _run():
+        s = SessionLocal()
+        try:
+            work(s, import_id, apply)
+        finally:
+            s.close()
+
+    threading.Thread(target=_run, daemon=True, name=f"product-import-{import_id[:8]}").start()
