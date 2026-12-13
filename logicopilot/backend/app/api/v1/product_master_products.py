@@ -97,9 +97,16 @@ def _duty_out(t: ProductDutyTreatment, index: dict, groups: dict, today: date) -
             "updated_by_name": t.updated_by_name or t.created_by_name, "updated_at": t.updated_at}
 
 
-def _product_out(p: Product, duties: list, tariff: set | None) -> dict:
+def _product_out(p: Product, duties: list, tariff: set | None, tariff_text: dict | None = None) -> dict:
+    from app.core import material_master as mm
+
     return {"id": p.id, "part_code": p.part_code, "description": p.description, "cth": p.cth,
             "cth_in_tariff": None if tariff is None else p.cth in tariff,
+            "tariff_description": (tariff_text or {}).get(p.cth, ""),
+            # No part code: the part number an invoice line would carry, read off the start of the
+            # description the way the job lookup reads a line (material_from). Shown only - the dump
+            # lookup itself finds such a product by its description.
+            "part_from_description": "" if p.part_code else mm.material_from("", p.description),
             "general_description": p.general_description, "end_use": p.end_use, "importer": p.importer,
             "extra": p.extra or {}, "status": p.status, "verified": p.verified, "source": p.source,
             "source_ref": p.source_ref, "sources": p.sources or [], "duties": duties,
@@ -117,7 +124,45 @@ def _with_duties(db: Session, tenant_id: str, products: list[Product]) -> list[d
     index, groups, today, tariff = pm.notification_index(db), _groups(db, tenant_id), date.today(), _tariff_codes(db)
     for t in sorted(rows, key=lambda t: (t.duty_type, t.valid_from or date.min)):
         by.setdefault(t.product_id, []).append(_duty_out(t, index, groups, today))
-    return [_product_out(p, by.get(p.id, []), tariff) for p in products]
+    cths = {p.cth for p in products if p.cth}
+    tariff_text = {c: " ".join((d or "").split())[:200] for c, d in
+                   db.query(CustomsTariff.cth, CustomsTariff.description).filter(CustomsTariff.cth.in_(cths)).all()} if cths else {}
+    return [_product_out(p, by.get(p.id, []), tariff, tariff_text) for p in products]
+
+
+def _finding(db: Session, p: Product) -> list[dict]:
+    """How a job line finds this product - the dump lookup's own rules (product_lookup builds the same
+    index), in words: [{"tone": ok | warn | info, "text"}]."""
+    from app.core import material_master as mm
+
+    same_scope = (Product.tenant_id == p.tenant_id, Product.importer_key == p.importer_key,
+                  Product.status == "active", Product.id != p.id)
+    out = []
+    who = f"lines of {p.importer}" if p.importer_key else "every importer's lines"
+    out.append({"tone": "info", "text": f"Used for {who}." + (
+        " Tried before the company-wide products." if p.importer_key else " An importer's own product is tried first.")})
+    if p.part_key:
+        others = sorted({c for (c,) in db.query(Product.cth).filter(*same_scope, Product.part_key == p.part_key).all()} - {p.cth})
+        if others:
+            out.append({"tone": "warn", "text": f"Part code {p.part_code} is also listed under {', '.join(others)}: the line's "
+                                                 "description decides; if it matches none of them exactly, the operator is asked."})
+        else:
+            out.append({"tone": "ok", "text": f"A line with part code {p.part_code} gets {p.cth} (spaces ignored)."})
+        stem = mm._stem(p.part_key)
+        if stem:
+            out.append({"tone": "info", "text": f"A line with just {stem} gets it too, when all of {stem}'s variants have this CTH."})
+    else:
+        hint = mm.material_from("", p.description)
+        out.append({"tone": "info", "text": "No part code: found by its description only"
+                    + (f" ({hint} at its start is not used as a part code)." if hint else ".")})
+    if p.description_key:
+        others = sorted({c for (c,) in db.query(Product.cth).filter(*same_scope, Product.description_key == p.description_key).all()} - {p.cth})
+        if others:
+            out.append({"tone": "warn", "text": f"The same description is listed under {', '.join(others)} too: a line matched "
+                                                 "on this description gets no CTH - the operator is asked."})
+        else:
+            out.append({"tone": "ok", "text": f"A line with this description gets {p.cth} - or a very similar one, when all the similar ones agree."})
+    return out
 
 
 @router.get("/overview")
@@ -158,6 +203,7 @@ def _product(db: Session, user: User, pid: str) -> Product:
 def product(pid: str, db: Session = Depends(get_db), user: User = _READ):
     p = _product(db, user, pid)
     out = _with_duties(db, p.tenant_id, [p])[0]
+    out["finding"] = _finding(db, p)
     hist = (db.query(ProductMasterChange)
             .filter(ProductMasterChange.tenant_id == p.tenant_id, ProductMasterChange.entity_id == p.id)
             .order_by(ProductMasterChange.created_at.desc()).limit(100).all())

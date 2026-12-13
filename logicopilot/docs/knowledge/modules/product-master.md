@@ -156,6 +156,15 @@ The company's products: part code, description, CTH, General Description, End Us
 product is company-wide or for one importer. A banner says jobs still use the CTH Master until Cargora
 switches the Shipment Types over.
 
+- **The list**: CTH (with the Customs Tariff's own text for it, or "Not in the tariff"), part code
+  (company-wide or the importer), description (source and Verified under it), General Description,
+  End Use and the duty values in force. A product without a part code shows, in grey, the part number
+  at the start of its description - only to read it: such a product is found by its description.
+  Long texts show in full on hover; click a row to open it.
+- **How a job line finds this product** (in the product): the lookup's own rules in words - which part
+  code / description gets this CTH, whether the part number without its variant (094624A for
+  094624A.101) does too, and a warning when another product has the same part code or description
+  under another CTH (then the description decides, or the operator is asked).
 - **Find**: search part code, description, importer or the start of a CTH; filter by company-wide /
   one importer, with or without duty values, a duty type, "CTH not in the Customs Tariff",
   "Notification to check" (a duty value on a notification that is not in Cargora's list or has ended),

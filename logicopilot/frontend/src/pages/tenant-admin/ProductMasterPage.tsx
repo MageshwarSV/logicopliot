@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, Boxes, Building2, CheckCircle2, CircleSlash, History, Info, Pencil, Plus, Replace, Search, ShieldCheck, UserRound,
+  Route,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
@@ -49,12 +50,12 @@ const numKey = (s: string) => {
   return m ? m.slice(0, 2).map((x) => String(parseInt(x, 10))).join("/") : "";
 };
 
-function DutyChip({ d, names }: { d: ProductDuty; names: Record<string, string> }) {
+function DutyChip({ d, names, short = false }: { d: ProductDuty; names: Record<string, string>; short?: boolean }) {
   const c = CHECK[d.notification_check];
   return (
     <span title={c.text || undefined} className={`inline-flex max-w-full items-center gap-1 truncate rounded-md px-2 py-0.5 text-xs font-medium ${c.cls}`}>
       {d.notification_check !== "ok" && <AlertTriangle className="h-3 w-3 shrink-0" />}
-      {names[d.duty_type] || d.duty_type} · {d.notification}{d.serial ? ` #${d.serial}` : ""}
+      {short ? d.duty_type.replace(/_/g, " ") : names[d.duty_type] || d.duty_type} · {d.notification}{d.serial ? ` #${d.serial}` : ""}
     </span>
   );
 }
@@ -156,39 +157,52 @@ export function ProductMasterPage() {
               emptyMessage={q || show || duty ? "No product matches." : "No products yet. Cargora copies your CTH dump in, or add one."}
               onRowClick={(p) => setOpen({ id: p.id })}
               columns={[
-                { header: "Product", render: (p) => (
-                  <span className="block w-44 whitespace-normal">
-                    <span className="block font-mono text-sm font-semibold text-ink">{p.part_code || "—"}</span>
+                { header: "CTH", render: (p) => (
+                  <span className="block w-32 whitespace-normal">
+                    <span className="block font-mono text-base font-semibold text-ink">{p.cth}</span>
+                    {p.cth_in_tariff === false
+                      ? <span className="mt-0.5 inline-block rounded-md bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">Not in the tariff</span>
+                      : p.tariff_description && <span className="line-clamp-2 text-xs text-slate-500" title={p.tariff_description}>{p.tariff_description}</span>}
+                  </span>) },
+                { header: "Part code", render: (p) => (
+                  <span className="block w-36 whitespace-normal">
+                    {p.part_code
+                      ? <span className="block break-all font-mono text-sm font-semibold text-ink">{p.part_code}</span>
+                      : p.part_from_description
+                        ? <span className="block" title="No part code in the dump - this is the start of the description. The product is found by its description.">
+                            <span className="block break-all font-mono text-sm text-slate-500">{p.part_from_description}</span>
+                            <span className="text-xs text-slate-400">from the description</span>
+                          </span>
+                        : <span className="block text-sm text-slate-400">—</span>}
                     {p.importer
                       ? <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-cyan-50 px-2 py-0.5 text-xs font-medium text-cyan-700"><Building2 className="h-3 w-3" />{p.importer}</span>
                       : <span className="mt-1 inline-block rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600">Company-wide</span>}
                   </span>) },
                 { header: "Description", render: (p) => (
-                  <span className="block w-64 whitespace-normal">
-                    <span className="block text-slate-800">{p.description || <span className="italic text-slate-400">No description</span>}</span>
-                    {p.general_description && <span className="block text-xs text-slate-500">{p.general_description}</span>}
+                  <span className="block w-56 whitespace-normal">
+                    {p.description
+                      ? <span className="line-clamp-2 text-sm text-slate-800" title={p.description}>{p.description}</span>
+                      : <span className="text-sm italic text-slate-400">No description</span>}
+                    <span className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                      {SOURCE[p.source] || p.source || "—"}
+                      {p.verified && <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="h-3 w-3" />Verified</span>}
+                    </span>
                   </span>) },
-                { header: "CTH", render: (p) => (
-                  <span className="grid justify-items-start gap-1">
-                    <span className="font-mono text-sm text-ink">{p.cth}</span>
-                    {p.cth_in_tariff === false && <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">Not in tariff</span>}
+                { header: "General Description", render: (p) => (
+                  <span className="block w-32 whitespace-normal">
+                    {p.general_description ? <span className="line-clamp-2 text-xs text-slate-700" title={p.general_description}>{p.general_description}</span> : <span className="text-xs text-slate-400">—</span>}
+                  </span>) },
+                { header: "End Use", render: (p) => (
+                  <span className="block w-28 whitespace-normal">
+                    {p.end_use ? <span className="line-clamp-2 text-xs text-slate-700" title={p.end_use}>{p.end_use}</span> : <span className="text-xs text-slate-400">—</span>}
                   </span>) },
                 { header: "Duty values", render: (p) => {
                   const live = p.duties.filter((d) => d.in_force);
                   return live.length
-                    ? <span className="flex w-56 flex-wrap gap-1">{live.slice(0, 4).map((d) => <DutyChip key={d.id} d={d} names={names} />)}
-                        {live.length > 4 && <span className="text-xs text-slate-500">+{live.length - 4} more</span>}</span>
+                    ? <span className="flex w-40 flex-wrap gap-1">{live.slice(0, 3).map((d) => <DutyChip key={d.id} d={d} names={names} short />)}
+                        {live.length > 3 && <span className="text-xs text-slate-500">+{live.length - 3} more</span>}</span>
                     : <span className="text-xs text-slate-400">None</span>;
                 } },
-                { header: "Source", render: (p) => (
-                  <span className="grid justify-items-start gap-1 text-xs">
-                    <span className="text-slate-600">{SOURCE[p.source] || p.source || "—"}</span>
-                    {p.verified && <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="h-3 w-3" />Verified</span>}
-                  </span>) },
-                { header: "Actions", className: "text-right", render: (p) => (
-                  <span onClick={(e) => e.stopPropagation()}>
-                    <Button size="sm" variant="ghost" title="Open" aria-label="Open" onClick={() => setOpen({ id: p.id })}><Pencil className="h-4 w-4" /></Button>
-                  </span>) },
               ]}
             />
             {total > 0 && (
@@ -268,6 +282,22 @@ function ProductModal({ id, ov, names, onClose, onCreated }: {
             <Input label="End Use" value={f.end_use} onChange={(e) => set({ end_use: e.target.value })} />
           </div>
           {p?.cth_in_tariff === false && <p className="flex items-center gap-2 text-sm text-amber-800"><AlertTriangle className="h-4 w-4" />{p.cth} is not in the Indian Customs Tariff.</p>}
+          {p?.tariff_description && <p className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700"><span className="font-mono font-semibold text-ink">{p.cth}</span> in the Customs Tariff: {p.tariff_description}</p>}
+          {(p?.finding?.length ?? 0) > 0 && (
+            <div className="rounded-xl border border-slate-200">
+              <p className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5 text-sm font-semibold text-ink"><Route className="h-4 w-4 text-brand-600" />How a job line finds this product</p>
+              <ul className="grid gap-2 p-4">
+                {p?.finding?.map((x) => (
+                  <li key={x.text} className="flex items-start gap-2 text-sm">
+                    {x.tone === "ok" ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      : x.tone === "warn" ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                        : <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />}
+                    <span className={x.tone === "warn" ? "text-amber-900" : "text-slate-700"}>{x.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5">
               <span className="text-sm text-slate-700">Verified<span className="block text-xs text-slate-500">Checked by your team - a verified product's values win over Fixed value skills.</span></span>

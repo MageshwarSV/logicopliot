@@ -151,3 +151,33 @@ def test_replace_notification_ends_old_values_and_starts_new_ones(client, db_ses
     assert db_session.query(ProductDutyTreatment).filter_by(duty_type="BCD").one().valid_until is None
     # Run again: nothing left to replace.
     assert client.post(f"{BASE}/duties/replace", json=body).json()["count"] == 0
+
+
+def test_list_shows_tariff_text_part_from_description_and_how_it_is_found(client, db_session):
+    tenant = _ta(client, db_session, "ta-pm-find@example.com")
+    db_session.add(CustomsTariff(cth="85286200", description="  Projectors   capable of directly connecting ", is_active=True))
+    rows = [("", "4K1400A-KS (DIGITAL CINEMA PROJECTOR) SL NO:K14", "85286200"),
+            ("", "4K1400A-KS (DIGITAL CINEMA PROJECTOR) SL NO:K14", "85286900"),
+            ("29547630", "HOUSING", "87089300"), ("29547630", "CONTAINERS", "39231090"),
+            ("094624A.101", "AREC PA PLATE A", "85177990")]
+    made = {}
+    for part, desc, cth in rows:
+        p = Product(tenant_id=tenant.id, part_code=part, part_key=pm.part_key(part), description=desc,
+                    description_key=pm.description_key(desc), cth=cth, importer="", importer_key="", extra={},
+                    sources=["dump:x"], source="dump")
+        db_session.add(p); db_session.flush()
+        made[(part, cth)] = p.id
+    db_session.commit()
+    listed = {(r["part_code"], r["cth"]): r for r in client.get(f"{BASE}/products", params={"per": 50}).json()["rows"]}
+    proj = listed[("", "85286200")]
+    assert proj["part_from_description"] == "4K1400A-KS" and proj["tariff_description"] == "Projectors capable of directly connecting"
+    assert listed[("29547630", "87089300")]["part_from_description"] == ""
+
+    def finding(key):
+        return " | ".join(f["tone"] + ": " + f["text"] for f in client.get(f"{BASE}/products/{made[key]}").json()["finding"])
+    f = finding(("", "85286200"))
+    assert "description only (4K1400A-KS" in f and "warn: The same description is listed under 85286900" in f
+    f = finding(("29547630", "87089300"))
+    assert "warn: Part code 29547630 is also listed under 39231090" in f and "ok: A line with this description gets 87089300" in f
+    f = finding(("094624A.101", "85177990"))
+    assert "ok: A line with part code 094624A.101 gets 85177990" in f and "just 094624A gets it too" in f
