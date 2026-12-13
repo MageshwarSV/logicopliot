@@ -53,8 +53,8 @@ Rollback at any time = set the switch back to Off; the dump files and their look
 | 3 | Copy the existing dumps in + upload with column mapping; re-sync while the dump is still in use | Built |
 | 4 | Duty values per product, extra fields storage, Product Master page, bulk "replace notification" | Built |
 | 5 | Lookup engine (same match order as the dump) + same-answer check | Built |
-| 6 | Output mapping per Shipment Type | Next |
-| 7 | Shadow comparison against past jobs and checklists | |
+| 6 | Output mapping per Shipment Type (+ duty values in uploads) | Built |
+| 7 | Shadow comparison against past jobs and checklists | Next |
 | 8 | Switch On, per Shipment Type (with Mageshwar - job screen and ERP Excel) | |
 
 ## Duty Notifications page (Super Admin)
@@ -123,6 +123,17 @@ with a CTH and the duty values. Nothing on a job calls it yet.
   lookups. Counts: same CTH / different CTH / only the dump answers / only the Product Master answers /
   neither (lines the dump itself cannot settle, both ask the operator), with the first 50 of each.
   Before a Shipment Type is switched, it must show no differences.
+
+## Where the answers go (Super Admin > Product Master setup)
+Per Shipment Type, which column of its ERP Excel gets the CTH and each part of each duty value (BCD
+notification, IGST levy serial no. ...). The columns are the Shipment Type's own ERP Excel columns, the
+same list the Fixed value skills screen offers; a column can be used once. Columns are found by their
+headings ("IGST_LevyNotn", "BCD Sr No", "CTH") with **Fill them in**; check and **Save**.
+
+"Today" shows what fills each column now: the job screen, a fixed text, or the live Fixed value skills
+that set it - those are what the Product Master takes over when the Shipment Type is switched On.
+**Try a line** with a Shipment Type shows the value each chosen column would get. Nothing writes the
+Excel from this until the switch (phase 8).
 
 ## Product Master page (Tenant Admin > Master Data > Product Master)
 The company's products: part code, description, CTH, General Description, End Use, and whether a
