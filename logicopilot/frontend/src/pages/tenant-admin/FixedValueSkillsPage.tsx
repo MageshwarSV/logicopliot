@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
-import { CheckCircle2, Download, History, PencilLine, Plus, ShieldCheck, Square, Upload } from "lucide-react";
+import {
+  ArrowDown, ArrowUp, ArrowUpDown, Bot, Building2, Check, CheckCircle2, Circle, CirclePause, Clock3, Download, FileSpreadsheet,
+  History, Info, Layers, Monitor, PencilLine, Play, Plus, Save, Search, ShieldCheck, Upload, Users, X,
+} from "lucide-react";
 import { AppShell } from "../../components/AppShell";
-import { Card } from "../../components/ui/Card";
+import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Input, Select, Textarea } from "../../components/ui/Input";
@@ -35,7 +38,7 @@ function errorText(e: unknown, fallback: string) {
 
 function StatusPills({ s }: { s: FixedValueSkill }) {
   return (
-    <span className="flex flex-wrap gap-1">
+    <span className="grid justify-items-start gap-1">
       {s.status === "live" && <Pill tone="emerald">Live</Pill>}
       {s.status === "draft" && <Pill tone="slate">Draft</Pill>}
       {s.status === "stopped" && <Pill tone="rose">Stopped</Pill>}
@@ -44,11 +47,6 @@ function StatusPills({ s }: { s: FixedValueSkill }) {
       {s.review === "stopped" && <Pill tone="rose">Stopped by Cargora</Pill>}
     </span>
   );
-}
-
-function scopeText(s: FixedValueSkill) {
-  return [s.template || (s.direction ? `Every ${s.direction}` : "Every Shipment Type"),
-    s.branch || "All branches", s.client || "All clients"];
 }
 
 const EMPTY: SkillInput = {
@@ -126,92 +124,199 @@ function Editor({ skill, tenantId, onClose, onSaved }: {
     }
   }
 
-  return (
-    <Modal open onClose={onClose} title={skill ? "Change fixed value skill" : "New fixed value skill"} maxWidth="max-w-2xl">
-      <div className="grid gap-4">
-        <div className="grid gap-3 rounded-xl bg-slate-50 p-4 sm:grid-cols-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 sm:col-span-2">For which jobs</p>
-          <Select label="Shipment Type (template)" value={f.group_id ?? ""}
-            onChange={(e) => setF((x) => ({ ...x, group_id: e.target.value || null, field: "", field_display: "", excel_sheet: "", excel_column: "" }))}>
-            <option value="">Every Shipment Type</option>
-            {(choices?.templates ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.shipment_type ? ` · ${t.shipment_type}` : ""}</option>)}
-          </Select>
-          {!f.group_id ? (
-            <Select label="Import / Export" value={f.direction} onChange={(e) => set("direction", e.target.value)}>
-              <option value="">Both</option>
-              <option value="Import">Import</option>
-              <option value="Export">Export</option>
-            </Select>
-          ) : <div />}
-          <SearchSelect label="Branch" placeholder="All branches - type to search" value={f.branch} allowFree
-            options={branchOptions} onChange={(v) => set("branch", v)} />
-          <SearchSelect label="Client" placeholder="All clients - type to search" value={f.client} allowFree
-            options={clientOptions} onQuery={setClientQ} onChange={(v) => set("client", v)} />
-        </div>
+  const tpl = (choices?.templates ?? []).find((t) => t.id === f.group_id);
+  const scopeDone = true;
+  const targetDone = f.target === "field" ? !!f.field : !!(f.excel_sheet && f.excel_column);
+  const valueDone = targetDone && f.value.trim() !== "";
+  const where = f.target === "field" ? (f.field_display || f.field) : `${f.excel_sheet} / ${f.excel_column}`;
+  const forWhom = [f.client || "all clients", tpl ? tpl.name : f.direction ? `every ${f.direction}` : "every Shipment Type",
+    f.branch || "all branches"].join(" · ");
+  const refs = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
+  const steps = [
+    { title: "Scope", sub: "For which jobs?", done: scopeDone },
+    { title: "Target", sub: "Where the value goes?", done: targetDone },
+    { title: "Value & rule", sub: "What value and how?", done: valueDone },
+    { title: "Review", sub: "Confirm and save", done: false },
+  ];
 
-        <div className="grid gap-3">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Where the value goes</p>
-          <Tabs value={f.target} onChange={(k) => set("target", k)}
-            items={[{ key: "field", label: "A field on the job screen" }, { key: "excel", label: "An ERP Excel column" }]} />
-          {f.target === "field" ? (
-            f.group_id ? (
-              <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
-                <Select label="Screen" value={screen} onChange={(e) => setScreen(e.target.value)}>
-                  <option value="">All screens</option>
-                  {Object.keys(tabs).map((t) => <option key={t} value={t}>{t}</option>)}
+  return (
+    <Modal open onClose={onClose} title={skill ? "Change fixed value skill" : "Add fixed value skill"} maxWidth="max-w-5xl">
+      <div className="grid gap-6 md:grid-cols-[13rem_1fr]">
+        <nav aria-label="Steps" className="hidden md:block">
+          <ol className="sticky top-0 grid gap-1">
+            {steps.map((st, i) => (
+              <li key={st.title}>
+                <button type="button" onClick={() => refs[i].current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                  className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-slate-50">
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
+                    st.done ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-300 text-slate-600"}`}>
+                    {st.done ? <Check className="h-4 w-4" /> : i + 1}
+                  </span>
+                  <span className="grid">
+                    <span className="text-sm font-semibold text-ink">{st.title}</span>
+                    <span className="text-xs text-slate-500">{st.sub}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </nav>
+
+        <div className="grid gap-5">
+          <p className="text-sm text-slate-500">Set a fixed value for a field and apply it to the jobs you choose.</p>
+
+          <Section n={1} title="Scope - for which jobs?" sub="Leave a level on All to apply to every job." boxRef={refs[0]}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Select label="Shipment Type (template)" value={f.group_id ?? ""}
+                onChange={(e) => setF((x) => ({ ...x, group_id: e.target.value || null, field: "", field_display: "", excel_sheet: "", excel_column: "" }))}>
+                <option value="">All Shipment Types</option>
+                {(choices?.templates ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.shipment_type ? ` · ${t.shipment_type}` : ""}</option>)}
+              </Select>
+              {!f.group_id ? (
+                <Select label="Import / Export" value={f.direction} onChange={(e) => set("direction", e.target.value)}>
+                  <option value="">Both</option>
+                  <option value="Import">Import</option>
+                  <option value="Export">Export</option>
                 </Select>
-                <SearchSelect label="Field" placeholder="Type to search a field…" value={f.field} options={fieldOptions}
-                  emptyText="No field matches - try All screens"
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-sm font-medium text-slate-700">Import / Export</span>
+                  <span className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">Set by the template</span>
+                </div>
+              )}
+              <SearchSelect label="Branch" placeholder="All branches - type to search" value={f.branch} allowFree
+                options={branchOptions} onChange={(v) => set("branch", v)} />
+              <SearchSelect label="Client" placeholder="All clients - type to search" value={f.client} allowFree
+                options={clientOptions} onQuery={setClientQ} onChange={(v) => set("client", v)} />
+            </div>
+          </Section>
+
+          <Section n={2} title="Where does the value go?" sub="Choose where this fixed value is applied." boxRef={refs[1]}>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <TargetCard on={f.target === "field"} onPick={() => set("target", "field")} icon={<Monitor className="h-6 w-6 text-brand-600" />}
+                title="A field on the job screen" example="e.g. Insurance Rate (%)" />
+              <TargetCard on={f.target === "excel"} onPick={() => set("target", "excel")} icon={<FileSpreadsheet className="h-6 w-6 text-emerald-600" />}
+                title="An ERP Excel column" example="e.g. IGST_LevyNotn" />
+              <TargetCard on={false} disabled icon={<Bot className="h-6 w-6 text-violet-600" />}
+                title="An ERP-screen field" example="e.g. a field in Live IMPEX" badge={<Pill tone="slate">Coming later</Pill>} />
+            </div>
+          </Section>
+
+          <Section n={3} title="Value & rule" sub="Pick the field, set the value and when to use it." boxRef={refs[2]}>
+            <div className="grid gap-4">
+            {f.target === "field" ? (
+              f.group_id ? (
+                <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
+                  <Select label="Screen" value={screen} onChange={(e) => setScreen(e.target.value)}>
+                    <option value="">All screens</option>
+                    {Object.keys(tabs).map((t) => <option key={t} value={t}>{t}</option>)}
+                  </Select>
+                  <SearchSelect label="Field" placeholder="Type to search a field…" value={f.field} options={fieldOptions}
+                    emptyText="No field matches - try All screens"
+                    onChange={(v) => {
+                      const hit = (choices?.fields ?? []).find((x) => x.field === v);
+                      setF((x) => ({ ...x, field: v, field_display: hit?.display ?? v }));
+                    }} />
+                </div>
+              ) : (
+                <Input label="Field name (as in the template)" value={f.field}
+                  onChange={(e) => setF((x) => ({ ...x, field: e.target.value, field_display: e.target.value }))} />
+              )
+            ) : f.group_id ? (
+              <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
+                <Select label="Sheet" value={sheet} onChange={(e) => setSheet(e.target.value)}>
+                  <option value="">All sheets</option>
+                  {sheets.map((t) => <option key={t} value={t}>{t}</option>)}
+                </Select>
+                <SearchSelect label="Excel column" placeholder="Type to search a column or screen…"
+                  value={f.excel_sheet && f.excel_column ? `${f.excel_sheet}|||${f.excel_column}` : ""}
+                  options={columnOptions} emptyText="No column matches - try All sheets"
                   onChange={(v) => {
-                    const hit = (choices?.fields ?? []).find((x) => x.field === v);
-                    setF((x) => ({ ...x, field: v, field_display: hit?.display ?? v }));
+                    const [sh, column] = v.split("|||");
+                    setF((x) => ({ ...x, excel_sheet: v ? sh ?? "" : "", excel_column: v ? column ?? "" : "" }));
                   }} />
               </div>
             ) : (
-              <Input label="Field name (as in the template)" value={f.field}
-                onChange={(e) => setF((x) => ({ ...x, field: e.target.value, field_display: e.target.value }))} />
-            )
-          ) : f.group_id ? (
-            <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
-              <Select label="Sheet" value={sheet} onChange={(e) => setSheet(e.target.value)}>
-                <option value="">All sheets</option>
-                {sheets.map((t) => <option key={t} value={t}>{t}</option>)}
-              </Select>
-              <SearchSelect label="Excel column" placeholder="Type to search a column or screen…"
-                value={f.excel_sheet && f.excel_column ? `${f.excel_sheet}|||${f.excel_column}` : ""}
-                options={columnOptions} emptyText="No column matches - try All sheets"
-                onChange={(v) => {
-                  const [sh, column] = v.split("|||");
-                  setF((x) => ({ ...x, excel_sheet: v ? sh ?? "" : "", excel_column: v ? column ?? "" : "" }));
-                }} />
+              <p className="text-sm text-slate-500">An Excel column belongs to one Shipment Type: pick it above.</p>
+            )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input label="Value" value={f.value} onChange={(e) => set("value", e.target.value)} placeholder="e.g. 0.013" />
+                <Select label="Apply rule" value={f.mode} onChange={(e) => set("mode", e.target.value)}>
+                  <option value="always">Always - replace what the documents have</option>
+                  <option value="if_empty">Only if empty - when the documents give nothing</option>
+                </Select>
+              </div>
+              <p className="flex items-start gap-2 rounded-lg bg-brand-50 px-3.5 py-2.5 text-sm text-brand-800">
+                <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                If an operator changes this field on a job, their value is used for that job. Jobs not sent to the ERP yet follow a change at once.
+              </p>
+              <Textarea label="Why (optional)" rows={2} value={f.note} placeholder="e.g. Nokia's insurance rate from the 2026 contract"
+                onChange={(e) => set("note", e.target.value)} />
             </div>
-          ) : (
-            <p className="text-sm text-slate-500">An Excel column belongs to one Shipment Type: pick it above.</p>
-          )}
-        </div>
+          </Section>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Input label="Value" value={f.value} onChange={(e) => set("value", e.target.value)} />
-          <Select label="How" value={f.mode} onChange={(e) => set("mode", e.target.value)}>
-            <option value="always">Always - replaces what the documents give</option>
-            <option value="if_empty">Only if empty - when the documents give nothing</option>
-          </Select>
-        </div>
-        <Textarea label="Why (optional)" rows={2} value={f.note} onChange={(e) => set("note", e.target.value)}
-          placeholder="e.g. Nokia's insurance rate from the 2026 contract" />
-        <p className="text-xs text-slate-500">
-          A value an operator types on a job always wins. Jobs not sent to the ERP yet follow a change at once.
-        </p>
-        {error && <p className="text-sm text-rose-700">{error}</p>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          {!live && <Button variant="secondary" onClick={() => save(false)} disabled={busy}>Save as draft</Button>}
-          <Button onClick={() => save(true)} isLoading={busy} disabled={busy}>
-            <CheckCircle2 className="h-4 w-4" /> {live ? "Save (stays live)" : "Save and approve"}
-          </Button>
+          <Section n={4} title="Review" sub="Check it reads right, then save." boxRef={refs[3]}>
+            <div className="grid gap-2 text-sm text-slate-700">
+              <p>
+                For <b className="text-ink">{forWhom}</b>,{" "}
+                <b className="text-ink">{where || "(pick a field)"}</b>{f.target === "excel" ? " in the ERP Excel" : ""}{" "}
+                {f.mode === "always" ? "is always" : "is, when the documents give nothing,"}{" "}
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-ink">{f.value || "(no value)"}</span>.
+              </p>
+              <p className="text-xs text-slate-500">
+                {live ? "This skill is live: a change applies at once." : "Save and approve makes it live at once; Cargora then gives the final approval. A draft does nothing until it is approved."}
+              </p>
+            </div>
+          </Section>
+
+          {error && <p className="text-sm text-rose-700">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            {!live && <Button variant="secondary" onClick={() => save(false)} disabled={busy}><Save className="h-4 w-4" /> Save as draft</Button>}
+            <Button onClick={() => save(true)} isLoading={busy} disabled={busy}>
+              <CheckCircle2 className="h-4 w-4" /> {live ? "Save (stays live)" : "Save and approve"}
+            </Button>
+          </div>
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** One numbered block of the editor (Scope / Target / Value & rule / Review). */
+function Section({ n, title, sub, boxRef, children }: {
+  n: number; title: string; sub: string; boxRef: React.RefObject<HTMLDivElement | null>; children: React.ReactNode;
+}) {
+  return (
+    <section ref={boxRef} className="scroll-mt-2 overflow-hidden rounded-2xl border border-slate-200">
+      <header className="flex items-start gap-3 bg-brand-50/60 px-4 py-3">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">{n}</span>
+        <span className="grid">
+          <span className="text-base font-semibold text-ink">{title}</span>
+          <span className="text-xs text-slate-500">{sub}</span>
+        </span>
+      </header>
+      <div className="p-4">{children}</div>
+    </section>
+  );
+}
+
+/** A choice card for "where the value goes". */
+function TargetCard({ on, onPick, icon, title, example, disabled, badge }: {
+  on: boolean; onPick?: () => void; icon: React.ReactNode; title: string; example: string; disabled?: boolean; badge?: React.ReactNode;
+}) {
+  return (
+    <button type="button" onClick={onPick} disabled={disabled} aria-pressed={on}
+      className={`relative grid gap-2 rounded-xl border p-4 text-left transition-colors ${on
+        ? "border-brand-500 bg-brand-50/50 ring-1 ring-brand-500"
+        : "border-slate-200 hover:border-slate-300"} ${disabled ? "cursor-not-allowed opacity-60" : ""}`}>
+      <span className="flex items-start justify-between">
+        {icon}
+        {badge ?? (on ? <CheckCircle2 className="h-5 w-5 text-brand-600" /> : <Circle className="h-5 w-5 text-slate-300" />)}
+      </span>
+      <span className="text-sm font-semibold text-ink">{title}</span>
+      <span className="text-xs text-slate-500">{example}</span>
+    </button>
   );
 }
 
@@ -301,7 +406,11 @@ export function FixedValueSkillsPage() {
   const [skills, setSkills] = useState<FixedValueSkill[] | null>(null);
   const [tab, setTab] = useState<string>(isSA ? "review" : "live");
   const [template, setTemplate] = useState("");
+  const [direction, setDirection] = useState("");
+  const [branch, setBranch] = useState("");
+  const [client, setClient] = useState("");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<{ key: "for" | "jobs" | "updated"; desc: boolean }>({ key: "updated", desc: true });
   const [editing, setEditing] = useState<FixedValueSkill | null | "new">(null);
   const [history, setHistory] = useState<FixedValueSkill | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -329,57 +438,105 @@ export function FixedValueSkillsPage() {
 
   const all = skills ?? [];
   const counts = {
+    all: all.length,
     review: all.filter((s) => s.review === "pending").length,
     live: all.filter((s) => s.status === "live").length,
     draft: all.filter((s) => s.status === "draft").length,
     stopped: all.filter((s) => s.status === "stopped").length,
   };
-  const templates = Array.from(new Set(all.map((s) => s.template).filter(Boolean))).sort();
-  const shown = all.filter((s) => (tab === "review" ? s.review === "pending" : s.status === tab)
+  const uniq = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort();
+  const templates = uniq(all.map((s) => s.template));
+  const branchList = uniq(all.map((s) => s.branch));
+  const clientList = uniq(all.map((s) => s.client));
+  const dirOf = (s: FixedValueSkill) => (s.direction || s.shipment_type || s.template).toLowerCase();
+  const shown = all.filter((s) => (tab === "all" ? true : tab === "review" ? s.review === "pending" : s.status === tab)
     && (!template || s.template === template)
-    && (!search || `${s.field_display} ${s.field} ${s.excel_column} ${s.client} ${s.branch} ${s.value}`
-      .toLowerCase().includes(search.toLowerCase())));
+    && (!direction || dirOf(s).includes(direction.toLowerCase()))
+    && (!branch || (branch === "-" ? !s.branch : s.branch === branch))
+    && (!client || (client === "-" ? !s.client : s.client === client))
+    && (!search || `${s.field_display} ${s.field} ${s.excel_column} ${s.client} ${s.branch} ${s.value} ${s.template}`
+      .toLowerCase().includes(search.toLowerCase())))
+    .sort((x, y) => {
+      const v = sort.key === "jobs" ? x.jobs - y.jobs
+        : sort.key === "for" ? (x.client || "~").localeCompare(y.client || "~")
+          : (x.updated_at ?? "").localeCompare(y.updated_at ?? "");
+      return sort.desc ? -v : v;
+    });
   const mine = (s: FixedValueSkill) => isSA || s.level === "customer";
+  const sortHead = (key: typeof sort.key, label: string) => (
+    <button type="button" className="inline-flex items-center gap-1 hover:text-ink"
+      onClick={() => setSort((o) => ({ key, desc: o.key === key ? !o.desc : key !== "for" }))}>
+      {label}
+      {sort.key !== key ? <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+        : sort.desc ? <ArrowDown className="h-3.5 w-3.5" /> : <ArrowUp className="h-3.5 w-3.5" />}
+    </button>
+  );
+  const iconBtn = "rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-ink";
 
   const columns: Column<FixedValueSkill>[] = [
-    { header: "For", render: (s) => {
-      const [t, b, c] = scopeText(s);
-      return (
-        <span className="grid gap-0.5 text-sm">
-          <span className="font-medium text-slate-900">{c}</span>
-          <span className="text-xs text-slate-500">{t} · {b}{isSA && !tenantId ? ` · ${s.customer}` : ""}</span>
+    { header: "For (scope)", headerNode: sortHead("for", "For (scope)"), render: (s) => (
+      <span className="flex items-center gap-2.5">
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${s.client ? "bg-brand-50 text-brand-600" : "bg-slate-100 text-slate-500"}`}>
+          {s.client ? <Building2 className="h-4 w-4" /> : <Users className="h-4 w-4" />}
         </span>
-      );
-    } },
-    { header: "Goes to", render: (s) => s.target === "field"
-      ? <span className="text-sm">{s.field_display || s.field}</span>
-      : <span className="text-sm">Excel · {s.excel_sheet} / {s.excel_column}</span> },
-    { header: "Value", render: (s) => <span className="font-mono text-sm font-semibold text-slate-900">{s.value || <i className="font-sans text-slate-400">empty</i>}</span> },
-    { header: "How", render: (s) => <span className="text-sm text-slate-600">{MODE_WORDS[s.mode]}</span> },
+        <span className="grid w-44 gap-0.5 whitespace-normal">
+          <span className="font-semibold leading-snug text-ink">{s.client || "All clients"}</span>
+          <span className="text-xs text-slate-500">
+            {s.shipment_type || s.template || (s.direction ? `Every ${s.direction}` : "Every Shipment Type")} · {s.branch || "All branches"}
+            {isSA && !tenantId ? ` · ${s.level === "trade" ? "All customers" : s.customer}` : ""}
+          </span>
+        </span>
+      </span>
+    ) },
+    { header: "Field / goes to", render: (s) => (
+      <span className="flex items-center gap-3">
+        {s.target === "field" ? <Monitor className="h-5 w-5 shrink-0 text-brand-600" /> : <FileSpreadsheet className="h-5 w-5 shrink-0 text-emerald-600" />}
+        <span className="grid w-36 gap-0.5 whitespace-normal">
+          <span className="font-medium leading-snug text-ink">{s.target === "field" ? (s.field_display || s.field) : s.excel_column}</span>
+          <span className="text-xs text-slate-500">{s.target === "field" ? "Job screen" : `ERP Excel column · ${s.excel_sheet}`}</span>
+        </span>
+      </span>
+    ) },
+    { header: "Value", render: (s) => (
+      <span className="grid justify-items-start gap-1">
+        {s.value
+          ? <span className="rounded-md bg-brand-50 px-2.5 py-1 font-mono text-sm font-semibold text-ink">{s.value}</span>
+          : <i className="text-sm text-slate-400">empty</i>}
+        <span className="text-xs text-slate-500">{MODE_WORDS[s.mode]}</span>
+      </span>
+    ) },
     { header: "Status", render: (s) => <StatusPills s={s} /> },
-    { header: "Jobs", render: (s) => <span className="text-sm text-slate-600">{s.jobs}</span> },
-    { header: "", className: "text-right", render: (s) => (
-      <span className="flex justify-end gap-1">
+    { header: "Jobs", headerNode: sortHead("jobs", "Jobs"), render: (s) => <span className="text-sm font-medium text-brand-700">{s.jobs}</span> },
+    { header: "Last updated", headerNode: sortHead("updated", "Last updated"),
+      render: (s) => {
+        if (!s.updated_at) return <span className="text-sm text-slate-400">—</span>;
+        const [day, ...time] = formatDateTime(s.updated_at).split(", ");
+        return <span className="grid text-sm text-slate-600">{day}<span className="text-xs text-slate-500">{time.join(", ")}</span></span>;
+      } },
+    { header: "Actions", className: "text-right", render: (s) => (
+      <span className="-mr-2 flex items-center justify-end">
         {isSA && s.review === "pending" && (
           <Button size="sm" variant="secondary" onClick={() => run(s, "confirm")}><ShieldCheck className="h-4 w-4" /> Final approval</Button>
         )}
         {mine(s) && s.status !== "live" && s.review !== "stopped" && (
           <Button size="sm" variant="secondary" onClick={() => run(s, "approve")}><CheckCircle2 className="h-4 w-4" /> Approve</Button>
         )}
+        {mine(s) && <button type="button" className={iconBtn} title="Change" aria-label="Change" onClick={() => setEditing(s)}><PencilLine className="h-4 w-4" /></button>}
         {mine(s) && s.status === "live" && (
-          <Button size="sm" variant="ghost" onClick={() => run(s, "stop")}><Square className="h-4 w-4" /> Stop</Button>
+          <button type="button" className={iconBtn} title="Stop" aria-label="Stop" onClick={() => run(s, "stop")}><CirclePause className="h-4 w-4" /></button>
         )}
-        {mine(s) && <Button size="sm" variant="ghost" onClick={() => setEditing(s)}><PencilLine className="h-4 w-4" /></Button>}
-        <Button size="sm" variant="ghost" onClick={() => setHistory(s)}><History className="h-4 w-4" /></Button>
+        <button type="button" className={iconBtn} title="History" aria-label="History" onClick={() => setHistory(s)}><History className="h-4 w-4" /></button>
       </span>
     ) },
   ];
 
   const canDownload = !isSA || !!tenantId;
+  const tile = (key: string) => ({ onClick: () => setTab(key), active: tab === key, tinted: true });
   return (
     <AppShell
       title="Fixed value skills"
-      subtitle="For these jobs, this field is always this value - by Shipment Type, branch and client. Applied after extraction and in the ERP Excel, also on jobs sent without review."
+      icon={<Layers className="h-6 w-6" />}
+      subtitle="One value, set once - Cargora fills it by Shipment Type, branch and client."
       actions={
         <div className="flex flex-wrap gap-2">
           {canDownload && <Button variant="secondary" onClick={() => api.downloadSheet(tenantId || undefined)}><Download className="h-4 w-4" /> Download Excel</Button>}
@@ -388,17 +545,30 @@ export function FixedValueSkillsPage() {
         </div>
       }
     >
-      <div className="grid gap-4">
+      <div className="grid gap-5">
+        <div className={`grid gap-4 sm:grid-cols-2 ${isSA ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}>
+          <StatCard label="Total skills" value={counts.all} tone="brand" icon={<Layers className="h-5 w-5" />} {...tile("all")} />
+          <StatCard label="Live" value={counts.live} tone="emerald" icon={<Play className="h-5 w-5" />} {...tile("live")} />
+          <StatCard label="Drafts" value={counts.draft} tone="amber" icon={<Clock3 className="h-5 w-5" />} {...tile("draft")} />
+          <StatCard label="Stopped" value={counts.stopped} tone="rose" icon={<CirclePause className="h-5 w-5" />} {...tile("stopped")} />
+          {isSA && <StatCard label="Waiting for final approval" value={counts.review} tone="violet" icon={<ShieldCheck className="h-5 w-5" />} {...tile("review")} />}
+        </div>
         {message && (
-          <p className={`rounded-lg px-4 py-2 text-sm ${message.kind === "ok" ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"}`}>{message.text}</p>
+          <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium ${message.kind === "ok"
+            ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
+            {message.kind === "ok" ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : <Info className="h-5 w-5 shrink-0 text-rose-600" />}
+            <span className="flex-1">{message.text}</span>
+            <button type="button" className={iconBtn} aria-label="Close" onClick={() => setMessage(null)}><X className="h-4 w-4" /></button>
+          </div>
         )}
         <Tabs value={tab} onChange={setTab} items={[
           ...(isSA ? [{ key: "review", label: "Waiting for final approval", count: counts.review }] : []),
           { key: "live", label: "Live", count: counts.live },
           { key: "draft", label: "Drafts", count: counts.draft },
           { key: "stopped", label: "Stopped", count: counts.stopped },
+          { key: "all", label: "All", count: counts.all },
         ]} />
-        <FilterBar onReset={() => { setTemplate(""); setSearch(""); }}>
+        <FilterBar onReset={() => { setTemplate(""); setDirection(""); setBranch(""); setClient(""); setSearch(""); }}>
           {isSA && (
             <FilterField label="Customer">
               <FilterSelect value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
@@ -409,17 +579,41 @@ export function FixedValueSkillsPage() {
           )}
           <FilterField label="Shipment Type">
             <FilterSelect value={template} onChange={(e) => setTemplate(e.target.value)}>
-              <option value="">All</option>
+              <option value="">All Shipment Types</option>
               {templates.map((t) => <option key={t} value={t}>{t}</option>)}
             </FilterSelect>
           </FilterField>
-          <FilterField label="Search" width="w-64">
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Field, client, value…"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+          <FilterField label="Import / Export" width="w-36">
+            <FilterSelect value={direction} onChange={(e) => setDirection(e.target.value)}>
+              <option value="">All</option>
+              <option value="import">Import</option>
+              <option value="export">Export</option>
+            </FilterSelect>
+          </FilterField>
+          <FilterField label="Branch" width="w-40">
+            <FilterSelect value={branch} onChange={(e) => setBranch(e.target.value)}>
+              <option value="">All branches</option>
+              <option value="-">Skills for all branches</option>
+              {branchList.map((t) => <option key={t} value={t}>{t}</option>)}
+            </FilterSelect>
+          </FilterField>
+          <FilterField label="Client" width="w-48">
+            <FilterSelect value={client} onChange={(e) => setClient(e.target.value)}>
+              <option value="">All clients</option>
+              <option value="-">Skills for all clients</option>
+              {clientList.map((t) => <option key={t} value={t}>{t}</option>)}
+            </FilterSelect>
+          </FilterField>
+          <FilterField label="Search" width="w-56">
+            <span className="relative block">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by field, client, value…"
+                className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm" />
+            </span>
           </FilterField>
         </FilterBar>
         <Card>
-          <DataTable<FixedValueSkill> columns={columns} rows={shown} keyFor={(s) => s.id}
+          <DataTable<FixedValueSkill> columns={columns} rows={shown} keyFor={(s) => s.id} headClassName="bg-slate-50"
             emptyMessage={skills === null ? "Loading…" : tab === "review" ? "Nothing waiting for the final approval."
               : "No skills here yet. Add skill sets a value for a Shipment Type, a branch or a client."} />
         </Card>
