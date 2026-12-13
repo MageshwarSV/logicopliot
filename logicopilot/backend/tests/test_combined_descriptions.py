@@ -88,3 +88,24 @@ def test_each_person_sees_only_the_shipment_types_they_work_on(client, db_sessio
     assert [f["party"] for f in body["formats"]] == ["ACME"]
     sea_format = db_session.query(CompositeFieldConsigneeDefault).filter_by(consignee_key="NOKIA").one()
     assert client.delete(f"/api/v1/combined-descriptions/{sea_format.id}").status_code == 404
+
+
+def test_each_format_shows_an_example_from_the_partys_latest_line(client, db_session):
+    from app.models.job import Job, JobFieldValue
+
+    tenant = make_tenant(db_session)
+    group = TemplateGroup(tenant_id=tenant.id, name="4S - Sea Import", mode="Sea Import", status="approved")
+    db_session.add(group); db_session.commit()
+    make_user(db_session, role=TENANT_ADMIN, tenant=tenant, email="ta-sample@example.com")
+    login(client, "ta-sample@example.com")
+    _save(client, group.id, "ACME CORP")
+    _save(client, group.id, "NOBODY YET")
+    job = Job(tenant_id=tenant.id, group_id=group.id, reference="J-1", status="extracted")
+    db_session.add(job); db_session.commit()
+    db_session.add_all([
+        JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="ERP Consignee Name", extracted_value="ACME CORP"),
+        JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="product_description", extracted_value="BOLT", row_index=1),
+        JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="Customer Part code", extracted_value="P-9", row_index=1),
+    ]); db_session.commit()
+    got = {f["party"]: f["sample"] for f in client.get("/api/v1/combined-descriptions").json()["formats"]}
+    assert got == {"ACME CORP": "BOLT - P-9", "NOBODY YET": ""}

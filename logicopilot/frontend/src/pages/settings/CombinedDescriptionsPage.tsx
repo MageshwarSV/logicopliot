@@ -129,10 +129,19 @@ export function CombinedDescriptionsPage() {
               emptyMessage={formats.length ? "No format matches the filters." : "No Combined Description saved yet. Add the first one."}
               onRowClick={(f) => setEditing({ groupId: f.template_id, party: f.party, branch: f.branch })}
               columns={[
-                { header: "Importer / Exporter", render: (f) => <span className="block w-56 whitespace-normal font-medium text-ink">{f.party}</span> },
-                { header: "Branch", className: "whitespace-nowrap", render: (f) => f.branch || <span className="text-slate-500">All branches</span> },
-                { header: "Shipment Type", render: (f) => <span>{f.shipment_type || f.template}<span className="block text-xs text-slate-500">{f.field}</span></span> },
+                { header: "Importer / Exporter", render: (f) => (
+                  <span className="block w-64 whitespace-normal">
+                    <span className="block font-medium text-ink">{f.party}</span>
+                    <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="rounded-md bg-cyan-50 px-2 py-0.5 font-medium text-cyan-700">{f.shipment_type || f.template}</span>
+                      <span className={`rounded-md px-2 py-0.5 font-medium ${f.branch ? "bg-accent-50 text-accent-700" : "bg-slate-100 text-slate-600"}`}>
+                        {f.branch ? `Branch ${f.branch}` : "All branches"}</span>
+                    </span>
+                  </span>) },
                 { header: "Format", render: (f) => <span className="block w-56 whitespace-normal"><FormatPreview f={f} /></span> },
+                { header: "Sample", render: (f) => f.sample
+                  ? <span className="block w-56 whitespace-normal rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800" title="The format on this company's latest product line">{f.sample}</span>
+                  : <span className="text-xs text-slate-400">No job yet</span> },
                 { header: "Last changed", render: (f) => (
                   <span className="whitespace-nowrap text-slate-700">{f.updated_at ? formatDateTime(f.updated_at) : "—"}
                     {f.updated_by && <span className="block text-xs text-slate-500">by {f.updated_by}</span>}</span>) },
@@ -163,7 +172,7 @@ export function CombinedDescriptionsPage() {
       </Modal>
 
       {editing && (
-        <CombinedDescriptionConfigModal open groupId={editing.groupId} defaultConsignee={editing.party} defaultBranch={editing.branch}
+        <CombinedDescriptionConfigModal open groupId={editing.groupId} defaultConsignee={editing.party} defaultBranch={editing.branch} searchOnly={!editing.party}
           onClose={() => { setEditing(null); void load(); }} />
       )}
 
