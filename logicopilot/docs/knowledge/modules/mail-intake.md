@@ -36,7 +36,8 @@ automatically, so every one becomes a job.
 4. A matching mail is **copied unchanged** (original sender and attachments) into the Cargora mailbox,
    **unread and dated now** - the email puller reads today's unread mail and makes the job as before.
    Cargora's duplicate check (same B/L or HAWB is held) still applies.
-5. Every mail looked at is written to the **log**: Forwarded / Would forward / Skipped / Error, and why.
+5. Every mail looked at is written to the **log**: Forwarded / Would forward / Skipped /
+   Same shipment / Error, and why.
 
 ## Modes - every new source and rule starts in Watch
 | Mode | What happens |
@@ -57,6 +58,14 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
 ## Rules that matter
 - **Reading starts from now.** The first check only notes the newest mail; old mail is never sent.
 - **Each mail once.** A mail (Message-ID) is handled once per source, even after a restart.
+- **One pre-alert thread, one job.** A pre-alert thread runs for days and every reply in it matches
+  the same rule. A mail whose *References* / *In-Reply-To* name a mail this source already sent on
+  (within 30 days) is logged **Same shipment** and not copied. Only genuine replies are held: a fresh
+  pre-alert carries no References and is never affected. Subjects are deliberately NOT used for this -
+  at 4S, six different Nokia shipments share their first 60 characters, so matching on the subject
+  would collapse six real jobs into one. Without this, 4S air cargo's 163 shipments over 60 days
+  arrived as 379 mails, and Cargora's own duplicate check could hold only 16 of the 216 repeats
+  because those subjects carry no house-bill number for it to read.
 - **A failed copy is tried again** at the next check; reading stops at that mail so nothing is skipped.
 - **No loops.** Mail sent from one of Cargora's own mailboxes is never copied, and a Cargora mailbox
   cannot be added as a source.

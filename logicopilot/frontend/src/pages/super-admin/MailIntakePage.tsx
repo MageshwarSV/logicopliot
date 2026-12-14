@@ -29,8 +29,9 @@ import type { Tenant } from "../../types/tenant";
 
 const MODE_TONE: Record<api.IntakeMode, Tone> = { watch: "amber", on: "emerald", paused: "slate" };
 const MODE_LABEL: Record<api.IntakeMode, string> = { watch: "Watch only", on: "Active", paused: "Disabled" };
-const DECISION_TONE: Record<string, Tone> = { forwarded: "emerald", watch: "amber", skipped: "slate", error: "rose" };
-const DECISION_LABEL: Record<string, string> = { forwarded: "Forwarded", watch: "Would forward", skipped: "Skipped", error: "Error" };
+const DECISION_TONE: Record<string, Tone> = { forwarded: "emerald", watch: "amber", skipped: "slate", repeat: "violet", error: "rose" };
+const DECISION_LABEL: Record<string, string> = { forwarded: "Forwarded", watch: "Would forward", skipped: "Skipped",
+  repeat: "Same shipment", error: "Error" };
 const SUGGESTED_NEVER = ["RE:", "CHECKLIST FOR APPROVAL", "APPROVAL PENDING", "BOE COPY", "REVISED", "CORRECT INVOICE",
   "ADDRESS CONFIRMATION", "AUTOMATIC REPLY", "UNDELIVERABLE"];
 const TYPE_LABEL: Record<string, string> = { pdf: "PDF", excel: "Excel / CSV", word: "Word", image: "Image", zip: "Zip" };

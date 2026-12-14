@@ -60,9 +60,11 @@ def test_ceva_rule_and_own_mailboxes():
 
 # --------------------------------------------------------------------------- the check, with a fake IMAP
 
-def _raw(uid, sender, subject):
+def _raw(uid, sender, subject, refs=""):
+    ref = f"References: {refs}\r\n" if refs else ""
     return (f"From: Agent <{sender}>\r\nTo: airimport@4s.com\r\nSubject: {subject}\r\n"
-            f"Message-ID: <m{uid}@agent>\r\nDate: Tue, 09 Dec 2026 10:00:00 +0530\r\n\r\nbody {uid}\r\n").encode()
+            f"Message-ID: <m{uid}@agent>\r\n{ref}"
+            f"Date: Tue, 09 Dec 2026 10:00:00 +0530\r\n\r\nbody {uid}\r\n").encode()
 
 
 class FakeIMAP:
@@ -514,3 +516,68 @@ def test_a_mailbox_has_a_name_set_when_added_and_changed_later(client, db_sessio
     r = client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"name": "Air Import pre-alerts"})
     assert (r.json()["name"], r.json()["mode"], r.json()["approval"]) == ("Air Import pre-alerts", "on", "approved")
     assert client.patch(f"/api/v1/mail-intake/sources/{sid}", json={"name": ""}).json()["name"] == ""
+# ------------------------------------------------------- one pre-alert thread makes one job
+
+def _allow_replies(db_session, src):
+    """Drop "RE:" from this source's rules, the way 4S air cargo needs it: there the agent's
+    first mail goes to someone else and 4S is only added on the reply, so blocking replies
+    throws away two thirds of the real pre-alerts. That is exactly when the thread guard has
+    to carry the weight."""
+    for r in db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).all():
+        r.never_if = [w for w in r.never_if if w.strip().upper() != "RE:"]
+
+
+def test_a_reply_to_a_forwarded_prealert_is_not_a_second_job(db_session, setup):
+    """A pre-alert thread runs for days and every reply in it matches the same rule. Without
+    this, 4S air cargo's 163 shipments over 60 days arrived as 379 mails - and Cargora's own
+    duplicate check could hold only 16 of the 216 repeats, because those subjects carry no
+    house-bill number for it to read."""
+    _, _, src = setup
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    _allow_replies(db_session, src)      # as on 4S air cargo, where the original went elsewhere
+    db_session.commit()
+    sender, subject = FORWARD[0]
+    source = FakeIMAP({1: (sender, subject),
+                       2: (sender, "RE: " + subject, "<m1@agent>"),
+                       3: (sender, "RE: " + subject, "<m1@agent> <m2@agent>")})
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+
+    assert (res["forwarded"], res["repeat"]) == (1, 2)
+    assert len(dest.appended) == 1                       # one shipment, one job
+    log = {x.uid: x for x in db_session.query(MailIntakeLog).all()}
+    assert log[1].decision == "forwarded"
+    assert log[2].decision == "repeat" and log[3].decision == "repeat"
+    assert "already sent for this shipment" in log[2].reason
+
+
+def test_a_fresh_prealert_is_never_held_however_alike_the_subject(db_session, setup):
+    """The subject is deliberately not what identifies a shipment: at 4S six different Nokia
+    pre-alerts share their first 60 characters, so matching on it would collapse six real jobs
+    into one. Only a mail that SAYS it is answering one we sent is held."""
+    _, _, src = setup
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db_session.commit()
+    sender, subject = FORWARD[0]
+    source = FakeIMAP({1: (sender, subject), 2: (sender, subject), 3: (sender, subject)})
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+
+    assert (res["forwarded"], res["repeat"]) == (3, 0)
+    assert len(dest.appended) == 3
+
+
+def test_a_watch_mailbox_previews_the_same_holding(db_session, setup):
+    """Watch has to show what On would do. It asks the question of what it WOULD have sent, so
+    the log does not advertise repeats it would never make."""
+    _, _, src = setup
+    src.last_uid, src.uid_validity = 0, "77"            # mode stays "watch"
+    _allow_replies(db_session, src)
+    db_session.commit()
+    sender, subject = FORWARD[0]
+    source = FakeIMAP({1: (sender, subject), 2: (sender, "RE: " + subject, "<m1@agent>")})
+    res = mi.check_source(db_session, src, connect=lambda s: source)
+
+    assert (res["watch"], res["repeat"], res["forwarded"]) == (1, 1, 0)
+    assert source.appended == []
+

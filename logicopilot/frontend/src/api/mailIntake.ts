@@ -84,7 +84,8 @@ export interface IntakeLog {
   sender: string;
   subject: string;
   rule_name: string;
-  decision: "forwarded" | "watch" | "skipped" | "error";
+  // "repeat" = a reply to a mail already sent on for this shipment, held so one thread makes one job
+  decision: "forwarded" | "watch" | "skipped" | "repeat" | "error";
   reason: string;
   destination_email: string;
   created_at: string;
