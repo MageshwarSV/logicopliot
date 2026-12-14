@@ -4,6 +4,7 @@ import {
   ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Bot, Building2, Check, CheckCircle2, Circle, CirclePause, Clock3, Download, FileSpreadsheet,
   History, Info, Layers, Lightbulb, Monitor, PencilLine, Play, Plus, Save, Search, Trash2, Upload, Users, X,
 } from "lucide-react";
+import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
@@ -67,6 +68,8 @@ function Editor({ skill, draft, tenantId, onClose, onSaved }: {
   const [sheet, setSheet] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An operator's save is approved at once (live) - no draft step for them (14 Dec 2026).
+  const operator = useAuth().user?.role === "operator";
   const set = (k: keyof SkillInput, v: string | null) => setF((x) => ({ ...x, [k]: v }));
 
   useEffect(() => {
@@ -122,7 +125,7 @@ function Editor({ skill, draft, tenantId, onClose, onSaved }: {
     try {
       const body = { ...f, tenant_id: tenantId ?? null, approve };
       const r = skill ? await api.editSkill(skill.id, body) : await api.createSkill(body);
-      const goesLive = approve || live;
+      const goesLive = approve || live || operator;
       onSaved(goesLive
         ? `Saved and live. ${r.jobs_updated} open job${r.jobs_updated === 1 ? "" : "s"} updated now.`
         : "Saved as a draft. It applies once it is approved.");
@@ -296,7 +299,8 @@ function Editor({ skill, draft, tenantId, onClose, onSaved }: {
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-ink">{f.value || "(no value)"}</span>.
               </p>
               <p className="text-xs text-slate-500">
-                {live ? "This skill is live: a change applies at once." : "Save and approve makes it live at once. A draft does nothing until it is approved."}
+                {live ? "This skill is live: a change applies at once." : operator ? "Saving makes it live at once - jobs not sent to the ERP yet follow it."
+                  : "Save and approve makes it live at once. A draft does nothing until it is approved."}
               </p>
             </div>
           </Section>
@@ -304,9 +308,9 @@ function Editor({ skill, draft, tenantId, onClose, onSaved }: {
           {error && <p className="text-sm text-rose-700">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            {!live && <Button variant="secondary" onClick={() => save(false)} disabled={busy}><Save className="h-4 w-4" /> Save as draft</Button>}
+            {!live && !operator && <Button variant="secondary" onClick={() => save(false)} disabled={busy}><Save className="h-4 w-4" /> Save as draft</Button>}
             <Button onClick={() => save(true)} isLoading={busy} disabled={busy}>
-              <CheckCircle2 className="h-4 w-4" /> {live ? "Save (stays live)" : "Save and approve"}
+              <CheckCircle2 className="h-4 w-4" /> {live ? "Save (stays live)" : operator ? "Save - live at once" : "Save and approve"}
             </Button>
           </div>
         </div>
@@ -500,6 +504,9 @@ export const panelFrame: FixedValueFrame = ({ title, subtitle, icon, actions, ch
 export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame; start?: "ideas" }) {
   const { user } = useAuth();
   const isSA = user?.role === "super_admin";
+  // Operators (Settings > Fixed value skills): add, change, approve and stop; delete, the Excel upload, moving
+  // old skills and hiding suggestions stay with the Tenant Admin / Manager.
+  const isOp = user?.role === "operator";
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState<string>("");
   const [skills, setSkills] = useState<FixedValueSkill[] | null>(null);
@@ -526,7 +533,7 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
   function load() {
     api.listSkills({ tenant_id: tenantId || undefined }).then((r) => setSkills(r.skills)).catch(() => setSkills([]));
     api.listSuggestions(tenantId || undefined).then((r) => setIdeas(r.suggestions)).catch(() => setIdeas([]));
-    api.listToMove(tenantId || undefined).then((r) => setToMove(r.skills)).catch(() => setToMove([]));
+    if (!isOp) api.listToMove(tenantId || undefined).then((r) => setToMove(r.skills)).catch(() => setToMove([]));
   }
   useEffect(load, [tenantId]);
   // "Open Skills" on a checklist comparison: that skill, open in the editor
@@ -662,7 +669,7 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
           <button type="button" className={iconBtn} title="Stop" aria-label="Stop" onClick={() => run(s, "stop")}><CirclePause className="h-4 w-4" /></button>
         )}
         <button type="button" className={iconBtn} title="History" aria-label="History" onClick={() => setHistory(s)}><History className="h-4 w-4" /></button>
-        {mine(s) && (
+        {mine(s) && !isOp && (
           <button type="button" className={`${iconBtn} hover:bg-rose-50 hover:text-rose-600`} title="Delete" aria-label="Delete" onClick={() => setDeleting(s)}><Trash2 className="h-4 w-4" /></button>
         )}
       </span>
@@ -709,7 +716,7 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
     { header: "Actions", className: "text-right", render: (x) => (
       <span className="flex justify-end gap-1">
         <Button size="sm" variant="secondary" onClick={() => adopt(x)}><Plus className="h-4 w-4" /> Create skill</Button>
-        <Button size="sm" variant="ghost" onClick={() => hide(x)}>Not a skill</Button>
+        {!isOp && <Button size="sm" variant="ghost" onClick={() => hide(x)}>Not a skill</Button>}
       </span>
     ) },
   ];
@@ -719,11 +726,12 @@ export function FixedValueSkillsView({ frame, start }: { frame: FixedValueFrame;
   return frame({
       title: "Fixed value skills",
       icon: <Layers className="h-6 w-6" />,
-      subtitle: "One value, set once - Cargora fills it by Shipment Type, branch and client. Approved = live at once.",
+      subtitle: isOp ? "One value, set once - Cargora fills it by Shipment Type, branch and client. What you save is live at once."
+        : "One value, set once - Cargora fills it by Shipment Type, branch and client. Approved = live at once.",
       actions: (
         <div className="flex flex-wrap gap-2">
           {canDownload && <Button variant="secondary" onClick={() => api.downloadSheet(tenantId || undefined)}><Download className="h-4 w-4" /> Download Excel</Button>}
-          {canDownload && <Button variant="secondary" onClick={() => setUploading(true)}><Upload className="h-4 w-4" /> Upload Excel</Button>}
+          {canDownload && !isOp && <Button variant="secondary" onClick={() => setUploading(true)}><Upload className="h-4 w-4" /> Upload Excel</Button>}
           <Button variant="accent" onClick={() => { setDraft(undefined); setEditing("new"); }}><Plus className="h-4 w-4" /> Add skill</Button>
         </div>
       ),
@@ -855,5 +863,14 @@ function ToMoveCard({ skills, onMove, onSetAside }: { skills: api.ToMove[]; onMo
         ))}
       </div>
     </Card>
+  );
+}
+/** Settings > Fixed value skills: the same screen inside the normal layout, for operators (and the Tenant Admin /
+ *  Manager from their jobs tab). 14 Dec 2026. */
+export function FixedValueSkillsSettingsPage() {
+  return (
+    <FixedValueSkillsView frame={({ title, subtitle, icon, actions, children }) => (
+      <AppShell title={title} subtitle={subtitle} icon={icon} actions={actions}>{children}</AppShell>
+    )} />
   );
 }

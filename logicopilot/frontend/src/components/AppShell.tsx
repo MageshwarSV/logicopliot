@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Combine, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
+import { Combine, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -312,6 +312,12 @@ export function AppShell({
             <Combine className="h-4 w-4 shrink-0" />
             <span className="min-w-0 flex-1 truncate">Combined Descriptions</span>
           </Link>
+          {["operator", "manager", "tenant_admin"].includes(user?.role || "") && (
+            <Link to="/fixed-value-skills" className={navClass("/fixed-value-skills")}>
+              <Layers className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Fixed value skills</span>
+            </Link>
+          )}
         </div>
       </div>
     );
