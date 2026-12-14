@@ -392,7 +392,9 @@ def _generate_and_read(fr, page, guard: ReportGuard, folder: Path, name: str) ->
         return []
 
 
-def _wait_reload(fr, page, timeout_s: float = 120) -> None:
+def _wait_reload(fr, page, timeout_s: float = 300) -> None:
+    # Five minutes (14 Dec 2026): the 06:00 read of a whole day, every branch, failed three mornings
+    # running at two minutes ("the report did not answer") - Live IMPEX builds that report slowly.
     end = time.time() + timeout_s
     while time.time() < end:
         try:
@@ -402,7 +404,7 @@ def _wait_reload(fr, page, timeout_s: float = 120) -> None:
         except Exception:  # noqa: BLE001 - the page is reloading
             pass
         ex._settle(page, 700)
-    raise RuntimeError("the report did not answer within two minutes")
+    raise RuntimeError(f"the report did not answer within {round(timeout_s / 60)} minutes")
 
 
 def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True, on_rows=None,
