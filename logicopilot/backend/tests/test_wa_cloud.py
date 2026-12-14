@@ -193,3 +193,25 @@ def test_admin_endpoints_are_super_admin_only(client, db_session, cfg):
     assert login(client, sa.email).status_code == 200
     r = client.post("/api/v1/whatsapp/cloud/test-send", json={"to": "919999999999"}, headers=h)
     assert r.status_code == 400 and "Test mode" in r.json()["detail"]
+
+
+def test_failed_send_keeps_metas_details(db_session, cfg):
+    def handler(req):
+        return httpx.Response(400, json={"error": {"message": "(#131030) Recipient not in allowed list",
+                                                   "code": 131030,
+                                                   "error_data": {"details": "Add the number in API Setup"}}})
+
+    m = wa_cloud.send_template(db_session, to="919840000001", template="hello_world", client=_client(handler),
+                               sleep=lambda s: None)
+    assert m.status == "failed" and "Add the number in API Setup" in m.error_title
+
+
+def test_cli_send_prints_after_failure(db_session, cfg, monkeypatch, capsys):
+    import app.db.session as session_mod
+
+    monkeypatch.setattr(session_mod, "SessionLocal", lambda: db_session)
+    monkeypatch.setattr(wa_cloud, "send_template", lambda db, **kw: WaCloudMessage(
+        to_phone="919840000001", template_name="hello_world", status="failed", attempts=1,
+        error_code="131032", error_title="Invalid Test Phone Number"))
+    assert wa_cloud.main(["send", "919840000001"]) == 1
+    assert "failed to …0001 after 1 attempt(s)" in capsys.readouterr().out

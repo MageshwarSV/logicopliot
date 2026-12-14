@@ -93,7 +93,11 @@ def _meta_error(resp: httpx.Response) -> tuple[int | None, str]:
     except ValueError:
         return None, f"HTTP {resp.status_code}"
     code = err.get("code")
-    title = (err.get("error_user_title") or err.get("message") or f"HTTP {resp.status_code}")[:300]
+    title = err.get("error_user_title") or err.get("message") or f"HTTP {resp.status_code}"
+    details = ((err.get("error_data") or {}).get("details") or err.get("error_user_msg") or "")
+    if details and details not in title:
+        title = f"{title} - {details}"
+    title = title[:300]
     return (int(code) if isinstance(code, (int, str)) and str(code).isdigit() else None), title
 
 
@@ -336,14 +340,14 @@ def main(argv: list[str]) -> int:
     db = SessionLocal()
     try:
         msg = send_template(db, to=argv[1], template=template, language=language, purpose="test")
+        print(f"{msg.status} to {masked(msg.to_phone)} after {msg.attempts} attempt(s)"
+              + (f" - {msg.error_title} (code {msg.error_code})" if msg.status == "failed" else ""))
+        return 0 if msg.status == "accepted" else 1
     except WaCloudBlocked as exc:
         print(f"Not sent: {exc}")
         return 1
     finally:
         db.close()
-    print(f"{msg.status} to {masked(msg.to_phone)} after {msg.attempts} attempt(s)"
-          + (f" - {msg.error_title} (code {msg.error_code})" if msg.status == "failed" else ""))
-    return 0 if msg.status == "accepted" else 1
 
 
 if __name__ == "__main__":
