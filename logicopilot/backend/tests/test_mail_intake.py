@@ -492,3 +492,25 @@ def test_log_period_and_forward_to_in_list(client, db_session, setup):
     assert [x["subject"] for x in got] == ["mail 1"]
     lst = client.get("/api/v1/mail-intake/sources", headers=h).json()
     assert lst[0]["forward_to"] == [box.email]
+
+
+def test_a_mailbox_has_a_name_set_when_added_and_changed_later(client, db_session, setup, monkeypatch):
+    t, box, src = setup
+    make_user(db_session, role=SUPER_ADMIN, email="sa-name@example.com")
+    assert login(client, "sa-name@example.com").status_code == 200
+    assert client.get("/api/v1/mail-intake/sources", params={"tenant_id": t.id}).json()[0]["name"] == ""   # older ones: none
+    monkeypatch.setattr("app.api.v1.users._detect_and_verify_mailbox", lambda e, p: ("zoho", "imap.zoho.in"))
+    new = client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "name": "  Nokia   Sea pre-alerts ",
+                                                           "email": "imp1@4s.com", "app_password": "abcd efgh",
+                                                           "shipment_type": "Sea Import"})
+    assert new.status_code == 201 and new.json()["name"] == "Nokia Sea pre-alerts"
+    sid = new.json()["id"]
+    r = client.patch(f"/api/v1/mail-intake/sources/{sid}", json={"name": "Sea Import - all clients"})
+    assert r.status_code == 200 and r.json()["name"] == "Sea Import - all clients" and r.json()["mode"] == "watch"
+    # renaming an approved, live mailbox leaves it approved and on (the approval covers the rules only)
+    client.post("/api/v1/mail-intake/rules", json={"source_id": src.id, "destination_mailbox_id": box.id,
+                                                   "name": "CEVA", "any_of": ["//PRE-ALERT//"]})
+    assert client.post(f"/api/v1/mail-intake/sources/{src.id}/approve").json()["approval"] == "approved"
+    r = client.patch(f"/api/v1/mail-intake/sources/{src.id}", json={"name": "Air Import pre-alerts"})
+    assert (r.json()["name"], r.json()["mode"], r.json()["approval"]) == ("Air Import pre-alerts", "on", "approved")
+    assert client.patch(f"/api/v1/mail-intake/sources/{sid}", json={"name": ""}).json()["name"] == ""

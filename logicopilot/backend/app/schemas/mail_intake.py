@@ -22,6 +22,7 @@ class IntakeSourceOut(BaseModel):
     id: str
     tenant_id: str
     tenant_name: str | None = None
+    name: str = ""
     email: str
     provider: str
     folder: str
@@ -44,6 +45,7 @@ class IntakeSourceOut(BaseModel):
 
 class IntakeSourceIn(BaseModel):
     tenant_id: str
+    name: str = ""                    # optional; shown above the mailbox address
     email: EmailStr
     app_password: str
     provider: str | None = None       # omitted = detect (Zoho every region, Gmail)
@@ -75,6 +77,7 @@ class IntakeSourceIn(BaseModel):
 
 
 class IntakeSourceUpdate(BaseModel):
+    name: str | None = None           # "" = no name
     mode: str | None = None
     app_password: str | None = None   # replace it (re-tested before saving)
     check_every_minutes: int | None = None   # one of CHECK_EVERY_CHOICES; 0 = back to the server's default

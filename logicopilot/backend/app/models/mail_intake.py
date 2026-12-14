@@ -38,6 +38,8 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    # A name people know it by ("Nokia Air Import pre-alerts"); "" = none, the mailbox address is shown.
+    name: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     provider: Mapped[str] = mapped_column(String(20), nullable=False)        # "gmail" | "zoho"
     host: Mapped[str] = mapped_column(String(255), nullable=False)           # the IMAP host the login worked on
     app_password_encrypted: Mapped[str] = mapped_column(Text, nullable=False)

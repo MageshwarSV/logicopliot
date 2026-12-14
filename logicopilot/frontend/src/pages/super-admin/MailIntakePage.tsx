@@ -3,7 +3,7 @@ import axios from "axios";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
-  ExternalLink, ScrollText, Search, Settings2, ShieldAlert, ShieldCheck, Trash2,
+  ExternalLink, Save, ScrollText, Search, Settings2, ShieldAlert, ShieldCheck, Trash2,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
@@ -135,6 +135,8 @@ export function MailIntakePage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addEmail, setAddEmail] = useState("");
+  const [addName, setAddName] = useState("");
+  const [nameEdit, setNameEdit] = useState("");
   const [addType, setAddType] = useState("");
   const [addPassword, setAddPassword] = useState("");
   const [addMode, setAddMode] = useState<api.IntakeMode>("watch");
@@ -158,7 +160,7 @@ export function MailIntakePage() {
     && (!selected?.shipment_type || d.shipment_type === selected.shipment_type));
   const addDestinations = destinations.filter((d) => d.tenant_id === addTenantId && !!addType && d.shipment_type === addType);
   const visibleSources = sources.filter((s) => (!tenantId || s.tenant_id === tenantId)
-    && (!search.trim() || `${s.email} ${s.tenant_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
+    && (!search.trim() || `${s.name} ${s.email} ${s.tenant_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
 
   // every customer's mailboxes; the details tab finds its own mailbox in it
   const loadSources = useCallback(async () => {
@@ -201,6 +203,7 @@ export function MailIntakePage() {
     setStartEdit(toLocalInput(selected?.start_from));
     setEveryEdit(String(selected?.check_every_minutes ?? 0));
   }, [selected?.id, selected?.start_from, selected?.check_every_minutes]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setNameEdit(selected?.name ?? ""); }, [selected?.id, selected?.name]);
 
   useEffect(() => {
     if (!selectedId || tab !== "log") return;
@@ -228,9 +231,9 @@ export function MailIntakePage() {
     e.preventDefault();
     await run("add", async () => {
       const s = await api.addSource(addTenantId, addEmail.trim(), addPassword, {
-        shipment_type: addType, mode: addMode === "on" ? "watch" : addMode, check_every_minutes: Number(addEvery),
+        name: addName.trim(), shipment_type: addType, mode: addMode === "on" ? "watch" : addMode, check_every_minutes: Number(addEvery),
         start_from: addStart ? new Date(addStart).toISOString() : null });
-      setAddOpen(false); setAddEmail(""); setAddType(""); setAddPassword(""); setAddMode("watch"); setAddEvery("0"); setAddStart("");
+      setAddOpen(false); setAddEmail(""); setAddName(""); setAddType(""); setAddPassword(""); setAddMode("watch"); setAddEvery("0"); setAddStart("");
       await loadSources();
       setNotice(`${s.email} added in Watch only. Open it from the table to add its rules, check Email Preview, then approve forwarding.`);
     });
@@ -319,7 +322,8 @@ export function MailIntakePage() {
   const listColumns: Column<api.IntakeSource>[] = [
     { header: "Customer mailbox", render: (s) => (
       <span className="block">
-        <span className="flex items-center gap-1.5 font-semibold text-brand-700">{s.email}<ExternalLink className="h-3.5 w-3.5 text-slate-400" /></span>
+        {s.name && <span className="block font-semibold text-ink">{s.name}</span>}
+        <span className={`flex items-center gap-1.5 text-brand-700 ${s.name ? "text-sm" : "font-semibold"}`}>{s.email}<ExternalLink className="h-3.5 w-3.5 text-slate-400" /></span>
         <span className="block text-xs text-slate-500">{s.tenant_name ?? "—"}{s.shipment_type ? ` · ${s.shipment_type}` : ""}</span>
       </span>) },
     { header: "Status", render: (s) => (
@@ -459,10 +463,10 @@ export function MailIntakePage() {
                 <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><Inbox className="h-6 w-6" /></span>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-xl font-bold text-ink">{selected.email}</h2>
+                    <h2 className="text-xl font-bold text-ink">{selected.name || selected.email}</h2>
                     <Pill tone={MODE_TONE[selected.mode]}>{MODE_LABEL[selected.mode]}</Pill>
                   </div>
-                  <p className="text-sm text-slate-500">{selected.tenant_name} · last check {when(selected.last_check_at)}</p>
+                  <p className="text-sm text-slate-500">{selected.name ? `${selected.email} · ` : ""}{selected.tenant_name} · last check {when(selected.last_check_at)}</p>
                 </div>
               </div>
               <div className="flex items-center gap-3">
@@ -488,6 +492,15 @@ export function MailIntakePage() {
             {tab === "config" && (
               <div className="flex flex-col gap-5">
                 <Block title="Email accounts" icon={<Mail />}>
+                  <div className="mb-4 flex max-w-xl items-end gap-2">
+                    <div className="flex-1">
+                      <Input label="Name" value={nameEdit} onChange={(e) => setNameEdit(e.target.value)} placeholder="e.g. Nokia Air Import pre-alerts" />
+                    </div>
+                    <Button variant="secondary" disabled={nameEdit.trim() === (selected.name ?? "") || busy === "name"} isLoading={busy === "name"}
+                      onClick={() => run("name", async () => { await api.updateSource(selected.id, { name: nameEdit.trim() }); await loadSources(); setNotice("Name saved."); })}>
+                      <Save className="h-4 w-4" /> Save name
+                    </Button>
+                  </div>
                   <div className="mb-4 max-w-sm">
                     <Select label="Shipment type of this mailbox" value={selected.shipment_type ?? ""} disabled={busy === "type"}
                       onChange={(e) => { const v = e.target.value; if (v) run("type", async () => { await api.updateSource(selected.id, { shipment_type: v }); await loadSources(); }); }}>
@@ -719,6 +732,7 @@ export function MailIntakePage() {
           ) : (
             <Alert>No Cargora mailbox with a {addType} template for this customer yet - connect one on the Email Puller page before adding rules.</Alert>
           ))}
+          <Input label="Name" value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="e.g. Nokia Air Import pre-alerts (optional)" />
           <Input label="Customer's mailbox (source)" type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="airimport@company.com" required />
           <Input label="App password" type="text" value={addPassword} onChange={(e) => setAddPassword(e.target.value)} placeholder="App password from Zoho / Google" required />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
