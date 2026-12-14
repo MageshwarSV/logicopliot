@@ -90,6 +90,7 @@ const COMPANY = "AXIORA LABS AI (OPC) PRIVATE LIMITED";
 const EMAIL = "sales@axioralabs.ai";
 // The office - also in index.html's structured data and the footers of why-cargora.html and 4s.html.
 const ADDRESS = ["Workvilla, 110/1 Arcade Centre", "Mahatma Gandhi Road, Nungambakkam", "Chennai 600034"];
+const REGISTERED_OFFICE = ["AXIORA LABS AI (OPC) PRIVATE LIMITED", "N No.105, O No.51, Armenian Street,", "George Town, Mannady,", "Chennai, Tamil Nadu 600001"];
 
 const CORE_ROWS: Row[] = [
   [Mail, "Pre-alert email", "Manually check emails", "AI automatically receives emails"],
@@ -944,6 +945,10 @@ export function HomePage() {
               <li><a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="hover:text-brand-700">WhatsApp {PHONE}</a></li>
               <li><a href={`mailto:${EMAIL}`} className="inline-flex items-center gap-1.5 hover:text-brand-700"><Mail className="h-3.5 w-3.5" /> {EMAIL}</a></li>
               <li><address className="flex gap-1.5 not-italic"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>{ADDRESS.map((l) => <span key={l} className="block">{l}</span>)}</span></address></li>
+              <li><address className="flex gap-1.5 not-italic"><Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>
+                <span className="block font-medium text-slate-600">Registered office</span>
+                {REGISTERED_OFFICE.map((l) => <span key={l} className="block">{l}</span>)}
+              </span></address></li>
               <li><a href="https://cargora.axioralabs.ai/" className="inline-flex items-center gap-1.5 hover:text-brand-700"><Globe className="h-3.5 w-3.5" /> cargora.axioralabs.ai</a></li>
               <li><a href="/login" className="hover:text-brand-700">Login</a></li>
             </ul>
