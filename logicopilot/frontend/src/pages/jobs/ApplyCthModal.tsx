@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import * as jobsApi from "../../api/jobs";
 import { searchTariff } from "../../api/customsTariff";
@@ -112,6 +112,29 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
       .map(([cth, ids]): CthGroup => ({ cth, ids }))
       .sort((a, b) => b.ids.length - a.ids.length || a.cth.localeCompare(b.cth));
   }, [boxes]);
+
+  // Change by CTH: which of the document's CTHs are NOT in the Indian Customs Tariff - each gets
+  // a note under it, and they come first, so the operator sees what to change (the job's Submit
+  // refuses them anyway - customs_tariff_jobs.submit_problems).
+  const [notInTariff, setNotInTariff] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!open || mode !== "byCth" || !tariffOn) {
+      setNotInTariff(new Set());
+      return;
+    }
+    let live = true;
+    void Promise.all(groups.filter((g) => g.cth).map(async (g) => {
+      const r = await searchTariff({ q: g.cth, page: 1, page_size: 5 }).catch(() => null);
+      return r && !r.rows.some((t) => t.cth === g.cth && t.is_active) ? g.cth : null;
+    })).then((bad) => {
+      if (live) setNotInTariff(new Set(bad.filter((c): c is string => !!c)));
+    });
+    return () => { live = false; };
+  }, [open, mode, tariffOn, groups]);
+  const shownGroups = useMemo(
+    () => [...groups].sort((a, b) => Number(notInTariff.has(b.cth)) - Number(notInTariff.has(a.cth))),
+    [groups, notInTariff],
+  );
 
   function reset() {
     setMode("choice");
@@ -359,11 +382,23 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
         {mode === "byCth" && (
           <div className="flex flex-col gap-4">
             <DataTable<CthGroup>
-              rows={groups}
+              rows={shownGroups}
               keyFor={(g) => g.cth || "(none)"}
               emptyMessage="No product on this document has a CTH box."
               columns={[
-                { header: "CTH in this document", render: (g) => g.cth || <span className="text-slate-400">No CTH yet</span> },
+                {
+                  header: "CTH in this document",
+                  render: (g) => (
+                    <div className="flex flex-col gap-0.5">
+                      <span>{g.cth || <span className="text-slate-400">No CTH yet</span>}</span>
+                      {notInTariff.has(g.cth) && (
+                        <span className="text-xs font-medium text-rose-600">
+                          Not in the Indian Customs Tariff - change it, or the job cannot be submitted.
+                        </span>
+                      )}
+                    </div>
+                  ),
+                },
                 { header: "Products", render: (g) => g.ids.length },
                 {
                   header: "Change to",
