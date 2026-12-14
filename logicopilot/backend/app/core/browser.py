@@ -1516,6 +1516,30 @@ def _if_condition_met(page, step: dict, val: str, timeout_s: float | None = None
         page.wait_for_timeout(400)
 
 
+def _message_with(page, words: str, limit: int = 500) -> str:
+    """The on-screen message holding these words - from them to the end of that message, in any
+    frame, whitespace tidied and the popup's own button captions left off. "" when not found."""
+    want = " ".join((words or "").lower().split())
+    if not want:
+        return ""
+    for sc in _scopes(page):
+        try:
+            body = sc.locator("body").first.inner_text(timeout=1500) or ""
+        except Exception:  # noqa: BLE001 - a frame can go away mid-read
+            continue
+        flat = " ".join(body.split())
+        at = flat.lower().find(want)
+        if at < 0:
+            continue
+        msg = flat[at:at + limit]
+        for stop in (" Proceed", " Cancel", " OK "):
+            cut = msg.find(stop)
+            if cut > len(want):
+                msg = msg[:cut]
+        return msg.strip()
+    return ""
+
+
 def _reveal(page, frames, opener: dict | None, sel: str,
             timeout: int = 2500) -> dict | None:
     """Bring back a menu item whose menu has closed, by HOVERING what opened it.
@@ -6579,6 +6603,7 @@ def _play_steps(
             # Picked items, keyed by label: {label, value, kind, description, file}
             captured: dict[str, dict] = {}
             blocked: dict | None = None  # set if the form locks (duplicate/blocked entry)
+            ended: dict | None = None    # set by an end_run step (e.g. "Already Submitted")
             value_error: dict | None = None  # set if a field won't keep its value after 3 tries
             entered_fields: list[dict] = []  # every value field we filled — re-checked before submit
             # The most recent click/submit step that actually ran, kept up to date as the recorded
@@ -6828,6 +6853,27 @@ def _play_steps(
                         if checkpoint_index is not None and checkpoint_index > i:
                             checkpoint_index += delta
                         continue        # position i now holds the branch's first step
+                    if action == "end_run":
+                        # Stop here with the step's own outcome - nothing more is entered. The
+                        # message is read first, then the button (the popup's Cancel) pressed,
+                        # so the ERP saves nothing: "A job already exists for the Importer ...
+                        # for below invoice(s)" -> Cancel -> "Already Submitted" (2026-12-14).
+                        outcome = (step.get("value") or "").strip() or "already_submitted"
+                        message = _message_with(page, step.get("end_reason_from") or "")
+                        pressed = ""
+                        if sel:
+                            try:
+                                _scoped(page, frames, sel).first.click(timeout=8000)
+                                _settle(page)
+                                pressed = f"pressed {step.get('description') or sel!r}"
+                            except Exception as exc:  # noqa: BLE001 - still stop: never go on
+                                pressed = f"could not press {sel!r} ({str(exc)[:120]})"
+                        ended = {"outcome": outcome, "message": message, "pressed": pressed}
+                        log.append(f"step {i + 1} STOPPED - {outcome}"
+                                   + (f": {message}" if message else "")
+                                   + (f" ({pressed})" if pressed else ""))
+                        executed.add(i)
+                        break
                     if action == "_goto":
                         target = int(step.get("value") or 0)
                         jump_counts[target] = jump_counts.get(target, 0) + 1
@@ -7651,7 +7697,7 @@ def _play_steps(
                         "resumed": resumed, "checkpoint_saved": checkpoint_saved,
                         "reason": "The parked browser was released before a job arrived."}
 
-            if not aborted and blocked is None and value_error is None:
+            if not aborted and blocked is None and value_error is None and ended is None:
                 # The checkpoint can be the final recorded step; the loop-top hook never fires
                 # for it because `i` never gets past it inside the loop.
                 i = len(steps)
@@ -7659,7 +7705,7 @@ def _play_steps(
             ai_diagnosis = ""
             # An import rejection is explained from the ERP's own table (erp_rejection), so
             # the screenshot read would only be a second, vaguer copy of it.
-            if shot and (value_error or blocked or aborted or _incomplete) \
+            if shot and ended is None and (value_error or blocked or aborted or _incomplete) \
                     and not (blocked or {}).get("rejection_text"):
                 try:
                     from app.core.llm import describe_failure_screen
@@ -7681,7 +7727,7 @@ def _play_steps(
             #
             # Costs one screen read on an otherwise successful run, and can only ever turn a
             # run the ERP itself refused into a failure the operator can act on.
-            if blocked is None and value_error is None:
+            if blocked is None and value_error is None and ended is None:
                 try:
                     leftover = _import_rejection(page)
                 except Exception:  # noqa: BLE001 - never let the last look be what breaks a run
@@ -7715,6 +7761,20 @@ def _play_steps(
                     "failed_value": value_error.get("value"),
                     "captured": captured,
                     "ai_diagnosis": ai_diagnosis,
+                    "resumed": resumed, "checkpoint_saved": checkpoint_saved,
+                }
+
+            # An end_run step stopped the run on purpose with its own outcome (the ERP already
+            # has this job) - reported as that, never as a success or an ordinary failure.
+            if ended:
+                return {
+                    "status": ended["outcome"],
+                    "final_url": final_url,
+                    "log": log,
+                    "screenshot": shot,
+                    "reason": ended["message"] or "Stopped by the script: " + ended["outcome"],
+                    "captured": captured,
+                    "ai_diagnosis": None,
                     "resumed": resumed, "checkpoint_saved": checkpoint_saved,
                 }
 

@@ -4078,11 +4078,13 @@ export function JobRunPage() {
                   ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300"
                   : job.erp_status === "no_script" || job.erp_status === "partial"
                     ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300"
+                    : job.erp_status === "already_submitted"
+                      ? "border-violet-200 bg-violet-50 text-violet-800"
                     : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300"
               }`}
             >
               {job.erp_status !== "ok" && job.erp_status !== "partial" && job.erp_status !== "no_script" &&
-              job.erp_help?.items?.length ? (
+              job.erp_status !== "already_submitted" && job.erp_help?.items?.length ? (
                 <ErpFixCard
                   help={job.erp_help}
                   jobReference={job.reference ?? job.id}
@@ -4103,6 +4105,8 @@ export function JobRunPage() {
                       `⚠ Entered and submitted, but some steps failed — check the entry in the ERP before relying on it.${job.erp_reason ? " " + job.erp_reason : ""}`
                   : job.erp_status === "no_script"
                       ? "No ERP script configured for this template — nothing was entered."
+                  : job.erp_status === "already_submitted"
+                      ? `Already Submitted — the ERP already has a job for this invoice, so Cancel was pressed and nothing was saved.${job.erp_reason ? " " + job.erp_reason : ""}`
                       : `✗ ERP entry failed.${job.erp_reason ? " " + job.erp_reason : ""}`}
               </p>
               )}

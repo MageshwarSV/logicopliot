@@ -198,11 +198,13 @@ stateDiagram-v2
 - GK2 opens the job, can do its own validation pass, and presses **Final Approve & Proceed**,
   or sends it back for GK1 to fix (reopen).
 - On approval: "AI - Preparing for ERP" (the ERP Excel is built and checked), then "ERP Entry
-  Process Started" (the ERP robot runs), then "AI - ERP Submitted" or "Failed".
+  Process Started" (the ERP robot runs), then "AI - ERP Submitted" or "Failed" - or **"Already
+  Submitted"** when the ERP says a job for this importer + invoice already exists (the robot
+  presses Cancel, saves nothing, and the ERP's message is shown as the reason).
 
 ### 6. Statuses shown on the list and header
 Pending GK2 Approval · IRN Document Process · AI - Preparing for ERP · ERP Entry Process
-Started · AI - ERP Submitted · Failed · AI - Processing / AI - Re-Extraction · Missing Documents
+Started · AI - ERP Submitted · Failed · Already Submitted · AI - Processing / AI - Re-Extraction · Missing Documents
 · Document Capture · GK1 Review (nothing touched yet) · GK1 Reviewing (operator has started) ·
 Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 

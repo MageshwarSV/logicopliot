@@ -1084,6 +1084,8 @@ def _outer_status(db: Session, job: Job, stage: str | None = None) -> str:
         return "AI - ERP Submitted"
     if job.gk2_status == "failed":
         return "Failed"
+    if job.gk2_status == "already_submitted":
+        return "Already Submitted"
     if job.status == "extracting":
         return "AI - Re-Extraction" if job.extraction_is_rerun else "AI - Processing"
     # Whether every MANDATORY document slot actually has a file yet - the same test
@@ -3992,6 +3994,10 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
 
     persist_run_outcome(db, job, script, result, operator_id=job.assigned_operator_id)
     db.refresh(job)
+    if job.gk2_status == "already_submitted":
+        logger.info("job %s: the ERP already has this job - Already Submitted (%s)", job_id,
+                    job.erp_reason)
+        return
     if job.status == "failed":
         # persist_run_outcome now folds a run the ERP already had (its own "duplicated"
         # outcome) into this same "failed" status - found live: this used to fall into the
@@ -6833,6 +6839,16 @@ def persist_run_outcome(db: Session, job: Job, script, result: dict,
     # again right after calling this function based on the fresh outcome, so clearing it here
     # unconditionally is harmless for that caller and is exactly what the regular caller needs.
     job.gk2_status = None
+    if status == "already_submitted":
+        # The ERP said a job for this importer + invoice already exists, and the script pressed
+        # Cancel there (an end_run step) - nothing was entered. Its own outcome, on the user's
+        # call (2026-12-14): not Failed, not Submitted - "Already Submitted", reason = the
+        # ERP's message. The job stays out of the ERP queue; nothing to retry.
+        job.status = "extracted"
+        job.gk2_status = "already_submitted"
+        job.stage_override = None
+        db.commit()
+        return erp
     if status in ("error", "failed", "duplicated"):
         # "duplicated" used to be its own status ("the form locked after entry - the record
         # already exists - not a failure") - confirmed with the user this should not be its

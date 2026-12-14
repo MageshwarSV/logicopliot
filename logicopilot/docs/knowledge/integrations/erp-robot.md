@@ -90,6 +90,13 @@ submit.
   import panels ("Invalid Data Found", "Warnings Found."), whose heading sits in a plain panel
   mixed with other markup. 4S Logistics' scripts use it right after the Excel upload to stop the
   run on either message.
+- **End run** (`end_run`, usually inside an If / Else's IF steps) stops the run on purpose with
+  an outcome of its own and enters nothing more. It first reads the on-screen message holding
+  its "reason" words, then presses its button (if one is recorded), then stops. Outcome
+  `already_submitted`: 4S Logistics' four scripts test, right after Save, for Live Impex's "A job
+  already exists for the Importer ... for below invoice(s)" popup - when it shows, the robot
+  presses **Cancel** (never Proceed), nothing is saved, and the job reads **Already Submitted**
+  with the ERP's message (importer, invoice no. and date) as the reason.
 - **Eye (on / off).** Every step in the script editor has an eye button. Open (default) = the step
   runs; closed (`disabled`) = the step stays in the script for later but every run, re-run,
   step-by-step and the recorder's own replay (Auto, Next, Replay to step) skips it ("skipped -

@@ -149,6 +149,14 @@ class ErpStep(BaseModel):
     else_steps: list["ErpStep"] | None = None
     then_goto: int | None = None
     else_goto: int | None = None
+    # action "end_run": stop the run here with an outcome of its own, entering nothing more.
+    #   value           the outcome - "already_submitted" (the ERP says a job for this
+    #                   importer + invoice exists: the job reads "Already Submitted")
+    #   end_reason_from words of the on-screen message saved as the reason (read BEFORE the
+    #                   button below is pressed) - e.g. "A job already exists for the Importer"
+    #   selector/frames the button to press first, e.g. the popup's Cancel - so nothing is saved
+    # Put inside an if_else's then_steps: "if the popup says X -> press Cancel and stop".
+    end_reason_from: str | None = None
 
 
 # row_steps/end_steps refer to ErpStep itself, so the forward reference must be resolved.
