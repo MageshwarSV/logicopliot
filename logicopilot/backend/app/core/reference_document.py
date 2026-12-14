@@ -21,8 +21,14 @@ settings), so other schemes, documents or keywords are a setting, not code:
       "min_content_hits": 2,                           # ... or at least this many in the text
       "group": "DEEC Details",                         # the product-card group it fills
       "fields": {"DEEC_Regn_No": "the Advance Licence (AL / Licence) number", ...},
-      "instructions": "extra guidance for the AI (optional)"
+      "instructions": "extra guidance for the AI (optional)",
+      "ai_detect": true                                # no keyword hit -> the AI judges each file
     }
+
+The AI reads the whole document, matches columns by meaning (headers differ per exporter) and
+keeps every row: one entry per licence, one set per import item, nothing merged. A line split
+over several licences gets all of them as sets - so the licence fields belong in the group's
+add_row_fields, each set naming its own licence.
 
 Which of `fields` repeat per set is the group's own add_row_fields (Screen Designer layout), so
 the screen, the Excel and this reader always agree. A value the operator typed is never
@@ -33,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -72,6 +79,10 @@ def clean(value) -> dict | None:
         "group": str(value.get("group") or "").strip(),
         "fields": {str(k).strip(): str(v or "").strip() for k, v in fields.items() if str(k).strip()},
         "instructions": str(value.get("instructions") or "").strip(),
+        # When no keyword finds the file, the AI looks at each Unclassified file and says which
+        # is this document - exporters name their files and headers however they like
+        # (Amphenol's "SPLIT_Invoice No_....xlsx" with "License No", 2026-12-14).
+        "ai_detect": bool(value.get("ai_detect")),
     }
 
 
@@ -101,10 +112,13 @@ def _sources(db: Session, job, cfg: dict) -> list[dict]:
     from app.models.job import UnclassifiedFile, UnmatchedUploadPage
 
     out: list[dict] = []
+    others: list[dict] = []          # not found by a keyword - the AI may still recognise them
     for f in db.query(UnclassifiedFile).filter(UnclassifiedFile.job_id == job.id).all():
         text = _excel_text(f.file_path, f.original_filename)
-        if text and _matches(cfg, f.original_filename, text):
-            out.append({"kind": "excel", "name": f.original_filename, "text": text, "rows": [f]})
+        if not text:
+            continue
+        item = {"kind": "excel", "name": f.original_filename, "text": text, "rows": [f]}
+        (out if _matches(cfg, f.original_filename, text) else others).append(item)
     by_file: dict[str, list] = {}
     for p in (db.query(UnmatchedUploadPage).filter(UnmatchedUploadPage.job_id == job.id)
               .order_by(UnmatchedUploadPage.original_filename, UnmatchedUploadPage.page_number).all()):
@@ -114,7 +128,54 @@ def _sources(db: Session, job, cfg: dict) -> list[dict]:
         if hit:
             text = "\n\n".join(f"=== {name} page {p.page_number} ===\n{p.ocr_text or ''}" for p in hit)
             out.append({"kind": "pages", "name": name, "text": text, "rows": hit})
+        else:
+            text = "\n\n".join(f"=== {name} page {p.page_number} ===\n{p.ocr_text or ''}" for p in pages)
+            if text.strip():
+                others.append({"kind": "pages", "name": name, "text": text, "rows": pages})
+    if not out and others and cfg.get("ai_detect"):
+        try:
+            picked = _ai_recognise(job, cfg, others)
+        except Exception:  # noqa: BLE001 - a failed check only means "not found", as before
+            logger.exception("job %s: AI check for the %s failed", job.reference, cfg["name"])
+            picked = []
+        out = [s for i, s in enumerate(others) if i in picked]
+        out.sort(key=lambda s: s["kind"] != "excel")      # Excel first, as with keywords
     return out
+
+
+AI_DETECT_CHARS = 6_000      # of each file - enough to see its headers and first rows
+
+
+def _ai_recognise(job, cfg: dict, files: list[dict]) -> list[int]:
+    """Which of these Unclassified files is the configured document - judged by the AI from the
+    content, whatever the file name or column headers say. One call for all the files."""
+    from app.core.config import get_settings
+    from app.core.llm import create_chat_completion_with_retry
+
+    listing = "\n\n".join(
+        f"##### FILE {i} ({'Excel workbook' if s['kind'] == 'excel' else 'PDF / scanned pages'}): "
+        f"{s['name']}\n{s['text'][:AI_DETECT_CHARS]}" for i, s in enumerate(files))
+    wanted = "; ".join(f"{k} ({d})" if d else k for k, d in cfg["fields"].items())
+    prompt = (
+        f"A customs shipment came with these extra files. Which of them is a {cfg['name']}?\n"
+        "Analyse each file's content first. Exporters name their files and their column headers "
+        "differently, so judge by what the data IS, not by its exact header words or file name.\n"
+        f"A {cfg['name']} is a document that gives values such as: {wanted}.\n"
+        "An invoice, packing list, bill of lading or other ordinary shipping document is NOT one, "
+        "even if it mentions a licence number in passing.\n"
+        'Answer in JSON: {"files": [the FILE numbers that are one], "why": "one short line"} - '
+        '{"files": []} when none is.\n\n' + listing
+    )
+    resp = create_chat_completion_with_retry(
+        timeout=60, tenant_id=job.tenant_id, model=get_settings().openai_model, temperature=0,
+        max_tokens=300, response_format={"type": "json_object"},
+        messages=[{"role": "user", "content": prompt}],
+    )
+    data = json.loads(resp.choices[0].message.content or "{}")
+    picked = [int(x) for x in (data.get("files") or []) if str(x).strip().isdigit() and int(x) < len(files)]
+    logger.info("job %s: AI check for the %s - files %s (%s)", job.reference, cfg["name"],
+                [files[i]["name"] for i in picked], str(data.get("why") or "")[:200])
+    return picked
 
 
 def _repeat_labels(db: Session, mark, cfg: dict) -> set[str]:
@@ -170,6 +231,12 @@ def _ask_ai(job, cfg: dict, once: list[str], per_set: list[str], options: dict[s
         f"ONCE fields:\n{_spec(once)}\n\nPER-SET fields (one object per import item):\n{_spec(per_set)}\n\n"
         "Copy values exactly as printed (numbers without thousands separators, dates as "
         "DD/MM/YYYY). A value the document does not give is \"\". Never invent a value.\n"
+        "Exporters label their columns differently: first analyse the whole document, then work "
+        "out which column holds each value by its meaning and contents, not by its header words.\n"
+        "Leave nothing out and combine nothing: every import item row is its own set, even when "
+        "two rows look alike; never merge, skip, total, round or shorten a row or a value. One "
+        "export product split over several licences is one entry PER LICENCE, each with its own "
+        "licence values and its own import item sets.\n"
         + (f"\nAlso: {cfg['instructions']}\n" if cfg.get("instructions") else "")
         + "\n" + "\n\n".join(blob)
     )
@@ -184,8 +251,14 @@ def _ask_ai(job, cfg: dict, once: list[str], per_set: list[str], options: dict[s
     return [e for e in (entries or []) if isinstance(e, dict)]
 
 
+_FLOAT_NOISE = re.compile(r"^-?\d+\.\d{12,}$")
+
+
 def _snap(value, opts: list[str] | None) -> str:
     v = str(value or "").strip()
+    if _FLOAT_NOISE.match(v):
+        # An Excel cell's binary float (1.6772382000000001) - shown as Excel shows it (1.6772382).
+        v = f"{float(v):.15g}"
     if not v or not opts:
         return v
     if v in opts:
@@ -271,21 +344,40 @@ def run_for_job(db: Session, job, *, only_line: tuple[int, int] | None = None) -
             summary["skipped"] = f"nothing read from the {cfg['name']}"
             continue
 
-        def _entry_for(line: tuple[int, int]) -> dict | None:
+        def _entries_for(line: tuple[int, int]) -> list[dict]:
+            """Every entry for this line - one per licence when the line is split over several
+            (Amphenol 2026BG51P04514: 11 + 29 NOS on two licences). None are dropped."""
             if len(entries) == 1:
-                return entries[0]
-            for e in entries:
-                if str(e.get("invoice_item_no") or "").strip() == str(line[1]):
-                    return e
-            return None
+                return entries
+            mine = [e for e in entries if str(e.get("invoice_item_no") or "").strip() == str(line[1])]
+            if mine:
+                return mine
+            return entries if len(todo) == 1 else []
+
+        def _sets_of(e: dict) -> list[dict]:
+            # A per-set field the AI gave once for the entry (the licence number, when it repeats
+            # per set) goes into each of that entry's sets - so every set names its own licence.
+            top = e.get("fields") if isinstance(e.get("fields"), dict) else {}
+            sets = [s for s in (e.get("sets") or []) if isinstance(s, dict)] or [{}]
+            return [{lb: (s.get(lb) if str(s.get(lb) or "").strip() else top.get(lb)) for lb in per_set}
+                    for s in sets]
 
         note = f"From {cfg['name']}: " + ", ".join(s["name"] for s in sources)
         extra = {g: dict(v) for g, v in (job.line_extra_sets or {}).items()}
         for line in todo:
-            e = _entry_for(line)
-            if e is None:
+            mine = _entries_for(line)
+            if not mine:
                 continue
-            sets = [s for s in (e.get("sets") or []) if isinstance(s, dict)]
+            e = mine[0]
+            sets = [s for x in mine for s in _sets_of(x)] if per_set else []
+            if len(mine) > 1:
+                differ = [lb for lb in once
+                          if len({str((x.get("fields") or {}).get(lb) or "").strip() for x in mine}) > 1]
+                if differ:
+                    # Only one box per line for these - the template should repeat them per set.
+                    logger.warning("job %s line %s: %d %s entries differ in once-per-line %s - the "
+                                   "first entry's values are kept", job.reference, line[1], len(mine),
+                                   cfg["name"], differ)
             first = sets[0] if sets else {}
             vals = {lb: _snap((e.get("fields") or {}).get(lb), options.get(lb)) for lb in once}
             vals.update({lb: _snap(first.get(lb), options.get(lb)) for lb in per_set})
