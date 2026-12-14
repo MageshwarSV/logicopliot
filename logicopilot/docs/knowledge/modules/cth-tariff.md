@@ -51,6 +51,17 @@ The operator may change the suggestion; a typed or picked code must be in the ta
 (`check_correction`). No tick is needed - the suggestion goes as it is. **Submit is blocked only by a
 CTH outside the tariff** (`submit_problems`). The tariff search sits on the CTH box.
 
+**Apply CTH** (button in the Product Detail heading, next to Bulk Update PQU, since 14 Dec 2026)
+changes the CTH box of many products at once:
+- **Apply for all products** - one CTH on every product of the document.
+- **Apply for selected products** - every CTH used on the document once, with how many products
+  carry it, and a *New CTH* box beside it; every product with that CTH gets the new code (a blank
+  box keeps it). Products with no CTH yet are one row of their own.
+A new code must be 8 digits and, with the tariff switch on, an active tariff code - checked before
+anything is saved. It is saved exactly as a typed code (same server check; remembered as
+*Previous entry* only on a line the dump had nothing for, as when typed by hand); only the CTH box changes, never *Dump CTH Number*. The button shows only when the
+document's products have a CTH box (`ApplyCthModal.tsx`).
+
 On the product card the Document / Dump picker sits right under the main fields, next to the CTH
 box it fills, and above the card's group boxes (e.g. Item Details, Scheme Details).
 

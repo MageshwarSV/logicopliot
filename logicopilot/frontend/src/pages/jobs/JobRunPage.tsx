@@ -29,6 +29,7 @@ import * as jobsApi from "../../api/jobs";
 import { searchTariff, type TariffCode } from "../../api/customsTariff";
 import { CombinedDescriptionConfigModal } from "./CombinedDescriptionConfigModal";
 import { ProductQuantityUnitsModal } from "./ProductQuantityUnitsModal";
+import { ApplyCthModal, findCthField } from "./ApplyCthModal";
 import { useAuth } from "../../auth/useAuth";
 import type { ErpHelpItem, JobDetail, JobDocument, JobEvent, JobFieldValue } from "../../types/jobs";
 import { screenLayoutRef } from "../../types/jobs";
@@ -8523,6 +8524,13 @@ function ExtractionReview({
   // Apply All Product Units - bulk-set a per-row "unit" field (PCS/BOX/KG/...) across some or
   // all of this document's product lines at once. See ProductQuantityUnitsModal.
   const [unitsOpen, setUnitsOpen] = useState(false);
+  // Apply CTH - set the CTH box of all products, or change each CTH in use to another, at
+  // once. Offered only when this document's products have a CTH box. See ApplyCthModal.
+  const [cthOpen, setCthOpen] = useState(false);
+  const hasCthBox = useMemo(
+    () => [...lookedUpByRow.values()].some((cells) => !!findCthField(cells)),
+    [lookedUpByRow],
+  );
   // The key a Combined Description format is remembered under - the same field as the backend's
   // _CONSIGNEE_LABELS: the job's ERP party ("ERP Consignee Name" = the ERP importer on imports,
   // the ERP exporter on exports), never the document's own consignee wording.
@@ -9179,6 +9187,11 @@ function ExtractionReview({
                         >
                           🧩 Combined Description
                         </button>
+                        {hasCthBox && (
+                          <Button size="sm" variant="secondary" onClick={() => setCthOpen(true)}>
+                            Apply CTH
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -9652,6 +9665,13 @@ function ExtractionReview({
         open={unitsOpen}
         onClose={() => setUnitsOpen(false)}
         lineRows={lineRows}
+        onApplied={reload}
+      />
+      <ApplyCthModal
+        open={cthOpen}
+        onClose={() => setCthOpen(false)}
+        cthRows={lookedUpByRow}
+        tariffOn={Boolean(job.customs_tariff_on)}
         onApplied={reload}
       />
       {insurancePopup && (
