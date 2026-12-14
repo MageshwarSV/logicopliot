@@ -54,8 +54,11 @@ CTH outside the tariff** (`submit_problems`). The tariff search sits on the CTH 
 **Apply CTH** (button in the Product Detail heading, next to Bulk Update PQU, since 14 Dec 2026)
 changes the CTH box of many products at once:
 - **Apply for all products** - one CTH on every product of the document.
-- **Apply for selected products** - product number ranges, as in Bulk Update PQU: products 1-10
-  get one CTH, 11-20 another (the number on the *Product N* card; ranges may not overlap).
+- **Apply for selected products** - product number ranges, as in Bulk Update PQU (1-10, 11-20 -
+  the number on the *Product N* card; ranges may not overlap). Per range a dropdown: **Dump CTH**
+  or **Document CTH** - each product takes its own value from that box, like the card's Dump /
+  Document picker; a product with nothing there, or whose code is not in the tariff, keeps its
+  CTH and is named in the message - or **Type a CTH** for one code on the whole range.
 - **Change by CTH** - every CTH used on the document once, with how many products
   carry it, and a *New CTH* box beside it; every product with that CTH gets the new code (a blank
   box keeps it). Products with no CTH yet are one row of their own.

@@ -5,14 +5,15 @@ import { searchTariff } from "../../api/customsTariff";
 import type { JobFieldValue } from "../../types/jobs";
 import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Input";
+import { Input, Select } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
 import { DataTable } from "../../components/ui/DataTable";
 
 // Apply CTH (approved 14 Dec 2026): set the CTH box of many product lines at once.
 //   - Apply for all products: one CTH on every product of this document.
-//   - Apply for selected products: product number ranges (1-10 one CTH, 11-20 another), the
-//     same way Bulk Update PQU does it.
+//   - Apply for selected products: product number ranges (1-10, 11-20), the same way Bulk Update
+//     PQU does it; per range a dropdown - Dump CTH / Document CTH (each product takes its OWN
+//     value from that box, like the card's Dump / Document picker) or Type a CTH.
 //   - Change by CTH: every CTH used on this document once, with how many products carry it, and
 //     a "change to" box beside it - every product with that CTH gets the new one.
 // Writes go through correctFieldValue, the same save the CTH box itself uses, so the server's
@@ -26,6 +27,20 @@ const CTH_LENGTH = 8;
  *  search and the Dump / Document picker feed), never "Dump CTH Number". */
 export function findCthField(cells: JobFieldValue[]): JobFieldValue | undefined {
   return cells.find((fv) => (fv.label_name ?? "").trim().toUpperCase() === "CTH");
+}
+
+/** The line's own Dump CTH and Document CTH - the two sides of the Dump / Document picker that
+ *  feeds its CTH box (the picker's field names its pair and lists the CTH box among its sync
+ *  fields). Read the way the picker's own pick reads them (backend carry_across_rows). */
+function sourcesOf(cells: JobFieldValue[], cth: JobFieldValue): { dump: string; document: string } {
+  const primary = cells.find((fv) => fv.paired_custom_field_id
+    && !!cth.custom_field_id && (fv.sync_field_ids ?? []).includes(cth.custom_field_id));
+  if (!primary) return { dump: "", document: "" };
+  const other = cells.find((fv) => fv.custom_field_id === primary.paired_custom_field_id);
+  return {
+    dump: (primary.extracted_value || primary.corrected_value || "").trim(),
+    document: ((other?.corrected_value || other?.extracted_value) ?? "").trim(),
+  };
 }
 
 function shown(fv: JobFieldValue): string {
@@ -55,12 +70,16 @@ interface RangeRow {
   id: string;
   from: string;
   to: string;
+  /** dump / document = each product takes its own Dump CTH or Document CTH; typed = `cth`. */
+  source: "dump" | "document" | "typed";
   cth: string;
 }
 
 function newRangeRow(from = ""): RangeRow {
-  return { id: Math.random().toString(36).slice(2), from, to: "", cth: "" };
+  return { id: Math.random().toString(36).slice(2), from, to: "", source: "dump", cth: "" };
 }
+
+const SOURCE_NAME = { dump: "Dump CTH", document: "Document CTH", typed: "typed CTH" } as const;
 
 export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: Props) {
   const [mode, setMode] = useState<"choice" | "all" | "range" | "byCth">("choice");
@@ -75,8 +94,10 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
   const numbered = useMemo(
     () => [...cthRows.entries()]
       .sort(([a], [b]) => a - b)
-      .map(([n, cells]) => ({ n, fv: findCthField(cells) }))
-      .filter((r): r is { n: number; fv: JobFieldValue } => !!r.fv),
+      .flatMap(([n, cells]) => {
+        const fv = findCthField(cells);
+        return fv ? [{ n, fv, ...sourcesOf(cells, fv) }] : [];
+      }),
     [cthRows],
   );
   const boxes = useMemo(() => numbered.map((r) => r.fv), [numbered]);
@@ -116,27 +137,37 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
       : `${code} is not in the Indian Customs Tariff.`;
   }
 
-  async function runApply(updates: { id: string; value: string }[]) {
+  /** `picked`: a code taken from a product's own Dump / Document box that cannot be used only
+   *  leaves THAT product as it is (named in the message); a typed code that cannot be used
+   *  stops the whole apply before anything is saved. */
+  async function runApply(updates: { id: string; value: string; n?: number; picked?: boolean }[],
+                          opts: { note?: string } = {}) {
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
     let done = 0;
     try {
-      // Every new code is checked first, so a bad one stops the apply before anything is saved.
+      const bad = new Map<string, string>();
       for (const code of new Set(updates.map((u) => u.value))) {
         const problem = await problemWith(code);
-        if (problem) {
+        if (problem && updates.some((u) => u.value === code && !u.picked)) {
           setError(problem);
           return;
         }
+        if (problem) bad.set(code, problem);
       }
+      const skipped = updates.filter((u) => bad.has(u.value));
       for (const u of updates) {
+        if (bad.has(u.value)) continue;
         await jobsApi.correctFieldValue(u.id, u.value);
         done += 1;
       }
-      await onApplied();
+      if (done) await onApplied();
       setChangeTo({});
-      setSuccessMsg(`CTH changed on ${done} product${done === 1 ? "" : "s"}.`);
+      const notes = [opts.note,
+        skipped.length ? `Left as they were (code not usable): ${skipped.map((u) => `product ${u.n} - ${bad.get(u.value)}`).join("; ")}.` : ""]
+        .filter(Boolean).join(" ");
+      setSuccessMsg(`CTH changed on ${done} product${done === 1 ? "" : "s"}.${notes ? ` ${notes}` : ""}`);
     } catch (err) {
       const detail = axios.isAxiosError(err) ? (err.response?.data?.detail as string | undefined) : undefined;
       setError(`${detail ?? "Could not change the CTH."}${done ? ` ${done} product(s) were already changed.` : ""}`);
@@ -172,21 +203,21 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
   }
 
   async function applyRanges() {
-    const parsed: { from: number; to: number; cth: string }[] = [];
+    const parsed: { from: number; to: number; source: RangeRow["source"]; cth: string }[] = [];
     for (let i = 0; i < ranges.length; i++) {
       const r = ranges[i];
       if (!r.from.trim() && !r.to.trim() && !r.cth.trim()) continue;
       const from = Number(r.from);
       const to = Number(r.to);
-      if (!r.from.trim() || !r.to.trim() || !r.cth.trim()) {
-        setError(`Line ${i + 1}: fill in From, To and CTH, or remove the line.`);
+      if (!r.from.trim() || !r.to.trim() || (r.source === "typed" && !r.cth.trim())) {
+        setError(`Line ${i + 1}: fill in From, To${r.source === "typed" ? " and CTH" : ""}, or remove the line.`);
         return;
       }
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || from > to) {
         setError(`Line ${i + 1}: From and To are product numbers, From not greater than To.`);
         return;
       }
-      parsed.push({ from, to, cth: r.cth.trim() });
+      parsed.push({ from, to, source: r.source, cth: r.cth.trim() });
     }
     if (!parsed.length) {
       setError("Add at least one range.");
@@ -199,16 +230,25 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
         return;
       }
     }
-    const updates: { id: string; value: string }[] = [];
-    for (const { n, fv } of numbered) {
-      const hit = parsed.find((r) => n >= r.from && n <= r.to);
-      if (hit && shown(fv) !== hit.cth) updates.push({ id: fv.id, value: hit.cth });
+    const updates: { id: string; value: string; n: number; picked: boolean }[] = [];
+    const empty: string[] = [];
+    for (const p of numbered) {
+      const hit = parsed.find((r) => p.n >= r.from && p.n <= r.to);
+      if (!hit) continue;
+      // dump / document: this product's OWN box; nothing there = the product keeps its CTH
+      const value = hit.source === "typed" ? hit.cth : hit.source === "dump" ? p.dump : p.document;
+      if (!value) {
+        empty.push(`${p.n} (no ${SOURCE_NAME[hit.source]})`);
+        continue;
+      }
+      if (shown(p.fv) !== value) updates.push({ id: p.fv.id, value, n: p.n, picked: hit.source !== "typed" });
     }
+    const note = empty.length ? `Left as they were: product ${empty.join(", ")}.` : "";
     if (!updates.length) {
-      setError("No product in these ranges needs a change.");
+      setError(`No product in these ranges needs a change.${note ? ` ${note}` : ""}`);
       return;
     }
-    await runApply(updates);
+    await runApply(updates, { note });
   }
 
   async function applySelected() {
@@ -272,13 +312,25 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
               can't touch: use 1-10 then 11-20.
             </p>
             {ranges.map((r) => (
-              <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_auto]">
+              <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_2fr_auto]">
                 <Input label="From" id={`cth-from-${r.id}`} type="number" min={1} value={r.from}
                   onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
                 <Input label="To" id={`cth-to-n-${r.id}`} type="number" min={1} value={r.to}
                   onChange={(e) => updateRange(r.id, { to: e.target.value })} placeholder="10" />
-                <Input label="CTH" id={`cth-range-${r.id}`} value={r.cth} inputMode="numeric" maxLength={CTH_LENGTH}
-                  onChange={(e) => updateRange(r.id, { cth: e.target.value.replace(/\D/g, "") })} placeholder="e.g. 85177990" />
+                <Select label="Take CTH from" id={`cth-src-${r.id}`} value={r.source}
+                  onChange={(e) => updateRange(r.id, { source: e.target.value as RangeRow["source"] })}>
+                  <option value="dump">Dump CTH</option>
+                  <option value="document">Document CTH</option>
+                  <option value="typed">Type a CTH</option>
+                </Select>
+                {r.source === "typed" ? (
+                  <Input label="CTH" id={`cth-range-${r.id}`} value={r.cth} inputMode="numeric" maxLength={CTH_LENGTH}
+                    onChange={(e) => updateRange(r.id, { cth: e.target.value.replace(/\D/g, "") })} placeholder="e.g. 85177990" />
+                ) : (
+                  <p className="pb-2.5 text-xs text-slate-500">
+                    Each product takes its own {SOURCE_NAME[r.source]}.
+                  </p>
+                )}
                 <Button size="sm" variant="ghost" disabled={ranges.length === 1}
                   onClick={() => setRanges((arr) => arr.filter((x) => x.id !== r.id))}>
                   Remove
