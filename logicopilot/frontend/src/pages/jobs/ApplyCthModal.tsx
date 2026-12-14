@@ -11,8 +11,10 @@ import { DataTable } from "../../components/ui/DataTable";
 
 // Apply CTH (approved 14 Dec 2026): set the CTH box of many product lines at once.
 //   - Apply for all products: one CTH on every product of this document.
-//   - Apply for selected products: every CTH used on this document once, with how many products
-//     carry it, and a "change to" box beside it - every product with that CTH gets the new one.
+//   - Apply for selected products: product number ranges (1-10 one CTH, 11-20 another), the
+//     same way Bulk Update PQU does it.
+//   - Change by CTH: every CTH used on this document once, with how many products carry it, and
+//     a "change to" box beside it - every product with that CTH gets the new one.
 // Writes go through correctFieldValue, the same save the CTH box itself uses, so the server's
 // Indian Customs Tariff check (check_correction) and the "Previous entry" memory (only on a
 // line the dump had nothing for) apply as they do to a code typed by hand. Only the CTH answer box changes - "Dump CTH Number" keeps what
@@ -48,21 +50,36 @@ interface CthGroup {
   ids: string[];
 }
 
+/** One "products From-To get this CTH" line - same idea as Bulk Update PQU's ranges. */
+interface RangeRow {
+  id: string;
+  from: string;
+  to: string;
+  cth: string;
+}
+
+function newRangeRow(from = ""): RangeRow {
+  return { id: Math.random().toString(36).slice(2), from, to: "", cth: "" };
+}
+
 export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: Props) {
-  const [mode, setMode] = useState<"choice" | "all" | "selected">("choice");
+  const [mode, setMode] = useState<"choice" | "all" | "range" | "byCth">("choice");
   const [allValue, setAllValue] = useState("");
+  const [ranges, setRanges] = useState<RangeRow[]>([newRangeRow()]);
   const [changeTo, setChangeTo] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const boxes = useMemo(
+  // Each product's number (its "Product N" card) with its CTH box.
+  const numbered = useMemo(
     () => [...cthRows.entries()]
       .sort(([a], [b]) => a - b)
-      .map(([, cells]) => findCthField(cells))
-      .filter((fv): fv is JobFieldValue => !!fv),
+      .map(([n, cells]) => ({ n, fv: findCthField(cells) }))
+      .filter((r): r is { n: number; fv: JobFieldValue } => !!r.fv),
     [cthRows],
   );
+  const boxes = useMemo(() => numbered.map((r) => r.fv), [numbered]);
   // Each CTH on this document once, most-used first; products with no CTH yet form their own row.
   const groups = useMemo(() => {
     const by = new Map<string, string[]>();
@@ -78,6 +95,7 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
   function reset() {
     setMode("choice");
     setAllValue("");
+    setRanges([newRangeRow()]);
     setChangeTo({});
     setError(null);
     setSuccessMsg(null);
@@ -142,6 +160,57 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
     await runApply(updates);
   }
 
+  function updateRange(id: string, patch: Partial<RangeRow>) {
+    setRanges((arr) => arr.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  }
+  function addRange() {
+    // the next line starts right after the last one's To (1-10 -> 11)
+    setRanges((arr) => {
+      const lastTo = Number(arr[arr.length - 1]?.to);
+      return [...arr, newRangeRow(arr[arr.length - 1]?.to.trim() && Number.isFinite(lastTo) ? String(lastTo + 1) : "")];
+    });
+  }
+
+  async function applyRanges() {
+    const parsed: { from: number; to: number; cth: string }[] = [];
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i];
+      if (!r.from.trim() && !r.to.trim() && !r.cth.trim()) continue;
+      const from = Number(r.from);
+      const to = Number(r.to);
+      if (!r.from.trim() || !r.to.trim() || !r.cth.trim()) {
+        setError(`Line ${i + 1}: fill in From, To and CTH, or remove the line.`);
+        return;
+      }
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || from > to) {
+        setError(`Line ${i + 1}: From and To are product numbers, From not greater than To.`);
+        return;
+      }
+      parsed.push({ from, to, cth: r.cth.trim() });
+    }
+    if (!parsed.length) {
+      setError("Add at least one range.");
+      return;
+    }
+    const sorted = [...parsed].sort((a, b) => a.from - b.from);
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i].from <= sorted[i - 1].to) {
+        setError(`Ranges overlap: ${sorted[i - 1].from}-${sorted[i - 1].to} and ${sorted[i].from}-${sorted[i].to}.`);
+        return;
+      }
+    }
+    const updates: { id: string; value: string }[] = [];
+    for (const { n, fv } of numbered) {
+      const hit = parsed.find((r) => n >= r.from && n <= r.to);
+      if (hit && shown(fv) !== hit.cth) updates.push({ id: fv.id, value: hit.cth });
+    }
+    if (!updates.length) {
+      setError("No product in these ranges needs a change.");
+      return;
+    }
+    await runApply(updates);
+  }
+
   async function applySelected() {
     const updates: { id: string; value: string }[] = [];
     for (const g of groups) {
@@ -173,19 +242,54 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
         {successMsg && <p className="text-sm font-medium text-emerald-700">{successMsg}</p>}
 
         {mode === "choice" && (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Button variant="secondary" className="h-auto flex-col items-start gap-1 p-4 text-left"
               onClick={() => { setError(null); setSuccessMsg(null); setMode("all"); }}>
               <span className="font-medium text-slate-800">Apply for all products</span>
               <span className="text-xs font-normal text-slate-500">One CTH on every product.</span>
             </Button>
             <Button variant="secondary" className="h-auto flex-col items-start gap-1 p-4 text-left"
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("selected"); }}>
+              onClick={() => { setError(null); setSuccessMsg(null); setMode("range"); }}>
               <span className="font-medium text-slate-800">Apply for selected products</span>
+              <span className="text-xs font-normal text-slate-500">
+                By product number ranges (e.g. 1-10 one CTH, 11-20 another).
+              </span>
+            </Button>
+            <Button variant="secondary" className="h-auto flex-col items-start gap-1 p-4 text-left"
+              onClick={() => { setError(null); setSuccessMsg(null); setMode("byCth"); }}>
+              <span className="font-medium text-slate-800">Change by CTH</span>
               <span className="text-xs font-normal text-slate-500">
                 Each CTH in this document with its product count - change any of them.
               </span>
             </Button>
+          </div>
+        )}
+
+        {mode === "range" && (
+          <div className="flex flex-col gap-4">
+            <p className="text-xs text-slate-500">
+              From / To is the product's number - the same as on its "Product N" card. Ranges
+              can't touch: use 1-10 then 11-20.
+            </p>
+            {ranges.map((r) => (
+              <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_auto]">
+                <Input label="From" id={`cth-from-${r.id}`} type="number" min={1} value={r.from}
+                  onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
+                <Input label="To" id={`cth-to-n-${r.id}`} type="number" min={1} value={r.to}
+                  onChange={(e) => updateRange(r.id, { to: e.target.value })} placeholder="10" />
+                <Input label="CTH" id={`cth-range-${r.id}`} value={r.cth} inputMode="numeric" maxLength={CTH_LENGTH}
+                  onChange={(e) => updateRange(r.id, { cth: e.target.value.replace(/\D/g, "") })} placeholder="e.g. 85177990" />
+                <Button size="sm" variant="ghost" disabled={ranges.length === 1}
+                  onClick={() => setRanges((arr) => arr.filter((x) => x.id !== r.id))}>
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <Button variant="secondary" size="sm" onClick={addRange} className="self-start">+ Add range</Button>
+            <div className="flex justify-between gap-2 border-t border-slate-100 pt-4">
+              <Button variant="secondary" onClick={() => setMode("choice")} disabled={saving}>← Back</Button>
+              <Button onClick={applyRanges} isLoading={saving}>Apply</Button>
+            </div>
           </div>
         )}
 
@@ -200,7 +304,7 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
           </div>
         )}
 
-        {mode === "selected" && (
+        {mode === "byCth" && (
           <div className="flex flex-col gap-4">
             <DataTable<CthGroup>
               rows={groups}
