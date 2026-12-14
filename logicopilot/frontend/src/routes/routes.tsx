@@ -44,6 +44,7 @@ import { IrnPendingDetailPage } from "../pages/irn/IrnPendingDetailPage";
 import { CustomerListPage } from "../pages/tenant-admin/CustomerListPage";
 import { ZipPasswordsPage } from "../pages/tenant-admin/ZipPasswordsPage";
 import { CombinedDescriptionsPage } from "../pages/settings/CombinedDescriptionsPage";
+import { FixedValueSkillsSettingsPage } from "../pages/tenant-admin/FixedValueSkillsPage";
 import { PrintersPage } from "../pages/tenant-admin/PrintersPage";
 import { WhatsAppReportsPage } from "../pages/tenant-admin/WhatsAppReportsPage";
 import { JobOwnersPage } from "../pages/tenant-admin/JobOwnersPage";
@@ -473,6 +474,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["operator", "gk2", "manager", "tenant_admin"]}>
             <CombinedDescriptionsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/fixed-value-skills"
+        element={
+          <ProtectedRoute allowedRoles={["operator", "manager", "tenant_admin"]}>
+            <FixedValueSkillsSettingsPage />
           </ProtectedRoute>
         }
       />

@@ -4,7 +4,7 @@ category: modules
 module: skill-studio
 owner: Senthil
 status: draft
-summary: A fixed value skill puts one agreed value into a field, an item-line field, an ERP Excel column or an ERP-screen field for every job it covers. Suggestions come from the checklist comparisons. You can set it for all customers, a customer, a Shipment Type, Import or Export, a branch or a client. A Manager or Tenant Admin approves - live at once, no Cargora approval. The most specific skill wins, and an operator's correction always wins.
+summary: A fixed value skill puts one agreed value into a field, an item-line field, an ERP Excel column or an ERP-screen field for every job it covers. Suggestions come from the checklist comparisons. You can set it for all customers, a customer, a Shipment Type, Import or Export, a branch or a client. A Manager or Tenant Admin approves - live at once, no Cargora approval; an operator's saved skill is live at once. The most specific skill wins, and an operator's correction always wins.
 ---
 # Fixed value skills
 
@@ -16,7 +16,8 @@ on every job the skill covers, so nobody types it again.
 
 Find it in **Skills > Teach > Fixed value skills** (Tenant Admin and Manager; its *Suggestions* are
 **Skills > Skill Review > Suggestions**) and in **Skill Studio > Skills > Fixed value skills** (SaaS Admin, every customer).
-It moved there from Master Data on 13 Dec 2026; the old links open the new place. It works whether
+Operators find it under **Settings > Fixed value skills** in their own menu (also there for the Tenant
+Admin and Manager). It moved there from Master Data on 13 Dec 2026; the old links open the new place. It works whether
 or not the rest of Skills is switched on for the customer.
 
 ## Where a skill applies
@@ -67,7 +68,11 @@ Every picker is **type to search**: Branch, Client (with its job count), Field a
 1. A Tenant Admin or Manager creates the skill (or makes it from a checklist suggestion), then
    approves it. **The skill is live at once.** There is no Cargora approval after it (removed
    13 Dec 2026).
-2. The SaaS Admin can still stop any skill. Once the SaaS Admin has stopped a skill, the customer
+2. An **operator** (Settings > Fixed value skills, 14 Dec 2026) adds and changes skills for their
+   company and approves drafts: what an operator saves is **live at once** (no draft step). Operators
+   can stop a skill; delete, the Excel upload, moving old skills and hiding suggestions stay with the
+   Tenant Admin and Manager. The History shows who created and approved each skill.
+3. The SaaS Admin can still stop any skill. Once the SaaS Admin has stopped a skill, the customer
    cannot edit it or approve it again.
 
 ## Delete

@@ -19,10 +19,14 @@ from app.core import fixed_value_skills as fvs
 from app.core.deps import get_db, require_role
 from app.models.fixed_value_skill import FixedValueSkill, FixedValueSkillChange, FixedValueSkillHide, FixedValueSkillUse
 from app.models.template_group import TemplateGroup
-from app.models.user import MANAGER, SUPER_ADMIN, TENANT_ADMIN, User
+from app.models.user import MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/fixed-value-skills", tags=["fixed-value-skills"])
 _any = require_role(TENANT_ADMIN, MANAGER, SUPER_ADMIN)
+# Operators (GK1) too, from their Settings menu (14 Dec 2026): they see their company's skills and add,
+# change and stop them - what an operator saves is approved at once (live). Delete, the Excel upload and
+# moving old skills stay with the Tenant Admin / Manager.
+_ops = require_role(TENANT_ADMIN, MANAGER, SUPER_ADMIN, OPERATOR)
 _sa = require_role(SUPER_ADMIN)
 
 MODE_WORDS = {"always": "Always", "if_empty": "Only if empty"}
@@ -75,7 +79,7 @@ def _groups(db: Session, tenant_id: str | None) -> dict:
 
 @router.get("")
 def list_skills(tenant_id: str | None = None, review: str | None = None, db: Session = Depends(get_db),
-                user: User = Depends(_any)) -> dict:
+                user: User = Depends(_ops)) -> dict:
     """The customer's skills plus the trade-level ones that reach it. SaaS Admin without a customer:
     every skill (review="pending" = waiting for the final approval)."""
     q = db.query(FixedValueSkill)
@@ -107,7 +111,7 @@ def list_skills(tenant_id: str | None = None, review: str | None = None, db: Ses
 
 @router.get("/choices")
 def choices(tenant_id: str | None = None, group_id: str | None = None, db: Session = Depends(get_db),
-            user: User = Depends(_any)) -> dict:
+            user: User = Depends(_ops)) -> dict:
     """What can be picked: the customer's templates (Shipment Types), and for the chosen one its
     fields (by screen tab), its Excel columns and the branches seen on its jobs."""
     tid = _tenant(user, tenant_id)
@@ -127,7 +131,7 @@ def choices(tenant_id: str | None = None, group_id: str | None = None, db: Sessi
 
 @router.get("/clients")
 def clients(tenant_id: str | None = None, group_id: str | None = None, q: str = "", db: Session = Depends(get_db),
-            user: User = Depends(_any)) -> list[dict]:
+            user: User = Depends(_ops)) -> list[dict]:
     """The customer's clients (importers / exporters) on its jobs, for the picker."""
     from app.core.skill_party import clients as _clients
 
@@ -176,7 +180,7 @@ def _check(db: Session, user: User, data: dict, tenant_id: str | None) -> None:
 
 
 @router.post("")
-def create(body: SkillBody, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+def create(body: SkillBody, db: Session = Depends(get_db), user: User = Depends(_ops)) -> dict:
     tid = _tenant(user, body.tenant_id)
     try:
         data = fvs.clean(body.model_dump())
@@ -188,7 +192,7 @@ def create(body: SkillBody, db: Session = Depends(get_db), user: User = Depends(
     db.flush()
     fvs.record(db, s, "created", user)
     changed = 0
-    if body.approve:
+    if body.approve or user.role == OPERATOR:
         _approve(db, s, user)
         fvs.record(db, s, "approved", user)
         db.flush()
@@ -198,7 +202,7 @@ def create(body: SkillBody, db: Session = Depends(get_db), user: User = Depends(
 
 
 @router.put("/{skill_id}")
-def edit(skill_id: str, body: SkillBody, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+def edit(skill_id: str, body: SkillBody, db: Session = Depends(get_db), user: User = Depends(_ops)) -> dict:
     """Change a skill. A live one stays live with the new value (the person changing it can approve)
     and goes back to the SaaS Admin for the final approval."""
     s = _skill(db, user, skill_id)
@@ -212,7 +216,7 @@ def edit(skill_id: str, body: SkillBody, db: Session = Depends(get_db), user: Us
     before = fvs.snapshot(s)
     for k, v in data.items():
         setattr(s, k, v)
-    if s.status == "live" or body.approve:
+    if s.status == "live" or body.approve or user.role == OPERATOR:
         _approve(db, s, user)
     fvs.record(db, s, "edited", user, before)
     db.flush()
@@ -226,7 +230,7 @@ class ActionBody(BaseModel):
 
 
 @router.post("/{skill_id}/approve")
-def approve(skill_id: str, body: ActionBody | None = None, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+def approve(skill_id: str, body: ActionBody | None = None, db: Session = Depends(get_db), user: User = Depends(_ops)) -> dict:
     s = _skill(db, user, skill_id)
     if s.review == "stopped" and user.role != SUPER_ADMIN:
         raise HTTPException(status_code=400, detail="Cargora stopped this skill - ask Cargora to look at it again.")
@@ -240,7 +244,7 @@ def approve(skill_id: str, body: ActionBody | None = None, db: Session = Depends
 
 
 @router.post("/{skill_id}/stop")
-def stop(skill_id: str, body: ActionBody | None = None, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+def stop(skill_id: str, body: ActionBody | None = None, db: Session = Depends(get_db), user: User = Depends(_ops)) -> dict:
     """Stops at once; unsent jobs get back the value the skill replaced. The SaaS Admin stopping a
     customer's skill is its final decision."""
     s = _skill(db, user, skill_id)
@@ -329,7 +333,7 @@ def set_aside(rule_id: str, db: Session = Depends(get_db), user: User = Depends(
 
 
 @router.get("/suggestions")
-def list_suggestions(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_any)) -> dict:
+def list_suggestions(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_ops)) -> dict:
     """Values people keep putting in by hand for one client - on the job screen, in the ERP after sending,
     or on checklists - offered as ready-made skills (app/core/fixed_value_skills.suggestions)."""
     tid = _tenant(user, tenant_id)
@@ -359,7 +363,7 @@ def hide_suggestion(body: HideBody, db: Session = Depends(get_db), user: User = 
 
 
 @router.get("/{skill_id}/history")
-def history(skill_id: str, db: Session = Depends(get_db), user: User = Depends(_any)) -> list[dict]:
+def history(skill_id: str, db: Session = Depends(get_db), user: User = Depends(_ops)) -> list[dict]:
     s = _skill(db, user, skill_id)
     return [{"action": c.action, "by": c.by_name, "role": c.by_role, "at": c.created_at.isoformat(),
              "before": c.before, "after": c.after, "note": c.note}
@@ -374,7 +378,7 @@ HEADERS = ["Shipment Type (template)", "Import / Export", "Branch", "Client", "G
 
 
 @router.get("/export")
-def export(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_any)):
+def export(tenant_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(_ops)):
     """Every skill of the customer as an Excel sheet - the same columns the upload reads."""
     from openpyxl import Workbook
 

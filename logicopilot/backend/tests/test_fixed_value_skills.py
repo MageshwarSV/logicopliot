@@ -10,7 +10,7 @@ from app.models.custom_field import CustomField
 from app.models.fixed_value_skill import FixedValueSkill, FixedValueSkillChange
 from app.models.job import Job, JobFieldValue
 from app.models.template_group import TemplateGroup
-from app.models.user import MANAGER, SUPER_ADMIN, TENANT_ADMIN
+from app.models.user import GK2, MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN
 from tests.conftest import login, make_tenant, make_user
 
 INS = "insurance_percentage"
@@ -402,3 +402,42 @@ def test_a_live_taught_skill_moves_here_and_stays_live_a_stopped_one_comes_over_
     assert client.get("/api/v1/fixed-value-skills/to-move").json()["skills"] == []
     listed = client.get("/api/v1/fixed-value-skills").json()["skills"]
     assert [x["last_used_at"] is not None for x in listed if x["value"] == "0.0115"] == [True]
+
+
+def test_an_operator_creates_and_changes_live_at_once_but_cannot_delete_or_upload(client, db_session):
+    """Operators (GK1) from their Settings menu (14 Dec 2026): what they save is live at once; delete, the Excel
+    upload and the other company's skills are not theirs."""
+    db = db_session
+    tenant, group = _world(db)
+    job = _job(db, tenant, group, "J1", "Nokia", "BLR")
+    make_user(db, role=TENANT_ADMIN, tenant=tenant, email="ta-op@example.com")     # needed to log in, as above
+    make_user(db, role=OPERATOR, tenant=tenant, email="op@example.com", full_name="Operator O")
+    login(client, "op@example.com")
+    assert client.get("/api/v1/fixed-value-skills").status_code == 200
+    assert client.get("/api/v1/fixed-value-skills/choices", params={"group_id": group.id}).status_code == 200
+    # approve not asked for: an operator's save is live anyway
+    r = client.post("/api/v1/fixed-value-skills", json={
+        "group_id": group.id, "client": "Nokia", "field": INS, "field_display": "Insurance Rate (%)", "value": "0.03"})
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    db.expire_all()
+    s = db.get(FixedValueSkill, sid)
+    assert (s.status, s.approved_by_name, s.created_by_name) == ("live", "Operator O", "Operator O")
+    assert _ins(db, job).value == "0.03"
+    # a draft someone else left: the operator's change makes it live
+    d = _skill(db, tenant, group, value="0.05", live=False, client="Hyundai")
+    assert client.put(f"/api/v1/fixed-value-skills/{d.id}", json={
+        "group_id": group.id, "client": "Hyundai", "field": INS, "value": "0.06"}).status_code == 200
+    db.expire_all()
+    assert db.get(FixedValueSkill, d.id).status == "live"
+    assert client.post(f"/api/v1/fixed-value-skills/{sid}/stop").status_code == 200
+    assert client.delete(f"/api/v1/fixed-value-skills/{sid}").status_code == 403
+    assert client.post("/api/v1/fixed-value-skills/import", files={"file": ("x.xlsx", b"x")}).status_code == 403
+    assert client.get("/api/v1/fixed-value-skills/to-move").status_code == 403
+    other = make_tenant(db, name="Other company")
+    theirs = _skill(db, other, value="9")
+    assert client.put(f"/api/v1/fixed-value-skills/{theirs.id}", json={"field": INS, "value": "1"}).status_code == 404
+    # GK2 is not given this
+    make_user(db, role=GK2, tenant=tenant, email="gk2@example.com")
+    login(client, "gk2@example.com")
+    assert client.get("/api/v1/fixed-value-skills").status_code == 403
