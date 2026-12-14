@@ -90,7 +90,10 @@ const COMPANY = "AXIORA LABS AI (OPC) PRIVATE LIMITED";
 const EMAIL = "sales@axioralabs.ai";
 // The office - also in index.html's structured data and the footers of why-cargora.html and 4s.html.
 const ADDRESS = ["Workvilla, 110/1 Arcade Centre", "Mahatma Gandhi Road, Nungambakkam", "Chennai 600034"];
-const REGISTERED_OFFICE = ["AXIORA LABS AI (OPC) PRIVATE LIMITED", "N No.105, O No.51, Armenian Street,", "George Town, Mannady,", "Chennai, Tamil Nadu 600001"];
+const REGISTERED_OFFICE = ["N No.105, O No.51, Armenian Street,", "George Town, Mannady,", "Chennai, Tamil Nadu 600001"];
+const GSTIN = "33ABGCA3833P1ZF";
+const NOTIFY_PHONE = "+91 99442 72404";
+const NOTIFY_LINK = "tel:+919944272404";
 
 const CORE_ROWS: Row[] = [
   [Mail, "Pre-alert email", "Manually check emails", "AI automatically receives emails"],
@@ -922,15 +925,16 @@ export function HomePage() {
         </div>
       </section>
 
-      <footer className="border-t border-slate-200">
-        <div className="mx-auto grid max-w-[96rem] gap-8 px-5 py-12 sm:grid-cols-[2fr_1fr_1fr]">
+      <footer className="border-t border-slate-200 bg-slate-50">
+        <div className="mx-auto grid max-w-[96rem] gap-10 px-5 py-14 sm:grid-cols-2 lg:grid-cols-[1.4fr_0.8fr_1.1fr_1.1fr]">
           <div>
             <a href="/" aria-label="Cargora AI home" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex"><BrandLogo size={40} /></a>
-            <p className="mt-3 max-w-sm text-sm text-slate-500">Cargora AI, an AI Customs Clearance Workforce by {COMPANY}.</p>
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-slate-500">Cargora AI, an AI Customs Clearance Workforce by {COMPANY}.</p>
+            <a href="https://cargora.axioralabs.ai/" className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:text-brand-800"><Globe className="h-4 w-4" /> cargora.axioralabs.ai</a>
           </div>
           <div className="text-sm">
-            <p className="font-semibold text-ink">Product</p>
-            <ul className="mt-3 space-y-2 text-slate-500">
+            <p className="text-xs font-semibold uppercase tracking-wider text-ink">Product</p>
+            <ul className="mt-4 space-y-2.5 text-slate-500">
               <li><a href="#compare" className="hover:text-brand-700">How It Works</a></li>
               <li><a href="#skills" className="hover:text-brand-700">Cargora AI Skills</a></li>
               <li><a href="#pricing" className="hover:text-brand-700">Pricing</a></li>
@@ -939,23 +943,38 @@ export function HomePage() {
             </ul>
           </div>
           <div className="text-sm">
-            <p className="font-semibold text-ink">Contact</p>
-            <ul className="mt-3 space-y-2 text-slate-500">
-              <li><a href={PHONE_LINK} className="hover:text-brand-700">Call {PHONE}</a></li>
-              <li><a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="hover:text-brand-700">WhatsApp {PHONE}</a></li>
-              <li className="flex gap-1.5"><MessageCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>Cargora AI notifications come from <a href="tel:+919944272404" className="whitespace-nowrap font-medium text-slate-600 hover:text-brand-700">+91 99442 72404</a></span></li>
-              <li><a href={`mailto:${EMAIL}`} className="inline-flex items-center gap-1.5 hover:text-brand-700"><Mail className="h-3.5 w-3.5" /> {EMAIL}</a></li>
-              <li><address className="flex gap-1.5 not-italic"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>{ADDRESS.map((l) => <span key={l} className="block">{l}</span>)}</span></address></li>
-              <li><address className="flex gap-1.5 not-italic"><Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>
-                <span className="block font-medium text-slate-600">Registered office</span>
-                {REGISTERED_OFFICE.map((l) => <span key={l} className="block">{l}</span>)}
-              </span></address></li>
-              <li><a href="https://cargora.axioralabs.ai/" className="inline-flex items-center gap-1.5 hover:text-brand-700"><Globe className="h-3.5 w-3.5" /> cargora.axioralabs.ai</a></li>
-              <li><a href="/login" className="hover:text-brand-700">Login</a></li>
+            <p className="text-xs font-semibold uppercase tracking-wider text-ink">Contact</p>
+            <ul className="mt-4 space-y-3 text-slate-500">
+              <li><a href={PHONE_LINK} className="inline-flex items-center gap-2 hover:text-brand-700"><Phone className="h-4 w-4 shrink-0" /> Call {PHONE}</a></li>
+              <li><a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 hover:text-brand-700"><MessageCircle className="h-4 w-4 shrink-0" /> WhatsApp {PHONE}</a></li>
+              <li><a href={`mailto:${EMAIL}`} className="inline-flex items-center gap-2 hover:text-brand-700"><Mail className="h-4 w-4 shrink-0" /> {EMAIL}</a></li>
+              <li><address className="flex gap-2 not-italic"><MapPin className="mt-0.5 h-4 w-4 shrink-0" /><span>{ADDRESS.map((l) => <span key={l} className="block">{l}</span>)}</span></address></li>
+              <li className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs leading-relaxed">
+                Cargora AI notifications come from <a href={NOTIFY_LINK} className="whitespace-nowrap font-semibold text-ink hover:text-brand-700">{NOTIFY_PHONE}</a>
+              </li>
             </ul>
           </div>
+          <div className="text-sm">
+            <p className="text-xs font-semibold uppercase tracking-wider text-ink">Company</p>
+            <div className="mt-4 space-y-3 text-slate-500">
+              <p className="font-medium text-slate-700">{COMPANY}</p>
+              <p className="inline-flex items-center gap-2"><FileText className="h-4 w-4 shrink-0" /> GSTIN: <span className="font-mono font-medium text-slate-700">{GSTIN}</span></p>
+              <address className="flex gap-2 not-italic"><Building2 className="mt-0.5 h-4 w-4 shrink-0" /><span>
+                <span className="block font-medium text-slate-600">Registered office</span>
+                {REGISTERED_OFFICE.map((l) => <span key={l} className="block">{l}</span>)}
+              </span></address>
+            </div>
+          </div>
         </div>
-        <p className="border-t border-slate-200 py-5 text-center text-xs text-slate-400">© {new Date().getFullYear()} {COMPANY}. All rights reserved.</p>
+        <div className="border-t border-slate-200">
+          <div className="mx-auto flex max-w-[96rem] flex-col items-center justify-between gap-2 px-5 py-5 text-xs text-slate-400 sm:flex-row">
+            <p>© {new Date().getFullYear()} {COMPANY}. All rights reserved.</p>
+            <p className="flex items-center gap-4">
+              <span>GSTIN {GSTIN}</span>
+              <a href="/login" className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-brand-700"><LogIn className="h-3.5 w-3.5" /> Login</a>
+            </p>
+          </div>
+        </div>
       </footer>
     </div>
   );
