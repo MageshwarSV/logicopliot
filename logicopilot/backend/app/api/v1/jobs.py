@@ -9383,6 +9383,9 @@ def _classify_and_place_files(
                 # step already turns several same-key claims sharing a number into one document
                 # correctly; it only needs to be handed more than one claim in the first place.
                 sub_page_groups = [claim_pages]
+                # Whether the numbers for these pages had to be read off the page IMAGES.
+                # Set below; needed again when each group is named, further down.
+                filled_from_images = False
                 if doc_type in doc_sets.GROUPABLE_DOC_TYPES and len(claim_pages) > 1:
                     page_texts = {
                         p: item["kept_pages"][p - 1] for p in claim_pages
@@ -9425,11 +9428,20 @@ def _classify_and_place_files(
                             item["kept_pages"][p - 1] for p in pages
                             if 1 <= p <= len(item["kept_pages"]))
                         kept_toks = item.get("kept_tokens") or []
+                        # ...and NOT off the tokens when the images are what could read these
+                        # pages. Splitting them apart is only half of it: each group is named
+                        # here, and documents sharing a name are grouped into one. Reading the
+                        # name off the same broken OCR gave three invoices the same number and
+                        # merged them back into one 6-page document (EFFF88-FIX-29473 on SIT:
+                        # 5 invoice documents where there should be 7, and two invoices with no
+                        # document at all). item["kept_pages"] already holds what the images
+                        # read - "Invoice No: <number>" - so the text path answers correctly.
                         number = next(
                             (n for n in (
                                 doc_sets.page_invoice_number(
                                     doc_type, item["kept_pages"][p - 1],
-                                    kept_toks[p - 1] if p - 1 < len(kept_toks) else None)
+                                    None if filled_from_images
+                                    else (kept_toks[p - 1] if p - 1 < len(kept_toks) else None))
                                 for p in pages if 1 <= p <= len(item["kept_pages"]))
                              if n), None,
                         ) or doc_sets.extract_invoice_number_from_text(doc_type, page_text)

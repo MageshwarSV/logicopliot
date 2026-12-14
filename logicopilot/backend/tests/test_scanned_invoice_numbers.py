@@ -165,3 +165,24 @@ def test_every_split_call_site_drops_the_tokens_once_the_images_have_answered():
             assert ("page_tokens = None" in before
                     or "texts, tokens = filled, None" in before), (
                 "%s: a split that can still be overridden by the tokens" % module.__name__)
+
+
+def test_naming_a_split_group_does_not_consult_the_tokens_either():
+    """Splitting the pages apart is only half of it.
+
+    Each group is then given its own invoice number, and documents sharing a number are
+    grouped into ONE. That read passed the tokens as well, so the same broken OCR named the
+    groups, several came out with the same number, and three invoices were merged back into a
+    single 6-page document - EFFF88-FIX-29473 on SIT gave 5 invoice documents where there
+    should have been 7, with invoices 525 and 527 having no document at all.
+    """
+    import pathlib
+
+    from app.api.v1 import jobs
+
+    src = pathlib.Path(jobs.__file__).read_text(encoding="utf-8")
+    at = src.index("pending.append({\"item\": item, \"claim\": sub_claim")
+    naming = src[max(0, at - 1600):at]
+    assert "page_invoice_number(" in naming, "the group-naming read moved - check this test"
+    assert "None if filled_from_images" in naming, (
+        "a split group is still named off the tokens that could not read these pages")
