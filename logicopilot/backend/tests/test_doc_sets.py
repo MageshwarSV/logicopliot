@@ -407,3 +407,38 @@ def test_it_never_invents_and_never_guesses():
     assert fix("AB1234", "AB1235 and AB1239") == "AB1234"  # two candidates: leave it alone
     assert fix("DEC112027", "invoice DEC112026 receipt date") == "DEC112027"  # a date is not it
 
+
+def test_a_dropped_character_is_restored_from_the_page():
+    """One supplier's ten-digit numbers keep losing a digit: MAA/AI/38066 read 182957177 for
+    1182957177, MAA/AI/38011 read 118295348 for 1182953348. The old check could never see it -
+    a truncated number is always a SUBSTRING of the full one, so searching the page text for
+    the value always said "yes, it is printed". Whole words, not substrings."""
+    from app.core.doc_sets import corrected_invoice_number as fix
+
+    assert fix("182957177", "Tax Invoice 1182957177 Invoice Date 10.12.2026") == "1182957177"
+    assert fix("118295348", "Invoice No 1182953348 dated 02 Dec 2026") == "1182953348"
+    # the full number, printed as its own word, is left exactly as it is
+    assert fix("1182957177", "Tax Invoice 1182957177 Date 10.12.2026") == "1182957177"
+
+
+def test_a_shorter_candidate_is_never_taken():
+    """Every shorter candidate found on a real document was the wrong value. MAA/AI/37538's
+    CH20262287 would have become CH2026228, and MAA/AI/37967's six real invoice numbers
+    121016524-121016530 would have become 1210/65xx - something else printed on the page.
+    The model losing a character is a mistake we can put right; the model reading MORE than a
+    word on the page is not evidence of one."""
+    from app.core.doc_sets import corrected_invoice_number as fix
+
+    assert fix("CH20262287", "ref CH2026228 and other text") == "CH20262287"
+    assert fix("121016529", "see 1210/6529 on this page") == "121016529"
+
+
+def test_a_same_length_swap_must_be_a_look_alike():
+    """MAA/SE/04024 would otherwise have had EXP14-2627-00371 rewritten to EXPt4-2627-00371 -
+    a 1 swapped for a t, which no reader confuses."""
+    from app.core.doc_sets import corrected_invoice_number as fix
+
+    assert fix("EXP14-2627-00371", "EXPt4-2627-00371 printed here") == "EXP14-2627-00371"
+    # an L read as a 1 IS a look-alike, and is corrected
+    assert fix("S26110001", "Invoice No: S261L0001 Date: 11-Nov-2026") == "S261L0001"
+

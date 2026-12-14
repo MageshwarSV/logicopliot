@@ -77,12 +77,20 @@ live.
    three pages - so three invoices (RAP-E-NOL26063-D, -E, -F) stayed one document.
 
    The model's own answer is checked against the document too. If the invoice number it gives
-   is **nowhere in that document's text** and exactly **one** word in it is a single character
-   away, that word is taken instead: JOB-876A95 answered `S26110001` for a page printing
-   `S261L0001`, an L read as a 1. It never searches for a number, never overrules one that is
-   really printed, and does nothing on a scanned page with no text (where `same_number`'s
-   look-alike rule covers the same misreading instead). Across 351 real invoice documents with
-   text, one value changes.
+   is **not printed on that document as a word of its own**, and exactly **one** word in it is
+   a single character away, that word is taken instead. Two shapes count, and no others:
+   a **lost character** (`182957177` for `1182957177`, `118295348` for `1182953348` - one
+   supplier's ten-digit numbers lose a digit again and again) and a **look-alike swap**
+   (`S26110001` for `S261L0001`, an L read as a 1).
+
+   Whole words, never substrings: a truncated number is always a substring of the full one, so
+   a substring test can never notice a dropped character. A **shorter** candidate is never
+   taken - checked against real documents, every one was the wrong value (`CH20262287` would
+   have become `CH2026228`, and six real invoice numbers `121016524`-`121016530` would have
+   become `1210/65xx`). It never searches for a number, never overrules one that is really
+   printed, refuses to choose when two candidates fit, and does nothing on a scanned page with
+   no text - where `same_number`'s look-alike rule covers the same misreading instead. Across
+   482 real invoice documents with text, eight values change.
 8. **Line fallback.** A blank per-product value (for example, origin country) can be filled from
    another document's table, matched on the **part number**, never on row position
    (`line_fallback.py`).
