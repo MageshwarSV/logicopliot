@@ -69,6 +69,12 @@ live.
    `RAP-E-NOL26063-C` and `-G`, because suppliers number one shipment's invoices as a letter
    series (960 such pairs across 120 days of production). Merging either folds one invoice's
    product lines onto the other's in the ERP.
+
+   The number is read off the page **layout** first (the label and the value printed under it)
+   and off the flat text second. A layout reading that is really a **date** is thrown away:
+   MAA/AI/37997 prints "180 DAYS NET FROM INVOICE RECEIPT DATE" in its payment terms, the
+   reader took that sentence's "INVOICE" for the label, and answered with the date on all
+   three pages - so three invoices (RAP-E-NOL26063-D, -E, -F) stayed one document.
 8. **Line fallback.** A blank per-product value (for example, origin country) can be filled from
    another document's table, matched on the **part number**, never on row position
    (`line_fallback.py`).
