@@ -27,6 +27,8 @@ automatically, so every one becomes a job.
    pre-alerts) takes the type **Several (each rule says where)**: each of its rules names the Cargora mailbox
    it forwards to (any of the customer's mailboxes that has a template). Put the narrow rule first (e.g. Sea:
    ALERT + LCL / FCL / HBL / MBL / B/L), then the wide one (Air: every other pre-alert) - the first match wins.
+   The list can be filtered by **Customer**, by **Forward to** (the Cargora mailbox the active rules copy into,
+   or "Not forwarding" for a mailbox with no active rule) and by a search on name, address or customer.
    A source can have a **Name** (e.g. "Nokia Air Import pre-alerts"), given in the Add dialog and changed
    on its Configuration tab; the list and the mailbox's page show it above the address, and the search
    finds it. Renaming never changes the approval or the mode.

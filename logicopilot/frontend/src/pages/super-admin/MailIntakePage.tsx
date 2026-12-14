@@ -124,6 +124,8 @@ export function MailIntakePage() {
   const [loaded, setLoaded] = useState(false);
   const selectedId = sourceId ?? null;
   const [search, setSearch] = useState("");
+  // the list's "Forward to" filter: a Cargora mailbox, or "-" = forwards nowhere yet (14 Dec 2026)
+  const [fwdFilter, setFwdFilter] = useState("");
   const [tab, setTab] = useState("config");
   const [rules, setRules] = useState<api.IntakeRule[]>([]);
   const [log, setLog] = useState<api.IntakeLog[]>([]);
@@ -162,7 +164,11 @@ export function MailIntakePage() {
   const addDestinations = destinations.filter((d) => d.tenant_id === addTenantId && !!addType
     && (addType === api.SEVERAL ? !!d.shipment_type : d.shipment_type === addType));
   const visibleSources = sources.filter((s) => (!tenantId || s.tenant_id === tenantId)
+    && (!fwdFilter || (fwdFilter === "-" ? !s.forward_to.length : s.forward_to.includes(fwdFilter)))
     && (!search.trim() || `${s.name} ${s.email} ${s.tenant_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
+  // the Cargora mailboxes the listed customer's mailboxes forward to, for the filter
+  const forwardChoices = Array.from(new Set(sources.filter((s) => !tenantId || s.tenant_id === tenantId)
+    .flatMap((s) => s.forward_to))).sort();
 
   // every customer's mailboxes; the details tab finds its own mailbox in it
   const loadSources = useCallback(async () => {
@@ -436,6 +442,13 @@ export function MailIntakePage() {
                 <Select label="Customer" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
                   <option value="">All customers</option>
                   {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </Select>
+              </div>
+              <div className="w-72">
+                <Select label="Forward to" value={fwdFilter} onChange={(e) => setFwdFilter(e.target.value)}>
+                  <option value="">All</option>
+                  {forwardChoices.map((f) => <option key={f} value={f}>{f}</option>)}
+                  <option value="-">Not forwarding (no active rule)</option>
                 </Select>
               </div>
               <div className="relative w-72">
