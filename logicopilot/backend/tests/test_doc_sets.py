@@ -372,3 +372,38 @@ def test_three_invoices_on_three_pages_are_split_when_the_text_can_read_them():
              3: "Invoice No: RAP-E-NOL26063-F"}
     assert split_claim_pages_by_invoice_number("Invoice", pages) == [[1], [2], [3]]
 
+
+# ------------------------------- correcting the number against what the page prints
+
+def test_a_misread_number_is_corrected_from_the_page():
+    """JOB-876A95 (production, 14 Dec 2026): the model answered S26110001 for a page printing
+    S261L0001 - an L taken for a 1. JOB-16C78F: SIPE/26-27/136 for SJPE/26-27/136."""
+    from app.core.doc_sets import corrected_invoice_number as fix
+
+    page = "COMMERCIAL INVOICE   Invoice No: S261L0001   Date: 11-Nov-2026"
+    assert fix("S26110001", page) == "S261L0001"
+    page4 = ("PAGE 2 OF 4 Exporter: Invoice No. & Date SRI JAYA PRABHA EXPORTS "
+             "SJPE/26-27/136 DT.09.12.2026")
+    assert fix("SIPE/26-27/136", page4) == "SJPE/26-27/136"
+
+
+def test_a_number_that_is_really_printed_is_never_touched():
+    from app.core.doc_sets import corrected_invoice_number as fix
+
+    page = "COMMERCIAL INVOICE   Invoice No: S261L0001   Date: 11-Nov-2026"
+    assert fix("S261L0001", page) == "S261L0001"
+    # punctuation differences are not a misreading
+    assert fix("S261-L0001", page) == "S261-L0001"
+
+
+def test_it_never_invents_and_never_guesses():
+    """It only checks the answer the model already gave. No text, a short number, or more than
+    one candidate, and the value is handed back exactly as it came."""
+    from app.core.doc_sets import corrected_invoice_number as fix
+
+    assert fix("S26110001", "") == "S26110001"           # scanned page: nothing to check
+    assert fix("S26110001", None) == "S26110001"
+    assert fix("1234", "1235 printed here") == "1234"    # too short to judge
+    assert fix("AB1234", "AB1235 and AB1239") == "AB1234"  # two candidates: leave it alone
+    assert fix("DEC112027", "invoice DEC112026 receipt date") == "DEC112027"  # a date is not it
+

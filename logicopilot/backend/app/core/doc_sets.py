@@ -66,6 +66,43 @@ def normalise_key(value: str | None) -> str:
     return re.sub(r"[^A-Z0-9]+", "", (value or "").upper())
 
 
+_WORD_ON_PAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9/\-]{3,29}")
+
+
+def corrected_invoice_number(value: str | None, page_text: str | None) -> str | None:
+    """The invoice number as the DOCUMENT prints it, when the AI read it wrong.
+
+    Returns `value` unchanged in every case but one: the value is nowhere on the page, and
+    exactly one word on the page is a single character away from it. Then that word is what
+    the document says, and the AI misread one character of it - JOB-876A95 read `S26110001`
+    off a page printing `S261L0001`, an L taken for a 1.
+
+    This never goes looking for a number, so it cannot invent one where the AI found none,
+    and it cannot overrule a number that is genuinely printed. A scanned page has no text to
+    check against and is left alone - which is the usual case, and why this is a second layer
+    rather than the fix on its own (see same_number, which forgives the same misreading when
+    two numbers are compared).
+    """
+    key = normalise_key(value)
+    if not page_text or len(key) < MIN_CONFUSABLE_LEN:
+        return value
+    if key in re.sub(r"[^A-Z0-9]+", "", page_text.upper()):
+        return value                      # printed as the AI read it - nothing to correct
+    found: dict[str, str] = {}
+    for raw in _WORD_ON_PAGE.findall(page_text):
+        other = normalise_key(raw)
+        if len(other) != len(key) or other == key:
+            continue
+        if sum(1 for a, b in zip(other, key) if a != b) != 1:
+            continue
+        if not looks_like_invoice_number(other) or _is_a_date_not_a_number(other):
+            continue
+        found.setdefault(other, raw.strip(" /-"))
+    if len(found) != 1:                   # nothing to go on, or a choice - leave it alone
+        return value
+    return next(iter(found.values()))
+
+
 def pairing_key(values: dict[str, str | None]) -> str | None:
     """The invoice number this document carries, or None if it does not carry one.
 
