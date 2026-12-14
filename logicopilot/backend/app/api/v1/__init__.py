@@ -54,6 +54,7 @@ from app.api.v1.erp_rules import router as erp_rules_router
 from app.api.v1.manual_invoices import router as manual_invoices_router
 from app.api.v1.invoice_email import router as invoice_email_router
 from app.api.v1.payments import router as payments_router
+from app.api.v1.wa_cloud import router as wa_cloud_router, webhook_router as wa_cloud_webhook_router
 from app.api.v1.classifier_test import router as classifier_test_router
 from app.api.v1.manager_app import router as manager_app_router
 from app.api.v1.master_data_importer import router as master_data_importer_router
@@ -131,6 +132,8 @@ api_router.include_router(erp_rules_router)
 api_router.include_router(manual_invoices_router)
 api_router.include_router(invoice_email_router)
 api_router.include_router(payments_router)
+api_router.include_router(wa_cloud_webhook_router)
+api_router.include_router(wa_cloud_router)
 # The native Manager app's own read-only API. Registered last because it is the newest,
 # and kept as its own router so every route the app can reach is listed in one file.
 api_router.include_router(manager_app_router)

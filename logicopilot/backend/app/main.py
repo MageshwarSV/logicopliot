@@ -9,6 +9,8 @@ from app.api.v1 import api_router
 from app.core.config import get_settings
 
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Server-to-server webhooks: no cookie, authenticated by their own signature (see the middleware).
+SIGNED_WEBHOOK_PATHS = {"/api/v1/payments/razorpay/webhook", "/api/v1/whatsapp/cloud/webhook"}
 
 
 def _configure_logging(level_name: str) -> None:
@@ -55,8 +57,9 @@ def create_app() -> FastAPI:
         cannot set custom headers, so a same-origin XHR/fetch header is required here."""
         # The one exception: Razorpay's server-to-server webhook cannot send the header. It
         # uses no cookie and is authenticated by its signature instead (app/api/v1/payments.py).
+        # Meta's WhatsApp webhook is the same: signed with the app secret (app/api/v1/wa_cloud.py).
         if (request.method in MUTATING_METHODS and "x-requested-with" not in request.headers
-                and request.url.path != "/api/v1/payments/razorpay/webhook"):
+                and request.url.path not in SIGNED_WEBHOOK_PATHS):
             return JSONResponse(status_code=403, content={"detail": "Missing required header"})
         return await call_next(request)
 

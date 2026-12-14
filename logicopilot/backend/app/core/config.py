@@ -191,6 +191,26 @@ class Settings(BaseSettings):
     # other group - set on SIT; empty on production (ticked groups only).
     whatsapp_test_groups: str = ""
 
+    # WhatsApp Cloud API - Meta's official WhatsApp Business Platform (app/core/wa_cloud.py):
+    # messages to individual people from Cargora's own number, via approved templates. Separate
+    # from the linked-device group sending above. Values live ONLY in the server's .env - never
+    # in code, logs or chat. Empty access token / phone number id = the channel is "not set up".
+    # Graph API version: the newest one in Meta's changelog when this was written
+    # (v27.0, introduced 4 Nov 2026); the .env may override it.
+    whatsapp_graph_api_version: str = "v27.0"
+    whatsapp_waba_id: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_app_id: str = ""
+    whatsapp_app_secret: str = ""        # signs every webhook (X-Hub-Signature-256)
+    whatsapp_access_token: str = ""      # system-user token
+    whatsapp_webhook_verify_token: str = ""
+    # Safety: while this is false, template messages go ONLY to the numbers listed in
+    # WHATSAPP_TEST_RECIPIENTS (comma-separated, digits with country code) - nobody else can
+    # receive anything. Set true only when sending to customers has been agreed.
+    whatsapp_cloud_live: bool = False
+    whatsapp_test_recipients: str = ""
+    whatsapp_graph_base: str = "https://graph.facebook.com"
+
     # Sales portal collecting agent (app/core/sales_collector.py): Google Places API (New) key -
     # empty = the Google part is off. Each run stops after this many Google searches (cost cap).
     google_places_api_key: str = ""

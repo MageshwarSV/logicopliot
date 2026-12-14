@@ -52,6 +52,8 @@
 !/logicopilot/backend/alembic.ini
 !/logicopilot/backend/README.md
 !/logicopilot/backend/gunicorn.conf.py
+# Setting NAMES only (no values) - the real .env stays ignored.
+!/logicopilot/backend/.env.example
 
 /logicopilot/backend/app/__pycache__/
 /logicopilot/backend/**/__pycache__/
