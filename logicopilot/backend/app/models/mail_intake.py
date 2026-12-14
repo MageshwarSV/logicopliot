@@ -24,6 +24,9 @@ INTAKE_MODES = ("watch", "on", "paused")
 # One customer mailbox carries one shipment type (airimport@ = Air Import) - its rules forward only to the
 # Cargora mailbox whose template has that shipment type (TemplateGroup.mode).
 SHIPMENT_TYPES = tuple(MODES)
+# A customer mailbox that gets more than one kind (jose@ gets Air Import and Sea Import pre-alerts, 14 Dec 2026):
+# each of its rules forwards to the Cargora mailbox it names, whatever that mailbox's shipment type.
+SEVERAL = "Several"
 # How often a customer mailbox can be checked, in minutes (Super Admin > Mail intake, per mailbox).
 CHECK_EVERY_CHOICES = (1, 3, 5, 10, 15, 30, 60)
 # Attachment kinds a rule can ask for, and the file endings that count as each.

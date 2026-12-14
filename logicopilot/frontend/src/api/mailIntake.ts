@@ -96,6 +96,9 @@ export async function listSources(tenantId?: string): Promise<IntakeSource[]> {
 }
 /** The shipment types a customer mailbox can carry (the server accepts every template mode). */
 export const SHIPMENT_TYPES = ["Air Import", "Air Export", "Sea Import", "Sea Export"];
+/** A mailbox that gets more than one kind: each rule names its own Cargora mailbox (any shipment type). */
+export const SEVERAL = "Several";
+export const SEVERAL_LABEL = "Several (each rule says where)";
 
 /** A Cargora mailbox rules can copy into, with its template and that template's shipment type. */
 export interface IntakeDestination { id: string; email: string; tenant_id: string; group_id: string | null;

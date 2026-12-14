@@ -71,9 +71,17 @@ def _check_destination(db: Session, source: MailIntakeSource, mailbox_id: str) -
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cargora mailbox not found")
     if box.tenant_id != source.tenant_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That Cargora mailbox belongs to another customer.")
+    from app.models.mail_intake import SEVERAL
+
     want = source.shipment_type
     if want:
         got = _box_type(db, box)
+        if want == SEVERAL:
+            # each rule says where: any of the customer's Cargora mailboxes, as long as it has a template
+            if got is None:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail=f"{box.email} has no template yet - pick it on the Email Puller page first.")
+            return
         if got is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                 detail=f"{box.email} has no template yet, so its shipment type is unknown - pick its "
