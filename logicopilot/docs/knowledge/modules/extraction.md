@@ -75,6 +75,14 @@ live.
    MAA/AI/37997 prints "180 DAYS NET FROM INVOICE RECEIPT DATE" in its payment terms, the
    reader took that sentence's "INVOICE" for the label, and answered with the date on all
    three pages - so three invoices (RAP-E-NOL26063-D, -E, -F) stayed one document.
+
+   The model's own answer is checked against the document too. If the invoice number it gives
+   is **nowhere in that document's text** and exactly **one** word in it is a single character
+   away, that word is taken instead: JOB-876A95 answered `S26110001` for a page printing
+   `S261L0001`, an L read as a 1. It never searches for a number, never overrules one that is
+   really printed, and does nothing on a scanned page with no text (where `same_number`'s
+   look-alike rule covers the same misreading instead). Across 351 real invoice documents with
+   text, one value changes.
 8. **Line fallback.** A blank per-product value (for example, origin country) can be filled from
    another document's table, matched on the **part number**, never on row position
    (`line_fallback.py`).

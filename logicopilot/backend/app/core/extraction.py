@@ -669,6 +669,37 @@ def _chunks(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP) ->
     return out
 
 
+def _correct_invoice_numbers(
+    values: dict[str, str | None], ocr_text: str,
+) -> dict[str, str | None]:
+    """Put right an invoice number the model misread one character of.
+
+    The model reads the number off the OCR text and sometimes gets one character wrong -
+    JOB-876A95 (production, 14 Dec 2026) answered `S26110001` for a page printing `S261L0001`,
+    an L taken for a 1; JOB-16C78F answered `SIPE/26-27/136` for `SJPE/26-27/136`. The job then
+    carries a number the document does not have, and two pieces of one invoice stop
+    recognising each other.
+
+    doc_sets.corrected_invoice_number only acts when the answer is nowhere in this document's
+    own text AND exactly one word in it is a single character away - so a value that really is
+    printed is never touched, and nothing is invented. A scanned page has no text to check
+    against and is left alone, which is why same_number forgives the same misreading too.
+    """
+    from app.core.doc_sets import INVOICE_LABELS, _norm_label, corrected_invoice_number
+
+    if not ocr_text:
+        return values
+    for label, value in values.items():
+        if not value or _norm_label(label) not in INVOICE_LABELS:
+            continue
+        fixed = corrected_invoice_number(value, ocr_text)
+        if fixed and fixed != value:
+            logger.info("Extraction: invoice number %r is not printed on this document - it "
+                        "prints %r, taking that", value, fixed)
+            values[label] = fixed
+    return values
+
+
 def extract_document_fields(
     ocr_text: str, fields: list[dict], model: str | None = None, tenant_id: str | None = None,
 ) -> dict[str, str | None]:
@@ -769,7 +800,7 @@ def extract_document_fields(
         for label in labels:
             val = data.get(label)
             out[label] = None if val in (None, "", "null") else str(val)
-        return out
+        return _correct_invoice_numbers(out, ocr_text)
     except Exception as exc:  # noqa: BLE001 — degrade to all-None on any failure
         logger.warning("Extraction failed: %s", exc)
         return {label: None for label in labels}
