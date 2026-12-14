@@ -940,6 +940,8 @@ export function HomePage() {
               <li><a href="#pricing" className="hover:text-brand-700">Pricing</a></li>
               <li><a href="/why-cargora.html" className="hover:text-brand-700">Why Cargora AI</a></li>
               <li><a href="/case-studies/4s.html" className="hover:text-brand-700">4S case study</a></li>
+              <li><a href="/privacy.html" className="hover:text-brand-700">Privacy Policy</a></li>
+              <li><a href="/terms.html" className="hover:text-brand-700">Terms of Service</a></li>
             </ul>
           </div>
           <div className="text-sm">
@@ -969,7 +971,9 @@ export function HomePage() {
         <div className="border-t border-slate-200">
           <div className="mx-auto flex max-w-[96rem] flex-col items-center justify-between gap-2 px-5 py-5 text-xs text-slate-400 sm:flex-row">
             <p>© {new Date().getFullYear()} {COMPANY}. All rights reserved.</p>
-            <p className="flex items-center gap-4">
+            <p className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+              <a href="/privacy.html" className="font-medium text-slate-500 hover:text-brand-700">Privacy Policy</a>
+              <a href="/terms.html" className="font-medium text-slate-500 hover:text-brand-700">Terms of Service</a>
               <span>GSTIN {GSTIN}</span>
               <a href="/login" className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-brand-700"><LogIn className="h-3.5 w-3.5" /> Login</a>
             </p>
