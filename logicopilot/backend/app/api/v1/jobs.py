@@ -7517,8 +7517,12 @@ def _invoices_in_upload(db: Session, template_document_id: str, content: bytes,
         # A scanned PDF has no text layer (OCR_ENGINE=pdftext): numbers off the page images.
         from app.core.scanned_invoice_numbers import fill_scanned_page_texts
 
-        texts = fill_scanned_page_texts(doc_type, texts, {i: work / "pages" / f"page_{i}.png" for i in texts},
-                                        tenant_id=tenant_id)
+        filled = fill_scanned_page_texts(doc_type, texts, {i: work / "pages" / f"page_{i}.png" for i in texts},
+                                         tenant_id=tenant_id)
+        # Same reason as the Smart Upload site below: the tokens are the OCR that could not
+        # read these numbers, and page_invoice_number tries them FIRST.
+        if filled is not texts:
+            texts, tokens = filled, None
         groups = doc_sets.split_claim_pages_by_invoice_number(doc_type, texts, tokens)
     except Exception:  # noqa: BLE001 - never a reason to refuse an upload
         logger.warning("could not check %s for several invoices - landing it whole", name,
@@ -9390,7 +9394,8 @@ def _classify_and_place_files(
 
                     scanned_texts = fill_scanned_page_texts(doc_type, page_texts, dict(item.get("page_images") or []),
                                                      tenant_id=job.tenant_id)
-                    if scanned_texts is not page_texts:
+                    filled_from_images = scanned_texts is not page_texts
+                    if filled_from_images:
                         for p, t in scanned_texts.items():
                             item["kept_pages"][p - 1] = t
                         page_texts = scanned_texts
@@ -9399,6 +9404,14 @@ def _classify_and_place_files(
                         p: kept_toks[p - 1] for p in claim_pages
                         if 1 <= p <= len(kept_toks)
                     }
+                    # The tokens are the OCR of these same pages - the layer that could
+                    # NOT read the numbers, which is why the images were asked. Handing
+                    # them to the splitter lets them override the answer (see
+                    # page_invoice_number: the layout is tried first). JOB-EFFF88 read
+                    # every page correctly off the images and still split 2-page invoices
+                    # in half, giving each invoice twice.
+                    if filled_from_images:
+                        page_tokens = None
                     sub_page_groups = doc_sets.split_claim_pages_by_invoice_number(
                         doc_type, page_texts, page_tokens)
                 for pages in sub_page_groups:

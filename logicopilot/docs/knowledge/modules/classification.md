@@ -44,6 +44,34 @@ nothing at all.
 Nothing is ever split on a single number: two DIFFERENT numbers must be read before a document
 is cut, so a failed or unanimous reading leaves it whole.
 
+### The OCR tokens must not override what the images read
+
+`page_invoice_number` tries the page's TOKENS before its text, deliberately: a layout can tell
+a label from the value printed under it, which a flat word stream cannot. That is right
+everywhere except one place.
+
+When the numbers had to be read off the page **images**, it is precisely because the text -
+and therefore those same tokens - could not read them. Handing the splitter both let the
+broken layer win.
+
+**JOB-EFFF88, 14 Dec 2026.** The images read every page correctly:
+
+```
+15,16 -> 121016524   17,18 -> 121016525   19,20 -> 121016526   21,22 -> 121016527
+23,24 -> 121016528   25,26 -> 121016529   27,28 -> 121016530
+```
+
+Two pages per invoice, all seven right. The split still came out
+`[[15,16,17],[18],[19],[20]...]`, so every 2-page invoice from the third onwards was cut in
+half and the job carried each invoice **twice** - one document holding the value, one empty.
+The customer saw it.
+
+So all three places that run the split now pass **no tokens** once
+`fill_scanned_page_texts` has had to answer from the images. Measured read-only across
+production: **257** documents whose text answers are untouched, **451** give the same answer
+either way, and **223** are documents where the tokens were changing the grouping - those now
+follow what the page images read.
+
 ## "CI NO" is an invoice number
 
 An attachment holding several invoices back to back is split into one document per invoice,
