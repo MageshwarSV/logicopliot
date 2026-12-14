@@ -61,7 +61,12 @@ live.
 6. **Retry once if blank.** If every field of a document comes back empty, it is retried once,
    in case the AI call failed for a moment.
 7. **Pairing.** Each invoice is paired with its own packing list by the invoice number printed
-   on both, not by position (`doc_sets.py`).
+   on both, not by position (`doc_sets.py`). Two numbers are the same invoice when they match
+   exactly, when one is the other abbreviated (`INV NO: 505` against `E26000505`), or when they
+   differ by a **single confusable character** - `SIPE2627136` against `SJPE2627136`.
+   Digit-for-digit differences are deliberately never forgiven: `121016527` and `121016524` are
+   different invoices, and merging them folds one invoice's product lines onto the other's in
+   the ERP.
 8. **Line fallback.** A blank per-product value (for example, origin country) can be filled from
    another document's table, matched on the **part number**, never on row position
    (`line_fallback.py`).

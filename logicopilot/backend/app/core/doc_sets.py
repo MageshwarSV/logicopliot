@@ -478,14 +478,43 @@ def extract_invoice_number_from_text(doc_type: str, text: str) -> str | None:
     return None
 
 
+# Characters a reader mixes up, and the length at which one such difference is safe to
+# forgive. Digit-for-digit pairs are deliberately absent: 505 and 506, or 121016527 and
+# 121016524, are DIFFERENT invoices, not a misreading, and merging them would fold one
+# invoice's product lines onto the other's in the ERP.
+_CONFUSABLE = (frozenset("IJ"), frozenset("I1"), frozenset("L1"), frozenset("O0"),
+               frozenset("S5"), frozenset("B8"), frozenset("G6"), frozenset("Z2"),
+               frozenset("UV"), frozenset("QO"), frozenset("DO"), frozenset("CG"))
+MIN_CONFUSABLE_LEN = 6
+
+
+def _one_confusable_apart(a: str, b: str) -> bool:
+    """Same length, differing in exactly one place, and that difference is a pair a reader
+    confuses - 'SIPE2627136' against 'SJPE2627136'. Short keys are left alone: among three or
+    four characters one difference is most of the number."""
+    if len(a) != len(b) or len(a) < MIN_CONFUSABLE_LEN:
+        return False
+    diff = [(x, y) for x, y in zip(a, b) if x != y]
+    return len(diff) == 1 and frozenset(diff[0]) in _CONFUSABLE
+
+
 def same_number(a: str, b: str) -> bool:
-    """Exact match, or one number printed in full and the other abbreviated.
+    """Exact match, one number printed in full and the other abbreviated, or the two
+    differing by a single confusable character.
 
     A packing list often prints 'INV NO: 505' where the invoice itself says 'E26000505'.
     Only a suffix counts, and only when the short form is long enough to be distinctive —
     a prefix match would make E26000505 and E26000507 the same document.
+
+    The confusable case is JOB-16C78F (production, 14 Dec 2026): one invoice, read as
+    SJPE/26-27/136 off one piece and SIPE/26-27/136 off another, became two invoices - the
+    second carrying a page subtotal as its total. Reading the number off the page instead was
+    measured and rejected: over 400 invoice documents the page disagrees with the AI 82 times
+    and is usually the one that is wrong.
     """
     if a == b:
+        return True
+    if _one_confusable_apart(a, b):
         return True
     short, long = (a, b) if len(a) <= len(b) else (b, a)
     return len(short) >= MIN_KEY_LEN and len(short) < len(long) and long.endswith(short)

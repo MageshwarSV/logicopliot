@@ -286,3 +286,48 @@ def test_ci_no_does_not_split_what_it_should_not():
     # and "CI" on its own invents nothing
     assert page_invoice_number("Invoice", "CI NO:") is None
     assert page_invoice_number("Invoice", "PACKING LIST CARTON 1 OF 3") is None
+
+
+# ------------------------------------- one invoice, read two ways by the same AI
+
+def test_one_confusable_character_is_still_the_same_invoice():
+    """JOB-16C78F (production, 14 Dec 2026): one invoice, SJPE/26-27/136, printed on all four
+    of its pages. It arrived as three pieces; the AI read SJP/E/26-27/136, SJPE/26-27/136 and
+    SIPE/26-27/136. Punctuation was already forgiven so the first two paired, but the I-for-J
+    made the third a second invoice, carrying a page subtotal of 78,643.48 as its total."""
+    from app.core.doc_sets import normalise_key, same_number
+
+    a, b, c = (normalise_key("SJP/E/26-27/136"), normalise_key("SJPE/26-27/136"),
+               normalise_key("SIPE/26-27/136"))
+    assert a == b == "SJPE2627136"          # punctuation, as before
+    assert same_number(b, c)                # and now the J read as an I
+    assert same_number(c, a)
+
+
+def test_a_different_invoice_is_never_merged_by_this():
+    """The whole danger of forgiving a character. Two invoices one apart in a RUN are not a
+    misreading, and merging them folds one's product lines onto the other's in the ERP -
+    MAA/AI/37967 carried 121016527 and 121016524 as separate invoices on one job."""
+    from app.core.doc_sets import same_number
+
+    assert not same_number("121016527", "121016524")
+    assert not same_number("E26000505", "E26000506")
+    assert not same_number("SJPE2627136", "SJPE2627137")
+    # two characters apart is not a misreading either
+    assert not same_number("SIPE2627136", "SJPE2627137")
+    # and a short key is left alone: one character is most of it
+    assert not same_number("I234", "J234")
+
+
+def test_one_misread_page_no_longer_splits_an_invoice_in_two():
+    """The same forgiveness where the pages are split apart, so a single bad page does not
+    start a phantom second invoice halfway through one document."""
+    from app.core.doc_sets import split_claim_pages_by_invoice_number
+
+    pages = {1: "Invoice No: SJPE2627136", 2: "Invoice No: SIPE2627136",
+             3: "Invoice No: SJPE2627136"}
+    assert split_claim_pages_by_invoice_number("Invoice", pages) == [[1, 2, 3]]
+    # a genuinely different number still splits
+    pages = {1: "Invoice No: SJPE2627136", 2: "Invoice No: SJPE2627999"}
+    assert split_claim_pages_by_invoice_number("Invoice", pages) == [[1], [2]]
+
