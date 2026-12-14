@@ -26,6 +26,8 @@ export interface IntakeSource {
   id: string;
   tenant_id: string;
   tenant_name: string | null;
+  /** A name people know it by; "" = none (the address is shown). */
+  name: string;
   email: string;
   provider: string;
   folder: string;
@@ -104,11 +106,11 @@ export async function listDestinations(tenantId?: string): Promise<IntakeDestina
 }
 
 export async function addSource(tenantId: string, email: string, appPassword: string,
-  opts: { shipment_type: string; mode?: IntakeMode; check_every_minutes?: number; start_from?: string | null }): Promise<IntakeSource> {
+  opts: { name?: string; shipment_type: string; mode?: IntakeMode; check_every_minutes?: number; start_from?: string | null }): Promise<IntakeSource> {
   const { data } = await apiClient.post<IntakeSource>("/mail-intake/sources", { tenant_id: tenantId, email, app_password: appPassword, ...opts });
   return data;
 }
-export async function updateSource(id: string, patch: { mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
+export async function updateSource(id: string, patch: { name?: string; mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
   start_from?: string; clear_start?: boolean; shipment_type?: string }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;

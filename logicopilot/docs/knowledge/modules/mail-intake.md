@@ -23,6 +23,9 @@ automatically, so every one becomes a job.
    on the Email Puller page), and a new rule picks that mailbox by default. The type can be changed on the
    mailbox's Configuration tab only while no active rule forwards to another type. Sources added before
    12 Dec 2026 got their type from the templates their rules already used.
+   A source can have a **Name** (e.g. "Nokia Air Import pre-alerts"), given in the Add dialog and changed
+   on its Configuration tab; the list and the mailbox's page show it above the address, and the search
+   finds it. Renaming never changes the approval or the mode.
 2. Every few minutes the new mail in its Inbox is read - **headers only, read-only**: nothing is ever
    marked read, moved, deleted or sent from the customer's mailbox.
 3. **Rules** decide which mails go where - plain words, no AI:

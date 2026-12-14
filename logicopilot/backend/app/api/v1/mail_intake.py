@@ -163,7 +163,8 @@ def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
         provider, host = payload.provider, _verify_mailbox(payload.provider, email, pw)
     else:
         provider, host = _detect_and_verify_mailbox(email, pw)
-    s = MailIntakeSource(tenant_id=payload.tenant_id, email=email, provider=provider, host=host,
+    s = MailIntakeSource(tenant_id=payload.tenant_id, name=" ".join(payload.name.split())[:255], email=email,
+                         provider=provider, host=host,
                          app_password_encrypted=encrypt_secret(pw), mode=payload.mode, folder="INBOX",
                          shipment_type=payload.shipment_type,
                          check_every_minutes=payload.check_every_minutes or None, start_from=payload.start_from)
@@ -176,11 +177,14 @@ def add_source(payload: IntakeSourceIn, db: Session = Depends(get_db),
 @router.patch("/sources/{source_id}", response_model=IntakeSourceOut)
 def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Depends(get_db),
                   _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
-    """Watch / on / paused, how often it is checked, from when it reads, its shipment type, or a new app password (tested)."""
+    """Its name, watch / on / paused, how often it is checked, from when it reads, its shipment type, or a new app
+    password (tested)."""
     from app.api.v1.users import _normalize_app_password, _verify_mailbox
 
     s = _source_or_404(db, source_id)
     data = payload.model_dump(exclude_unset=True)
+    if data.get("name") is not None:
+        s.name = " ".join(data["name"].split())[:255]
     if data.get("app_password"):
         pw = _normalize_app_password(data["app_password"])
         s.host = _verify_mailbox(s.provider, s.email, pw)
