@@ -491,11 +491,21 @@ MIN_CONFUSABLE_LEN = 6
 def _one_confusable_apart(a: str, b: str) -> bool:
     """Same length, differing in exactly one place, and that difference is a pair a reader
     confuses - 'SIPE2627136' against 'SJPE2627136'. Short keys are left alone: among three or
-    four characters one difference is most of the number."""
+    four characters one difference is most of the number.
+
+    NEVER the last character. Suppliers number a shipment's invoices as a series - MAA/AI/37997
+    carries RAP-E-NOL26063-A, -B, -C and -D, one invoice per letter - and across 120 days of
+    production 960 pairs of invoices on one job differ in nothing but that final character. A
+    series that reached -C and -G, or -D and -O, would otherwise be read as one invoice and
+    fold one's product lines onto the other's in the ERP. A misread lands anywhere; a series
+    marker is on the end.
+    """
     if len(a) != len(b) or len(a) < MIN_CONFUSABLE_LEN:
         return False
-    diff = [(x, y) for x, y in zip(a, b) if x != y]
-    return len(diff) == 1 and frozenset(diff[0]) in _CONFUSABLE
+    diff = [(i, x, y) for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    if len(diff) != 1 or frozenset(diff[0][1:]) not in _CONFUSABLE:
+        return False
+    return diff[0][0] != len(a) - 1
 
 
 def same_number(a: str, b: str) -> bool:
