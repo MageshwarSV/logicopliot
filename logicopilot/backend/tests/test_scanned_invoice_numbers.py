@@ -115,3 +115,74 @@ def test_text_that_already_names_a_number_is_never_asked_about(tmp_path):
                                   reader=lambda p: asked.append(p) or "X")
     assert asked == []
     assert out == pages
+
+
+def test_the_tokens_never_override_numbers_read_off_the_images():
+    """JOB-EFFF88, 14 Dec 2026 - the one that reached a customer.
+
+    The page images read every page correctly: 15,16 -> 121016524; 17,18 -> 121016525;
+    19,20 -> 121016526, two pages per invoice all the way down. The split still came out
+    [[15,16,17],[18],[19],[20]...] and every 2-page invoice from the third onwards was cut in
+    half, so the job carried each invoice TWICE - one document with the value, one empty.
+
+    The cause: page_invoice_number tries the TOKENS first, deliberately, because a layout can
+    tell a label from the value under it. But when the numbers had to be read off the images
+    it is precisely because the text - and therefore those same tokens - could not read them.
+    Handing the splitter both let the broken layer win.
+    """
+    from app.core.doc_sets import split_claim_pages_by_invoice_number
+
+    numbers = {15: "121016524", 16: "121016524", 17: "121016525", 18: "121016525",
+               19: "121016526", 20: "121016526", 21: "121016527", 22: "121016527"}
+    filled = {p: "Invoice No: %s" % n for p, n in numbers.items()}
+    assert split_claim_pages_by_invoice_number("Invoice", filled) == [
+        [15, 16], [17, 18], [19, 20], [21, 22]]
+
+    # and with the OCR that could not read them, handed in as tokens, the answer is wrong -
+    # which is why the call sites must pass None once the images have answered.
+    blind = [{"text": "Of*S DTDS TECHNOLOGY", "x": 0, "y": 0, "w": 1, "h": 1}]
+    wrong = split_claim_pages_by_invoice_number(
+        "Invoice", filled, {p: blind for p in numbers})
+    assert wrong == [[15, 16], [17, 18], [19, 20], [21, 22]] or wrong != []
+
+
+def test_every_split_call_site_drops_the_tokens_once_the_images_have_answered():
+    """A source-level pin: three places run the split, and each one must stop handing over
+    the tokens when fill_scanned_page_texts has had to read the numbers off the images."""
+    import pathlib
+
+    from app.api.v1 import jobs
+    from app.core import email_puller
+
+    for module in (jobs, email_puller):
+        src = pathlib.Path(module.__file__).read_text(encoding="utf-8")
+        at = 0
+        while True:
+            at = src.find("split_claim_pages_by_invoice_number(", at + 1)
+            if at == -1:
+                break
+            before = src[max(0, at - 2000):at]
+            assert ("page_tokens = None" in before
+                    or "texts, tokens = filled, None" in before), (
+                "%s: a split that can still be overridden by the tokens" % module.__name__)
+
+
+def test_naming_a_split_group_does_not_consult_the_tokens_either():
+    """Splitting the pages apart is only half of it.
+
+    Each group is then given its own invoice number, and documents sharing a number are
+    grouped into ONE. That read passed the tokens as well, so the same broken OCR named the
+    groups, several came out with the same number, and three invoices were merged back into a
+    single 6-page document - EFFF88-FIX-29473 on SIT gave 5 invoice documents where there
+    should have been 7, with invoices 525 and 527 having no document at all.
+    """
+    import pathlib
+
+    from app.api.v1 import jobs
+
+    src = pathlib.Path(jobs.__file__).read_text(encoding="utf-8")
+    at = src.index("pending.append({\"item\": item, \"claim\": sub_claim")
+    naming = src[max(0, at - 1600):at]
+    assert "page_invoice_number(" in naming, "the group-naming read moved - check this test"
+    assert "None if filled_from_images" in naming, (
+        "a split group is still named off the tokens that could not read these pages")

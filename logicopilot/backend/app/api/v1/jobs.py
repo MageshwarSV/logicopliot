@@ -35,6 +35,7 @@ from app.core.deps import (
 from app.core.classifier_common import AIServiceUnavailable, classifier_module
 from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
 from app.core.line_fallback import apply_line_fallbacks
+from app.core.document_dates import received_day, settle_day_month
 from app.core import document_samples
 from app.core import erp_branch_rules
 from app.core import returnable_defaults
@@ -7516,8 +7517,12 @@ def _invoices_in_upload(db: Session, template_document_id: str, content: bytes,
         # A scanned PDF has no text layer (OCR_ENGINE=pdftext): numbers off the page images.
         from app.core.scanned_invoice_numbers import fill_scanned_page_texts
 
-        texts = fill_scanned_page_texts(doc_type, texts, {i: work / "pages" / f"page_{i}.png" for i in texts},
-                                        tenant_id=tenant_id)
+        filled = fill_scanned_page_texts(doc_type, texts, {i: work / "pages" / f"page_{i}.png" for i in texts},
+                                         tenant_id=tenant_id)
+        # Same reason as the Smart Upload site below: the tokens are the OCR that could not
+        # read these numbers, and page_invoice_number tries them FIRST.
+        if filled is not texts:
+            texts, tokens = filled, None
         groups = doc_sets.split_claim_pages_by_invoice_number(doc_type, texts, tokens)
     except Exception:  # noqa: BLE001 - never a reason to refuse an upload
         logger.warning("could not check %s for several invoices - landing it whole", name,
@@ -9378,6 +9383,9 @@ def _classify_and_place_files(
                 # step already turns several same-key claims sharing a number into one document
                 # correctly; it only needs to be handed more than one claim in the first place.
                 sub_page_groups = [claim_pages]
+                # Whether the numbers for these pages had to be read off the page IMAGES.
+                # Set below; needed again when each group is named, further down.
+                filled_from_images = False
                 if doc_type in doc_sets.GROUPABLE_DOC_TYPES and len(claim_pages) > 1:
                     page_texts = {
                         p: item["kept_pages"][p - 1] for p in claim_pages
@@ -9389,7 +9397,8 @@ def _classify_and_place_files(
 
                     scanned_texts = fill_scanned_page_texts(doc_type, page_texts, dict(item.get("page_images") or []),
                                                      tenant_id=job.tenant_id)
-                    if scanned_texts is not page_texts:
+                    filled_from_images = scanned_texts is not page_texts
+                    if filled_from_images:
                         for p, t in scanned_texts.items():
                             item["kept_pages"][p - 1] = t
                         page_texts = scanned_texts
@@ -9398,6 +9407,14 @@ def _classify_and_place_files(
                         p: kept_toks[p - 1] for p in claim_pages
                         if 1 <= p <= len(kept_toks)
                     }
+                    # The tokens are the OCR of these same pages - the layer that could
+                    # NOT read the numbers, which is why the images were asked. Handing
+                    # them to the splitter lets them override the answer (see
+                    # page_invoice_number: the layout is tried first). JOB-EFFF88 read
+                    # every page correctly off the images and still split 2-page invoices
+                    # in half, giving each invoice twice.
+                    if filled_from_images:
+                        page_tokens = None
                     sub_page_groups = doc_sets.split_claim_pages_by_invoice_number(
                         doc_type, page_texts, page_tokens)
                 for pages in sub_page_groups:
@@ -9411,11 +9428,20 @@ def _classify_and_place_files(
                             item["kept_pages"][p - 1] for p in pages
                             if 1 <= p <= len(item["kept_pages"]))
                         kept_toks = item.get("kept_tokens") or []
+                        # ...and NOT off the tokens when the images are what could read these
+                        # pages. Splitting them apart is only half of it: each group is named
+                        # here, and documents sharing a name are grouped into one. Reading the
+                        # name off the same broken OCR gave three invoices the same number and
+                        # merged them back into one 6-page document (EFFF88-FIX-29473 on SIT:
+                        # 5 invoice documents where there should be 7, and two invoices with no
+                        # document at all). item["kept_pages"] already holds what the images
+                        # read - "Invoice No: <number>" - so the text path answers correctly.
                         number = next(
                             (n for n in (
                                 doc_sets.page_invoice_number(
                                     doc_type, item["kept_pages"][p - 1],
-                                    kept_toks[p - 1] if p - 1 < len(kept_toks) else None)
+                                    None if filled_from_images
+                                    else (kept_toks[p - 1] if p - 1 < len(kept_toks) else None))
                                 for p in pages if 1 <= p <= len(item["kept_pages"]))
                              if n), None,
                         ) or doc_sets.extract_invoice_number_from_text(doc_type, page_text)
@@ -11723,6 +11749,9 @@ def run_extraction(
 
         for mark in single_marks:
             val = extracted.get(mark.label_name)
+            # 07-12-2026 read as 12-Jul when the job came in on 11 Dec: the document's own date
+            # is settled by the calendar, not by a guess about the supplier (MAA/AI/37626).
+            val = settle_day_month(mark.label_name, val, received_day(job.created_at))
             # is_target_value: the raw extraction is never shown as-is. It is looked up in
             # this mark's own reference table (keyed on nothing but itself - see
             # CustomFieldReferenceValue.mark_id); a match REPLACES it with the table's stored
@@ -12943,6 +12972,7 @@ def run_extraction(
                                  images=_cf_images(src_ids, docs_text))
             value = _apply_mawb_shape(db, job, cf, value, docs_text)
         value = _clamp_bl_date_not_future(cf.label_name, value)
+        value = settle_day_month(cf.label_name, value, received_day(job.created_at))
         value, raw_value = _resolve_target_value(db, job.id, cf, value)
         # Idempotent on the same reasoning as every other write loop in this function - see
         # the per-row custom field loop's own comment for why.
@@ -14646,6 +14676,7 @@ def recompute_custom_field(
             images=_custom_field_page_images(docs_by_tdoc, src_ids, docs_text))
         value = _apply_mawb_shape(db, job, cf, value, docs_text)
         value = _clamp_bl_date_not_future(cf.label_name, value)
+        value = settle_day_month(cf.label_name, value, received_day(job.created_at))
         value, raw_value = _resolve_target_value(db, job.id, cf, value)
 
     existing = (db.query(JobFieldValue)
@@ -15286,7 +15317,8 @@ def recompute_mark(
             image_paths = [p for p in image_paths if p.exists()]
             extracted = extract_document_fields_from_images(
                 image_paths, [field_spec(mark)], model=model_override, tenant_id=job.tenant_id)
-        val = extracted.get(mark.label_name)
+        val = settle_day_month(mark.label_name, extracted.get(mark.label_name),
+                               received_day(job.created_at))
         raw_val = val
         if mark.is_target_value and val:
             from app.core.reference_cache import lookup_reference
