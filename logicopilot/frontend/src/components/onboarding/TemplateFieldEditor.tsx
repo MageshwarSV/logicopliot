@@ -149,6 +149,7 @@ type ReferenceDocument = {
   group: string;
   fields: Record<string, string>;
   instructions: string;
+  ai_detect?: boolean;
 };
 
 /** "This value calls for a supporting document" (FieldMark.reference_document - the backend's
@@ -171,6 +172,7 @@ function ReferenceDocumentRow({ value, onChange }: {
     group: value?.group ?? "",
     fields: Object.entries(value?.fields ?? {}).map(([k, d]) => `${k} = ${d}`).join("\n"),
     instructions: value?.instructions ?? "",
+    ai_detect: Boolean(value?.ai_detect),
   }));
   const push = (next: typeof form) => {
     setForm(next);
@@ -193,6 +195,7 @@ function ReferenceDocumentRow({ value, onChange }: {
       group: next.group.trim(),
       fields,
       instructions: next.instructions.trim(),
+      ai_detect: next.ai_detect,
     });
   };
   const upd = (key: keyof typeof form, val: string | boolean) => push({ ...form, [key]: val });
@@ -231,6 +234,12 @@ function ReferenceDocumentRow({ value, onChange }: {
               <input className={INPUT} value={form.group} onChange={(e) => upd("group", e.target.value)} />
             </Row>
           </div>
+          <Check
+            checked={form.ai_detect}
+            onChange={(b) => upd("ai_detect", b)}
+            label="If no keyword matches, let the AI check each Unclassified file"
+            help="For exporters who name their files and column headers differently - the AI judges each file by its content."
+          />
           <Row label="Fields to fill" help="One per line: FIELD_LABEL = what to take from the document.">
             <textarea className={`${INPUT} font-mono`} rows={8} value={form.fields} onChange={(e) => upd("fields", e.target.value)} />
           </Row>
