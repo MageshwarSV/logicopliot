@@ -345,3 +345,30 @@ def test_one_misread_page_no_longer_splits_an_invoice_in_two():
     pages = {1: "Invoice No: SJPE2627136", 2: "Invoice No: SJPE2627999"}
     assert split_claim_pages_by_invoice_number("Invoice", pages) == [[1], [2]]
 
+
+def test_a_date_is_never_read_as_the_invoice_number():
+    """MAA/AI/37997 invoice 4 held three different invoices - RAP-E-NOL26063-D, -E and -F -
+    as one document. This supplier prints "180 DAYS NET FROM INVOICE RECEIPT DATE" in its
+    payment terms; the layout reader found the word INVOICE in that sentence, took it for the
+    label, and answered with the date - the same value on all three pages, so the splitter
+    saw one unchanging number and never drew a boundary."""
+    from app.core.doc_sets import _is_a_date_not_a_number
+
+    assert _is_a_date_not_a_number("DATEDEC112026")
+    assert _is_a_date_not_a_number("INVOICEDATE")
+    assert _is_a_date_not_a_number("DEC112026")
+    # real invoice numbers are untouched
+    assert not _is_a_date_not_a_number("RAPENOL26063D")
+    assert not _is_a_date_not_a_number("SJPE2627136")
+    assert not _is_a_date_not_a_number("E26000505")
+    assert not _is_a_date_not_a_number("INV9981")
+
+
+def test_three_invoices_on_three_pages_are_split_when_the_text_can_read_them():
+    """With the date gone, the three pages answer D, E and F and become three documents."""
+    from app.core.doc_sets import split_claim_pages_by_invoice_number
+
+    pages = {1: "Invoice No: RAP-E-NOL26063-D", 2: "Invoice No: RAP-E-NOL26063-E",
+             3: "Invoice No: RAP-E-NOL26063-F"}
+    assert split_claim_pages_by_invoice_number("Invoice", pages) == [[1], [2], [3]]
+

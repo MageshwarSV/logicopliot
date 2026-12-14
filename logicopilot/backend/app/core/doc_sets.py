@@ -216,6 +216,20 @@ def _labelled_as_other_id(c: dict, words: list[dict]) -> bool:
     return False
 
 
+_MONTHS = "JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC"
+# A value the layout read that is really a date. Checked on the ASSEMBLED value, unlike
+# looks_like_invoice_number which sees one token at a time - "DATE", "DEC", "11" and "2026"
+# are each harmless alone and a date together.
+_DATE_VALUE = re.compile(r"DATE|(?:^|[^A-Z])(?:%s)\d{1,2}\d{4}" % _MONTHS)
+
+
+def _is_a_date_not_a_number(value: str | None) -> bool:
+    """MAA/AI/37997 prints "180 DAYS NET FROM INVOICE RECEIPT DATE" in its payment terms. The
+    layout reader found the word INVOICE in that sentence, took it for the label, and read the
+    date after it - the SAME value on all three pages, so three invoices stayed one document."""
+    return bool(value) and bool(_DATE_VALUE.search(value))
+
+
 def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None) -> str | None:
     """The invoice number read off the page's LAYOUT: find the "Invoice No" label, then take
     the value printed directly under it (or immediately to its right).
@@ -237,13 +251,13 @@ def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None) -> str 
         labels = _NUMBER_LABELS.get(doc_type) or _NUMBER_LABELS["Invoice"]
         for head, tails in labels:
             got = _value_under_label(words, head, tails)
-            if got:
+            if got and not _is_a_date_not_a_number(got):
                 return got
         # The same label written short ("Comm. Inv.", "Inv. No") - before the bare word
         # "Invoice" below, which on such a page can only find the title "COMMERCIAL INVOICE"
         # and the Purchase Order number under it (see _SHORT_INVOICE_LABELS).
         got = _value_under_short_invoice_label(words)
-        if got:
+        if got and not _is_a_date_not_a_number(got):
             return got
         # Nothing carried a TWO-word label. Some suppliers label the number with the single
         # word "Invoice" and print it straight after: Allison Transmission's "COMMERCIAL
@@ -253,7 +267,7 @@ def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None) -> str 
         # Tried LAST so a page that does carry "Invoice No" is read exactly as it was before.
         for head, _tails in labels:
             got = _value_beside_bare_label(words, head)
-            if got:
+            if got and not _is_a_date_not_a_number(got):
                 return got
     except Exception:  # noqa: BLE001 - geometry is a bonus, never a hard dependency: a token
         # dict missing a coordinate must cost the layout read, not the classification.
