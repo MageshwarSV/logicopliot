@@ -60,7 +60,9 @@ changes the CTH box of many products at once:
   Document picker; a product with nothing there, or whose code is not in the tariff, keeps its
   CTH and is named in the message - or **Type a CTH** for one code on the whole range.
 - **Change by CTH** - every CTH used on the document once, with how many products
-  carry it, and a *New CTH* box beside it; every product with that CTH gets the new code (a blank
+  carry it, and a *New CTH* box beside it. With the tariff switch on, a CTH that is not in the
+  tariff is listed first with the note "Not in the Indian Customs Tariff - change it, or the job
+  cannot be submitted" (Submit refuses it - `submit_problems`); every product with that CTH gets the new code (a blank
   box keeps it). Products with no CTH yet are one row of their own.
 A new code must be 8 digits and, with the tariff switch on, an active tariff code - checked before
 anything is saved. It is saved exactly as a typed code (same server check; remembered as
