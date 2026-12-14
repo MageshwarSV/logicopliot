@@ -943,6 +943,7 @@ export function HomePage() {
             <ul className="mt-3 space-y-2 text-slate-500">
               <li><a href={PHONE_LINK} className="hover:text-brand-700">Call {PHONE}</a></li>
               <li><a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="hover:text-brand-700">WhatsApp {PHONE}</a></li>
+              <li className="flex gap-1.5"><MessageCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>Cargora AI notifications come from <a href="tel:+919944272404" className="whitespace-nowrap font-medium text-slate-600 hover:text-brand-700">+91 99442 72404</a></span></li>
               <li><a href={`mailto:${EMAIL}`} className="inline-flex items-center gap-1.5 hover:text-brand-700"><Mail className="h-3.5 w-3.5" /> {EMAIL}</a></li>
               <li><address className="flex gap-1.5 not-italic"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>{ADDRESS.map((l) => <span key={l} className="block">{l}</span>)}</span></address></li>
               <li><address className="flex gap-1.5 not-italic"><Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>
