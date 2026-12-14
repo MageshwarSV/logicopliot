@@ -35,10 +35,34 @@ FILE="${LOCAL_DIR}/${NAME}"
 log() { echo "$(date '+%F %T') [$ENV_NAME] $*"; }
 
 report() {   # report <ok|failed> <detail>
-  [[ -z "${REDIS_URL:-}" ]] && return 0
-  local json
+  # Tell the app (Application Health). REDIS_HOST (+ REDIS_PORT, REDIS_DB, REDIS_PASSWORD_FILE or
+  # REDIS_PASSWORD) is used first; REDIS_URL only when REDIS_HOST is not set - redis-cli cannot read a
+  # password with special characters from a URL (14 Dec 2026: every report was refused, silently). The
+  # password goes in REDISCLI_AUTH, never on the command line. A report that fails is logged - it never
+  # fails the backup itself.
+  local json out pass=""
   json=$(printf '{"status":"%s","at":"%s","detail":"%s"}' "$1" "$(date -Iseconds)" "${2//\"/\'}")
-  redis-cli -u "$REDIS_URL" --no-auth-warning SET "cargora:backup:${ENV_NAME}" "$json" EX 1209600 >/dev/null 2>&1 || true
+  local key="cargora:backup:${ENV_NAME}"
+  if [[ -n "${REDIS_HOST:-}" ]]; then
+    if [[ -n "${REDIS_PASSWORD_FILE:-}" && -r "${REDIS_PASSWORD_FILE}" ]]; then
+      pass="$(<"$REDIS_PASSWORD_FILE")"
+    else
+      pass="${REDIS_PASSWORD:-}"
+    fi
+    if [[ -n "$pass" ]]; then
+      out=$(REDISCLI_AUTH="$pass" redis-cli -h "$REDIS_HOST" -p "${REDIS_PORT:-6379}" -n "${REDIS_DB:-0}" \
+            --no-auth-warning SET "$key" "$json" EX 1209600 2>&1) || true
+    else
+      out=$(redis-cli -h "$REDIS_HOST" -p "${REDIS_PORT:-6379}" -n "${REDIS_DB:-0}" \
+            SET "$key" "$json" EX 1209600 2>&1) || true
+    fi
+  elif [[ -n "${REDIS_URL:-}" ]]; then
+    out=$(redis-cli -u "$REDIS_URL" --no-auth-warning SET "$key" "$json" EX 1209600 2>&1) || true
+  else
+    return 0
+  fi
+  [[ "$out" == "OK" ]] || log "could not report to Redis (Application Health keeps the old status): ${out:0:150}"
+  return 0
 }
 
 fail() {

@@ -25,7 +25,10 @@ backup's result shows on **Production Support > Application Health** ("Database 
 4. On the **1st of the month**, also upload a copy under `<env>/db/monthly/` (production only).
 5. **Confirm** the size in S3 matches the local dump.
 6. **Tidy** the server: keep only the newest few dumps locally (3 by default).
-7. **Report** the result (ok or failed, time, file and size) to Redis key `cargora:backup:<env>`. Application Health reads it.
+7. **Report** the result (ok or failed, time, file and size) to Redis key `cargora:backup:<env>`. Application Health reads it. The script logs in with host, port and the password file (`REDIS_HOST`, `REDIS_PASSWORD_FILE`) - a
+   password with special characters cannot be read from a `redis://` address by `redis-cli`, which is why
+   Application Health showed "No backup has reported yet" until 14 Dec 2026. A report Redis refuses is written to
+   the backup log; it never fails the backup.
 
 Any failure stops the run, reports "failed" with the reason, and removes the half-written file.
 A `--dry-run` option dumps and checks without uploading.
@@ -105,7 +108,8 @@ Do this with the database owner; never restore over production without agreement
 
 ## Settings
 Script settings (names only): `ENV_NAME`, `DB_NAME`, `S3_BUCKET`, `S3_PREFIX`, `DAILY_DAYS`,
-`MONTHLY_DAYS`, `KEEP_LOCAL`, `LOCAL_DIR`, `AWS_PROFILE_NAME`, `REDIS_URL`, and
+`MONTHLY_DAYS`, `KEEP_LOCAL`, `LOCAL_DIR`, `AWS_PROFILE_NAME`, `REDIS_HOST` / `REDIS_PORT` / `REDIS_DB` /
+`REDIS_PASSWORD_FILE` (or the older `REDIS_URL`), and
 `CARGORA_BACKUP_CONF` (to point the script at a different settings file).
 
 ## Design decisions
