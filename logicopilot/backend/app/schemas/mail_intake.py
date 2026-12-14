@@ -7,8 +7,10 @@ from app.models.mail_intake import INTAKE_MODES, SHIPMENT_TYPES
 
 
 def _shipment_type(v):
-    if v is not None and v not in SHIPMENT_TYPES:
-        raise ValueError(f"shipment type must be one of {SHIPMENT_TYPES}")
+    from app.models.mail_intake import SEVERAL
+
+    if v is not None and v not in SHIPMENT_TYPES and v != SEVERAL:
+        raise ValueError(f"shipment type must be one of {SHIPMENT_TYPES} or {SEVERAL}")
     return v
 
 

@@ -23,6 +23,10 @@ automatically, so every one becomes a job.
    on the Email Puller page), and a new rule picks that mailbox by default. The type can be changed on the
    mailbox's Configuration tab only while no active rule forwards to another type. Sources added before
    12 Dec 2026 got their type from the templates their rules already used.
+   A source that gets **more than one kind** of mail (e.g. jose@4slogistics.com: Air Import and Sea Import
+   pre-alerts) takes the type **Several (each rule says where)**: each of its rules names the Cargora mailbox
+   it forwards to (any of the customer's mailboxes that has a template). Put the narrow rule first (e.g. Sea:
+   ALERT + LCL / FCL / HBL / MBL / B/L), then the wide one (Air: every other pre-alert) - the first match wins.
    A source can have a **Name** (e.g. "Nokia Air Import pre-alerts"), given in the Add dialog and changed
    on its Configuration tab; the list and the mailbox's page show it above the address, and the search
    finds it. Renaming never changes the approval or the mode.

@@ -581,3 +581,51 @@ def test_a_watch_mailbox_previews_the_same_holding(db_session, setup):
     assert (res["watch"], res["repeat"], res["forwarded"]) == (1, 1, 0)
     assert source.appended == []
 
+
+def test_a_mailbox_with_several_kinds_forwards_each_rule_to_its_own_mailbox(client, db_session, setup):
+    """2026-12-14 (jose@): a customer mailbox that gets Air Import and Sea Import pre-alerts - type "Several",
+    each rule names its Cargora mailbox; the sea rule first, then air; a mailbox with no template is refused."""
+    from app.core import mail_intake as mi
+    from app.models.template_group import TemplateGroup
+
+    t, air_box, src = setup
+    air = TemplateGroup(tenant_id=t.id, name="4S - Air Import", status="approved", mode="Air Import")
+    sea = TemplateGroup(tenant_id=t.id, name="4S - Sea Import", status="approved", mode="Sea Import")
+    db_session.add_all([air, sea])
+    db_session.flush()
+    air_box.group_id = air.id
+    sea_box = ConnectedMailbox(provider="zoho", email="cargora.seaimport@4s.com", host="imap.zoho.in",
+                               app_password_encrypted=encrypt_secret("x"), tenant_id=t.id, group_id=sea.id)
+    bare_box = ConnectedMailbox(provider="zoho", email="cargora.other@4s.com", host="imap.zoho.in",
+                                app_password_encrypted=encrypt_secret("x"), tenant_id=t.id)
+    jose = MailIntakeSource(tenant_id=t.id, email="jose@4s.com", provider="zoho", host="imap.zoho.in",
+                            app_password_encrypted=encrypt_secret("y"), mode="watch", folder="INBOX",
+                            shipment_type="Air Import")
+    db_session.add_all([sea_box, bare_box, jose])
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa-several@example.com")
+    assert login(client, "sa-several@example.com").status_code == 200
+
+    sea_rule = {"source_id": jose.id, "name": "Sea pre-alerts", "priority": 10, "must_contain": ["ALERT"],
+                "any_of": ["LCL", "FCL", "HBL", "MBL", "B/L"], "never_if": ["RE:", "CHECKLIST"]}
+    # as Air Import, a rule into the Sea Import mailbox is refused ...
+    assert client.post("/api/v1/mail-intake/rules", json={**sea_rule, "destination_mailbox_id": sea_box.id}).status_code == 400
+    # ... as Several it is allowed, and so is the air one; a mailbox with no template still is not
+    r = client.patch(f"/api/v1/mail-intake/sources/{jose.id}", json={"shipment_type": "Several"})
+    assert r.status_code == 200 and r.json()["shipment_type"] == "Several"
+    assert client.post("/api/v1/mail-intake/rules", json={**sea_rule, "destination_mailbox_id": sea_box.id}).status_code == 201
+    air_rule = {"source_id": jose.id, "name": "Air pre-alerts", "priority": 20, "destination_mailbox_id": air_box.id,
+                "any_of": ["ALERT", "SHIPMENT NOTIFICATION", "AIR WAYBILL"], "never_if": ["RE:", "CHECKLIST", "LCL", "FCL"]}
+    assert client.post("/api/v1/mail-intake/rules", json=air_rule).status_code == 201
+    assert client.post("/api/v1/mail-intake/rules", json={**air_rule, "destination_mailbox_id": bare_box.id}).status_code == 400
+    assert client.post("/api/v1/mail-intake/sources", json={"tenant_id": t.id, "email": "x@4s.com", "app_password": "x",
+                                                            "shipment_type": "Everything"}).status_code == 422
+
+    db_session.expire_all()
+    rules = mi._rules_for(db_session, db_session.get(MailIntakeSource, jose.id))
+    where = lambda subj: (mi.first_match(rules, "ops@expeditors.com", subj, set())[0] or type("x", (), {"name": None})).name  # noqa: E731
+    assert where("Pre-Alert | 612674785 / PGUBLR01034 / BLR // Herman Miller // 55 KGS // LCL") == "Sea pre-alerts"
+    assert where("Pre-Alert | HAWB - 4052852329 | Joscotec Engineering") == "Air pre-alerts"
+    assert where("Pre-Alert: Juniper Networks Sol //45T0531848") == "Air pre-alerts"
+    assert where("RE: Pre-Alert | HAWB - 4052852329 | Joscotec Engineering") is None
+    assert where("CHECKLIST // Pre alert // ALLISON TRANSMISSIONS - EOU // HBL #610929169") is None

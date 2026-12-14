@@ -158,8 +158,9 @@ export function MailIntakePage() {
   const selected = useMemo(() => sources.find((s) => s.id === selectedId) ?? null, [sources, selectedId]);
   // A rule offers only the Cargora mailboxes of the source's shipment type (all of the customer's for an older source).
   const tenantDestinations = destinations.filter((d) => d.tenant_id === selected?.tenant_id
-    && (!selected?.shipment_type || d.shipment_type === selected.shipment_type));
-  const addDestinations = destinations.filter((d) => d.tenant_id === addTenantId && !!addType && d.shipment_type === addType);
+    && (!selected?.shipment_type || (selected.shipment_type === api.SEVERAL ? !!d.shipment_type : d.shipment_type === selected.shipment_type)));
+  const addDestinations = destinations.filter((d) => d.tenant_id === addTenantId && !!addType
+    && (addType === api.SEVERAL ? !!d.shipment_type : d.shipment_type === addType));
   const visibleSources = sources.filter((s) => (!tenantId || s.tenant_id === tenantId)
     && (!search.trim() || `${s.name} ${s.email} ${s.tenant_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
 
@@ -507,8 +508,11 @@ export function MailIntakePage() {
                       onChange={(e) => { const v = e.target.value; if (v) run("type", async () => { await api.updateSource(selected.id, { shipment_type: v }); await loadSources(); }); }}>
                       {!selected.shipment_type && <option value="">Not set - choose one</option>}
                       {api.SHIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                      <option value={api.SEVERAL}>{api.SEVERAL_LABEL}</option>
                     </Select>
-                    <p className="mt-1 text-xs text-slate-500">Rules forward only to the Cargora mailbox whose template has this shipment type.</p>
+                    <p className="mt-1 text-xs text-slate-500">{selected.shipment_type === api.SEVERAL
+                      ? "This mailbox gets more than one kind of mail: each rule names the Cargora mailbox it forwards to."
+                      : "Rules forward only to the Cargora mailbox whose template has this shipment type."}</p>
                   </div>
                   <div className="grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
                     <div>
@@ -723,12 +727,13 @@ export function MailIntakePage() {
             <Select label="Shipment type" value={addType} onChange={(e) => setAddType(e.target.value)} required>
               <option value="">Choose…</option>
               {api.SHIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              <option value={api.SEVERAL}>{api.SEVERAL_LABEL}</option>
             </Select>
           </div>
           {addType && (addDestinations.length ? (
             <p className="-mt-2 flex flex-wrap items-center gap-1.5 text-sm text-slate-600">
-              <ArrowRight className="h-4 w-4 text-slate-400" /> {addType} mail goes to
-              {addDestinations.map((d) => <span key={d.id} className="font-medium text-ink">{d.email}{d.group_name ? ` (${d.group_name})` : ""}</span>)}
+              <ArrowRight className="h-4 w-4 text-slate-400" /> {addType === api.SEVERAL ? "Each rule forwards to one of" : `${addType} mail goes to`}
+              {addDestinations.map((d) => <span key={d.id} className="font-medium text-ink">{d.email}{addType === api.SEVERAL && d.shipment_type ? ` (${d.shipment_type})` : d.group_name ? ` (${d.group_name})` : ""}</span>)}
             </p>
           ) : (
             <Alert>No Cargora mailbox with a {addType} template for this customer yet - connect one on the Email Puller page before adding rules.</Alert>
@@ -757,7 +762,7 @@ export function MailIntakePage() {
           <div className="grid gap-4 md:grid-cols-2">
             <Input label="Name" value={ruleForm.name} onChange={(e) => setRuleForm({ ...ruleForm, name: e.target.value })} placeholder="Nokia - Air Import pre-alerts" required />
             <Select label="Forward to (Cargora mailbox)" value={ruleForm.destination_mailbox_id} onChange={(e) => setRuleForm({ ...ruleForm, destination_mailbox_id: e.target.value })}>
-              {tenantDestinations.map((d) => <option key={d.id} value={d.id}>{d.email}{d.group_name ? ` - ${d.group_name}` : ""}</option>)}
+              {tenantDestinations.map((d) => <option key={d.id} value={d.id}>{d.email}{d.group_name ? ` - ${d.group_name}` : ""}{selected?.shipment_type === api.SEVERAL && d.shipment_type ? ` (${d.shipment_type})` : ""}</option>)}
             </Select>
           </div>
           <p className="text-sm font-semibold text-ink">Subject</p>
