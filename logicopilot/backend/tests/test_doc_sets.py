@@ -319,6 +319,20 @@ def test_a_different_invoice_is_never_merged_by_this():
     assert not same_number("I234", "J234")
 
 
+def test_a_series_letter_on_the_end_is_never_forgiven():
+    """Suppliers number one shipment's invoices as a series. MAA/AI/37997 carries
+    RAP-E-NOL26063-A, -B, -C and -D - one invoice per letter - and across 120 days of
+    production 960 pairs of invoices on a single job differ in nothing but that last
+    character. Forgiving it there would merge two real invoices in the ERP."""
+    from app.core.doc_sets import same_number
+
+    assert not same_number("RAPENOL26063C", "RAPENOL26063G")   # C/G, but it is the suffix
+    assert not same_number("RAPENOL26063D", "RAPENOL26063O")   # D/O, likewise
+    assert not same_number("RAPENOL26063B", "RAPENOL260638")   # B/8, likewise
+    # the misread that started this is INSIDE the number, not on the end
+    assert same_number("SIPE2627136", "SJPE2627136")
+
+
 def test_one_misread_page_no_longer_splits_an_invoice_in_two():
     """The same forgiveness where the pages are split apart, so a single bad page does not
     start a phantom second invoice halfway through one document."""
