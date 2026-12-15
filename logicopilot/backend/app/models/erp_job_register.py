@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -46,6 +46,19 @@ class ErpJobRegister(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Branch" columns (OOC Copy Automation sends the OOC copy to the address set for this pair).
     quotation: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     quotation_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # The rest of the Pending / Completed Jobs report's columns, kept as the ERP prints them ("" when the
+    # report has no such column - e.g. Customer Branch is not in Live IMPEX's export today).
+    invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    invoice_header: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    no_of_packages: Mapped[str] = mapped_column(String(100), nullable=False, default="")   # "2 PKG"
+    gross_wt: Mapped[str] = mapped_column(String(100), nullable=False, default="")          # "147.570 KGS"
+    net_wt: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    pending_for: Mapped[str] = mapped_column(String(255), nullable=False, default="")       # "Duty Paid"
+    doc_type: Mapped[str] = mapped_column(String(100), nullable=False, default="")          # Green | White | Home
+    customer: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    customer_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    importer_ref_no: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    party_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     report: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="excel")
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
