@@ -76,6 +76,13 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
 - **No loops.** Mail sent from one of Cargora's own mailboxes is never copied, and a Cargora mailbox
   cannot be added as a source.
 - **No empty rules.** A rule needs at least one word under *must contain* or *any of*.
+- **The operator who copied it in owns the job.** Mail intake copies a mail unchanged, so its
+  sender stays the forwarding agent and the job used to land Unassigned. When the source
+  mailbox is itself a registered operator's login (`jose@`, `kamatchi@`, `muthu@`, `arun@`,
+  `importdocs@`, `imports@`, `operation@`, `airimport@` all are), the job is assigned to that
+  operator. A sender who is themselves an operator still wins; a mailbox that belongs to no one
+  (`cdcimports@`, `4sair.export@`) assigns nobody, exactly as before. This is not the old
+  routing guess from WHICH Cargora mailbox a mail landed in - one mailbox here is one person.
 - **Passwords**: Super Admin only; stored encrypted (`app/core/mail_crypto.py`); never shown again.
 
 ## Example: 4S, Nokia Air Import

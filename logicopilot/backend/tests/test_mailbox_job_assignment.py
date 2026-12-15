@@ -226,3 +226,72 @@ def test_operator_matching_sender_ignores_non_operator_roles(db_session):
     make_user(db_session, role="tenant_admin", tenant=tenant, email="admin@example.com")
 
     assert _operator_matching_sender(db_session, tenant.id, "admin@example.com") is None
+
+
+# ------------------- a mail copied in from an operator's OWN mailbox belongs to them
+
+def _forwarded_by(db_session, tenant, mailbox_email, message_id):
+    """Record, as Mail intake does, that `mailbox_email` copied this message into Cargora."""
+    from app.core.mail_crypto import encrypt_secret
+    from app.models.connected_mailbox import ConnectedMailbox
+    from app.models.mail_intake import MailIntakeLog, MailIntakeSource
+    from app.core.mail_intake import _now
+
+    box = ConnectedMailbox(tenant_id=tenant.id, provider="zoho", email="cargora.air@4s.com",
+                           host="imap.zoho.in", app_password_encrypted=encrypt_secret("x"))
+    db_session.add(box)
+    src = MailIntakeSource(tenant_id=tenant.id, email=mailbox_email, provider="zoho",
+                           host="imap.zoho.in", app_password_encrypted=encrypt_secret("y"),
+                           mode="on", folder="INBOX")
+    db_session.add(src)
+    db_session.flush()
+    db_session.add(MailIntakeLog(tenant_id=tenant.id, source_id=src.id, message_id=message_id,
+                                 sender="agent@forwarder.com", subject="PRE-ALERT // HAWB 1",
+                                 decision="forwarded", created_at=_now()))
+    db_session.commit()
+    return src
+
+
+def test_a_job_copied_in_from_an_operators_own_mailbox_is_assigned_to_them(db_session):
+    """Mail intake copies the mail UNCHANGED, so the sender stays the forwarding agent and the
+    job landed Unassigned - Jose had to hunt for his own work in a shared list. One mailbox is
+    one person (jose@, kamatchi@, muthu@ ... are each a registered operator), so whoever's box
+    copied it in owns it."""
+    tenant = make_tenant(db_session)
+    jose = make_user(db_session, role="operator", tenant=tenant, email="jose@4slogistics.com")
+    _forwarded_by(db_session, tenant, "jose@4slogistics.com", "<copied-in@agent>")
+
+    assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com",
+                                     "<copied-in@agent>") == jose.id
+
+
+def test_the_sender_still_wins_when_the_sender_is_an_operator(db_session):
+    """The rule that was already there is unchanged; this only answers when it cannot."""
+    tenant = make_tenant(db_session)
+    make_user(db_session, role="operator", tenant=tenant, email="jose@4slogistics.com")
+    sender_op = make_user(db_session, role="operator", tenant=tenant, email="muthu@4slogistics.com")
+    _forwarded_by(db_session, tenant, "jose@4slogistics.com", "<both@agent>")
+
+    assert _operator_matching_sender(db_session, tenant.id, "muthu@4slogistics.com",
+                                     "<both@agent>") == sender_op.id
+
+
+def test_a_mailbox_that_is_not_an_operator_assigns_nobody(db_session):
+    """Several intake mailboxes are not a person - cdcimports@, 4sair.export@. Those jobs stay
+    Unassigned exactly as before."""
+    tenant = make_tenant(db_session)
+    _forwarded_by(db_session, tenant, "cdcimports@4slogistics.com", "<shared@agent>")
+
+    assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com",
+                                     "<shared@agent>") is None
+
+
+def test_nothing_changes_for_a_mail_mail_intake_never_touched(db_session):
+    """Smart Upload, and every mailbox pulled directly - no intake log, no owner."""
+    tenant = make_tenant(db_session)
+    make_user(db_session, role="operator", tenant=tenant, email="jose@4slogistics.com")
+
+    assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com",
+                                     "<never-forwarded@agent>") is None
+    assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com") is None
+
