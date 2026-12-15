@@ -1,156 +1,179 @@
-"""Super Admin > OOC Copy Automation (app/core/ooc_copies.py).
+"""Super Admin > OOC Copy Automation (app/core/ooc_copies.py). Separate from Mail intake: its own
+mailboxes, its own reading - nothing here reads or changes Mail intake's sources, rules or log.
 
-/overview          which ICEGATE copies reached a Mail intake mailbox, by type (Mail intake log).
-/settings          off / watch / on per ICEGATE mailbox, start time, interval.
-/check             read the mailbox now.
-/copies            every final OOC copy handled: what was read, the ERP job, quotation, addresses,
-                   status; /copies/{id}/send sends one again (On only).
-/quotation-emails  the customer's address(es) per ERP quotation.
+/mailboxes                 the customers' ICEGATE mailboxes: add (login tested), name, Watch / On /
+                           Paused, read from, every N minutes, new app password, remove; /check reads now.
+/copies                    every final OOC copy handled: what was read, the ERP job, quotation + branch,
+                           addresses, status; /copies/{id}/send sends one again (On only).
+/quotation-emails          per tenant: every ERP quotation name + branch of its Quotation Master, with
+                           the customer email(s) set for it; PUT sets / clears one pair.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core import icegate_copies as ic
 from app.core import ooc_copies as oc
 from app.core.deps import get_db, require_role
-from app.models.mail_intake import MailIntakeLog, MailIntakeSource
-from app.models.ooc_copies import MODES, OocCopy, OocQuotationEmail, OocSetting
+from app.core.mail_crypto import encrypt_secret
+from app.models.connected_mailbox import ConnectedMailbox
+from app.models.ooc_copies import MODES, OocCopy, OocMailbox, OocQuotationEmail
 from app.models.tenant import Tenant
 from app.models.user import SUPER_ADMIN, User
 
 router = APIRouter(prefix="/ooc-copies", tags=["ooc copy automation"])
 
 
-@router.get("/overview")
-def overview(source_id: str | None = None, days: int = Query(7, ge=1, le=60),
-             db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    tenants = {t.id: t.name for t in db.query(Tenant.id, Tenant.name)}
-    sources = db.query(MailIntakeSource).order_by(MailIntakeSource.email).all()
-    out = {
-        "sources": [{"id": s.id, "email": s.email, "name": s.name or "", "mode": s.mode,
-                     "tenant_id": s.tenant_id, "tenant": tenants.get(s.tenant_id, "")} for s in sources],
-        "source": None, "days": days, "total": 0, "kinds": [], "latest_ooc": [],
-    }
-    if not source_id:
-        return out
-    src = next((s for s in sources if s.id == source_id), None)
-    if src is None:
+def _iso(t: datetime | None) -> str | None:
+    return t.isoformat() if t else None
+
+
+def _mailbox_out(db: Session, m: OocMailbox) -> dict:
+    tenant = db.get(Tenant, m.tenant_id)
+    counts = dict(db.query(OocCopy.status, func.count(OocCopy.id)).filter(OocCopy.mailbox_id == m.id)
+                  .group_by(OocCopy.status).all())
+    return {"id": m.id, "tenant_id": m.tenant_id, "tenant": tenant.name if tenant else "", "email": m.email,
+            "name": m.name, "provider": m.provider, "mode": m.mode, "start_from": _iso(m.start_from),
+            "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
+            "last_error": m.last_error, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
+            "counts": counts}
+
+
+def _mailbox(db: Session, mailbox_id: str) -> OocMailbox:
+    m = db.get(OocMailbox, mailbox_id)
+    if m is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mailbox not found")
-    out["source"] = next(x for x in out["sources"] if x["id"] == source_id)
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-    rows = (db.query(MailIntakeLog.message_id, MailIntakeLog.subject, MailIntakeLog.sender, MailIntakeLog.created_at)
-            .filter(MailIntakeLog.source_id == source_id, MailIntakeLog.created_at >= since)
-            .order_by(MailIntakeLog.created_at.desc()).all())
-    seen: set[str] = set()
-    counts: dict[str, int] = {}
-    latest: list[dict] = []
-    for message_id, subject, sender, created_at in rows:
-        key = message_id or f"{subject}|{created_at}"
-        if key in seen:                       # a re-check logs the same mail again
-            continue
-        seen.add(key)
-        kind = ic.kind_of(subject or "")
-        counts[kind] = counts.get(kind, 0) + 1
-        if kind == "ooc_boe" and len(latest) < 50:
-            be_no, be_date = ic.number_and_date(subject or "")
-            latest.append({"received_at": created_at.isoformat() if created_at else None, "be_no": be_no,
-                           "be_date": be_date, "subject": subject or "", "sender": sender or ""})
-    order = [k for k, _l, _w in ic.KINDS] + ["other"]
-    out["total"] = len(seen)
-    out["kinds"] = [{"kind": k, "label": ic.LABELS[k], "count": counts[k]} for k in order if counts.get(k)]
-    out["latest_ooc"] = latest
-    return out
+    return m
 
 
-# --- the automation (app/core/ooc_copies.py) ---------------------------------------------------
+def _who(user: User) -> str:
+    return (user.full_name or user.email or "")[:255]
 
 
-def _source(db: Session, source_id: str) -> MailIntakeSource:
-    src = db.get(MailIntakeSource, source_id)
-    if src is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mailbox not found")
-    return src
+@router.get("/mailboxes")
+def list_mailboxes(db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> list[dict]:
+    return [_mailbox_out(db, m) for m in db.query(OocMailbox).order_by(OocMailbox.email).all()]
 
 
-def _setting_out(st: OocSetting | None) -> dict | None:
-    if st is None:
-        return None
-    return {"source_id": st.source_id, "mode": st.mode, "check_every_minutes": st.check_every_minutes,
-            "start_from": st.start_from.isoformat() if st.start_from else None,
-            "last_check_at": st.last_check_at.isoformat() if st.last_check_at else None,
-            "last_error": st.last_error, "changed_by": st.changed_by,
-            "updated_at": st.updated_at.isoformat() if st.updated_at else None}
-
-
-@router.get("/settings")
-def get_setting(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    _source(db, source_id)
-    st = db.query(OocSetting).filter(OocSetting.source_id == source_id).first()
-    return {"setting": _setting_out(st)}
-
-
-class SettingIn(BaseModel):
-    source_id: str
-    mode: str = Field(default="watch")
+class MailboxIn(BaseModel):
+    tenant_id: str
+    email: str = Field(min_length=5, max_length=320)
+    app_password: str = Field(min_length=4, max_length=200)
+    provider: str | None = None
+    name: str = Field(default="", max_length=255)
+    mode: str = "watch"
     start_from: datetime | None = None
     check_every_minutes: int = Field(default=5, ge=1, le=120)
 
 
-@router.put("/settings")
-def put_setting(body: SettingIn, db: Session = Depends(get_db),
-                user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+@router.post("/mailboxes", status_code=status.HTTP_201_CREATED)
+def add_mailbox(body: MailboxIn, db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """The login is tested now (the same check Mail intake uses); it starts in Watch only by default."""
+    from app.api.v1.users import _detect_and_verify_mailbox, _normalize_app_password, _verify_mailbox
+
     if body.mode not in MODES:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mode must be off, watch or on")
-    src = _source(db, body.source_id)
-    st = db.query(OocSetting).filter(OocSetting.source_id == src.id).first()
-    if st is None:
-        st = OocSetting(tenant_id=src.tenant_id, source_id=src.id)
-        db.add(st)
-    new_start = body.start_from.replace(tzinfo=body.start_from.tzinfo or timezone.utc) if body.start_from else None
-    if new_start != (st.start_from if st.start_from is None or st.start_from.tzinfo else st.start_from.replace(tzinfo=timezone.utc)):
-        st.last_uid, st.uid_validity = None, None          # read again from the new start
-    st.mode, st.start_from, st.check_every_minutes = body.mode, new_start, body.check_every_minutes
-    st.changed_by = (user.full_name or user.email or "")[:255]
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mode must be watch, on or paused")
+    if db.get(Tenant, body.tenant_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
+    email = body.email.strip().lower()
+    if not oc.EMAIL_RE.match(email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not an email address")
+    if db.query(OocMailbox.id).filter(OocMailbox.email == email).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{email} is already an OOC mailbox.")
+    if db.query(ConnectedMailbox.id).filter(func.lower(ConnectedMailbox.email) == email).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"{email} is one of Cargora's own mailboxes - an OOC mailbox is the customer's.")
+    pw = _normalize_app_password(body.app_password)
+    if body.provider:
+        provider, host = body.provider, _verify_mailbox(body.provider, email, pw)
+    else:
+        provider, host = _detect_and_verify_mailbox(email, pw)
+    m = OocMailbox(tenant_id=body.tenant_id, email=email, name=" ".join(body.name.split()), provider=provider,
+                   host=host, folder="INBOX", app_password_encrypted=encrypt_secret(pw), mode=body.mode,
+                   start_from=body.start_from, check_every_minutes=body.check_every_minutes, changed_by=_who(user))
+    db.add(m)
     db.commit()
-    db.refresh(st)
-    return {"setting": _setting_out(st)}
+    return _mailbox_out(db, m)
 
 
-@router.post("/check")
-def check_now(body: dict, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    st = db.query(OocSetting).filter(OocSetting.source_id == str(body.get("source_id") or "")).first()
-    if st is None or st.mode == "off":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Set the mailbox to Watch or On first")
+class MailboxUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+    mode: str | None = None
+    start_from: datetime | None = None
+    clear_start: bool = False
+    check_every_minutes: int | None = Field(default=None, ge=1, le=120)
+    app_password: str | None = Field(default=None, max_length=200)
+
+
+@router.patch("/mailboxes/{mailbox_id}")
+def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(get_db),
+                   user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    from app.api.v1.users import _normalize_app_password, _verify_mailbox
+
+    m = _mailbox(db, mailbox_id)
+    data = body.model_dump(exclude_unset=True)
+    if data.get("name") is not None:
+        m.name = " ".join(data["name"].split())
+    if data.get("app_password"):
+        pw = _normalize_app_password(data["app_password"])
+        m.host = _verify_mailbox(m.provider, m.email, pw)
+        m.app_password_encrypted = encrypt_secret(pw)
+        m.last_error = ""
+    if data.get("mode"):
+        if data["mode"] not in MODES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mode must be watch, on or paused")
+        m.mode = data["mode"]
+    if data.get("check_every_minutes"):
+        m.check_every_minutes = data["check_every_minutes"]
+    if data.get("start_from") or data.get("clear_start"):
+        # read again from this time; a mail already handled is never handled twice (mailbox + Message-ID)
+        m.start_from = None if data.get("clear_start") else data["start_from"]
+        m.last_uid, m.uid_validity = None, None
+    m.changed_by = _who(user)
+    db.commit()
+    return _mailbox_out(db, m)
+
+
+@router.delete("/mailboxes/{mailbox_id}")
+def delete_mailbox(mailbox_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    m = _mailbox(db, mailbox_id)
+    db.query(OocCopy).filter(OocCopy.mailbox_id == m.id).delete()
+    db.delete(m)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/mailboxes/{mailbox_id}/check")
+def check_now(mailbox_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    m = _mailbox(db, mailbox_id)
+    if m.mode == "paused":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This mailbox is paused - set it to Watch or On first")
     try:
         with oc._check_lock:
-            return {"counts": oc.check(db, st)}
+            return {"counts": oc.check(db, m)}
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        st = db.get(OocSetting, st.id)
-        st.last_error, st.last_check_at = f"{type(exc).__name__}: {exc}"[:2000], datetime.now(timezone.utc)
+        m = db.get(OocMailbox, mailbox_id)
+        m.last_error, m.last_check_at = f"{type(exc).__name__}: {exc}"[:2000], datetime.now(timezone.utc)
         db.commit()
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not read the mailbox: {exc}")
 
 
 def _copy_out(r: OocCopy) -> dict:
-    return {"id": r.id, "received_at": r.received_at.isoformat() if r.received_at else None,
-            "checked_at": r.created_at.isoformat() if r.created_at else None, "subject": r.subject,
+    return {"id": r.id, "received_at": _iso(r.received_at), "checked_at": _iso(r.created_at), "subject": r.subject,
             "be_no": r.be_no, "be_date": r.be_date, "port_code": r.port_code, "mode": r.mode, "mawb": r.mawb,
             "hawb": r.hawb, "erp_job_no": r.erp_job_no, "party_name": r.party_name, "quotation": r.quotation,
-            "emails": r.emails, "status": r.status, "reason": r.reason,
-            "sent_at": r.sent_at.isoformat() if r.sent_at else None}
+            "quotation_branch": r.quotation_branch, "quotation_from": r.quotation_from, "emails": r.emails,
+            "status": r.status, "reason": r.reason, "sent_at": _iso(r.sent_at)}
 
 
 @router.get("/copies")
-def list_copies(source_id: str, status_: str | None = Query(None, alias="status"), limit: int = Query(200, ge=1, le=1000),
+def list_copies(mailbox_id: str, status_: str | None = Query(None, alias="status"), limit: int = Query(200, ge=1, le=1000),
                 db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    q = db.query(OocCopy).filter(OocCopy.source_id == source_id)
-    counts: dict[str, int] = {}
-    for s, in q.with_entities(OocCopy.status):
-        counts[s] = counts.get(s, 0) + 1
+    q = db.query(OocCopy).filter(OocCopy.mailbox_id == mailbox_id)
+    counts = dict(q.with_entities(OocCopy.status, func.count(OocCopy.id)).group_by(OocCopy.status).all())
     if status_:
         q = q.filter(OocCopy.status == status_)
     rows = q.order_by(OocCopy.created_at.desc()).limit(limit).all()
@@ -162,10 +185,10 @@ def send_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(req
     row = db.get(OocCopy, copy_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    st = db.query(OocSetting).filter(OocSetting.source_id == row.source_id).first()
-    if st is None or st.mode != "on":
+    m = db.get(OocMailbox, row.mailbox_id)
+    if m is None or m.mode != "on":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Sending is off (Watch only). Switch the mailbox to On to send.")
+                            detail="Sending is off (Watch only or Paused). Switch the mailbox On to send.")
     if row.status == "sent":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Already sent")
     try:
@@ -175,76 +198,61 @@ def send_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(req
     return _copy_out(row)
 
 
-def _email_out(r: OocQuotationEmail) -> dict:
-    return {"id": r.id, "quotation": r.quotation, "emails": r.emails, "note": r.note,
-            "updated_at": r.updated_at.isoformat() if r.updated_at else None}
-
-
 @router.get("/quotation-emails")
 def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
                           _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    rows = db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id).order_by(
-        OocQuotationEmail.quotation).all()
-    have = {r.quotation_key for r in rows}
-    # quotations that already had an OOC copy but have no address yet - the list to fill first
-    missing = sorted({q for q, in db.query(OocCopy.quotation).filter(
-        OocCopy.tenant_id == tenant_id, OocCopy.status == "no_email") if q and oc.key(q) not in have})
-    return {"rows": [_email_out(r) for r in rows], "missing": missing}
+    """Every quotation name + branch of the tenant's Quotation Master, with its emails (blank = not set),
+    plus pairs set earlier that are no longer in the master, and how many OOC copies wait for each."""
+    set_rows = {(r.quotation_key, r.branch_key): r for r in
+                db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id)}
+    waiting: dict[tuple[str, str], int] = {}
+    for q, b in db.query(OocCopy.quotation, OocCopy.quotation_branch).filter(
+            OocCopy.tenant_id == tenant_id, OocCopy.status == "no_email"):
+        k = (oc.key(q), oc.key(b))
+        waiting[k] = waiting.get(k, 0) + 1
+    out, seen = [], set()
+    for p in oc.quotation_master(db, tenant_id):
+        k = (oc.key(p["quotation"]), oc.key(p["branch"]))
+        seen.add(k)
+        r = set_rows.get(k)
+        out.append({"quotation": p["quotation"], "branch": p["branch"], "in_master": True,
+                    "id": r.id if r else None, "emails": r.emails if r else "", "note": r.note if r else "",
+                    "waiting": waiting.get(k, 0)})
+    for k, r in set_rows.items():
+        if k not in seen:
+            out.append({"quotation": r.quotation, "branch": r.branch, "in_master": False, "id": r.id,
+                        "emails": r.emails, "note": r.note, "waiting": waiting.get(k, 0)})
+    return {"rows": out}
 
 
 class QuotationEmailIn(BaseModel):
     tenant_id: str
     quotation: str = Field(min_length=1, max_length=255)
-    emails: str = Field(min_length=3, max_length=2000)
+    branch: str = Field(default="", max_length=255)
+    emails: str = Field(default="", max_length=2000)
     note: str = Field(default="", max_length=255)
 
 
-def _clean_emails(text: str) -> str:
-    good, bad = oc.recipients_ok(text)
+@router.put("/quotation-emails")
+def set_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
+                        _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Set the emails of one quotation name + branch; empty emails removes the setting."""
+    qk, bk = oc.key(body.quotation), oc.key(body.branch)
+    row = db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == body.tenant_id,
+                                             OocQuotationEmail.quotation_key == qk,
+                                             OocQuotationEmail.branch_key == bk).first()
+    if not body.emails.strip():
+        if row is not None:
+            db.delete(row)
+            db.commit()
+        return {"ok": True, "emails": ""}
+    good, bad = oc.recipients_ok(body.emails)
     if bad:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Not an email address: {', '.join(bad)}")
-    if not good:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Give at least one email address")
-    return ", ".join(good)
-
-
-@router.post("/quotation-emails")
-def add_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
-                        _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    k = oc.key(body.quotation)
-    if db.query(OocQuotationEmail.id).filter(OocQuotationEmail.tenant_id == body.tenant_id,
-                                             OocQuotationEmail.quotation_key == k).first():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This quotation already has emails - edit it")
-    row = OocQuotationEmail(tenant_id=body.tenant_id, quotation=" ".join(body.quotation.split()), quotation_key=k,
-                            emails=_clean_emails(body.emails), note=body.note.strip())
-    db.add(row)
-    db.commit()
-    return _email_out(row)
-
-
-@router.put("/quotation-emails/{row_id}")
-def edit_quotation_email(row_id: str, body: QuotationEmailIn, db: Session = Depends(get_db),
-                         _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    row = db.get(OocQuotationEmail, row_id)
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    k = oc.key(body.quotation)
-    clash = db.query(OocQuotationEmail.id).filter(OocQuotationEmail.tenant_id == row.tenant_id,
-                                                  OocQuotationEmail.quotation_key == k,
-                                                  OocQuotationEmail.id != row.id).first()
-    if clash:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Another row has this quotation")
-    row.quotation, row.quotation_key = " ".join(body.quotation.split()), k
-    row.emails, row.note = _clean_emails(body.emails), body.note.strip()
+        row = OocQuotationEmail(tenant_id=body.tenant_id, quotation=" ".join(body.quotation.split()), quotation_key=qk,
+                                branch=" ".join(body.branch.split()), branch_key=bk)
+        db.add(row)
+    row.emails, row.note = ", ".join(good), body.note.strip()
     db.commit()
-    return _email_out(row)
-
-
-@router.delete("/quotation-emails/{row_id}")
-def delete_quotation_email(row_id: str, db: Session = Depends(get_db),
-                           _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    row = db.get(OocQuotationEmail, row_id)
-    if row is not None:
-        db.delete(row)
-        db.commit()
-    return {"ok": True}
+    return {"ok": True, "id": row.id, "emails": row.emails}

@@ -1,5 +1,6 @@
-"""OOC Copy Automation: read the ICEGATE OOC mail + PDF, match the ERP job by BE number, find the
-quotation's customer emails, watch vs on, never twice. Fake mailbox and fake SMTP - nothing leaves."""
+"""OOC Copy Automation: read the ICEGATE OOC mail + PDF, match the ERP job by BE number, take the job's
+quotation name + branch (daily register, else the Cargora job), the emails set for that pair, watch vs on,
+never twice; OOC mailboxes are its own (Mail intake untouched). Fake mailbox and SMTP - nothing leaves."""
 import re
 from datetime import date
 from email.message import EmailMessage
@@ -10,8 +11,8 @@ import pytest
 from app.core import ooc_copies as oc
 from app.core.mail_crypto import encrypt_secret
 from app.models.erp_job_register import ErpJobRegister
-from app.models.mail_intake import MailIntakeSource
-from app.models.ooc_copies import OocCopy, OocQuotationEmail, OocSetting
+from app.models.mail_intake import MailIntakeLog, MailIntakeSource
+from app.models.ooc_copies import OocCopy, OocMailbox, OocQuotationEmail
 from app.models.user import SUPER_ADMIN
 from tests.conftest import login, make_tenant, make_user
 
@@ -93,19 +94,16 @@ class FakeSmtp:
 def world(db_session):
     FakeSmtp.sent = []
     t = make_tenant(db_session, name="4S")
-    src = MailIntakeSource(tenant_id=t.id, email="imp1@4s.com", provider="zoho", host="imap.zoho.in",
-                           app_password_encrypted=encrypt_secret("pw"), mode="watch", folder="INBOX")
-    db_session.add(src)
     db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="MAA/SI/00001/26-27", trans_mode="Sea",
                                   party_name="FOXCONN", be_sb_no="5670933", be_sb_date=date(2026, 12, 12),
-                                  hbl_no="JUSDA250801234", quotation="FOXCONN SEA CHENNAI"))
-    db_session.add(OocQuotationEmail(tenant_id=t.id, quotation="FOXCONN SEA CHENNAI",
-                                     quotation_key="FOXCONN SEA CHENNAI", emails="a@fox.com, b@fox.com"))
+                                  hbl_no="JUSDA250801234", quotation="FOXCONN TECHNOLOGY", quotation_branch="Chennai"))
+    db_session.add(OocQuotationEmail(tenant_id=t.id, quotation="FOXCONN TECHNOLOGY", quotation_key="FOXCONN TECHNOLOGY",
+                                     branch="CHENNAI", branch_key="CHENNAI", emails="a@fox.com, b@fox.com"))
+    mb = OocMailbox(tenant_id=t.id, email="imp1@4s.com", provider="zoho", host="imap.zoho.in",
+                    app_password_encrypted=encrypt_secret("pw"), mode="watch", last_uid=10)
+    db_session.add(mb)
     db_session.commit()
-    st = OocSetting(tenant_id=t.id, source_id=src.id, mode="watch", last_uid=10)
-    db_session.add(st)
-    db_session.commit()
-    return t, src, st
+    return t, mb, mb
 
 
 def test_pdf_and_file_name_are_read():
@@ -125,7 +123,8 @@ def test_watch_records_who_it_would_send_to_and_sends_nothing(db_session, world)
     row = db_session.query(OocCopy).one()
     assert (row.be_no, row.be_date, row.port_code, row.mode) == ("5670933", "12-12-2026", "INMAA1", "Sea")
     assert (row.mawb, row.hawb, row.erp_job_no) == ("SHACB250451", "JUSDA25080", "MAA/SI/00001/26-27")
-    assert row.quotation == "FOXCONN SEA CHENNAI" and row.emails == "a@fox.com, b@fox.com"
+    assert (row.quotation, row.quotation_branch, row.quotation_from) == ("FOXCONN TECHNOLOGY", "Chennai", "register")
+    assert row.emails == "a@fox.com, b@fox.com"
     assert st.last_uid == 12
     # the same mail again (e.g. read again from an earlier start) is never handled twice
     st.last_uid = 10
@@ -162,7 +161,7 @@ def test_anything_unmatched_is_only_listed(db_session, world, change, status):
     elif change == "no_quotation":
         job.quotation = ""
     elif change == "no_email":
-        db_session.query(OocQuotationEmail).delete()
+        job.quotation_branch = "Bangalore"        # a branch with no email set
     elif change == "hbl":
         kw["hawb"] = "OTHER999"
     elif change == "no_pdf":
@@ -176,34 +175,87 @@ def test_anything_unmatched_is_only_listed(db_session, world, change, status):
 def test_register_report_quotation_column_is_read():
     from app.core.erp_job_register import read_report
 
-    csv = ("Job No,Party Name,BE No,Quotation\nMAA/SI/00001/26-27,FOXCONN,5670933,  FOXCONN  SEA CHENNAI \n").encode()
+    csv = ("Job No,Party Name,BE No,Quotation,Quotation Branch\n"
+           "MAA/SI/00001/26-27,FOXCONN,5670933,  FOXCONN  TECHNOLOGY ,Chennai\n").encode()
     rows = read_report(csv, "pending.csv")
-    assert rows[0]["quotation"] == "FOXCONN SEA CHENNAI"
+    assert (rows[0]["quotation"], rows[0]["quotation_branch"]) == ("FOXCONN TECHNOLOGY", "Chennai")
 
 
-def test_screens_settings_and_customer_emails(client, db_session, world):
-    t, src, st = world
+def test_quotation_from_the_cargora_job_when_the_register_has_none(db_session, world):
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    t, mb, _ = world
+    job = db_session.query(ErpJobRegister).one()
+    g = TemplateGroup(tenant_id=t.id, name="4S - Sea Import", status="approved")
+    db_session.add(g)
+    db_session.flush()
+    cj = Job(tenant_id=t.id, group_id=g.id, reference="REF-1", status="extracted")
+    db_session.add(cj)
+    db_session.flush()
+    job.quotation, job.quotation_branch, job.cargora_job_id = "", "", cj.id
+    for lab, v in (("Erp Entry Name", "foxconn  technology"), ("branch_name", "chennai")):
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=cj.id, label_name=lab, extracted_value=v))
+    db_session.commit()
+    oc.check(db_session, mb, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
+    row = db_session.query(OocCopy).one()
+    assert row.status == "would_send" and row.quotation_from == "cargora_job"
+    assert row.emails == "a@fox.com, b@fox.com"
+
+
+def test_branch_unknown_uses_the_name_only_when_every_branch_agrees(db_session, world):
+    t, mb, _ = world
+    assert oc.emails_for(db_session, t.id, "Foxconn Technology", "")[0] == ["a@fox.com", "b@fox.com"]
+    db_session.add(OocQuotationEmail(tenant_id=t.id, quotation="FOXCONN TECHNOLOGY", quotation_key="FOXCONN TECHNOLOGY",
+                                     branch="BANGALORE", branch_key="BANGALORE", emails="blr@fox.com"))
+    db_session.commit()
+    emails, why = oc.emails_for(db_session, t.id, "Foxconn Technology", "")
+    assert emails == [] and "branch" in why
+
+
+def test_screens_mailboxes_and_customer_emails_leave_mail_intake_alone(client, db_session, world, monkeypatch):
+    import app.api.v1.users as users_api
+
+    t, mb, _ = world
+    src = MailIntakeSource(tenant_id=t.id, email="jose@4s.com", provider="zoho", host="imap.zoho.in",
+                           app_password_encrypted=encrypt_secret("y"), mode="on", folder="INBOX")
+    db_session.add(src)
+    db_session.commit()
+    before = (db_session.query(MailIntakeSource).count(), db_session.query(MailIntakeLog).count(), src.mode)
+
+    monkeypatch.setattr(users_api, "_detect_and_verify_mailbox", lambda email, pw: ("zoho", "imap.zoho.in"))
     sa = make_user(db_session, role=SUPER_ADMIN, email="sa-ooc2@x.com")
     assert login(client, sa.email).status_code == 200
-    r = client.put("/api/v1/ooc-copies/settings", json={"source_id": src.id, "mode": "watch",
-                                                         "check_every_minutes": 5}, headers=H)
-    assert r.status_code == 200 and r.json()["setting"]["mode"] == "watch"
-    bad = client.post("/api/v1/ooc-copies/quotation-emails",
-                      json={"tenant_id": t.id, "quotation": "JUSDA AIR", "emails": "ops@jusda, x@y.com"}, headers=H)
+    r = client.post("/api/v1/ooc-copies/mailboxes", json={"tenant_id": t.id, "email": "imp2@4s.com",
+                                                          "app_password": "abcd efgh"}, headers=H)
+    assert r.status_code == 201 and r.json()["mode"] == "watch"
+    new_id = r.json()["id"]
+    r = client.patch(f"/api/v1/ooc-copies/mailboxes/{new_id}", json={"mode": "paused"}, headers=H)
+    assert r.json()["mode"] == "paused"
+    assert client.post(f"/api/v1/ooc-copies/mailboxes/{new_id}/check", headers=H).status_code == 400
+    assert {m["email"] for m in client.get("/api/v1/ooc-copies/mailboxes").json()} == {"imp1@4s.com", "imp2@4s.com"}
+
+    # customer emails: per quotation name + branch; empty clears
+    bad = client.put("/api/v1/ooc-copies/quotation-emails",
+                     json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": "ops@jusda"}, headers=H)
     assert bad.status_code == 400 and "ops@jusda" in bad.json()["detail"]
-    ok = client.post("/api/v1/ooc-copies/quotation-emails",
-                     json={"tenant_id": t.id, "quotation": " jusda  air ", "emails": "Ops@Jusda.com; x@y.com"}, headers=H)
+    ok = client.put("/api/v1/ooc-copies/quotation-emails",
+                    json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": "Ops@Jusda.com; x@y.com"}, headers=H)
     assert ok.status_code == 200 and ok.json()["emails"] == "ops@jusda.com, x@y.com"
-    dup = client.post("/api/v1/ooc-copies/quotation-emails",
-                      json={"tenant_id": t.id, "quotation": "JUSDA AIR", "emails": "a@b.com"}, headers=H)
-    assert dup.status_code == 409
-    listed = client.get("/api/v1/ooc-copies/quotation-emails", params={"tenant_id": t.id}).json()
-    assert [x["quotation"] for x in listed["rows"]] == ["FOXCONN SEA CHENNAI", "jusda air"]
-    # sending one by hand is refused while the mailbox is Watch only
-    db_session.add(OocCopy(tenant_id=t.id, source_id=src.id, message_id="<z>", uid=11, status="would_send"))
+    rows = client.get("/api/v1/ooc-copies/quotation-emails", params={"tenant_id": t.id}).json()["rows"]
+    assert {(r["quotation"], r["branch"]) for r in rows} == {("FOXCONN TECHNOLOGY", "CHENNAI"), ("JUSDA", "Anna nagar")}
+    client.put("/api/v1/ooc-copies/quotation-emails",
+               json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": ""}, headers=H)
+    assert db_session.query(OocQuotationEmail).count() == 1
+
+    # sending one by hand is refused unless the mailbox is On
+    db_session.add(OocCopy(tenant_id=t.id, mailbox_id=mb.id, message_id="<z>", uid=11, status="would_send"))
     db_session.commit()
     cid = db_session.query(OocCopy).one().id
     r = client.post(f"/api/v1/ooc-copies/copies/{cid}/send", headers=H)
-    assert r.status_code == 400 and "Watch only" in r.json()["detail"]
-    copies = client.get("/api/v1/ooc-copies/copies", params={"source_id": src.id}).json()
-    assert copies["counts"] == {"would_send": 1}
+    assert r.status_code == 400 and "Switch the mailbox On" in r.json()["detail"]
+    assert client.get("/api/v1/ooc-copies/copies", params={"mailbox_id": mb.id}).json()["counts"] == {"would_send": 1}
+
+    db_session.expire_all()
+    assert (db_session.query(MailIntakeSource).count(), db_session.query(MailIntakeLog).count(),
+            db_session.get(MailIntakeSource, src.id).mode) == before
