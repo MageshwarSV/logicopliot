@@ -36,6 +36,7 @@ COLUMNS = {
     "dest port": "dest_port", "destination port": "dest_port",
     "mbl mawb number": "mbl_no", "mbl no": "mbl_no", "mawb no": "mbl_no", "mbl number": "mbl_no",
     "hbl hawb number": "hbl_no", "hbl no": "hbl_no", "hawb no": "hbl_no", "hbl number": "hbl_no",
+    "quotation": "quotation", "quotation name": "quotation", "quotation no": "quotation", "quote": "quotation",
 }
 JOB_NO = re.compile(r"^[A-Z]{2,5}/[A-Z]{1,4}/\w+/\d{2}-\d{2}$")
 
@@ -200,6 +201,7 @@ def read_report(data: bytes, filename: str = "") -> list[dict]:
             "dest_port": str(rec.get("dest_port") or "").strip()[:255],
             "mbl_no": str(rec.get("mbl_no") or "").strip().removesuffix(".0")[:100],
             "hbl_no": str(rec.get("hbl_no") or "").strip().removesuffix(".0")[:100],
+            "quotation": " ".join(str(rec.get("quotation") or "").split())[:255],
         })
     return out
 
