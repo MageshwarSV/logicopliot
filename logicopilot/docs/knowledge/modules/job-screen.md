@@ -204,7 +204,7 @@ stateDiagram-v2
 
 ### 6. Statuses shown on the list and header
 Pending GK2 Approval · IRN Document Process · AI - Preparing for ERP · ERP Entry Process
-Started · AI - ERP Submitted · Failed · Already Submitted · AI - Processing / AI - Re-Extraction · Missing Documents
+Started · AI - ERP Submitted · Failed · Job Already Exists · AI - Processing / AI - Re-Extraction · Missing Documents
 · Document Capture · GK1 Review (nothing touched yet) · GK1 Reviewing (operator has started) ·
 Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 

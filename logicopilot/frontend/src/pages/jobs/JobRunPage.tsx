@@ -4106,7 +4106,7 @@ export function JobRunPage() {
                   : job.erp_status === "no_script"
                       ? "No ERP script configured for this template — nothing was entered."
                   : job.erp_status === "already_submitted"
-                      ? `Already Submitted — the ERP already has a job for this invoice, so Cancel was pressed and nothing was saved.${job.erp_reason ? " " + job.erp_reason : ""}`
+                      ? `Job Already Exists — the ERP already has a job for this invoice, so Cancel was pressed and nothing was saved.${job.erp_reason ? " " + job.erp_reason : ""}`
                       : `✗ ERP entry failed.${job.erp_reason ? " " + job.erp_reason : ""}`}
               </p>
               )}
