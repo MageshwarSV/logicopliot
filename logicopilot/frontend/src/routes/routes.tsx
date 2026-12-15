@@ -57,6 +57,7 @@ import { PendingMailPage } from "../pages/super-admin/PendingMailPage";
 import { SettingsPage } from "../pages/super-admin/SettingsPage";
 import { EmailPullerPage } from "../pages/super-admin/EmailPullerPage";
 import { MailIntakePage } from "../pages/super-admin/MailIntakePage";
+import { OocCopiesPage } from "../pages/super-admin/OocCopiesPage";
 import { FilterPagesPage } from "../pages/super-admin/FilterPagesPage";
 import { DocumentProcessingPage } from "../pages/super-admin/DocumentProcessingPage";
 import { ExtractionCorrectionsPage } from "../pages/super-admin/ExtractionCorrectionsPage";
@@ -208,6 +209,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["super_admin"]}>
             <MailIntakePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/super-admin/ooc-copies"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <OocCopiesPage />
           </ProtectedRoute>
         }
       />
