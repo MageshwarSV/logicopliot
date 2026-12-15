@@ -281,18 +281,22 @@ def _operator_who_forwarded(db: Session, tenant_id: str, message_id: str) -> str
         .filter(MailIntakeLog.message_id == message_id,
                 MailIntakeLog.decision == "forwarded",
                 MailIntakeSource.tenant_id == tenant_id)
-        .order_by(MailIntakeLog.created_at.desc())
-        .first()
+        .all()
     )
-    if not forwarded_by or not forwarded_by[0]:
+    addresses = {e.strip().lower() for (e,) in forwarded_by if e and e.strip()}
+    if not addresses:
         return None
-    u = (
-        db.query(User)
-        .filter(User.tenant_id == tenant_id, User.role == OPERATOR, User.is_active.is_(True),
-                func.lower(User.email) == forwarded_by[0].strip().lower())
-        .first()
-    )
-    return u.id if u else None
+    owners = {
+        u.id for u in db.query(User).filter(
+            User.tenant_id == tenant_id, User.role == OPERATOR, User.is_active.is_(True),
+            func.lower(User.email).in_(addresses)).all()
+    }
+    # Two people's mailboxes both copied it in and there is no way to say whose it is. Live:
+    # imports@ (Mruthanjayan) and muthu@ (Muthu) are both sent the same pre-alerts, 7 of 159
+    # forwarded mails in a month. Picking the newest log row would hand the job to whichever
+    # mailbox the poller happened to reach second. Unassigned is the honest answer, and the
+    # operator picks it up from the Jobs list as they always did.
+    return next(iter(owners)) if len(owners) == 1 else None
 
 
 def _operator_matching_sender(db: Session, tenant_id: str, sender: str,
