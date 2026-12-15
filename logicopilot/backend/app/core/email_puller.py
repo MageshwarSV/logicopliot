@@ -259,7 +259,44 @@ def _connected_mailboxes(db: Session, tenant_id: str | None = None) -> list[dict
     return out
 
 
-def _operator_matching_sender(db: Session, tenant_id: str, sender: str) -> str | None:
+def _operator_who_forwarded(db: Session, tenant_id: str, message_id: str) -> str | None:
+    """The operator whose OWN mailbox copied this message in, if Mail intake copied it.
+
+    Mail intake appends the mail unchanged, so the sender stays the forwarding agent and
+    _operator_matching_sender can never see whose desk it came from. The intake log recorded
+    it at the time, keyed by Message-ID, so the answer is already on record.
+
+    One mailbox is one person here - jose@, kamatchi@, muthu@, arun@, importdocs@, imports@,
+    operation@, airimport@ are all registered operators - which is what makes this
+    unambiguous. It is not the old mailbox-routing guess: that one assigned by which CARGORA
+    mailbox a mail landed in, where a shared inbox carrying six importers' mail is nobody's.
+    """
+    if not message_id:
+        return None
+    from app.models.mail_intake import MailIntakeLog, MailIntakeSource
+
+    forwarded_by = (
+        db.query(MailIntakeSource.email)
+        .join(MailIntakeLog, MailIntakeLog.source_id == MailIntakeSource.id)
+        .filter(MailIntakeLog.message_id == message_id,
+                MailIntakeLog.decision == "forwarded",
+                MailIntakeSource.tenant_id == tenant_id)
+        .order_by(MailIntakeLog.created_at.desc())
+        .first()
+    )
+    if not forwarded_by or not forwarded_by[0]:
+        return None
+    u = (
+        db.query(User)
+        .filter(User.tenant_id == tenant_id, User.role == OPERATOR, User.is_active.is_(True),
+                func.lower(User.email) == forwarded_by[0].strip().lower())
+        .first()
+    )
+    return u.id if u else None
+
+
+def _operator_matching_sender(db: Session, tenant_id: str, sender: str,
+                              message_id: str = "") -> str | None:
     """The active operator this message's SENDER actually is, if any - matched against their
     own LOGIN email. Not a mailbox-routing rule (see the job-creation comment this feeds): a
     shared inbox forwarding six importers' mail is never "one operator's" jobs, but a message
@@ -281,7 +318,11 @@ def _operator_matching_sender(db: Session, tenant_id: str, sender: str) -> str |
         )
         .first()
     )
-    return u.id if u else None
+    if u:
+        return u.id
+    # Nobody by the sender. If Mail intake copied this in from an operator's own mailbox,
+    # that operator is its owner - see _operator_who_forwarded.
+    return _operator_who_forwarded(db, tenant_id, message_id)
 
 
 def test_connection() -> dict:
@@ -1712,7 +1753,7 @@ def _hold_for_password(db: Session, msg, mid: str, sender: str, subject: str, gr
     job = Job(
         tenant_id=group.tenant_id, group_id=group.id, reference=generate_job_no(),
         status="draft", created_by_id=None, stage_override=WAITING_FOR_PASSWORD,
-        assigned_operator_id=_operator_matching_sender(db, group.tenant_id, sender),
+        assigned_operator_id=_operator_matching_sender(db, group.tenant_id, sender, mid),
         eta_date=_eta_for_new_job(msg, subject, group.tenant_id),
         attachment_notes={**(notes or {}), "held": True},
     )
@@ -2309,7 +2350,7 @@ def _process_one_message(
                 job = Job(
                     tenant_id=group.tenant_id, group_id=group.id, reference=generate_job_no(),
                     status="draft", created_by_id=None,
-                    assigned_operator_id=_operator_matching_sender(db, group.tenant_id, sender),
+                    assigned_operator_id=_operator_matching_sender(db, group.tenant_id, sender, mid),
                     # Straight off the mail that created it - see _eta_for_new_job. Operations
                     # typed this in by hand on every job, from an email that already said it.
                     eta_date=_eta_for_new_job(msg, subject, group.tenant_id),
@@ -2550,7 +2591,7 @@ def _process_one_message(
                 reference=generate_job_no(),
                 status="draft",
                 created_by_id=None,
-                assigned_operator_id=_operator_matching_sender(db, group.tenant_id, sender),
+                assigned_operator_id=_operator_matching_sender(db, group.tenant_id, sender, mid),
                 # Straight off the mail that created it - see _eta_for_new_job.
                 eta_date=_eta_for_new_job(msg, subject, group.tenant_id),
             )
