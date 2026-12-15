@@ -38,7 +38,9 @@ def test_due_at_each_time(db_session):
 
     morning = pull.due_scheduled(db_session, _ist(6, 5))
     assert morning and morning[0]["to"] == date(2026, 12, 7) and morning[0]["slot"] == "2026-12-08T0600"
-    assert morning[0]["from"] == date(2026, 12, 7) - timedelta(days=7)
+    # OOC (16 Dec 2026): the morning reads the last 30 days again every day - a job made 10 days ago that
+    # gets its BE today is not missed; those days are read even if read before ("reread")
+    assert morning[0]["from"] == date(2026, 12, 8) - timedelta(days=30) and morning[0]["reread"] is True
 
     assert pull.due_scheduled(db_session, _ist(13, 0)) == []              # the old 13:00 is gone
     mid = pull.due_scheduled(db_session, _ist(13, 31))

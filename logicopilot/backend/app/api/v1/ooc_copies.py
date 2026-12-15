@@ -4,7 +4,9 @@ mailboxes, its own reading - nothing here reads or changes Mail intake's sources
 /mailboxes                 the customers' ICEGATE mailboxes: add (login tested), name, Watch / On /
                            Paused, read from, every N minutes, new app password, remove; /check reads now.
 /copies                    every final OOC copy handled: what was read, the ERP job, quotation + branch,
-                           addresses, status; /copies/{id}/send sends one again (On only).
+                           addresses, status; /copies/{id}/send sends one again (On only);
+                           /copies/{id}/read-quotation asks the quotation read robot for its job now;
+                           /mailboxes/{id}/rematch matches the waiting copies again now ("Check again").
 /quotation-emails          per tenant: every ERP quotation name + branch of its Quotation Master, with
                            the customer email(s) set for it; PUT sets / clears one pair.
 """
@@ -19,7 +21,7 @@ from app.core import ooc_copies as oc
 from app.core.deps import get_db, require_role
 from app.core.mail_crypto import encrypt_secret
 from app.models.connected_mailbox import ConnectedMailbox
-from app.models.ooc_copies import MODES, OocCopy, OocMailbox, OocQuotationEmail
+from app.models.ooc_copies import MODES, SEND_FROM, OocCopy, OocMailbox, OocQuotationEmail
 from app.models.tenant import Tenant
 from app.models.user import SUPER_ADMIN, User
 
@@ -38,6 +40,7 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
             "name": m.name, "provider": m.provider, "mode": m.mode, "start_from": _iso(m.start_from),
             "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
             "last_error": m.last_error, "test_email": m.test_email, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
+            "send_from": m.send_from or "own", "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
             "counts": counts}
 
 
@@ -108,6 +111,8 @@ class MailboxUpdate(BaseModel):
     check_every_minutes: int | None = Field(default=None, ge=1, le=120)
     app_password: str | None = Field(default=None, max_length=200)
     test_email: str | None = Field(default=None, max_length=320)
+    send_from: str | None = None
+    reply_to: str | None = Field(default=None, max_length=320)
 
 
 @router.patch("/mailboxes/{mailbox_id}")
@@ -129,6 +134,18 @@ def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(g
         if bad:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Not an email address: {', '.join(bad)}")
         m.test_email = ", ".join(good)
+    if data.get("reply_to") is not None:
+        good, bad = oc.recipients_ok(data["reply_to"])
+        if bad or len(good) > 1:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reply-To must be one email address")
+        m.reply_to = good[0] if good else ""
+    if data.get("send_from"):
+        if data["send_from"] not in SEND_FROM:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Send from must be own or cargora")
+        if data["send_from"] == "cargora" and not oc.cargora_sender_ready():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Cargora's sending account is not set up yet - Send from stays Own mailbox.")
+        m.send_from = data["send_from"]
     if data.get("mode"):
         if data["mode"] not in MODES:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mode must be watch, test, on or paused")
@@ -173,8 +190,8 @@ def check_now(mailbox_id: str, db: Session = Depends(get_db), _: User = Depends(
 
 def _copy_out(r: OocCopy) -> dict:
     return {"id": r.id, "received_at": _iso(r.received_at), "checked_at": _iso(r.created_at), "subject": r.subject,
-            "be_no": r.be_no, "be_date": r.be_date, "port_code": r.port_code, "mode": r.mode, "mawb": r.mawb,
-            "hawb": r.hawb, "erp_job_no": r.erp_job_no, "party_name": r.party_name, "quotation": r.quotation,
+            "be_no": r.be_no, "be_date": r.be_date, "port_code": r.port_code, "mode": r.mode,
+            "received_mode": r.received_mode or "", "last_checked_at": _iso(r.last_checked_at), "erp_job_no": r.erp_job_no, "party_name": r.party_name, "quotation": r.quotation,
             "quotation_branch": r.quotation_branch, "quotation_from": r.quotation_from, "emails": r.emails,
             "status": r.status, "reason": r.reason, "sent_at": _iso(r.sent_at), "test_sent_at": _iso(r.test_sent_at)}
 
@@ -208,6 +225,34 @@ def send_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(req
     return _copy_out(row)
 
 
+@router.post("/copies/{copy_id}/read-quotation")
+def read_quotation_now(copy_id: str, db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """"Read quotation now": the quotation read robot reads this copy's job (and the rest of the queue) from
+    Live IMPEX at its next turn; the copy is matched again when it has finished."""
+    from app.core import ooc_quotation_read as oq
+
+    row = db.get(OocCopy, copy_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    if row.status != "no_quotation" or not row.erp_job_no:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This copy is not waiting for a quotation.")
+    out = oq.request(db, tenant_id=row.tenant_id, by=_who(user))
+    if out.get("error"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=out["error"])
+    return out
+
+
+@router.post("/mailboxes/{mailbox_id}/rematch")
+def rematch_now(mailbox_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """"Check again": match the customer's waiting copies (No ERP job / No quotation / No customer email) now."""
+    m = _mailbox(db, mailbox_id)
+    try:
+        return {"counts": oc.rematch(db, m.tenant_id)}
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not match again: {exc}")
+
+
 @router.post("/copies/{copy_id}/test")
 def test_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
     """Forward one OOC copy to the mailbox's TEST email only ("[TEST]"), in any mode - never to the customer."""
@@ -235,14 +280,14 @@ def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
     waiting: dict[tuple[str, str], int] = {}
     for q, b in db.query(OocCopy.quotation, OocCopy.quotation_branch).filter(
             OocCopy.tenant_id == tenant_id, OocCopy.status == "no_email"):
-        k = (oc.key(q), oc.key(b))
+        k = (oc.key(q), oc.branch_key(b))
         waiting[k] = waiting.get(k, 0) + 1
     master, in_master = [], set()
     for p in oc.quotation_master(db, tenant_id):
         k = (oc.key(p["quotation"]), oc.key(p["branch"]))
         in_master.add(k)
         master.append({"quotation": p["quotation"], "branch": p["branch"], "added": k in set_rows,
-                       "waiting": waiting.get(k, 0)})
+                       "waiting": waiting.get((k[0], oc.branch_key(p["branch"])), 0)})
     rows = [{"id": r.id, "quotation": r.quotation, "branch": r.branch, "emails": r.emails, "note": r.note,
              "in_master": k in in_master, "updated_at": _iso(r.updated_at)}
             for k, r in sorted(set_rows.items())]

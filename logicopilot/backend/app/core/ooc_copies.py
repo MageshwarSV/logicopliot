@@ -2,19 +2,23 @@
 forwarding it by hand.
 
 For each ICEGATE mailbox connected under OOC Copy Automation (OocMailbox, e.g. 4S's imp1@):
-1. read new mails (read-only: they stay unread) whose subject is a final OOC copy of a BOE;
-2. read the attached PDF - ICEGATE's fixed BE print: MAWB and HAWB/HBL numbers sit right under
-   "6.MAWB NO" / "8.HAWB NO" on page 1; the file name carries BE number, BE date and port code;
-3. find the ERP job in the ERP job register (Live IMPEX reports) by BE number (and BE date when
-   several), cross-checked with the HBL/HAWB when both are known;
-4. take the job's ERP quotation name + branch - from the register (the daily Live IMPEX download,
-   when it carries Quotation / Quotation Branch columns), else from the Cargora job that made it
-   (the job's "Erp Entry Name" + "branch_name", the Quotation Master pair) - and the address(es)
-   Super Admin set for exactly that name + branch (OocQuotationEmail);
-5. watch: record who it WOULD go to.  test: forward it ONLY to the mailbox's test email ("[TEST]",
-   naming who it would go to) - nothing to the customer.  on: forward the mail, with its PDF, from the ICEGATE mailbox
-   itself (its own SMTP and app password - the mailbox is connected under OOC, not Mail intake).
-Anything that cannot be matched is only listed (status says why). Plain text and positions - no AI.
+1. read new mails (read-only: they stay unread) whose subject is a final OOC copy of a BOE
+   ("Electronic Final OOC copy of BoE for Bill of Entry No5587711Dt09122026"); other ICEGATE mails are left;
+2. BE number and BE date come from the SUBJECT only - the PDF is not read, no AI. The attachment's file
+   name gives the port code, used only to choose between two jobs with the same BE number and date;
+3. find the ERP job in the ERP job register by BE number (BE date decides when there are several; the
+   port next). Still more than one: held as "two_jobs" - never guessed;
+4. take the job's ERP quotation name + branch from the register - filled only by the quotation read robot
+   (app/core/ooc_quotation_read.py). Either empty: "no_quotation" (the robot reads it at once);
+5. the customer emails Super Admin set for exactly that name + branch (OocQuotationEmail); none: "no_email";
+6. watch: record who it WOULD go to.  test: forward it ONLY to the mailbox's test email.  on: forward the
+   mail with its PDF - from the mailbox itself (send_from "own") or from Cargora's sending account as
+   "<customer> via Cargora AI" with Reply-To the customer (send_from "cargora"). Each copy sent is charged
+   once (OocCharge, the customer's OOC copy rate).
+Waiting copies (no_job / no_quotation / no_email, last 30 days) are matched again after every register read
+and quotation read, and every 30 minutes (rematch). One is SENT by itself only when it arrived while the
+mailbox was "on" and the mailbox is still "on" - and a "no_email" copy only when at most 3 days old; the
+rest wait for a person's Send. Plain text and positions - no AI.
 """
 from __future__ import annotations
 
@@ -26,7 +30,7 @@ import re
 import smtplib
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import getaddresses, parsedate_to_datetime
 
@@ -79,33 +83,6 @@ def mode_from_port(port: str) -> str:
     return ""
 
 
-def _value_under(words: list, label: str) -> str:
-    """The first word on the line right under the word containing `label` (ICEGATE's table: labels in one
-    row, values in the next)."""
-    hits = [w for w in words if label in w[4].upper()]
-    if not hits:
-        return ""
-    x0, _y0, _x1, y1 = hits[0][:4]
-    below = [w for w in words if 0 < w[1] - y1 < 16 and x0 - 20 <= w[0] <= x0 + 70]
-    if not below:
-        return ""
-    below.sort(key=lambda w: (round(w[1]), abs(w[0] - x0)))
-    v = below[0][4].strip()
-    return "" if re.fullmatch(r"\d{2}[/-]\d{2}[/-]\d{2,4}|\d{2}-[A-Z]{3}-\d{2,4}", v.upper()) else v
-
-
-def read_pdf(data: bytes) -> dict:
-    """MAWB and HAWB from page 1 of ICEGATE's BE print. Empty strings when not found."""
-    import fitz
-
-    try:
-        doc = fitz.open(stream=data, filetype="pdf")
-        words = doc[0].get_text("words") if doc.page_count else []
-    except Exception:  # noqa: BLE001 - a damaged PDF is reported, never fatal
-        return {"mawb": "", "hawb": "", "ok": False}
-    return {"mawb": _value_under(words, "MAWB"), "hawb": _value_under(words, "HAWB"), "ok": True}
-
-
 def parse_mail(raw: bytes) -> dict:
     m = email.message_from_bytes(raw, policy=email.policy.default)
     subject = " ".join(str(m.get("Subject") or "").split())
@@ -131,53 +108,44 @@ def parse_mail(raw: bytes) -> dict:
 
 # --- matching ----------------------------------------------------------------------------------
 
-def find_job(db: Session, tenant_id: str, be_no: str, be_date: str = ""):
-    """The ERP job register row with this BE number (digits compared); BE date breaks a tie."""
+_SNO = re.compile(r"\s*\(\d+\)\s*$")
+_PORT = re.compile(r"\((IN[A-Z0-9]{3,4})\)")
+AUTO_SEND_NO_EMAIL_DAYS = 3          # a "no_email" copy is sent by itself (once its pair is added) only this fresh
+REMATCH_DAYS = 30
+REMATCH_EVERY_MIN = 30
+
+
+def branch_key(text: str) -> str:
+    """A quotation branch for comparing: "ORAGADAM (8)" and "oragadam" are the same branch."""
+    return key(_SNO.sub("", text or ""))
+
+
+def _port_fits(job, port_code: str) -> bool:
+    """The job's destination port code ("(INMAA4) Chennai Air Cargo") is the file name's port (INMAA4) -
+    a 5-letter code ("(INTUT) Tuticorin") fits every location of that port."""
+    m = _PORT.search(job.dest_port or "")
+    if not (m and port_code):
+        return False
+    code = m.group(1).upper()
+    return code == port_code.upper() or (len(code) == 5 and port_code.upper().startswith(code))
+
+
+def find_jobs(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_code: str = "") -> list:
+    """The ERP job register rows that can be this BE: the BE number (digits compared), then the BE date,
+    then the port. More than one left = the caller holds the copy."""
     from app.models.erp_job_register import ErpJobRegister
 
     if not be_no:
-        return None
+        return []
     rows = [r for r in db.query(ErpJobRegister).filter(
         ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.be_sb_no.like(f"%{be_no}%")).all()
         if re.sub(r"\D", "", r.be_sb_no or "") == be_no]
     if len(rows) > 1 and be_date:
         same = [r for r in rows if r.be_sb_date and r.be_sb_date.strftime("%d-%m-%Y") == be_date]
-        rows = same or rows
-    rows.sort(key=lambda r: r.last_seen_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-    return rows[0] if rows else None
-
-
-def hbl_differs(job_hbl: str, pdf_hawb: str) -> bool:
-    """Both known and neither starts with the other (ICEGATE's print may cut a long number short)."""
-    a, b = _alnum(job_hbl), _alnum(pdf_hawb)
-    return bool(a and b and not (a.startswith(b) or b.startswith(a)))
-
-
-# the job's Quotation Master pair, as the job screen stores it (master_data_quotation.py)
-ENTRY_LABEL = "erp entry name"
-BRANCH_LABEL = "branch_name"
-
-
-def job_quotation(db: Session, job) -> tuple[str, str, str]:
-    """(quotation name, branch, where from) for an ERP job register row."""
-    name = " ".join((getattr(job, "quotation", "") or "").split())
-    branch = " ".join((getattr(job, "quotation_branch", "") or "").split())
-    if name:
-        return name, branch, "register"
-    if job.cargora_job_id:
-        from app.models.job import JobFieldValue
-
-        vals: dict[str, str] = {}
-        for label, corrected, extracted in db.query(JobFieldValue.label_name, JobFieldValue.corrected_value,
-                                                    JobFieldValue.extracted_value).filter(
-                JobFieldValue.job_id == job.cargora_job_id):
-            lab = (label or "").strip().lower()
-            v = " ".join(str(corrected or extracted or "").split())
-            if lab in (ENTRY_LABEL, BRANCH_LABEL) and v and lab not in vals:
-                vals[lab] = v
-        if vals.get(ENTRY_LABEL):
-            return vals[ENTRY_LABEL], vals.get(BRANCH_LABEL, ""), "cargora_job"
-    return "", "", ""
+        rows = same or [r for r in rows if not r.be_sb_date] or rows
+    if len(rows) > 1 and port_code:
+        rows = [r for r in rows if _port_fits(r, port_code)] or rows
+    return rows
 
 
 def quotation_master(db: Session, tenant_id: str) -> list[dict]:
@@ -200,58 +168,43 @@ def quotation_master(db: Session, tenant_id: str) -> list[dict]:
 
 
 def emails_for(db: Session, tenant_id: str, quotation: str, branch: str) -> tuple[list[str], str]:
-    """The emails set for exactly this quotation name + branch. When the job's branch is not known, the
-    name's emails are used only if every branch of that name has the same emails."""
+    """The emails set for exactly this quotation name + branch (the branch's number, "(8)", is ignored)."""
     from app.models.ooc_copies import OocQuotationEmail
 
-    if not quotation:
+    if not (quotation and branch):
         return [], ""
-    q = db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id,
-                                           OocQuotationEmail.quotation_key == key(quotation))
-    if branch:
-        row = q.filter(OocQuotationEmail.branch_key == key(branch)).first()
-        return (split_emails(row.emails), "") if row else ([], f'No customer email set for "{quotation}" / {branch}.')
-    rows = q.all()
-    sets = {tuple(split_emails(r.emails)) for r in rows}
-    if len(sets) == 1:
-        return list(next(iter(sets))), ""
-    if not rows:
-        return [], f'No customer email set for "{quotation}".'
-    return [], f'The job\'s quotation branch is not known and "{quotation}" has different emails per branch.'
+    for row in db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id,
+                                                  OocQuotationEmail.quotation_key == key(quotation)).all():
+        if branch_key(row.branch) == branch_key(branch):
+            return split_emails(row.emails), ""
+    return [], f'No customer email set for "{quotation}" / {branch}.'
 
 
-def decide(db: Session, tenant_id: str, mail: dict) -> dict:
-    """Everything read and matched for one OOC mail, with the status it would get (before sending)."""
-    out = {"be_no": "", "be_date": "", "port_code": "", "mode": "", "mawb": "", "hawb": "", "pdf_name": "",
-           "erp_job_no": "", "party_name": "", "quotation": "", "quotation_branch": "", "quotation_from": "",
-           "emails": [], "status": "", "reason": ""}
-    be_no, be_date = ic.number_and_date(mail["subject"])
-    out["be_no"], out["be_date"] = be_no, be_date
-    if not mail["pdfs"]:
-        out.update(status="no_pdf", reason="The mail has no PDF attached.")
+def decide_be(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_code: str = "") -> dict:
+    """Job, quotation and emails for one BE, with the status it would get (before sending)."""
+    out = {"erp_job_no": "", "party_name": "", "quotation": "", "quotation_branch": "", "quotation_from": "",
+           "emails": [], "status": "", "reason": "",
+           "mode": mode_from_port(port_code)[:10]}
+    if not be_no:
+        out.update(status="no_job", reason="No BE number in the mail's subject.")
         return out
-    name, data = mail["pdfs"][0]
-    out["pdf_name"] = name[:255]
-    f = from_filename(name)
-    out["be_no"] = out["be_no"] or f.get("be_no", "")
-    out["be_date"] = out["be_date"] or f.get("be_date", "")
-    out["port_code"] = f.get("port_code", "")
-    pdf = read_pdf(data)
-    out["mawb"], out["hawb"] = pdf["mawb"][:60], pdf["hawb"][:60]
-    job = find_job(db, tenant_id, out["be_no"], out["be_date"])
-    out["mode"] = (job.trans_mode if job and job.trans_mode else mode_from_port(out["port_code"]))[:10]
-    if job is None:
-        out.update(status="no_job", reason=f"No ERP job with BE {out['be_no'] or '?'} in the ERP job register.")
+    jobs = find_jobs(db, tenant_id, be_no, be_date, port_code)
+    if not jobs:
+        out.update(status="no_job", reason=f"No ERP job with BE {be_no} in the ERP job register yet.")
         return out
+    if len(jobs) > 1:
+        out.update(status="two_jobs", reason=f"BE {be_no} fits {len(jobs)} ERP jobs ("
+                   + ", ".join(j.erp_job_no for j in jobs[:4]) + ") - held, nothing sent.")
+        return out
+    job = jobs[0]
     out["erp_job_no"], out["party_name"] = job.erp_job_no, job.party_name or ""
-    if hbl_differs(job.hbl_no, out["hawb"]):
-        out.update(status="hbl_differs",
-                   reason=f"BE {out['be_no']} is ERP job {job.erp_job_no}, but its HBL {job.hbl_no} differs from the PDF's HAWB {out['hawb']}.")
-        return out
-    out["quotation"], out["quotation_branch"], out["quotation_from"] = job_quotation(db, job)
-    if not out["quotation"]:
-        out.update(status="no_quotation",
-                   reason=f"ERP job {job.erp_job_no}: no quotation name in the daily Live IMPEX download, and no Cargora job with one.")
+    out["mode"] = (job.trans_mode or out["mode"])[:10]
+    out["quotation"] = " ".join((job.quotation or "").split())
+    out["quotation_branch"] = " ".join((job.quotation_branch or "").split())
+    out["quotation_from"] = "register" if out["quotation"] else ""
+    if not (out["quotation"] and out["quotation_branch"]):
+        out.update(status="no_quotation", reason=f"ERP job {job.erp_job_no}: waiting for its quotation name and branch "
+                                                 "(the quotation read robot reads them from Live IMPEX).")
         return out
     out["emails"], why = emails_for(db, tenant_id, out["quotation"], out["quotation_branch"])
     if not out["emails"]:
@@ -261,6 +214,19 @@ def decide(db: Session, tenant_id: str, mail: dict) -> dict:
     return out
 
 
+def decide(db: Session, tenant_id: str, mail: dict) -> dict:
+    """Everything read and matched for one OOC mail, with the status it would get (before sending)."""
+    be_no, be_date = ic.number_and_date(mail["subject"])
+    name = mail["pdfs"][0][0] if mail["pdfs"] else ""
+    port = from_filename(name).get("port_code", "")
+    base = {"be_no": be_no, "be_date": be_date, "port_code": port, "mawb": "", "hawb": "", "pdf_name": name[:255]}
+    if not mail["pdfs"]:
+        d = decide_be(db, tenant_id, "", "", "")
+        d.update(base, status="no_pdf", reason="The mail has no PDF attached.")
+        return d
+    return {**decide_be(db, tenant_id, be_no, be_date, port), **base}
+
+
 # --- sending -----------------------------------------------------------------------------------
 
 def smtp_host_for(imap_host: str) -> str:
@@ -268,11 +234,33 @@ def smtp_host_for(imap_host: str) -> str:
     return "smtp." + h[len("imap."):] if h.startswith("imap.") else h
 
 
-def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: list[str] | None = None) -> EmailMessage:
+def cargora_sender_ready() -> bool:
+    """Cargora's own sending account (SMTP_* in .env) is set up - "Send from: Cargora AI" can be chosen."""
+    from app.core.config import get_settings
+
+    st = get_settings()
+    return bool(st.smtp_host and st.smtp_user and st.smtp_password and st.smtp_from)
+
+
+def _tenant_name(mailbox) -> str:
+    """The customer's name, from the mailbox's own database session."""
+    from sqlalchemy.orm import object_session
+
+    from app.models.tenant import Tenant
+
+    db = object_session(mailbox)
+    t = db.get(Tenant, mailbox.tenant_id) if db is not None else None
+    return (t.name if t else "") or ""
+
+
+def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: list[str] | None = None,
+                  reply_to: str = "") -> EmailMessage:
     """The forward. test_for = the customer emails it WOULD go to: then it is a test mail ("[TEST]")."""
     msg = EmailMessage()
     msg["From"] = source_email
     msg["To"] = ", ".join(to)
+    if reply_to:
+        msg["Reply-To"] = reply_to
     subj = mail["subject"]
     fwd = subj if subj.upper().startswith(("FWD:", "FW:")) else f"Fwd: {subj}"
     msg["Subject"] = f"[TEST] {fwd}" if test_for is not None else fwd
@@ -289,19 +277,67 @@ def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: lis
 
 
 def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_for: list[str] | None = None) -> None:
+    """From the mailbox itself (send_from "own"), or from Cargora's sending account as "<customer> via Cargora AI"
+    with Reply-To the customer's address (send_from "cargora")."""
+    from email.utils import formataddr
+
+    if (getattr(mailbox, "send_from", "") or "own") == "cargora":
+        from app.core.config import get_settings
+
+        if not cargora_sender_ready():
+            raise RuntimeError("Send from Cargora AI is chosen, but Cargora's sending account is not set up.")
+        st = get_settings()
+        who = f"{_tenant_name(mailbox) or 'Customer'} via Cargora AI"
+        msg = build_forward(formataddr((who, st.smtp_from)), mail, to, test_for=test_for,
+                            reply_to=(mailbox.reply_to or mailbox.email))
+        factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, st.smtp_port or 465, timeout=60))
+        with factory(st.smtp_host) as s:
+            s.login(st.smtp_user, st.smtp_password)
+            s.send_message(msg)
+        return
     from app.core.mail_crypto import decrypt_secret
 
-    msg = build_forward(mailbox.email, mail, to, test_for=test_for)
+    msg = build_forward(mailbox.email, mail, to, test_for=test_for, reply_to=(mailbox.reply_to or ""))
     factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, 465, timeout=60))
     with factory(smtp_host_for(mailbox.host)) as s:
         s.login(mailbox.email, decrypt_secret(mailbox.app_password_encrypted))
         s.send_message(msg)
 
 
+def charge(db: Session, row) -> None:
+    """One charge for a copy SENT to the customer (never twice: unique per copy), at the customer's OOC copy
+    rate now. Test, Watch, unmatched and failed copies are never charged."""
+    from app.models.ooc_copies import OocCharge
+    from app.models.tenant_billing_config import TenantBillingConfig
+
+    if row.status != "sent" or row.id is None:
+        return
+    if db.query(OocCharge.id).filter(OocCharge.ooc_copy_id == row.id).first():
+        return
+    cfg = db.get(TenantBillingConfig, row.tenant_id)
+    rate = float(cfg.ooc_copy_rate) if cfg is not None and cfg.ooc_copy_rate is not None else 1.0
+    try:
+        with db.begin_nested():
+            db.add(OocCharge(tenant_id=row.tenant_id, ooc_copy_id=row.id, rate=rate,
+                             sent_at=row.sent_at or datetime.now(timezone.utc)))
+    except IntegrityError:
+        pass
+
+
 # --- one mail ----------------------------------------------------------------------------------
 
 COPIED = ("be_no", "be_date", "port_code", "mode", "mawb", "hawb", "pdf_name", "erp_job_no", "party_name",
           "quotation", "quotation_branch", "quotation_from", "reason")
+MATCHED = ("erp_job_no", "party_name", "quotation", "quotation_branch", "quotation_from", "mode")
+
+
+def _send_live(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
+    try:
+        send_forward(mailbox, mail, emails, smtp_factory=smtp_factory)
+        row.status, row.sent_at = "sent", datetime.now(timezone.utc)
+        row.reason = f"Sent to {', '.join(emails)}."
+    except Exception as exc:  # noqa: BLE001 - recorded on the row; "Send again" retries it
+        row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
 
 
 def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=None):
@@ -315,15 +351,11 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
     d = decide(db, mailbox.tenant_id, mail)
     row = OocCopy(tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, message_id=mid[:998], uid=uid,
                   subject=mail["subject"][:500], received_at=mail["received_at"],
-                  **{k: d[k] for k in COPIED}, emails=", ".join(d["emails"]), status=d["status"])
+                  **{k: d[k] for k in COPIED}, emails=", ".join(d["emails"]), status=d["status"],
+                  received_mode=mailbox.mode, last_checked_at=datetime.now(timezone.utc))
     if d["status"] == "ready":
         if mailbox.mode == "on":
-            try:
-                send_forward(mailbox, mail, d["emails"], smtp_factory=smtp_factory)
-                row.status, row.sent_at = "sent", datetime.now(timezone.utc)
-                row.reason = f"Sent to {row.emails}."
-            except Exception as exc:  # noqa: BLE001 - recorded on the row; "Send again" retries it
-                row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
+            _send_live(mailbox, mail, row, d["emails"], smtp_factory)
         elif mailbox.mode == "test" and (mailbox.test_email or "").strip():
             _send_test(mailbox, mail, row, d["emails"], smtp_factory)
         else:
@@ -333,6 +365,8 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
             db.add(row)
     except IntegrityError:
         return None
+    db.flush()
+    charge(db, row)
     db.commit()
     return row
 
@@ -352,29 +386,35 @@ def _send_test(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -
         row.status, row.reason = "error", f"Could not send the test: {type(exc).__name__}: {str(exc)[:300]}"
 
 
-def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = False) -> None:
-    """Send one recorded OOC copy (again): re-read the mail by UID, decide again, send if ready.
-    test=True sends it to the mailbox's test email only, never to the customer."""
+def _fetch_mail(mailbox, uid: int, connect=None) -> dict:
     from app.core.mail_intake import _fetch_full, _login
-    from app.models.ooc_copies import OocMailbox
 
-    mailbox = db.get(OocMailbox, row.mailbox_id)
-    if mailbox is None or row.uid is None:
-        raise ValueError("The mailbox or the mail is no longer known.")
     conn = (connect or _login)(mailbox.host, mailbox.email, mailbox.app_password_encrypted)
     try:
         conn.select(mailbox.folder or "INBOX", readonly=True)
-        raw = _fetch_full(conn, row.uid)
+        raw = _fetch_full(conn, uid)
     finally:
         try:
             conn.logout()
         except Exception:  # noqa: BLE001
             pass
-    mail = parse_mail(raw)
+    return parse_mail(raw)
+
+
+def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = False) -> None:
+    """Send one recorded OOC copy (again): re-read the mail by UID, decide again, send if ready.
+    test=True sends it to the mailbox's test email only, never to the customer. Charged once at most."""
+    from app.models.ooc_copies import OocMailbox
+
+    mailbox = db.get(OocMailbox, row.mailbox_id)
+    if mailbox is None or row.uid is None:
+        raise ValueError("The mailbox or the mail is no longer known.")
+    mail = _fetch_mail(mailbox, row.uid, connect)
     d = decide(db, row.tenant_id, mail)
-    for k in ("erp_job_no", "party_name", "quotation", "quotation_branch", "quotation_from", "mode", "mawb", "hawb"):
+    for k in MATCHED:
         setattr(row, k, d[k])
     row.emails = ", ".join(d["emails"])
+    row.last_checked_at = datetime.now(timezone.utc)
     if d["status"] != "ready":
         row.status, row.reason = d["status"], d["reason"]
     elif test:
@@ -382,12 +422,105 @@ def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = Fa
             raise ValueError("Set a test email in Mailbox settings first.")
         _send_test(mailbox, mail, row, d["emails"], smtp_factory)
     else:
-        try:
-            send_forward(mailbox, mail, d["emails"], smtp_factory=smtp_factory)
-            row.status, row.sent_at, row.reason = "sent", datetime.now(timezone.utc), f"Sent to {row.emails}."
-        except Exception as exc:  # noqa: BLE001
-            row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
+        was_sent = row.status == "sent"
+        _send_live(mailbox, mail, row, d["emails"], smtp_factory)
+        if row.status == "error" and was_sent:
+            row.status = "sent"                 # the customer already has it; the failed resend is in reason
+    charge(db, row)
     db.commit()
+
+
+# --- waiting copies: matched again -------------------------------------------------------------
+
+def _age_days(row, now: datetime) -> float:
+    t = row.received_at or row.created_at
+    if t is None:
+        return 0.0
+    t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return (now - t).total_seconds() / 86400
+
+
+def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect=None, smtp_factory=None) -> dict:
+    """Match the customer's waiting copies (no_job / no_quotation / no_email, last REMATCH_DAYS days) again.
+    Ready: sent by itself only when it arrived while the mailbox was "on" and the mailbox is still "on" (a
+    "no_email" copy only when at most AUTO_SEND_NO_EMAIL_DAYS old); in Test both ways, its test copy;
+    otherwise it waits as "would_send" for a person's Send. Returns counts by new status."""
+    from app.models.ooc_copies import WAITING, OocCopy, OocMailbox
+
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=REMATCH_DAYS)
+    counts: dict[str, int] = {}
+    rows = db.query(OocCopy).filter(OocCopy.tenant_id == tenant_id, OocCopy.status.in_(WAITING),
+                                    OocCopy.created_at >= since).all()
+    boxes: dict[str, object] = {}
+    for row in rows:
+        was = row.status
+        d = decide_be(db, tenant_id, row.be_no, row.be_date, row.port_code)
+        for k in MATCHED:
+            setattr(row, k, d[k])
+        row.emails, row.last_checked_at = ", ".join(d["emails"]), now
+        if d["status"] != "ready":
+            row.status, row.reason = d["status"], d["reason"]
+        else:
+            mb = boxes.get(row.mailbox_id) or db.get(OocMailbox, row.mailbox_id)
+            boxes[row.mailbox_id] = mb
+            fresh = was != "no_email" or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
+            live = mb is not None and mb.mode == "on" and row.received_mode == "on" and fresh
+            test = mb is not None and mb.mode == "test" and row.received_mode == "test" and split_emails(mb.test_email or "")
+            if (live or test) and row.uid is not None:
+                try:
+                    mail = _fetch_mail(mb, row.uid, connect)
+                    if live:
+                        _send_live(mb, mail, row, d["emails"], smtp_factory)
+                    else:
+                        _send_test(mb, mail, row, d["emails"], smtp_factory)
+                except Exception as exc:  # noqa: BLE001
+                    row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
+            else:
+                if mb is not None and mb.mode == "watch" and row.received_mode in ("watch", ""):
+                    why = "Watch only"
+                elif row.received_mode != "on":
+                    why = f"It arrived in {row.received_mode or 'an earlier'} mode, so it is not sent by itself - press Send"
+                elif not fresh:
+                    why = f"Its customer email was added more than {AUTO_SEND_NO_EMAIL_DAYS} days after it came - press Send"
+                else:
+                    why = "The mailbox is not On - press Send"
+                row.status, row.reason = "would_send", f"{why}; would send to {row.emails}."
+        db.flush()
+        charge(db, row)
+        counts[row.status] = counts.get(row.status, 0) + 1
+    db.commit()
+    return counts
+
+
+_last_rematch: dict[str, datetime] = {}
+
+
+def rematch_due(db: Session, now: datetime | None = None) -> list[dict]:
+    """Every customer with an OOC mailbox: re-match its waiting copies when a register read or quotation
+    read finished since the last re-match, or every REMATCH_EVERY_MIN minutes."""
+    from app.models.erp_learning import ErpLearningRun
+    from app.models.ooc_copies import OocMailbox
+
+    now = now or datetime.now(timezone.utc)
+    out = []
+    tenants = {t for (t,) in db.query(OocMailbox.tenant_id).filter(OocMailbox.mode.in_(("watch", "test", "on")))}
+    for tid in tenants:
+        last = _last_rematch.get(tid)
+        fin = (db.query(ErpLearningRun.finished_at).filter(ErpLearningRun.tenant_id == tid,
+                                                          ErpLearningRun.kind.in_(("register", "quotation")),
+                                                          ErpLearningRun.finished_at.isnot(None))
+               .order_by(ErpLearningRun.finished_at.desc()).first())
+        fin_at = fin[0] if fin else None
+        fin_at = fin_at.replace(tzinfo=timezone.utc) if fin_at is not None and fin_at.tzinfo is None else fin_at
+        if last is None or (fin_at and fin_at > last) or (now - last) >= timedelta(minutes=REMATCH_EVERY_MIN):
+            _last_rematch[tid] = now
+            try:
+                out.append({"tenant_id": tid, **rematch(db, tid, now=now)})
+            except Exception:  # noqa: BLE001 - one customer never stops the others
+                db.rollback()
+                logger.warning("ooc re-match failed for %s", tid, exc_info=True)
+    return out
 
 
 # --- one mailbox -------------------------------------------------------------------------------
@@ -484,6 +617,9 @@ def start_scheduler() -> bool:
                 res = [r for r in run_all(db) if len(r) > 1]
                 if res:
                     logger.info("ooc copies: %s", res)
+                again = [r for r in rematch_due(db) if len(r) > 1]
+                if again:
+                    logger.info("ooc copies matched again: %s", again)
             except Exception:  # noqa: BLE001 - never stop the loop
                 logger.exception("ooc copies check failed")
             finally:

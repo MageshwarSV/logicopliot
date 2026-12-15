@@ -99,6 +99,12 @@ export function SaasFinanceCustomerDetailPage() {
                 </dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.tier2_amount)}</dd>
               </div>
+              {(usage.ooc_copies ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">OOC copy forwarding ({usage.ooc_copies} copies × ₹{usage.ooc_rate})</dt>
+                  <dd className="font-medium text-slate-900">{formatInr(usage.ooc_amount ?? 0)}</dd>
+                </div>
+              )}
               <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-slate-800">
                 <dt className="text-slate-500 dark:text-slate-400">Subtotal</dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.subtotal)}</dd>

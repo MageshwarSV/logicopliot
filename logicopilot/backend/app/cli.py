@@ -467,6 +467,69 @@ def erp_learn_show_me(
         db.close()
 
 
+@cli.command("erp-quotation-read")
+def erp_quotation_read(
+    job_no: str = typer.Option(..., help="The ERP job number, e.g. MAA/AI/38102/26-27"),
+    live: bool = typer.Option(False, "--live", help="Allow ONLY the Edit and Cancel clicks (default: learn - every click recorded and blocked)"),
+    allow: str = typer.Option("", help="Learned event targets to allow with --live, comma separated (default lnkEdit,lnkCancel)"),
+    mode: str = typer.Option("", help="Air / Sea (default: from the job number)"),
+    branch: str = typer.Option("", help="The ERP branch whose job list to search (default: from the job number, MAA = Chennai)"),
+    job_date: str = typer.Option("", help="The job's date, YYYY-MM-DD (the list's date range is set around it)"),
+    older_than_days: int = typer.Option(0, help="Without --job-date: the list's date range ends this many days ago"),
+    span_days: int = typer.Option(60, help="... and covers this many days"),
+    end_other_session: bool = typer.Option(False, "--end-other-session",
+                                           help="At login: OK on 'kill the other session?' (the spare user's own old session)"),
+) -> None:
+    """OOC phase 3: with the spare read-only login, open the job, Entity > Customer > Edit, read Name
+    (quotation name) and the Address drop-down (branch), Cancel, the job's own Close, log out. Never
+    saves. Prints what was read, each click's recorded post and the screenshots. Saves nothing in Cargora."""
+    import json
+
+    from app.core.erp_final_pull import run_final_pull
+    from app.integrations.erp_quotation_read import job_branch, job_mode, quotation_step
+
+    allowed = {x.strip() for x in allow.split(",") if x.strip()} or None
+    if job_date:
+        from datetime import date as _date
+
+        age = (_date.today() - _date.fromisoformat(job_date)).days
+        older_than_days, span_days = max(age - 3, 0), 7          # the job's day, 3 days either side
+    db = SessionLocal()
+    try:
+        rep = run_final_pull(db, job_no=job_no, mode=mode or job_mode(job_no), older_than_days=older_than_days,
+                             span_days=span_days, discover=False, branch=branch or job_branch(job_no),
+                             end_other_session=end_other_session, search_job_no=True,
+                             show_me=quotation_step(live=live, allowed=allowed))
+        got = rep.get("show_me") or {}
+        typer.echo(json.dumps({"job_no": job_no, "mode": got.get("mode"), "quotation_no": got.get("quotation_no"),
+                               "name": got.get("name"), "branch": got.get("branch"), "branch_sno": got.get("branch_sno"),
+                               "branch_shown": got.get("branch_shown"), "error": got.get("error") or rep.get("error"),
+                               "steps": got.get("steps"), "posts": got.get("posts"),
+                               "screenshots": got.get("screenshots"), "login": rep.get("login"),
+                               "closed": (rep.get("job") or {}).get("closed"), "logged_out": rep.get("logged_out"),
+                               "blocked": rep.get("blocked_requests", [])[:20]}, indent=2, default=str))
+    finally:
+        db.close()
+
+
+@cli.command("ooc-quotation-run")
+def ooc_quotation_run(run_id: str = typer.Option(..., help="The quotation read run (requested or scheduled)")) -> None:
+    """OOC Copy Automation: read the queued import jobs' quotation name + branch from Live IMPEX with the
+    spare read-only login (Entity > Customer > Edit, read, Cancel, Close - never Save) into the register."""
+    import json
+
+    from app.core.ooc_quotation_read import run as run_quotation
+    from app.models.erp_learning import ErpLearningRun
+
+    db = SessionLocal()
+    try:
+        row = db.get(ErpLearningRun, run_id)
+        out = run_quotation(db, row.tenant_id)
+        typer.echo(json.dumps(out, indent=2, default=str))
+    finally:
+        db.close()
+
+
 @cli.command("tracking-erp-look")
 def tracking_erp_look(
     job_no: str = typer.Option(..., help="The ERP job number, e.g. MAA/SI/04084/26-27"),

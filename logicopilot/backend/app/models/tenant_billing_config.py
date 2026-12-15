@@ -44,6 +44,9 @@ class TenantBillingConfig(Base, TimestampMixin):
     # every tenant; editable per tenant like every other rate here. See calculate_bill's own
     # not_required_pages parameter for exactly how this is applied.
     not_required_page_rate: Mapped[float] = mapped_column(Float, nullable=False, default=1.00)
+    # OOC Copy Automation: charge per OOC copy SENT to the customer (app/models/ooc_copies.OocCharge).
+    # Standard 1.00; 2.00 where agreed; 0 = free. The rate is kept on each charge when it is sent.
+    ooc_copy_rate: Mapped[float] = mapped_column(Float, nullable=False, default=1.00, server_default="1")
 
     # TrackContainer.in — which plan this tenant is on (null = none/not subscribed), plus
     # both plans' own price/limit so a changed standard rate doesn't need a new column.

@@ -7,7 +7,7 @@ export interface RegisterSummary {
   total: number; cargora: number; gap: number; share: number | null;
   by_stream: RegisterTally[]; by_branch: RegisterTally[];
   by_branch_stream: { branch: string; stream: string; erp: number; cargora: number; gap: number }[];
-  gap_jobs: { erp_job_no: string; job_date: string | null; stream: string; branch: string; party_name: string; report: string; be_sb_no: string }[];
+  gap_jobs: { erp_job_no: string; job_date: string | null; stream: string; branch: string; party_name: string; report: string; be_sb_no: string; quotation?: string; quotation_branch?: string }[];
   gap_jobs_more: number;
 }
 export interface RegisterUpload { read: number; added: number; updated: number; matched: number; report: string; from: string | null; to: string | null }
@@ -38,3 +38,16 @@ export const stopRegisterRun = (runId: string) =>
   apiClient.post<{ run: { id: string; status: string; stopping: boolean } }>(`/erp-register/runs/${runId}/stop`).then((r) => r.data);
 export const setRegisterSchedule = (tenantId: string, on: boolean) =>
   apiClient.put<{ scheduled: boolean; hours: number[]; times?: string[] }>("/erp-register/schedule", { tenant_id: tenantId, on }).then((r) => r.data);
+
+/** OOC quotation read robot: reads each import job's quotation name + branch from Live IMPEX (Entity tab). */
+export interface QuotationQueue { ooc_waiting: number; before_ooc: number; other: number; skipped_past_ooc: number; read: number; gave_up: number }
+export interface QuotationRun { id: string; status: string; error: string; trigger: string;
+  counts: { jobs?: number; found?: number; not_yet?: number; failed?: number; no_branch_login?: number };
+  created_at: string | null; finished_at: string | null }
+export interface QuotationReadState { on: boolean; every_hours: number; queue: QuotationQueue; runs: QuotationRun[]; day_batch: number; night_batch: number }
+export const getQuotationRead = (tenantId: string) =>
+  apiClient.get<QuotationReadState>("/erp-register/quotation-read", { params: { tenant_id: tenantId } }).then((r) => r.data);
+export const setQuotationRead = (tenantId: string, on: boolean) =>
+  apiClient.put<{ on: boolean }>("/erp-register/quotation-read", { tenant_id: tenantId, on }).then((r) => r.data);
+export const readQuotationNow = (tenantId: string) =>
+  apiClient.post<{ run: { id: string; status: string } }>("/erp-register/quotation-read/run", { tenant_id: tenantId }).then((r) => r.data);

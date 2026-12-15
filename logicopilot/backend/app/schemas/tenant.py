@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 from pydantic import EmailStr
@@ -86,6 +86,8 @@ class TenantBillingConfigOut(BaseModel):
     trackcontainer_professional_container_limit: int
     gst_percent: float
     billing_start_date: str | None
+    # OOC Copy Automation: charge per OOC copy sent (1.00 standard, 0 = free).
+    ooc_copy_rate: float = 1.0
     # The standard plans (app/core/billing.py PLATFORM_PLANS), for the pricing screens.
     platform_plans: list[dict] = []
 
@@ -112,6 +114,7 @@ class TenantBillingConfigUpdate(BaseModel):
     gst_percent: float | None = None
     # YYYY-MM-DD, or null to clear it back to "no proration". See the model's own docstring.
     billing_start_date: str | None = None
+    ooc_copy_rate: float | None = Field(default=None, ge=0, le=100)
 
 
 class TenantExtractionConfigOut(BaseModel):
@@ -158,6 +161,12 @@ class BillingUsageOut(BaseModel):
     # this window; the bill amounts are still the whole month's.
     range_from: str | None = None
     range_to: str | None = None
+    # OOC copies sent (each charged at its rate) - in usage_charges. range_ooc_copies: the Today / This
+    # week window's copies (the amounts stay the month's).
+    ooc_copies: int = 0
+    ooc_rate: float = 0.0
+    ooc_amount: float = 0.0
+    range_ooc_copies: int | None = None
     invoice_id: str | None = None
     invoice_number: str | None = None
     status: str | None = None
@@ -358,6 +367,9 @@ class InvoiceOut(BaseModel):
     gst_amount: float
     total_amount: float
     by_shipment_type: dict[str, dict[str, int]]
+    ooc_copies: int = 0
+    ooc_rate: float = 0.0
+    ooc_amount: float = 0.0
     status: str
     paid_at: str | None
     created_at: datetime

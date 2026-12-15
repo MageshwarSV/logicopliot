@@ -134,3 +134,49 @@ def register_schedule(payload: dict, db: Session = Depends(get_db), user: User =
     ss.erp_learning_schedule = sch
     db.commit()
     return {"scheduled": tid in tenants, "hours": sch["register_hours"], "times": schedule(db)["register_times"]}
+
+
+# ---------------------------------------------------------------- OOC quotation read robot (per customer)
+
+@router.get("/quotation-read")
+def quotation_read_state(tenant_id: str, db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """The quotation read robot for this customer: on or off, its queue (by priority), and its last runs."""
+    from app.core import ooc_quotation_read as oq
+    from app.core.erp_learning import schedule
+
+    sch = schedule(db)
+    return {"on": tenant_id in (sch.get("quotation_tenants") or []),
+            "every_hours": sch.get("quotation_every_hours", 2), "queue": oq.counts(db, tenant_id),
+            "runs": oq.runs(db, tenant_id), "day_batch": oq.DAY_BATCH, "night_batch": oq.NIGHT_BATCH}
+
+
+@router.put("/quotation-read")
+def quotation_read_switch(payload: dict, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """Switch the quotation read robot on or off for this customer. Off: no new run starts (one already
+    running finishes its batch); waiting OOC copies stay waiting."""
+    from app.core.system_settings import get_system_settings
+
+    tid = str(payload.get("tenant_id") or "")
+    if db.get(Tenant, tid) is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    ss = get_system_settings(db)
+    sch = dict(ss.erp_learning_schedule) if isinstance(ss.erp_learning_schedule, dict) else {}
+    tenants = [t for t in sch.get("quotation_tenants", []) if t != tid] + ([tid] if payload.get("on") else [])
+    sch["quotation_tenants"] = tenants
+    ss.erp_learning_schedule = sch
+    db.commit()
+    return {"on": tid in tenants}
+
+
+@router.post("/quotation-read/run")
+def quotation_read_now(payload: dict, db: Session = Depends(get_db), user: User = Depends(_admin)) -> dict:
+    """"Read quotation now": a run at the ERP server's next turn (after any register read)."""
+    from app.core import ooc_quotation_read as oq
+
+    tid = str(payload.get("tenant_id") or "")
+    if db.get(Tenant, tid) is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    out = oq.request(db, tenant_id=tid, by=user.full_name or user.email)
+    if out.get("error"):
+        raise HTTPException(status_code=409, detail=out["error"])
+    return out

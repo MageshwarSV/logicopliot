@@ -50,6 +50,9 @@ MAX_WINDOWS = 4              # learning windows on the ERP server at most (each 
 # The ERP job register's robot reads at these India times (4S, 8 Dec 2026): 06:00 yesterday in full,
 # 13:30 today so far, 20:00 today again
 REGISTER_TIMES = ("06:00", "13:30", "20:00")
+# The first read of the day reads both reports for this many days back, every day (a job made 10 days ago
+# that gets its BE today is not missed); "no reading twice" applies only to days older than this.
+REGISTER_REREAD_DAYS = 30
 
 
 def clean_times(raw) -> list[str]:
@@ -104,7 +107,11 @@ def schedule(db: Session | None = None) -> dict:
            # customers it reads, at these India-time times (the first one reads yesterday + 7 days,
            # the later ones today so far); register_hours is the old whole-hour form, kept readable
            "register_on": False, "register_times": list(REGISTER_TIMES), "register_hours": [6, 13],
-           "register_tenants": []}
+           "register_tenants": [], "register_reread_days": REGISTER_REREAD_DAYS,
+           # OOC quotation read robot (app/core/ooc_quotation_read.py): the customers it reads for - off
+           # (empty) by default; every_hours = its daytime runs (also after each register read and at once
+           # when an OOC copy waits); day = India-time hours it counts as daytime (small batches then).
+           "quotation_tenants": [], "quotation_every_hours": 2, "quotation_day": [8, 20]}
     if db is None:
         return out
     from app.models.system_setting import SystemSetting
@@ -140,6 +147,12 @@ def schedule(db: Session | None = None) -> dict:
             out["register_times"] = clean_times(saved["register_times"]) or list(REGISTER_TIMES)
         if isinstance(saved.get("register_tenants"), list):
             out["register_tenants"] = [str(t) for t in saved["register_tenants"]]
+        if "register_reread_days" in saved:
+            out["register_reread_days"] = min(max(int(saved["register_reread_days"]), 1), 60)
+        if isinstance(saved.get("quotation_tenants"), list):
+            out["quotation_tenants"] = [str(t) for t in saved["quotation_tenants"]]
+        if "quotation_every_hours" in saved:
+            out["quotation_every_hours"] = min(max(int(saved["quotation_every_hours"]), 1), 12)
         if isinstance(saved.get("branch_codes"), dict):
             out["branch_codes"] = {str(k): str(v) for k, v in saved["branch_codes"].items()}
         if isinstance(saved.get("customers"), dict):

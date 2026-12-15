@@ -165,6 +165,9 @@ def printable(invoice, tenant, settings) -> dict:
     if invoice.not_required_pages:
         add(f"Pages not required (per page) – {month}", settings.sac_usage or "998313",
             invoice.not_required_pages, invoice.not_required_rate, invoice.not_required_amount)
+    if getattr(invoice, "ooc_copies", 0):
+        add(f"OOC copy forwarding (per copy) – {month}", settings.sac_usage or "998313",
+            invoice.ooc_copies, invoice.ooc_rate, invoice.ooc_amount)
 
     if invoice.tax_mode:
         cgst, sgst, igst = invoice.cgst_amount or 0, invoice.sgst_amount or 0, invoice.igst_amount or 0

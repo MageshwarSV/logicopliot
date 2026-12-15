@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import axios from "axios";
-import { FileCheck2, FlaskConical, Inbox, Mail, Pause, Pencil, Play, Plus, RefreshCw, Send, Settings2, Trash2 } from "lucide-react";
+import { FileCheck2, FileSearch, FlaskConical, Inbox, Mail, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Send, Settings2, Trash2 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -18,22 +18,23 @@ import * as api from "../../api/oocCopies";
 
 /** Super Admin > OOC Copy Automation. OOC has its OWN mailboxes (e.g. imp1@4slogistics.com for 4S), added,
  *  logged in, watched, paused and switched on here - separate from Mail intake, which never sees them.
- *  ICEGATE mails the final OOC copy of each Bill of Entry; Cargora reads the PDF (BE, MAWB, HAWB), finds the
- *  ERP job by BE number, takes the job's ERP quotation name + branch (daily Pending Jobs download, else the
- *  Cargora job) and forwards the mail with its PDF to the emails set here for that quotation name + branch. */
+ *  ICEGATE mails the final OOC copy of each Bill of Entry; Cargora takes the BE number and date from the
+ *  subject, finds the ERP job in the ERP job register, takes the job's ERP quotation name + branch (read from
+ *  Live IMPEX by the quotation read robot) and forwards the mail with its PDF to the emails set here for that
+ *  quotation name + branch. Waiting copies are matched again after every read. */
 
 const STORE_KEY = "ooc-copies-mailbox";
 const MODE_LABEL: Record<api.OocMode, string> = { watch: "Watch only", test: "Test - to the test email only", on: "On - sending", paused: "Paused" };
 const MODE_TONE: Record<api.OocMode, Tone> = { watch: "amber", test: "brand", on: "emerald", paused: "slate" };
 const STATUS_LABEL: Record<string, string> = {
   would_send: "Would send", test_sent: "Test sent", sent: "Sent", no_pdf: "No PDF", no_job: "No ERP job", hbl_differs: "HBL differs",
-  no_quotation: "No quotation", no_email: "No customer email", error: "Send failed",
+  two_jobs: "Two ERP jobs - held", no_quotation: "Waiting for quotation", no_email: "No customer email", error: "Send failed",
 };
 const STATUS_TONE: Record<string, Tone> = {
-  would_send: "amber", test_sent: "brand", sent: "emerald", no_pdf: "rose", no_job: "rose", hbl_differs: "rose",
-  no_quotation: "violet", no_email: "violet", error: "rose",
+  would_send: "amber", test_sent: "brand", sent: "emerald", no_pdf: "rose", no_job: "amber", hbl_differs: "rose",
+  two_jobs: "rose", no_quotation: "amber", no_email: "violet", error: "rose",
 };
-const FROM_LABEL: Record<string, string> = { register: "Pending Jobs download", cargora_job: "Cargora job" };
+const FROM_LABEL: Record<string, string> = { register: "read from Live IMPEX", cargora_job: "Cargora job" };
 
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "-";
@@ -245,6 +246,34 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     }
   };
 
+  const readQuotation = async (row: api.OocCopy) => {
+    setBusy(row.id);
+    onError("");
+    try {
+      await api.readQuotationNow(row.id);
+      onInfo(`${row.erp_job_no}: the quotation read robot reads it from Live IMPEX at its next turn; the copy is matched again then.`);
+    } catch (e) {
+      onError(errText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const checkAgain = async () => {
+    setBusy("rematch");
+    onError("");
+    try {
+      const counts = await api.rematchNow(mailbox.id);
+      const parts = Object.entries(counts).map(([k, n]) => `${n} ${STATUS_LABEL[k] ?? k}`);
+      onInfo(parts.length ? `Matched again: ${parts.join(", ")}.` : "No copy is waiting.");
+      await Promise.all([load(), onChanged()]);
+    } catch (e) {
+      onError(errText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const sendTest = async (row: api.OocCopy) => {
     setBusy(row.id);
     onError("");
@@ -265,7 +294,6 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   const columns: Column<api.OocCopy>[] = [
     { header: "Status", render: (r) => <Pill tone={STATUS_TONE[r.status] ?? "slate"}>{STATUS_LABEL[r.status] ?? r.status}</Pill> },
     { header: "BE No / date", render: (r) => <div><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-xs text-slate-500">{r.be_date}</p></div> },
-    { header: "HAWB / MAWB", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.hawb || "-"}</p><p className="text-slate-500">{r.mawb}</p></div> },
     { header: "ERP job", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.erp_job_no || "-"}</p><p className="text-slate-500">{[r.mode, r.port_code].filter(Boolean).join(" · ")}</p></div> },
     { header: "Quotation / branch", render: (r) => (
       <div className="max-w-64 text-xs">
@@ -281,6 +309,11 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         {canTest(r) && (
           <Button size="sm" variant="ghost" disabled={busy === r.id} onClick={() => void sendTest(r)} title={`Send to ${mailbox.test_email} only`}>
             <FlaskConical className="h-4 w-4" /> Send test
+          </Button>
+        )}
+        {r.status === "no_quotation" && r.erp_job_no && (
+          <Button size="sm" variant="ghost" disabled={busy === r.id} onClick={() => void readQuotation(r)} title="Read this job's quotation from Live IMPEX now">
+            <FileSearch className="h-4 w-4" /> Read quotation now
           </Button>
         )}
         {mode === "on" && r.status !== "sent" && (
@@ -307,6 +340,10 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           </div>
           <Button variant="secondary" className="self-end" disabled={busy === "check" || mode === "paused"} onClick={() => void check()}>
             <RefreshCw className="h-4 w-4" /> Read now
+          </Button>
+          <Button variant="secondary" className="self-end" disabled={busy === "rematch"} onClick={() => void checkAgain()}
+            title="Match the waiting copies (No ERP job, Waiting for quotation, No customer email) again now">
+            <RotateCcw className="h-4 w-4" /> Check again
           </Button>
         </div>
       </div>
@@ -463,6 +500,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   const [every, setEvery] = useState(mailbox.check_every_minutes);
   const [password, setPassword] = useState("");
   const [testEmail, setTestEmail] = useState(mailbox.test_email);
+  const [replyTo, setReplyTo] = useState(mailbox.reply_to);
   const [busy, setBusy] = useState(false);
 
   const run = async (fn: () => Promise<void>) => {
@@ -490,7 +528,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
       const startIso = start ? new Date(start).toISOString() : null;
       const startChanged = start !== toLocalInput(mailbox.start_from);
       const m = await api.updateMailbox(mailbox.id, {
-        name, check_every_minutes: every, test_email: testEmail,
+        name, check_every_minutes: every, test_email: testEmail, reply_to: replyTo,
         ...(startChanged ? (startIso ? { start_from: startIso } : { clear_start: true }) : {}),
         ...(password ? { app_password: password } : {}),
       });
@@ -499,6 +537,13 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
       await onChanged(m);
     });
   };
+
+  const setSendFrom = (send_from: "own" | "cargora") => run(async () => {
+    if (send_from === "cargora" && !window.confirm("Send OOC copies from Cargora AI (as the customer via Cargora AI, replies going to the customer)? Only after the customer has agreed.")) return;
+    const m = await api.updateMailbox(mailbox.id, { send_from });
+    onInfo(`${m.email}: OOC copies are sent from ${m.send_from === "cargora" ? "Cargora AI" : "this mailbox"}.`);
+    await onChanged(m);
+  });
 
   const remove = () => run(async () => {
     if (!window.confirm(`Remove ${mailbox.email} and its OOC copy list? The mailbox itself is not changed.`)) return;
@@ -531,6 +576,19 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         copy to the test email only, marked [TEST] - customers get nothing. Go live: forwards to the customers in the list.
         Paused: not read.
       </p>
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-ink">Send from</span>
+        <Button size="sm" variant={mailbox.send_from === "own" ? "primary" : "secondary"} disabled={busy || mailbox.send_from === "own"}
+          onClick={() => void setSendFrom("own")}>
+          <Mail className="h-4 w-4" /> Own mailbox ({mailbox.email})
+        </Button>
+        <Button size="sm" variant={mailbox.send_from === "cargora" ? "primary" : "secondary"}
+          disabled={busy || mailbox.send_from === "cargora" || !mailbox.cargora_sender_ready}
+          title={mailbox.cargora_sender_ready ? "" : "Cargora's sending account is not set up yet"}
+          onClick={() => void setSendFrom("cargora")}>
+          <Send className="h-4 w-4" /> Cargora AI ({mailbox.tenant} via Cargora AI)
+        </Button>
+      </div>
       <form className="grid max-w-3xl gap-4 sm:grid-cols-2" onSubmit={save}>
         <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} />
         <Input label="New app password (only to change it)" type="password" value={password} autoComplete="new-password"
@@ -538,6 +596,10 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         <div className="sm:col-span-2">
           <Input label="Test email (Test mode and Send test go only here)" value={testEmail} placeholder="you@yourcompany.com"
             onChange={(e) => setTestEmail(e.target.value)} />
+        </div>
+        <div className="sm:col-span-2">
+          <Input label="Reply-To (empty = the mailbox itself)" value={replyTo} placeholder={mailbox.email}
+            onChange={(e) => setReplyTo(e.target.value)} />
         </div>
         <Input label="Read mails from" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
         <Input label="Read every (minutes)" type="number" min={1} max={120} value={every}

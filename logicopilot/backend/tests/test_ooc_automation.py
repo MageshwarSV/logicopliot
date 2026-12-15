@@ -1,6 +1,8 @@
-"""OOC Copy Automation: read the ICEGATE OOC mail + PDF, match the ERP job by BE number, take the job's
-quotation name + branch (daily register, else the Cargora job), the emails set for that pair, watch vs on,
-never twice; OOC mailboxes are its own (Mail intake untouched). Fake mailbox and SMTP - nothing leaves."""
+"""OOC Copy Automation: the BE number + date from the ICEGATE mail's subject (port from the file name), the ERP
+job by BE number (date, then port; two left = held), the job's quotation name + branch from the register
+(filled only by the quotation read robot), the emails set for that pair, watch / test / on, never twice,
+waiting copies matched again (sent by themselves only when they came in On), send from Cargora AI, one
+charge per copy sent; OOC mailboxes are its own (Mail intake untouched). Fake mailbox and SMTP."""
 import re
 from datetime import date
 from email.message import EmailMessage
@@ -106,13 +108,14 @@ def world(db_session):
     return t, mb, mb
 
 
-def test_pdf_and_file_name_are_read():
-    assert oc.read_pdf(_pdf()) == {"mawb": "SHACB250451", "hawb": "JUSDA25080", "ok": True}
+def test_subject_and_file_name_are_read():
+    from app.core import icegate_copies as ic
+
+    assert ic.number_and_date("Electronic Final OOC copy of BoE for Bill of Entry No5587711Dt09122026") == ("5587711", "09-12-2026")
     assert oc.from_filename("545115302122026INCJS6BE1151220261057.pdf") == {
         "be_no": "5451153", "be_date": "02-12-2026", "port_code": "INCJS6"}
     assert oc.mode_from_port("INBLR4") == "Air" and oc.mode_from_port("INMAA1") == "Sea"
-    assert oc.hbl_differs("JUSDA250801234", "JUSDA25080") is False      # the print cuts it short
-    assert oc.hbl_differs("ABC123", "XYZ999") is True
+    assert not hasattr(oc, "read_pdf") and not hasattr(oc, "hbl_differs")       # the PDF is not read
 
 
 def test_watch_records_who_it_would_send_to_and_sends_nothing(db_session, world):
@@ -122,7 +125,7 @@ def test_watch_records_who_it_would_send_to_and_sends_nothing(db_session, world)
     assert counts == {"would_send": 1} and FakeSmtp.sent == []
     row = db_session.query(OocCopy).one()
     assert (row.be_no, row.be_date, row.port_code, row.mode) == ("5670933", "12-12-2026", "INMAA1", "Sea")
-    assert (row.mawb, row.hawb, row.erp_job_no) == ("SHACB250451", "JUSDA25080", "MAA/SI/00001/26-27")
+    assert (row.mawb, row.hawb, row.erp_job_no, row.received_mode) == ("", "", "MAA/SI/00001/26-27", "watch")
     assert (row.quotation, row.quotation_branch, row.quotation_from) == ("FOXCONN TECHNOLOGY", "Chennai", "register")
     assert row.emails == "a@fox.com, b@fox.com"
     assert st.last_uid == 12
@@ -148,8 +151,8 @@ def test_on_forwards_the_mail_with_its_pdf_from_the_icegate_mailbox(db_session, 
 
 
 @pytest.mark.parametrize("change, status", [
-    ("no_job", "no_job"), ("no_quotation", "no_quotation"), ("no_email", "no_email"),
-    ("hbl", "hbl_differs"), ("no_pdf", "no_pdf"),
+    ("no_job", "no_job"), ("no_quotation", "no_quotation"), ("no_branch", "no_quotation"), ("no_email", "no_email"),
+    ("hbl", "sent"), ("no_pdf", "no_pdf"), ("two_jobs", "two_jobs"),
 ])
 def test_anything_unmatched_is_only_listed(db_session, world, change, status):
     t, src, st = world
@@ -160,57 +163,60 @@ def test_anything_unmatched_is_only_listed(db_session, world, change, status):
         job.be_sb_no = "1111111"
     elif change == "no_quotation":
         job.quotation = ""
+    elif change == "no_branch":
+        job.quotation_branch = ""
+    elif change == "two_jobs":                    # same BE, same date, same port: never guessed
+        db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="MAA/SI/00002/26-27", be_sb_no="5670933",
+                                      be_sb_date=date(2026, 12, 12), quotation="X", quotation_branch="Y"))
     elif change == "no_email":
         job.quotation_branch = "Bangalore"        # a branch with no email set
-    elif change == "hbl":
+    elif change == "hbl":                         # the HBL check is gone: a different HAWB still sends
         kw["hawb"] = "OTHER999"
     elif change == "no_pdf":
         kw["pdf"] = False
     db_session.commit()
     oc.check(db_session, st, connect=lambda *a: FakeImap({11: _mail(**kw)}), smtp_factory=FakeSmtp)
     row = db_session.query(OocCopy).one()
-    assert row.status == status and row.reason and FakeSmtp.sent == []
+    assert row.status == status and row.reason
+    assert (FakeSmtp.sent != []) == (status == "sent")
 
 
-def test_register_report_quotation_column_is_read():
-    from app.core.erp_job_register import read_report
+def test_the_report_reads_never_fill_or_clear_the_quotation(db_session, world):
+    from app.core.erp_job_register import read_report, save_rows
 
-    csv = ("Job No,Party Name,BE No,Quotation,Quotation Branch\n"
-           "MAA/SI/00001/26-27,FOXCONN,5670933,  FOXCONN  TECHNOLOGY ,Chennai\n").encode()
+    t, _, _ = world
+    csv = ("Job No,Party Name,BE No,Quotation,Quotation Branch,Customer\n"
+           "MAA/SI/00001/26-27,FOXCONN,5670933,OTHER NAME,Mumbai,JUSDA\n").encode()
     rows = read_report(csv, "pending.csv")
-    assert (rows[0]["quotation"], rows[0]["quotation_branch"]) == ("FOXCONN TECHNOLOGY", "Chennai")
-
-
-def test_quotation_from_the_cargora_job_when_the_register_has_none(db_session, world):
-    from app.models.job import Job, JobFieldValue
-    from app.models.template_group import TemplateGroup
-
-    t, mb, _ = world
+    assert "quotation" not in rows[0] and "quotation_branch" not in rows[0] and rows[0]["customer"] == "JUSDA"
+    save_rows(db_session, t.id, rows, report="pending")
     job = db_session.query(ErpJobRegister).one()
-    g = TemplateGroup(tenant_id=t.id, name="4S - Sea Import", status="approved")
-    db_session.add(g)
-    db_session.flush()
-    cj = Job(tenant_id=t.id, group_id=g.id, reference="REF-1", status="extracted")
-    db_session.add(cj)
-    db_session.flush()
-    job.quotation, job.quotation_branch, job.cargora_job_id = "", "", cj.id
-    for lab, v in (("Erp Entry Name", "foxconn  technology"), ("branch_name", "chennai")):
-        db_session.add(JobFieldValue(tenant_id=t.id, job_id=cj.id, label_name=lab, extracted_value=v))
+    assert (job.quotation, job.quotation_branch) == ("FOXCONN TECHNOLOGY", "Chennai")
+
+
+def test_the_job_is_chosen_by_be_date_then_port_else_held(db_session, world):
+    t, _, _ = world
+    db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="BLR/AI/00009/26-27", be_sb_no="5670933",
+                                  be_sb_date=date(2026, 11, 2), dest_port="(INBLR4) Bengaluru Air Cargo"))
     db_session.commit()
-    oc.check(db_session, mb, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
-    row = db_session.query(OocCopy).one()
-    assert row.status == "would_send" and row.quotation_from == "cargora_job"
-    assert row.emails == "a@fox.com, b@fox.com"
+    assert [j.erp_job_no for j in oc.find_jobs(db_session, t.id, "5670933", "12-12-2026")] == ["MAA/SI/00001/26-27"]
+    first = db_session.query(ErpJobRegister).filter_by(erp_job_no="MAA/SI/00001/26-27").one()
+    first.be_sb_date, first.dest_port = date(2026, 11, 2), "(INMAA1) Chennai Sea"
+    db_session.commit()
+    assert [j.erp_job_no for j in oc.find_jobs(db_session, t.id, "5670933", "02-11-2026", "INBLR4")] == ["BLR/AI/00009/26-27"]
+    assert len(oc.find_jobs(db_session, t.id, "5670933", "02-11-2026", "INCJS6")) == 2
+    assert oc.decide_be(db_session, t.id, "5670933", "02-11-2026", "")["status"] == "two_jobs"
 
 
-def test_branch_unknown_uses_the_name_only_when_every_branch_agrees(db_session, world):
+def test_quotation_only_from_the_register_and_the_branch_number_is_ignored(db_session, world):
     t, mb, _ = world
-    assert oc.emails_for(db_session, t.id, "Foxconn Technology", "")[0] == ["a@fox.com", "b@fox.com"]
-    db_session.add(OocQuotationEmail(tenant_id=t.id, quotation="FOXCONN TECHNOLOGY", quotation_key="FOXCONN TECHNOLOGY",
-                                     branch="BANGALORE", branch_key="BANGALORE", emails="blr@fox.com"))
+    assert oc.emails_for(db_session, t.id, "Foxconn Technology", "")[0] == []          # no branch: never guessed
+    assert oc.emails_for(db_session, t.id, "Foxconn Technology", "chennai (8)")[0] == ["a@fox.com", "b@fox.com"]
+    job = db_session.query(ErpJobRegister).one()
+    job.quotation, job.quotation_branch = "", ""
     db_session.commit()
-    emails, why = oc.emails_for(db_session, t.id, "Foxconn Technology", "")
-    assert emails == [] and "branch" in why
+    d = oc.decide_be(db_session, t.id, "5670933", "12-12-2026")
+    assert d["status"] == "no_quotation" and "quotation read robot" in d["reason"]
 
 
 def test_screens_mailboxes_and_customer_emails_leave_mail_intake_alone(client, db_session, world, monkeypatch):
@@ -302,3 +308,94 @@ def test_send_test_by_hand_and_test_mode_need_a_test_email(client, db_session, w
     r = client.post(f"/api/v1/ooc-copies/copies/{cid}/test", headers=H)
     assert r.status_code == 200 and r.json()["status"] == "test_sent"
     assert [m["To"] for _, _, m in FakeSmtp.sent] == ["me@cargora.ai"]
+
+
+def _waiting_copy(db_session, t, mb, *, status="no_quotation", received_mode="on", days_old=0, uid=11):
+    from datetime import datetime, timedelta, timezone
+
+    when = datetime.now(timezone.utc) - timedelta(days=days_old)
+    row = OocCopy(tenant_id=t.id, mailbox_id=mb.id, message_id=f"<w{uid}>", uid=uid, subject="s", be_no="5670933",
+                  be_date="12-12-2026", port_code="INMAA1", status=status, received_mode=received_mode, received_at=when)
+    db_session.add(row)
+    db_session.commit()
+    return row
+
+
+def test_a_waiting_copy_is_sent_by_itself_and_charged_once(db_session, world):
+    from app.models.ooc_copies import OocCharge
+    from app.models.tenant_billing_config import TenantBillingConfig
+
+    t, mb, _ = world
+    mb.mode = "on"
+    job = db_session.query(ErpJobRegister).one()
+    job.quotation_branch = ""                      # not read yet
+    db_session.add(TenantBillingConfig(tenant_id=t.id, ooc_copy_rate=2.0))
+    db_session.commit()
+    row = _waiting_copy(db_session, t, mb)
+    imap = FakeImap({11: _mail()})
+    assert oc.rematch(db_session, t.id, connect=lambda *a: imap, smtp_factory=FakeSmtp) == {"no_quotation": 1}
+    job.quotation_branch = "Chennai"               # the quotation read robot read it
+    db_session.commit()
+    assert oc.rematch(db_session, t.id, connect=lambda *a: imap, smtp_factory=FakeSmtp) == {"sent": 1}
+    assert FakeSmtp.sent[0][2]["To"] == "a@fox.com, b@fox.com"
+    (ch,) = db_session.query(OocCharge).all()
+    assert (ch.ooc_copy_id, ch.rate) == (row.id, 2.0)
+    # Send again never charges twice
+    oc.resend(db_session, row, connect=lambda *a: imap, smtp_factory=FakeSmtp)
+    assert db_session.query(OocCharge).count() == 1 and len(FakeSmtp.sent) == 2
+
+
+@pytest.mark.parametrize("received_mode, status, days_old, why", [
+    ("watch", "no_quotation", 0, "arrived in watch mode"),        # a Watch copy never goes out when the mode changes
+    ("test", "no_job", 0, "arrived in test mode"),
+    ("on", "no_email", 5, "more than 3 days"),                     # its email was added too late: a person sends it
+])
+def test_a_waiting_copy_is_not_sent_by_itself_when(db_session, world, received_mode, status, days_old, why):
+    from app.models.ooc_copies import OocCharge
+
+    t, mb, _ = world
+    mb.mode = "on"
+    db_session.commit()
+    _waiting_copy(db_session, t, mb, status=status, received_mode=received_mode, days_old=days_old)
+    assert oc.rematch(db_session, t.id, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp) == {"would_send": 1}
+    row = db_session.query(OocCopy).one()
+    assert why in row.reason.lower() and FakeSmtp.sent == [] and db_session.query(OocCharge).count() == 0
+
+
+def test_send_from_cargora_ai_with_reply_to_the_customer(db_session, world, monkeypatch):
+    from app.core.config import get_settings
+
+    t, mb, _ = world
+    st = get_settings()
+    for k, v in (("smtp_host", "smtp.cargora.test"), ("smtp_user", "u"), ("smtp_password", "p"), ("smtp_from", "noreply@cargora.ai")):
+        monkeypatch.setattr(st, k, v)
+    mb.mode, mb.send_from = "on", "cargora"
+    db_session.commit()
+    oc.check(db_session, mb, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
+    host, user, msg = FakeSmtp.sent[0]
+    assert host == "smtp.cargora.test" and user == "u"
+    assert msg["From"] == "4S via Cargora AI <noreply@cargora.ai>" and msg["Reply-To"] == "imp1@4s.com"
+    monkeypatch.setattr(st, "smtp_host", "")
+    assert oc.cargora_sender_ready() is False
+
+
+def test_ooc_copies_on_the_bill_and_invoice(db_session, world):
+    from datetime import datetime, timezone
+
+    from app.core.billing import calculate_bill, default_billing_config, ooc_usage
+    from app.models.ooc_copies import OocCharge
+
+    t, _, _ = world
+    for i, rate in enumerate((1.0, 1.0, 2.0)):
+        db_session.add(OocCharge(tenant_id=t.id, ooc_copy_id=f"c{i}", rate=rate,
+                                 sent_at=datetime(2026, 12, 3 + i, tzinfo=timezone.utc)))
+    db_session.commit()
+    assert ooc_usage(db_session, t.id, date(2026, 12, 1)) == (3, 4.0)
+    assert ooc_usage(db_session, t.id, date(2026, 11, 1)) == (0, 0.0)
+    cfg = default_billing_config(t.id)
+    cfg.billing_start_date = "2026-01-01"
+    bill = calculate_bill(cfg, 0, date(2026, 12, 1), 0, 3, 4.0)
+    assert (bill.ooc_copies, bill.ooc_amount, bill.ooc_rate) == (3, 4.0, 1.33)
+    assert bill.usage_charges == 4.0
+    cfg.billing_start_date = None                  # not live: nothing billed
+    assert calculate_bill(cfg, 0, date(2026, 12, 1), 0, 3, 4.0).ooc_amount == 0.0

@@ -5,21 +5,30 @@ OocMailbox         the customer's ICEGATE mailbox, connected here only (not in M
                    watch / test (sends only to its test email) / on / paused, where reading has got to (last_uid), from when, how often.
 OocQuotationEmail  the customer's email address(es) for one ERP quotation name + branch (picked from
                    the tenant's Quotation Master) - the OOC copy of a job with that quotation goes there.
-OocCopy            one OOC mail: what was read from it (BE, MAWB, HAWB, port), the ERP job it
-                   matched, the quotation and addresses, and what happened (status). One row per
-                   mail (mailbox + Message-ID), so a mail is never handled twice.
+OocCopy            one OOC mail: what was read from it (BE number + date from the subject, port from
+                   the attachment's file name), the ERP job it matched, the quotation and addresses,
+                   and what happened (status). One row per mail (mailbox + Message-ID), so a mail is
+                   never handled twice.
+OocCharge          one OOC copy SENT to the customer (billing): one row per copy, so a copy is never
+                   charged twice - Send again, Test and Watch are never charged.
 """
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 MODES = ("watch", "test", "on", "paused")
-# would_send (watch) / test_sent (test email only) / sent / no_pdf / no_job / hbl_differs / no_quotation / no_email / error
-STATUSES = ("would_send", "test_sent", "sent", "no_pdf", "no_job", "hbl_differs", "no_quotation", "no_email", "error")
+# would_send (watch, or ready but left for a person) / test_sent (test email only) / sent / no_pdf / no_job /
+# two_jobs (more than one ERP job fits - held) / no_quotation (waiting for the quotation read) / no_email /
+# error. hbl_differs: older rows only (the HBL check was removed 16 Dec 2026).
+STATUSES = ("would_send", "test_sent", "sent", "no_pdf", "no_job", "two_jobs", "no_quotation", "no_email", "error",
+            "hbl_differs")
+# Waiting copies, matched again after every register read and quotation read (and every 30 minutes)
+WAITING = ("no_job", "no_quotation", "no_email")
+SEND_FROM = ("own", "cargora")
 
 
 class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -42,6 +51,10 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     # Test mode and "Send test" forward ONLY here (subject "[TEST]"), never to the customer
     test_email: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
+    # own = from this mailbox (its SMTP + app password); cargora = from Cargora's own sending account
+    # as "<customer> via Cargora AI", Reply-To below (or this mailbox) - only once the customer agrees.
+    send_from: Mapped[str] = mapped_column(String(10), nullable=False, default="own", server_default="own")
+    reply_to: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
 
 
 class OocQuotationEmail(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -84,3 +97,20 @@ class OocCopy(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     test_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The mailbox's mode when the mail was handled: a copy is sent by itself later (re-match) only when
+    # it arrived while the mode was "on" - a Watch / Test copy never goes out when the mode changes.
+    received_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="", server_default="")
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OocCharge(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One OOC copy sent to the customer, at the customer's OOC copy rate at that moment (SaaS Finance >
+    Pricing & Plans). Unique per copy: Send again never charges twice."""
+
+    __tablename__ = "ooc_charges"
+    __table_args__ = (UniqueConstraint("ooc_copy_id", name="uq_ooc_charge_copy"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    ooc_copy_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)

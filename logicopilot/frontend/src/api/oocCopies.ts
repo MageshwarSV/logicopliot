@@ -8,10 +8,12 @@ export interface OocMailbox {
   id: string; tenant_id: string; tenant: string; email: string; name: string; provider: string; mode: OocMode;
   start_from: string | null; check_every_minutes: number; last_check_at: string | null; last_error: string;
   test_email: string; changed_by: string; updated_at: string | null; counts: Record<string, number>;
+  /** own = from this mailbox; cargora = "<customer> via Cargora AI" (only once Cargora's sending account is set up). */
+  send_from: "own" | "cargora"; reply_to: string; cargora_sender_ready: boolean;
 }
 export interface OocCopy {
   id: string; received_at: string | null; checked_at: string | null; subject: string; be_no: string; be_date: string;
-  port_code: string; mode: string; mawb: string; hawb: string; erp_job_no: string; party_name: string;
+  port_code: string; mode: string; received_mode: string; last_checked_at: string | null; erp_job_no: string; party_name: string;
   quotation: string; quotation_branch: string; quotation_from: string; emails: string; status: string;
   reason: string; sent_at: string | null; test_sent_at: string | null;
 }
@@ -39,6 +41,7 @@ export async function addMailbox(body: {
 export async function updateMailbox(id: string, body: {
   name?: string; mode?: OocMode; start_from?: string | null; clear_start?: boolean;
   check_every_minutes?: number; app_password?: string; test_email?: string;
+  send_from?: "own" | "cargora"; reply_to?: string;
 }): Promise<OocMailbox> {
   const { data } = await apiClient.patch<OocMailbox>(`/ooc-copies/mailboxes/${id}`, body);
   return data;
@@ -79,4 +82,15 @@ export async function listQuotationEmails(tenantId: string): Promise<QuotationEm
 /** Set the emails of one quotation name + branch; empty emails removes the setting. */
 export async function setQuotationEmail(body: { tenant_id: string; quotation: string; branch: string; emails: string; note: string }): Promise<void> {
   await apiClient.put("/ooc-copies/quotation-emails", body);
+}
+
+/** "Read quotation now": the quotation read robot reads this copy's job from Live IMPEX at its next turn. */
+export async function readQuotationNow(copyId: string): Promise<void> {
+  await apiClient.post(`/ooc-copies/copies/${copyId}/read-quotation`);
+}
+
+/** "Check again": match the waiting copies (No ERP job / No quotation / No customer email) now. */
+export async function rematchNow(mailboxId: string): Promise<Record<string, number>> {
+  const { data } = await apiClient.post<{ counts: Record<string, number> }>(`/ooc-copies/mailboxes/${mailboxId}/rematch`);
+  return data.counts;
 }

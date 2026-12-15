@@ -1,0 +1,319 @@
+"""OOC Copy Automation, phase 3: the quotation read robot - fills each import job's ERP quotation name + branch
+in the ERP job register from Live IMPEX itself, so an OOC copy can go to the right customer.
+
+Why: the Pending / Completed Jobs reports carry no quotation branch (Live IMPEX is asked to add it; until
+then this robot reads it). The report reads never fill or clear these fields - only this robot does.
+
+  Queue      Import jobs of the last WINDOW_DAYS days with a BE number and an empty quotation name or branch,
+             whose next try is due. Priority: 0 = an OOC copy is waiting for it; 1 = still before OOC
+             (Pending report, Pending for not past OOC); 2 = the rest not past OOC (night only). A job
+             already past OOC (Out of charge / Delivery / Docket closed, or in the Completed report) is
+             skipped unless a copy waits. It stays queued until both are read: a new job may not have
+             them entered yet - after a try without them, again in 2 hours (3 tries), then once a day,
+             and not after MAX_TRIES.
+  Steps      (app/integrations/erp_quotation_read.quotation_step) the spare read-only login, search the
+             job, open it, Entity tab > Customer row > Edit, read Name and the Address drop-down, Cancel,
+             the job's own Close. Never Save: only the Edit and Cancel posts pass the guard.
+  Runs       on the ERP server's learning scheduler, never beside a register read (they share the spare
+             login and the run lock): after each register read, every quotation_every_hours (2) in the
+             daytime, at once when an OOC copy waits, and "Read quotation now". DAY_BATCH jobs per run in
+             the daytime (opening a job locks it in Live IMPEX for about 30 seconds), NIGHT_BATCH at night.
+  Switch     Skill Studio > ERP job register > Quotation read robot, per customer (off by default). Once Live
+             IMPEX's report carries the branch, switch it off.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+KIND = "quotation"
+WINDOW_DAYS = 30
+DAY_BATCH = 20
+NIGHT_BATCH = 50
+FAST_TRIES = 3              # tries 2 hours apart, then once a day
+MAX_TRIES = 10
+ON_DEMAND_GAP_MIN = 10      # an OOC copy waiting starts a run at once - at most this often
+PAST_OOC = ("OUT OF CHARGE", "DELIVERY", "DOCKET CLOSED", "DELIVERED", "COMPLETED")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(d: datetime | None) -> datetime | None:
+    return d.replace(tzinfo=timezone.utc) if d is not None and d.tzinfo is None else d
+
+
+def _ist(now: datetime):
+    from zoneinfo import ZoneInfo
+
+    return now.astimezone(ZoneInfo("Asia/Kolkata"))
+
+
+def is_daytime(now: datetime, sch: dict | None = None) -> bool:
+    lo, hi = (sch or {}).get("quotation_day") or [8, 20]
+    return int(lo) <= _ist(now).hour < int(hi)
+
+
+def past_ooc(row) -> bool:
+    return (row.report or "") == "completed" or (row.pending_for or "").strip().upper() in PAST_OOC
+
+
+def waiting_jobs(db: Session, tenant_id: str) -> set[str]:
+    """ERP job numbers an OOC copy is waiting on ("No quotation"), last WINDOW_DAYS days."""
+    from app.models.ooc_copies import OocCopy
+
+    since = _now() - timedelta(days=WINDOW_DAYS)
+    return {n for (n,) in db.query(OocCopy.erp_job_no).filter(
+        OocCopy.tenant_id == tenant_id, OocCopy.status == "no_quotation", OocCopy.erp_job_no != "",
+        OocCopy.created_at >= since)}
+
+
+def _needs(db: Session, tenant_id: str, now: datetime):
+    from sqlalchemy import or_
+
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    since = _ist(now).date() - timedelta(days=WINDOW_DAYS)
+    return db.query(R).filter(
+        R.tenant_id == tenant_id, R.job_type == "Import", R.be_sb_no != "",
+        or_(R.quotation == "", R.quotation_branch == ""), R.quotation_tries < MAX_TRIES,
+        or_(R.job_date.is_(None), R.job_date >= since))
+
+
+def priority(row, waiting: set[str]) -> int | None:
+    if row.erp_job_no in waiting:
+        return 0
+    if past_ooc(row):
+        return None
+    return 1 if (row.report or "") == "pending" else 2
+
+
+def queue(db: Session, tenant_id: str, now: datetime | None = None, *, daytime: bool | None = None,
+          limit: int | None = None) -> list:
+    """The jobs to read now, most urgent first. Daytime: only priorities 0-1, DAY_BATCH; night: NIGHT_BATCH."""
+    now = now or _now()
+    day = is_daytime(now) if daytime is None else daytime
+    waiting = waiting_jobs(db, tenant_id)
+    out = []
+    for r in _needs(db, tenant_id, now).all():
+        p = priority(r, waiting)
+        if p is None or (day and p > 1):
+            continue
+        nxt = _aware(r.quotation_next_at)
+        if nxt and nxt > now and p > 0:
+            continue
+        out.append((p, -(r.be_sb_date or r.job_date or date.min).toordinal(), r.erp_job_no, r))
+    out.sort(key=lambda x: x[:3])
+    n = limit or (DAY_BATCH if day else NIGHT_BATCH)
+    return [x[3] for x in out[:n]]
+
+
+def counts(db: Session, tenant_id: str, now: datetime | None = None) -> dict:
+    """For the screen: jobs waiting for a read, by priority, read so far, and given up."""
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    now = now or _now()
+    waiting = waiting_jobs(db, tenant_id)
+    c = {"ooc_waiting": 0, "before_ooc": 0, "other": 0, "skipped_past_ooc": 0}
+    for r in _needs(db, tenant_id, now).all():
+        p = priority(r, waiting)
+        c[{0: "ooc_waiting", 1: "before_ooc", 2: "other", None: "skipped_past_ooc"}[p]] += 1
+    c["read"] = db.query(R).filter(R.tenant_id == tenant_id, R.quotation != "", R.quotation_branch != "").count()
+    c["gave_up"] = db.query(R).filter(R.tenant_id == tenant_id, R.quotation_tries >= MAX_TRIES,
+                                      (R.quotation == "") | (R.quotation_branch == "")).count()
+    return c
+
+
+def save_result(db: Session, row, got: dict | None, error: str = "", now: datetime | None = None) -> bool:
+    """One job's read. Both found: kept, off the queue. Otherwise: tried again later (2 h, then daily)."""
+    now = now or _now()
+    got = got or {}
+    name = " ".join(str(got.get("name") or "").split())[:255]
+    branch = " ".join(str(got.get("branch") or "").split())[:255]
+    row.quotation_read_at = now
+    if got.get("quotation_no"):
+        row.quotation_no = str(got["quotation_no"]).strip()[:50]
+    if name and branch and not error and not got.get("error"):
+        row.quotation, row.quotation_branch = name, branch
+        row.quotation_branch_sno = str(got.get("branch_sno") or "").strip()[:20]
+        row.quotation_error, row.quotation_next_at = "", None
+        return True
+    row.quotation_tries = (row.quotation_tries or 0) + 1
+    row.quotation_error = (error or got.get("error") or
+                           ("no quotation name" if not name else "no quotation branch") + " on the Entity tab yet")[:2000]
+    row.quotation_next_at = now + (timedelta(hours=2) if row.quotation_tries < FAST_TRIES else timedelta(days=1))
+    return False
+
+
+# ------------------------------------------------------------------------------------- when it runs
+
+def _last_run(db: Session, tenant_id: str):
+    from app.models.erp_learning import ErpLearningRun
+
+    return (db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tenant_id)
+            .order_by(ErpLearningRun.created_at.desc()).first())
+
+
+REGISTER_GAP_MIN = 45       # no new run this close before a register read (it would be blocked behind it)
+
+
+def near_register_time(sch: dict, now: datetime) -> bool:
+    """A scheduled register read starts within REGISTER_GAP_MIN minutes (India time)."""
+    if not sch.get("register_on"):
+        return False
+    ist = _ist(now)
+    mins = ist.hour * 60 + ist.minute
+    for t in sch.get("register_times") or []:
+        at = int(t[:2]) * 60 + int(t[3:5])
+        if 0 <= (at - mins) % (24 * 60) < REGISTER_GAP_MIN:
+            return True
+    return False
+
+
+def due(db: Session, now: datetime | None = None) -> list[dict]:
+    """Customers whose quotation read is due now: {"tenant_id", "why"} - an OOC copy waiting, a register read
+    finished since the last quotation run, or quotation_every_hours passed in the daytime. Only with jobs
+    in the queue."""
+    from app.core.erp_learning import schedule
+    from app.core.erp_register_pull import KIND as REG
+    from app.models.erp_learning import ErpLearningRun
+
+    now = now or _now()
+    sch = schedule(db)
+    out = []
+    if near_register_time(sch, now):
+        return out
+    for tid in sch.get("quotation_tenants") or []:
+        if not queue(db, tid, now, limit=1):
+            continue
+        last = _last_run(db, tid)
+        last_at = _aware(last.created_at) if last else None
+        why = ""
+        if waiting_jobs(db, tid) and (last_at is None or now - last_at >= timedelta(minutes=ON_DEMAND_GAP_MIN)):
+            if any(priority(r, waiting_jobs(db, tid)) == 0 for r in queue(db, tid, now, limit=5)):
+                why = "ooc"
+        if not why:
+            reg = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == REG, ErpLearningRun.tenant_id == tid,
+                                                   ErpLearningRun.status.in_(("done", "stopped")))
+                   .order_by(ErpLearningRun.finished_at.desc()).first())
+            fin = _aware(reg.finished_at) if reg else None
+            if fin and (last_at is None or fin > last_at):
+                why = "after_register"
+        if not why and is_daytime(now, sch):
+            if last_at is None or now - last_at >= timedelta(hours=int(sch.get("quotation_every_hours") or 2)):
+                why = "every"
+        if why:
+            out.append({"tenant_id": tid, "why": why})
+    return out
+
+
+def request(db: Session, *, tenant_id: str, by: str) -> dict:
+    """"Read quotation now": a requested run for the ERP server's scheduler (one at a time)."""
+    from app.models.erp_learning import ErpLearningRun
+
+    busy = db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND,
+                                           ErpLearningRun.status.in_(("requested", "running"))).first()
+    if busy is not None:
+        return {"error": f"a quotation read is already {busy.status}"}
+    if not queue(db, tenant_id, limit=1, daytime=False):
+        return {"error": "No job is waiting for its quotation - nothing to read."}
+    run = ErpLearningRun(kind=KIND, tenant_id=tenant_id, status="requested", counts={},
+                         report={"trigger": "manual", "by": by})
+    db.add(run)
+    db.commit()
+    return {"run": {"id": run.id, "status": run.status}}
+
+
+def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
+    from app.models.erp_learning import ErpLearningRun
+
+    q = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tenant_id)
+         .order_by(ErpLearningRun.created_at.desc()).limit(limit))
+    return [{"id": r.id, "status": r.status, "error": r.error, "trigger": (r.report or {}).get("trigger", ""),
+             "counts": r.counts or {}, "created_at": r.created_at.isoformat() if r.created_at else None,
+             "finished_at": r.finished_at.isoformat() if r.finished_at else None} for r in q]
+
+
+# ------------------------------------------------------------------------------------- one run
+
+def login_branch(job_no: str, sch: dict | None = None) -> str:
+    """The Live IMPEX branch whose job list has this job (the job number's first part)."""
+    code = (job_no.split("/")[0] if "/" in job_no else "").upper()
+    names = {"MAA": "Chennai", "BLR": "Bangalore", "MUM": "Mumbai", "HYD": "Hyderabad"}
+    for name, c in ((sch or {}).get("branch_codes") or {}).items():
+        names.setdefault(str(c).upper(), str(name).title())
+    return names.get(code, "")
+
+
+def run(db: Session, tenant_id: str, *, now: datetime | None = None, daytime: bool | None = None,
+        reader=None) -> dict:
+    """Read the queue's jobs: one login per Live IMPEX branch + Air/Sea list. `reader(group, items, on_done)`
+    replaces the ERP visit (tests). Returns counts."""
+    from app.core.erp_learning import schedule
+    from app.integrations.erp_quotation_read import job_mode
+
+    now = now or _now()
+    sch = schedule(db)
+    rows = queue(db, tenant_id, now, daytime=daytime)
+    groups: dict[tuple[str, str], list] = {}
+    out = {"jobs": len(rows), "found": 0, "not_yet": 0, "failed": 0, "no_branch_login": 0}
+    for r in rows:
+        br = login_branch(r.erp_job_no, sch)
+        if not br:
+            save_result(db, r, None, f"no Live IMPEX branch known for {r.erp_job_no.split('/')[0]}", now)
+            out["no_branch_login"] += 1
+            continue
+        groups.setdefault((br, job_mode(r.erp_job_no)), []).append(r)
+    db.commit()
+    today = _ist(now).date()
+
+    def on_done(row, result: dict) -> None:
+        got = (result or {}).get("show_me") or {}
+        err = (result or {}).get("error") or ""
+        if save_result(db, row, got, err):
+            out["found"] += 1
+        elif err or got.get("error"):
+            out["failed"] += 1
+        else:
+            out["not_yet"] += 1
+        db.commit()
+
+    for (branch, mode), items in groups.items():
+        try:
+            (reader or _read_from_erp)(db, branch, mode, items, on_done, today)
+        except Exception as exc:  # noqa: BLE001 - one branch never stops the others
+            logger.warning("quotation read %s %s failed", branch, mode, exc_info=True)
+            db.rollback()
+            for r in items:
+                if r.quotation_read_at is None or _aware(r.quotation_read_at) < now:
+                    save_result(db, r, None, f"{type(exc).__name__}: {str(exc)[:300]}", now)
+                    out["failed"] += 1
+            db.commit()
+    # the copies waiting on these jobs are matched again by the OOC check (ooc_copies.rematch_due) as soon
+    # as it sees this run finished - it runs where the mailboxes are read and sent from
+    return out
+
+
+def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, today: date) -> None:
+    from app.core.erp_final_pull import run_final_pull
+    from app.integrations.erp_quotation_read import quotation_step
+
+    todo = list(rows)
+    by_no = {r.erp_job_no: r for r in todo}
+
+    def next_job():
+        if not todo:
+            return None
+        r = todo.pop(0)
+        age = (today - r.job_date).days if r.job_date else 30
+        return {"job_no": r.erp_job_no, "age_days": max(age, 0)}
+
+    rep = run_final_pull(db, next_job=next_job, mode=mode, branch=branch, show_me=quotation_step(live=True),
+                         on_job_done=lambda item, jr: on_done(by_no[item["job_no"]], jr))
+    if rep.get("error") and not rep.get("jobs"):
+        raise RuntimeError(rep["error"])

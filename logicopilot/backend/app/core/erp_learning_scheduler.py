@@ -290,7 +290,7 @@ def register_tick(db, *, now: datetime | None = None, execute=_execute_register)
             r.status, r.finished_at = "failed", now
             r.error = "no answer for 6 hours - closed; the days read before are saved"
     db.commit()
-    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND)),
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND, "quotation")),
                                        ErpLearningRun.status == "running").first() is not None:
         return "busy"
     req = db.query(ErpLearningRun).filter(ErpLearningRun.kind == reg.KIND, ErpLearningRun.status == "requested") \
@@ -300,7 +300,8 @@ def register_tick(db, *, now: datetime | None = None, execute=_execute_register)
         if not due:
             return "idle"
         d = due[0]
-        skip = reg.days_to_skip(db, d["tenant_id"], d["from"], d["to"])      # days read before: never again
+        # days read before: never again - except the morning's re-read window (OOC: BE numbers come later)
+        skip = [] if d.get("reread") else reg.days_to_skip(db, d["tenant_id"], d["from"], d["to"])
         req = ErpLearningRun(kind=reg.KIND, tenant_id=d["tenant_id"], status="requested", counts={},
                              report={"trigger": "schedule", "slot": d["slot"], "from": d["from"].isoformat(),
                                      "to": d["to"].isoformat(), "skip": skip})
@@ -314,6 +315,75 @@ def register_tick(db, *, now: datetime | None = None, execute=_execute_register)
     db.commit()
     execute(req.id)
     return "register"
+
+
+QUOTATION_TIMEOUT_SECONDS = 2 * 60 * 60
+
+
+def _execute_quotation(run_id: str) -> None:
+    """One OOC quotation read run (app/core/ooc_quotation_read.py) in its own process, with a time limit."""
+    import os
+
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    cmd = [sys.executable, "-m", "app.cli", "ooc-quotation-run", "--run-id", run_id]
+    status, error, result = "failed", "", None
+    try:
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True,
+                           timeout=QUOTATION_TIMEOUT_SECONDS, env={**os.environ})
+        result = _last_json(p.stdout.strip())
+        if p.returncode != 0 or result is None:
+            error = (p.stderr + "\n" + p.stdout).strip()[-600:] or f"exit code {p.returncode}"
+        else:
+            status = "done"
+    except subprocess.TimeoutExpired:
+        error = f"stopped after {QUOTATION_TIMEOUT_SECONDS // 60} minutes - the jobs read before are saved"
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {str(exc)[:300]}"
+    db = SessionLocal()
+    try:
+        run = db.get(ErpLearningRun, run_id)
+        if run is not None:
+            run.status, run.error, run.finished_at = status, error, _now()
+            run.counts = {k: v for k, v in (result or {}).items() if isinstance(v, int)}
+            db.commit()
+    finally:
+        db.close()
+    logger.info("OOC quotation read %s: %s %s", run_id, status, error[:120])
+
+
+def quotation_tick(db, *, now: datetime | None = None, execute=_execute_quotation) -> str:
+    """The OOC quotation read's turn - after the register's (the same spare login and run lock: never two at
+    once): a requested run first ("Read quotation now"), else one that is due (ooc_quotation_read.due)."""
+    from app.core import erp_register_pull as reg
+    from app.core import ooc_quotation_read as oq
+    from app.models.erp_learning import ErpLearningRun
+
+    now = now or _now()
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == oq.KIND, ErpLearningRun.status == "running").all():
+        began = _aware(r.started_at or r.created_at)
+        if began and now - began > timedelta(seconds=QUOTATION_TIMEOUT_SECONDS + 30 * 60):
+            r.status, r.finished_at, r.error = "failed", now, "no answer - closed; the jobs read before are saved"
+    db.commit()
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND, oq.KIND)),
+                                       ErpLearningRun.status.in_(("running",))).first() is not None:
+        return "busy"
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind == reg.KIND, ErpLearningRun.status == "requested").first():
+        return "busy"                                        # a register read asked for goes first
+    req = db.query(ErpLearningRun).filter(ErpLearningRun.kind == oq.KIND, ErpLearningRun.status == "requested") \
+        .order_by(ErpLearningRun.created_at).first()
+    if req is None:
+        due = oq.due(db, now)
+        if not due:
+            return "idle"
+        req = ErpLearningRun(kind=oq.KIND, tenant_id=due[0]["tenant_id"], status="requested", counts={},
+                             report={"trigger": due[0]["why"]})
+        db.add(req)
+    req.status, req.started_at = "running", now
+    db.commit()
+    execute(req.id)
+    return "quotation"
 
 
 def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
@@ -410,7 +480,8 @@ def start() -> None:
                 # The ERP job register only. Learning from the ERP (tick) was removed on 13 Dec 2026 - skills
                 # are learnt from the checklist comparisons - so no learning run starts here any more, night or
                 # requested. tick() stays for its tests and the old runs' history.
-                register_tick(db)
+                if register_tick(db) in ("idle", "busy"):
+                    quotation_tick(db)                 # OOC quotation read: only when no register read starts
             except Exception:  # noqa: BLE001 - the loop must keep going
                 db.rollback()
                 logger.exception("ERP learning scheduler tick failed")
