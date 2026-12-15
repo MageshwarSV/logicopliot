@@ -282,6 +282,7 @@ def get_tenant_billing_config(
         cargora_tier2_rate_per_page=2.00, trackcontainer_plan=None, trackcontainer_starter_price=2999.0,
         trackcontainer_starter_container_limit=500, trackcontainer_professional_price=5999.0,
         trackcontainer_professional_container_limit=1500, gst_percent=18.0, billing_start_date=None,
+        ooc_copy_rate=1.0,
     )
 
 
@@ -542,9 +543,13 @@ def get_billing_usage(
                                 job_dates=(first, local_today))
         config = db.get(TenantBillingConfig, tenant_id) or default_billing_config(tenant_id)
         m_usage = compute_usage(db, tenant_id, today.replace(day=1))
-        bill = calculate_bill(config, m_usage.total_pages, today.replace(day=1), m_usage.final_unclassified_pages)
+        from app.core.billing import ooc_usage
+
+        bill = calculate_bill(config, m_usage.total_pages, today.replace(day=1), m_usage.final_unclassified_pages,
+                              *ooc_usage(db, tenant_id, today.replace(day=1)))
+        r_ooc = ooc_usage(db, tenant_id, today.replace(day=1), bounds=(start_dt, end_dt))
         return _live_usage_out(today.replace(day=1), r_usage, bill,
-                               range_from=first.isoformat(), range_to=local_today.isoformat())
+                               range_from=first.isoformat(), range_to=local_today.isoformat(), range_ooc=r_ooc)
     if period not in (None, "", "month"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="period must be today, week or month")
 
@@ -575,18 +580,22 @@ def get_billing_usage(
             tier2_rate=invoice.tier2_rate, tier2_pages=invoice.tier2_pages, tier2_amount=invoice.tier2_amount,
             not_required_rate=invoice.not_required_rate, not_required_pages=invoice.not_required_pages,
             not_required_amount=invoice.not_required_amount,
+            ooc_copies=invoice.ooc_copies or 0, ooc_rate=invoice.ooc_rate or 0.0, ooc_amount=invoice.ooc_amount or 0.0,
             usage_charges=invoice.usage_charges, subtotal=invoice.subtotal,
             gst_percent=invoice.gst_percent, gst_amount=invoice.gst_amount, total_amount=invoice.total_amount,
         )
 
     config = db.get(TenantBillingConfig, tenant_id) or default_billing_config(tenant_id)
     usage = compute_usage(db, tenant_id, period_start)
-    bill = calculate_bill(config, usage.total_pages, period_start, usage.final_unclassified_pages)
+    from app.core.billing import ooc_usage
+
+    bill = calculate_bill(config, usage.total_pages, period_start, usage.final_unclassified_pages,
+                          *ooc_usage(db, tenant_id, period_start))
     return _live_usage_out(period_start, usage, bill)
 
 
 def _live_usage_out(period_start: date, usage, bill, *, range_from: str | None = None,
-                    range_to: str | None = None) -> BillingUsageOut:
+                    range_to: str | None = None, range_ooc: tuple[int, float] | None = None) -> BillingUsageOut:
     return BillingUsageOut(
         month=period_start.strftime("%Y-%m"), is_finalized=False,
         range_from=range_from, range_to=range_to,
@@ -611,6 +620,8 @@ def _live_usage_out(period_start: date, usage, bill, *, range_from: str | None =
         tier2_amount=bill.tier2_amount,
         not_required_rate=bill.not_required_rate, not_required_pages=bill.not_required_pages,
         not_required_amount=bill.not_required_amount,
+        ooc_copies=bill.ooc_copies, ooc_rate=bill.ooc_rate, ooc_amount=bill.ooc_amount,
+        range_ooc_copies=range_ooc[0] if range_ooc else None,
         usage_charges=bill.usage_charges, subtotal=bill.subtotal,
         gst_percent=bill.gst_percent, gst_amount=bill.gst_amount, total_amount=bill.total_amount,
         billing_started=bill.billing_started,

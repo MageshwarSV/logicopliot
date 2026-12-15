@@ -535,6 +535,23 @@ class BillBreakdown(NamedTuple):
     # False when the customer has not gone live for this month (no billing_start_date yet, or
     # a later month): nothing is billed - see billing_started.
     billing_started: bool = True
+    # OOC Copy Automation: copies SENT to the customer in the month (OocCharge), each at the rate it was
+    # sent at; ooc_rate = ooc_amount / ooc_copies. Included in usage_charges.
+    ooc_copies: int = 0
+    ooc_rate: float = 0.0
+    ooc_amount: float = 0.0
+
+
+def ooc_usage(db: Session, tenant_id: str, period_start: date, *,
+              bounds: tuple[datetime, datetime] | None = None) -> tuple[int, float]:
+    """(OOC copies sent, their amount) in the month - or the shorter window `bounds` - from OocCharge."""
+    from app.models.ooc_copies import OocCharge
+
+    start_dt, end_dt = bounds or _month_bounds(period_start)
+    n, amount = (db.query(func.count(OocCharge.id), func.coalesce(func.sum(OocCharge.rate), 0.0))
+                 .filter(OocCharge.tenant_id == tenant_id, OocCharge.sent_at >= start_dt,
+                         OocCharge.sent_at < end_dt).one())
+    return int(n or 0), round(float(amount or 0.0), 2)
 
 
 def billing_started(config: TenantBillingConfig, period_start: date) -> bool:
@@ -648,6 +665,7 @@ def default_billing_config(tenant_id: str) -> TenantBillingConfig:
     config.cargora_tier1_page_limit = 25000
     config.cargora_tier2_rate_per_page = 2.00
     config.not_required_page_rate = 1.00
+    config.ooc_copy_rate = 1.00
     config.gst_percent = 18.0
     config.billing_start_date = None
     return config
@@ -655,6 +673,7 @@ def default_billing_config(tenant_id: str) -> TenantBillingConfig:
 
 def calculate_bill(
     config: TenantBillingConfig, total_pages: int, period_start: date, not_required_pages: int = 0,
+    ooc_copies: int = 0, ooc_amount: float = 0.0,
 ) -> BillBreakdown:
     """total_pages is EVERY billed page - Not Required pages are NOT carved out, they count
     toward tier1_pages/tier2_pages exactly like any other page. The ₹/page flat-rate
@@ -666,13 +685,15 @@ def calculate_bill(
     started = billing_started(config, period_start)
     if not started:
         platform_fee, billed_days, total_pages = 0.0, 0, 0
+        ooc_copies, ooc_amount = 0, 0.0
+    ooc_amount = round(float(ooc_amount or 0.0), 2)
     not_required_pages = 0
     tier1_pages = min(total_pages, config.cargora_tier1_page_limit)
     tier2_pages = max(0, total_pages - config.cargora_tier1_page_limit)
     tier1_amount = round(tier1_pages * config.cargora_tier1_rate_per_page, 2)
     tier2_amount = round(tier2_pages * config.cargora_tier2_rate_per_page, 2)
     not_required_amount = 0.0
-    usage_charges = round(tier1_amount + tier2_amount, 2)
+    usage_charges = round(tier1_amount + tier2_amount + ooc_amount, 2)
     subtotal = round(platform_fee + usage_charges, 2)
     gst_amount = round(subtotal * config.gst_percent / 100, 2)
     total_amount = round(subtotal + gst_amount, 2)
@@ -686,6 +707,8 @@ def calculate_bill(
         usage_charges=usage_charges, subtotal=subtotal,
         gst_percent=config.gst_percent, gst_amount=gst_amount, total_amount=total_amount,
         billing_started=started,
+        ooc_copies=int(ooc_copies or 0), ooc_amount=ooc_amount,
+        ooc_rate=round(ooc_amount / ooc_copies, 2) if ooc_copies else 0.0,
     )
 
 
@@ -748,7 +771,8 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
         )
         if exists is None:
             usage = compute_usage(db, tenant_id, month)
-            bill = calculate_bill(config, usage.total_pages, month, usage.final_unclassified_pages)
+            bill = calculate_bill(config, usage.total_pages, month, usage.final_unclassified_pages,
+                                  *ooc_usage(db, tenant_id, month))
             last_day = calendar.monthrange(month.year, month.month)[1]
             seller = seller_snapshot(inv_settings)
             buyer = buyer_snapshot(tenant_row) if tenant_row is not None else {}
@@ -773,6 +797,7 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
                 tier2_rate=bill.tier2_rate, tier2_pages=bill.tier2_pages, tier2_amount=bill.tier2_amount,
                 not_required_rate=bill.not_required_rate, not_required_pages=bill.not_required_pages,
                 not_required_amount=bill.not_required_amount,
+                ooc_copies=bill.ooc_copies, ooc_rate=bill.ooc_rate, ooc_amount=bill.ooc_amount,
                 usage_charges=bill.usage_charges, subtotal=bill.subtotal,
                 gst_percent=bill.gst_percent, gst_amount=bill.gst_amount, total_amount=bill.total_amount,
                 by_shipment_type=usage.by_shipment_type,

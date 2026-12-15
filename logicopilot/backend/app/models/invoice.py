@@ -70,7 +70,11 @@ class Invoice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     not_required_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     not_required_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     not_required_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    usage_charges: Mapped[float] = mapped_column(Float, nullable=False)  # tier1_amount + tier2_amount + not_required_amount
+    # OOC copies forwarded in the month (OocCharge rows) - rate = amount / copies when rates differed.
+    ooc_copies: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    ooc_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    ooc_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    usage_charges: Mapped[float] = mapped_column(Float, nullable=False)  # tier1 + tier2 + not_required + ooc_amount
     subtotal: Mapped[float] = mapped_column(Float, nullable=False)  # platform_fee + usage_charges
     gst_percent: Mapped[float] = mapped_column(Float, nullable=False)
     gst_amount: Mapped[float] = mapped_column(Float, nullable=False)

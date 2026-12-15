@@ -565,9 +565,11 @@ def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
 def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
     """The schedule's register runs due now (Skill Studio > Switches: register_on, register_times, India
     time, "HH:MM"): one per customer per time per day, due for the hour after its time - the first time
-    of the day reads yesterday and the 7 days before it again, every later time reads today so far
-    (4S, 8 Dec 2026: 06:00 yesterday, 13:30 and 20:00 today; today is never marked read, so the
-    20:00 read takes it again and the next morning reads it in full)."""
+    of the day reads the last register_reread_days (30) days again, up to yesterday, EVERY day (OOC, 16 Dec
+    2026: a job made 10 days ago that gets its BE today must not be missed - "no reading twice" holds only
+    for older days: `reread` = read them even if read before); every later time reads today so far
+    (4S: 06:00 the 30 days, 13:30 and 20:00 today; today is never marked read, so the 20:00 read takes it
+    again and the next morning reads it in full)."""
     from zoneinfo import ZoneInfo
 
     from app.core.erp_learning import schedule
@@ -591,7 +593,8 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
         if any((r.report or {}).get("slot") == slot for r in done):
             continue
         first = at == times[0]
-        lo = ist.date() - timedelta(days=(30 if not done else 8) if first else 0)   # the very first run reads 30 days
+        back = int(sch.get("register_reread_days") or 30)
+        lo = ist.date() - timedelta(days=back if first else 0)
         hi = ist.date() - timedelta(days=1) if first else ist.date()
-        out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot})
+        out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot, "reread": first})
     return out

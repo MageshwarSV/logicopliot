@@ -75,6 +75,8 @@ export interface TenantBillingConfig {
   /** A page never matched to any document ("Not Required") is billed at this flat rate
    *  instead of the Tier 1/2 rate above. */
   not_required_page_rate: number;
+  /** OOC Copy Automation: charge per OOC copy sent to the customer (1.00 standard, 0 = free). */
+  ooc_copy_rate?: number;
   trackcontainer_plan: "starter" | "professional" | null;
   trackcontainer_starter_price: number;
   trackcontainer_starter_container_limit: number;
@@ -226,6 +228,10 @@ export interface BillingUsage {
   not_required_rate: number;
   not_required_pages: number;
   not_required_amount: number;
+  /** OOC copies sent in the month, each at its rate - included in usage_charges. */
+  ooc_copies?: number;
+  ooc_rate?: number;
+  ooc_amount?: number;
   usage_charges: number;
   subtotal: number;
   gst_percent: number;
@@ -259,6 +265,10 @@ export interface Invoice {
   not_required_rate: number;
   not_required_pages: number;
   not_required_amount: number;
+  /** OOC copies sent in the month, each at its rate - included in usage_charges. */
+  ooc_copies?: number;
+  ooc_rate?: number;
+  ooc_amount?: number;
   usage_charges: number;
   subtotal: number;
   gst_percent: number;

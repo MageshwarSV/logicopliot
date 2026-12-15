@@ -36,8 +36,6 @@ COLUMNS = {
     "dest port": "dest_port", "destination port": "dest_port",
     "mbl mawb number": "mbl_no", "mbl no": "mbl_no", "mawb no": "mbl_no", "mbl number": "mbl_no",
     "hbl hawb number": "hbl_no", "hbl no": "hbl_no", "hawb no": "hbl_no", "hbl number": "hbl_no",
-    "quotation": "quotation", "quotation name": "quotation", "erp quotation name": "quotation", "quote": "quotation",
-    "quotation branch": "quotation_branch", "erp quotation branch": "quotation_branch", "quote branch": "quotation_branch",
     "invoice date": "invoice_date",
     "invoice header": "invoice_header",
     "no of packages": "no_of_packages", "packages": "no_of_packages",
@@ -218,8 +216,6 @@ def read_report(data: bytes, filename: str = "") -> list[dict]:
             "dest_port": str(rec.get("dest_port") or "").strip()[:255],
             "mbl_no": str(rec.get("mbl_no") or "").strip().removesuffix(".0")[:100],
             "hbl_no": str(rec.get("hbl_no") or "").strip().removesuffix(".0")[:100],
-            "quotation": " ".join(str(rec.get("quotation") or "").split())[:255],
-            "quotation_branch": " ".join(str(rec.get("quotation_branch") or "").split())[:255],
             "invoice_date": _date(rec.get("invoice_date")),
             "invoice_header": str(rec.get("invoice_header") or "").strip()[:2000],
             "no_of_packages": _text(rec.get("no_of_packages"), 100),
@@ -339,7 +335,8 @@ def summary(db: Session, tenant_id: str, date_from: date, date_to: date, *, gap_
                                     for (b, s), v in by_pair.items()), key=lambda x: (x["branch"], -x["erp"])),
         "gap_jobs": [{"erp_job_no": r.erp_job_no, "job_date": r.job_date.isoformat() if r.job_date else None,
                       "stream": r.stream, "branch": r.branch, "party_name": r.party_name, "report": r.report,
-                      "be_sb_no": r.be_sb_no} for r in gap[:gap_limit]],
+                      "be_sb_no": r.be_sb_no, "quotation": r.quotation or "",
+                      "quotation_branch": r.quotation_branch or ""} for r in gap[:gap_limit]],
         "gap_jobs_more": max(0, len(gap) - gap_limit),
     }
 

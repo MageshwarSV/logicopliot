@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, String, Text, UniqueConstraint
+from sqlalchemy import Date, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -42,10 +42,20 @@ class ErpJobRegister(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Tracking follows a Sea Import job made by hand in the ERP by these.
     mbl_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     hbl_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
-    # The ERP quotation name and branch of the job, when the report carries "Quotation" / "Quotation
-    # Branch" columns (OOC Copy Automation sends the OOC copy to the address set for this pair).
+    # The job's ERP quotation name and branch (OOC Copy Automation sends the OOC copy to the emails set
+    # for this pair). Filled ONLY by the quotation read robot (app/core/ooc_quotation_read.py: the job's
+    # Entity tab > Customer > Name and Address drop-down) - the report reads never fill or clear them.
+    # "ORAGADAM (8)" is kept as branch "ORAGADAM" + quotation_branch_sno "8"; quotation_no is the
+    # General tab's quotation number (RFQ/0003/24-25), kept for a later Quotation Master mapping.
     quotation: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     quotation_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    quotation_branch_sno: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    quotation_no: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    # The robot's queue state: last read, tries so far, last error, and not before this time again.
+    quotation_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    quotation_tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    quotation_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    quotation_next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The rest of the Pending / Completed Jobs report's columns, kept as the ERP prints them ("" when the
     # report has no such column - e.g. Customer Branch is not in Live IMPEX's export today).
     invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)

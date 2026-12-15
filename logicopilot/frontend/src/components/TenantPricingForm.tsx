@@ -204,6 +204,14 @@ export function TenantPricingForm() {
                     value={billingDraft.cargora_tier2_rate_per_page}
                     onChange={(e) => patchBillingDraft({ cargora_tier2_rate_per_page: Number(e.target.value) })}
                   />
+                  <Input
+                    label="OOC copy forwarding (₹/copy sent + GST, 0 = free)"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={billingDraft.ooc_copy_rate ?? 1}
+                    onChange={(e) => patchBillingDraft({ ooc_copy_rate: Number(e.target.value) })}
+                  />
                 </div>
               </div>
 

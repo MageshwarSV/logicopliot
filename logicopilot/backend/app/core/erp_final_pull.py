@@ -570,7 +570,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, show_me=None, progress=None,
                    next_job=None, on_job_done=None, windows: int = 1, session: dict | None = None,
-                   lock_key: str = "", branch_session: dict | None = None) -> dict:
+                   lock_key: str = "", branch_session: dict | None = None, search_job_no: bool = False) -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -604,15 +604,19 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     branch_session (Step 4, 6 Dec 2026): {"state", "url"} - a branch login kept on by its keeper
     (app/core/branch_sessions.py) for ERP submissions. Opened from its saved state: NO login, NO
     logout, every sign-out blocked, "kill the other session?" never answered OK - the submissions'
-    session is never ended. A login page instead of the ERP means the session dropped (SESSION_LOST)."""
+    session is never ended. A login page instead of the ERP means the session dropped (SESSION_LOST).
+    search_job_no (OOC quotation read, 15 Dec 2026): one job - also type its number in the list's Job No
+    search, so a job on a busy day's later page is still found. With next_job, show_me runs on each job of
+    the queue in ONE login (OOC quotation read robot, 16 Dec 2026) - its result is on_job_done's
+    result["show_me"]."""
     feeder = next_job is not None
     if feeder:
         jobs = jobs or []
     batch = jobs is not None
     if batch and (discover or not (jobs or feeder)):
         raise ValueError("a batch downloads, and needs at least one job")
-    if show_me is not None and (batch or discover or not job_no):
-        raise ValueError("show me is for one job, by its number")
+    if show_me is not None and (discover or (not job_no and not feeder)):
+        raise ValueError("show me is for one job by its number, or a queue (next_job) - never discover")
     if not batch and not discover and not job_no:
         raise ValueError("downloading needs the job number")
     st = get_settings()
@@ -861,7 +865,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     report["windows"] = windows
                 if not batch:
                     listing = ex.pick_jobs(mod_page, mode=mode, older_than_days=older_than_days,
-                                           span_days=span_days, pick=5, be_type=be_type)
+                                           span_days=span_days, pick=5, be_type=be_type,
+                                           job_no=job_no if search_job_no else "")
                     report["list"] = {k: listing.get(k) for k in ("mode", "date_range", "rows_found", "error")}
                     report["list"]["jobs_seen"] = [j.get("job_no") for j in listing.get("picked", [])]
                     if not job_no:                     # discover: any job of the list shows the pop-up

@@ -349,6 +349,12 @@ export function BillingUsagePage() {
                   <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.tier2_amount)}</dd>
                 </div>
               )}
+              {(usage.ooc_copies ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">OOC copy forwarding ({usage.ooc_copies} copies × ₹{usage.ooc_rate})</dt>
+                  <dd className="font-medium text-slate-900">{formatInr(usage.ooc_amount ?? 0)}</dd>
+                </div>
+              )}
               <div className="flex justify-between rounded-lg bg-brand-50 px-3 py-2.5 text-base dark:bg-brand-500/10 sm:col-span-2">
                 <dt className="font-semibold text-brand-900 dark:text-brand-200">Subtotal (Before GST)</dt>
                 <dd className="font-semibold text-brand-900 dark:text-brand-200">{formatInr(usage.subtotal)}</dd>

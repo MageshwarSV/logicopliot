@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState } from "react";
 import * as api from "../../api/erpRegister";
 import { apiError } from "../../api/onboardingTemplate";
 import { DATE_PRESETS, presetRange } from "../../utils/dateRanges";
+import { QuotationReadCard } from "./QuotationReadCard";
 
 const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-brand-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900";
 const pctTone = (p: number) => (p >= 70 ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
@@ -141,6 +142,7 @@ export function ErpRegister() {
             </span>))}</span>
         )}
       </div>
+      {tenant && <QuotationReadCard tenant={tenant} />}
       {note && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">{note}</p>}
       {error && <p className="text-sm text-rose-600">{error}</p>}
 
@@ -221,7 +223,7 @@ export function ErpRegister() {
                       <li key={j.erp_job_no} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
                         <span className="font-mono text-xs">{j.erp_job_no}</span>
                         <span className="min-w-0 flex-1 truncate text-slate-600 dark:text-slate-300" title={j.party_name}>{j.party_name}</span>
-                        <span className="text-xs text-slate-500">{j.stream}{j.be_sb_no ? ` · BE/SB ${j.be_sb_no}` : ""}</span>
+                        <span className="text-xs text-slate-500">{j.stream}{j.be_sb_no ? ` · BE/SB ${j.be_sb_no}` : ""}{j.quotation ? ` · ${j.quotation} / ${j.quotation_branch || "?"}` : ""}</span>
                       </li>))}
                   </ul>
                   {data.gap_jobs_more > 0 && <p className="mt-2 text-xs text-slate-500">and {data.gap_jobs_more} more</p>}
