@@ -11,7 +11,8 @@ For each ICEGATE mailbox connected under OOC Copy Automation (OocMailbox, e.g. 4
    when it carries Quotation / Quotation Branch columns), else from the Cargora job that made it
    (the job's "Erp Entry Name" + "branch_name", the Quotation Master pair) - and the address(es)
    Super Admin set for exactly that name + branch (OocQuotationEmail);
-5. watch: record who it WOULD go to.  on: forward the mail, with its PDF, from the ICEGATE mailbox
+5. watch: record who it WOULD go to.  test: forward it ONLY to the mailbox's test email ("[TEST]",
+   naming who it would go to) - nothing to the customer.  on: forward the mail, with its PDF, from the ICEGATE mailbox
    itself (its own SMTP and app password - the mailbox is connected under OOC, not Mail intake).
 Anything that cannot be matched is only listed (status says why). Plain text and positions - no AI.
 """
@@ -267,25 +268,30 @@ def smtp_host_for(imap_host: str) -> str:
     return "smtp." + h[len("imap."):] if h.startswith("imap.") else h
 
 
-def build_forward(source_email: str, mail: dict, to: list[str]) -> EmailMessage:
+def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: list[str] | None = None) -> EmailMessage:
+    """The forward. test_for = the customer emails it WOULD go to: then it is a test mail ("[TEST]")."""
     msg = EmailMessage()
     msg["From"] = source_email
     msg["To"] = ", ".join(to)
     subj = mail["subject"]
-    msg["Subject"] = subj if subj.upper().startswith(("FWD:", "FW:")) else f"Fwd: {subj}"
-    msg["X-Cargora"] = "ooc-copy"
+    fwd = subj if subj.upper().startswith(("FWD:", "FW:")) else f"Fwd: {subj}"
+    msg["Subject"] = f"[TEST] {fwd}" if test_for is not None else fwd
+    msg["X-Cargora"] = "ooc-copy-test" if test_for is not None else "ooc-copy"
     head = (f"---------- Forwarded message ----------\nFrom: {mail['from']}\nDate: {mail['date']}\n"
             f"Subject: {subj}\n\n")
+    if test_for is not None:
+        head = (f"TEST - OOC Copy Automation. Live, this mail would go to: {', '.join(test_for) or '-'}\n"
+                f"Nothing was sent to the customer.\n\n") + head
     msg.set_content(head + (mail["text"] or ""))
     for name, data in mail["pdfs"]:
         msg.add_attachment(data, maintype="application", subtype="pdf", filename=name)
     return msg
 
 
-def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None) -> None:
+def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_for: list[str] | None = None) -> None:
     from app.core.mail_crypto import decrypt_secret
 
-    msg = build_forward(mailbox.email, mail, to)
+    msg = build_forward(mailbox.email, mail, to, test_for=test_for)
     factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, 465, timeout=60))
     with factory(smtp_host_for(mailbox.host)) as s:
         s.login(mailbox.email, decrypt_secret(mailbox.app_password_encrypted))
@@ -318,6 +324,8 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
                 row.reason = f"Sent to {row.emails}."
             except Exception as exc:  # noqa: BLE001 - recorded on the row; "Send again" retries it
                 row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
+        elif mailbox.mode == "test" and (mailbox.test_email or "").strip():
+            _send_test(mailbox, mail, row, d["emails"], smtp_factory)
         else:
             row.status, row.reason = "would_send", f"Watch only - would send to {row.emails}."
     try:
@@ -329,8 +337,24 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
     return row
 
 
-def resend(db: Session, row, *, connect=None, smtp_factory=None) -> None:
-    """Send one recorded OOC copy (again): re-read the mail by UID, decide again, send if ready."""
+def _send_test(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
+    """Forward to the mailbox's test email only ("[TEST]"); the customer gets nothing."""
+    test_to = split_emails(mailbox.test_email)
+    try:
+        send_forward(mailbox, mail, test_to, smtp_factory=smtp_factory, test_for=emails)
+        row.test_sent_at = datetime.now(timezone.utc)
+        if row.status != "sent":   # a copy the customer already has stays "Sent"
+            row.status = "test_sent"
+            row.reason = f"Test - sent to {', '.join(test_to)} only; live it would go to {', '.join(emails)}."
+    except Exception as exc:  # noqa: BLE001
+        if row.status == "sent":
+            raise ValueError(f"Could not send the test: {exc}") from exc
+        row.status, row.reason = "error", f"Could not send the test: {type(exc).__name__}: {str(exc)[:300]}"
+
+
+def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = False) -> None:
+    """Send one recorded OOC copy (again): re-read the mail by UID, decide again, send if ready.
+    test=True sends it to the mailbox's test email only, never to the customer."""
     from app.core.mail_intake import _fetch_full, _login
     from app.models.ooc_copies import OocMailbox
 
@@ -353,6 +377,10 @@ def resend(db: Session, row, *, connect=None, smtp_factory=None) -> None:
     row.emails = ", ".join(d["emails"])
     if d["status"] != "ready":
         row.status, row.reason = d["status"], d["reason"]
+    elif test:
+        if not split_emails(mailbox.test_email or ""):
+            raise ValueError("Set a test email in Mailbox settings first.")
+        _send_test(mailbox, mail, row, d["emails"], smtp_factory)
     else:
         try:
             send_forward(mailbox, mail, d["emails"], smtp_factory=smtp_factory)
@@ -419,7 +447,7 @@ def run_all(db: Session) -> list[dict]:
     now = datetime.now(timezone.utc)
     out = []
     with _check_lock:
-        for mb in db.query(OocMailbox).filter(OocMailbox.mode.in_(("watch", "on"))).all():
+        for mb in db.query(OocMailbox).filter(OocMailbox.mode.in_(("watch", "test", "on"))).all():
             start = mb.start_from if (mb.start_from is None or mb.start_from.tzinfo) else mb.start_from.replace(tzinfo=timezone.utc)
             if start and start > now:
                 continue

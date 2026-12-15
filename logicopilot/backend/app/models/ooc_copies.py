@@ -2,7 +2,7 @@
 the customer's ICEGATE mailbox, matched to the ERP job and forwarded to the customer.
 
 OocMailbox         the customer's ICEGATE mailbox, connected here only (not in Mail intake): login,
-                   watch / on / paused, where reading has got to (last_uid), from when, how often.
+                   watch / test (sends only to its test email) / on / paused, where reading has got to (last_uid), from when, how often.
 OocQuotationEmail  the customer's email address(es) for one ERP quotation name + branch (picked from
                    the tenant's Quotation Master) - the OOC copy of a job with that quotation goes there.
 OocCopy            one OOC mail: what was read from it (BE, MAWB, HAWB, port), the ERP job it
@@ -17,9 +17,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
-MODES = ("watch", "on", "paused")
-# would_send (watch) / sent / no_pdf / no_job / hbl_differs / no_quotation / no_email / error
-STATUSES = ("would_send", "sent", "no_pdf", "no_job", "hbl_differs", "no_quotation", "no_email", "error")
+MODES = ("watch", "test", "on", "paused")
+# would_send (watch) / test_sent (test email only) / sent / no_pdf / no_job / hbl_differs / no_quotation / no_email / error
+STATUSES = ("would_send", "test_sent", "sent", "no_pdf", "no_job", "hbl_differs", "no_quotation", "no_email", "error")
 
 
 class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -40,6 +40,8 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # Test mode and "Send test" forward ONLY here (subject "[TEST]"), never to the customer
+    test_email: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
 
 
 class OocQuotationEmail(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -81,3 +83,4 @@ class OocCopy(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    test_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

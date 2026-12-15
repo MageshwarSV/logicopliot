@@ -235,15 +235,22 @@ def test_screens_mailboxes_and_customer_emails_leave_mail_intake_alone(client, d
     assert client.post(f"/api/v1/ooc-copies/mailboxes/{new_id}/check", headers=H).status_code == 400
     assert {m["email"] for m in client.get("/api/v1/ooc-copies/mailboxes").json()} == {"imp1@4s.com", "imp2@4s.com"}
 
-    # customer emails: per quotation name + branch; empty clears
+    # customer emails: per quotation name + branch picked from the Quotation Master; empty clears
+    monkeypatch.setattr(oc, "quotation_master", lambda db, tid: [{"quotation": "JUSDA", "branch": "Anna nagar"}])
+    notin = client.put("/api/v1/ooc-copies/quotation-emails",
+                       json={"tenant_id": t.id, "quotation": "NOKIA", "branch": "Chennai", "emails": "a@n.com"}, headers=H)
+    assert notin.status_code == 400 and "Quotation Master" in notin.json()["detail"]
     bad = client.put("/api/v1/ooc-copies/quotation-emails",
                      json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": "ops@jusda"}, headers=H)
     assert bad.status_code == 400 and "ops@jusda" in bad.json()["detail"]
     ok = client.put("/api/v1/ooc-copies/quotation-emails",
                     json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": "Ops@Jusda.com; x@y.com"}, headers=H)
     assert ok.status_code == 200 and ok.json()["emails"] == "ops@jusda.com, x@y.com"
-    rows = client.get("/api/v1/ooc-copies/quotation-emails", params={"tenant_id": t.id}).json()["rows"]
-    assert {(r["quotation"], r["branch"]) for r in rows} == {("FOXCONN TECHNOLOGY", "CHENNAI"), ("JUSDA", "Anna nagar")}
+    got = client.get("/api/v1/ooc-copies/quotation-emails", params={"tenant_id": t.id}).json()
+    # only the added pairs are listed (FOXCONN is kept although no longer in the master)
+    assert {(r["quotation"], r["branch"], r["in_master"]) for r in got["rows"]} == {
+        ("FOXCONN TECHNOLOGY", "CHENNAI", False), ("JUSDA", "Anna nagar", True)}
+    assert got["master"] == [{"quotation": "JUSDA", "branch": "Anna nagar", "added": True, "waiting": 0}]
     client.put("/api/v1/ooc-copies/quotation-emails",
                json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": ""}, headers=H)
     assert db_session.query(OocQuotationEmail).count() == 1
@@ -259,3 +266,39 @@ def test_screens_mailboxes_and_customer_emails_leave_mail_intake_alone(client, d
     db_session.expire_all()
     assert (db_session.query(MailIntakeSource).count(), db_session.query(MailIntakeLog).count(),
             db_session.get(MailIntakeSource, src.id).mode) == before
+
+
+def test_test_mode_sends_only_to_the_test_email(db_session, world):
+    t, mb, _ = world
+    mb.mode, mb.test_email = "test", "me@cargora.ai"
+    db_session.commit()
+    counts = oc.check(db_session, mb, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
+    assert counts == {"test_sent": 1}
+    (_, _, msg), = FakeSmtp.sent
+    assert msg["To"] == "me@cargora.ai" and msg["Subject"].startswith("[TEST] ")
+    body = msg.get_body(("plain",)).get_content()
+    assert "would go to: a@fox.com, b@fox.com" in body and "Nothing was sent to the customer" in body
+    row = db_session.query(OocCopy).one()
+    assert row.status == "test_sent" and row.sent_at is None and row.test_sent_at is not None
+
+
+def test_send_test_by_hand_and_test_mode_need_a_test_email(client, db_session, world, monkeypatch):
+    t, mb, _ = world
+    sa = make_user(db_session, role=SUPER_ADMIN, email="sa-ooc3@x.com")
+    assert login(client, sa.email).status_code == 200
+    r = client.patch(f"/api/v1/ooc-copies/mailboxes/{mb.id}", json={"mode": "test"}, headers=H)
+    assert r.status_code == 400 and "test email" in r.json()["detail"]
+    db_session.add(OocCopy(tenant_id=t.id, mailbox_id=mb.id, message_id="<z>", uid=11, status="would_send"))
+    db_session.commit()
+    cid = db_session.query(OocCopy).one().id
+    assert client.post(f"/api/v1/ooc-copies/copies/{cid}/test", headers=H).status_code == 400
+
+    r = client.patch(f"/api/v1/ooc-copies/mailboxes/{mb.id}", json={"test_email": "Me@Cargora.ai", "mode": "test"}, headers=H)
+    assert r.status_code == 200 and (r.json()["mode"], r.json()["test_email"]) == ("test", "me@cargora.ai")
+
+    from app.core import mail_intake
+    monkeypatch.setattr(mail_intake, "_login", lambda *a: FakeImap({11: _mail()}))
+    monkeypatch.setattr(oc.smtplib, "SMTP_SSL", lambda host, port, timeout=60: FakeSmtp(host))
+    r = client.post(f"/api/v1/ooc-copies/copies/{cid}/test", headers=H)
+    assert r.status_code == 200 and r.json()["status"] == "test_sent"
+    assert [m["To"] for _, _, m in FakeSmtp.sent] == ["me@cargora.ai"]
