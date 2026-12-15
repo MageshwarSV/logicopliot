@@ -1,7 +1,7 @@
 /** SaaS Finance dashboard (2026-12-11): Cargora AI's page-processing revenue only - page usage,
  *  net of GST; the platform fee and other services are left out. One month at a time: the total
- *  as the heading with the month's jobs, pages and average pages a job, a bar a day, and each
- *  day's jobs, pages and amount. The investor view moved to Business Performance
+ *  as the heading with the month's jobs, pages and average pages a job, a bar a day - tabs switch the
+ *  bars between revenue, jobs and pages a day - and each day's jobs, pages and amount. The investor view moved to Business Performance
  *  (BusinessPerformancePage.tsx).
  *  Data: GET /finance/analytics/daily (app/core/finance_analytics.py `daily`) - each customer's
  *  page-usage charge for the month spread over the days by that customer's billable pages; a job
@@ -12,6 +12,7 @@ import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
+import { Tabs } from "../../components/ui/Tabs";
 import { DataTable } from "../../components/ui/DataTable";
 import { BriefcaseIcon, CalendarIcon, DocumentIcon, LayersIcon } from "../../components/ui/icons";
 import * as financeApi from "../../api/saasFinance";
@@ -30,11 +31,20 @@ function compactInr(v: number): string {
 }
 
 type Row = { date: string; jobs: number; pages: number; revenue: number; total?: boolean };
+type View = "revenue" | "jobs" | "pages";
+
+/** The chart's three tabs: what a bar shows, its colour and how its value reads. */
+const VIEWS: Record<View, { tab: string; label: string; color: string; value: (d: FinDaily["days"][number]) => number | null; format: (v: number) => string }> = {
+  revenue: { tab: "Revenue a day", label: "Page revenue", color: SERIES[0], value: (d) => d.revenue, format: compactInr },
+  jobs: { tab: "Jobs a day", label: "Jobs", color: SERIES[1], value: (d) => d.jobs, format: (v) => n(Math.round(v)) },
+  pages: { tab: "Pages a day", label: "Pages processed", color: SERIES[2], value: (d) => d.pages, format: (v) => n(Math.round(v)) },
+};
 
 export function SaasFinanceDashboardPage() {
   const [month, setMonth] = useState(currentMonthStr());
   const [day, setDay] = useState<FinDaily | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>("revenue");
 
   useEffect(() => {
     let alive = true;
@@ -84,13 +94,19 @@ export function SaasFinanceDashboardPage() {
             <Tile icon={<DocumentIcon className="h-5 w-5" />} label="Average pages a job" value={avgPages != null ? avgPages.toFixed(1) : "—"}
                   sub={total.jobs ? `${n(total.pages)} pages ÷ ${n(total.jobs)} jobs` : undefined} tone="bg-violet-50 text-violet-600" />
           </div>
+          <Tabs className="mb-4" value={view} onChange={(k) => setView(k as View)}
+            items={[
+              { key: "revenue", label: VIEWS.revenue.tab, icon: <DocumentIcon className="h-4 w-4" /> },
+              { key: "jobs", label: VIEWS.jobs.tab, icon: <BriefcaseIcon className="h-4 w-4" /> },
+              { key: "pages", label: VIEWS.pages.tab, icon: <LayersIcon className="h-4 w-4" /> },
+            ]} />
           {shown ? (
-            <StackedBars labels={shown.days.map((d) => String(d.day))}
-              series={[{ key: "page", label: "Page revenue", color: SERIES[0], values: shown.days.map((d) => d.revenue) }]}
-              format={compactInr}
+            <StackedBars key={view} labels={shown.days.map((d) => String(d.day))}
+              series={[{ key: view, label: VIEWS[view].label, color: VIEWS[view].color, values: shown.days.map((d) => VIEWS[view].value(d)) }]}
+              format={VIEWS[view].format}
               tooltipTitle={(i) => {
                 const d = shown.days[i];
-                return `${DAY.format(new Date(`${d.date}T12:00:00`))}${d.jobs != null ? ` · ${n(d.jobs)} jobs · ${n(d.pages ?? 0)} pages` : ""}`;
+                return `${DAY.format(new Date(`${d.date}T12:00:00`))}${d.jobs != null ? ` · ${n(d.jobs)} jobs · ${n(d.pages ?? 0)} pages · ${formatInr(d.revenue ?? 0)}` : ""}`;
               }}
               emptyText="No pages processed in this month." />
           ) : !error && <p className="py-16 text-center text-sm text-slate-400">Loading…</p>}
