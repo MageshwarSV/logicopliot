@@ -38,6 +38,17 @@ COLUMNS = {
     "hbl hawb number": "hbl_no", "hbl no": "hbl_no", "hawb no": "hbl_no", "hbl number": "hbl_no",
     "quotation": "quotation", "quotation name": "quotation", "erp quotation name": "quotation", "quote": "quotation",
     "quotation branch": "quotation_branch", "erp quotation branch": "quotation_branch", "quote branch": "quotation_branch",
+    "invoice date": "invoice_date",
+    "invoice header": "invoice_header",
+    "no of packages": "no_of_packages", "packages": "no_of_packages",
+    "gross wt": "gross_wt", "gross weight": "gross_wt",
+    "net wt": "net_wt", "net weight": "net_wt",
+    "pending for": "pending_for",
+    "doc type": "doc_type",
+    "customer": "customer", "customer name": "customer",
+    "customer branch": "customer_branch", "customer branch name": "customer_branch",
+    "importer exporter ref no": "importer_ref_no", "importer ref no": "importer_ref_no", "exporter ref no": "importer_ref_no",
+    "party branch name": "party_branch", "party branch": "party_branch",
 }
 JOB_NO = re.compile(r"^[A-Z]{2,5}/[A-Z]{1,4}/\w+/\d{2}-\d{2}$")
 
@@ -119,6 +130,11 @@ def _grid(data: bytes, filename: str) -> list[list]:
     if name.endswith(".csv") or "," in first:
         return [r for r in csv.reader(io.StringIO(text))]
     raise ValueError("This file is not an Excel, CSV or HTML export of the report.")
+
+
+def _text(v, n: int) -> str:
+    """A report cell as one tidy line ("" when the report has no such column or the cell is empty)."""
+    return " ".join(str(v if v is not None else "").replace("\xa0", " ").split()).removesuffix(".0")[:n]
 
 
 def _date(v) -> date | None:
@@ -204,6 +220,17 @@ def read_report(data: bytes, filename: str = "") -> list[dict]:
             "hbl_no": str(rec.get("hbl_no") or "").strip().removesuffix(".0")[:100],
             "quotation": " ".join(str(rec.get("quotation") or "").split())[:255],
             "quotation_branch": " ".join(str(rec.get("quotation_branch") or "").split())[:255],
+            "invoice_date": _date(rec.get("invoice_date")),
+            "invoice_header": str(rec.get("invoice_header") or "").strip()[:2000],
+            "no_of_packages": _text(rec.get("no_of_packages"), 100),
+            "gross_wt": _text(rec.get("gross_wt"), 100),
+            "net_wt": _text(rec.get("net_wt"), 100),
+            "pending_for": _text(rec.get("pending_for"), 255),
+            "doc_type": _text(rec.get("doc_type"), 100),
+            "customer": _text(rec.get("customer"), 255),
+            "customer_branch": _text(rec.get("customer_branch"), 255),
+            "importer_ref_no": _text(rec.get("importer_ref_no"), 255),
+            "party_branch": _text(rec.get("party_branch"), 255),
         })
     return out
 

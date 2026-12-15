@@ -218,6 +218,11 @@ back after entry) is the same. The page shows, for any job-date range (quick pic
 Last Month - weeks start on Monday - or Custom dates; it opens on the newest day):
 jobs in the ERP, created by Cargora, made by hand, Cargora's share; by shipment type (from the
 report's Type and Mode) and by branch (the start of the job number); and the list of hand-made jobs.
+Every column of the report is kept on the job's row: job date, type, mode, party name and **party
+branch**, BE / SB number and date, invoice number, date and header, ports, packages, gross and net
+weight, pending for, doc type, **customer** and **customer branch**, importer / exporter ref, MBL / HBL,
+and quotation name + branch. A column the export does not have (Customer Branch and Quotation today)
+is left blank and filled once the report carries it.
 Nothing in the upload reaches the ERP. **Robot:** *Read from Live IMPEX* asks the ERP server to read
 both reports for the dates shown, with the spare read-only login (never beside a learning run), and
 *Every day at 06:00 and 13:00* (off by default) does it by itself - the first slot reads yesterday and
