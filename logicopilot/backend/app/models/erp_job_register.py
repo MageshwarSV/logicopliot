@@ -42,6 +42,9 @@ class ErpJobRegister(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Tracking follows a Sea Import job made by hand in the ERP by these.
     mbl_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     hbl_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    # The ERP quotation of the job, when the report carries a "Quotation" column (OOC Copy Automation
+    # sends the OOC copy to the address set for this quotation).
+    quotation: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     report: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="excel")
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

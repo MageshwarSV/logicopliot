@@ -264,6 +264,13 @@ def create_app() -> FastAPI:
             start_mail_intake()
         except Exception:  # noqa: BLE001 - never stop the app from starting
             logging.getLogger(__name__).exception("could not start mail intake")
+        try:
+            # OOC Copy Automation reads the ICEGATE mailboxes in the same process (app/core/ooc_copies.py).
+            from app.core.ooc_copies import start_scheduler as start_ooc_copies
+
+            start_ooc_copies()
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("could not start OOC copy automation")
 
     @app.on_event("startup")
     def _resume_parked_sessions() -> None:
