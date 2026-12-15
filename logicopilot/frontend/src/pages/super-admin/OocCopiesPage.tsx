@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import axios from "axios";
-import { FileCheck2, Inbox, Mail, Pause, Pencil, Play, Plus, RefreshCw, Send, Settings2, Trash2 } from "lucide-react";
+import { FileCheck2, FlaskConical, Inbox, Mail, Pause, Pencil, Play, Plus, RefreshCw, Send, Settings2, Trash2 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -23,14 +23,14 @@ import * as api from "../../api/oocCopies";
  *  Cargora job) and forwards the mail with its PDF to the emails set here for that quotation name + branch. */
 
 const STORE_KEY = "ooc-copies-mailbox";
-const MODE_LABEL: Record<api.OocMode, string> = { watch: "Watch only", on: "On - sending", paused: "Paused" };
-const MODE_TONE: Record<api.OocMode, Tone> = { watch: "amber", on: "emerald", paused: "slate" };
+const MODE_LABEL: Record<api.OocMode, string> = { watch: "Watch only", test: "Test - to the test email only", on: "On - sending", paused: "Paused" };
+const MODE_TONE: Record<api.OocMode, Tone> = { watch: "amber", test: "brand", on: "emerald", paused: "slate" };
 const STATUS_LABEL: Record<string, string> = {
-  would_send: "Would send", sent: "Sent", no_pdf: "No PDF", no_job: "No ERP job", hbl_differs: "HBL differs",
+  would_send: "Would send", test_sent: "Test sent", sent: "Sent", no_pdf: "No PDF", no_job: "No ERP job", hbl_differs: "HBL differs",
   no_quotation: "No quotation", no_email: "No customer email", error: "Send failed",
 };
 const STATUS_TONE: Record<string, Tone> = {
-  would_send: "amber", sent: "emerald", no_pdf: "rose", no_job: "rose", hbl_differs: "rose",
+  would_send: "amber", test_sent: "brand", sent: "emerald", no_pdf: "rose", no_job: "rose", hbl_differs: "rose",
   no_quotation: "violet", no_email: "violet", error: "rose",
 };
 const FROM_LABEL: Record<string, string> = { register: "Pending Jobs download", cargora_job: "Cargora job" };
@@ -140,14 +140,14 @@ function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
   open: boolean; onClose: () => void; onAdded: (m: api.OocMailbox) => void; onError: (s: string) => void; onInfo: (s: string) => void;
 }) {
   const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [form, setForm] = useState({ tenant_id: "", email: "", app_password: "", name: "", start: "", every: 5 });
+  const [form, setForm] = useState({ tenant_id: "", email: "", app_password: "", name: "", test_email: "", start: "", every: 5 });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setErr("");
-    setForm({ tenant_id: "", email: "", app_password: "", name: "", start: "", every: 5 });
+    setForm({ tenant_id: "", email: "", app_password: "", name: "", test_email: "", start: "", every: 5 });
     listTenants().then(setTenants).catch((e) => onError(errText(e)));
   }, [open, onError]);
 
@@ -159,6 +159,7 @@ function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
       const m = await api.addMailbox({
         tenant_id: form.tenant_id, email: form.email, app_password: form.app_password, name: form.name, mode: "watch",
         start_from: form.start ? new Date(form.start).toISOString() : null, check_every_minutes: form.every,
+        test_email: form.test_email,
       });
       onInfo(`${m.email}: login OK, added in Watch only.`);
       onAdded(m);
@@ -182,6 +183,8 @@ function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
         <Input label="App password" type="password" value={form.app_password} required autoComplete="new-password"
           onChange={(e) => setForm({ ...form, app_password: e.target.value })} />
         <Input label="Name (optional)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <Input label="Test email (for testing before going live)" value={form.test_email} placeholder="you@yourcompany.com"
+          onChange={(e) => setForm({ ...form, test_email: e.target.value })} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Read mails from" type="datetime-local" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} />
           <Input label="Read every (minutes)" type="number" min={1} max={120} value={form.every}
@@ -242,7 +245,22 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     }
   };
 
+  const sendTest = async (row: api.OocCopy) => {
+    setBusy(row.id);
+    onError("");
+    try {
+      const r = await api.testCopy(row.id);
+      onInfo(r.status === "test_sent" || r.test_sent_at ? `BE ${r.be_no}: test sent to ${mailbox.test_email}.` : `BE ${r.be_no}: ${r.reason}`);
+      await load();
+    } catch (e) {
+      onError(errText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const mode = mailbox.mode;
+  const canTest = (r: api.OocCopy) => Boolean(mailbox.test_email) && ["would_send", "test_sent", "error", "sent"].includes(r.status);
   const total = Object.values(data?.counts ?? {}).reduce((a, b) => a + b, 0);
   const columns: Column<api.OocCopy>[] = [
     { header: "Status", render: (r) => <Pill tone={STATUS_TONE[r.status] ?? "slate"}>{STATUS_LABEL[r.status] ?? r.status}</Pill> },
@@ -258,9 +276,18 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     ) },
     { header: "To", render: (r) => <span className="text-xs text-slate-600">{r.emails || "-"}</span> },
     { header: "What happened", render: (r) => <div className="max-w-80 text-xs text-slate-600"><p>{r.reason}</p><p className="text-slate-400">{r.sent_at ? `Sent ${when(r.sent_at)}` : `Mail of ${when(r.received_at)}`}</p></div> },
-    { header: "", render: (r) => (mode === "on" && r.status !== "sent" ? (
-      <Button size="sm" variant="secondary" disabled={busy === r.id} onClick={() => void send(r)}><Send className="h-4 w-4" /> Send</Button>
-    ) : null) },
+    { header: "", render: (r) => (
+      <div className="flex justify-end gap-1">
+        {canTest(r) && (
+          <Button size="sm" variant="ghost" disabled={busy === r.id} onClick={() => void sendTest(r)} title={`Send to ${mailbox.test_email} only`}>
+            <FlaskConical className="h-4 w-4" /> Send test
+          </Button>
+        )}
+        {mode === "on" && r.status !== "sent" && (
+          <Button size="sm" variant="secondary" disabled={busy === r.id} onClick={() => void send(r)}><Send className="h-4 w-4" /> Send</Button>
+        )}
+      </div>
+    ) },
   ];
 
   return (
@@ -283,7 +310,8 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           </Button>
         </div>
       </div>
-      {mode === "paused" && <p className="px-5 pt-3 text-sm text-amber-700">This mailbox is Paused. Switch it to Watch only or On under Mailbox settings.</p>}
+      {mode === "paused" && <p className="px-5 pt-3 text-sm text-amber-700">This mailbox is Paused. Switch it to Watch only, Test or On under Mailbox settings.</p>}
+      {mode === "test" && <p className="px-5 pt-3 text-sm text-slate-600">Test mode: every matched OOC copy goes to {mailbox.test_email} only, marked [TEST]. Customers get nothing.</p>}
       <div className="mt-3">
         <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id} emptyMessage="No OOC copy read yet." />
       </div>
@@ -291,15 +319,16 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   );
 }
 
+type EmailEdit = { quotation: string; branch: string; emails: string; note: string; isNew: boolean };
+
 function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
-  const [rows, setRows] = useState<api.QuotationEmail[] | null>(null);
-  const [edit, setEdit] = useState<{ quotation: string; branch: string; emails: string; note: string; isNew: boolean } | null>(null);
+  const [data, setData] = useState<api.QuotationEmails | null>(null);
+  const [edit, setEdit] = useState<EmailEdit | null>(null);
   const [q, setQ] = useState("");
-  const [onlyOpen, setOnlyOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setRows(await api.listQuotationEmails(mailbox.tenant_id));
+      setData(await api.listQuotationEmails(mailbox.tenant_id));
     } catch (e) {
       onError(errText(e));
     }
@@ -313,7 +342,7 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
     onError("");
     try {
       await api.setQuotationEmail({ tenant_id: mailbox.tenant_id, quotation: edit.quotation, branch: edit.branch, emails: edit.emails, note: edit.note });
-      onInfo(edit.emails.trim() ? `Saved: ${edit.quotation} / ${edit.branch || "any branch"}.` : `Removed the emails of ${edit.quotation} / ${edit.branch || "any branch"}.`);
+      onInfo(`Saved: ${edit.quotation} / ${edit.branch || "-"}.`);
       setEdit(null);
       await load();
     } catch (e) {
@@ -322,7 +351,7 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
   };
 
   const remove = async (r: api.QuotationEmail) => {
-    if (!window.confirm(`Remove the emails of "${r.quotation}" / "${r.branch}"?`)) return;
+    if (!window.confirm(`Remove "${r.quotation}" / "${r.branch}" from the list? Its OOC copies will no longer be forwarded.`)) return;
     try {
       await api.setQuotationEmail({ tenant_id: mailbox.tenant_id, quotation: r.quotation, branch: r.branch, emails: "", note: "" });
       await load();
@@ -331,27 +360,22 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
     }
   };
 
-  const shown = useMemo(() => {
+  const rows = useMemo(() => {
     const t = q.trim().toUpperCase();
-    return (rows ?? []).filter((r) => (!onlyOpen || !r.emails || r.waiting > 0)
-      && (!t || `${r.quotation} ${r.branch} ${r.emails} ${r.note}`.toUpperCase().includes(t)));
-  }, [rows, q, onlyOpen]);
-  const setCount = (rows ?? []).filter((r) => r.emails).length;
-  const waiting = (rows ?? []).reduce((a, r) => a + r.waiting, 0);
+    return (data?.rows ?? []).filter((r) => !t || `${r.quotation} ${r.branch} ${r.emails} ${r.note}`.toUpperCase().includes(t));
+  }, [data, q]);
 
   const columns: Column<api.QuotationEmail>[] = [
     { header: "ERP quotation name", render: (r) => (
-      <div><p className="font-medium text-ink">{r.quotation}</p>{!r.in_master && <p className="text-xs text-amber-700">Not in the Quotation Master now</p>}</div>
+      <div><p className="font-medium text-ink">{r.quotation}</p>{!r.in_master && <p className="text-xs text-amber-700">No longer in the Quotation Master</p>}</div>
     ) },
     { header: "Branch", render: (r) => <span className="text-sm text-slate-600">{r.branch || "-"}</span> },
-    { header: "Customer emails", render: (r) => (r.emails
-      ? <span className="text-sm text-slate-600">{r.emails}</span>
-      : <span className="text-sm text-slate-400">Not set</span>) },
-    { header: "Waiting OOC", render: (r) => (r.waiting ? <Pill tone="violet">{r.waiting}</Pill> : null) },
+    { header: "Customer emails", render: (r) => <span className="text-sm text-slate-600">{r.emails}</span> },
+    { header: "Note", render: (r) => <span className="text-xs text-slate-500">{r.note}</span> },
     { header: "", render: (r) => (
       <div className="flex justify-end gap-1">
         <Button size="sm" variant="ghost" onClick={() => setEdit({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, isNew: false })}><Pencil className="h-4 w-4" /></Button>
-        {r.emails && <Button size="sm" variant="ghost" onClick={() => void remove(r)}><Trash2 className="h-4 w-4" /></Button>}
+        <Button size="sm" variant="ghost" onClick={() => void remove(r)}><Trash2 className="h-4 w-4" /></Button>
       </div>
     ) },
   ];
@@ -360,43 +384,76 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
     <div className="flex flex-col gap-4">
       <Card>
         <div className="flex flex-wrap items-end gap-3 px-5 pt-4">
-          <SectionHeading icon={<Mail className="h-5 w-5" />} title={`Customer emails per quotation name + branch - ${mailbox.tenant}`} className="mb-0"
-            actions={<div className="flex gap-2"><Pill tone="emerald">{setCount} set</Pill>{waiting > 0 && <Pill tone="violet">{waiting} OOC waiting</Pill>}</div>} />
+          <SectionHeading icon={<Mail className="h-5 w-5" />} title={`Customers to forward to - ${mailbox.tenant}`} className="mb-0"
+            actions={<div className="flex gap-2"><Pill tone="emerald">{data?.rows.length ?? 0} added</Pill>
+              {(data?.waiting ?? 0) > 0 && <Pill tone="violet">{data?.waiting} OOC waiting</Pill>}</div>} />
           <div className="ml-auto w-64"><Input label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Quotation, branch or email" /></div>
-          <div className="w-48">
-            <Select label="Show" value={onlyOpen ? "open" : "all"} onChange={(e) => setOnlyOpen(e.target.value === "open")}>
-              <option value="all">All</option>
-              <option value="open">Not set or waiting</option>
-            </Select>
-          </div>
-          <Button variant="secondary" onClick={() => setEdit({ quotation: "", branch: "", emails: "", note: "", isNew: true })}><Plus className="h-4 w-4" /> Add other</Button>
+          <Button onClick={() => setEdit({ quotation: "", branch: "", emails: "", note: "", isNew: true })}><Plus className="h-4 w-4" /> Add customer</Button>
         </div>
         <p className="px-5 pt-2 text-sm text-slate-500">
-          The rows are the customer's Quotation Master (quotation name + branch). When an OOC copy's job has the same
-          quotation name and branch, it goes to the emails set here. Several emails: separate with commas.
+          Only the quotation name + branch added here are forwarded. Nothing else is sent: an OOC copy whose job has another
+          quotation is only listed ("No customer email"). Pick the quotation and branch from the customer's Quotation Master.
         </p>
         <div className="mt-3">
-          <DataTable columns={columns} rows={shown} keyFor={(r) => `${r.quotation}|${r.branch}`} emptyMessage="No quotation in the Quotation Master of this customer." />
+          <DataTable columns={columns} rows={rows} keyFor={(r) => r.id} emptyMessage="No customer added yet - nothing is forwarded." />
         </div>
       </Card>
-      <Modal open={edit !== null} onClose={() => setEdit(null)} title="Customer emails" maxWidth="max-w-lg">
-        {edit && (
-          <form className="flex flex-col gap-4" onSubmit={(e) => void save(e)}>
-            <Input label="ERP quotation name (as in Live IMPEX)" value={edit.quotation} required disabled={!edit.isNew}
-              onChange={(e) => setEdit({ ...edit, quotation: e.target.value })} />
-            <Input label="Branch" value={edit.branch} disabled={!edit.isNew} onChange={(e) => setEdit({ ...edit, branch: e.target.value })} />
-            <Input label="Customer emails" value={edit.emails} placeholder="name@customer.com, other@customer.com"
-              onChange={(e) => setEdit({ ...edit, emails: e.target.value })} />
-            <Input label="Note (optional)" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />
-            <p className="text-sm text-slate-500">Leave the emails empty and save to remove them.</p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => setEdit(null)}>Cancel</Button>
-              <Button type="submit">Save</Button>
-            </div>
-          </form>
-        )}
+      <Modal open={edit !== null} onClose={() => setEdit(null)} title={edit?.isNew ? "Add customer" : "Edit customer emails"} maxWidth="max-w-lg">
+        {edit && <EmailForm edit={edit} setEdit={setEdit} master={data?.master ?? []} onSubmit={save} />}
       </Modal>
     </div>
+  );
+}
+
+function EmailForm({ edit, setEdit, master, onSubmit }: {
+  edit: EmailEdit; setEdit: (e: EmailEdit | null) => void; master: api.MasterPair[]; onSubmit: (ev: FormEvent) => void;
+}) {
+  const [find, setFind] = useState("");
+  // quotation names of the master: ones with OOC copies waiting first, then A-Z
+  const names = useMemo(() => {
+    const by = new Map<string, { waiting: number; open: number }>();
+    for (const p of master) {
+      const cur = by.get(p.quotation) ?? { waiting: 0, open: 0 };
+      cur.waiting += p.waiting;
+      if (!p.added) cur.open += 1;
+      by.set(p.quotation, cur);
+    }
+    const t = find.trim().toUpperCase();
+    return [...by.entries()].filter(([n, v]) => v.open > 0 && (!t || n.toUpperCase().includes(t)))
+      .sort((a, b) => b[1].waiting - a[1].waiting || a[0].localeCompare(b[0]));
+  }, [master, find]);
+  const branches = master.filter((p) => p.quotation === edit.quotation && !p.added);
+
+  return (
+    <form className="flex flex-col gap-4" onSubmit={onSubmit}>
+      {edit.isNew ? (
+        <>
+          <Input label="Find quotation" value={find} placeholder="Type part of the name" onChange={(e) => setFind(e.target.value)} />
+          <Select label="ERP quotation name (Quotation Master)" value={edit.quotation} required
+            onChange={(e) => setEdit({ ...edit, quotation: e.target.value, branch: "" })}>
+            <option value="">Choose ({names.length})</option>
+            {names.map(([n, v]) => <option key={n} value={n}>{n}{v.waiting ? ` - ${v.waiting} OOC waiting` : ""}</option>)}
+          </Select>
+          <Select label="Branch" value={edit.branch} required={branches.length > 0} disabled={!edit.quotation}
+            onChange={(e) => setEdit({ ...edit, branch: e.target.value })}>
+            <option value="">{edit.quotation ? "Choose the branch" : "Choose the quotation first"}</option>
+            {branches.map((p) => <option key={p.branch} value={p.branch}>{p.branch || "(no branch)"}{p.waiting ? ` - ${p.waiting} OOC waiting` : ""}</option>)}
+          </Select>
+        </>
+      ) : (
+        <div className="text-sm">
+          <p className="font-medium text-ink">{edit.quotation}</p>
+          <p className="text-slate-500">Branch: {edit.branch || "-"}</p>
+        </div>
+      )}
+      <Input label="Customer emails" value={edit.emails} required placeholder="name@customer.com, other@customer.com"
+        onChange={(e) => setEdit({ ...edit, emails: e.target.value })} />
+      <Input label="Note (optional)" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="secondary" onClick={() => setEdit(null)}>Cancel</Button>
+        <Button type="submit">Save</Button>
+      </div>
+    </form>
   );
 }
 
@@ -405,6 +462,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   const [start, setStart] = useState(toLocalInput(mailbox.start_from));
   const [every, setEvery] = useState(mailbox.check_every_minutes);
   const [password, setPassword] = useState("");
+  const [testEmail, setTestEmail] = useState(mailbox.test_email);
   const [busy, setBusy] = useState(false);
 
   const run = async (fn: () => Promise<void>) => {
@@ -420,7 +478,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   };
 
   const setMode = (mode: api.OocMode) => run(async () => {
-    if (mode === "on" && !window.confirm(`Switch ${mailbox.email} On? OOC copies will be forwarded to customers automatically.`)) return;
+    if (mode === "on" && !window.confirm(`Go live with ${mailbox.email}? OOC copies will be forwarded to the customers in the list automatically.`)) return;
     const m = await api.updateMailbox(mailbox.id, { mode });
     onInfo(`${m.email}: ${MODE_LABEL[m.mode]}.`);
     await onChanged(m);
@@ -432,7 +490,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
       const startIso = start ? new Date(start).toISOString() : null;
       const startChanged = start !== toLocalInput(mailbox.start_from);
       const m = await api.updateMailbox(mailbox.id, {
-        name, check_every_minutes: every,
+        name, check_every_minutes: every, test_email: testEmail,
         ...(startChanged ? (startIso ? { start_from: startIso } : { clear_start: true }) : {}),
         ...(password ? { app_password: password } : {}),
       });
@@ -457,6 +515,10 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         <Button variant={mailbox.mode === "watch" ? "primary" : "secondary"} disabled={busy || mailbox.mode === "watch"} onClick={() => void setMode("watch")}>
           <Inbox className="h-4 w-4" /> Watch only
         </Button>
+        <Button variant={mailbox.mode === "test" ? "primary" : "secondary"} disabled={busy || mailbox.mode === "test" || !mailbox.test_email}
+          onClick={() => void setMode("test")} title={mailbox.test_email ? "" : "Set and save a test email first"}>
+          <FlaskConical className="h-4 w-4" /> Test
+        </Button>
         <Button variant={mailbox.mode === "on" ? "primary" : "secondary"} disabled={busy || mailbox.mode === "on"} onClick={() => void setMode("on")}>
           <Play className="h-4 w-4" /> Go live (On)
         </Button>
@@ -465,13 +527,18 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         </Button>
       </div>
       <p className="mb-4 text-sm text-slate-500">
-        Watch only: reads the OOC copies and shows who it would send to. On: forwards them to the customer emails.
+        Watch only: reads the OOC copies and shows who it would send to - nothing is sent. Test: forwards every matched
+        copy to the test email only, marked [TEST] - customers get nothing. Go live: forwards to the customers in the list.
         Paused: not read.
       </p>
       <form className="grid max-w-3xl gap-4 sm:grid-cols-2" onSubmit={save}>
         <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} />
         <Input label="New app password (only to change it)" type="password" value={password} autoComplete="new-password"
           onChange={(e) => setPassword(e.target.value)} />
+        <div className="sm:col-span-2">
+          <Input label="Test email (Test mode and Send test go only here)" value={testEmail} placeholder="you@yourcompany.com"
+            onChange={(e) => setTestEmail(e.target.value)} />
+        </div>
         <Input label="Read mails from" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
         <Input label="Read every (minutes)" type="number" min={1} max={120} value={every}
           onChange={(e) => setEvery(Number(e.target.value) || 5)} />

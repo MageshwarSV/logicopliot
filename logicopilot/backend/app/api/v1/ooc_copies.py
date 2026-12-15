@@ -37,7 +37,7 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
     return {"id": m.id, "tenant_id": m.tenant_id, "tenant": tenant.name if tenant else "", "email": m.email,
             "name": m.name, "provider": m.provider, "mode": m.mode, "start_from": _iso(m.start_from),
             "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
-            "last_error": m.last_error, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
+            "last_error": m.last_error, "test_email": m.test_email, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
             "counts": counts}
 
 
@@ -66,6 +66,7 @@ class MailboxIn(BaseModel):
     mode: str = "watch"
     start_from: datetime | None = None
     check_every_minutes: int = Field(default=5, ge=1, le=120)
+    test_email: str = Field(default="", max_length=320)
 
 
 @router.post("/mailboxes", status_code=status.HTTP_201_CREATED)
@@ -73,8 +74,8 @@ def add_mailbox(body: MailboxIn, db: Session = Depends(get_db), user: User = Dep
     """The login is tested now (the same check Mail intake uses); it starts in Watch only by default."""
     from app.api.v1.users import _detect_and_verify_mailbox, _normalize_app_password, _verify_mailbox
 
-    if body.mode not in MODES:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mode must be watch, on or paused")
+    if body.mode not in ("watch", "paused"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A new mailbox starts in Watch only or Paused")
     if db.get(Tenant, body.tenant_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
     email = body.email.strip().lower()
@@ -92,7 +93,8 @@ def add_mailbox(body: MailboxIn, db: Session = Depends(get_db), user: User = Dep
         provider, host = _detect_and_verify_mailbox(email, pw)
     m = OocMailbox(tenant_id=body.tenant_id, email=email, name=" ".join(body.name.split()), provider=provider,
                    host=host, folder="INBOX", app_password_encrypted=encrypt_secret(pw), mode=body.mode,
-                   start_from=body.start_from, check_every_minutes=body.check_every_minutes, changed_by=_who(user))
+                   start_from=body.start_from, check_every_minutes=body.check_every_minutes,
+                   test_email=", ".join(oc.split_emails(body.test_email)), changed_by=_who(user))
     db.add(m)
     db.commit()
     return _mailbox_out(db, m)
@@ -105,6 +107,7 @@ class MailboxUpdate(BaseModel):
     clear_start: bool = False
     check_every_minutes: int | None = Field(default=None, ge=1, le=120)
     app_password: str | None = Field(default=None, max_length=200)
+    test_email: str | None = Field(default=None, max_length=320)
 
 
 @router.patch("/mailboxes/{mailbox_id}")
@@ -121,9 +124,16 @@ def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(g
         m.host = _verify_mailbox(m.provider, m.email, pw)
         m.app_password_encrypted = encrypt_secret(pw)
         m.last_error = ""
+    if data.get("test_email") is not None:
+        good, bad = oc.recipients_ok(data["test_email"])
+        if bad:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Not an email address: {', '.join(bad)}")
+        m.test_email = ", ".join(good)
     if data.get("mode"):
         if data["mode"] not in MODES:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mode must be watch, on or paused")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mode must be watch, test, on or paused")
+        if data["mode"] == "test" and not oc.split_emails(m.test_email):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Set a test email first - Test mode sends only there.")
         m.mode = data["mode"]
     if data.get("check_every_minutes"):
         m.check_every_minutes = data["check_every_minutes"]
@@ -166,7 +176,7 @@ def _copy_out(r: OocCopy) -> dict:
             "be_no": r.be_no, "be_date": r.be_date, "port_code": r.port_code, "mode": r.mode, "mawb": r.mawb,
             "hawb": r.hawb, "erp_job_no": r.erp_job_no, "party_name": r.party_name, "quotation": r.quotation,
             "quotation_branch": r.quotation_branch, "quotation_from": r.quotation_from, "emails": r.emails,
-            "status": r.status, "reason": r.reason, "sent_at": _iso(r.sent_at)}
+            "status": r.status, "reason": r.reason, "sent_at": _iso(r.sent_at), "test_sent_at": _iso(r.test_sent_at)}
 
 
 @router.get("/copies")
@@ -198,11 +208,28 @@ def send_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(req
     return _copy_out(row)
 
 
+@router.post("/copies/{copy_id}/test")
+def test_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Forward one OOC copy to the mailbox's TEST email only ("[TEST]"), in any mode - never to the customer."""
+    row = db.get(OocCopy, copy_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    m = db.get(OocMailbox, row.mailbox_id)
+    if m is None or not oc.split_emails(m.test_email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Set a test email in Mailbox settings first.")
+    try:
+        oc.resend(db, row, test=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return _copy_out(row)
+
+
 @router.get("/quotation-emails")
 def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
                           _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    """Every quotation name + branch of the tenant's Quotation Master, with its emails (blank = not set),
-    plus pairs set earlier that are no longer in the master, and how many OOC copies wait for each."""
+    """rows: ONLY the quotation name + branch pairs Super Admin added - the only ones forwarded.
+    master: the tenant's Quotation Master pairs, for picking a new one (waiting = OOC copies held
+    because the pair has no emails yet). waiting: all OOC copies held for a pair not in the list."""
     set_rows = {(r.quotation_key, r.branch_key): r for r in
                 db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id)}
     waiting: dict[tuple[str, str], int] = {}
@@ -210,19 +237,16 @@ def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
             OocCopy.tenant_id == tenant_id, OocCopy.status == "no_email"):
         k = (oc.key(q), oc.key(b))
         waiting[k] = waiting.get(k, 0) + 1
-    out, seen = [], set()
+    master, in_master = [], set()
     for p in oc.quotation_master(db, tenant_id):
         k = (oc.key(p["quotation"]), oc.key(p["branch"]))
-        seen.add(k)
-        r = set_rows.get(k)
-        out.append({"quotation": p["quotation"], "branch": p["branch"], "in_master": True,
-                    "id": r.id if r else None, "emails": r.emails if r else "", "note": r.note if r else "",
-                    "waiting": waiting.get(k, 0)})
-    for k, r in set_rows.items():
-        if k not in seen:
-            out.append({"quotation": r.quotation, "branch": r.branch, "in_master": False, "id": r.id,
-                        "emails": r.emails, "note": r.note, "waiting": waiting.get(k, 0)})
-    return {"rows": out}
+        in_master.add(k)
+        master.append({"quotation": p["quotation"], "branch": p["branch"], "added": k in set_rows,
+                       "waiting": waiting.get(k, 0)})
+    rows = [{"id": r.id, "quotation": r.quotation, "branch": r.branch, "emails": r.emails, "note": r.note,
+             "in_master": k in in_master, "updated_at": _iso(r.updated_at)}
+            for k, r in sorted(set_rows.items())]
+    return {"rows": rows, "master": master, "waiting": sum(waiting.values())}
 
 
 class QuotationEmailIn(BaseModel):
@@ -236,7 +260,8 @@ class QuotationEmailIn(BaseModel):
 @router.put("/quotation-emails")
 def set_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
                         _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    """Set the emails of one quotation name + branch; empty emails removes the setting."""
+    """Add / change the emails of one quotation name + branch (a new one must be in the tenant's Quotation
+    Master); empty emails removes it from the list - its OOC copies are then not forwarded."""
     qk, bk = oc.key(body.quotation), oc.key(body.branch)
     row = db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == body.tenant_id,
                                              OocQuotationEmail.quotation_key == qk,
@@ -250,6 +275,9 @@ def set_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
     if bad:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Not an email address: {', '.join(bad)}")
     if row is None:
+        if (qk, bk) not in {(oc.key(p["quotation"]), oc.key(p["branch"])) for p in oc.quotation_master(db, body.tenant_id)}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Pick the quotation name and branch from the customer's Quotation Master.")
         row = OocQuotationEmail(tenant_id=body.tenant_id, quotation=" ".join(body.quotation.split()), quotation_key=qk,
                                 branch=" ".join(body.branch.split()), branch_key=bk)
         db.add(row)
