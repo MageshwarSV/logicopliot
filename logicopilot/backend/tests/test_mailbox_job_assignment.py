@@ -237,13 +237,19 @@ def _forwarded_by(db_session, tenant, mailbox_email, message_id):
     from app.models.mail_intake import MailIntakeLog, MailIntakeSource
     from app.core.mail_intake import _now
 
-    box = ConnectedMailbox(tenant_id=tenant.id, provider="zoho", email="cargora.air@4s.com",
-                           host="imap.zoho.in", app_password_encrypted=encrypt_secret("x"))
-    db_session.add(box)
-    src = MailIntakeSource(tenant_id=tenant.id, email=mailbox_email, provider="zoho",
-                           host="imap.zoho.in", app_password_encrypted=encrypt_secret("y"),
-                           mode="on", folder="INBOX")
-    db_session.add(src)
+    box = db_session.query(ConnectedMailbox).filter(
+        ConnectedMailbox.email == "cargora.air@4s.com").one_or_none()
+    if box is None:
+        box = ConnectedMailbox(tenant_id=tenant.id, provider="zoho", email="cargora.air@4s.com",
+                               host="imap.zoho.in", app_password_encrypted=encrypt_secret("x"))
+        db_session.add(box)
+    src = db_session.query(MailIntakeSource).filter(
+        MailIntakeSource.email == mailbox_email).one_or_none()
+    if src is None:
+        src = MailIntakeSource(tenant_id=tenant.id, email=mailbox_email, provider="zoho",
+                               host="imap.zoho.in", app_password_encrypted=encrypt_secret("y"),
+                               mode="on", folder="INBOX")
+        db_session.add(src)
     db_session.flush()
     db_session.add(MailIntakeLog(tenant_id=tenant.id, source_id=src.id, message_id=message_id,
                                  sender="agent@forwarder.com", subject="PRE-ALERT // HAWB 1",
@@ -294,4 +300,30 @@ def test_nothing_changes_for_a_mail_mail_intake_never_touched(db_session):
     assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com",
                                      "<never-forwarded@agent>") is None
     assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com") is None
+
+
+def test_two_operators_mailboxes_forwarding_the_same_mail_assigns_nobody(db_session):
+    """imports@ (Mruthanjayan) and muthu@ (Muthu) are both sent the same pre-alerts - 7 of 159
+    forwarded mails in a month. There is no way to say whose job it is, and picking the newest
+    log row would hand it to whichever mailbox the poller happened to reach second."""
+    tenant = make_tenant(db_session)
+    make_user(db_session, role="operator", tenant=tenant, email="imports@4slogistics.com")
+    make_user(db_session, role="operator", tenant=tenant, email="muthu@4slogistics.com")
+    _forwarded_by(db_session, tenant, "imports@4slogistics.com", "<both-boxes@agent>")
+    _forwarded_by(db_session, tenant, "muthu@4slogistics.com", "<both-boxes@agent>")
+
+    assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com",
+                                     "<both-boxes@agent>") is None
+
+
+def test_the_same_operator_twice_is_not_ambiguous(db_session):
+    """A mail logged twice for one mailbox - a re-check, a retried copy - still has one owner."""
+    tenant = make_tenant(db_session)
+    jose = make_user(db_session, role="operator", tenant=tenant, email="jose@4slogistics.com")
+    _forwarded_by(db_session, tenant, "jose@4slogistics.com", "<twice@agent>")
+    _forwarded_by(db_session, tenant, "cdcimports@4slogistics.com", "<twice@agent>")
+
+    # cdcimports@ belongs to nobody, so it adds no second owner
+    assert _operator_matching_sender(db_session, tenant.id, "agent@forwarder.com",
+                                     "<twice@agent>") == jose.id
 

@@ -83,6 +83,9 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
   operator. A sender who is themselves an operator still wins; a mailbox that belongs to no one
   (`cdcimports@`, `4sair.export@`) assigns nobody, exactly as before. This is not the old
   routing guess from WHICH Cargora mailbox a mail landed in - one mailbox here is one person.
+  When **two** operators' mailboxes copied the same mail in, nobody is assigned: `imports@`
+  (Mruthanjayan) and `muthu@` (Muthu) are both sent the same pre-alerts - 7 of 159 forwarded
+  mails in a month - and there is no way to say whose job it is.
 - **Passwords**: Super Admin only; stored encrypted (`app/core/mail_crypto.py`); never shown again.
 
 ## Example: 4S, Nokia Air Import
