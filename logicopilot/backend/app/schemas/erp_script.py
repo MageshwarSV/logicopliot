@@ -151,7 +151,7 @@ class ErpStep(BaseModel):
     else_goto: int | None = None
     # action "end_run": stop the run here with an outcome of its own, entering nothing more.
     #   value           the outcome - "already_submitted" (the ERP says a job for this
-    #                   importer + invoice exists: the job reads "Already Submitted")
+    #                   importer + invoice exists: the job reads "Job Already Exists")
     #   end_reason_from words of the on-screen message saved as the reason (read BEFORE the
     #                   button below is pressed) - e.g. "A job already exists for the Importer"
     #   selector/frames the button to press first, e.g. the popup's Cancel - so nothing is saved

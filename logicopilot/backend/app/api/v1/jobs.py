@@ -1085,7 +1085,7 @@ def _outer_status(db: Session, job: Job, stage: str | None = None) -> str:
     if job.gk2_status == "failed":
         return "Failed"
     if job.gk2_status == "already_submitted":
-        return "Already Submitted"
+        return "Job Already Exists"
     if job.status == "extracting":
         return "AI - Re-Extraction" if job.extraction_is_rerun else "AI - Processing"
     # Whether every MANDATORY document slot actually has a file yet - the same test
@@ -3995,7 +3995,7 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
     persist_run_outcome(db, job, script, result, operator_id=job.assigned_operator_id)
     db.refresh(job)
     if job.gk2_status == "already_submitted":
-        logger.info("job %s: the ERP already has this job - Already Submitted (%s)", job_id,
+        logger.info("job %s: the ERP already has this job - Job Already Exists (%s)", job_id,
                     job.erp_reason)
         return
     if job.status == "failed":
@@ -6842,7 +6842,7 @@ def persist_run_outcome(db: Session, job: Job, script, result: dict,
     if status == "already_submitted":
         # The ERP said a job for this importer + invoice already exists, and the script pressed
         # Cancel there (an end_run step) - nothing was entered. Its own outcome, on the user's
-        # call (2026-12-14): not Failed, not Submitted - "Already Submitted", reason = the
+        # call (2026-12-14): not Failed, not Submitted - "Job Already Exists", reason = the
         # ERP's message. The job stays out of the ERP queue; nothing to retry.
         job.status = "extracted"
         job.gk2_status = "already_submitted"

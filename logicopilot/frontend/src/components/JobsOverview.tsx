@@ -112,7 +112,7 @@ const GK2_IN_FLIGHT = new Set([
   "Pending GK2 Approval", "AI - Preparing for ERP", "ERP Entry Process Started",
   "AI - ERP Submitted", "Failed",
   // The ERP already had the job (the script pressed Cancel on its "job already exists" popup).
-  "Already Submitted",
+  "Job Already Exists",
 ]);
 
 // Exported so anything else counting the same two populations (the manager dashboard's

@@ -622,7 +622,7 @@ export function JobsPage() {
         ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
         : s === "Failed"
           ? "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"
-        : s === "Duplicate" || s === "Already Submitted"
+        : s === "Duplicate" || s === "Job Already Exists"
           ? "bg-violet-50 text-violet-700"
         : s === "Possible Duplicate"
           ? "bg-amber-50 text-amber-800 ring-1 ring-amber-300 dark:bg-amber-500/10 dark:text-amber-300"

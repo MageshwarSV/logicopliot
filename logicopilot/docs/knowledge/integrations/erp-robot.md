@@ -95,7 +95,7 @@ submit.
   its "reason" words, then presses its button (if one is recorded), then stops. Outcome
   `already_submitted`: 4S Logistics' four scripts test, right after Save, for Live Impex's "A job
   already exists for the Importer ... for below invoice(s)" popup - when it shows, the robot
-  presses **Cancel** (never Proceed), nothing is saved, and the job reads **Already Submitted**
+  presses **Cancel** (never Proceed), nothing is saved, and the job reads **Job Already Exists**
   with the ERP's message (importer, invoice no. and date) as the reason.
 - **Eye (on / off).** Every step in the script editor has an eye button. Open (default) = the step
   runs; closed (`disabled`) = the step stays in the script for later but every run, re-run,
