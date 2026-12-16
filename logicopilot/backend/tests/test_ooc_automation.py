@@ -253,9 +253,10 @@ def test_screens_mailboxes_and_customer_emails_leave_mail_intake_alone(client, d
                     json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": "Ops@Jusda.com; x@y.com"}, headers=H)
     assert ok.status_code == 200 and ok.json()["emails"] == "ops@jusda.com, x@y.com"
     got = client.get("/api/v1/ooc-copies/quotation-emails", params={"tenant_id": t.id}).json()
-    # only the added pairs are listed (FOXCONN is kept although no longer in the master)
-    assert {(r["quotation"], r["branch"], r["in_master"]) for r in got["rows"]} == {
-        ("FOXCONN TECHNOLOGY", "CHENNAI", False), ("JUSDA", "Anna nagar", True)}
+    # the saved pairs are active (FOXCONN is kept although no longer in the master)
+    saved = {(r["quotation"], r["branch"], r["in_master"]) for r in got["rows"] if r["saved"]}
+    assert saved == {("FOXCONN TECHNOLOGY", "CHENNAI", False), ("JUSDA", "Anna nagar", True)}
+    assert all(r["active"] for r in got["rows"] if r["saved"])
     assert got["master"] == [{"quotation": "JUSDA", "branch": "Anna nagar", "added": True, "waiting": 0}]
     client.put("/api/v1/ooc-copies/quotation-emails",
                json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": ""}, headers=H)
@@ -495,3 +496,31 @@ def test_mail_footer_names_the_customer_and_can_be_switched_off(db_session, worl
     assert oc.footer_for(mb) == ""
     mb.footer_on, mb.footer_text = True, "Sent for {company} by Cargora AI"
     assert oc.footer_for(mb) == "Sent for 4S by Cargora AI"
+
+
+def test_every_quotation_pair_is_listed_not_active_until_switched_on(client, db_session, world, monkeypatch):
+    """16 Dec 2026: Customer emails lists every quotation name + branch (Quotation Master + the ones the robot
+    read on ERP jobs) as not active; fill the emails, switch it on - only then is it forwarded."""
+    t, mb, _ = world
+    sa = make_user(db_session, role=SUPER_ADMIN, email="sa-ooc-act@x.com")
+    assert login(client, sa.email).status_code == 200
+    monkeypatch.setattr(oc, "quotation_master", lambda db, tid: [{"quotation": "JUSDA", "branch": "Anna nagar"}])
+    db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="BLR/AI/1/26-27", party_name="TEREX", job_type="Import",
+                                  quotation="EXPEDITORS INTERNATIONAL (INDIA) PVT LTD", quotation_branch="BANGALORE"))
+    db_session.commit()
+    url = "/api/v1/ooc-copies/quotation-emails"
+    rows = {(r["quotation"], r["branch"]): r for r in client.get(url, params={"tenant_id": t.id}).json()["rows"]}
+    for pair in [("JUSDA", "Anna nagar"), ("EXPEDITORS INTERNATIONAL (INDIA) PVT LTD", "BANGALORE")]:
+        assert rows[pair]["active"] is False and rows[pair]["saved"] is False and rows[pair]["emails"] == ""
+
+    exp = {"tenant_id": t.id, "quotation": "EXPEDITORS INTERNATIONAL (INDIA) PVT LTD", "branch": "BANGALORE"}
+    assert client.put(url, json={**exp, "emails": "", "active": True}, headers=H).status_code == 400
+    r = client.put(url, json={**exp, "emails": "ops@expd.com", "active": False}, headers=H)   # emails first, not on
+    assert r.status_code == 200 and r.json()["active"] is False
+    assert oc.emails_for(db_session, t.id, exp["quotation"], "BANGALORE")[0] == []
+    r = client.put(url, json={**exp, "emails": "ops@expd.com", "active": True}, headers=H)
+    assert r.json()["active"] is True
+    assert oc.emails_for(db_session, t.id, exp["quotation"], "BANGALORE (3)")[0] == ["ops@expd.com"]
+    top = client.get(url, params={"tenant_id": t.id}).json()
+    assert top["rows"][0]["quotation"].startswith("EXPEDITORS") or top["rows"][0]["active"]
+    assert top["active"] == sum(1 for x in top["rows"] if x["active"])

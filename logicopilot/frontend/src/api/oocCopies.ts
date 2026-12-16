@@ -18,13 +18,15 @@ export interface OocCopy {
   quotation: string; quotation_branch: string; quotation_from: string; emails: string; status: string;
   reason: string; sent_at: string | null; test_sent_at: string | null;
 }
-/** A quotation name + branch Super Admin added - only these are forwarded. */
+/** One quotation name + branch of the customer (all are listed; only active ones are forwarded).
+ *  saved: emails / note were set for it; waiting: OOC copies held for it. */
 export interface QuotationEmail {
   id: string; quotation: string; branch: string; emails: string; note: string; in_master: boolean; updated_at: string | null;
+  active: boolean; saved: boolean; waiting: number;
 }
 /** One pair of the customer's Quotation Master, to pick from. */
 export interface MasterPair { quotation: string; branch: string; added: boolean; waiting: number }
-export interface QuotationEmails { rows: QuotationEmail[]; master: MasterPair[]; waiting: number }
+export interface QuotationEmails { rows: QuotationEmail[]; master: MasterPair[]; waiting: number; active: number }
 
 export async function listMailboxes(): Promise<OocMailbox[]> {
   const { data } = await apiClient.get<OocMailbox[]>("/ooc-copies/mailboxes");
@@ -80,8 +82,8 @@ export async function listQuotationEmails(tenantId: string): Promise<QuotationEm
   return data;
 }
 
-/** Set the emails of one quotation name + branch; empty emails removes the setting. */
-export async function setQuotationEmail(body: { tenant_id: string; quotation: string; branch: string; emails: string; note: string }): Promise<void> {
+/** Set the emails, note and active flag of one quotation name + branch; no emails, no note = back to not set. */
+export async function setQuotationEmail(body: { tenant_id: string; quotation: string; branch: string; emails: string; note: string; active?: boolean }): Promise<void> {
   await apiClient.put("/ooc-copies/quotation-emails", body);
 }
 
