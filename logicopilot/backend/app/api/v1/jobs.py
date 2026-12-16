@@ -13285,6 +13285,36 @@ def _apply_returnable_defaults_late(db: Session, job: Job) -> None:
         db.rollback()
 
 
+def _refill_auto_erp_picks(db: Session, job: Job) -> None:
+    """A re-read of a job Auto ERP has already sent: its picks come back.
+
+    Auto ERP writes what it picked (ERP Consignee Name, that importer's branch, the quotation) as
+    the fields' READINGS, not as corrections (auto_erp.fill_operator_defaults), so a re-read
+    empties them and nothing picks them again - Auto ERP never runs twice and the importer
+    suggestion is skipped for its jobs. With no importer the Combined Description cannot take its
+    saved format. MAA/AI/38302 (2026-12-16): sent to the ERP at 19:54 with the Flextronics format
+    on all 93 lines, re-read at 20:08, after which the importer, its branch and every line were
+    bare. Same picker, same way as the first time, and only fields left EMPTY: a person's choice
+    and a real reading stay. Can never fail the extraction."""
+    from app.core.auto_erp import fill_operator_defaults, ready_script
+
+    try:
+        branch = None
+        script = ready_script(db, job)
+        branch_field = (getattr(script, "branch_field", None) or "").strip()
+        if branch_field:
+            values, _rows = entry_values_and_rows(db, job)
+            branch = str(values.get(branch_field) or "").strip() or None
+        filled = fill_operator_defaults(db, job, branch)
+        if filled:
+            db.commit()
+            logger.info("job %s: re-read of an Auto ERP job - picked again: %s",
+                        job.reference, "; ".join(filled))
+    except Exception:  # noqa: BLE001 - can never fail the extraction itself
+        logger.exception("job %s: picking the Auto ERP values again failed", job.reference)
+        db.rollback()
+
+
 def _suggest_importer_for_review(db: Session, job: Job) -> None:
     """A job left for manual review gets the ERP importer, its branch and the branch address
     suggested from the documents (app/core/importer_suggest.py). Not for a job Auto ERP has
@@ -13304,6 +13334,8 @@ def _suggest_importer_for_review(db: Session, job: Job) -> None:
         from app.core.importer_suggest import safe_suggest_importer
 
         safe_suggest_importer(db, job)
+    else:
+        _refill_auto_erp_picks(db, job)
     # The importer is filled now (suggested just above, or kept from before a re-read): the
     # Combined Description takes ITS saved format.
     try:
