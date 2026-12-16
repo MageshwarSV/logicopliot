@@ -865,6 +865,14 @@ export function AppRoutes() {
         }
       />
       <Route
+        path="/saas-finance/ai-cost"
+        element={
+          <ProtectedRoute allowedRoles={["saas_finance"]}>
+            <ApiCostPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/saas-finance/expenses"
         element={
           <ProtectedRoute allowedRoles={["saas_finance"]}>
