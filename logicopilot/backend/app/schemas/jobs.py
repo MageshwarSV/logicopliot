@@ -512,6 +512,13 @@ class CarryAcrossRows(BaseModel):
     # line 1s; without this, a CTH picked or typed on Invoice 1 rewrote Invoice 2 as well.
     # None = every line on the job, for any caller that does not send it.
     set_index: int | None = None
+    # mode="value" only. A carry never overwrites a line an operator typed into by hand, and
+    # by default it does not overwrite a line an EARLIER carry already filled either - that
+    # second rule is what stops one correction from undoing the last one (see
+    # carry_across_rows for the incident it comes from). Set only by the deliberate "replace
+    # it on the other N lines too" button the screen offers when a carry finds nothing left
+    # to fill: the operator carried the wrong code and is fixing it everywhere on purpose.
+    overwrite_carried: bool = False
 
 
 class AvailableGroup(BaseModel):

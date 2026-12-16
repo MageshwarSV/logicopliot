@@ -661,9 +661,14 @@ export async function carryAcrossRows(
     /** The invoice whose lines to carry across (blank set = 1). Omitted = every line on the
      *  job, which on a job with several invoices reaches into the others too. */
     set_index?: number;
+    /** Replace the code on lines an EARLIER carry already filled. Off by default, which is
+     *  what stops the next line's code from quietly undoing this one's; `rows_declined` says
+     *  how many lines were left alone because of it, and the screen offers this as a
+     *  deliberate button. A line typed into by hand is never replaced either way. */
+    overwrite_carried?: boolean;
   },
-): Promise<{ rows_written: number }> {
-  const { data } = await apiClient.post<{ rows_written: number }>(
+): Promise<{ rows_written: number; rows_declined?: number }> {
+  const { data } = await apiClient.post<{ rows_written: number; rows_declined?: number }>(
     `/jobs/${jobId}/carry-across-rows`, body,
   );
   return data;
