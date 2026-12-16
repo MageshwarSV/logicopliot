@@ -274,6 +274,23 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     }
   };
 
+  const [testFrom, setTestFrom] = useState("2026-12-07");
+  const testAll = async () => {
+    setBusy("test-since");
+    onError("");
+    try {
+      const r = await api.testSince(mailbox.id, testFrom);
+      const parts = Object.entries(r.done).map(([k, n]) => `${n} ${STATUS_LABEL[k] ?? k}`);
+      onInfo(`${parts.length ? `Test from ${testFrom}: ${parts.join(", ")}.` : `Test from ${testFrom}: no copy is ready yet.`}`
+        + (r.left ? ` ${r.left} more ready - press again.` : " None left that are ready; the rest wait for their quotation."));
+      await load();
+    } catch (e) {
+      onError(errText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const sendTest = async (row: api.OocCopy) => {
     setBusy(row.id);
     onError("");
@@ -340,6 +357,13 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           </div>
           <Button variant="secondary" className="self-end" disabled={busy === "check" || mode === "paused"} onClick={() => void check()}>
             <RefreshCw className="h-4 w-4" /> Read now
+          </Button>
+          <div className="w-40">
+            <Input label="Test from" type="date" value={testFrom} onChange={(e) => setTestFrom(e.target.value)} />
+          </div>
+          <Button variant="secondary" className="self-end" disabled={busy === "test-since" || !mailbox.test_email || !testFrom}
+            onClick={() => void testAll()} title={mailbox.test_email ? `Send the ready copies since this date to ${mailbox.test_email} only` : "Set a test email in Mailbox settings first"}>
+            <FlaskConical className="h-4 w-4" /> {busy === "test-since" ? "Sending tests…" : "Test from date"}
           </Button>
           <Button variant="secondary" className="self-end" disabled={busy === "rematch"} onClick={() => void checkAgain()}
             title="Match the waiting copies (No ERP job, Waiting for quotation, No customer email) again now">

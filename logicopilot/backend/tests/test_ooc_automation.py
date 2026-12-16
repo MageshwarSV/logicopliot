@@ -399,3 +399,30 @@ def test_ooc_copies_on_the_bill_and_invoice(db_session, world):
     assert bill.usage_charges == 4.0
     cfg.billing_start_date = None                  # not live: nothing billed
     assert calculate_bill(cfg, 0, date(2026, 12, 1), 0, 3, 4.0).ooc_amount == 0.0
+
+
+def test_test_from_date_sends_ready_copies_to_the_test_email_only(db_session, world):
+    """"Test from date" (16 Dec 2026): paused mailbox, old copies - the ready one goes to the test email,
+    the one whose quotation is not read yet is not even tried, and nothing is charged."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.ooc_copies import OocCharge
+
+    t, mb, _ = world
+    mb.mode, mb.test_email = "paused", "me@cargora.ai"
+    db_session.commit()
+    ready = _waiting_copy(db_session, t, mb, received_mode="", days_old=2)
+    ready.erp_job_no = db_session.query(ErpJobRegister).one().erp_job_no
+    waiting = _waiting_copy(db_session, t, mb, received_mode="", days_old=1, uid=12)
+    waiting.erp_job_no = "MAA/SI/99999/26-27"                     # its quotation is not read yet
+    _waiting_copy(db_session, t, mb, received_mode="", days_old=20, uid=13)   # before the date
+    db_session.commit()
+    since = datetime.now(timezone.utc) - timedelta(days=10)
+    out = oc.test_since(db_session, mb, since, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
+    assert out == {"done": {"test_sent": 1}, "left": 0}
+    assert [m["To"] for _, _, m in FakeSmtp.sent] == ["me@cargora.ai"]
+    assert db_session.get(OocCopy, ready.id).test_sent_at is not None
+    assert db_session.get(OocCopy, waiting.id).status == "no_quotation" and db_session.query(OocCharge).count() == 0
+    mb.test_email = ""
+    with pytest.raises(ValueError):
+        oc.test_since(db_session, mb, since)

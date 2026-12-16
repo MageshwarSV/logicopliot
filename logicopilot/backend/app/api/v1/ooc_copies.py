@@ -10,7 +10,7 @@ mailboxes, its own reading - nothing here reads or changes Mail intake's sources
 /quotation-emails          per tenant: every ERP quotation name + branch of its Quotation Master, with
                            the customer email(s) set for it; PUT sets / clears one pair.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -251,6 +251,25 @@ def rematch_now(mailbox_id: str, db: Session = Depends(get_db), _: User = Depend
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not match again: {exc}")
+
+
+class TestSinceIn(BaseModel):
+    date_from: date
+
+
+@router.post("/mailboxes/{mailbox_id}/test-since")
+def test_since(mailbox_id: str, body: TestSinceIn, db: Session = Depends(get_db),
+               _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """"Test from date": the copies since the date (India time) that are ready now go to the mailbox's TEST
+    email only, 15 a press, in any mode - customers get nothing. {"done": {status: n}, "left": n}."""
+    from zoneinfo import ZoneInfo
+
+    m = _mailbox(db, mailbox_id)
+    since = datetime.combine(body.date_from, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata"))
+    try:
+        return oc.test_since(db, m, since)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
 @router.post("/copies/{copy_id}/test")
