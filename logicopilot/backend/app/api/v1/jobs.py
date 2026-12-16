@@ -44,6 +44,7 @@ from app.core.page_filter import (
     claim_fingerprint,
     kept_page_to_original,
     merge_pdf_pages,
+    repeated_annexure_pages,
     strip_repeated_page_header,
     claim_covers_file,
 )
@@ -11437,6 +11438,14 @@ def run_extraction(
     # docai.py's _table_row_count/ocr_page_image and the multi-value cross-check below, which
     # treats 0 as "no signal available" rather than "zero rows".
     doc_table_row_count_cache: dict[str, int] = {}
+    # Same key: the 1-based pages page_filter's repeated-annexure rule removed from this file.
+    # Kept apart from the rest of the drop list ON PURPOSE. The carrier-terms rules only ever
+    # trimmed the OCR TEXT - the page images below have always been sent whole, so a wrongly
+    # dropped terms page still had its image read and nothing was lost. An annexure is
+    # different: line items are read from the page PICTURES (extract_document_rows_from_images),
+    # so leaving its images in would keep every duplicate row the text filter just removed.
+    # Only these pages are withheld from the image read; every other drop behaves as it did.
+    doc_annexure_pages_cache: dict[str, set[int]] = {}
     tdoc_by_id = {d.id: d for d in group.documents}
     custom_filter_texts = get_active_custom_filter_texts(db)
 
@@ -11454,6 +11463,7 @@ def run_extraction(
             doc_text_cache[jdoc.id] = _excel_sheet_text(jdoc)
             doc_tokens_cache[jdoc.id] = []
             doc_table_row_count_cache[jdoc.id] = 0
+            doc_annexure_pages_cache[jdoc.id] = set()
             return doc_text_cache[jdoc.id]
         tdoc_id = jdoc.template_document_id
         parts: list[str] = []
@@ -11502,7 +11512,19 @@ def run_extraction(
         # 43,956 characters and holds no data — it crowded other documents out of the shared
         # budgets and its prose is where "Blue Anchor" and "FREIGHT COLLECT" were mistaken for
         # a vessel name and an incoterm. Position is not fixed, so each page is judged alone.
-        kept, dropped_pages = filter_pages_with_custom(deduped, custom_filter_texts, tdoc.name if tdoc else "document")
+        # An annexure that reprints an invoice this very file already carries - Caterpillar's
+        # sea-export invoices, see page_filter.repeated_annexure_pages. Judged on the RAW
+        # pages, not `deduped`: strip_repeated_page_header above removes the reprinted header
+        # the rule reads a page's face from. Only EXTRACTION withholds it; classification
+        # upstream still sees every page, so nothing about slotting or splitting moves.
+        annexure = repeated_annexure_pages(parts)
+        if annexure:
+            for page_no, why in annexure.items():
+                logger.info("job doc %s: page %d withheld from extraction — %s", jdoc.id, page_no, why)
+        doc_annexure_pages_cache[jdoc.id] = set(annexure)
+        kept, dropped_pages = filter_pages_with_custom(
+            deduped, custom_filter_texts, tdoc.name if tdoc else "document",
+            also_drop=set(annexure))
         doc_text_cache[jdoc.id] = "\n".join(kept)
         # Same drop list applies to the token boxes — a value's text should never be "found"
         # on a terms-and-conditions page extraction itself ignored.
@@ -11709,8 +11731,18 @@ def run_extraction(
         # Computed unconditionally (cheap - just a filesystem check): the row cross-check below
         # needs these page images even when OCR text is present and single-value extraction
         # stays text-based.
-        image_paths: list = [] if is_excel_doc else [_job_doc_dir(jd.id) / "pages" / f"page_{p}.png" for p in range(1, jd.page_count + 1)]
+        _annexure = doc_annexure_pages_cache.get(jd.id, set())
+        image_paths: list = [] if is_excel_doc else [
+            _job_doc_dir(jd.id) / "pages" / f"page_{p}.png"
+            for p in range(1, jd.page_count + 1) if p not in _annexure
+        ]
         image_paths = [p for p in image_paths if p.exists()]
+        if _annexure:
+            logger.info(
+                "job doc %s (%s): %d annexure page(s) %s withheld from the page-image read - "
+                "they reprint line items this file already carries",
+                jd.id, tdoc.name, len(_annexure), sorted(_annexure),
+            )
         if used_vision and not engine_forces_vision:
             # WARNING, not INFO: reading page images instead of OCR text measurably degrades
             # accuracy, and until now it happened silently — a job could be read entirely from
