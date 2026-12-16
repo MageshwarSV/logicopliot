@@ -111,13 +111,31 @@ export interface OocSendLogRow {
   attachments: string; be_no: string; erp_job_no: string; quotation: string; quotation_branch: string;
   message_id: string; ok: boolean; error: string; ooc_copy_id: string; sent_at: string;
 }
-export interface OocSendLog { total: number; page: number; page_size: number; summary: { live: number; test: number; failed: number }; rows: OocSendLogRow[] }
+export interface OocSendLog {
+  total: number; page: number; page_size: number;
+  summary: { live: number; test: number; failed: number; all: number; ok: number; today: number; week: number }; rows: OocSendLogRow[];
+}
+type SendLogFilters = { kind?: string; result?: string; q?: string; dateFrom?: string; dateTo?: string };
+const sendLogParams = (source: string | { tenantId: string }, f: SendLogFilters) => ({
+  tenant_id: typeof source === "string" ? undefined : source.tenantId, kind: f.kind || undefined, result: f.result || undefined,
+  q: f.q || undefined, date_from: f.dateFrom || undefined, date_to: f.dateTo || undefined,
+});
+const sendLogUrl = (source: string | { tenantId: string }) =>
+  typeof source === "string" ? `/ooc-copies/mailboxes/${source}/send-log` : "/ooc-copies/send-log";
+/** The filtered Sent log as an Excel file. */
+export async function exportSendLog(source: string | { tenantId: string }, f: SendLogFilters): Promise<void> {
+  const { data } = await apiClient.get<Blob>(sendLogUrl(source), { responseType: "blob", params: { ...sendLogParams(source, f), export: true } });
+  const url = URL.createObjectURL(data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "ooc-sent-log.xlsx";
+  a.click();
+  URL.revokeObjectURL(url);
+}
 /** The Sent log of one mailbox (Super Admin), or of all one customer's mailboxes ({ tenantId }: Tenant Admin too). */
-export async function getSendLog(source: string | { tenantId: string }, opts: { kind?: string; result?: string; q?: string; dateFrom?: string; page: number; pageSize: number }): Promise<OocSendLog> {
-  const url = typeof source === "string" ? `/ooc-copies/mailboxes/${source}/send-log` : "/ooc-copies/send-log";
-  const { data } = await apiClient.get<OocSendLog>(url, {
-    params: { tenant_id: typeof source === "string" ? undefined : source.tenantId, kind: opts.kind || undefined, result: opts.result || undefined, q: opts.q || undefined,
-              date_from: opts.dateFrom || undefined, page: opts.page, page_size: opts.pageSize },
+export async function getSendLog(source: string | { tenantId: string }, opts: SendLogFilters & { page: number; pageSize: number }): Promise<OocSendLog> {
+  const { data } = await apiClient.get<OocSendLog>(sendLogUrl(source), {
+    params: { ...sendLogParams(source, opts), page: opts.page, page_size: opts.pageSize },
   });
   return data;
 }

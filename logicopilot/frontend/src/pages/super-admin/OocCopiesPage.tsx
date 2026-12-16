@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
-import { Building2, CalendarClock, CheckCircle2, Clock, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2 } from "lucide-react";
+import { Building2, CalendarClock, CalendarDays, CalendarRange, CheckCircle2, Clock, Download, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, MapPin, PauseCircle, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2, Users } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
-import { Card } from "../../components/ui/Card";
+import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Pagination } from "../../components/ui/Pagination";
 import { Toggle } from "../../components/ui/Toggle";
-import { FilterSelect } from "../../components/ui/FilterBar";
+import { FilterBar, FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { Modal } from "../../components/ui/Modal";
 import { Tabs } from "../../components/ui/Tabs";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -472,64 +472,70 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
   const shown = rows.slice((page - 1) * per, page * per);
   const active = data?.active ?? 0;
 
+  const waitingPairs = all.filter((r) => r.waiting > 0).length;
   const columns: Column<api.QuotationEmail>[] = [
     { header: "#", render: (r) => (
       <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{rows.indexOf(r) + 1}</span>
     ) },
     { header: "ERP quotation name", render: (r) => (
-      <div><p className="font-semibold text-ink">{r.quotation}</p>{r.saved && !r.in_master && <p className="text-xs text-slate-500">Found on ERP jobs (not in the Quotation Master)</p>}</div>
+      <div className="max-w-md whitespace-normal"><p className="font-semibold text-ink">{r.quotation}</p>
+        {r.saved && !r.in_master && <p className="text-xs text-slate-500">Found on ERP jobs (not in the Quotation Master)</p>}</div>
     ) },
-    { header: "Branch", render: (r) => <span className="text-sm text-slate-700">{r.branch || "-"}</span> },
-    { header: "Customer emails", render: (r) => r.emails
-      ? <div className="text-sm text-slate-700">{r.emails.split(/[,;]\s*/).filter(Boolean).map((e) => <p key={e}>{e}</p>)}</div>
-      : <span className="text-sm text-slate-400">Not set</span> },
-    { header: "OOC waiting", className: "text-right tabular-nums", render: (r) => r.waiting
+    { header: "Branch", render: (r) => <BranchPill branch={r.branch} /> },
+    { header: "Customer emails", render: (r) => <EmailChips emails={r.emails} /> },
+    { header: "OOC waiting", className: "text-center", render: (r) => r.waiting
       ? <Pill tone="violet">{r.waiting}</Pill> : <span className="text-slate-300">—</span> },
-    { header: "Note", render: (r) => <span className="text-sm text-slate-500">{r.note || "-"}</span> },
+    { header: "Note", render: (r) => <span className="block max-w-48 truncate text-sm text-slate-500" title={r.note}>{r.note || "—"}</span> },
     { header: "Status", render: (r) => (
       <div className="flex items-center gap-2">
         <Toggle checked={r.active} onChange={() => flip(r)} label={r.active ? "Switch off" : "Switch on"} />
-        {r.active ? <Pill tone="emerald"><CheckCircle2 className="h-3.5 w-3.5" /> Active</Pill> : <Pill>Not active</Pill>}
+        {r.active ? <Pill tone="emerald">Active</Pill> : <Pill>Not active</Pill>}
       </div>
     ) },
-    { header: "Actions", render: (r) => (
+    { header: "Actions", className: "text-right", render: (r) => (
       <div className="flex justify-end gap-1">
         <Button size="sm" variant="secondary" title="Edit the emails" onClick={() => setEdit({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, active: r.saved ? r.active : true })}><Pencil className="h-4 w-4" /></Button>
         {r.saved && <Button size="sm" variant="secondary" title="Clear the emails" onClick={() => void clear(r)}><Trash2 className="h-4 w-4" /></Button>}
       </div>
     ) },
   ];
+  const pick = (k: string) => setShow(show === k ? "all" : k);
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard tinted tone="brand" icon={<Users className="h-5 w-5" />} label={tenantName ? `Customers - ${tenantName}` : "Customers"}
+          value={all.length} onClick={() => setShow("all")} active={show === "all"} />
+        <StatCard tinted tone="emerald" icon={<CheckCircle2 className="h-5 w-5" />} label="Active" value={active} onClick={() => pick("active")} active={show === "active"} />
+        <StatCard tinted tone="amber" icon={<PauseCircle className="h-5 w-5" />} label="Not active" value={all.length - active} onClick={() => pick("off")} active={show === "off"} />
+        <StatCard tinted tone="violet" icon={<Clock className="h-5 w-5" />} label="OOC waiting" value={data?.waiting ?? 0}
+          valueCaption={`${waitingPairs} quotations`} onClick={() => pick("waiting")} active={show === "waiting"} />
+      </div>
       <Card>
-        <div className="flex flex-wrap items-center gap-3 px-5 pt-4">
-          <SectionHeading icon={<Building2 className="h-5 w-5" />} title={tenantName ? `Customers to forward to - ${tenantName}` : "Customers to forward to"} className="mb-0"
-            actions={<div className="flex gap-2"><Pill tone="emerald">{active} active</Pill><Pill>{all.length - active} not active</Pill>
-              {(data?.waiting ?? 0) > 0 && <Pill tone="violet">{data?.waiting} OOC waiting</Pill>}</div>} />
-          <div className="ml-auto w-72">
-            <Input label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Quotation, branch or email"
-              trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
-          </div>
-        </div>
-        <InfoNote className="mx-5 mt-3">
+        <InfoNote className="mx-5 mt-4">
           Every quotation name + branch of the customer is listed - from the Quotation Master and the ERP jobs the robot read.
           Each starts Not active. Fill in the customer emails and switch it on: only active ones are forwarded. The others'
           OOC copies are only listed ("No customer email").
         </InfoNote>
-        <Tabs className="mx-5 mt-3" value={show} onChange={setShow} items={[
-          { key: "all", label: "All", count: all.length },
-          { key: "active", label: "Active", count: active },
-          { key: "off", label: "Not active", count: all.length - active },
-          { key: "waiting", label: "OOC waiting", count: all.filter((r) => r.waiting > 0).length },
-        ]} />
+        <div className="flex flex-wrap items-end gap-3 px-5 pt-3">
+          <Tabs value={show} onChange={setShow} items={[
+            { key: "all", label: "All", count: all.length },
+            { key: "active", label: "Active", count: active },
+            { key: "off", label: "Not active", count: all.length - active },
+            { key: "waiting", label: "OOC waiting", count: waitingPairs },
+          ]} />
+          <div className="ml-auto w-80">
+            <Input label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Quotation, branch or email"
+              trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
+          </div>
+        </div>
         <div className="mt-3">
           <DataTable columns={columns} rows={shown} keyFor={(r) => r.id}
             emptyMessage={all.length ? "No quotation matches." : "No quotation name + branch yet - the Quotation Master is empty and the robot has read none."} />
         </div>
         {rows.length > 0 && (
           <div className="px-5 pb-4">
-            <Pagination page={page} pageSize={per} total={rows.length} onPageChange={setPage} noun="quotations"
+            <Pagination page={page} pageSize={per} total={rows.length} onPageChange={setPage} noun="quotations" showEnds
               extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
                 <FilterSelect value={per} onChange={(e) => setPer(Number(e.target.value))} className="py-1">
                   {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} />
@@ -539,6 +545,36 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
       <Modal open={edit !== null} onClose={() => setEdit(null)} title="Customer emails" maxWidth="max-w-lg">
         {edit && <EmailForm edit={edit} setEdit={setEdit} onSubmit={save} />}
       </Modal>
+    </div>
+  );
+}
+
+/** A branch name in a small pill with a pin. */
+function BranchPill({ branch }: { branch: string }) {
+  if (!branch) return <span className="text-slate-300">—</span>;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-700">
+      <MapPin className="h-3.5 w-3.5 text-slate-400" />{branch}
+    </span>
+  );
+}
+
+/** Customer emails as chips: the first 3, then "+N more" (all of them on hover / when opened). */
+function EmailChips({ emails, max = 3 }: { emails: string; max?: number }) {
+  const [open, setOpen] = useState(false);
+  const list = emails.split(/[,;]\s*/).filter(Boolean);
+  if (!list.length) return <span className="inline-flex items-center gap-1.5 text-sm italic text-slate-400"><Mail className="h-4 w-4" /> Not set</span>;
+  const shown = open ? list : list.slice(0, max);
+  return (
+    <div className="flex items-start gap-2">
+      <Mail className="mt-1 h-4 w-4 shrink-0 text-brand-500" />
+      <div className="flex flex-col items-start gap-1">
+        {shown.map((e) => <span key={e} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-700">{e}</span>)}
+        {list.length > max && (
+          <button type="button" className="text-xs font-medium text-brand-600 hover:text-brand-700" title={list.join(", ")}
+            onClick={() => setOpen(!open)}>{open ? "Show less" : `+${list.length - max} more`}</button>
+        )}
+      </div>
     </div>
   );
 }
@@ -779,77 +815,96 @@ export function OocSendLogList({ mailboxId, tenantId, mailboxEmail, onError }: {
   const [kind, setKind] = useState("");
   const [result, setResult] = useState("");
   const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
-  const [per, setPer] = useState(50);
+  const [per, setPer] = useState(25);
+  const [exporting, setExporting] = useState(false);
+  const source = mailboxId ?? { tenantId: tenantId ?? "" };
 
   useEffect(() => { const t = window.setTimeout(() => { setQ(typed); setPage(1); }, 400); return () => window.clearTimeout(t); }, [typed]);
-  useEffect(() => { setPage(1); }, [kind, result, dateFrom, per]);
+  useEffect(() => { setPage(1); }, [kind, result, dateFrom, dateTo, per]);
   useEffect(() => {
     let live = true;
-    api.getSendLog(mailboxId ?? { tenantId: tenantId ?? "" }, { kind, result, q, dateFrom, page, pageSize: per })
+    api.getSendLog(mailboxId ?? { tenantId: tenantId ?? "" }, { kind, result, q, dateFrom, dateTo, page, pageSize: per })
       .then((d) => { if (live) setData(d); }).catch((e) => onError(errText(e)));
     return () => { live = false; };
-  }, [mailboxId, tenantId, kind, result, q, dateFrom, page, per, onError]);
+  }, [mailboxId, tenantId, kind, result, q, dateFrom, dateTo, page, per, onError]);
 
+  const s = data?.summary;
+  const pct = (n: number) => (s?.all ? `${Math.round((n * 1000) / s.all) / 10}%` : undefined);
   const columns: Column<api.OocSendLogRow>[] = [
+    { header: "#", render: (r) => (
+      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">
+        {(page - 1) * per + (data?.rows.indexOf(r) ?? 0) + 1}</span>) },
     { header: "When", render: (r) => <span className="whitespace-nowrap text-sm text-slate-700">{when(r.sent_at)}</span> },
     { header: "Type", render: (r) => <Pill tone={r.kind === "live" ? "emerald" : "brand"}>{r.kind === "live" ? "Live" : "Test"}</Pill> },
     { header: "Result", render: (r) => r.ok
       ? <Pill tone="emerald"><CheckCircle2 className="h-3.5 w-3.5" /> Sent</Pill>
       : <span className="flex flex-col items-start gap-1"><Pill tone="rose"><XCircle className="h-3.5 w-3.5" /> Failed</Pill>
-          <span className="max-w-56 text-xs text-rose-700">{r.error}</span></span> },
-    { header: "BE / ERP job", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-slate-500">{r.erp_job_no}</p></div> },
-    { header: "Quotation / branch", render: (r) => <div className="max-w-56 text-xs"><p className="text-ink">{r.quotation || "-"}</p><p className="text-slate-500">{r.quotation_branch}</p></div> },
+          <span className="max-w-56 whitespace-normal text-xs text-rose-700">{r.error}</span></span> },
+    { header: "BE / ERP job", render: (r) => <div><p className="font-semibold text-ink">{r.be_no || "—"}</p><p className="text-xs text-slate-500">{r.erp_job_no}</p></div> },
+    { header: "Customer", render: (r) => <span className="block max-w-56 whitespace-normal text-xs font-medium text-ink">{r.quotation || "—"}</span> },
+    { header: "Branch", render: (r) => <BranchPill branch={r.quotation_branch} /> },
     { header: "To", render: (r) => (
-      <div className="max-w-64 text-xs">
+      <div className="max-w-64 whitespace-normal text-xs">
         <p className="text-ink">{r.to_emails}</p>
         {r.kind === "test" && r.would_go_to && <p className="text-slate-500">Live it would go to: {r.would_go_to}</p>}
       </div>) },
     { header: "From", render: (r) => <span className="text-xs text-slate-600">{r.from_email}</span> },
-    { header: "Mail", render: (r) => (
-      <div className="max-w-80 text-xs">
+    { header: "Subject", render: (r) => (
+      <div className="max-w-72 whitespace-normal text-xs">
         <p className="text-ink">{r.subject}</p>
-        {r.attachments && <p className="text-slate-500">PDF: {r.attachments}</p>}
-        <p className="break-all text-slate-400" title="Message-ID - search for it in the receiving inbox">{r.message_id}</p>
+        <p className="truncate text-slate-400" title={`Message-ID: ${r.message_id} - search for it in the receiving inbox`}>{r.attachments || r.message_id}</p>
       </div>) },
   ];
 
   return (
-    <Card>
-      <div className="flex flex-wrap items-end gap-3 px-5 pt-4">
-        <SectionHeading icon={<ScrollText className="h-5 w-5" />} title="Sent log" className="mb-0"
-          actions={<div className="flex gap-2">
-            <Pill tone="emerald">{data?.summary.live ?? 0} sent live</Pill>
-            <Pill tone="brand">{data?.summary.test ?? 0} test</Pill>
-            {(data?.summary.failed ?? 0) > 0 && <Pill tone="rose">{data?.summary.failed} failed</Pill>}
-          </div>} />
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <StatCard tinted tone="brand" icon={<Send className="h-5 w-5" />} label="Total sent" value={(s?.all ?? 0).toLocaleString("en-IN")}
+          valueCaption={s ? `${s.live} live · ${s.test} test` : undefined} onClick={() => setResult("")} active={result === ""} />
+        <StatCard tinted tone="emerald" icon={<CheckCircle2 className="h-5 w-5" />} label="Sent (success)" value={(s?.ok ?? 0).toLocaleString("en-IN")}
+          badge={pct(s?.ok ?? 0) && <Pill tone="emerald">{pct(s?.ok ?? 0)}</Pill>} onClick={() => setResult("ok")} active={result === "ok"} />
+        <StatCard tinted tone="rose" icon={<XCircle className="h-5 w-5" />} label="Failed" value={(s?.failed ?? 0).toLocaleString("en-IN")}
+          badge={pct(s?.failed ?? 0) && <Pill tone="rose">{pct(s?.failed ?? 0)}</Pill>} onClick={() => setResult("failed")} active={result === "failed"} />
+        <StatCard tinted tone="cyan" icon={<CalendarDays className="h-5 w-5" />} label="Today" value={s?.today ?? 0} />
+        <StatCard tinted tone="violet" icon={<CalendarRange className="h-5 w-5" />} label="Last 7 days" value={s?.week ?? 0} />
       </div>
-      <InfoNote className="mx-5 mt-3">
-        Every OOC copy mail Cargora sent or tried from {mailboxEmail ?? "the OOC mailbox"}, live or test. To check one: open the receiving
-        inbox and search for its subject, or for the Message-ID shown here. Sending again adds a new line; nothing is removed.
+      <InfoNote>
+        Every OOC copy that Cargora sent or tried from {mailboxEmail ?? "the OOC mailbox"}, live or test, is listed here. To check one,
+        search the receiving inbox for its subject or Message-ID (hover the line under the subject). Sending again adds a new line.
       </InfoNote>
-      <div className="flex flex-wrap items-end gap-3 px-5 pt-3">
-        <div className="w-36"><Select label="Type" value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="">All</option><option value="live">Live</option><option value="test">Test</option></Select></div>
-        <div className="w-36"><Select label="Result" value={result} onChange={(e) => setResult(e.target.value)}>
-          <option value="">All</option><option value="ok">Sent</option><option value="failed">Failed</option></Select></div>
-        <div className="w-40"><Input label="From date" type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
+      <FilterBar onReset={kind || result || dateFrom || dateTo || typed ? () => { setKind(""); setResult(""); setDateFrom(""); setDateTo(""); setTyped(""); } : undefined}>
+        <FilterField label="Type" width="w-32">
+          <FilterSelect value={kind} onChange={(e) => setKind(e.target.value)}>
+            <option value="">All</option><option value="live">Live</option><option value="test">Test</option></FilterSelect>
+        </FilterField>
+        <FilterField label="Result" width="w-32">
+          <FilterSelect value={result} onChange={(e) => setResult(e.target.value)}>
+            <option value="">All</option><option value="ok">Sent</option><option value="failed">Failed</option></FilterSelect>
+        </FilterField>
+        <div className="w-40"><Input label="From date" type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(e.target.value)} /></div>
+        <div className="w-40"><Input label="To date" type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} /></div>
         <div className="min-w-64 flex-1"><Input label="Search" value={typed} onChange={(e) => setTyped(e.target.value)}
           placeholder="BE, job no, quotation, branch, email or subject" trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} /></div>
-      </div>
-      <div className="mt-3">
+        <Button variant="secondary" disabled={exporting || !data?.total} onClick={() => {
+          setExporting(true);
+          api.exportSendLog(source, { kind, result, q, dateFrom, dateTo }).catch((e) => onError(errText(e))).finally(() => setExporting(false));
+        }}><Download className="h-4 w-4" /> {exporting ? "Exporting…" : "Export"}</Button>
+      </FilterBar>
+      <Card className="py-1">
         <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id} emptyMessage="Nothing sent yet." />
-      </div>
-      {data && data.total > 0 && (
-        <div className="px-5 pb-4">
-          <Pagination page={page} pageSize={per} total={data.total} onPageChange={setPage} noun="mails" showEnds
-            extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
-              <FilterSelect value={per} onChange={(e) => setPer(Number(e.target.value))} className="py-1">
-                {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} />
-        </div>
-      )}
-    </Card>
+        {data && data.total > 0 && (
+          <div className="px-5 pb-3">
+            <Pagination page={page} pageSize={per} total={data.total} onPageChange={setPage} noun="records" showEnds
+              extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
+                <FilterSelect value={per} onChange={(e) => setPer(Number(e.target.value))} className="py-1">
+                  {[10, 25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} />
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }

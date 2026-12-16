@@ -458,7 +458,7 @@ def test_every_send_is_in_the_sent_log(client, db_session, world):
     sa = make_user(db_session, role=SUPER_ADMIN, email="sa-ooclog@x.com")
     login(client, sa.email)
     r = client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log").json()
-    assert r["summary"] == {"live": 1, "test": 1, "failed": 1} and r["total"] == 3
+    assert r["summary"] == {"live": 1, "test": 1, "failed": 1, "all": 3, "ok": 2, "today": 3, "week": 3} and r["total"] == 3
     assert client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log", params={"result": "failed"}).json()["total"] == 1
 
 
@@ -593,5 +593,8 @@ def test_tenant_admin_sees_their_own_sent_log(client, db_session, world):
     assert login(client, ta.email).status_code == 200
     got = client.get("/api/v1/ooc-copies/send-log", params={"tenant_id": t.id}).json()
     assert got["total"] == 1 and got["rows"][0]["be_no"] == "5670933" and got["summary"]["live"] == 1
+    assert (got["summary"]["all"], got["summary"]["today"], got["summary"]["week"]) == (1, 1, 1)
+    x = client.get("/api/v1/ooc-copies/send-log", params={"tenant_id": t.id, "export": "true"})
+    assert x.status_code == 200 and x.content[:2] == b"PK"
     assert client.get("/api/v1/ooc-copies/send-log", params={"tenant_id": other.id}).status_code == 403
     assert client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log").status_code == 403
