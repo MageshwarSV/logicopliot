@@ -16,7 +16,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.core.party_master import owner_filter, owner_values
+from app.core.party_master import ensure_role, owner_filter, owner_values, read_filter
 from app.models.custom_field_reference import CustomFieldReferenceValue
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,7 @@ def reference_map_for(db: Session, custom_field_id: str) -> dict[tuple, str]:
         (r.match_value_1 or "", r.match_value_2 or "", r.match_value_3 or "",
          r.match_value_4 or ""): r.resolved_value
         for r in db.query(CustomFieldReferenceValue).filter(
-            *owner_filter(db, custom_field_id, None),
+            *read_filter(db, custom_field_id, None),
             CustomFieldReferenceValue.is_active.is_(True),
         ).all()
         if r.resolved_value
@@ -154,7 +154,7 @@ def lookup_reference(
         row = (
             db.query(CustomFieldReferenceValue)
             .filter(
-                *owner_filter(db, custom_field_id, mark_id),
+                *read_filter(db, custom_field_id, mark_id),
                 CustomFieldReferenceValue.is_active.is_(True),
                 CustomFieldReferenceValue.match_value_1 == slots[0],
                 CustomFieldReferenceValue.match_value_2 == slots[1],
@@ -166,7 +166,7 @@ def lookup_reference(
         return row.resolved_value if row is not None else None
     candidates = (
         db.query(CustomFieldReferenceValue).filter(
-            *owner_filter(db, custom_field_id, mark_id), CustomFieldReferenceValue.is_active.is_(True),
+            *read_filter(db, custom_field_id, mark_id), CustomFieldReferenceValue.is_active.is_(True),
         ).all()
     )
     # An EXACT match always wins over a fuzzy one, even here - fuzzy is a fallback for when
@@ -239,7 +239,7 @@ def lookup_reference_ai_assisted(
 
     def _prefiltered(exact: bool) -> list[CustomFieldReferenceValue]:
         query = db.query(CustomFieldReferenceValue).filter(
-            *owner_filter(db, custom_field_id, None),
+            *read_filter(db, custom_field_id, None),
             CustomFieldReferenceValue.is_active.is_(True),
         )
         for i in range(real_keys - 1):
@@ -363,6 +363,8 @@ def remember_reference(
             )
             .first()
         )
+    if row is not None:
+        ensure_role(db, row, custom_field_id, mark_id)
     if row is not None and row.resolved_value != value:
         # A key that holds SEVERAL answers - one row per branch of a company (ERP Quotation /
         # Importer Branch) - must never have one of them overwritten by the next save. That is
@@ -449,6 +451,7 @@ def stage_upload_row(
         )
         db.add(row)
         return {"status": "added", "row": row, "match_values": slots, "uploaded_value": value}
+    ensure_role(db, row, custom_field_id, mark_id)
     if row.resolved_value == value:
         return {"status": "unchanged", "row": row, "match_values": slots, "uploaded_value": value}
     return {"status": "conflict", "row": row, "match_values": slots, "uploaded_value": value}

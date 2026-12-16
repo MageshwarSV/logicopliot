@@ -73,13 +73,13 @@ export function EditTenantModal({ tenant, onClose, onSaved }: {
             onChange={(e) => setAddress(e.target.value)} />
           <span className="mt-1 block text-xs font-normal text-slate-500">The address and state are also printed on this customer&apos;s tax invoice.</span>
         </label>
-        <label className={label}>Importer / exporter master
+        <label className={label}>Party &amp; quotation master
           <select className={field} value={partyScope} onChange={(e) => setPartyScope(e.target.value as "template" | "tenant")}>
             <option value="tenant">One list for the whole tenant</option>
             <option value="template">A separate list per template</option>
           </select>
           <span className="mt-1 block text-xs font-normal text-slate-500">
-            One list: every template uses the same ERP Master Data - Importer list. Switching keeps every row; it only changes which list jobs read.
+            One list: every template uses the same party list (importers, exporters ... with roles) and the same quotation list. Switching keeps every row; it only changes which list jobs read.
           </span>
         </label>
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}

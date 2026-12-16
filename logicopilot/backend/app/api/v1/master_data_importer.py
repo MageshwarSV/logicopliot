@@ -26,7 +26,8 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
-from app.core.party_master import owner_filter, owner_values, tenant_scope_on
+from app.core.party_master import (ROLE_LABELS, ROLES, owner_filter, owner_values, parse_roles, roles_list,
+                                    roles_text, tenant_scope_on)
 from app.core.reference_cache import normalize_key, stage_upload_row
 from app.models.custom_field import CustomField
 from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
@@ -49,6 +50,7 @@ HEADER_ALIASES = {
     "branch": {"branch", "branch name", "branch code"},
     "gstin": {"gstin", "gst", "gst no", "gstin no", "gst number"},
     "address": {"branch address", "address"},
+    "roles": {"roles", "role"},   # shared (tenant) list only: "Importer, Customer"
 }
 
 
@@ -85,6 +87,7 @@ def _row_out(r: Ref) -> dict:
     return {
         "id": r.id, "name": r.match_value_1, "branch": r.match_value_2, "country": r.match_value_3,
         "gstin": r.gstin, "address": r.resolved_value, "is_active": r.is_active,
+        "roles": roles_list(r.party_roles),
         "updated_at": r.updated_at.isoformat() if r.updated_at else None,
     }
 
@@ -103,7 +106,11 @@ def list_templates(db: Session = Depends(get_db), user: User = Depends(require_r
     if found and tenant_scope_on(db, user.tenant_id):
         # One list for the whole tenant (party_master_scope = "tenant"): every template reads the
         # same rows, so the screen offers a single entry instead of one per template.
-        found = sorted(found, key=lambda f: f[2].lower())[:1]
+        # An Import template first: a row added or uploaded here without a role gets that
+        # template's role (Importer), never an Export template's by accident of name order.
+        modes = {g.id: (g.mode or "").lower() for g in db.query(TemplateGroup).filter(
+            TemplateGroup.id.in_([f[1] for f in found])).all()}
+        found = sorted(found, key=lambda f: ("import" not in modes.get(f[1], ""), f[2].lower()))[:1]
         found = [(found[0][0], found[0][1], SHARED_LIST_NAME)]
     for field_id, group_id, group_name in found:
         if group_id in seen:
@@ -117,8 +124,10 @@ def list_templates(db: Session = Depends(get_db), user: User = Depends(require_r
             .order_by(func.count(Ref.id).desc())
             .all()
         )
+        shared = group_name == SHARED_LIST_NAME
         templates.append({
-            "group_id": group_id, "name": group_name,
+            "group_id": group_id, "name": group_name, "shared": shared,
+            "roles": [{"value": r, "label": ROLE_LABELS[r]} for r in ROLES] if shared else [],
             "countries": [{"country": c, "rows": n, "gstin_rows": int(g or 0)} for c, n, g in countries if c],
         })
     templates.sort(key=lambda t: t["name"].lower())
@@ -162,6 +171,46 @@ class NewImporterRow(BaseModel):
     branch: str = Field(min_length=1, max_length=255)
     gstin: str | None = None
     address: str = Field(min_length=1)
+    # Shared (tenant) list only - ignored on a per-template list. None = the template's own role.
+    roles: list[str] | None = None
+
+
+def _sync_roles(db: Session, fields: dict, name: str, branch: str, country: str) -> None:
+    """Shared (tenant) list only: a company's branch row takes the roles of its address rows, and
+    its name rows (in that country) the roles of all its branches there - so the job screen's
+    name and branch pickers offer exactly the companies the screen says have that role."""
+    addr = fields["address"].id
+    if not db.query(Ref.id).filter(*owner_filter(db, addr), Ref.owner_tenant_id.isnot(None)).first():
+        return
+
+    def union(*terms) -> str | None:
+        have: set[str] = set()
+        for (t,) in db.query(Ref.party_roles).filter(*owner_filter(db, addr), Ref.match_value_1 == name, *terms).all():
+            have.update(roles_list(t))
+        return roles_text(have)
+
+    db.flush()
+    if "branch" in fields:
+        roles = union(Ref.match_value_2 == branch)
+        for r in db.query(Ref).filter(*owner_filter(db, fields["branch"].id), Ref.match_value_1 == name,
+                                      Ref.match_value_2 == branch).all():
+            r.party_roles = roles
+    if "name" in fields:
+        roles = union(Ref.match_value_3 == country)
+        for r in db.query(Ref).filter(*owner_filter(db, fields["name"].id), Ref.match_value_2 == country).all():
+            if r.match_value_1 == name or normalize_key(r.resolved_value) == name:
+                r.party_roles = roles
+
+
+def _set_roles(db: Session, fields: dict, row: Ref, roles, *, add: bool = False) -> None:
+    """Give a shared-list address row these roles (add=True: on top of its own) and cascade."""
+    if row.owner_tenant_id is None:
+        return
+    wanted = parse_roles(",".join(roles)) if isinstance(roles, (list, tuple)) else parse_roles(roles)
+    if add:
+        wanted = roles_list(row.party_roles) + [r for r in wanted if r not in roles_list(row.party_roles)]
+    row.party_roles = roles_text(wanted)
+    _sync_roles(db, fields, row.match_value_1, row.match_value_2, row.match_value_3)
 
 
 def _stage_name_and_branch(db: Session, fields: dict, name: str, branch: str, country: str) -> None:
@@ -190,6 +239,8 @@ def add_row(group_id: str, payload: NewImporterRow, db: Session = Depends(get_db
             if inactive else "This importer branch already exists for this country. Edit that record instead."))
     staged["row"].gstin = gstin
     _stage_name_and_branch(db, fields, payload.name, payload.branch, payload.country)
+    if payload.roles:
+        _set_roles(db, fields, staged["row"], payload.roles)
     db.commit()
     db.refresh(staged["row"])
     return _row_out(staged["row"])
@@ -198,6 +249,8 @@ def add_row(group_id: str, payload: NewImporterRow, db: Session = Depends(get_db
 class ImporterRowUpdate(BaseModel):
     address: str | None = None
     gstin: str | None = None
+    # Shared (tenant) list only: the record's full set of roles (Importer, Exporter, ...).
+    roles: list[str] | None = None
     # Renaming (2026-12-07, asked for by the 4S team): the name and/or branch of THIS record.
     name: str | None = Field(default=None, max_length=255)
     branch: str | None = Field(default=None, max_length=255)
@@ -267,6 +320,10 @@ def update_row(group_id: str, row_id: int, payload: ImporterRowUpdate, db: Sessi
         row.resolved_value = payload.address.strip()
     if payload.gstin is not None:
         row.gstin = _clean_gstin(payload.gstin)
+    if payload.roles is not None and row.owner_tenant_id is not None:
+        if not parse_roles(",".join(payload.roles)):
+            raise HTTPException(status_code=422, detail="Tick at least one role.")
+        _set_roles(db, fields, row, payload.roles)
     db.commit()
     db.refresh(row)
     return _row_out(row)
@@ -354,7 +411,7 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
         (r.match_value_1, r.match_value_2, r.match_value_3): r
         for r in db.query(Ref).filter(*owner_filter(db, addr_id), Ref.match_value_4 == "").all()
     }
-    added = unchanged = gstin_filled = skipped = 0
+    added = unchanged = gstin_filled = skipped = roles_added = 0
     conflicts = []
 
     def cell(row, key):
@@ -377,8 +434,15 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
             existing[key] = row
             _stage_name_and_branch(db, fields, name, branch, country)
             db.flush()
+            if parse_roles(cell(raw, "roles")):
+                _set_roles(db, fields, row, cell(raw, "roles"))
             added += 1
             continue
+        if parse_roles(cell(raw, "roles")) and row.owner_tenant_id is not None:
+            before = row.party_roles
+            _set_roles(db, fields, row, cell(raw, "roles"), add=True)
+            if row.party_roles != before:
+                roles_added += 1
         changed = False
         if gstin and not row.gstin:
             row.gstin = gstin
@@ -393,18 +457,22 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
         elif not changed:
             unchanged += 1
     db.commit()
-    return {"rows_added": added, "gstin_filled": gstin_filled, "rows_unchanged": unchanged,
+    return {"rows_added": added, "gstin_filled": gstin_filled, "rows_unchanged": unchanged, "roles_added": roles_added,
             "rows_skipped": skipped, "conflicts": conflicts[:500], "conflict_count": len(conflicts)}
 
 
-def _workbook(rows, filename: str) -> Response:
+def _workbook(rows, filename: str, *, roles: bool = False) -> Response:
+    """roles=True (shared tenant list only) adds a Roles column; a per-template list's file is unchanged."""
     import openpyxl
 
     wb = openpyxl.Workbook(write_only=True)
     ws = wb.create_sheet("Importers")
-    ws.append(HEADERS)
+    ws.append(HEADERS + (["Roles"] if roles else []))
     for r in rows:
-        ws.append([r.match_value_3, r.match_value_1, r.match_value_2, r.gstin or "", r.resolved_value])
+        line = [r.match_value_3, r.match_value_1, r.match_value_2, r.gstin or "", r.resolved_value]
+        if roles:
+            line.append(", ".join(ROLE_LABELS[x] for x in roles_list(r.party_roles)))
+        ws.append(line)
     buffer = io.BytesIO()
     wb.save(buffer)
     return Response(
@@ -421,7 +489,7 @@ def _stem(text: str) -> str:
 @router.get("/{group_id}/template")
 def template(group_id: str, db: Session = Depends(get_db), user: User = Depends(require_role(TENANT_ADMIN))):
     _fields(db, user, group_id)
-    return _workbook([], "ERP_Importer_template.xlsx")
+    return _workbook([], "ERP_Importer_template.xlsx", roles=tenant_scope_on(db, user.tenant_id))
 
 
 @router.get("/{group_id}/export")
@@ -438,4 +506,5 @@ def export(group_id: str, country: str = Query("", max_length=255), gstin_only: 
     if gstin_only:
         query = query.filter(func.coalesce(Ref.gstin, "") != "")
     rows = query.order_by(Ref.match_value_3, Ref.match_value_1, Ref.match_value_2).yield_per(2000)
-    return _workbook(rows, f"{_stem(group.name)}_Importers_{_stem(country) or 'All'}.xlsx")
+    return _workbook(rows, f"{_stem(group.name)}_Importers_{_stem(country) or 'All'}.xlsx",
+                     roles=tenant_scope_on(db, user.tenant_id))

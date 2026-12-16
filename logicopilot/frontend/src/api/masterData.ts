@@ -7,6 +7,10 @@ export interface ImporterTemplate {
   group_id: string;
   name: string;
   countries: { country: string; rows: number; gstin_rows: number }[];
+  /** True: the tenant keeps ONE party list for all its templates (with roles). */
+  shared?: boolean;
+  /** The roles a shared list's records can have (Importer, Exporter, ...). Empty otherwise. */
+  roles?: { value: string; label: string }[];
 }
 
 export interface ImporterRow {
@@ -18,6 +22,8 @@ export interface ImporterRow {
   address: string;
   is_active: boolean;
   updated_at: string | null;
+  /** Shared list only: the company + branch's roles ("importer", "customer", ...). */
+  roles?: string[];
 }
 
 export interface ImporterUploadConflict {
@@ -53,14 +59,14 @@ export async function listImporterRows(
 }
 
 export async function addImporterRow(
-  groupId: string, row: { country: string; name: string; branch: string; gstin: string; address: string },
+  groupId: string, row: { country: string; name: string; branch: string; gstin: string; address: string; roles?: string[] },
 ): Promise<ImporterRow> {
   const { data } = await apiClient.post<ImporterRow>(`${IMP}/${groupId}/rows`, row);
   return data;
 }
 
 export async function updateImporterRow(
-  groupId: string, rowId: number, patch: { name?: string; branch?: string; address?: string; gstin?: string },
+  groupId: string, rowId: number, patch: { name?: string; branch?: string; address?: string; gstin?: string; roles?: string[] },
 ): Promise<ImporterRow> {
   const { data } = await apiClient.patch<ImporterRow>(`${IMP}/${groupId}/rows/${rowId}`, patch);
   return data;

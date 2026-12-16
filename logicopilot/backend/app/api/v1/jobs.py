@@ -6,7 +6,7 @@ import math
 import re
 import shutil
 from datetime import date, datetime, timedelta, timezone
-from app.core.party_master import owner_filter as party_owner_filter, owner_filter_any as party_owner_filter_any
+from app.core.party_master import read_filter as party_owner_filter, owner_filter_any as party_owner_filter_any
 from app.core.modes import MODES
 from pathlib import Path
 
@@ -10523,7 +10523,7 @@ def _quotation_master_names(db: Session, group_id: str | None) -> set[str] | Non
     if cf is None:
         return None
     names = {_quotation_name_key(v) for (v,) in db.query(Ref.match_value_1)
-             .filter(Ref.custom_field_id == cf.id, Ref.is_active.is_(True)).all() if v}
+             .filter(*party_owner_filter(db, cf.id), Ref.is_active.is_(True)).all() if v}
     return names or None
 
 

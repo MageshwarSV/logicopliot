@@ -19,7 +19,7 @@ importer_gstin.py) emptied on purpose, is never touched. The fields come from th
 importer master (erp_ui_fields.MASTER_FIELDS): a template without them is not affected.
 """
 from __future__ import annotations
-from app.core.party_master import owner_filter
+from app.core.party_master import read_filter
 
 import logging
 import re
@@ -83,7 +83,7 @@ def branch_addresses(db: Session, address_field_id: str, name: str, country: str
     from app.core.reference_cache import normalize_key
     from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
 
-    q = db.query(Ref).filter(*owner_filter(db, address_field_id),
+    q = db.query(Ref).filter(*read_filter(db, address_field_id),
                              Ref.match_value_1 == normalize_key(name), Ref.is_active.is_(True))
     if (country or "").strip():
         q = q.filter(Ref.match_value_3 == normalize_key(country))

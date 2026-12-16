@@ -159,6 +159,11 @@ def quotation_master(db: Session, tenant_id: str) -> list[dict]:
             .join(TemplateGroup, TemplateGroup.id == CustomField.group_id)
             .filter(TemplateGroup.tenant_id == tenant_id, Ref.is_active.is_(True))
             .filter(CustomField.label_name.ilike("quotation_address")).all())
+    from app.core.party_master import tenant_scope_on
+    if tenant_scope_on(db, tenant_id):
+        # One quotation list for the whole tenant (app/core/party_master.py).
+        rows += (db.query(Ref.match_value_1, Ref.match_value_2)
+                 .filter(Ref.owner_tenant_id == tenant_id, Ref.party_kind == "q_address", Ref.is_active.is_(True)).all())
     seen: dict[tuple[str, str], dict] = {}
     for name, branch in rows:
         n, b = " ".join(str(name or "").split()), " ".join(str(branch or "").split())

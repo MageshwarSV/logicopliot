@@ -1,35 +1,65 @@
-"""Who owns an importer / exporter master row: the template's field, or the tenant.
+"""Who owns an importer / exporter / quotation master row: the template's field, or the tenant.
 
-The importer master is three cascading lookup tables (custom_field_reference_values):
-  ERP Consignee Name                  (document name, country) -> ERP importer name   kind "name"
-  ERP Importer Address / Branch Code  (ERP importer name)      -> branch(es)          kind "branch"
-  ERP Branch Address                  (name, branch, country)  -> address [+ GSTIN]  kind "address"
+The importer (party) master is three cascading lookup tables (custom_field_reference_values):
+  ERP Consignee Name                  (document name, country) -> ERP party name    kind "name"
+  ERP Importer Address / Branch Code  (ERP party name)         -> branch(es)        kind "branch"
+  ERP Branch Address                  (name, branch, country)  -> address [+GSTIN] kind "address"
+and the quotation master is three more:
+  Erp Entry Name     (document quotation name) -> ERP quotation name          kind "q_name"
+  branch_name        (ERP quotation name)      -> branch(es)                  kind "q_branch"
+  quotation_address  (name, branch)            -> address                     kind "q_address"
 
 Originally each template owned its own copy (custom_field_id = that template's field). A tenant
 whose party_master_scope is "tenant" keeps ONE copy for all its templates instead: rows owned by
 owner_tenant_id + party_kind, with custom_field_id and mark_id empty. Every read and write of
 these tables asks this module for the owner, so:
   * a "template" tenant (the default - every existing tenant) gets exactly the filter it always
-    had: custom_field_id == the field, mark_id IS NULL;
-  * a "tenant" tenant gets owner_tenant_id == tenant, party_kind == kind, from any of its templates.
-Any other field (lookups, learned values, quotation...) is never affected.
+    had: custom_field_id == the field, mark_id IS NULL - roles are never looked at;
+  * a "tenant" tenant gets owner_tenant_id == tenant, party_kind == kind, from any template.
+
+Roles (tenant rows of the party master only): one company + branch can be importer, exporter,
+supplier, shipper, consignee, notify party and/or customer, kept in party_roles as ",importer,
+customer,". An Import template's pickers and lookups read rows with the importer role, an Export
+template's the exporter role (read_filter); a row without roles is read everywhere. Writes find
+the row by key alone (owner_filter) and add the template's role to it (ensure_role).
+Any other field (lookups, learned values...) is never affected.
 """
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.models.custom_field import CustomField
 from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
+from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
 
 PARTY_KINDS = {
     "erp consignee name": "name",
     "erp importer address / branch code": "branch",
     "erp branch address": "address",
+    "erp entry name": "q_name",
+    "branch_name": "q_branch",
+    "quotation_address": "q_address",
 }
+ROLE_KINDS = {"name", "branch", "address"}
+ROLES = ("importer", "exporter", "supplier", "shipper", "consignee", "notify", "customer")
+ROLE_LABELS = {"importer": "Importer", "exporter": "Exporter", "supplier": "Supplier", "shipper": "Shipper",
+               "consignee": "Consignee", "notify": "Notify Party", "customer": "Customer"}
 TENANT_SCOPE = "tenant"
 
 
 def party_kind_of_label(label: str | None) -> str | None:
     return PARTY_KINDS.get((label or "").strip().lower())
+
+
+def role_of_mode(mode: str | None) -> str | None:
+    """The party role a template's pickers show: exporter on an export template, importer on an
+    import one, None (no narrowing) when the mode says neither."""
+    m = (mode or "").lower()
+    if "export" in m:
+        return "exporter"
+    if "import" in m:
+        return "importer"
+    return None
 
 
 def tenant_scope_on(db: Session, tenant_id: str | None) -> bool:
@@ -41,50 +71,107 @@ def tenant_scope_on(db: Session, tenant_id: str | None) -> bool:
     return cache[tenant_id]
 
 
-def party_owner(db: Session, custom_field_id: str | None) -> tuple[str, str] | None:
-    """(tenant_id, kind) when this field's rows are tenant-owned, else None (template-owned)."""
+def party_owner(db: Session, custom_field_id: str | None) -> tuple[str, str, str | None] | None:
+    """(tenant_id, kind, role) when this field's rows are tenant-owned, else None (template-owned).
+    role is the template's party role for a party-master kind, None for a quotation kind."""
     if not custom_field_id:
         return None
     cache = db.info.setdefault("party_owner", {})
     if custom_field_id not in cache:
-        row = db.query(CustomField.label_name, CustomField.tenant_id).filter(CustomField.id == custom_field_id).first()
+        row = (db.query(CustomField.label_name, CustomField.tenant_id, TemplateGroup.mode)
+               .outerjoin(TemplateGroup, TemplateGroup.id == CustomField.group_id)
+               .filter(CustomField.id == custom_field_id).first())
         kind = party_kind_of_label(row.label_name) if row else None
-        cache[custom_field_id] = (row.tenant_id, kind) if kind and tenant_scope_on(db, row.tenant_id) else None
+        if kind and tenant_scope_on(db, row.tenant_id):
+            cache[custom_field_id] = (row.tenant_id, kind, role_of_mode(row.mode) if kind in ROLE_KINDS else None)
+        else:
+            cache[custom_field_id] = None
     return cache[custom_field_id]
 
 
 def owner_filter(db: Session, custom_field_id: str | None, mark_id: str | None = None) -> tuple:
-    """SQLAlchemy filter terms selecting the rows that answer for this field (or mark)."""
+    """Filter terms selecting every row that belongs to this field (or mark) - by key, any role.
+    For writes, and for screens that manage the master itself."""
     owner = party_owner(db, custom_field_id) if mark_id is None else None
     if owner:
         return (Ref.owner_tenant_id == owner[0], Ref.party_kind == owner[1])
     return (Ref.custom_field_id == custom_field_id, Ref.mark_id == mark_id)
 
 
-def owner_filter_any(db: Session, custom_field_ids) -> tuple:
-    """Like owner_filter, for a list of fields (e.g. every template's ERP Consignee Name)."""
-    from sqlalchemy import and_, or_
+def _role_term(role: str):
+    return or_(Ref.party_roles.is_(None), Ref.party_roles == "", Ref.party_roles.like(f"%,{role},%"))
+
+
+def read_filter(db: Session, custom_field_id: str | None, mark_id: str | None = None) -> tuple:
+    """owner_filter, narrowed to the template's party role for a tenant-owned party field - what a
+    job may pick from or be filled with. Identical to owner_filter for everything else."""
+    owner = party_owner(db, custom_field_id) if mark_id is None else None
+    if owner and owner[2]:
+        return (Ref.owner_tenant_id == owner[0], Ref.party_kind == owner[1], _role_term(owner[2]))
+    return owner_filter(db, custom_field_id, mark_id)
+
+
+def owner_filter_any(db: Session, custom_field_ids, *, with_role: bool = True) -> tuple:
+    """read_filter (or owner_filter, with_role=False) for a list of fields, e.g. every template's
+    ERP Consignee Name."""
     ids = [i for i in (custom_field_ids or []) if i]
     plain, shared = [], set()
     for i in ids:
         owner = party_owner(db, i)
         if owner:
-            shared.add(owner)
+            shared.add((owner[0], owner[1], owner[2] if with_role else None))
         else:
             plain.append(i)
     terms = []
     if plain:
         terms.append(Ref.custom_field_id.in_(plain))
-    for t, k in sorted(shared):
-        terms.append(and_(Ref.owner_tenant_id == t, Ref.party_kind == k))
+    for t, k, role in sorted(shared, key=lambda x: (x[0], x[1], x[2] or "")):
+        parts = [Ref.owner_tenant_id == t, Ref.party_kind == k]
+        if role:
+            parts.append(_role_term(role))
+        terms.append(and_(*parts))
     if not terms:
         return (Ref.custom_field_id.in_([""]),)
     return (or_(*terms),) if len(terms) > 1 else (terms[0],)
+
+
+def roles_text(roles) -> str | None:
+    """",importer,customer," from any iterable of role names (unknown names dropped), None if none."""
+    keep = [r for r in ROLES if r in {str(x).strip().lower() for x in (roles or [])}]
+    return f",{','.join(keep)}," if keep else None
+
+
+def roles_list(text: str | None) -> list[str]:
+    have = {r for r in (text or "").split(",") if r}
+    return [r for r in ROLES if r in have]
+
+
+def parse_roles(text: str | None) -> list[str]:
+    """Roles from an upload cell or form: "Importer, Customer", "notify party" ... -> known names."""
+    out = []
+    for part in str(text or "").replace(";", ",").replace("/", ",").split(","):
+        p = part.strip().lower().replace(" party", "")
+        if p in ROLES and p not in out:
+            out.append(p)
+    return out
 
 
 def owner_values(db: Session, custom_field_id: str | None, mark_id: str | None = None) -> dict:
     """The owner columns for a NEW row of this field (or mark)."""
     owner = party_owner(db, custom_field_id) if mark_id is None else None
     if owner:
-        return {"custom_field_id": None, "mark_id": None, "owner_tenant_id": owner[0], "party_kind": owner[1]}
+        return {"custom_field_id": None, "mark_id": None, "owner_tenant_id": owner[0], "party_kind": owner[1],
+                "party_roles": roles_text([owner[2]]) if owner[2] else None}
     return {"custom_field_id": custom_field_id, "mark_id": mark_id}
+
+
+def ensure_role(db: Session, row: Ref, custom_field_id: str | None, mark_id: str | None = None) -> None:
+    """An existing tenant row used from an Import (Export) template gets the importer (exporter)
+    role if it lacks it - only when the row already has roles: a row without roles is already
+    read everywhere."""
+    owner = party_owner(db, custom_field_id) if mark_id is None else None
+    if not owner or not owner[2] or row is None or row.owner_tenant_id is None:
+        return
+    have = roles_list(row.party_roles)
+    if have and owner[2] not in have:
+        row.party_roles = roles_text(have + [owner[2]])
