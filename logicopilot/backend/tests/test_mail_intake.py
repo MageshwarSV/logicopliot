@@ -551,6 +551,35 @@ def test_a_reply_to_a_forwarded_prealert_is_not_a_second_job(db_session, setup):
     assert "already sent for this shipment" in log[2].reason
 
 
+def test_a_new_prealert_sent_inside_an_old_thread_is_a_new_job(db_session, setup):
+    """15 Dec 2026: agents also send NEW pre-alerts as replies in an old thread - DHL sends each
+    day's Nokia pre-alert in one thread, Kuehne + Nagel every new ocean BL. Their References name
+    a mail already sent, but the subject carries a new date / BL: a new shipment, so it is copied.
+    Only a reply that keeps the sent mail's subject (RE: / FW: aside) is the same shipment."""
+    _, _, src = setup
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    _allow_replies(db_session, src)
+    db_session.commit()
+    sender, day1 = FORWARD[0]                            # PRE-ALERT 09-12-2026 -- ... - NOKIA
+    day2 = day1.replace("09-12-2026", "10-12-2026")
+    source = FakeIMAP({1: (sender, day1),
+                       2: (sender, day2, "<m1@agent>"),                     # next day's, same thread
+                       3: (sender, "RE: " + day2, "<m1@agent> <m2@agent>"),  # a reply to it
+                       4: (sender, "Re:  fw: " + day1, "<m1@agent>")})       # a reply to day 1
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+
+    log = {x.uid: x.decision for x in db_session.query(MailIntakeLog).all()}
+    assert log == {1: "forwarded", 2: "forwarded", 3: "repeat", 4: "repeat"}
+    assert (res["forwarded"], res["repeat"]) == (2, 2) and len(dest.appended) == 2
+
+
+def test_thread_subject_drops_reply_prefixes_only():
+    assert mi._thread_subject("RE: Fw:  PRE ALERT //  BL 1") == "PRE ALERT // BL 1"
+    assert mi._thread_subject("AW[2]: SV： pre-alert for X") == "PRE-ALERT FOR X"
+    assert mi._thread_subject("PRE ALERT RE: BL 1") == "PRE ALERT RE: BL 1"
+
+
 def test_a_fresh_prealert_is_never_held_however_alike_the_subject(db_session, setup):
     """The subject is deliberately not what identifies a shipment: at 4S six different Nokia
     pre-alerts share their first 60 characters, so matching on it would collapse six real jobs

@@ -53,6 +53,19 @@ def _norm(s: str | None) -> str:
     return re.sub(r"\s+", " ", s or "").strip().upper()
 
 
+_REPLY_PREFIX = re.compile(r"^(?:RE|FW|FWD|AW|WG|TR|SV|VS)(?:\[\d+\])?\s*[:：]\s*")
+
+
+def _thread_subject(s: str | None) -> str:
+    """The subject without its RE: / FW: prefixes. A reply keeps the subject of the mail it
+    answers; a new pre-alert that an agent sends inside an old thread has a new BL / AWB / date
+    in it (Kuehne + Nagel sends every new Nokia ocean BL as a reply in one long thread)."""
+    t = _norm(s)
+    while (n := _REPLY_PREFIX.sub("", t, count=1)) != t:
+        t = n.strip()
+    return t
+
+
 def _words(v) -> list[str]:
     return [_norm(w) for w in (v or []) if _norm(w)]
 
@@ -409,12 +422,13 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
         source.uid_validity = validity or source.uid_validity
         # copies only with an approval of today's rules (or an On mailbox from before approvals existed)
         forwarding_ok = approval_state(db, source) in ("approved", "legacy")
-        # The mails this source has already acted on, by Message-ID: what a reply to one of
-        # them would be a second job for. On a Watch mailbox the same question is asked of what
-        # it WOULD have sent, so the log previews honestly instead of showing repeats it would
-        # never make.
+        # The mails this source has already acted on, by Message-ID, with their subject: what a
+        # reply to one of them would be a second job for. On a Watch mailbox the same question
+        # is asked of what it WOULD have sent, so the log previews honestly instead of showing
+        # repeats it would never make.
         _earlier = "forwarded" if (source.mode == "on" and forwarding_ok) else "watch"
-        already_sent = {m for (m,) in db.query(MailIntakeLog.message_id).filter(
+        already_sent = {m: _thread_subject(sub) for (m, sub) in db.query(
+            MailIntakeLog.message_id, MailIntakeLog.subject).filter(
             MailIntakeLog.source_id == source.id,
             MailIntakeLog.decision == _earlier,
             MailIntakeLog.created_at >= _now() - timedelta(days=ONE_JOB_PER_THREAD_DAYS)).all() if m}
@@ -451,7 +465,12 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                                 sender=h["sender"][:320], subject=h["subject"][:500], created_at=_now(),
                                 rule_id=rule.id if rule else None, rule_name=rule.name if rule else "",
                                 destination_email=rule.destination_email if rule else "", reason=why[:2000])
-            answers = next((r for r in (h.get("refs") or []) if r in already_sent), None)
+            # Held only when it answers a mail already sent AND keeps that mail's subject. Agents
+            # also send NEW pre-alerts inside an old thread (K+N: every Nokia ocean BL; DHL: each
+            # day's Nokia pre-alert) - their subject changes, and they are new shipments
+            # (15 Dec 2026: 47 of 77 held mails in two days were such new shipments).
+            subject_now = _thread_subject(h["subject"])
+            answers = next((r for r in (h.get("refs") or []) if already_sent.get(r) == subject_now), None)
             if rule is None:
                 log.decision = "skipped"
                 counts["skipped"] += 1
@@ -488,7 +507,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                     logger.warning("mail intake %s: %s", source.email, source.last_error)
                     return counts
             if log.decision == _earlier:
-                already_sent.add(mid)
+                already_sent[mid] = subject_now
             db.add(log)
             source.last_uid = uid
             db.commit()
