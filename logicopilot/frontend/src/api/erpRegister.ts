@@ -51,3 +51,18 @@ export const setQuotationRead = (tenantId: string, on: boolean) =>
   apiClient.put<{ on: boolean }>("/erp-register/quotation-read", { tenant_id: tenantId, on }).then((r) => r.data);
 export const readQuotationNow = (tenantId: string) =>
   apiClient.post<{ run: { id: string; status: string } }>("/erp-register/quotation-read/run", { tenant_id: tenantId }).then((r) => r.data);
+
+/** ERP Job Register > All jobs: every register row with every column, a page at a time. */
+export interface RegisterJobsPage {
+  total: number;
+  page: number;
+  page_size: number;
+  branches: string[];
+  columns: { key: string; label: string }[];
+  rows: ({ id: string } & Record<string, string | number | null>)[];
+}
+export const getRegisterJobs = (tenantId: string, opts: { page: number; pageSize: number; q?: string; report?: string; branch?: string; quotation?: string }) =>
+  apiClient.get<RegisterJobsPage>("/erp-register/jobs", {
+    params: { tenant_id: tenantId, page: opts.page, page_size: opts.pageSize, q: opts.q || undefined, report: opts.report || undefined,
+              branch: opts.branch || undefined, quotation: opts.quotation || undefined },
+  }).then((r) => r.data);
