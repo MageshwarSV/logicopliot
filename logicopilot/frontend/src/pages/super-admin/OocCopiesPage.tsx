@@ -7,6 +7,7 @@ import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Pagination } from "../../components/ui/Pagination";
+import { Toggle } from "../../components/ui/Toggle";
 import { FilterSelect } from "../../components/ui/FilterBar";
 import { Modal } from "../../components/ui/Modal";
 import { Tabs } from "../../components/ui/Tabs";
@@ -574,6 +575,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   const [password, setPassword] = useState("");
   const [testEmail, setTestEmail] = useState(mailbox.test_email);
   const [replyTo, setReplyTo] = useState(mailbox.reply_to);
+  const [footerText, setFooterText] = useState(mailbox.footer_text || mailbox.footer_default);
   const [busy, setBusy] = useState(false);
 
   const run = async (fn: () => Promise<void>) => {
@@ -601,7 +603,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
       const startIso = start ? new Date(start).toISOString() : null;
       const startChanged = start !== toLocalInput(mailbox.start_from);
       const m = await api.updateMailbox(mailbox.id, {
-        name, check_every_minutes: every, test_email: testEmail, reply_to: replyTo,
+        name, check_every_minutes: every, test_email: testEmail, reply_to: replyTo, footer_text: footerText,
         ...(startChanged ? (startIso ? { start_from: startIso } : { clear_start: true }) : {}),
         ...(password ? { app_password: password } : {}),
       });
@@ -685,6 +687,22 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           <Input label="Read mails from" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
           <Input label="Read every (minutes)" type="number" min={1} max={120} value={every}
             onChange={(e) => setEvery(Number(e.target.value) || 5)} />
+          <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3.5 sm:col-span-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-ink">Mail footer</span>
+              <Toggle checked={mailbox.footer_on} disabled={busy} label="Mail footer on or off"
+                onChange={() => void run(async () => {
+                  const m = await api.updateMailbox(mailbox.id, { footer_on: !mailbox.footer_on });
+                  onInfo(`Mail footer ${m.footer_on ? "on" : "off"}.`);
+                  await onChanged(m);
+                })} />
+            </div>
+            <Input label="Footer text ({company} = the customer's name)" value={footerText} maxLength={500} disabled={!mailbox.footer_on}
+              onChange={(e) => setFooterText(e.target.value)} />
+            <p className="text-xs text-slate-500">
+              {mailbox.footer_on ? <>At the end of every OOC mail (test mails too): <span className="text-slate-700">{mailbox.footer_preview}</span></> : "Off - the mails end with the forwarded text."}
+            </p>
+          </div>
           <InfoNote className="sm:col-span-2">
             Only OOC mails that arrive after "Read mails from" are handled (empty = from when it was added). Changing it
             reads again from the new time; a mail already handled is never handled twice.

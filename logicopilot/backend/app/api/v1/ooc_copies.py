@@ -41,7 +41,8 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
             "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
             "last_error": m.last_error, "test_email": m.test_email, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
             "send_from": m.send_from or "own", "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
-            "counts": counts}
+            "footer_on": bool(m.footer_on), "footer_text": m.footer_text or "", "footer_default": oc.FOOTER_DEFAULT,
+            "footer_preview": oc.footer_for(m), "counts": counts}
 
 
 def _mailbox(db: Session, mailbox_id: str) -> OocMailbox:
@@ -113,6 +114,8 @@ class MailboxUpdate(BaseModel):
     test_email: str | None = Field(default=None, max_length=320)
     send_from: str | None = None
     reply_to: str | None = Field(default=None, max_length=320)
+    footer_on: bool | None = None
+    footer_text: str | None = Field(default=None, max_length=500)
 
 
 @router.patch("/mailboxes/{mailbox_id}")
@@ -139,6 +142,11 @@ def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(g
         if bad or len(good) > 1:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reply-To must be one email address")
         m.reply_to = good[0] if good else ""
+    if data.get("footer_on") is not None:
+        m.footer_on = bool(data["footer_on"])
+    if data.get("footer_text") is not None:
+        t = " ".join(data["footer_text"].split())
+        m.footer_text = "" if t == oc.FOOTER_DEFAULT else t
     if data.get("send_from"):
         if data["send_from"] not in SEND_FROM:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Send from must be own or cargora")

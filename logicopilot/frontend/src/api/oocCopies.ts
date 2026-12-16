@@ -8,6 +8,7 @@ export interface OocMailbox {
   id: string; tenant_id: string; tenant: string; email: string; name: string; provider: string; mode: OocMode;
   start_from: string | null; check_every_minutes: number; last_check_at: string | null; last_error: string;
   test_email: string; changed_by: string; updated_at: string | null; counts: Record<string, number>;
+  footer_on: boolean; footer_text: string; footer_default: string; footer_preview: string;
   /** own = from this mailbox; cargora = "<customer> via Cargora AI" (only once Cargora's sending account is set up). */
   send_from: "own" | "cargora"; reply_to: string; cargora_sender_ready: boolean;
 }
@@ -40,7 +41,7 @@ export async function addMailbox(body: {
 
 export async function updateMailbox(id: string, body: {
   name?: string; mode?: OocMode; start_from?: string | null; clear_start?: boolean;
-  check_every_minutes?: number; app_password?: string; test_email?: string;
+  check_every_minutes?: number; app_password?: string; test_email?: string; footer_on?: boolean; footer_text?: string;
   send_from?: "own" | "cargora"; reply_to?: string;
 }): Promise<OocMailbox> {
   const { data } = await apiClient.patch<OocMailbox>(`/ooc-copies/mailboxes/${id}`, body);
