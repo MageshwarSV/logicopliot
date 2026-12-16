@@ -291,14 +291,28 @@ def send_log(mailbox_id: str, kind: str = "", result: str = "", q: str = "", dat
              _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
     """Sent log: every OOC copy mail sent or tried from this mailbox, newest first. kind: live | test;
     result: ok | failed; q: part of the BE, job no, quotation, branch, email or subject; date_from (India day)."""
+    _mailbox(db, mailbox_id)
+    return _send_log(db, OocSendLog.mailbox_id == mailbox_id, kind, result, q, date_from, page, page_size)
+
+
+@router.get("/send-log")
+def tenant_send_log(tenant_id: str, kind: str = "", result: str = "", q: str = "", date_from: date | None = None,
+                    page: int = 1, page_size: int = 50, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
+    """The same Sent log for all of one customer's OOC mailboxes - for the customer's own Tenant Admin too
+    (16 Dec 2026)."""
+    _own_tenant(user, tenant_id)
+    return _send_log(db, OocSendLog.tenant_id == tenant_id, kind, result, q, date_from, page, page_size)
+
+
+def _send_log(db: Session, where, kind: str, result: str, q: str, date_from: date | None, page: int, page_size: int) -> dict:
     from zoneinfo import ZoneInfo
 
     from sqlalchemy import or_
 
-    _mailbox(db, mailbox_id)
     page, page_size = max(page, 1), min(max(page_size, 10), 200)
     L = OocSendLog
-    query = db.query(L).filter(L.mailbox_id == mailbox_id)
+    query = db.query(L).filter(where)
     if kind:
         query = query.filter(L.kind == kind)
     if result in ("ok", "failed"):
@@ -309,8 +323,8 @@ def send_log(mailbox_id: str, kind: str = "", result: str = "", q: str = "", dat
         like = f"%{q.strip()}%"
         query = query.filter(or_(*[c.ilike(like) for c in (L.be_no, L.erp_job_no, L.quotation, L.quotation_branch,
                                                             L.to_emails, L.would_go_to, L.subject)]))
-    totals = dict(db.query(L.kind, func.count(L.id)).filter(L.mailbox_id == mailbox_id, L.ok.is_(True)).group_by(L.kind).all())
-    failed = db.query(func.count(L.id)).filter(L.mailbox_id == mailbox_id, L.ok.is_(False)).scalar() or 0
+    totals = dict(db.query(L.kind, func.count(L.id)).filter(where, L.ok.is_(True)).group_by(L.kind).all())
+    failed = db.query(func.count(L.id)).filter(where, L.ok.is_(False)).scalar() or 0
     total = query.count()
     rows = query.order_by(L.sent_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
     keys = ("id", "kind", "from_email", "to_emails", "would_go_to", "subject", "attachments", "be_no", "erp_job_no",

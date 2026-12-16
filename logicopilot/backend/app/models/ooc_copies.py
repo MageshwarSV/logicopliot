@@ -23,9 +23,10 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 MODES = ("watch", "test", "on", "paused")
 # would_send (watch, or ready but left for a person) / test_sent (test email only) / sent / no_pdf / no_job /
 # two_jobs (more than one ERP job fits - held) / no_quotation (waiting for the quotation read) / no_email /
-# error. hbl_differs: older rows only (the HBL check was removed 16 Dec 2026).
+# error. hbl_differs: older rows only (the HBL check was removed 16 Dec 2026). duplicate: ICEGATE mailed the
+# same BE again after it was already sent - not sent again by itself, not charged (16 Dec 2026).
 STATUSES = ("would_send", "test_sent", "sent", "no_pdf", "no_job", "two_jobs", "no_quotation", "no_email", "error",
-            "hbl_differs")
+            "hbl_differs", "duplicate")
 # Waiting copies, matched again after every register read and quotation read (and every 30 minutes)
 WAITING = ("no_job", "no_quotation", "no_email")
 SEND_FROM = ("own", "cargora")

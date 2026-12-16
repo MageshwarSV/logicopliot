@@ -39,10 +39,11 @@ const MODE_HELP: Record<api.OocMode, string> = {
 const STATUS_LABEL: Record<string, string> = {
   would_send: "Would send", test_sent: "Test sent", sent: "Sent", no_pdf: "No PDF", no_job: "No ERP job", hbl_differs: "HBL differs",
   two_jobs: "Two ERP jobs - held", no_quotation: "Waiting for quotation", no_email: "No customer email", error: "Send failed",
+  duplicate: "Duplicate - already sent",
 };
 const STATUS_TONE: Record<string, Tone> = {
   would_send: "amber", test_sent: "brand", sent: "emerald", no_pdf: "rose", no_job: "amber", hbl_differs: "rose",
-  two_jobs: "rose", no_quotation: "amber", no_email: "violet", error: "rose",
+  two_jobs: "rose", no_quotation: "amber", no_email: "violet", error: "rose", duplicate: "slate",
 };
 const FROM_LABEL: Record<string, string> = { register: "read from Live IMPEX", cargora_job: "Cargora job" };
 
@@ -767,6 +768,13 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
 /** Sent log: every OOC copy mail Cargora sent or tried from this mailbox - live to the customer or test to the
  *  test email - with To, From, the Message-ID (search for it in the receiving inbox) and the result. */
 function SendLogTab({ mailbox, onError }: TabProps) {
+  return <OocSendLogList mailboxId={mailbox.id} mailboxEmail={mailbox.email} onError={onError} />;
+}
+
+/** The Sent log: of one mailbox (Super Admin's tab) or of all one customer's mailboxes (the Tenant Admin's page). */
+export function OocSendLogList({ mailboxId, tenantId, mailboxEmail, onError }: {
+  mailboxId?: string; tenantId?: string; mailboxEmail?: string; onError: (s: string) => void;
+}) {
   const [data, setData] = useState<api.OocSendLog | null>(null);
   const [kind, setKind] = useState("");
   const [result, setResult] = useState("");
@@ -780,10 +788,10 @@ function SendLogTab({ mailbox, onError }: TabProps) {
   useEffect(() => { setPage(1); }, [kind, result, dateFrom, per]);
   useEffect(() => {
     let live = true;
-    api.getSendLog(mailbox.id, { kind, result, q, dateFrom, page, pageSize: per })
+    api.getSendLog(mailboxId ?? { tenantId: tenantId ?? "" }, { kind, result, q, dateFrom, page, pageSize: per })
       .then((d) => { if (live) setData(d); }).catch((e) => onError(errText(e)));
     return () => { live = false; };
-  }, [mailbox.id, kind, result, q, dateFrom, page, per, onError]);
+  }, [mailboxId, tenantId, kind, result, q, dateFrom, page, per, onError]);
 
   const columns: Column<api.OocSendLogRow>[] = [
     { header: "When", render: (r) => <span className="whitespace-nowrap text-sm text-slate-700">{when(r.sent_at)}</span> },
@@ -819,7 +827,7 @@ function SendLogTab({ mailbox, onError }: TabProps) {
           </div>} />
       </div>
       <InfoNote className="mx-5 mt-3">
-        Every OOC copy mail Cargora sent or tried from {mailbox.email}, live or test. To check one: open the receiving
+        Every OOC copy mail Cargora sent or tried from {mailboxEmail ?? "the OOC mailbox"}, live or test. To check one: open the receiving
         inbox and search for its subject, or for the Message-ID shown here. Sending again adds a new line; nothing is removed.
       </InfoNote>
       <div className="flex flex-wrap items-end gap-3 px-5 pt-3">

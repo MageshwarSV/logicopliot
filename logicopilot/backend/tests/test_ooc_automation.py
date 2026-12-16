@@ -555,3 +555,43 @@ def test_live_from_sends_the_copies_since_then_whatever_mode_they_came_in(db_ses
         oc.rematch(db_session, t.id, connect=lambda *a: FakeImap({13: _mail()}), smtp_factory=FakeSmtp)
     db_session.refresh(late)
     assert late.status == "would_send" and len(FakeSmtp.sent) == 1
+
+
+def test_the_same_be_mailed_again_is_not_sent_twice(db_session, world):
+    """16 Dec 2026: ICEGATE sometimes mails the same OOC twice - the second is "duplicate": not sent, not charged.
+    Send by hand still sends it."""
+    from app.models.ooc_copies import OocCharge
+
+    t, mb, _ = world
+    mb.mode = "on"
+    db_session.commit()
+    first = _waiting_copy(db_session, t, mb, status="no_email", uid=11)
+    second = _waiting_copy(db_session, t, mb, status="no_email", uid=12)
+    imap = FakeImap({11: _mail(), 12: _mail()})
+    assert oc.rematch(db_session, t.id, connect=lambda *a: imap, smtp_factory=FakeSmtp) == {"sent": 1, "duplicate": 1}
+    db_session.refresh(first)
+    db_session.refresh(second)
+    dup = second if second.status == "duplicate" else first
+    assert "already sent" in dup.reason and len(FakeSmtp.sent) == 1 and db_session.query(OocCharge).count() == 1
+    assert oc.rematch(db_session, t.id, connect=lambda *a: imap, smtp_factory=FakeSmtp) == {}     # not matched again
+    oc.resend(db_session, dup, connect=lambda *a: imap, smtp_factory=FakeSmtp)                      # a person's Send
+    assert dup.status == "sent" and len(FakeSmtp.sent) == 2
+
+
+def test_tenant_admin_sees_their_own_sent_log(client, db_session, world):
+    from datetime import datetime, timezone
+
+    from app.models.ooc_copies import OocSendLog
+    from app.models.user import TENANT_ADMIN
+
+    t, mb, _ = world
+    other = make_tenant(db_session, name="Other2")
+    db_session.add(OocSendLog(tenant_id=t.id, mailbox_id=mb.id, ooc_copy_id="c1", kind="live", to_emails="a@b.com",
+                              be_no="5670933", ok=True, sent_at=datetime.now(timezone.utc)))
+    db_session.commit()
+    ta = make_user(db_session, role=TENANT_ADMIN, tenant=t, email="ta-log@4s.com")
+    assert login(client, ta.email).status_code == 200
+    got = client.get("/api/v1/ooc-copies/send-log", params={"tenant_id": t.id}).json()
+    assert got["total"] == 1 and got["rows"][0]["be_no"] == "5670933" and got["summary"]["live"] == 1
+    assert client.get("/api/v1/ooc-copies/send-log", params={"tenant_id": other.id}).status_code == 403
+    assert client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log").status_code == 403

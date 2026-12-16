@@ -399,6 +399,30 @@ def log_send(mailbox, row, mail: dict, *, kind: str, to: list[str], would_go_to:
         sent_at=datetime.now(timezone.utc)))
 
 
+def sent_before(db: Session, row):
+    """Another copy of the same BE (same BE date when both have one) of this customer already sent live - ICEGATE
+    sometimes mails the same OOC twice. None when there is none."""
+    from app.models.ooc_copies import OocCopy
+
+    if not (row.be_no or "").strip():
+        return None
+    q = db.query(OocCopy).filter(OocCopy.tenant_id == row.tenant_id, OocCopy.be_no == row.be_no, OocCopy.status == "sent")
+    if row.id is not None:
+        q = q.filter(OocCopy.id != row.id)
+    for other in q.order_by(OocCopy.sent_at).all():
+        if not (row.be_date and other.be_date) or row.be_date == other.be_date:
+            return other
+    return None
+
+
+def _mark_duplicate(row, other) -> None:
+    from zoneinfo import ZoneInfo
+
+    at = other.sent_at.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %H:%M") if other.sent_at else "before"
+    row.status = "duplicate"
+    row.reason = f"Duplicate - BE {row.be_no} was already sent on {at} to {other.emails}; not sent again (press Send to send it anyway)."
+
+
 def _send_live(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
     sent: dict = {}
     try:
@@ -425,7 +449,9 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
                   **{k: d[k] for k in COPIED}, emails=", ".join(d["emails"]), status=d["status"],
                   received_mode=mailbox.mode, last_checked_at=datetime.now(timezone.utc))
     if d["status"] == "ready":
-        if mailbox.mode == "on":
+        if mailbox.mode == "on" and (dup := sent_before(db, row)) is not None:
+            _mark_duplicate(row, dup)
+        elif mailbox.mode == "on":
             _send_live(mailbox, mail, row, d["emails"], smtp_factory)
         elif mailbox.mode == "test" and (mailbox.test_email or "").strip():
             _send_test(mailbox, mail, row, d["emails"], smtp_factory)
@@ -595,7 +621,10 @@ def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect
             fresh = was not in ("no_email", "would_send") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
             live = mb is not None and mb.mode == "on" and fresh and (row.received_mode == "on" or _after_live_from(mb, row))
             test = mb is not None and mb.mode == "test" and row.received_mode == "test" and split_emails(mb.test_email or "")
-            if (live or test) and row.uid is not None:
+            dup = sent_before(db, row) if live else None
+            if dup is not None:
+                _mark_duplicate(row, dup)
+            elif (live or test) and row.uid is not None:
                 try:
                     mail = _fetch_mail(mb, row.uid, connect)
                     if live:
