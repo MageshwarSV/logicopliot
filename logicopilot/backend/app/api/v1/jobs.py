@@ -14089,6 +14089,45 @@ def carry_across_rows(
     previous = (payload.previous or "").strip()
     written = 0
     written_lines: set = set()
+    # --- what a carry may NOT touch -------------------------------------------------------
+    # "current == previous" alone was never enough, and on a long invoice it inverts: after a
+    # carry, every line it wrote holds the SAME value, so the NEXT edit - on a different line
+    # - finds them all "still following along" and takes them all again. The reach only ever
+    # grows, one correction undoing the one before it.
+    #
+    # Found on JOB-107320 (Caterpillar sea export, 132-line invoice, 15 Dec 2026): 41 typed
+    # codes became 7,339 writes, every line rewritten up to 37 times, and one hour fifty-two
+    # minutes of line-by-line work ended as a single code on 221 of 225 lines - over lines the
+    # operator had just confirmed by hand, and over 114 lines whose code the invoice itself
+    # prints and the extraction had read correctly.
+    #
+    # Two rules, measured against every carry in the database (50 first carries, 38 genuine
+    # re-carries of the same line, 332 ratchet steps):
+    #
+    #   1. A line somebody typed into BY HAND is never carried over. An explicit keystroke on
+    #      a line outranks a ripple from a different one, permanently.
+    #   2. A line an earlier carry already filled is not carried over either, unless the
+    #      request says so outright. So the first code typed still fills the blank column -
+    #      which is the whole point of the feature - and a code typed somewhere else later
+    #      cannot undo it.
+    #
+    # Correcting a code that was itself carried is still one action, not 144: the screen
+    # offers it when a carry finds nothing left to fill, and that resends with
+    # overwrite_carried, which lifts rule 2 only. Rule 1 is never lifted.
+    hand_edited: set[tuple] = set()
+    if payload.mode != "pick":
+        from app.models.field_value_edit import FieldValueEdit
+
+        hand_edited = {
+            ((s or 1), r)
+            for s, r in db.query(FieldValueEdit.set_index, FieldValueEdit.row_index)
+            .filter(FieldValueEdit.job_id == job.id,
+                    FieldValueEdit.custom_field_id == cf.id,
+                    FieldValueEdit.source == "edit",
+                    FieldValueEdit.row_index.isnot(None)).all()
+        }
+    # Lines a carry declined under rule 2 alone - what the "replace it there too" offer counts.
+    declined = 0
     # Indian Customs Tariff (template switch on): a typed code must be a tariff code; a picked
     # side whose code is not in the tariff is skipped on that line, and the lines are reported.
     from app.core.customs_tariff import active_codes, clean_cth
@@ -14159,6 +14198,15 @@ def carry_across_rows(
             # held before the edit. Correcting line 1 must not flatten line 7.
             if current != "" and current != previous:
                 continue
+            # Rule 1 - typed on this line by somebody. Never carried over, by anything.
+            if ((primary.set_index or 1), primary.row_index) in hand_edited:
+                continue
+            # Rule 2 - already filled by an earlier carry. Left alone unless this request is
+            # the deliberate "replace it on the other lines too", so that the next line's code
+            # cannot silently undo this one's. Counted, so the screen can offer that.
+            if (primary.corrected_value or "").strip() and not payload.overwrite_carried:
+                declined += 1
+                continue
             # A typed value belongs in the box it was typed into, and then flows downstream.
             targets = [primary] + [by_cf[sid] for sid in sync_ids if sid in by_cf]
 
@@ -14185,7 +14233,7 @@ def carry_across_rows(
         except Exception:  # noqa: BLE001
             logger.exception("job %s: Combined Description after a CTH change failed", job.reference)
     db.commit()
-    out: dict = {"rows_written": written}
+    out: dict = {"rows_written": written, "rows_declined": declined}
     if not_in_tariff:
         out["not_in_tariff_lines"] = sorted(not_in_tariff)
     return out

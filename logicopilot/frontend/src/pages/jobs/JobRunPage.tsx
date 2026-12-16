@@ -5646,8 +5646,13 @@ function ExtractedField({
    *  hundred and forty-four times is a hundred and forty-four chances to fat-finger a customs
    *  code. `previous` is what this box held BEFORE the edit, which is what lets the carry
    *  skip a line somebody has already given a different code of its own (see
-   *  applyCthValueToAllRows). Undefined on every field that is not a per-line code. */
-  carryToAllRows?: (value: string, previous: string) => Promise<void>;
+   *  applyCthValueToAllRows). Undefined on every field that is not a per-line code.
+   *  Resolves with how many lines it wrote and how many it deliberately left alone because an
+   *  earlier carry had already filled them - the second number is what the "put it on them
+   *  too" offer under the box counts. */
+  carryToAllRows?: (
+    value: string, previous: string, overwriteCarried?: boolean,
+  ) => Promise<{ written: number; declined: number }>;
   /** Digits only, exactly this many of them. A CTH is eight digits - not "up to eight", so a
    *  shorter one is an UNFINISHED code rather than a different one, and is kept in the box
    *  without being saved until it is whole. Filtered on the way IN as well, because a paste
@@ -5813,6 +5818,12 @@ function ExtractedField({
   // focus, has to be dismissed before the value can be corrected, and is gone the moment it
   // is - so the operator is left looking at a box with no indication of what was wrong.
   const [formatError, setFormatError] = useState<string | null>(null);
+  // Set when a carry found every other line already filled by an EARLIER carry and so wrote
+  // nothing. Holds what to resend if the operator says to replace those lines after all.
+  const [carryOffer, setCarryOffer] = useState<
+    { value: string; previous: string; lines: number } | null
+  >(null);
+  const [carryBusy, setCarryBusy] = useState(false);
 
   // A DATE field - FieldMark.date_picker / CustomField.date_picker, ticked once by an admin
   // in the Template Creation Wizard. Adds a calendar button at the right of the box; the box
@@ -5875,7 +5886,18 @@ function ExtractedField({
       setFormatError(null);
       if (carryToAllRows && !soloEdit) {
         // Does its own reload at the end, covering this row too.
-        await carryToAllRows(transformed, previous);
+        const r = await carryToAllRows(transformed, previous);
+        // Nothing left to fill, but lines an earlier carry had already written were left
+        // alone on purpose. That is normally right - the operator has moved on to the next
+        // line and its code must not undo the last one - but it is also what happens when
+        // they are correcting a code they themselves carried. Offer it, rather than either
+        // doing it silently (the fault this guard exists to stop) or leaving them stuck
+        // retyping a hundred and forty-four lines by hand.
+        setCarryOffer(
+          r.written === 0 && r.declined > 0
+            ? { value: transformed, previous, lines: r.declined }
+            : null,
+        );
       } else {
         await reload();
       }
@@ -6199,6 +6221,9 @@ function ExtractedField({
                 // Typing is how someone FIXES a rejected value, so the complaint goes away as
                 // soon as they start, rather than sitting there contradicting the box.
                 if (formatError) setFormatError(null);
+                // The offer describes the code that was just saved. Typing a different one
+                // makes it stale, and acting on it would put the OLD code on those lines.
+                if (carryOffer) setCarryOffer(null);
                 onDraftChange?.(next);
               }}
               onFocus={() => {
@@ -6373,6 +6398,32 @@ function ExtractedField({
       {formatError && (
         <p className="mt-1 text-[11px] font-medium text-rose-700 dark:text-rose-400">
           {formatError}
+        </p>
+      )}
+      {/* The other lines were filled by an earlier carry, so this one left them alone - see
+          carry_across_rows. Said out loud, with the count, because the alternative is the
+          operator believing a code went everywhere when it went nowhere. */}
+      {carryOffer && carryToAllRows && !readOnly && (
+        <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+          {carryOffer.lines} other line{carryOffer.lines === 1 ? "" : "s"} already{" "}
+          {carryOffer.lines === 1 ? "has" : "have"} a code from an earlier fill — left as{" "}
+          {carryOffer.lines === 1 ? "it is" : "they are"}.{" "}
+          <button
+            type="button"
+            disabled={carryBusy}
+            className="font-semibold text-sky-700 underline underline-offset-2 hover:text-sky-900 disabled:opacity-50 dark:text-sky-400 dark:hover:text-sky-200"
+            onClick={async () => {
+              setCarryBusy(true);
+              try {
+                await carryToAllRows(carryOffer.value, carryOffer.previous, true);
+                setCarryOffer(null);
+              } finally {
+                setCarryBusy(false);
+              }
+            }}
+          >
+            {carryBusy ? "putting it on them…" : `Put ${carryOffer.value} on them too`}
+          </button>
         </p>
       )}
       {/* Indian Customs Tariff: the dump had no tariff code for this line, so the code in this
@@ -6698,8 +6749,8 @@ function DualSourcePicker({
    *  is how a line that merely followed the old value is told apart from one somebody
    *  deliberately set to something different. */
   applyValueToAllRows?: (
-    customFieldId: string, value: string, previous: string,
-  ) => Promise<void>;
+    customFieldId: string, value: string, previous: string, overwriteCarried?: boolean,
+  ) => Promise<{ written: number; declined: number }>;
 }) {
   const otherValue = (other?.corrected_value ?? other?.extracted_value ?? "").trim();
   const [saving, setSaving] = useState(false);
@@ -6886,7 +6937,8 @@ function DualSourcePicker({
   // same eight digits on every one of them, and typing it twelve times is twelve chances to
   // fat-finger a customs code. applyValueToAllRows only fills lines that are EMPTY or still
   // carry the value this box held before the edit, so a line somebody has already given a
-  // different code of its own keeps it.
+  // different code of its own keeps it - and, since the fix for JOB-107320, a line an EARLIER
+  // carry already filled keeps it too, so the next line's code cannot undo this one's.
   const commitPrimary = async () => {
     if (readOnly || saving || primaryDraft === primaryValue) return;
     // Never save a half-typed heading. A CTH is eight digits; six is not a different code, it
@@ -8460,20 +8512,25 @@ function ExtractionReview({
   // eight digits on every one - typing it twelve times is twelve chances to mistype a customs
   // code, and the operator asked for exactly this.
   //
-  // `previous` is what the edited box held BEFORE the edit, and it is what makes this safe to
-  // run on every edit rather than only the first. A line is only overwritten when it is empty
-  // or still carries that old value - i.e. when it was only ever following along. A line
-  // somebody deliberately set to a different code keeps it, so correcting line 1 on a
-  // mixed-commodity invoice does not quietly flatten line 7.
+  // `previous` is what the edited box held BEFORE the edit, and it is what tells a line that
+  // was merely following this one along from a line somebody deliberately set to something
+  // else. On its own it is not enough: once a carry has run, every line it wrote holds the
+  // same value, so the NEXT edit finds them all "following along" and takes them all again.
+  // The backend holds the two rules that stop that (see carry_across_rows) - a line typed
+  // into by hand is never carried over, and a line an earlier carry filled is only replaced
+  // when this asks for it outright. `rows_declined` is how many were left alone for the
+  // second reason, which is what the "replace it there too" offer below counts.
   const applyCthValueToAllRows = async (
-    customFieldId: string, value: string, previous: string,
+    customFieldId: string, value: string, previous: string, overwriteCarried = false,
   ) => {
     // Within this invoice only - see applyPairChoiceToAllRows.
-    await jobsApi.carryAcrossRows(jobId, {
+    const r = await jobsApi.carryAcrossRows(jobId, {
       custom_field_id: customFieldId, mode: "value", value, previous,
       set_index: active?.set_index ?? 1,
+      ...(overwriteCarried ? { overwrite_carried: true } : {}),
     });
     await reload();
+    return { written: r?.rows_written ?? 0, declined: r?.rows_declined ?? 0 };
   };
 
   // Combined Description Configuration - picking an ordered set of this template's own
