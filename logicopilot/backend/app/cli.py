@@ -351,7 +351,8 @@ def erp_register_pull(run_id: str = typer.Option(..., help="The requested regist
         out = run_register_pull(db, run.tenant_id, date.fromisoformat(rep["from"]), date.fromisoformat(rep["to"]),
                                 should_stop=lambda: stop_requested(run_id),
                                 skip_days={date.fromisoformat(d) for d in rep.get("skip") or []},
-                                on_day=lambda kind, day: mark_day_read(run_id, kind, day))
+                                on_day=lambda kind, day: mark_day_read(run_id, kind, day),
+                                kinds=rep.get("kinds") or None)
         typer.echo(json.dumps(out, indent=2, default=str))
     finally:
         db.close()

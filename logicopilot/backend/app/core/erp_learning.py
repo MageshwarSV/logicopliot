@@ -50,9 +50,9 @@ MAX_WINDOWS = 4              # learning windows on the ERP server at most (each 
 # The ERP job register's robot reads at these India times (4S, 8 Dec 2026): 06:00 yesterday in full,
 # 13:30 today so far, 20:00 today again
 REGISTER_TIMES = ("06:00", "13:30", "20:00")
-# The first read of the day reads both reports for this many days back, every day (a job made 10 days ago
+# The first read of the day reads Pending Jobs for this many days back, every day (a job made days ago
 # that gets its BE today is not missed); "no reading twice" applies only to days older than this.
-REGISTER_REREAD_DAYS = 30
+REGISTER_REREAD_DAYS = 7
 
 
 def clean_times(raw) -> list[str]:
