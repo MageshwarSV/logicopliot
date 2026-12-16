@@ -24,3 +24,23 @@ def test_jobs_list_pages_every_column(client, db_session):
     assert client.get("/api/v1/erp-register/jobs", params={"tenant_id": t.id, "quotation": "has"}).json()["total"] == 3
     assert client.get("/api/v1/erp-register/jobs", params={"tenant_id": t.id, "quotation": "empty"}).json()["total"] == 9
     assert r["branches"] == ["MAA"]
+
+
+def test_jobs_export_is_an_excel_of_the_chosen_columns(client, db_session):
+    import io
+
+    import openpyxl
+
+    t = make_tenant(db_session)
+    for i in range(3):
+        db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no=f"BLR/AI/{i}/26-27", job_date=date(2026, 12, 1 + i), branch="BLR",
+                                      quotation="EXPEDITORS" if i else "", quotation_branch="BANGALORE" if i else ""))
+    db_session.commit()
+    login(client, make_user(db_session, role=SUPER_ADMIN).email)
+    r = client.get("/api/v1/erp-register/jobs/export",
+                   params={"tenant_id": t.id, "columns": "quotation,erp_job_no,nope", "quotation": "has"})
+    assert r.status_code == 200
+    ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+    rows = list(ws.values)
+    assert rows[0] == ("Quotation name", "ERP job no") and len(rows) == 3
+    assert rows[1] == ("EXPEDITORS", "BLR/AI/2/26-27")
