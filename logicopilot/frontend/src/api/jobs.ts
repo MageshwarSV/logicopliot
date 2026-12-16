@@ -649,7 +649,13 @@ export async function setVerificationDecision(
  * apart).
  *
  * This used to be a loop in the page: one request per line plus one per field it syncs to,
- * close to three hundred on a 144-line invoice, sent one after another. */
+ * close to three hundred on a 144-line invoice, sent one after another.
+ *
+ * NOT CALLED by the job page any more. Typing a CTH, and ticking Document or Dump, each
+ * write their own line and nothing else; several lines at once is Apply CTH, which saves
+ * line by line through correctFieldValue. Kept because the endpoint is still live and a
+ * browser running an older cached bundle still calls it - the server's own guards (see
+ * carry_across_rows) are what make that safe. */
 export async function carryAcrossRows(
   jobId: string,
   body: {
