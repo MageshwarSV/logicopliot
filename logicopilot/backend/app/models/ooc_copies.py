@@ -43,6 +43,10 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     app_password_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     mode: Mapped[str] = mapped_column(String(10), nullable=False, default="watch")
     start_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # "Live from" (16 Dec 2026): while the mailbox is On, a copy received at or after this time goes to its
+    # customer once its quotation name + branch is active - even one that arrived in Watch / Test. Older
+    # copies never go by themselves. Empty: only copies that arrived while the mailbox was On.
+    live_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     check_every_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
     last_uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     uid_validity: Mapped[str | None] = mapped_column(String(40), nullable=True)

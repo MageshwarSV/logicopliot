@@ -38,6 +38,7 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
                   .group_by(OocCopy.status).all())
     return {"id": m.id, "tenant_id": m.tenant_id, "tenant": tenant.name if tenant else "", "email": m.email,
             "name": m.name, "provider": m.provider, "mode": m.mode, "start_from": _iso(m.start_from),
+            "live_from": _iso(m.live_from),
             "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
             "last_error": m.last_error, "test_email": m.test_email, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
             "send_from": m.send_from or "own", "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
@@ -109,6 +110,8 @@ class MailboxUpdate(BaseModel):
     mode: str | None = None
     start_from: datetime | None = None
     clear_start: bool = False
+    live_from: datetime | None = None
+    clear_live_from: bool = False
     check_every_minutes: int | None = Field(default=None, ge=1, le=120)
     app_password: str | None = Field(default=None, max_length=200)
     test_email: str | None = Field(default=None, max_length=320)
@@ -162,6 +165,8 @@ def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(g
         m.mode = data["mode"]
     if data.get("check_every_minutes"):
         m.check_every_minutes = data["check_every_minutes"]
+    if data.get("live_from") or data.get("clear_live_from"):
+        m.live_from = None if data.get("clear_live_from") else data["live_from"]
     if data.get("start_from") or data.get("clear_start"):
         # read again from this time; a mail already handled is never handled twice (mailbox + Message-ID)
         m.start_from = None if data.get("clear_start") else data["start_from"]
