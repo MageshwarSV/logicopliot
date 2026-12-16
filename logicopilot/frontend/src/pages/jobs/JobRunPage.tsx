@@ -1261,6 +1261,69 @@ export function JobRunPage() {
     };
   }, [job?.id, job?.status]);
 
+  // The status turns "extracted" a few seconds BEFORE a reading is really finished: the ERP
+  // importer and branch are picked from the documents after it, and only then is the Combined
+  // Description rebuilt with that importer's own format (rebuild_party_composites - 3 to 17 s
+  // later on production). The poll above stops at the status change, so a screen open while the
+  // job was read kept the template's format - the bare product description - until "Save &
+  // Apply" in Combined Description happened to reload it (4S, 2026-12-16). So once a reading
+  // this screen watched has ended, keep reloading every 3 s for up to 40 s, and stop early once
+  // the job has its ERP importer and has not changed for three reloads in a row.
+  const [settlingJobId, setSettlingJobId] = useState<string | null>(null);
+  const watchedReading = useRef(false);
+  useEffect(() => {
+    if (!job) return;
+    if (job.status === "extracting") {
+      watchedReading.current = true;
+    } else if (watchedReading.current) {
+      watchedReading.current = false;
+      setSettlingJobId(job.id);
+    }
+  }, [job?.id, job?.status]);
+  useEffect(() => {
+    if (!job || settlingJobId !== job.id) return;
+    const watchedJobId = job.id;
+    const signature = (j: JobDetail) =>
+      JSON.stringify([j.status, j.gk2_status, j.operator_name, j.auto_erp_submitted,
+        j.field_values.map((fv) => [fv.id, fv.extracted_value, fv.corrected_value])]);
+    const hasImporter = (j: JobDetail) =>
+      j.field_values.some((fv) => fv.row_index == null && fv.label_name === "ERP Consignee Name"
+        && (fv.corrected_value ?? fv.extracted_value ?? "").trim() !== "");
+    let last = signature(job);
+    let sameInARow = 0;
+    const until = Date.now() + 40000;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function tick() {
+      try {
+        const j = await jobsApi.getJob(watchedJobId);
+        if (stop) return;
+        const now = signature(j);
+        if (now !== last) {
+          last = now;
+          sameInARow = 0;
+          setJob(j);
+        } else {
+          sameInARow += 1;
+        }
+        // Read again (Re-run): the poll above follows it, and this starts afresh after it.
+        if (j.status === "extracting" || (hasImporter(j) && sameInARow >= 3) || Date.now() >= until) {
+          setSettlingJobId(null);
+          return;
+        }
+      } catch {
+        /* a missed reload is not worth an error; the next one will do */
+      }
+      if (!stop) timer = setTimeout(tick, 3000);
+    }
+    timer = setTimeout(tick, 3000);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settlingJobId, job?.id]);
+
   /**
    * Upload one or more files into a slot. A shipment covered by three invoices is three
    * files in the Invoice slot, so the picker takes several at once and they are sent one
