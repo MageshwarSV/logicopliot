@@ -486,11 +486,17 @@ def _close(a: float, b: float) -> bool:
 # nothing downstream can catch it: the line adds up perfectly either way, and only the printed
 # unit says which it is.
 #
-# Found on JOB-74472F8C (Air Import, four Kamaya Electric invoices): the reader converted the
-# 8-page invoice itself (112 of 124 lines came back as 10000 @ 0.00023) and left the three
-# short ones exactly as printed (75.000 @ 0.300000). Same customer, same layout, same run.
-# That inconsistency is the whole reason this is done in code: a conversion either happens on
-# every line or it is worse than not happening at all.
+# Found on JOB-74472F8C (Air Import, four Kamaya Electric PDF invoices plus the customer's own
+# DSR sheet). The reader is CONSISTENT and consistently literal: all four PDFs came back
+# exactly as printed - 10 @ 0.380000, 75.000 @ 0.300000, 60.0 @ 1.8, 156.000 @ 103.000000 -
+# and not one of the 131 lines was converted. The already-converted figures on that job
+# (10000 @ 0.00023) are not the reader's work at all: they come from
+# "Kamaya Electric (M) Sdn Bhd DSR.xlsx", an Excel sheet read from its cells, where the
+# customer had already listed pieces rather than KPC.
+#
+# So this is not a case of asking the model more firmly. The model reports the page faithfully,
+# which is what it should do; turning a printed unit into a number is arithmetic, and
+# arithmetic belongs here, where it happens the same way every time.
 _KPC_QUANTITY = re.compile(r"(?<![\w.])([\d,]+(?:\.\d+)?)\s*KPC\b", re.IGNORECASE)
 _PLAIN_NUMBER = re.compile(r"^[\d,]+(?:\.\d+)?$")
 KPC_MULTIPLIER = Decimal(1000)
