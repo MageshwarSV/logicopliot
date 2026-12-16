@@ -14,7 +14,7 @@ OocCharge          one OOC copy SENT to the customer (billing): one row per copy
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint, true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -55,6 +55,10 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # as "<customer> via Cargora AI", Reply-To below (or this mailbox) - only once the customer agrees.
     send_from: Mapped[str] = mapped_column(String(10), nullable=False, default="own", server_default="own")
     reply_to: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
+    # A line at the end of every OOC mail sent (16 Dec 2026); {company} = the customer's name. Empty text = the
+    # standard line (FOOTER_DEFAULT in app/core/ooc_copies.py).
+    footer_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    footer_text: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
 
 
 class OocQuotationEmail(Base, UUIDPrimaryKeyMixin, TimestampMixin):

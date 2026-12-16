@@ -253,9 +253,21 @@ def _tenant_name(mailbox) -> str:
     return (t.name if t else "") or ""
 
 
+FOOTER_DEFAULT = "Delivered by Cargora AI for {company} – your Out of Charge copy, sent the moment ICEGATE issues it."
+
+
+def footer_for(mailbox) -> str:
+    """The mailbox's mail footer with the customer's name in it; "" when switched off."""
+    if not getattr(mailbox, "footer_on", True):
+        return ""
+    text = (getattr(mailbox, "footer_text", "") or "").strip() or FOOTER_DEFAULT
+    return text.replace("{company}", _tenant_name(mailbox) or "your forwarder")
+
+
 def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: list[str] | None = None,
-                  reply_to: str = "") -> EmailMessage:
-    """The forward. test_for = the customer emails it WOULD go to: then it is a test mail ("[TEST]")."""
+                  reply_to: str = "", footer: str = "") -> EmailMessage:
+    """The forward. test_for = the customer emails it WOULD go to: then it is a test mail ("[TEST]").
+    footer: a line at the end (the mailbox's mail footer), on live and test mails alike."""
     msg = EmailMessage()
     msg["From"] = source_email
     msg["To"] = ", ".join(to)
@@ -272,9 +284,12 @@ def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: lis
     head = (f"---------- Forwarded message ----------\nFrom: {mail['from']}\nDate: {mail['date']}\n"
             f"Subject: {subj}\n\n")
     if test_for is not None:
-        head = (f"TEST - OOC Copy Automation. Live, this mail would go to: {', '.join(test_for) or '-'}\n"
+        head = (f"TEST - OOC Copy Forwarding. Live, this mail would go to: {', '.join(test_for) or '-'}\n"
                 f"Nothing was sent to the customer.\n\n") + head
-    msg.set_content(head + (mail["text"] or ""))
+    body = head + (mail["text"] or "")
+    if footer:
+        body = body.rstrip() + "\n\n--\n" + footer + "\n"
+    msg.set_content(body)
     for name, data in mail["pdfs"]:
         msg.add_attachment(data, maintype="application", subtype="pdf", filename=name)
     return msg
@@ -295,7 +310,7 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
         st = get_settings()
         who = f"{_tenant_name(mailbox) or 'Customer'} via Cargora AI"
         msg = build_forward(formataddr((who, st.smtp_from)), mail, to, test_for=test_for,
-                            reply_to=(mailbox.reply_to or mailbox.email))
+                            reply_to=(mailbox.reply_to or mailbox.email), footer=footer_for(mailbox))
         _note(sent, msg)
         factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, st.smtp_port or 465, timeout=60))
         with factory(st.smtp_host) as s:
@@ -304,7 +319,8 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
         return
     from app.core.mail_crypto import decrypt_secret
 
-    msg = build_forward(mailbox.email, mail, to, test_for=test_for, reply_to=(mailbox.reply_to or ""))
+    msg = build_forward(mailbox.email, mail, to, test_for=test_for, reply_to=(mailbox.reply_to or ""),
+                        footer=footer_for(mailbox))
     _note(sent, msg)
     factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, 465, timeout=60))
     with factory(smtp_host_for(mailbox.host)) as s:
