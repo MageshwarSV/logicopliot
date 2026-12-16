@@ -75,6 +75,7 @@ from app.core.extraction import (
     extract_document_rows_from_images,
     is_party_field,
     numeric_total,
+    kilo_piece_rows,
     reconcile_row_numbers,
     reconcile_total,
 )
@@ -12399,6 +12400,13 @@ def run_extraction(
             # converted in the next (JOB-5B0B6D) - see extraction.reconcile_row_numbers.
             for _note in reconcile_row_numbers(rows):
                 logger.warning("job %s, %s: numbers settled - %s", job.reference, tdoc.name, _note)
+            # A quantity column printed in KPC is thousands of pieces, and the price beside it
+            # is the price of a thousand. Both readings multiply out to the same amount, so
+            # nothing downstream can tell them apart - only the printed unit can, and it is
+            # on the page we just read. AFTER reconcile, which is what settles whether
+            # '10.000' is ten or ten thousand in the first place.
+            for _note in kilo_piece_rows(rows, ocr_text):
+                logger.warning("job %s, %s: KPC - %s", job.reference, tdoc.name, _note)
             for i, row in enumerate(rows, start=1):
                 for mark in multi_marks:
                     value = row.get(mark.label_name)
