@@ -3,10 +3,10 @@ import axios from "axios";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
-  ExternalLink, Save, ScrollText, Search, Settings2, ShieldAlert, ShieldCheck, Trash2,
+  ExternalLink, Save, ScrollText, Search, Send, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert, Layers,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
-import { Card } from "../../components/ui/Card";
+import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
@@ -163,7 +163,9 @@ export function MailIntakePage() {
     && (!selected?.shipment_type || (selected.shipment_type === api.SEVERAL ? !!d.shipment_type : d.shipment_type === selected.shipment_type)));
   const addDestinations = destinations.filter((d) => d.tenant_id === addTenantId && !!addType
     && (addType === api.SEVERAL ? !!d.shipment_type : d.shipment_type === addType));
+  const [statusFilter, setStatusFilter] = useState("");
   const visibleSources = sources.filter((s) => (!tenantId || s.tenant_id === tenantId)
+    && (!statusFilter || s.mode === statusFilter)
     && (!fwdFilter || (fwdFilter === "-" ? !s.forward_to.length : s.forward_to.includes(fwdFilter)))
     && (!search.trim() || `${s.name} ${s.email} ${s.tenant_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
   // the Cargora mailboxes the listed customer's mailboxes forward to, for the filter
@@ -327,32 +329,44 @@ export function MailIntakePage() {
       </div>) },
   ];
 
+  const initials = (s: api.IntakeSource) => (s.name || s.email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   const listColumns: Column<api.IntakeSource>[] = [
     { header: "Customer mailbox", render: (s) => (
-      <span className="block">
-        {s.name && <span className="block font-semibold text-ink">{s.name}</span>}
-        <span className={`flex items-center gap-1.5 text-brand-700 ${s.name ? "text-sm" : "font-semibold"}`}>{s.email}<ExternalLink className="h-3.5 w-3.5 text-slate-400" /></span>
-        <span className="block text-xs text-slate-500">{s.tenant_name ?? "—"}{s.shipment_type ? ` · ${s.shipment_type}` : ""}</span>
+      <span className="flex items-center gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-sm font-bold text-brand-700">{initials(s)}</span>
+        <span className="block">
+          {s.name && <span className="block font-semibold text-ink">{s.name}</span>}
+          <span className={`flex items-center gap-1.5 text-brand-700 ${s.name ? "text-sm" : "font-semibold"}`}>{s.email}<ExternalLink className="h-3.5 w-3.5 text-slate-400" /></span>
+          <span className="block text-xs text-slate-500">{s.tenant_name ?? "—"}{s.shipment_type ? ` · ${s.shipment_type}` : ""}</span>
+        </span>
       </span>) },
     { header: "Status", render: (s) => (
       <span className="flex flex-col items-start gap-1">
-        <Pill tone={MODE_TONE[s.mode]}>{MODE_LABEL[s.mode]}</Pill>
+        <Pill tone={MODE_TONE[s.mode]}>{s.mode === "on" ? <CheckCircle2 className="h-3.5 w-3.5" /> : s.mode === "watch" ? <Eye className="h-3.5 w-3.5" /> : null}{MODE_LABEL[s.mode]}</Pill>
         <span className={`text-xs ${s.approval === "approved" || s.approval === "legacy" ? "text-emerald-700" : "text-amber-700"}`}>
           {s.approval === "approved" || s.approval === "legacy" ? "Approved" : s.approval === "changed" ? "Rules changed" : "Not approved"}</span>
       </span>) },
     { header: "Forward to", render: (s) => (
-      <span className="block whitespace-normal text-sm">
-        <span className="block text-slate-600">{s.forward_to?.length ? s.forward_to.join(", ") : "—"}</span>
-        <span className="block text-xs text-slate-500">{s.rules} rule{s.rules === 1 ? "" : "s"}</span>
+      <span className="flex flex-col items-start gap-1 whitespace-normal text-sm">
+        <span className="text-slate-700">{s.forward_to?.length ? s.forward_to.join(", ") : "—"}</span>
+        <Pill tone="slate">{s.rules} rule{s.rules === 1 ? "" : "s"}</Pill>
       </span>) },
+    { header: "Rules", render: (s) => s.rules ? <Pill tone="brand"><Layers className="h-3.5 w-3.5" /> {s.rules}</Pill> : <span className="text-slate-400">—</span> },
     { header: "Last 24 h", render: (s) => (
-      <span className="whitespace-nowrap text-slate-600">{s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`}</span>) },
+      <span className="flex items-center gap-2 whitespace-nowrap text-slate-700"><Mail className="h-4 w-4 text-slate-400" />
+        {s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`}</span>) },
     { header: "Checks", render: (s) => (
-      <span className="block whitespace-nowrap text-sm">
-        <span className="block text-slate-600">{s.check_every_minutes ? `Every ${s.check_every_minutes} min` : "Default interval"}</span>
-        <span className="block text-xs text-slate-500">Last {when(s.last_check_at)}</span>
-        {s.last_error && <span className="block text-xs text-rose-600">Problem - open to see</span>}
+      <span className="flex items-start gap-2 whitespace-nowrap text-sm">
+        <RefreshCw className="mt-0.5 h-4 w-4 text-brand-600" />
+        <span>
+          <span className="block text-slate-700">{s.check_every_minutes ? `Every ${s.check_every_minutes} min` : "Default interval"}</span>
+          <span className="block text-xs text-slate-500">Last {when(s.last_check_at)}</span>
+          {s.last_error && <span className="block text-xs text-rose-600">Problem - open to see</span>}
+        </span>
       </span>) },
+    { header: "Actions", render: (s) => (
+      <Button size="sm" variant="secondary" title="Open in a new tab"
+        onClick={(e) => { e.stopPropagation(); window.open(detailUrl(s.id), "_blank", "noopener"); }}><Pencil className="h-4 w-4" /></Button>) },
   ];
 
   const logSlNo = new Map(log.map((l, i) => [l.id, i + 1]));
@@ -412,22 +426,38 @@ export function MailIntakePage() {
       subtitle="Pull pre-alert mails from the customer's own mailbox and forward them to Cargora for job creation."
     >
       <div className="flex flex-col gap-5">
+      {!isDetail && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <StatCard tinted icon={<Mail className="h-5 w-5" />} label="Mailboxes" value={sources.length}
+            badge={<Pill tone="emerald">{sources.filter((s) => s.mode === "on").length} active</Pill>} />
+          <StatCard tinted tone="emerald" icon={<Send className="h-5 w-5" />} label="Mails forwarded" valueCaption="Last 24 hours"
+            value={sources.reduce((n, s) => n + (s.forwarded_today || 0), 0)} />
+          <StatCard tinted tone="violet" icon={<TriangleAlert className="h-5 w-5" />} label="Mailboxes with a problem"
+            value={sources.filter((s) => s.last_error).length} />
+          <StatCard tinted tone="amber" icon={<Clock className="h-5 w-5" />} label="Default check interval"
+            value={master ? (master.every_minutes ? `~${master.every_minutes} min` : "Off") : "-"} />
+        </div>
+      )}
       {master && (
-        <Card className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 ${master.on ? "" : "border-amber-200 bg-amber-50/40"}`}>
-          <p className="text-sm text-slate-700">
-            <b className="text-ink">Email pulling is {master.on ? "on" : "off"}</b>
-            {master.on ? " for every customer mailbox below, each on its own interval." : " - no customer mailbox is read. Pre-alerts must be forwarded by hand."}
-            {master.changed_at && <span className="text-slate-500"> Changed by {master.changed_by || "someone"} · {when(master.changed_at)}.</span>}
-            {master.every_minutes === 0 && <span className="text-amber-700"> Automatic checks are off on the server (MAIL_INTAKE_MINUTES = 0).</span>}
-          </p>
-          <div className="flex items-center gap-2 text-sm font-medium text-ink">
-            {master.on ? "On" : "Off"}
+        <Card className={`flex flex-wrap items-center gap-4 px-5 py-3 ${master.on ? "" : "border-amber-200 bg-amber-50/40"}`}>
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Toggle checked={master.on} disabled={busy === "master"} label="Email pulling on or off for all mailboxes"
               onChange={() => run("master", async () => {
                 if (master.on && !window.confirm("Switch email pulling off for every customer mailbox? Nothing will be forwarded until it is on again.")) return;
                 setMaster(await api.setSwitch(!master.on));
               })} />
+            {master.on ? "On" : "Off"}
           </div>
+          <p className="min-w-64 flex-1 border-l border-slate-200 pl-4 text-sm text-slate-700">
+            Email pulling is <b className="text-ink">{master.on ? "on" : "off"}</b>
+            {master.on ? " for every customer mailbox below, each on its own interval." : " - no customer mailbox is read. Pre-alerts must be forwarded by hand."}
+            {master.changed_at && <span className="text-slate-500"> Changed by {master.changed_by || "someone"} · {when(master.changed_at)}.</span>}
+          </p>
+          {master.every_minutes === 0 && (
+            <span className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-sm text-amber-800">
+              <TriangleAlert className="h-4 w-4" /> Automatic checks are off on the server (MAIL_INTAKE_MINUTES = 0).
+            </span>
+          )}
         </Card>
       )}
 
@@ -449,6 +479,12 @@ export function MailIntakePage() {
                   <option value="">All</option>
                   {forwardChoices.map((f) => <option key={f} value={f}>{f}</option>)}
                   <option value="-">Not forwarding (no active rule)</option>
+                </Select>
+              </div>
+              <div className="w-44">
+                <Select label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                  <option value="">All</option>
+                  {(Object.keys(MODE_LABEL) as api.IntakeMode[]).map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
                 </Select>
               </div>
               <div className="relative w-72">
