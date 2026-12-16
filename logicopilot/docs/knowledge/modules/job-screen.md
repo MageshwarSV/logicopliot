@@ -338,13 +338,6 @@ Ready for Submission · Submitted · Duplicate / Possible Duplicate.
   operator changes them in the usual dropdowns. A field that already holds a value, or was emptied
   on purpose (by a person or the GSTIN rule), is never touched; no close match = left empty. Jobs
   already in review are not changed until their documents are read again.
-- **A screen open while the job is read refreshes itself for a little longer** - the status turns
-  "extracted" a few seconds before the reading is really done: the ERP importer and branch are
-  picked after it, and only then is the Combined Description rebuilt with that importer's own
-  format (3 to 17 s later). The screen used to stop refreshing at the status change, so it kept
-  showing the template's format - the bare product description - until "Save & Apply" in
-  Combined Description reloaded it (4S, 2026-12-16). It now reloads every 3 s for up to 40 s after
-  a reading it watched, and stops early once the job has its ERP importer and stays the same.
 
 ## Where in the code
 | Area | Code |
