@@ -340,10 +340,11 @@ def _own_tenant(user: User, tenant_id: str) -> None:
 @router.get("/quotation-emails")
 def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
                           user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
-    """rows: ONLY the quotation name + branch pairs added (by Super Admin or the customer's Tenant Admin) - the
-    only ones forwarded.
-    master: the tenant's Quotation Master pairs, for picking a new one (waiting = OOC copies held
-    because the pair has no emails yet). waiting: all OOC copies held for a pair not in the list."""
+    """rows: EVERY quotation name + branch of the customer (16 Dec 2026) - its Quotation Master, the pairs the
+    quotation read robot found on its ERP jobs, and any saved before - each with its emails and active flag.
+    Only an active pair is forwarded; one never set is listed as not active (no emails). Active ones first,
+    then the most OOC copies waiting. master: the Quotation Master pairs (kept for older screens).
+    waiting: all OOC copies held for a pair with no active emails."""
     set_rows = {(r.quotation_key, r.branch_key): r for r in
                 db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id)}
     _own_tenant(user, tenant_id)
@@ -358,10 +359,22 @@ def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
         in_master.add(k)
         master.append({"quotation": p["quotation"], "branch": p["branch"], "added": k in set_rows,
                        "waiting": waiting.get((k[0], oc.branch_key(p["branch"])), 0)})
-    rows = [{"id": r.id, "quotation": r.quotation, "branch": r.branch, "emails": r.emails, "note": r.note,
-             "in_master": k in in_master, "updated_at": _iso(r.updated_at)}
-            for k, r in sorted(set_rows.items())]
-    return {"rows": rows, "master": master, "waiting": sum(waiting.values())}
+    by_pair: dict[tuple[str, str], dict] = {}
+    for k, r in set_rows.items():
+        by_pair[(k[0], oc.branch_key(r.branch))] = {
+            "id": r.id, "quotation": r.quotation, "branch": r.branch, "emails": r.emails, "note": r.note,
+            "active": bool(r.active), "saved": True, "in_master": k in in_master, "updated_at": _iso(r.updated_at)}
+    for p in [*oc.quotation_master(db, tenant_id), *oc.register_pairs(db, tenant_id)]:
+        k = (oc.key(p["quotation"]), oc.branch_key(p["branch"]))
+        if k not in by_pair:
+            by_pair[k] = {"id": f"pair:{k[0]}|{k[1]}", "quotation": p["quotation"], "branch": p["branch"], "emails": "",
+                          "note": "", "active": False, "saved": False,
+                          "in_master": (oc.key(p["quotation"]), oc.key(p["branch"])) in in_master, "updated_at": None}
+    for k, row in by_pair.items():
+        row["waiting"] = waiting.get(k, 0)
+    rows = sorted(by_pair.values(), key=lambda r: (not r["active"], -r["waiting"], oc.key(r["quotation"]), oc.key(r["branch"])))
+    return {"rows": rows, "master": master, "waiting": sum(waiting.values()),
+            "active": sum(1 for r in rows if r["active"])}
 
 
 class QuotationEmailIn(BaseModel):
@@ -370,34 +383,43 @@ class QuotationEmailIn(BaseModel):
     branch: str = Field(default="", max_length=255)
     emails: str = Field(default="", max_length=2000)
     note: str = Field(default="", max_length=255)
+    active: bool | None = None          # None: a new pair with emails starts active, a saved one keeps its flag
 
 
 @router.put("/quotation-emails")
 def set_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
                         user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
-    """Add / change the emails of one quotation name + branch (a new one must be in the tenant's Quotation
-    Master); empty emails removes it from the list - its OOC copies are then not forwarded. Super Admin, or
-    the customer's own Tenant Admin."""
+    """Set the emails, note and active flag of one quotation name + branch (one of the customer's Quotation
+    Master or found on its ERP jobs). Active needs at least one email. No emails and not active: the pair goes
+    back to not set - its OOC copies are not forwarded. Super Admin, or the customer's own Tenant Admin."""
     _own_tenant(user, body.tenant_id)
     qk, bk = oc.key(body.quotation), oc.key(body.branch)
     row = db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == body.tenant_id,
                                              OocQuotationEmail.quotation_key == qk,
                                              OocQuotationEmail.branch_key == bk).first()
-    if not body.emails.strip():
+    if body.active and not body.emails.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Add at least one email to make it active.")
+    if not body.emails.strip() and not body.note.strip():
         if row is not None:
             db.delete(row)
             db.commit()
-        return {"ok": True, "emails": ""}
+        return {"ok": True, "emails": "", "active": False}
     good, bad = oc.recipients_ok(body.emails)
     if bad:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Not an email address: {', '.join(bad)}")
     if row is None:
-        if (qk, bk) not in {(oc.key(p["quotation"]), oc.key(p["branch"])) for p in oc.quotation_master(db, body.tenant_id)}:
+        known = {(oc.key(p["quotation"]), oc.key(p["branch"])) for p in oc.quotation_master(db, body.tenant_id)}
+        known |= {(oc.key(p["quotation"]), oc.key(p["branch"])) for p in oc.register_pairs(db, body.tenant_id)}
+        if (qk, bk) not in known:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                 detail="Pick the quotation name and branch from the customer's Quotation Master.")
         row = OocQuotationEmail(tenant_id=body.tenant_id, quotation=" ".join(body.quotation.split()), quotation_key=qk,
-                                branch=" ".join(body.branch.split()), branch_key=bk)
+                                branch=" ".join(body.branch.split()), branch_key=bk, active=bool(good))
         db.add(row)
     row.emails, row.note = ", ".join(good), body.note.strip()
+    if body.active is not None:
+        row.active = body.active
+    if not good:
+        row.active = False
     db.commit()
-    return {"ok": True, "id": row.id, "emails": row.emails}
+    return {"ok": True, "id": row.id, "emails": row.emails, "active": row.active}

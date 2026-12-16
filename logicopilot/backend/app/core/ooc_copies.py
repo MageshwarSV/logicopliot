@@ -176,8 +176,22 @@ def emails_for(db: Session, tenant_id: str, quotation: str, branch: str) -> tupl
     for row in db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id,
                                                   OocQuotationEmail.quotation_key == key(quotation)).all():
         if branch_key(row.branch) == branch_key(branch):
+            if not row.active:
+                return [], f'"{quotation}" / {branch} is not active in Customer emails.'
             return split_emails(row.emails), ""
     return [], f'No customer email set for "{quotation}" / {branch}.'
+
+
+def register_pairs(db: Session, tenant_id: str) -> list[dict]:
+    """Every quotation name + branch the quotation read robot found on the customer's ERP jobs."""
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    seen: dict[tuple[str, str], dict] = {}
+    for name, branch in (db.query(R.quotation, R.quotation_branch).filter(R.tenant_id == tenant_id, R.quotation != "",
+                                                                         R.quotation_branch != "").distinct()):
+        n, b = " ".join(name.split()), " ".join(branch.split())
+        seen.setdefault((key(n), branch_key(b)), {"quotation": n, "branch": b})
+    return list(seen.values())
 
 
 def decide_be(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_code: str = "") -> dict:

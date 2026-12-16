@@ -72,6 +72,9 @@ class OocQuotationEmail(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     branch_key: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     emails: Mapped[str] = mapped_column(Text, nullable=False, default="")      # comma-separated
     note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # Only an active pair is forwarded (16 Dec 2026): every quotation name + branch is listed by default as
+    # not active; the customer's emails can be filled in first and the pair switched on later.
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
 
 
 class OocCopy(Base, UUIDPrimaryKeyMixin, TimestampMixin):

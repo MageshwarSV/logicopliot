@@ -399,22 +399,24 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   );
 }
 
-type EmailEdit = { quotation: string; branch: string; emails: string; note: string; isNew: boolean };
+type EmailEdit = { quotation: string; branch: string; emails: string; note: string; active: boolean };
 
 function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
   return <OocCustomerEmails tenantId={mailbox.tenant_id} tenantName={mailbox.tenant} onError={onError} onInfo={onInfo} />;
 }
 
-/** The OOC customer emails of one customer (quotation name + branch -> emails): Super Admin's Customer emails
- *  tab, and the Tenant Admin's own OOC Copy Forwarding page (16 Dec 2026). */
+/** The OOC customer emails of one customer: Super Admin's Customer emails tab, and the Tenant Admin's own OOC
+ *  Copy Forwarding page. Every quotation name + branch is listed (Quotation Master + the ones the robot read on
+ *  ERP jobs), not active by default: fill the emails and switch it on (16 Dec 2026). */
 export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
   tenantId: string; tenantName: string; onError: (s: string) => void; onInfo: (s: string) => void;
 }) {
   const [data, setData] = useState<api.QuotationEmails | null>(null);
   const [edit, setEdit] = useState<EmailEdit | null>(null);
   const [q, setQ] = useState("");
+  const [show, setShow] = useState("all");
   const [page, setPage] = useState(1);
-  const [per, setPer] = useState(10);
+  const [per, setPer] = useState(25);
 
   const load = useCallback(async () => {
     try {
@@ -426,56 +428,73 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
 
   useEffect(() => { void load(); }, [load]);
 
-  const save = async (ev: FormEvent) => {
-    ev.preventDefault();
-    if (!edit) return;
+  const put = async (r: EmailEdit, done: string) => {
     onError("");
     try {
-      await api.setQuotationEmail({ tenant_id: tenantId, quotation: edit.quotation, branch: edit.branch, emails: edit.emails, note: edit.note });
-      onInfo(`Saved: ${edit.quotation} / ${edit.branch || "-"}.`);
-      setEdit(null);
+      await api.setQuotationEmail({ tenant_id: tenantId, ...r });
+      onInfo(done);
       await load();
+      return true;
     } catch (e) {
       onError(errText(e));
+      return false;
     }
   };
 
-  const remove = async (r: api.QuotationEmail) => {
-    if (!window.confirm(`Remove "${r.quotation}" / "${r.branch}" from the list? Its OOC copies will no longer be forwarded.`)) return;
-    try {
-      await api.setQuotationEmail({ tenant_id: tenantId, quotation: r.quotation, branch: r.branch, emails: "", note: "" });
-      await load();
-    } catch (e) {
-      onError(errText(e));
-    }
+  const save = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (edit && await put(edit, `Saved: ${edit.quotation} / ${edit.branch || "-"} - ${edit.active ? "active" : "not active"}.`)) setEdit(null);
   };
 
+  const flip = (r: api.QuotationEmail) => {
+    if (!r.active && !r.emails) {                       // switching on needs an email: open the form
+      setEdit({ quotation: r.quotation, branch: r.branch, emails: "", note: r.note, active: true });
+      return;
+    }
+    if (!r.active && !window.confirm(`Switch on "${r.quotation}" / "${r.branch}"? Its OOC copies will be forwarded to ${r.emails}.`)) return;
+    void put({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, active: !r.active },
+      `${r.quotation} / ${r.branch || "-"}: ${r.active ? "not active" : "active"}.`);
+  };
+
+  const clear = async (r: api.QuotationEmail) => {
+    if (!window.confirm(`Clear the emails of "${r.quotation}" / "${r.branch}"? It goes back to Not active - its OOC copies are not forwarded.`)) return;
+    await put({ quotation: r.quotation, branch: r.branch, emails: "", note: "", active: false }, `${r.quotation} / ${r.branch || "-"}: cleared.`);
+  };
+
+  const all = data?.rows ?? [];
   const rows = useMemo(() => {
     const t = q.trim().toUpperCase();
-    return (data?.rows ?? []).filter((r) => !t || `${r.quotation} ${r.branch} ${r.emails} ${r.note}`.toUpperCase().includes(t));
-  }, [data, q]);
-  useEffect(() => { setPage(1); }, [q, per]);
+    return all.filter((r) => (show === "all" || (show === "active" && r.active) || (show === "off" && !r.active) || (show === "waiting" && r.waiting > 0))
+      && (!t || `${r.quotation} ${r.branch} ${r.emails} ${r.note}`.toUpperCase().includes(t)));
+  }, [all, q, show]);
+  useEffect(() => { setPage(1); }, [q, per, show]);
   const shown = rows.slice((page - 1) * per, page * per);
+  const active = data?.active ?? 0;
 
   const columns: Column<api.QuotationEmail>[] = [
     { header: "#", render: (r) => (
       <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{rows.indexOf(r) + 1}</span>
     ) },
     { header: "ERP quotation name", render: (r) => (
-      <div><p className="font-semibold text-ink">{r.quotation}</p>{!r.in_master && <p className="text-xs text-amber-700">No longer in the Quotation Master</p>}</div>
+      <div><p className="font-semibold text-ink">{r.quotation}</p>{r.saved && !r.in_master && <p className="text-xs text-slate-500">Found on ERP jobs (not in the Quotation Master)</p>}</div>
     ) },
     { header: "Branch", render: (r) => <span className="text-sm text-slate-700">{r.branch || "-"}</span> },
-    { header: "Customer emails", render: (r) => (
-      <div className="text-sm text-slate-700">{r.emails.split(/[,;]\s*/).filter(Boolean).map((e) => <p key={e}>{e}</p>)}</div>
-    ) },
+    { header: "Customer emails", render: (r) => r.emails
+      ? <div className="text-sm text-slate-700">{r.emails.split(/[,;]\s*/).filter(Boolean).map((e) => <p key={e}>{e}</p>)}</div>
+      : <span className="text-sm text-slate-400">Not set</span> },
+    { header: "OOC waiting", className: "text-right tabular-nums", render: (r) => r.waiting
+      ? <Pill tone="violet">{r.waiting}</Pill> : <span className="text-slate-300">—</span> },
     { header: "Note", render: (r) => <span className="text-sm text-slate-500">{r.note || "-"}</span> },
-    { header: "Status", render: (r) => r.in_master
-      ? <Pill tone="emerald"><CheckCircle2 className="h-3.5 w-3.5" /> Active</Pill>
-      : <Pill tone="amber">Check quotation</Pill> },
+    { header: "Status", render: (r) => (
+      <div className="flex items-center gap-2">
+        <Toggle checked={r.active} onChange={() => flip(r)} label={r.active ? "Switch off" : "Switch on"} />
+        {r.active ? <Pill tone="emerald"><CheckCircle2 className="h-3.5 w-3.5" /> Active</Pill> : <Pill>Not active</Pill>}
+      </div>
+    ) },
     { header: "Actions", render: (r) => (
       <div className="flex justify-end gap-1">
-        <Button size="sm" variant="secondary" title="Edit the emails" onClick={() => setEdit({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, isNew: false })}><Pencil className="h-4 w-4" /></Button>
-        <Button size="sm" variant="secondary" title="Remove" onClick={() => void remove(r)}><Trash2 className="h-4 w-4" /></Button>
+        <Button size="sm" variant="secondary" title="Edit the emails" onClick={() => setEdit({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, active: r.saved ? r.active : true })}><Pencil className="h-4 w-4" /></Button>
+        {r.saved && <Button size="sm" variant="secondary" title="Clear the emails" onClick={() => void clear(r)}><Trash2 className="h-4 w-4" /></Button>}
       </div>
     ) },
   ];
@@ -485,81 +504,63 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
       <Card>
         <div className="flex flex-wrap items-center gap-3 px-5 pt-4">
           <SectionHeading icon={<Building2 className="h-5 w-5" />} title={tenantName ? `Customers to forward to - ${tenantName}` : "Customers to forward to"} className="mb-0"
-            actions={<div className="flex gap-2"><Pill tone="emerald">{data?.rows.length ?? 0} added</Pill>
+            actions={<div className="flex gap-2"><Pill tone="emerald">{active} active</Pill><Pill>{all.length - active} not active</Pill>
               {(data?.waiting ?? 0) > 0 && <Pill tone="violet">{data?.waiting} OOC waiting</Pill>}</div>} />
           <div className="ml-auto w-72">
             <Input label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Quotation, branch or email"
               trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
           </div>
-          <Button className="self-end" onClick={() => setEdit({ quotation: "", branch: "", emails: "", note: "", isNew: true })}><Plus className="h-4 w-4" /> Add customer</Button>
         </div>
         <InfoNote className="mx-5 mt-3">
-          Only the quotation name + branch added here are forwarded. Nothing else is sent: an OOC copy whose job has another
-          quotation is only listed ("No customer email"). Pick the quotation and branch from the customer's Quotation Master.
+          Every quotation name + branch of the customer is listed - from the Quotation Master and the ERP jobs the robot read.
+          Each starts Not active. Fill in the customer emails and switch it on: only active ones are forwarded. The others'
+          OOC copies are only listed ("No customer email").
         </InfoNote>
+        <Tabs className="mx-5 mt-3" value={show} onChange={setShow} items={[
+          { key: "all", label: "All", count: all.length },
+          { key: "active", label: "Active", count: active },
+          { key: "off", label: "Not active", count: all.length - active },
+          { key: "waiting", label: "OOC waiting", count: all.filter((r) => r.waiting > 0).length },
+        ]} />
         <div className="mt-3">
-          <DataTable columns={columns} rows={shown} keyFor={(r) => r.id} emptyMessage="No customer added yet - nothing is forwarded." />
+          <DataTable columns={columns} rows={shown} keyFor={(r) => r.id}
+            emptyMessage={all.length ? "No quotation matches." : "No quotation name + branch yet - the Quotation Master is empty and the robot has read none."} />
         </div>
         {rows.length > 0 && (
           <div className="px-5 pb-4">
-            <Pagination page={page} pageSize={per} total={rows.length} onPageChange={setPage} noun="customers"
+            <Pagination page={page} pageSize={per} total={rows.length} onPageChange={setPage} noun="quotations"
               extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
                 <FilterSelect value={per} onChange={(e) => setPer(Number(e.target.value))} className="py-1">
                   {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} />
           </div>
         )}
       </Card>
-      <Modal open={edit !== null} onClose={() => setEdit(null)} title={edit?.isNew ? "Add customer" : "Edit customer emails"} maxWidth="max-w-lg">
-        {edit && <EmailForm edit={edit} setEdit={setEdit} master={data?.master ?? []} onSubmit={save} />}
+      <Modal open={edit !== null} onClose={() => setEdit(null)} title="Customer emails" maxWidth="max-w-lg">
+        {edit && <EmailForm edit={edit} setEdit={setEdit} onSubmit={save} />}
       </Modal>
     </div>
   );
 }
 
-function EmailForm({ edit, setEdit, master, onSubmit }: {
-  edit: EmailEdit; setEdit: (e: EmailEdit | null) => void; master: api.MasterPair[]; onSubmit: (ev: FormEvent) => void;
+function EmailForm({ edit, setEdit, onSubmit }: {
+  edit: EmailEdit; setEdit: (e: EmailEdit | null) => void; onSubmit: (ev: FormEvent) => void;
 }) {
-  const [find, setFind] = useState("");
-  // quotation names of the master: ones with OOC copies waiting first, then A-Z
-  const names = useMemo(() => {
-    const by = new Map<string, { waiting: number; open: number }>();
-    for (const p of master) {
-      const cur = by.get(p.quotation) ?? { waiting: 0, open: 0 };
-      cur.waiting += p.waiting;
-      if (!p.added) cur.open += 1;
-      by.set(p.quotation, cur);
-    }
-    const t = find.trim().toUpperCase();
-    return [...by.entries()].filter(([n, v]) => v.open > 0 && (!t || n.toUpperCase().includes(t)))
-      .sort((a, b) => b[1].waiting - a[1].waiting || a[0].localeCompare(b[0]));
-  }, [master, find]);
-  const branches = master.filter((p) => p.quotation === edit.quotation && !p.added);
-
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-      {edit.isNew ? (
-        <>
-          <Input label="Find quotation" value={find} placeholder="Type part of the name" onChange={(e) => setFind(e.target.value)} />
-          <Select label="ERP quotation name (Quotation Master)" value={edit.quotation} required
-            onChange={(e) => setEdit({ ...edit, quotation: e.target.value, branch: "" })}>
-            <option value="">Choose ({names.length})</option>
-            {names.map(([n, v]) => <option key={n} value={n}>{n}{v.waiting ? ` - ${v.waiting} OOC waiting` : ""}</option>)}
-          </Select>
-          <Select label="Branch" value={edit.branch} required={branches.length > 0} disabled={!edit.quotation}
-            onChange={(e) => setEdit({ ...edit, branch: e.target.value })}>
-            <option value="">{edit.quotation ? "Choose the branch" : "Choose the quotation first"}</option>
-            {branches.map((p) => <option key={p.branch} value={p.branch}>{p.branch || "(no branch)"}{p.waiting ? ` - ${p.waiting} OOC waiting` : ""}</option>)}
-          </Select>
-        </>
-      ) : (
-        <div className="text-sm">
-          <p className="font-medium text-ink">{edit.quotation}</p>
-          <p className="text-slate-500">Branch: {edit.branch || "-"}</p>
-        </div>
-      )}
-      <Input label="Customer emails" value={edit.emails} required placeholder="name@customer.com, other@customer.com"
+      <div className="text-sm">
+        <p className="font-medium text-ink">{edit.quotation}</p>
+        <p className="text-slate-500">Branch: {edit.branch || "-"}</p>
+      </div>
+      <Input label="Customer emails" value={edit.emails} required={edit.active} placeholder="name@customer.com, other@customer.com"
         onChange={(e) => setEdit({ ...edit, emails: e.target.value })} />
       <Input label="Note (optional)" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3.5">
+        <span className="text-sm">
+          <span className="block font-medium text-ink">Active</span>
+          <span className="text-xs text-slate-500">{edit.active ? "Its OOC copies are forwarded to these emails." : "Saved, but nothing is forwarded yet."}</span>
+        </span>
+        <Toggle checked={edit.active} onChange={() => setEdit({ ...edit, active: !edit.active })} label="Active" />
+      </div>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="secondary" onClick={() => setEdit(null)}>Cancel</Button>
         <Button type="submit">Save</Button>
