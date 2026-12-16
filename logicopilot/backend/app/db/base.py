@@ -32,7 +32,7 @@ from app.models.support_activity import SupportActivity  # noqa: F401
 from app.models.value_fix import ValueFix, ValueFixWatch  # noqa: F401
 from app.models.bi_whatsapp import BiChannel, BiDestination, BiRender, BiSchedule, BiSend, BiSettings  # noqa: F401
 from app.models.wa_cloud import WaCloudMessage, WaCloudStatusEvent  # noqa: F401
-from app.models.ooc_copies import OocCharge, OocCopy, OocMailbox, OocQuotationEmail  # noqa: F401
+from app.models.ooc_copies import OocCharge, OocCopy, OocMailbox, OocQuotationEmail, OocSendLog  # noqa: F401
 from app.models.erp_extension import ErpObservation, ExtDevice, ExtSettings  # noqa: F401
 from app.models.sales import SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer, SalesFollowUp, SalesGoal, SalesLead, SalesMember, SalesProposal, SalesPushLog, SalesPushSubscription  # noqa: F401
 from app.models.support_app import SupportDevice, SupportKnownIssue  # noqa: F401

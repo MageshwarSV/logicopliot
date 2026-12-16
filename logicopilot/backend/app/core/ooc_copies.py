@@ -265,6 +265,10 @@ def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: lis
     fwd = subj if subj.upper().startswith(("FWD:", "FW:")) else f"Fwd: {subj}"
     msg["Subject"] = f"[TEST] {fwd}" if test_for is not None else fwd
     msg["X-Cargora"] = "ooc-copy-test" if test_for is not None else "ooc-copy"
+    from email.utils import make_msgid, parseaddr
+
+    domain = (parseaddr(source_email)[1].rsplit("@", 1) + [""])[1] or "cargora.ai"
+    msg["Message-ID"] = make_msgid("ooc", domain=domain)     # the sent log's proof: find this mail by it
     head = (f"---------- Forwarded message ----------\nFrom: {mail['from']}\nDate: {mail['date']}\n"
             f"Subject: {subj}\n\n")
     if test_for is not None:
@@ -276,9 +280,11 @@ def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: lis
     return msg
 
 
-def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_for: list[str] | None = None) -> None:
+def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_for: list[str] | None = None,
+                 sent: dict | None = None) -> None:
     """From the mailbox itself (send_from "own"), or from Cargora's sending account as "<customer> via Cargora AI"
-    with Reply-To the customer's address (send_from "cargora")."""
+    with Reply-To the customer's address (send_from "cargora"). `sent` gets the mail's From, Subject and
+    Message-ID once it is built (for the sent log), even if the sending then fails."""
     from email.utils import formataddr
 
     if (getattr(mailbox, "send_from", "") or "own") == "cargora":
@@ -290,6 +296,7 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
         who = f"{_tenant_name(mailbox) or 'Customer'} via Cargora AI"
         msg = build_forward(formataddr((who, st.smtp_from)), mail, to, test_for=test_for,
                             reply_to=(mailbox.reply_to or mailbox.email))
+        _note(sent, msg)
         factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, st.smtp_port or 465, timeout=60))
         with factory(st.smtp_host) as s:
             s.login(st.smtp_user, st.smtp_password)
@@ -298,6 +305,7 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
     from app.core.mail_crypto import decrypt_secret
 
     msg = build_forward(mailbox.email, mail, to, test_for=test_for, reply_to=(mailbox.reply_to or ""))
+    _note(sent, msg)
     factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, 465, timeout=60))
     with factory(smtp_host_for(mailbox.host)) as s:
         s.login(mailbox.email, decrypt_secret(mailbox.app_password_encrypted))
@@ -331,13 +339,46 @@ COPIED = ("be_no", "be_date", "port_code", "mode", "mawb", "hawb", "pdf_name", "
 MATCHED = ("erp_job_no", "party_name", "quotation", "quotation_branch", "quotation_from", "mode")
 
 
+def _note(sent: dict | None, msg) -> None:
+    if sent is not None:
+        sent.update({"from": str(msg["From"] or ""), "subject": str(msg["Subject"] or ""),
+                     "message_id": str(msg["Message-ID"] or "")})
+
+
+def log_send(mailbox, row, mail: dict, *, kind: str, to: list[str], would_go_to: list[str], sent: dict,
+             error: str = "") -> None:
+    """One line of the sent log (OocSendLog) for a mail sent or tried - live or test."""
+    from sqlalchemy.orm import object_session
+
+    from app.models.ooc_copies import OocSendLog
+
+    db = object_session(mailbox) or object_session(row)
+    if db is None:
+        return
+    if row.id is None:
+        from app.models.mixins import new_uuid
+
+        row.id = new_uuid()
+    db.add(OocSendLog(
+        tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, ooc_copy_id=row.id, kind=kind,
+        from_email=(sent.get("from") or mailbox.email)[:320], to_emails=", ".join(to), would_go_to=", ".join(would_go_to),
+        subject=(sent.get("subject") or mail.get("subject") or "")[:500],
+        attachments=", ".join(n for n, _ in mail.get("pdfs") or []), be_no=row.be_no or "", erp_job_no=row.erp_job_no or "",
+        quotation=row.quotation or "", quotation_branch=row.quotation_branch or "",
+        message_id=(sent.get("message_id") or "")[:998], ok=not error, error=error[:1000],
+        sent_at=datetime.now(timezone.utc)))
+
+
 def _send_live(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
+    sent: dict = {}
     try:
-        send_forward(mailbox, mail, emails, smtp_factory=smtp_factory)
+        send_forward(mailbox, mail, emails, smtp_factory=smtp_factory, sent=sent)
         row.status, row.sent_at = "sent", datetime.now(timezone.utc)
         row.reason = f"Sent to {', '.join(emails)}."
+        log_send(mailbox, row, mail, kind="live", to=emails, would_go_to=[], sent=sent)
     except Exception as exc:  # noqa: BLE001 - recorded on the row; "Send again" retries it
         row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
+        log_send(mailbox, row, mail, kind="live", to=emails, would_go_to=[], sent=sent, error=row.reason)
 
 
 def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=None):
@@ -374,13 +415,17 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
 def _send_test(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
     """Forward to the mailbox's test email only ("[TEST]"); the customer gets nothing."""
     test_to = split_emails(mailbox.test_email)
+    sent: dict = {}
     try:
-        send_forward(mailbox, mail, test_to, smtp_factory=smtp_factory, test_for=emails)
+        send_forward(mailbox, mail, test_to, smtp_factory=smtp_factory, test_for=emails, sent=sent)
+        log_send(mailbox, row, mail, kind="test", to=test_to, would_go_to=emails, sent=sent)
         row.test_sent_at = datetime.now(timezone.utc)
         if row.status != "sent":   # a copy the customer already has stays "Sent"
             row.status = "test_sent"
             row.reason = f"Test - sent to {', '.join(test_to)} only; live it would go to {', '.join(emails)}."
     except Exception as exc:  # noqa: BLE001
+        log_send(mailbox, row, mail, kind="test", to=test_to, would_go_to=emails, sent=sent,
+                 error=f"{type(exc).__name__}: {str(exc)[:300]}")
         if row.status == "sent":
             raise ValueError(f"Could not send the test: {exc}") from exc
         row.status, row.reason = "error", f"Could not send the test: {type(exc).__name__}: {str(exc)[:300]}"

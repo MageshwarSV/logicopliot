@@ -426,3 +426,36 @@ def test_test_from_date_sends_ready_copies_to_the_test_email_only(db_session, wo
     mb.test_email = ""
     with pytest.raises(ValueError):
         oc.test_since(db_session, mb, since)
+
+
+def test_every_send_is_in_the_sent_log(client, db_session, world):
+    """Sent log (16 Dec 2026): a test send and a live send each leave one line - to, from, Message-ID, result;
+    a failed send leaves a failed line."""
+    from app.models.ooc_copies import OocSendLog
+
+    t, mb, _ = world
+    mb.mode, mb.test_email = "test", "me@cargora.ai"
+    db_session.commit()
+    oc.check(db_session, mb, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
+    (log,) = db_session.query(OocSendLog).all()
+    assert (log.kind, log.ok, log.to_emails, log.would_go_to) == ("test", True, "me@cargora.ai", "a@fox.com, b@fox.com")
+    assert ".ooc@" in log.message_id and FakeSmtp.sent[0][2]["Message-ID"] == log.message_id
+    assert log.be_no == "5670933" and log.attachments.endswith(".pdf")
+
+    mb.mode = "on"
+    db_session.commit()
+    row = db_session.query(OocCopy).one()
+
+    class Broken(FakeSmtp):
+        def send_message(self, msg):
+            raise OSError("relay refused")
+    oc.resend(db_session, row, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=Broken)
+    oc.resend(db_session, row, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
+    kinds = [(l.kind, l.ok) for l in db_session.query(OocSendLog).order_by(OocSendLog.sent_at)]
+    assert kinds == [("test", True), ("live", False), ("live", True)]
+
+    sa = make_user(db_session, role=SUPER_ADMIN, email="sa-ooclog@x.com")
+    login(client, sa.email)
+    r = client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log").json()
+    assert r["summary"] == {"live": 1, "test": 1, "failed": 1} and r["total"] == 3
+    assert client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log", params={"result": "failed"}).json()["total"] == 1
