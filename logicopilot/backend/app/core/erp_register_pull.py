@@ -408,8 +408,8 @@ def _wait_reload(fr, page, timeout_s: float = 300) -> None:
 
 
 def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headless: bool = True, on_rows=None,
-                          should_stop=None, skip_days=(), on_day=None) -> dict:
-    """Log in with the spare user, read both reports, log out. {"pending": rows, "completed": rows, "report": {...}}."""
+                          should_stop=None, skip_days=(), on_day=None, kinds=None) -> dict:
+    """Log in with the spare user, read both reports (or only `kinds`), log out. {"pending": rows, "completed": rows, "report": {...}}."""
     from playwright.sync_api import sync_playwright
 
     from app.core.config import get_settings
@@ -449,7 +449,7 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
                     raise RuntimeError(f"Login failed: {why}")
                 page = ex.pick_home_page(ctx, page)
                 out["report"]["warnings"] = []
-                for kind in REPORTS:
+                for kind in (kinds or REPORTS):
                     out[kind] = read_one_report(page, guard, kind, date_from, date_to, folder, out["report"]["warnings"],
                                                 on_rows=on_rows, should_stop=should_stop, skip_days=skip_days,
                                                 on_day=on_day)
@@ -470,8 +470,9 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
 
 
 def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: date, *, read=None,
-                      should_stop=None, skip_days=(), on_day=None) -> dict:
-    """Read both reports for the days and save them to the register. `read` replaces the ERP visit (tests)."""
+                      should_stop=None, skip_days=(), on_day=None, kinds=None) -> dict:
+    """Read both reports (or only `kinds`, e.g. ["pending"] for the morning re-read) for the days and save
+    them to the register. `read` replaces the ERP visit (tests)."""
     from app.core.config import get_settings
     from app.core.erp_job_register import save_rows
 
@@ -493,8 +494,9 @@ def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: dat
                 "erp": {}, "stopped": False, "skipped": len(todo)}
     try:
         try:
+            more = {"kinds": list(kinds)} if kinds else {}
             got = reader(date_from, date_to, folder=folder, on_rows=on_rows, should_stop=should_stop,
-                         skip_days=skip_days, on_day=on_day)
+                         skip_days=skip_days, on_day=on_day, **more)
         except TypeError:                                  # a reader without on_rows (tests): save at the end
             got = reader(date_from, date_to, folder=folder)
             for kind in REPORTS:
@@ -638,10 +640,11 @@ def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
 def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
     """The schedule's register runs due now (Skill Studio > Switches: register_on, register_times, India
     time, "HH:MM"): one per customer per time per day, due for the hour after its time - the first time
-    of the day reads the last register_reread_days (30) days again, up to yesterday, EVERY day (OOC, 16 Dec
-    2026: a job made 10 days ago that gets its BE today must not be missed - "no reading twice" holds only
-    for older days: `reread` = read them even if read before); every later time reads today so far
-    (4S: 06:00 the 30 days, 13:30 and 20:00 today; today is never marked read, so the 20:00 read takes it
+    of the day reads the last register_reread_days (7) days again, up to yesterday, EVERY day, Pending Jobs
+    only (OOC, 16 Dec 2026: a job made days ago that gets its BE today must not be missed - "no reading
+    twice" holds only for older days: `reread` = read them even if read before; a job that gets its BE is
+    still a pending job, and 30 days of both reports held the spare login from 06:00 to about 08:40);
+    every later time reads today so far, both reports (4S: 06:00 the 7 days, 13:30 and 20:00 today; today is never marked read, so the 20:00 read takes it
     again and the next morning reads it in full)."""
     from zoneinfo import ZoneInfo
 
@@ -666,7 +669,7 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
         if any((r.report or {}).get("slot") == slot for r in done):
             continue
         first = at == times[0]
-        back = int(sch.get("register_reread_days") or 30)
+        back = int(sch.get("register_reread_days") or 7)
         lo = ist.date() - timedelta(days=back if first else 0)
         hi = ist.date() - timedelta(days=1) if first else ist.date()
         out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot, "reread": first})

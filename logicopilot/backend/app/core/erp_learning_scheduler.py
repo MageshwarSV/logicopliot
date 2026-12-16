@@ -304,7 +304,8 @@ def register_tick(db, *, now: datetime | None = None, execute=_execute_register)
         skip = [] if d.get("reread") else reg.days_to_skip(db, d["tenant_id"], d["from"], d["to"])
         req = ErpLearningRun(kind=reg.KIND, tenant_id=d["tenant_id"], status="requested", counts={},
                              report={"trigger": "schedule", "slot": d["slot"], "from": d["from"].isoformat(),
-                                     "to": d["to"].isoformat(), "skip": skip})
+                                     "to": d["to"].isoformat(), "skip": skip,
+                                     **({"kinds": ["pending"]} if d.get("reread") else {})})
         db.add(req)
         if len(skip) == (d["to"] - d["from"]).days + 1:
             req.status, req.started_at, req.finished_at = "done", now, now
