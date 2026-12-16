@@ -1,4 +1,4 @@
-"""ERP job register (Skill Studio > ERP job register), Super Admin only.
+"""ERP job register (Super Admin > ERP & Integrations > ERP Job Register), Super Admin only.
 
   POST /erp-register/upload    a Live IMPEX Pending Jobs / Completed Jobs report export -> the register
   GET  /erp-register/summary   jobs in the ERP vs created by Cargora, by shipment type and branch, the gap
