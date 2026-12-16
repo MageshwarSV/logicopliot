@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from app.core.config import get_settings
@@ -477,6 +478,111 @@ def _close(a: float, b: float) -> bool:
     # Line amounts are rounded to the cent and unit prices often to fewer places than the true
     # quotient - 1% (and two cents) absorbs that, never a factor-of-10/1000 misreading.
     return math.isclose(a, b, rel_tol=0.01, abs_tol=0.02)
+
+
+# A quantity column printed in THOUSANDS. "10.000 KPC" is ten thousand pieces, and the price
+# printed beside it is the price of a thousand of them - so the line reads 10,000 pieces at
+# 0.00023 each, not 10 at 0.23. Both readings multiply out to the same amount, which is why
+# nothing downstream can catch it: the line adds up perfectly either way, and only the printed
+# unit says which it is.
+#
+# Found on JOB-74472F8C (Air Import, four Kamaya Electric invoices): the reader converted the
+# 8-page invoice itself (112 of 124 lines came back as 10000 @ 0.00023) and left the three
+# short ones exactly as printed (75.000 @ 0.300000). Same customer, same layout, same run.
+# That inconsistency is the whole reason this is done in code: a conversion either happens on
+# every line or it is worse than not happening at all.
+_KPC_QUANTITY = re.compile(r"(?<![\w.])([\d,]+(?:\.\d+)?)\s*KPC\b", re.IGNORECASE)
+_PLAIN_NUMBER = re.compile(r"^[\d,]+(?:\.\d+)?$")
+KPC_MULTIPLIER = Decimal(1000)
+
+
+def _dec(raw) -> Decimal | None:
+    try:
+        return Decimal(str(raw).replace(",", "").strip())
+    except (InvalidOperation, AttributeError, ValueError):
+        return None
+
+
+def _plain(d: Decimal) -> str:
+    """A Decimal as digits, never as 1E-4 - these go straight into a text column and onto the
+    screen, and an exponent there reads as a broken value."""
+    s = format(d.normalize(), "f")
+    return s if s != "-0" else "0"
+
+
+def kpc_printed_lines(doc_text: str) -> tuple[set[Decimal], set[tuple[Decimal, Decimal, Decimal]]]:
+    """What this document prints in KPC: the quantities, and (where the layout allows it) the
+    whole quantity / price / amount triple.
+
+    The triple comes from the two numbers printed after the KPC quantity, which is how every
+    KPC invoice seen so far lays the row out:
+
+        '     255.000 KPC'
+        '0.300000'
+        '76.50'
+
+    A document whose layout does not do that still yields the quantities, which is the weaker
+    of the two matches below."""
+    quantities: set[Decimal] = set()
+    triples: set[tuple[Decimal, Decimal, Decimal]] = set()
+    lines = [ln.strip() for ln in (doc_text or "").splitlines() if ln.strip()]
+    for i, line in enumerate(lines):
+        m = _KPC_QUANTITY.search(line)
+        if not m:
+            continue
+        q = _dec(m.group(1))
+        if q is None or q <= 0:
+            continue
+        quantities.add(q)
+        nxt = [v for v in lines[i + 1:i + 3] if _PLAIN_NUMBER.match(v)]
+        if len(nxt) == 2:
+            p, a = _dec(nxt[0]), _dec(nxt[1])
+            if p is not None and a is not None:
+                triples.add((q, p, a))
+    return quantities, triples
+
+
+def kilo_piece_rows(rows: list[dict], doc_text: str, qty: str = "item_quantity",
+                    price: str = "item_unit_price", amount: str = "product_amount") -> list[str]:
+    """Put every line this document prints in KPC onto a per-PIECE footing, in place.
+
+    quantity x 1000, unit price / 1000, amount untouched - which is the same amount, so the
+    line still reconciles afterwards.
+
+    A row is converted only when its quantity is one this document ACTUALLY PRINTS followed by
+    KPC. That is what makes it safe to run on every document and to run twice:
+
+      * a line the reader already converted holds 10000, and the page prints 10.000 - no
+        match, nothing happens, so there is no way to multiply by a million;
+      * a document with no KPC on it anywhere yields no quantities at all and returns
+        immediately;
+      * a line that does not add up is left alone - quantity x price = amount has to hold
+        first, because a line that is wrong for some other reason must not be "corrected"
+        into a confidently wrong one. Same reasoning as the pricing-unit rule.
+
+    Where the page prints the price and amount beside the quantity, all three must match. The
+    quantity alone is accepted only when the layout did not give us the other two."""
+    quantities, triples = kpc_printed_lines(doc_text)
+    if not quantities:
+        return []
+    notes: list[str] = []
+    for i, row in enumerate(rows, start=1):
+        q, p, a = _dec(row.get(qty)), _dec(row.get(price)), _dec(row.get(amount))
+        if q is None or p is None or q <= 0:
+            continue
+        if triples:
+            if a is None or (q, p, a) not in triples:
+                continue
+        else:
+            if q not in quantities:
+                continue
+            if a is None or not _close(float(q * p), float(a)):
+                continue
+        new_q, new_p = q * KPC_MULTIPLIER, p / KPC_MULTIPLIER
+        row[qty], row[price] = _plain(new_q), _plain(new_p)
+        notes.append(f"line {i}: {_plain(q)} KPC is {_plain(new_q)} pieces, "
+                     f"so {_plain(p)} each thousand is {row[price]} each")
+    return notes
 
 
 def reconcile_row_numbers(rows: list[dict], qty: str = "item_quantity",
