@@ -8,16 +8,16 @@
  *  The open tab is in the address (?tab=), so a link can open it. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Bot, FileSearch, PieChart, Play, Square, Table2, Upload } from "lucide-react";
+import { Bot, CalendarClock, CheckCircle2, ClipboardList, Database, FileSearch, Hand, Percent, PieChart, Play, Square, Table2, Upload } from "lucide-react";
 import * as api from "../../api/erpRegister";
 import { apiError } from "../../api/onboardingTemplate";
-import { DATE_PRESETS, presetRange } from "../../utils/dateRanges";
 import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { Tabs } from "../../components/ui/Tabs";
 import { Toggle } from "../../components/ui/Toggle";
-import { Alert } from "../../components/ui/Alert";
+import { Alert, InfoNote } from "../../components/ui/Alert";
+import { FilterBar, DateRangeFilter } from "../../components/ui/FilterBar";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { Pill, type Tone } from "../../components/ui/StatusBadge";
@@ -53,6 +53,7 @@ export function ErpRegister() {
   const [tenants, setTenants] = useState<{ id: string; name: string; rows: number }[]>([]);
   const [tenant, setTenant] = useState("");
   const [error, setError] = useState("");
+  const current = tenants.find((t) => t.id === tenant);
 
   useEffect(() => {
     api.getRegisterTenants().then((ts) => {
@@ -64,14 +65,24 @@ export function ErpRegister() {
 
   return (
     <div className="flex flex-col gap-5">
-      <Card className="flex flex-wrap items-end gap-4 px-5 py-4">
+      <Card className="flex flex-wrap items-center gap-4 px-5 py-4">
+        <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><ClipboardList className="h-5 w-5" /></span>
         <div className="min-w-72">
           <Select label="Customer" value={tenant} onChange={(e) => setTenant(e.target.value)}>
-            {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}{t.rows ? ` (${t.rows} jobs)` : ""}</option>)}
+            {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </Select>
         </div>
-        <Tabs className="ml-auto" items={TABS} value={tab} onChange={setTab} />
+        {current && (
+          <div className="flex items-center gap-1.5 self-end pb-1">
+            <Pill tone={current.rows ? "emerald" : "slate"}>{current.rows ? `${current.rows.toLocaleString("en-IN")} jobs in the register` : "No jobs yet"}</Pill>
+          </div>
+        )}
+        <InfoNote className="min-w-64 flex-1">
+          A copy of the ERP's job list, kept by the register robot. OOC Copy Forwarding and the coverage numbers read it;
+          the quotation read robot adds each job's quotation name + branch.
+        </InfoNote>
       </Card>
+      <Tabs items={TABS.map((t) => (t.key === "jobs" && current?.rows ? { ...t, count: current.rows } : t))} value={tab} onChange={setTab} />
       {error && <Alert>{error}</Alert>}
       {tenant && tab === "coverage" && <CoverageTab key={tenant} tenant={tenant} />}
       {tenant && tab === "jobs" && <RegisterJobsTable tenantId={tenant} />}
@@ -111,18 +122,13 @@ function CoverageTab({ tenant }: { tenant: string }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <Card className="flex flex-wrap items-end gap-3 px-5 py-4">
-        <div className="w-44">
-          <Select label="Job date" value={preset}
-            onChange={(e) => { setPreset(e.target.value); const r = presetRange(e.target.value); if (r) load(r[0], r[1]); }}>
-            {DATE_PRESETS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-          </Select>
-        </div>
-        <div className="w-40"><Input label="From" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPreset("custom"); }} /></div>
-        <div className="w-40"><Input label="To" type="date" value={to} min={from} onChange={(e) => { setTo(e.target.value); setPreset("custom"); }} /></div>
+      <FilterBar>
+        <DateRangeFilter from={from} to={to} preset={preset}
+          onChange={(f, t, p) => { setFrom(f); setTo(t); setPreset(p); if (p !== "custom") load(f, t); }} />
         <Button variant="secondary" onClick={() => load()}>Show</Button>
-        {data && <Button variant="ghost" onClick={() => { setPreset("custom"); load(data.latest, data.latest); }}>Latest day ({data.latest})</Button>}
-      </Card>
+        {data && <Button variant="ghost" className="ml-auto" onClick={() => { setPreset("custom"); load(data.latest, data.latest); }}>
+          <CalendarClock className="h-4 w-4" /> Latest day ({data.latest})</Button>}
+      </FilterBar>
       {error && <Alert>{error}</Alert>}
       {data && data.total === 0 && (
         <Card><EmptyState title="No ERP jobs for these dates" text="The register robot reads them every day; or upload the two reports under Register robot." /></Card>
@@ -130,10 +136,10 @@ function CoverageTab({ tenant }: { tenant: string }) {
       {data && data.total > 0 && (
         <>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <StatCard tinted label="Jobs in the ERP" value={data.total} />
-            <StatCard tinted tone="emerald" label="Created by Cargora" value={data.cargora} />
-            <StatCard tinted tone="amber" label="Made by hand (the gap)" value={data.gap} />
-            <StatCard tinted tone="violet" label="Cargora's share" value={`${data.share}%`} />
+            <StatCard tinted tone="brand" icon={<Database className="h-5 w-5" />} label="Jobs in the ERP" value={data.total} />
+            <StatCard tinted tone="emerald" icon={<CheckCircle2 className="h-5 w-5" />} label="Created by Cargora" value={data.cargora} />
+            <StatCard tinted tone="amber" icon={<Hand className="h-5 w-5" />} label="Made by hand (the gap)" value={data.gap} />
+            <StatCard tinted tone="violet" icon={<Percent className="h-5 w-5" />} label="Cargora's share" value={`${data.share}%`} />
           </div>
 
           <Card className="px-5 py-4">
@@ -158,6 +164,7 @@ function CoverageTab({ tenant }: { tenant: string }) {
 
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <Card className="py-2">
+              <div className="px-5 pt-3"><SectionHeading title="By branch" /></div>
               <DataTable columns={branchCols} rows={branchRows} keyFor={(r) => r.key} />
             </Card>
             <Card className="px-5 py-4">
@@ -165,10 +172,13 @@ function CoverageTab({ tenant }: { tenant: string }) {
               <p className="text-xs text-slate-500">ERP jobs with no Cargora job: why did each not come through Cargora?</p>
               <ul className="mt-2 max-h-96 divide-y divide-slate-100 overflow-y-auto text-sm">
                 {data.gap_jobs.map((j) => (
-                  <li key={j.erp_job_no} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
-                    <span className="font-mono text-xs text-ink">{j.erp_job_no}</span>
-                    <span className="min-w-0 flex-1 truncate text-slate-600" title={j.party_name}>{j.party_name}</span>
-                    <span className="text-xs text-slate-500">{j.stream}{j.be_sb_no ? ` · BE/SB ${j.be_sb_no}` : ""}{j.quotation ? ` · ${j.quotation} / ${j.quotation_branch || "?"}` : ""}</span>
+                  <li key={j.erp_job_no} className="flex flex-col gap-0.5 py-2">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-medium text-ink">{j.erp_job_no}</span>
+                      {j.stream && <Pill>{j.stream}</Pill>}
+                    </span>
+                    <span className="truncate text-slate-700" title={j.party_name}>{j.party_name}</span>
+                    <span className="text-xs text-slate-500">{j.be_sb_no ? `BE/SB ${j.be_sb_no}` : "No BE/SB yet"}{j.quotation ? ` · ${j.quotation} / ${j.quotation_branch || "?"}` : ""}</span>
                   </li>))}
               </ul>
               {data.gap_jobs_more > 0 && <p className="mt-2 text-xs text-slate-500">and {data.gap_jobs_more} more - see All jobs</p>}
@@ -244,8 +254,19 @@ function RobotTab({ tenant }: { tenant: string }) {
       {r.error ? errorReason(r.error).slice(0, 160) : r.skipped ? `${r.skipped} day(s) skipped - read before` : ""}</span> },
   ];
 
+  const last = robot?.runs.find((r) => r.status !== "requested" && r.status !== "running");
   return (
     <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard tinted tone={robot?.scheduled ? "emerald" : "amber"} icon={<CalendarClock className="h-5 w-5" />}
+          label="Daily schedule" value={robot?.scheduled ? "On" : "Off"} valueCaption={robot?.scheduled ? times : "Not reading by itself"} />
+        <StatCard tinted tone={going ? "brand" : last?.status === "failed" ? "rose" : "emerald"} icon={<Bot className="h-5 w-5" />}
+          label={going ? "Reading now" : "Last run"} value={going ? (going.stopping ? "Stopping" : "Running") : last ? last.status : "-"}
+          valueCaption={going ? when(going.created_at) : last ? when(last.finished_at ?? last.created_at) : "No run yet"} />
+        <StatCard tinted tone="violet" icon={<Database className="h-5 w-5" />} label="Jobs read in the last run"
+          value={last ? (last.counts.pending ?? 0) + (last.counts.completed ?? 0) : "-"}
+          valueCaption={last ? `${last.counts.pending ?? 0} pending · ${last.counts.completed ?? 0} completed` : undefined} />
+      </div>
       <Card className="px-5 py-4">
         <SectionHeading icon={<Bot className="h-5 w-5" />} title="Read from Live IMPEX" actions={going && <Pill tone="brand">{going.stopping ? "Stopping…" : `Reading… (${going.status})`}</Pill>} />
         <p className="mb-3 text-sm text-slate-500">The robot reads the Pending Jobs and Completed Jobs reports for the days chosen with the spare read-only login (never beside another robot run). Days already read are skipped.</p>
@@ -279,7 +300,7 @@ function RobotTab({ tenant }: { tenant: string }) {
         </Card>
       </div>
 
-      {note && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">{note}</p>}
+      {note && <Card className="border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{note}</Card>}
       {error && <Alert>{error}</Alert>}
 
       <Card className="py-2">

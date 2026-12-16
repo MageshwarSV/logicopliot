@@ -5,20 +5,35 @@
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Columns3, Download, Minus, Plus, Table2 } from "lucide-react";
 import { Card } from "../../components/ui/Card";
-import { Input, Select } from "../../components/ui/Input";
+import { Input } from "../../components/ui/Input";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import { Pagination } from "../../components/ui/Pagination";
 import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
-import { FilterSelect } from "../../components/ui/FilterBar";
+import { FilterBar, FilterField, FilterSelect } from "../../components/ui/FilterBar";
+import { Tabs } from "../../components/ui/Tabs";
+import { Pill } from "../../components/ui/StatusBadge";
 import * as api from "../../api/erpRegister";
 import { apiError } from "../../api/onboardingTemplate";
 
 type Row = api.RegisterJobsPage["rows"][number];
 const SIZES = [25, 50, 100, 200];
 const COLS_KEY = "erp-register-columns";
+// The columns shown until the user picks their own (Columns > Reset comes back here; Add all shows every one).
+const DEFAULT_COLS = ["erp_job_no", "job_date", "branch", "stream", "party_name", "party_branch", "be_sb_no", "be_sb_date",
+  "quotation", "quotation_branch", "report", "pending_for"];
+const QUOTE_TABS = [
+  { key: "", label: "All" }, { key: "has", label: "With quotation" }, { key: "empty", label: "No quotation" },
+  { key: "missing", label: "Robot queue (import with BE)" },
+];
+const isDate = (k: string) => k.endsWith("_date") || k.endsWith("_at");
+const fmtDate = (v: string) => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? v : d.toLocaleString("en-IN", v.length > 10
+    ? { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "short", year: "numeric" });
+};
 const readCols = (): string[] => { try { return JSON.parse(localStorage.getItem(COLS_KEY) || "[]"); } catch { return []; } };
 
 export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
@@ -52,7 +67,8 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
   const all = data?.columns ?? [];
   const known = new Set(all.map((c) => c.key));
   const shownKeys = applied.filter((k) => known.has(k));
-  const shown = shownKeys.length ? shownKeys.map((k) => all.find((c) => c.key === k)!) : all;
+  const defaults = DEFAULT_COLS.filter((k) => known.has(k));
+  const shown = (shownKeys.length ? shownKeys : defaults.length ? defaults : all.map((c) => c.key)).map((k) => all.find((c) => c.key === k)!);
   const apply = (keys: string[]) => {
     setApplied(keys);
     localStorage.setItem(COLS_KEY, JSON.stringify(keys));
@@ -71,13 +87,39 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
     render: (r: Row) => {
       const v = r[c.key];
       const text = v === null || v === undefined || v === "" ? "" : String(v);
-      return <span className="block max-w-xs truncate" title={text}>{text || "—"}</span>;
+      if (!text) return <span className="text-slate-300">—</span>;
+      if (c.key === "erp_job_no") return <span className="font-mono text-xs font-medium text-ink">{text}</span>;
+      if (c.key === "report") return <Pill tone={text === "completed" ? "emerald" : "amber"}>{text}</Pill>;
+      if (c.key === "stream") return <Pill tone="brand">{text}</Pill>;
+      if (isDate(c.key)) return <span className="tabular-nums text-slate-600">{fmtDate(text)}</span>;
+      const strong = c.key === "party_name" || c.key === "quotation";
+      return <span className={`block max-w-xs truncate ${strong ? "font-medium text-ink" : ""}`} title={text}>{text}</span>;
     },
   }));
 
+  const reset = () => { setTyped(""); setReport(""); setBranch(""); setQuotation(""); };
   return (
+    <div className="flex flex-col gap-4">
+    <Tabs items={QUOTE_TABS} value={quotation} onChange={setQuotation} />
+    <FilterBar onReset={typed || report || branch || quotation ? reset : undefined}>
+      <div className="min-w-72 flex-1">
+        <Input label="Search" placeholder="Job no, party, BE, quotation, customer, invoice, MBL, HBL" value={typed}
+          onChange={(e) => setTyped(e.target.value)} />
+      </div>
+      <FilterField label="Report" width="w-40">
+        <FilterSelect value={report} onChange={(e) => setReport(e.target.value)}>
+          <option value="">All</option><option value="pending">Pending</option><option value="completed">Completed</option>
+        </FilterSelect>
+      </FilterField>
+      <FilterField label="Branch" width="w-40">
+        <FilterSelect value={branch} onChange={(e) => setBranch(e.target.value)}>
+          <option value="">All</option>
+          {(data?.branches ?? []).map((b) => <option key={b} value={b}>{b}</option>)}
+        </FilterSelect>
+      </FilterField>
+    </FilterBar>
     <Card className="px-5 py-4">
-      <SectionHeading icon={<Table2 className="h-5 w-5" />} title={`All jobs${data ? ` (${data.total})` : ""}`}
+      <SectionHeading icon={<Table2 className="h-5 w-5" />} title={`Jobs${data ? ` (${data.total.toLocaleString("en-IN")})` : ""}`}
         actions={<div className="flex gap-2">
           <Button variant="secondary" size="sm" disabled={!all.length} onClick={() => setChoosing(true)}>
             <Columns3 className="h-4 w-4" /> Columns{shownKeys.length ? ` (${shownKeys.length})` : ""}
@@ -87,25 +129,6 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
             <Download className="h-4 w-4" /> {exporting ? "Exporting…" : "Export Excel"}
           </Button>
         </div>} />
-      <div className="mb-3 flex flex-wrap items-end gap-3">
-        <div className="min-w-64 flex-1">
-          <Input label="Search" placeholder="Job no, party, BE, quotation, customer, invoice, MBL, HBL" value={typed}
-            onChange={(e) => setTyped(e.target.value)} />
-        </div>
-        <Select label="Report" value={report} onChange={(e) => setReport(e.target.value)}>
-          <option value="">All</option><option value="pending">Pending</option><option value="completed">Completed</option>
-        </Select>
-        <Select label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)}>
-          <option value="">All</option>
-          {(data?.branches ?? []).map((b) => <option key={b} value={b}>{b}</option>)}
-        </Select>
-        <Select label="Quotation" value={quotation} onChange={(e) => setQuotation(e.target.value)}>
-          <option value="">All</option>
-          <option value="has">With quotation + branch</option>
-          <option value="empty">Empty (no quotation or branch)</option>
-          <option value="missing">Empty - import with BE (the robot's queue)</option>
-        </Select>
-      </div>
       {error && <Alert>{error}</Alert>}
       <div className={loading ? "opacity-60" : ""}>
         <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id}
@@ -127,6 +150,7 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
         {choosing && <ColumnChooser all={all} applied={shown.map((c) => c.key)} onApply={apply} onCancel={() => setChoosing(false)} />}
       </Modal>
     </Card>
+    </div>
   );
 }
 
@@ -182,7 +206,7 @@ function ColumnChooser({ all, applied, onApply, onCancel }: {
       </div>
       <p className="text-xs text-slate-500">The table and Export Excel use these columns. Kept in this browser.</p>
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={() => onApply([])}>Reset to every column</Button>
+        <Button variant="ghost" onClick={() => onApply([])}>Reset to the standard columns</Button>
         <Button variant="secondary" onClick={onCancel}>Cancel</Button>
         <Button disabled={!cols.length} onClick={() => onApply(cols)}>Apply</Button>
       </div>
