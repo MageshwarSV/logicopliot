@@ -66,12 +66,15 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
 - **Each mail once.** A mail (Message-ID) is handled once per source, even after a restart.
 - **One pre-alert thread, one job.** A pre-alert thread runs for days and every reply in it matches
   the same rule. A mail whose *References* / *In-Reply-To* name a mail this source already sent on
-  (within 30 days) is logged **Same shipment** and not copied. Only genuine replies are held: a fresh
-  pre-alert carries no References and is never affected. Subjects are deliberately NOT used for this -
-  at 4S, six different Nokia shipments share their first 60 characters, so matching on the subject
-  would collapse six real jobs into one. Without this, 4S air cargo's 163 shipments over 60 days
-  arrived as 379 mails, and Cargora's own duplicate check could hold only 16 of the 216 repeats
-  because those subjects carry no house-bill number for it to read.
+  (within 30 days) **and** whose subject is that mail's subject (RE: / FW: aside) is logged
+  **Same shipment** and not copied. A fresh pre-alert carries no References and is never affected.
+  A new pre-alert that an agent sends inside an old thread is copied as usual: its subject carries a
+  new BL / AWB / date (Kuehne + Nagel sends every new Nokia ocean BL as a reply in one long thread;
+  DHL sends each day's Nokia pre-alert in the same thread - on 14-15 Dec 2026, 47 of 77 held mails
+  were such new shipments). The subject alone never holds a mail: at 4S six different Nokia
+  shipments share their first 60 characters. Without this rule, 4S air cargo's 163 shipments over
+  60 days arrived as 379 mails, and Cargora's own duplicate check could hold only 16 of the 216
+  repeats because those subjects carry no house-bill number for it to read.
 - **A failed copy is tried again** at the next check; reading stops at that mail so nothing is skipped.
 - **No loops.** Mail sent from one of Cargora's own mailboxes is never copied, and a Cargora mailbox
   cannot be added as a source.
