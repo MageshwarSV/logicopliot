@@ -23,7 +23,7 @@ from app.core.mail_crypto import encrypt_secret
 from app.models.connected_mailbox import ConnectedMailbox
 from app.models.ooc_copies import MODES, SEND_FROM, OocCopy, OocMailbox, OocQuotationEmail, OocSendLog
 from app.models.tenant import Tenant
-from app.models.user import SUPER_ADMIN, User
+from app.models.user import SUPER_ADMIN, TENANT_ADMIN, User
 
 router = APIRouter(prefix="/ooc-copies", tags=["ooc copy automation"])
 
@@ -323,14 +323,22 @@ def test_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(req
     return _copy_out(row)
 
 
+def _own_tenant(user: User, tenant_id: str) -> None:
+    """A Tenant Admin keeps the OOC customer emails of their own customer only (16 Dec 2026)."""
+    if user.role == TENANT_ADMIN and user.tenant_id != tenant_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your customer")
+
+
 @router.get("/quotation-emails")
 def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
-                          _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    """rows: ONLY the quotation name + branch pairs Super Admin added - the only ones forwarded.
+                          user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
+    """rows: ONLY the quotation name + branch pairs added (by Super Admin or the customer's Tenant Admin) - the
+    only ones forwarded.
     master: the tenant's Quotation Master pairs, for picking a new one (waiting = OOC copies held
     because the pair has no emails yet). waiting: all OOC copies held for a pair not in the list."""
     set_rows = {(r.quotation_key, r.branch_key): r for r in
                 db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id)}
+    _own_tenant(user, tenant_id)
     waiting: dict[tuple[str, str], int] = {}
     for q, b in db.query(OocCopy.quotation, OocCopy.quotation_branch).filter(
             OocCopy.tenant_id == tenant_id, OocCopy.status == "no_email"):
@@ -358,9 +366,11 @@ class QuotationEmailIn(BaseModel):
 
 @router.put("/quotation-emails")
 def set_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
-                        _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+                        user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
     """Add / change the emails of one quotation name + branch (a new one must be in the tenant's Quotation
-    Master); empty emails removes it from the list - its OOC copies are then not forwarded."""
+    Master); empty emails removes it from the list - its OOC copies are then not forwarded. Super Admin, or
+    the customer's own Tenant Admin."""
+    _own_tenant(user, body.tenant_id)
     qk, bk = oc.key(body.quotation), oc.key(body.branch)
     row = db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == body.tenant_id,
                                              OocQuotationEmail.quotation_key == qk,

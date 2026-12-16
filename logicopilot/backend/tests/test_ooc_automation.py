@@ -459,3 +459,24 @@ def test_every_send_is_in_the_sent_log(client, db_session, world):
     r = client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log").json()
     assert r["summary"] == {"live": 1, "test": 1, "failed": 1} and r["total"] == 3
     assert client.get(f"/api/v1/ooc-copies/mailboxes/{mb.id}/send-log", params={"result": "failed"}).json()["total"] == 1
+
+
+def test_tenant_admin_keeps_their_own_ooc_customer_emails(client, db_session, world, monkeypatch):
+    """16 Dec 2026: the customer's Tenant Admin adds / changes their own OOC customer emails - never another
+    customer's; the mailbox itself stays Super Admin's."""
+    from app.models.user import TENANT_ADMIN
+
+    t, mb, _ = world
+    other = make_tenant(db_session, name="Other")
+    ta = make_user(db_session, role=TENANT_ADMIN, tenant=t, email="ta-ooc@4s.com")
+    assert login(client, ta.email).status_code == 200
+    monkeypatch.setattr(oc, "quotation_master", lambda db, tid: [{"quotation": "JUSDA", "branch": "Anna nagar"}])
+    ok = client.put("/api/v1/ooc-copies/quotation-emails",
+                    json={"tenant_id": t.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": "ops@jusda.com"}, headers=H)
+    assert ok.status_code == 200
+    assert any(r["quotation"] == "JUSDA" for r in
+               client.get("/api/v1/ooc-copies/quotation-emails", params={"tenant_id": t.id}).json()["rows"])
+    assert client.get("/api/v1/ooc-copies/quotation-emails", params={"tenant_id": other.id}).status_code == 403
+    assert client.put("/api/v1/ooc-copies/quotation-emails", headers=H,
+                      json={"tenant_id": other.id, "quotation": "JUSDA", "branch": "Anna nagar", "emails": "a@b.com"}).status_code == 403
+    assert client.get("/api/v1/ooc-copies/mailboxes").status_code == 403

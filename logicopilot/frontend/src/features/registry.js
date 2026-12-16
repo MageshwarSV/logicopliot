@@ -51,7 +51,7 @@ export const superAdminFeatures = [
   { path: "/super-admin/mail-intake", navLabel: "Mail intake", group: "ERP & Integrations", order: 6.5 },
   // OOC Copy Automation (Dec 2026): ICEGATE copy mails (OOC / first copy / e-Gatepass / LEO) from the
   // customer's ICEGATE mailbox. First step read-only; the automation is built on this page.
-  { path: "/super-admin/ooc-copies", navLabel: "OOC Copy Automation", group: "ERP & Integrations", order: 6.6 },
+  { path: "/super-admin/ooc-copies", navLabel: "OOC Copy Forwarding", group: "ERP & Integrations", order: 6.6 },
   // ERP job register (moved out of Skill Studio 16 Dec 2026): Live IMPEX's job list read by the robot;
   // OOC Copy Automation matches against it.
   { path: "/super-admin/erp-register", navLabel: "ERP Job Register", group: "ERP & Integrations", order: 6.7 },

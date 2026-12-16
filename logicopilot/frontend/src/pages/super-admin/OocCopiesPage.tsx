@@ -18,7 +18,7 @@ import { listTenants } from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 import * as api from "../../api/oocCopies";
 
-/** Super Admin > OOC Copy Automation. OOC has its OWN mailboxes (e.g. imp1@4slogistics.com for 4S), added,
+/** Super Admin > OOC Copy Forwarding (was OOC Copy Automation). OOC has its OWN mailboxes (e.g. imp1@4slogistics.com for 4S), added,
  *  logged in, watched, paused and switched on here - separate from Mail intake, which never sees them.
  *  ICEGATE mails the final OOC copy of each Bill of Entry; Cargora takes the BE number and date from the
  *  subject, finds the ERP job in the ERP job register, takes the job's ERP quotation name + branch (read from
@@ -93,7 +93,7 @@ export function OocCopiesPage() {
 
   return (
     <AppShell
-      title="OOC Copy Automation"
+      title="OOC Copy Forwarding"
       icon={<FileCheck2 className="h-6 w-6" />}
       subtitle="ICEGATE's final OOC copy, matched to the ERP job and forwarded to the emails set for the job's quotation name + branch."
     >
@@ -401,6 +401,14 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
 type EmailEdit = { quotation: string; branch: string; emails: string; note: string; isNew: boolean };
 
 function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
+  return <OocCustomerEmails tenantId={mailbox.tenant_id} tenantName={mailbox.tenant} onError={onError} onInfo={onInfo} />;
+}
+
+/** The OOC customer emails of one customer (quotation name + branch -> emails): Super Admin's Customer emails
+ *  tab, and the Tenant Admin's own OOC Copy Forwarding page (16 Dec 2026). */
+export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
+  tenantId: string; tenantName: string; onError: (s: string) => void; onInfo: (s: string) => void;
+}) {
   const [data, setData] = useState<api.QuotationEmails | null>(null);
   const [edit, setEdit] = useState<EmailEdit | null>(null);
   const [q, setQ] = useState("");
@@ -409,11 +417,11 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
 
   const load = useCallback(async () => {
     try {
-      setData(await api.listQuotationEmails(mailbox.tenant_id));
+      setData(await api.listQuotationEmails(tenantId));
     } catch (e) {
       onError(errText(e));
     }
-  }, [mailbox.tenant_id, onError]);
+  }, [tenantId, onError]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -422,7 +430,7 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
     if (!edit) return;
     onError("");
     try {
-      await api.setQuotationEmail({ tenant_id: mailbox.tenant_id, quotation: edit.quotation, branch: edit.branch, emails: edit.emails, note: edit.note });
+      await api.setQuotationEmail({ tenant_id: tenantId, quotation: edit.quotation, branch: edit.branch, emails: edit.emails, note: edit.note });
       onInfo(`Saved: ${edit.quotation} / ${edit.branch || "-"}.`);
       setEdit(null);
       await load();
@@ -434,7 +442,7 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
   const remove = async (r: api.QuotationEmail) => {
     if (!window.confirm(`Remove "${r.quotation}" / "${r.branch}" from the list? Its OOC copies will no longer be forwarded.`)) return;
     try {
-      await api.setQuotationEmail({ tenant_id: mailbox.tenant_id, quotation: r.quotation, branch: r.branch, emails: "", note: "" });
+      await api.setQuotationEmail({ tenant_id: tenantId, quotation: r.quotation, branch: r.branch, emails: "", note: "" });
       await load();
     } catch (e) {
       onError(errText(e));
@@ -475,7 +483,7 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
     <div className="flex flex-col gap-4">
       <Card>
         <div className="flex flex-wrap items-center gap-3 px-5 pt-4">
-          <SectionHeading icon={<Building2 className="h-5 w-5" />} title={`Customers to forward to - ${mailbox.tenant}`} className="mb-0"
+          <SectionHeading icon={<Building2 className="h-5 w-5" />} title={tenantName ? `Customers to forward to - ${tenantName}` : "Customers to forward to"} className="mb-0"
             actions={<div className="flex gap-2"><Pill tone="emerald">{data?.rows.length ?? 0} added</Pill>
               {(data?.waiting ?? 0) > 0 && <Pill tone="violet">{data?.waiting} OOC waiting</Pill>}</div>} />
           <div className="ml-auto w-72">
