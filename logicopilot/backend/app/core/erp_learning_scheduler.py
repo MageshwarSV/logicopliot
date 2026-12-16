@@ -446,6 +446,11 @@ def _fail_interrupted(db) -> None:
     for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "register", ErpLearningRun.status == "running").all():
         r.status, r.finished_at = "failed", _now()
         r.error = "stopped by a restart of the server - the days read before it are saved; press Read again for the rest"
+    # an OOC quotation read run, too (16 Dec 2026: one left "running" by a deploy blocked every robot run
+    # for its 2.5-hour limit); the jobs it had read are saved, the rest are read at the next turn
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "quotation", ErpLearningRun.status == "running").all():
+        r.status, r.finished_at = "failed", _now()
+        r.error = "stopped by a restart of the server - the jobs read before it are saved; the rest are read next time"
     db.commit()
     try:
         from app.core import erp_learning_queue as lq
