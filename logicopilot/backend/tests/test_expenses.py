@@ -1,0 +1,130 @@
+"""Finance > Expenses (16 Dec 2026): entry + bill, repeating, the AI cost added by itself, salaries, P&L,
+profit per customer, the Excel - SaaS Finance and Super Admin only."""
+from datetime import date
+
+from app.core import expenses as ex
+from app.models.api_cost import ApiCostDaily, ApiCostDailyCustomer
+from app.models.expense import Expense, ExpenseCategory, RecurringExpense
+from app.models.invoice import Invoice
+from app.models.user import SAAS_FINANCE, TENANT_ADMIN
+from tests.conftest import login, make_tenant, make_user
+
+H = {"X-Requested-With": "XMLHttpRequest"}
+
+
+def _finance(client, db_session, email="fin@x.com"):
+    u = make_user(db_session, role=SAAS_FINANCE, email=email)
+    assert login(client, u.email).status_code == 200
+
+
+def _cat(db_session, name):
+    ex.ensure_categories(db_session)
+    return db_session.query(ExpenseCategory).filter(ExpenseCategory.name == name).one()
+
+
+def test_only_finance_sees_expenses(client, db_session):
+    t = make_tenant(db_session, name="4S")
+    ta = make_user(db_session, role=TENANT_ADMIN, tenant=t, email="ta-ex@x.com")
+    assert login(client, ta.email).status_code == 200
+    assert client.get("/api/v1/expenses").status_code == 403
+    assert client.get("/api/v1/expenses/staff/list").status_code == 403
+
+
+def test_add_an_expense_with_its_bill_and_list_it(client, db_session, tmp_path, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
+    _finance(client, db_session)
+    cats = client.get("/api/v1/expenses/categories/list").json()
+    assert {"Salary", "AI / API", "Servers & cloud", "Office rent"} <= {c["name"] for c in cats}
+    rent = next(c for c in cats if c["name"] == "Office rent")
+    r = client.post("/api/v1/expenses", headers=H, json={"paid_on": date.today().isoformat(), "category_id": rent["id"],
+                                                          "payee": "Landlord", "amount": 20000, "gst_amount": 3600})
+    assert r.status_code == 201
+    eid = r.json()["id"]
+    bad = client.post(f"/api/v1/expenses/{eid}/bill", headers=H, files={"file": ("x.txt", b"hello", "text/plain")})
+    assert bad.status_code == 422
+    ok = client.post(f"/api/v1/expenses/{eid}/bill", headers=H, files={"file": ("rent.pdf", b"%PDF-1.4 x", "application/pdf")})
+    assert ok.status_code == 200 and client.get(f"/api/v1/expenses/{eid}/bill").content.startswith(b"%PDF")
+    got = client.get("/api/v1/expenses").json()
+    assert got["summary"]["spent"] == 20000 and got["summary"]["gst"] == 3600
+    row = got["rows"][0]
+    assert (row["category"], row["total"], row["has_bill"]) == ("Office rent", 23600, True)
+    salary = next(c for c in cats if c["name"] == "Salary")
+    assert client.post("/api/v1/expenses", headers=H, json={"paid_on": date.today().isoformat(),
+                                                            "category_id": salary["id"], "amount": 1}).status_code == 400
+
+
+def test_repeating_expense_is_added_once_a_month_as_pending(db_session):
+    servers = _cat(db_session, "Servers & cloud")
+    db_session.add(RecurringExpense(category_id=servers.id, payee="Hosting", amount=5000, gst_amount=900, day_of_month=5,
+                                    start_month="2026-10"))
+    db_session.commit()
+    assert ex.sync_recurring(db_session, today=date(2026, 12, 4)) == 2            # Oct, Nov - Dec not due before the 5th
+    assert ex.sync_recurring(db_session, today=date(2026, 12, 5)) == 1            # Dec
+    assert ex.sync_recurring(db_session, today=date(2026, 12, 20)) == 0           # never twice
+    rows = db_session.query(Expense).filter(Expense.source == "recurring").all()
+    assert sorted(r.month for r in rows) == ["2026-10", "2026-11", "2026-12"] and {r.status for r in rows} == {"pending"}
+    assert ex._spent(db_session, "2026-10", "2026-12")[0] == {}                   # pending is not spent
+
+
+def test_ai_cost_is_added_by_itself_each_month(db_session):
+    db_session.add_all([ApiCostDaily(usage_date=date(2026, 11, 3), project_id="p", cost_usd=10, cost_inr=850),
+                        ApiCostDaily(usage_date=date(2026, 11, 4), project_id="p", cost_usd=2, usd_inr_rate=85),
+                        ApiCostDaily(usage_date=date(2026, 12, 1), project_id="p", cost_usd=1, cost_inr=90)])
+    db_session.commit()
+    ex.sync_ai_cost(db_session, today=date(2026, 12, 2))
+    ex.sync_ai_cost(db_session, today=date(2026, 12, 2))
+    ai = {e.month: e for e in db_session.query(Expense).filter(Expense.source == "ai")}
+    assert set(ai) == {"2026-11", "2026-12"} and ai["2026-11"].amount == 1020 and ai["2026-12"].amount == 90
+    assert ai["2026-11"].paid_on == date(2026, 11, 30) and ai["2026-11"].status == "paid"
+
+
+def test_salary_month_with_deductions_and_the_pnl(client, db_session):
+    _finance(client, db_session, "fin2@x.com")
+    s = client.post("/api/v1/expenses/staff/list", headers=H, json={"name": "Divya", "role_title": "Developer",
+                                                                    "monthly_gross": 50000}).json()["id"]
+    bad = client.post(f"/api/v1/expenses/staff/list/{s}/salary", headers=H,
+                      json={"month": "2026-11", "gross": 1000, "pf": 2000, "paid_on": "2026-11-30"})
+    assert bad.status_code == 400
+    r = client.post(f"/api/v1/expenses/staff/list/{s}/salary", headers=H,
+                    json={"month": "2026-11", "gross": 50000, "pf": 1800, "tds": 2000, "pt": 200, "paid_on": "2026-11-30"})
+    assert r.json()["net"] == 46000
+    client.post(f"/api/v1/expenses/staff/list/{s}/salary", headers=H,      # corrected, not added twice
+                json={"month": "2026-11", "gross": 52000, "pf": 1800, "paid_on": "2026-11-30"})
+    st = client.get("/api/v1/expenses/staff/list", params={"month": "2026-11"}).json()
+    assert st["summary"]["paid"] == 1 and st["rows"][0]["salary"]["gross"] == 52000 and st["rows"][0]["salary"]["net"] == 50200
+
+    t = make_tenant(db_session, name="4S Logistics")
+    db_session.add(Invoice(tenant_id=t.id, invoice_number="CG-1", period_start="2026-11-01", period_end="2026-11-30",
+                           platform_fee=50000, platform_fee_billed_days=30, platform_fee_month_days=30, total_jobs=1,
+                           total_pages=10, tier1_rate=1, tier1_pages=10, tier1_amount=30000, tier2_rate=0, tier2_pages=0,
+                           tier2_amount=0, usage_charges=30000, subtotal=80000, gst_percent=18, gst_amount=14400,
+                           total_amount=94400, status="paid", paid_at="2026-11-20T10:00:00"))
+    db_session.add_all([ApiCostDaily(usage_date=date(2026, 11, 3), project_id="p", cost_usd=10, cost_inr=900),
+                        ApiCostDailyCustomer(usage_date=date(2026, 11, 3), tenant_id=t.id, pages_billed=30),
+                        ApiCostDailyCustomer(usage_date=date(2026, 11, 3), tenant_id="other", pages_billed=60)])
+    db_session.commit()
+    rep = client.get("/api/v1/expenses/report/pnl", params={"from_month": "2026-11", "to_month": "2026-11"}).json()
+    nov = rep["months"][0]
+    # spent = the salary + November's AI cost, added by itself (only while it is in the last 3 months)
+    ai = 900 if ex.add_months(ex.ym(date.today()), -2) <= "2026-11" else 0
+    assert (nov["invoiced"], nov["collected"], nov["spent"]) == (80000, 94400, 52000 + ai)
+    assert nov["profit"] == 28000 - ai
+    four = next(c for c in rep["customers"] if c["name"] == "4S Logistics")
+    assert (four["invoiced"], four["ai_cost"], four["profit"]) == (80000, 300, 79700)       # 30 of 90 pages of 900
+    x = client.get("/api/v1/expenses/report/export", params={"from_month": "2026-11", "to_month": "2026-11"})
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+
+
+def test_runway_from_the_bank_balance(client, db_session):
+    _finance(client, db_session, "fin3@x.com")
+    rent = _cat(db_session, "Office rent")
+    today = date.today()
+    for k in (1, 2, 3):
+        m = ex.add_months(ex.ym(today), -k)
+        db_session.add(Expense(paid_on=ex.month_days(m)[0], category_id=rent.id, amount=30000, total=30000, month=m))
+    db_session.commit()
+    assert client.put("/api/v1/expenses/report/cash", headers=H, json={"amount": 300000, "as_of": today.isoformat()}).status_code == 200
+    rep = client.get("/api/v1/expenses/report/pnl").json()
+    assert rep["runway"]["monthly_burn"] == 30000 and rep["runway"]["months"] == 10.0

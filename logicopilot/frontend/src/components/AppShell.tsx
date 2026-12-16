@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Combine, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck } from "lucide-react";
+import { Combine, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -775,6 +775,7 @@ export function AppShell({
                   { to: "/saas-finance/usage-billing", label: "Usage & Billing", Icon: LayersIcon },
                   { to: "/saas-finance/invoices", label: "Invoices", Icon: DocumentIcon },
                   { to: "/saas-finance/payments", label: "Payments", Icon: CreditCardIcon },
+                  { to: "/saas-finance/expenses", label: "Expenses", Icon: Wallet },
                   { to: "/saas-finance/pricing-plans", label: "Pricing & Plans", Icon: CheckBadgeIcon },
                   { to: "/saas-finance/invoice-settings", label: "Invoice Settings", Icon: GearIcon },
                   { to: "/saas-finance/reports", label: "Reports", Icon: DownloadIcon },

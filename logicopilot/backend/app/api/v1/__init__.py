@@ -53,6 +53,7 @@ from app.api.v1.bi_whatsapp import internal_router as wa_internal_router, router
 from app.api.v1.erp_extension import admin_router as ext_admin_router, router as ext_router
 from app.api.v1.erp_rules import router as erp_rules_router
 from app.api.v1.manual_invoices import router as manual_invoices_router
+from app.api.v1.expenses import router as expenses_router
 from app.api.v1.invoice_email import router as invoice_email_router
 from app.api.v1.payments import router as payments_router
 from app.api.v1.wa_cloud import router as wa_cloud_router, webhook_router as wa_cloud_webhook_router
@@ -132,6 +133,7 @@ api_router.include_router(ext_admin_router)
 api_router.include_router(print_agent_router)
 api_router.include_router(erp_rules_router)
 api_router.include_router(manual_invoices_router)
+api_router.include_router(expenses_router)
 api_router.include_router(invoice_email_router)
 api_router.include_router(payments_router)
 api_router.include_router(wa_cloud_webhook_router)
