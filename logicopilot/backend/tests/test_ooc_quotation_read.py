@@ -148,3 +148,18 @@ def test_robot_calls_the_queue_pull_not_the_explorer(monkeypatch):
     q._read_from_erp(None, "Chennai", "Sea", [row], lambda r, jr: done.append(r), _date(2026, 12, 16))
     assert seen["discover"] is False and seen["accept_portal_prompt"] is True and seen["end_other_session"] is True
     assert done == [row]
+
+
+def test_a_quotation_run_cut_off_by_a_restart_is_closed(db_session):
+    """16 Dec 2026 (prod): a deploy killed the run, its row stayed "running" and blocked every robot run."""
+    from datetime import datetime, timezone
+
+    from app.core import erp_learning_scheduler as sched
+    from app.models.erp_learning import ErpLearningRun
+
+    r = ErpLearningRun(kind="quotation", status="running", counts={}, report={}, started_at=datetime.now(timezone.utc))
+    db_session.add(r)
+    db_session.commit()
+    sched._fail_interrupted(db_session)
+    db_session.refresh(r)
+    assert r.status == "failed" and "restart" in r.error
