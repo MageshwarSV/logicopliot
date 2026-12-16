@@ -16,6 +16,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
+from app.core.party_master import owner_filter, owner_values
 from app.models.custom_field_reference import CustomFieldReferenceValue
 
 logger = logging.getLogger(__name__)
@@ -116,22 +117,11 @@ def reference_map_for(db: Session, custom_field_id: str) -> dict[tuple, str]:
         (r.match_value_1 or "", r.match_value_2 or "", r.match_value_3 or "",
          r.match_value_4 or ""): r.resolved_value
         for r in db.query(CustomFieldReferenceValue).filter(
-            CustomFieldReferenceValue.custom_field_id == custom_field_id,
-            CustomFieldReferenceValue.mark_id.is_(None),
+            *owner_filter(db, custom_field_id, None),
             CustomFieldReferenceValue.is_active.is_(True),
         ).all()
         if r.resolved_value
     }
-
-
-def _owner_filter(custom_field_id: str | None, mark_id: str | None):
-    # Exactly one of the two is ever set (see the model's check constraint) - filtering on
-    # both columns at once, rather than picking whichever id was passed, is what keeps a
-    # mark-owned row and a custom-field-owned row from ever being confused for each other.
-    return (
-        CustomFieldReferenceValue.custom_field_id == custom_field_id,
-        CustomFieldReferenceValue.mark_id == mark_id,
-    )
 
 
 def lookup_reference(
@@ -164,7 +154,7 @@ def lookup_reference(
         row = (
             db.query(CustomFieldReferenceValue)
             .filter(
-                *_owner_filter(custom_field_id, mark_id),
+                *owner_filter(db, custom_field_id, mark_id),
                 CustomFieldReferenceValue.is_active.is_(True),
                 CustomFieldReferenceValue.match_value_1 == slots[0],
                 CustomFieldReferenceValue.match_value_2 == slots[1],
@@ -176,7 +166,7 @@ def lookup_reference(
         return row.resolved_value if row is not None else None
     candidates = (
         db.query(CustomFieldReferenceValue).filter(
-            *_owner_filter(custom_field_id, mark_id), CustomFieldReferenceValue.is_active.is_(True),
+            *owner_filter(db, custom_field_id, mark_id), CustomFieldReferenceValue.is_active.is_(True),
         ).all()
     )
     # An EXACT match always wins over a fuzzy one, even here - fuzzy is a fallback for when
@@ -249,7 +239,7 @@ def lookup_reference_ai_assisted(
 
     def _prefiltered(exact: bool) -> list[CustomFieldReferenceValue]:
         query = db.query(CustomFieldReferenceValue).filter(
-            CustomFieldReferenceValue.custom_field_id == custom_field_id,
+            *owner_filter(db, custom_field_id, None),
             CustomFieldReferenceValue.is_active.is_(True),
         )
         for i in range(real_keys - 1):
@@ -354,7 +344,7 @@ def remember_reference(
         return
     row = None
     if fuzzy:
-        for cand in db.query(CustomFieldReferenceValue).filter(*_owner_filter(custom_field_id, mark_id)).all():
+        for cand in db.query(CustomFieldReferenceValue).filter(*owner_filter(db, custom_field_id, mark_id)).all():
             stored = [cand.match_value_1, cand.match_value_2, cand.match_value_3, cand.match_value_4]
             if any(q and s and not _fuzzy_similar(q, s) for q, s in zip(slots, stored)):
                 continue
@@ -365,7 +355,7 @@ def remember_reference(
         row = (
             db.query(CustomFieldReferenceValue)
             .filter(
-                *_owner_filter(custom_field_id, mark_id),
+                *owner_filter(db, custom_field_id, mark_id),
                 CustomFieldReferenceValue.match_value_1 == slots[0],
                 CustomFieldReferenceValue.match_value_2 == slots[1],
                 CustomFieldReferenceValue.match_value_3 == slots[2],
@@ -383,7 +373,7 @@ def remember_reference(
         siblings = (
             db.query(CustomFieldReferenceValue)
             .filter(
-                *_owner_filter(custom_field_id, mark_id),
+                *owner_filter(db, custom_field_id, mark_id),
                 CustomFieldReferenceValue.match_value_1 == row.match_value_1,
                 CustomFieldReferenceValue.match_value_2 == row.match_value_2,
                 CustomFieldReferenceValue.match_value_3 == row.match_value_3,
@@ -412,7 +402,7 @@ def remember_reference(
     owner = f"custom field {custom_field_id}" if custom_field_id else f"mark {mark_id}"
     logger.info("reference cache: learned %s -> %r for %s", slots, value, owner)
     db.add(CustomFieldReferenceValue(
-        custom_field_id=custom_field_id, mark_id=mark_id,
+        **owner_values(db, custom_field_id, mark_id),
         match_value_1=slots[0], match_value_2=slots[1],
         match_value_3=slots[2], match_value_4=slots[3],
         resolved_value=value,
@@ -442,7 +432,7 @@ def stage_upload_row(
     row = (
         db.query(CustomFieldReferenceValue)
         .filter(
-            *_owner_filter(custom_field_id, mark_id),
+            *owner_filter(db, custom_field_id, mark_id),
             CustomFieldReferenceValue.match_value_1 == slots[0],
             CustomFieldReferenceValue.match_value_2 == slots[1],
             CustomFieldReferenceValue.match_value_3 == slots[2],
@@ -452,7 +442,7 @@ def stage_upload_row(
     )
     if row is None:
         row = CustomFieldReferenceValue(
-            custom_field_id=custom_field_id, mark_id=mark_id,
+            **owner_values(db, custom_field_id, mark_id),
             match_value_1=slots[0], match_value_2=slots[1],
             match_value_3=slots[2], match_value_4=slots[3],
             resolved_value=value,

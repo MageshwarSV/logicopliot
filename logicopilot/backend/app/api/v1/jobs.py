@@ -6,6 +6,7 @@ import math
 import re
 import shutil
 from datetime import date, datetime, timedelta, timezone
+from app.core.party_master import owner_filter as party_owner_filter, owner_filter_any as party_owner_filter_any
 from app.core.modes import MODES
 from pathlib import Path
 
@@ -5172,7 +5173,7 @@ def _reference_options_payload(db: Session, custom_field_id: str, *, key: str | 
     from app.models.custom_field_reference import CustomFieldReferenceValue
 
     query = db.query(CustomFieldReferenceValue).filter(
-        CustomFieldReferenceValue.custom_field_id == custom_field_id,
+        *party_owner_filter(db, custom_field_id),
         CustomFieldReferenceValue.is_active.is_(True),
     )
     if key and key.strip():
@@ -5338,7 +5339,7 @@ def search_custom_field_reference_values(
             return {"results": []}
     needle = f"%{query}%"
     filters = [
-        CustomFieldReferenceValue.custom_field_id == custom_field_id,
+        *party_owner_filter(db, custom_field_id),
         CustomFieldReferenceValue.resolved_value != "",
         CustomFieldReferenceValue.is_active.is_(True),
     ]
@@ -5434,7 +5435,7 @@ def list_custom_field_reference_countries(
     rows = (
         db.query(CustomFieldReferenceValue.match_value_2)
         .filter(
-            CustomFieldReferenceValue.custom_field_id == custom_field_id,
+            *party_owner_filter(db, custom_field_id),
             CustomFieldReferenceValue.match_value_2 != "",
             CustomFieldReferenceValue.is_active.is_(True),
         )
@@ -15099,7 +15100,7 @@ def list_known_consignees(
         # Names STARTING with what was typed first, then names containing it - two lookups, so
         # an alphabetical cut-off can never push "FLEXTRONICS" behind "AFLEX HOSE".
         for pattern in (esc + "%", "%" + esc + "%"):
-            for (name,) in (db.query(_Ref.resolved_value).filter(_Ref.custom_field_id.in_(party_ids),
+            for (name,) in (db.query(_Ref.resolved_value).filter(*party_owner_filter_any(db, party_ids),
                                                                 _Ref.resolved_value.ilike(pattern))
                             .distinct().order_by(_Ref.resolved_value).limit(limit).all()):
                 if name and name.strip():
@@ -15168,7 +15169,7 @@ def composite_branches(
                                              func.lower(CustomField.label_name) == _BRANCH_LABEL).first()
     branches: dict[str, str] = {}
     if branch_cf is not None:
-        for r in (db.query(Ref.resolved_value).filter(Ref.custom_field_id == branch_cf.id,
+        for r in (db.query(Ref.resolved_value).filter(*party_owner_filter(db, branch_cf.id),
                                                       Ref.match_value_1 == normalize_key(name),
                                                       Ref.is_active.is_(True)).all()):
             if (r.resolved_value or "").strip():

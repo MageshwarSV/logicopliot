@@ -37,6 +37,7 @@ See app/core/skill_library.py.
   POST  /skills/mail/test               send a test mail to yourself
 """
 from __future__ import annotations
+from app.core.party_master import owner_filter_any
 
 from pathlib import Path
 
@@ -679,7 +680,7 @@ def parties(customer_id: str | None = None, q: str = "", template_id: str | None
                     if (c.label_name or "").strip().lower() == ADDRESS_LABEL]
         if addr_ids:
             like = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            qy = db.query(Ref.match_value_1).filter(Ref.custom_field_id.in_(addr_ids), Ref.is_active.is_(True),
+            qy = db.query(Ref.match_value_1).filter(*owner_filter_any(db, addr_ids), Ref.is_active.is_(True),
                                                     Ref.match_value_3 == GSTIN_COUNTRY,
                                                     Ref.match_value_1.ilike(f"%{like}%", escape="\\"))
             if getattr(grp, "importer_requires_gstin", False):
@@ -696,7 +697,7 @@ def parties(customer_id: str | None = None, q: str = "", template_id: str | None
     if not field_ids:
         return {"names": []}
     like = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    rows = (db.query(Ref.resolved_value).filter(Ref.custom_field_id.in_(field_ids), Ref.is_active.is_(True),
+    rows = (db.query(Ref.resolved_value).filter(*owner_filter_any(db, field_ids), Ref.is_active.is_(True),
                                                 Ref.resolved_value.ilike(f"%{like}%", escape="\\"))
             .distinct().limit(200).all())
     names = sorted({(v or "").strip() for (v,) in rows if (v or "").strip()},

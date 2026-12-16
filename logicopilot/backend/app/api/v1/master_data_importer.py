@@ -10,6 +10,9 @@ The job screen resolves the importer through three tables per template, in a cas
   ERP Branch Address                  (name, branch, country)  -> address
 Adding a branch here writes all three, so it becomes pickable on a job. Nothing is deleted from
 here: a branch is made Inactive (see set_active), which hides it from jobs without losing it.
+A tenant whose party_master_scope is "tenant" has ONE list shared by all its templates
+(app/core/party_master.py): every read and write below goes through owner_filter / owner_values,
+and the template list shows a single "All templates (shared list)" entry.
 Editing changes the address and GSTIN, and can rename the record's ERP importer name and/or
 branch (see _rename): the new name and branch become pickable on jobs, the old ones are retired
 only when no other active record uses them. The country stays fixed.
@@ -23,6 +26,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
+from app.core.party_master import owner_filter, owner_values, tenant_scope_on
 from app.core.reference_cache import normalize_key, stage_upload_row
 from app.models.custom_field import CustomField
 from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
@@ -35,6 +39,7 @@ NAME_LABEL = "erp consignee name"
 BRANCH_LABEL = "erp importer address / branch code"
 ADDRESS_LABEL = "erp branch address"
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+SHARED_LIST_NAME = "All templates (shared list)"
 HEADERS = ["Country", "ERP Importer Name", "Branch", "GSTIN", "Branch Address"]
 # Upload columns are found by header name (any order), so the original
 # Organization_Branch_Address_Extract_with_GSTIN.xlsx uploads as it is.
@@ -63,7 +68,7 @@ def _fields(db: Session, user: User, group_id: str) -> dict[str, CustomField]:
 
 
 def _address_row(db: Session, address_field_id: str, row_id: int) -> Ref:
-    row = db.query(Ref).filter(Ref.id == row_id, Ref.custom_field_id == address_field_id).first()
+    row = db.query(Ref).filter(Ref.id == row_id, *owner_filter(db, address_field_id)).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found")
     return row
@@ -95,6 +100,11 @@ def list_templates(db: Session = Depends(get_db), user: User = Depends(require_r
     )
     templates = []
     seen = set()
+    if found and tenant_scope_on(db, user.tenant_id):
+        # One list for the whole tenant (party_master_scope = "tenant"): every template reads the
+        # same rows, so the screen offers a single entry instead of one per template.
+        found = sorted(found, key=lambda f: f[2].lower())[:1]
+        found = [(found[0][0], found[0][1], SHARED_LIST_NAME)]
     for field_id, group_id, group_name in found:
         if group_id in seen:
             continue
@@ -102,7 +112,7 @@ def list_templates(db: Session = Depends(get_db), user: User = Depends(require_r
         has_gstin = func.sum(case((func.coalesce(Ref.gstin, "") != "", 1), else_=0))
         countries = (
             db.query(Ref.match_value_3, func.count(Ref.id), has_gstin)
-            .filter(Ref.custom_field_id == field_id)
+            .filter(*owner_filter(db, field_id))
             .group_by(Ref.match_value_3)
             .order_by(func.count(Ref.id).desc())
             .all()
@@ -129,7 +139,7 @@ def list_rows(
     user: User = Depends(require_role(TENANT_ADMIN)),
 ) -> dict:
     fields = _fields(db, user, group_id)
-    query = db.query(Ref).filter(Ref.custom_field_id == fields["address"].id,
+    query = db.query(Ref).filter(*owner_filter(db, fields["address"].id),
                                  Ref.match_value_3 == normalize_key(country))
     if gstin_only:
         query = query.filter(func.coalesce(Ref.gstin, "") != "")
@@ -198,14 +208,14 @@ def _retire_unused(db: Session, fields: dict, name: str, branch: str, country: s
     ACTIVE address row needs it, and the old name row once no active address row is left for that
     name in that country - the same rule set_active uses. Never deleted."""
     addr_id = fields["address"].id
-    active_addr = db.query(Ref.id).filter(Ref.custom_field_id == addr_id, Ref.match_value_1 == name,
+    active_addr = db.query(Ref.id).filter(*owner_filter(db, addr_id), Ref.match_value_1 == name,
                                           Ref.is_active.is_(True))
     if "branch" in fields and active_addr.filter(Ref.match_value_2 == branch).first() is None:
-        for r in db.query(Ref).filter(Ref.custom_field_id == fields["branch"].id, Ref.match_value_1 == name,
+        for r in db.query(Ref).filter(*owner_filter(db, fields["branch"].id), Ref.match_value_1 == name,
                                       Ref.match_value_2 == branch).all():
             r.is_active = False
     if "name" in fields and active_addr.filter(Ref.match_value_3 == country).first() is None:
-        for r in db.query(Ref).filter(Ref.custom_field_id == fields["name"].id, Ref.match_value_2 == country).all():
+        for r in db.query(Ref).filter(*owner_filter(db, fields["name"].id), Ref.match_value_2 == country).all():
             if r.match_value_1 == name or normalize_key(r.resolved_value) == name:
                 r.is_active = False
 
@@ -221,7 +231,7 @@ def _rename(db: Session, fields: dict, row: Ref, name: str, branch: str) -> None
     old_name, old_branch, country = row.match_value_1, row.match_value_2, row.match_value_3
     if (new_name, new_branch) == (old_name, old_branch):
         return
-    clash = db.query(Ref.id).filter(Ref.custom_field_id == fields["address"].id, Ref.id != row.id,
+    clash = db.query(Ref.id).filter(*owner_filter(db, fields["address"].id), Ref.id != row.id,
                                     Ref.match_value_1 == new_name, Ref.match_value_2 == new_branch,
                                     Ref.match_value_3 == country).first()
     if clash is not None:
@@ -281,17 +291,17 @@ def set_active(group_id: str, row_id: int, payload: ActivePayload, db: Session =
     row.is_active = payload.is_active
     db.flush()
 
-    active_addr = db.query(Ref.id).filter(Ref.custom_field_id == addr_id, Ref.match_value_1 == name,
+    active_addr = db.query(Ref.id).filter(*owner_filter(db, addr_id), Ref.match_value_1 == name,
                                           Ref.is_active.is_(True))
     if "branch" in fields:
-        branch_rows = db.query(Ref).filter(Ref.custom_field_id == fields["branch"].id, Ref.match_value_1 == name,
+        branch_rows = db.query(Ref).filter(*owner_filter(db, fields["branch"].id), Ref.match_value_1 == name,
                                            Ref.match_value_2 == branch)
         if payload.is_active or active_addr.filter(Ref.match_value_2 == branch).first() is None:
             for r in branch_rows.all():
                 r.is_active = payload.is_active
     if "name" in fields:
         if payload.is_active or active_addr.filter(Ref.match_value_3 == country).first() is None:
-            for r in db.query(Ref).filter(Ref.custom_field_id == fields["name"].id, Ref.match_value_2 == country).all():
+            for r in db.query(Ref).filter(*owner_filter(db, fields["name"].id), Ref.match_value_2 == country).all():
                 if r.match_value_1 == name or normalize_key(r.resolved_value) == name:
                     r.is_active = payload.is_active
     db.commit()
@@ -342,7 +352,7 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
     addr_id = fields["address"].id
     existing = {
         (r.match_value_1, r.match_value_2, r.match_value_3): r
-        for r in db.query(Ref).filter(Ref.custom_field_id == addr_id, Ref.match_value_4 == "").all()
+        for r in db.query(Ref).filter(*owner_filter(db, addr_id), Ref.match_value_4 == "").all()
     }
     added = unchanged = gstin_filled = skipped = 0
     conflicts = []
@@ -361,7 +371,7 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
             continue
         row = existing.get(key)
         if row is None:
-            row = Ref(custom_field_id=addr_id, match_value_1=key[0], match_value_2=key[1],
+            row = Ref(**owner_values(db, addr_id), match_value_1=key[0], match_value_2=key[1],
                       match_value_3=key[2], match_value_4="", resolved_value=address, gstin=gstin)
             db.add(row)
             existing[key] = row
@@ -422,7 +432,7 @@ def export(group_id: str, country: str = Query("", max_length=255), gstin_only: 
     only those with a GSTIN - the same rows the screen is listing."""
     fields = _fields(db, user, group_id)
     group = db.get(TemplateGroup, group_id)
-    query = db.query(Ref).filter(Ref.custom_field_id == fields["address"].id)
+    query = db.query(Ref).filter(*owner_filter(db, fields["address"].id))
     if country.strip():
         query = query.filter(Ref.match_value_3 == normalize_key(country))
     if gstin_only:
