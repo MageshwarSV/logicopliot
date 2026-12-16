@@ -126,6 +126,60 @@ def test_a_re_read_auto_erp_job_gets_the_party_format_back(db_session, monkeypat
     assert [d for d, _ in _descriptions(db_session, job, cf)] == ["(CP-1) WIDGET", "GADGET", "(CP-3) BOLT"]
 
 
+def _fake_auto_erp_picker(calls):
+    """Stands in for auto_erp.fill_operator_defaults: fills ERP Consignee Name only when empty."""
+    def fake(db, job, branch=None, items=None):
+        calls.append(job.id)
+        fv = (db.query(JobFieldValue)
+              .filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name == "ERP Consignee Name",
+                      JobFieldValue.row_index.is_(None)).first())
+        if fv is not None and (fv.value or "").strip():
+            return []
+        if fv is None:
+            fv = JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name="ERP Consignee Name")
+            db.add(fv)
+        fv.extracted_value = "ACME IMPORTS PRIVATE LIMITED"
+        db.flush()
+        return ["ERP Consignee Name = ACME IMPORTS PRIVATE LIMITED"]
+    return fake
+
+
+def test_a_re_read_empties_auto_erps_pick_and_it_is_picked_again(db_session, monkeypatch):
+    """MAA/AI/38302: Auto ERP's importer pick is a READING, not a correction, so the re-read after
+    the ERP entry left it empty - and the 93 lines bare. The pick is made again, the same way, and
+    the lines take the importer's format."""
+    from app.api.v1.jobs import _suggest_importer_for_review
+    from app.core import auto_erp, importer_suggest
+
+    tenant, job, cf = _job_with_lines(db_session)
+    job.auto_erp_submitted = True
+    db_session.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name="ERP Consignee Name",
+                                 extracted_value=""))        # what the re-read left
+    db_session.commit()
+    picked, suggested = [], []
+    monkeypatch.setattr(auto_erp, "fill_operator_defaults", _fake_auto_erp_picker(picked))
+    monkeypatch.setattr(importer_suggest, "safe_suggest_importer", lambda db, j: suggested.append(j.id))
+
+    _suggest_importer_for_review(db_session, job)
+
+    assert picked == [job.id] and suggested == []
+    assert [d for d, _ in _descriptions(db_session, job, cf)] == ["(CP-1) WIDGET", "GADGET", "(CP-3) BOLT"]
+
+
+def test_a_job_auto_erp_did_not_send_still_gets_the_suggestion(db_session, monkeypatch):
+    from app.api.v1.jobs import _suggest_importer_for_review
+    from app.core import auto_erp, importer_suggest
+
+    tenant, job, cf = _job_with_lines(db_session)
+    picked, suggested = [], []
+    monkeypatch.setattr(auto_erp, "fill_operator_defaults", _fake_auto_erp_picker(picked))
+    monkeypatch.setattr(importer_suggest, "safe_suggest_importer", lambda db, j: suggested.append(j.id))
+
+    _suggest_importer_for_review(db_session, job)
+
+    assert picked == [] and suggested == [job.id]
+
+
 def test_a_job_not_waiting_for_review_is_left_alone(db_session, monkeypatch):
     from app.api.v1.jobs import _suggest_importer_for_review
     from app.core import importer_suggest

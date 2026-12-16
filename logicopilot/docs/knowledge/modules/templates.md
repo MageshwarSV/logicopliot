@@ -144,6 +144,13 @@ Combined Description with the format of the new pick straight away (a bill enter
 branch and moved to the right one takes that branch's format); a line someone typed by hand keeps
 its text.
 
+**Re-read of a job Auto ERP has sent (2026-12-16).** Auto ERP's own picks (ERP importer, its
+branch, the quotation) are saved as the job's reading, so a Re-run empties them. When the re-read
+ends, the empty ones are picked again the same way Auto ERP picked them, and the Combined
+Description then takes that importer's format again. A pick someone made by hand is kept. Before
+this, MAA/AI/38302 went to the ERP with the Flextronics format and was then re-read: the job
+screen showed no importer and the bare invoice description on every line.
+
 **Settings > Combined Descriptions (2026-12-14).** Every saved format of the company in one list:
 importer / exporter (with its Shipment Type and branch under the name), the format (each piece and
 the text between), a **Sample** - the format on the first product line of that party's latest job
