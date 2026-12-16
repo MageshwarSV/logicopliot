@@ -58,6 +58,7 @@ import { SettingsPage } from "../pages/super-admin/SettingsPage";
 import { EmailPullerPage } from "../pages/super-admin/EmailPullerPage";
 import { MailIntakePage } from "../pages/super-admin/MailIntakePage";
 import { OocCopiesPage } from "../pages/super-admin/OocCopiesPage";
+import { OocForwardingPage } from "../pages/tenant-admin/OocForwardingPage";
 import { ErpRegisterPage } from "../pages/super-admin/ErpRegisterPage";
 import { FilterPagesPage } from "../pages/super-admin/FilterPagesPage";
 import { DocumentProcessingPage } from "../pages/super-admin/DocumentProcessingPage";
@@ -301,6 +302,14 @@ export function AppRoutes() {
       {/* Fixed value skills moved to the Skills portal / Skill Studio (13 Dec 2026) */}
       <Route path="/tenant-admin/master-data/fixed-value-skills" element={<Navigate to="/my-skills/fixed" replace />} />
       <Route path="/super-admin/fixed-value-skills" element={<Navigate to="/skills/fixed" replace />} />
+      <Route
+        path="/tenant-admin/ooc-forwarding"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+            <OocForwardingPage />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/tenant-admin/master-data/customs-tariff"
         element={
