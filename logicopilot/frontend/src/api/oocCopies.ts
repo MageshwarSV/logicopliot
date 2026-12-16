@@ -112,9 +112,11 @@ export interface OocSendLogRow {
   message_id: string; ok: boolean; error: string; ooc_copy_id: string; sent_at: string;
 }
 export interface OocSendLog { total: number; page: number; page_size: number; summary: { live: number; test: number; failed: number }; rows: OocSendLogRow[] }
-export async function getSendLog(mailboxId: string, opts: { kind?: string; result?: string; q?: string; dateFrom?: string; page: number; pageSize: number }): Promise<OocSendLog> {
-  const { data } = await apiClient.get<OocSendLog>(`/ooc-copies/mailboxes/${mailboxId}/send-log`, {
-    params: { kind: opts.kind || undefined, result: opts.result || undefined, q: opts.q || undefined,
+/** The Sent log of one mailbox (Super Admin), or of all one customer's mailboxes ({ tenantId }: Tenant Admin too). */
+export async function getSendLog(source: string | { tenantId: string }, opts: { kind?: string; result?: string; q?: string; dateFrom?: string; page: number; pageSize: number }): Promise<OocSendLog> {
+  const url = typeof source === "string" ? `/ooc-copies/mailboxes/${source}/send-log` : "/ooc-copies/send-log";
+  const { data } = await apiClient.get<OocSendLog>(url, {
+    params: { tenant_id: typeof source === "string" ? undefined : source.tenantId, kind: opts.kind || undefined, result: opts.result || undefined, q: opts.q || undefined,
               date_from: opts.dateFrom || undefined, page: opts.page, page_size: opts.pageSize },
   });
   return data;
