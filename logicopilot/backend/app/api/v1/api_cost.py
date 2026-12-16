@@ -1,4 +1,4 @@
-"""Super Admin -> API Cost & Usage. Reads the daily records; Retry / backfill re-collects days.
+"""Super Admin -> API Cost & Usage, and Finance -> AI Cost (the same screen; Finance can do all of it). Reads the daily records; Retry / backfill re-collects days.
 See app.core.api_cost."""
 from __future__ import annotations
 
@@ -12,26 +12,26 @@ from sqlalchemy.orm import Session
 
 from app.core import api_cost
 from app.core.deps import get_db, require_role
-from app.models.user import SUPER_ADMIN, User
+from app.models.user import SAAS_FINANCE, SUPER_ADMIN, User
 
 router = APIRouter(prefix="/api-cost", tags=["api-cost"])
 
 
 @router.get("/daily")
 def api_cost_daily(month: str, db: Session = Depends(get_db),
-                   _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+                   _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
     if not re.fullmatch(r"\d{4}-\d{2}", month):
         raise HTTPException(status_code=400, detail="month must be YYYY-MM")
     return api_cost.daily(db, month)
 
 
 @router.get("/monthly")
-def api_cost_monthly(db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+def api_cost_monthly(db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
     return api_cost.monthly(db)
 
 
 @router.get("/day/{day}")
-def api_cost_day(day: date, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+def api_cost_day(day: date, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
     return api_cost.day_detail(db, day)
 
 
@@ -41,7 +41,7 @@ class RunBody(BaseModel):
 
 
 @router.post("/run")
-def api_cost_run(body: RunBody, user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+def api_cost_run(body: RunBody, user: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
     """Retry one day or backfill a range - runs in the background; the screen refreshes."""
     end = body.date_to or body.date_from
     if end < body.date_from:
@@ -61,7 +61,7 @@ class LiveBody(BaseModel):
 
 @router.post("/live")
 def api_cost_live(body: LiveBody, db: Session = Depends(get_db),
-                  user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+                  user: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
     """Fetch OpenAI's real cost for these days NOW (Admin API key, same calls as the live tab),
     save them as daily records, and return them with the pages billed. No schedule needed."""
     from app.core.openai_admin import OpenAIAdminAPIError
