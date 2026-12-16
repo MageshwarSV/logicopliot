@@ -209,6 +209,14 @@ def update_tenant(
             tenant.billing_state_code = code.zfill(2)[:2] if code else None
             tenant.billing_state_name = GST_STATES.get(tenant.billing_state_code or "") or None
 
+    if "party_master_scope" in sent and payload.party_master_scope:
+        if user.role != SUPER_ADMIN:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Only the SaaS Admin can change where the importer master is kept.")
+        # Switching does not move or delete any row: "template" reads each template's own rows
+        # (as always), "tenant" reads the tenant's shared rows (app/core/party_master.py).
+        tenant.party_master_scope = payload.party_master_scope
+
     if payload.allowed_modes is not None:
         allowed_modes = sorted(set(payload.allowed_modes)) if payload.allowed_modes else None
         bad = [m for m in (allowed_modes or []) if m not in MODES]

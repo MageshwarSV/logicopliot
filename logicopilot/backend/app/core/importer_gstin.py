@@ -22,6 +22,7 @@ Every other country is untouched: a foreign company has no Indian GSTIN to wait 
 Only the lists a person picks from are narrowed. A value already saved on a job is left as it
 is, and the automatic match made while a document is read is not changed by this.
 """
+from app.core.party_master import owner_filter
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -67,7 +68,7 @@ def names_with_gstin(db: Session, address_field_id: str):
     """Subquery: every Indian importer name with at least one active branch that has a GSTIN."""
     return (
         db.query(Ref.match_value_1)
-        .filter(Ref.custom_field_id == address_field_id, Ref.match_value_3 == GSTIN_COUNTRY,
+        .filter(*owner_filter(db, address_field_id), Ref.match_value_3 == GSTIN_COUNTRY,
                 Ref.is_active.is_(True), _has_gstin())
         .distinct()
     )
@@ -77,7 +78,7 @@ def branches_with_gstin(db: Session, address_field_id: str, name: str) -> set[st
     """The Indian branches of one importer that have a GSTIN, as normalised branch keys."""
     rows = (
         db.query(Ref.match_value_2)
-        .filter(Ref.custom_field_id == address_field_id, Ref.match_value_1 == normalize_key(name),
+        .filter(*owner_filter(db, address_field_id), Ref.match_value_1 == normalize_key(name),
                 Ref.match_value_3 == GSTIN_COUNTRY, Ref.is_active.is_(True), _has_gstin())
         .all()
     )

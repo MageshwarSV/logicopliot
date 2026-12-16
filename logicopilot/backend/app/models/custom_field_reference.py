@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint, true
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -17,7 +17,7 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
       field's own extracted value IS the key - a single slot (match_value_1), nothing derived.
       A match replaces the extraction with the stored value; no match returns empty.
 
-    Owned by exactly ONE of custom_field_id / mark_id (see the check constraint) - the same
+    Owned by exactly ONE of custom_field_id / mark_id / owner_tenant_id (see the check constraint) - the same
     part code can mean a different thing to a different field, so a row only ever answers for
     the one field it was learned against. Matching is exact on normalised text, never fuzzy -
     the same rule material_master.py uses for the sheet the lookup case backs up, because a
@@ -30,9 +30,16 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
             name="uq_custom_field_reference_values_key",
         ),
         CheckConstraint(
-            "(custom_field_id IS NOT NULL AND mark_id IS NULL) OR "
-            "(custom_field_id IS NULL AND mark_id IS NOT NULL)",
+            "(custom_field_id IS NOT NULL AND mark_id IS NULL AND owner_tenant_id IS NULL) OR "
+            "(custom_field_id IS NULL AND mark_id IS NOT NULL AND owner_tenant_id IS NULL) OR "
+            "(custom_field_id IS NULL AND mark_id IS NULL AND owner_tenant_id IS NOT NULL AND party_kind IS NOT NULL)",
             name="ck_custom_field_reference_values_one_owner",
+        ),
+        Index(
+            "uq_custom_field_reference_values_tenant_key",
+            "owner_tenant_id", "party_kind", "match_value_1", "match_value_2", "match_value_3", "match_value_4",
+            unique=True, postgresql_where=text("owner_tenant_id IS NOT NULL"),
+            sqlite_where=text("owner_tenant_id IS NOT NULL"),
         ),
     )
 
@@ -47,6 +54,15 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
     mark_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("field_marks.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    # Third owner (2026-12-16): the TENANT, for a tenant whose party_master_scope is "tenant" -
+    # one importer / exporter master shared by all its templates instead of a copy per template.
+    # party_kind says which of the three cascade tables the row belongs to: "name" (ERP Consignee
+    # Name), "branch" (ERP Importer Address / Branch Code) or "address" (ERP Branch Address).
+    # Who owns a row is decided in one place: app/core/party_master.py.
+    owner_tenant_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    party_kind: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     match_value_1: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     match_value_2: Mapped[str] = mapped_column(String(255), nullable=False, default="")

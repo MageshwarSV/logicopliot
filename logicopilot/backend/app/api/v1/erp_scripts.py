@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.party_master import owner_filter
 from app.core.browser import VIEWPORT, manager, play_steps
 from app.core.llm import ai_choose_action, suggest_field_mapping
 from app.core.deps import get_db, require_role
@@ -514,7 +515,7 @@ def _sample_for_label(db: Session, script: ErpScript, label: str) -> tuple[str, 
             # to this year's real ones).
             row = (
                 db.query(CustomFieldReferenceValue)
-                .filter(CustomFieldReferenceValue.custom_field_id == cf.id,
+                .filter(*owner_filter(db, cf.id),
                         CustomFieldReferenceValue.resolved_value.isnot(None),
                         CustomFieldReferenceValue.is_active.is_(True))
                 .order_by(CustomFieldReferenceValue.id.desc())

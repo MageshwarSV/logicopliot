@@ -10,7 +10,8 @@ const label = "block text-sm font-medium text-slate-700 dark:text-slate-200";
 
 /** Super Admin > Tenants > Edit tenant: the name, head office city, and the address and state.
  *  The address and state are the same ones printed on the customer's tax invoice (SaaS Finance
- *  edits them too), so there is only ever one value. */
+ *  edits them too), so there is only ever one value. Also where the tenant's importer / exporter
+ *  master lives: one list for the tenant, or one per template (backend app/core/party_master.py). */
 export function EditTenantModal({ tenant, onClose, onSaved }: {
   tenant: Tenant | null; onClose: () => void; onSaved: (t: Tenant) => void;
 }) {
@@ -18,6 +19,7 @@ export function EditTenantModal({ tenant, onClose, onSaved }: {
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
   const [address, setAddress] = useState("");
+  const [partyScope, setPartyScope] = useState<"template" | "tenant">("template");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -27,6 +29,7 @@ export function EditTenantModal({ tenant, onClose, onSaved }: {
     setCity(tenant.hq_city ?? "");
     setState(tenant.billing_state_code ?? "");
     setAddress(tenant.billing_address ?? "");
+    setPartyScope(tenant.party_master_scope === "tenant" ? "tenant" : "template");
     setError(null);
   }, [tenant]);
 
@@ -38,6 +41,7 @@ export function EditTenantModal({ tenant, onClose, onSaved }: {
     try {
       const saved = await tenantsApi.updateTenant(tenant.id, {
         name: name.trim(), hq_city: city.trim(), billing_state_code: state, billing_address: address.trim(),
+        party_master_scope: partyScope,
       });
       onSaved(saved);
     } catch (err) {
@@ -68,6 +72,15 @@ export function EditTenantModal({ tenant, onClose, onSaved }: {
           <textarea className={`${field} min-h-[88px]`} value={address} placeholder="Door no, street, area, city - PIN"
             onChange={(e) => setAddress(e.target.value)} />
           <span className="mt-1 block text-xs font-normal text-slate-500">The address and state are also printed on this customer&apos;s tax invoice.</span>
+        </label>
+        <label className={label}>Importer / exporter master
+          <select className={field} value={partyScope} onChange={(e) => setPartyScope(e.target.value as "template" | "tenant")}>
+            <option value="tenant">One list for the whole tenant</option>
+            <option value="template">A separate list per template</option>
+          </select>
+          <span className="mt-1 block text-xs font-normal text-slate-500">
+            One list: every template uses the same ERP Master Data - Importer list. Switching keeps every row; it only changes which list jobs read.
+          </span>
         </label>
         {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">

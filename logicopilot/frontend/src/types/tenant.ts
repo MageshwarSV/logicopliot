@@ -22,6 +22,8 @@ export interface Tenant {
   print_allowed?: boolean;
   /** Head office city and the address / state (the same ones the tax invoice prints). */
   hq_city?: string | null;
+  /** Where the importer / exporter master lives: one list per template, or one for the tenant. */
+  party_master_scope?: "template" | "tenant";
   billing_state_name?: string | null;
   billing_state_code?: string | null;
   billing_address?: string | null;

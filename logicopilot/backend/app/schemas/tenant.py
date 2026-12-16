@@ -41,6 +41,9 @@ class TenantUpdate(BaseModel):
     hq_city: str | None = None
     billing_address: str | None = None
     billing_state_code: str | None = None
+    # Super Admin only: "template" (importer master kept per template - today's default) or
+    # "tenant" (one importer master shared by all the tenant's templates; app/core/party_master.py).
+    party_master_scope: str | None = Field(default=None, pattern="^(template|tenant)$")
 
 
 class TenantOut(BaseModel):
@@ -62,6 +65,7 @@ class TenantOut(BaseModel):
     billing_state_name: str | None = None
     billing_state_code: str | None = None
     billing_address: str | None = None
+    party_master_scope: str = "template"
     # Shown under the name on the Tenants screen ("Created: 02-Dec-2026").
     created_at: datetime | None = None
 

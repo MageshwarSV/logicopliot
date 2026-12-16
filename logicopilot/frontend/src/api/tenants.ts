@@ -43,6 +43,7 @@ export async function updateTenant(
     hq_city?: string;
     billing_address?: string;
     billing_state_code?: string;
+    party_master_scope?: "template" | "tenant";
   },
 ): Promise<Tenant> {
   const response = await apiClient.patch<Tenant>(`/tenants/${tenantId}`, payload);

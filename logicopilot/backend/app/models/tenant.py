@@ -94,5 +94,11 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Head office city, shown under the tenant's name on the Super Admin Tenants screen (the state
     # shown there is billing_state_name, the same one the tax invoice uses).
     hq_city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Where this tenant's importer / exporter master (ERP Master Data - Importer) lives:
+    # "template" = one copy per template (the original design, kept for existing tenants until
+    # they are moved); "tenant" = ONE list for the whole tenant, shared by every template
+    # (app/core/party_master.py). Set by the SaaS Admin.
+    party_master_scope: Mapped[str] = mapped_column(String(10), nullable=False, default="template",
+                                                    server_default="template")
 
     users: Mapped[list["User"]] = relationship(back_populates="tenant")
