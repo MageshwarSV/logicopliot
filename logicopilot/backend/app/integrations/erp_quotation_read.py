@@ -72,15 +72,28 @@ cap => { const el = [...document.querySelectorAll('a, input[type=button], input[
   el.click(); return how || '(clicked)'; }
 """
 
-# The edit panel: the text box in the row labelled "Name", and the CHOSEN text of the drop-down in the row
-# labelled "Address" (only rows that hold a box / drop-down - the grid's header "Name" has none).
+# The edit panel: the text box beside the label "Name", and the CHOSEN text of the drop-down beside the
+# label "Address" (Live IMPEX 16 Dec 2026: Name "NOKIA SOLUTIONS AND NETWORKS INDIA P...", Address
+# "ORAGADAM (8)"). The label is looked for as a cell / span / label of exactly that text, and the box in the
+# same row or up to three levels above it; a header cell (TH) never counts. Answers null when neither is
+# found, so the next frame of the job window is tried (the Entity panel is not in the first frame).
 READ_FORM_JS = r"""
-() => { const rowOf = label => [...document.querySelectorAll('tr')].find(r => r.offsetParent !== null
-          && [...r.cells].some(c => (c.innerText || '').trim() === label)
-          && r.querySelector(label === 'Address' ? 'select' : 'input[type=text], input:not([type])'));
-  const n = rowOf('Name'), a = rowOf('Address');
-  const box = n && n.querySelector('input[type=text], input:not([type])');
-  const sel = a && a.querySelector('select');
+() => { const vis = e => e && e.offsetParent !== null;
+  const near = (label, sel) => {
+    for (const el of document.querySelectorAll('td, span, label, div, font, b')) {
+      if (!vis(el) || (el.innerText || '').trim() !== label) continue;
+      if (el.tagName === 'DIV' && el.querySelector('input, select')) continue;
+      let p = el;
+      for (let i = 0; i < 3 && p; i++) {
+        p = p.parentElement;
+        if (!p || p.tagName === 'TABLE' && p.querySelector('th')) break;
+        const f = [...p.querySelectorAll(sel)].find(vis);
+        if (f) return f;
+      }
+    }
+    return null; };
+  const box = near('Name', 'input[type=text], input:not([type])'), sel = near('Address', 'select');
+  if (!box && !sel) return null;
   const opt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
   return {name: box ? (box.value || '').trim() : null,
           branch: opt ? (opt.text || '').trim() : null,
