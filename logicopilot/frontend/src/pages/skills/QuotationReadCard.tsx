@@ -1,4 +1,4 @@
-/** Skill Studio > ERP job register > Quotation read robot (OOC Copy Automation): per customer, on / off, the
+/** Super Admin > ERP & Integrations > ERP Job Register > Quotation read robot (OOC Copy Automation): per customer, on / off, the
  *  queue of import jobs still without their ERP quotation name + branch, "Read quotation now" and the last
  *  runs. The robot uses the spare read-only login, never Save; off by default. */
 import { useEffect, useState } from "react";

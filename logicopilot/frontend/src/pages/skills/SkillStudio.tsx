@@ -7,7 +7,6 @@
  *  First version: capture and store only - nothing in the job pipeline reads these rules yet. */
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { ErpRegister } from "./ErpRegister";
 import * as api from "../../api/skills";
 import * as myApi from "../../api/mySkills";
 import { CustomerRequests } from "./CustomerRequests";
@@ -57,7 +56,7 @@ function condText(c: Condition) {
 
 /** Skill Studio's own menu (2026-12-04): everything about teaching, learning and applying skills, in
  *  groups. Each view has its own address under /skills, so a link or a refresh lands on the same page. */
-type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "register" | "switches" | "skill" | "customers" | "fixed";
+type View = "overview" | "teach" | "review" | "requests" | "all" | "library" | "apply" | "switches" | "skill" | "customers" | "fixed";
 /** All skills, one page per level (2026-12-04) - the same five levels as the tiles; inside a page,
  *  the kind (created / Cargora-learned / built-in) and the status are filters. */
 type Category = SkillLevel;
@@ -82,7 +81,6 @@ const NAV: { group: string; items: { view: View; label: string; icon: string; su
   ] },
   // Learning from the ERP (night runs, What changed, screen-only work, ERP screen map) was removed on
   // 13 Dec 2026: skills are learnt from the checklist comparisons only (Skills from Checklists).
-  { group: "ERP", items: [{ view: "register", label: "ERP job register", icon: "📋" }] },
   { group: "Settings", items: [{ view: "customers", label: "Customer access", icon: "🏢" }, { view: "switches", label: "Switches", icon: "⚙️" }] },
 ];
 const VIEWS = new Set<string>([...NAV.flatMap((g) => g.items.map((i) => i.view)), "skill"]);
@@ -175,7 +173,6 @@ export function SkillStudioPage() {
           {view === "library" && <LibraryOverview sets={sets} onPick={pick} />}
           {view === "apply" && <ApplyToJobs />}
           {view === "requests" && <CustomerRequests onChanged={changed} />}
-          {view === "register" && <ErpRegister />}
           {view === "switches" && <ApplyPanel />}
           {view === "customers" && <CustomerAccess />}
           {view === "fixed" && <FixedValueSkillsView frame={panelFrame} />}

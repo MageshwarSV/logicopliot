@@ -1,4 +1,4 @@
-/** Skill Studio > ERP job register: every job in the customer's ERP (from Live IMPEX's Pending Jobs /
+/** Super Admin > ERP & Integrations > ERP Job Register (was Skill Studio until 16 Dec 2026): every job in the customer's ERP (from Live IMPEX's Pending Jobs /
  *  Completed Jobs reports) against the jobs Cargora created - the gap is the work still made by hand.
  *  Filled today by uploading the reports' Excel export; the learning robot will fill it later. */
 import { Fragment, useEffect, useState } from "react";
