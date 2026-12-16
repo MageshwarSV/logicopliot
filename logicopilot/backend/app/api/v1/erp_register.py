@@ -3,6 +3,7 @@
   POST /erp-register/upload    a Live IMPEX Pending Jobs / Completed Jobs report export -> the register
   GET  /erp-register/summary   jobs in the ERP vs created by Cargora, by shipment type and branch, the gap
   GET  /erp-register/tenants   customers that have register rows (the page's customer picker)
+  GET  /erp-register/jobs      every register row with every column, a page at a time (search + filters)
 
 Nothing here reaches the ERP; see app/core/erp_job_register.py.
 """
@@ -60,6 +61,61 @@ def summary(tenant_id: str, date_from: date | None = None, date_to: date | None 
     if hi < lo:
         raise HTTPException(status_code=400, detail="'From' must be before 'to'.")
     return {**reg.summary(db, tenant_id, lo, hi), "latest": (reg.latest_day(db, tenant_id) or lo).isoformat()}
+
+
+# Columns the jobs table never shows (internal ids)
+_HIDDEN = {"id", "tenant_id"}
+# The order the jobs table shows first; every other column of the table follows, so a new column shows itself
+_FIRST = ["erp_job_no", "job_date", "branch", "stream", "party_name", "party_branch", "customer", "customer_branch",
+          "be_sb_no", "be_sb_date", "quotation", "quotation_branch", "quotation_branch_sno", "quotation_no",
+          "report", "pending_for"]
+_SEARCHED = ["erp_job_no", "party_name", "be_sb_no", "quotation", "customer", "invoice_no", "mbl_no", "hbl_no"]
+
+
+def _label(key: str) -> str:
+    return {"erp_job_no": "ERP job no", "be_sb_no": "BE / SB no", "be_sb_date": "BE / SB date",
+            "quotation": "Quotation name", "quotation_branch_sno": "Quotation branch no",
+            "mbl_no": "MBL no", "hbl_no": "HBL no", "cargora_job_id": "Cargora job"}.get(
+        key, key.replace("_", " ").capitalize())
+
+
+@router.get("/jobs")
+def jobs(tenant_id: str, page: int = 1, page_size: int = 50, q: str = "", report: str = "", branch: str = "",
+         quotation: str = "", db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Every register row of the customer with every column, newest job first, `page_size` (10-200) a page.
+    q: part of the job no / party / BE / quotation / customer / invoice / MBL / HBL. report: pending |
+    completed. quotation: has | missing (import jobs with a BE and no quotation name + branch yet)."""
+    from sqlalchemy import or_
+
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    if db.get(Tenant, tenant_id) is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    page, page_size = max(page, 1), min(max(page_size, 10), 200)
+    query = db.query(R).filter(R.tenant_id == tenant_id)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(*[getattr(R, c).ilike(like) for c in _SEARCHED]))
+    if report:
+        query = query.filter(R.report == report)
+    if branch:
+        query = query.filter(R.branch == branch)
+    if quotation == "has":
+        query = query.filter(R.quotation != "", R.quotation_branch != "")
+    elif quotation == "missing":
+        query = query.filter(R.job_type == "Import", R.be_sb_no != "", or_(R.quotation == "", R.quotation_branch == ""))
+    total = query.count()
+    rows = query.order_by(R.job_date.desc().nullslast(), R.erp_job_no.desc()) \
+        .offset((page - 1) * page_size).limit(page_size).all()
+    keys = [c.name for c in R.__table__.columns if c.name not in _HIDDEN]
+    keys = [k for k in _FIRST if k in keys] + [k for k in keys if k not in _FIRST]
+
+    def val(v):
+        return v.isoformat() if hasattr(v, "isoformat") else v
+    branches = [b for (b,) in db.query(R.branch).filter(R.tenant_id == tenant_id).distinct().order_by(R.branch) if b]
+    return {"total": total, "page": page, "page_size": page_size, "branches": branches,
+            "columns": [{"key": k, "label": _label(k)} for k in keys],
+            "rows": [{"id": r.id, **{k: val(getattr(r, k)) for k in keys}} for r in rows]}
 
 
 @router.get("/tenants")

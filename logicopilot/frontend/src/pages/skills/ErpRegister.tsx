@@ -6,6 +6,7 @@ import * as api from "../../api/erpRegister";
 import { apiError } from "../../api/onboardingTemplate";
 import { DATE_PRESETS, presetRange } from "../../utils/dateRanges";
 import { QuotationReadCard } from "./QuotationReadCard";
+import { RegisterJobsTable } from "./RegisterJobsTable";
 
 const field = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:border-brand-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900";
 const pctTone = (p: number) => (p >= 70 ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
@@ -233,6 +234,7 @@ export function ErpRegister() {
           )}
         </>
       )}
+      {tenant && <RegisterJobsTable tenantId={tenant} />}
     </section>
   );
 }
