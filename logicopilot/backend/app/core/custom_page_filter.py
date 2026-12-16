@@ -49,9 +49,12 @@ def classify_custom_page(text: str, reference_texts: list[str]) -> tuple[bool, s
 
 def filter_pages_with_custom(
     pages: list[str], reference_texts: list[str], document_name: str = "document",
+    also_drop: set[int] | None = None,
 ) -> tuple[list[str], list[int]]:
     """Drop a page when EITHER page_filter's hardcoded carrier-terms rule OR a Super-Admin
     custom filter page matches it. Same return contract, same never-drop-everything safety
-    net as page_filter.filter_pages (reused, not reimplemented)."""
+    net as page_filter.filter_pages (reused, not reimplemented).
+
+    `also_drop` is passed straight through - see filter_pages' own docstring."""
     classifier = (lambda t: classify_custom_page(t, reference_texts)) if reference_texts else None
-    return filter_pages(pages, document_name, extra_classifier=classifier)
+    return filter_pages(pages, document_name, extra_classifier=classifier, also_drop=also_drop)

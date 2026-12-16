@@ -163,6 +163,107 @@ def classify_page(text: str) -> tuple[bool, str]:
     return False, ""
 
 
+# --- An ANNEXURE that reprints an invoice already in the same file ------------------------
+#
+# Caterpillar India's sea-export invoices (4S - Sea Export, consignee PERKINS ENGINES) arrive
+# as ONE pdf holding two documents: the Tax Invoice, then "Annexure to Invoice No. <number>" /
+# "India Regulatory Information", which prints THE SAME line items over again - same serial
+# numbers, same order, same HSN - with the amounts in INR instead of USD.
+#
+# Found on JOB-107320 (production, 15 Dec 2026). Invoice 770010324 is 23 pages: 17 of invoice
+# and 6 of annexure, 132 real products. Reading both gave 263 products (132 + 131, one pair
+# merged), and BOTH of the HSN faults the operator reported came out of that:
+#
+#   * the annexure copies carry a scrambled HSN - 92 of the 131 duplicates disagree with the
+#     document. On the invoice each item is anchored by its own "Customer PO :PDxxxxx" line
+#     and the description is one line; on the annexure there is no anchor and the description
+#     WRAPS ("CUP-RLR" / "BRG"), so the row reader loses its place and the HSN column slides
+#     onto the neighbouring row. 8T1580 reads 84829900 from the invoice (correct, printed on
+#     both pages 7 and 20) and 73269099 from the annexure.
+#   * rows 83-102 and 123-132 of the invoice copy lost their HSN altogether and fell back to
+#     a uniform 87089900 - whole page-batches crowded out by a read twice the size it needed
+#     to be. 4498810 is 73181500 in the document, 3053430 is 39235090.
+#
+# The annexure holds no field the invoice does not. Dropping it removes the duplicate rows
+# outright and cuts a quarter of the reading.
+#
+# TWO guards keep this off every other document, because an annexure that is the ONLY copy of
+# its items must still be read in full:
+#
+#   1. the invoice number named in the heading must ALREADY appear on an earlier page of the
+#      same file. A standalone annexure, or one filed ahead of its invoice, is never touched.
+#   2. only pages from the heading onwards that no longer show the file's own first-page
+#      heading are taken with it - a second invoice appended after an annexure ends the block.
+#
+# Measured on all four invoices of JOB-107320 (770010323/4/5/6). Every invoice page repeats
+# the same first three lines as page 1 ("PAN No" / "CIN No" / "GSTIN No"); no annexure page
+# does ("Annexure to Invoice No. ...", "SI.No Material No", "HSN Code"). The separation is
+# total - there is no page in between - and 770010323, which carries no annexure at all, is
+# left entirely alone.
+_ANNEXURE_TITLE = re.compile(
+    r"annexure\s+(?:to|of)\s+(?:the\s+)?(?:tax\s+)?invoice"
+    r"\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9/\-]{3,})",
+    re.IGNORECASE,
+)
+#: How far into a page to look for that heading, and how many lines identify a page's face.
+_ANNEXURE_SCAN_LINES = 4
+_FACE_LINES = 3
+
+
+def _face(body: str) -> list[str]:
+    """The first few non-blank lines - what a page looks like at a glance."""
+    return [ln.strip() for ln in body.splitlines() if ln.strip()][:_FACE_LINES]
+
+
+def repeated_annexure_pages(pages: list[str]) -> dict[int, str]:
+    """{1-based page: why} for annexure pages that reprint an invoice already in this file.
+
+    Returns {} - touching nothing - unless both guards in the note above are satisfied.
+    """
+    if len(pages) < 2:
+        return {}
+    bodies = [_normalise(p or "") for p in pages]
+    face = _face(bodies[0])
+    if not face:
+        return {}
+    out: dict[int, str] = {}
+    i = 0
+    while i < len(bodies):
+        match = None
+        for line in [ln.strip() for ln in bodies[i].splitlines() if ln.strip()][:_ANNEXURE_SCAN_LINES]:
+            match = _ANNEXURE_TITLE.search(line)
+            if match:
+                break
+        if not match:
+            i += 1
+            continue
+        number = match.group(1).strip().rstrip(".,;:")
+        # GUARD 1 - only ever a REPEAT. The invoice it annexes must be in this file already.
+        if not any(number in b for b in bodies[:i]):
+            i += 1
+            continue
+        out[i + 1] = f"annexure: reprints invoice {number}, already on an earlier page"
+        # GUARD 2 - the continuation pages carry no heading of their own, so they are taken by
+        # position: onwards until the file shows its own first-page face again. An EMPTY page
+        # ends the block too, since a page whose OCR came back blank cannot be judged and
+        # reading an annexure twice is the lesser harm.
+        j = i + 1
+        while j < len(bodies) and bodies[j].strip() and _face(bodies[j]) != face:
+            out[j + 1] = f"annexure: continues the annexure to invoice {number}"
+            j += 1
+        i = j
+    # Safety net, same spirit as filter_pages' own: an annexure is a TAIL, never the bulk of
+    # the file. The five real documents this was measured on drop 26-33% of their pages
+    # (6 of 23, 4 of 14, 1 of 3 three times). Anything past half means the block ran away -
+    # an annexure heading in the middle of a file whose later pages do not show its own first
+    # page's face - and reading a duplicate is far cheaper than losing a real page.
+    if len(out) * 2 > len(bodies):
+        logger.warning(
+            "annexure rule stood down: it wanted %d of %d pages, more than half", len(out), len(bodies))
+        return {}
+    return out
+
+
 # Below this many characters a shared prefix is not worth acting on - too short to be
 # confident it is really the same reprinted header rather than two pages starting the same
 # way by coincidence ("Page 2 of 2").
@@ -214,6 +315,7 @@ def filter_pages(
     pages: list[str],
     document_name: str = "document",
     extra_classifier: Callable[[str], tuple[bool, str]] | None = None,
+    also_drop: set[int] | None = None,
 ) -> tuple[list[str], list[int]]:
     """Split a document's per-page OCR into (pages to use, 1-based page numbers dropped).
 
@@ -221,6 +323,14 @@ def filter_pages(
     flag - e.g. the Super Admin's content-match custom filter pages (app/core/
     custom_page_filter.py). It shares this function's own safety net (never drop every
     page) instead of each caller reimplementing one.
+
+    `also_drop` is 1-based page numbers the CALLER has already decided against, judged with
+    knowledge this function does not have. repeated_annexure_pages below is the only user:
+    whether a page is a reprint depends on the whole file, not on the page, so it cannot be
+    an `extra_classifier`. Passed in rather than called from here on purpose - EXTRACTION
+    withholds an annexure, classification still sees every page exactly as it did, so which
+    slot a file lands in and how a multi-invoice file is split are untouched. Default None
+    leaves every existing caller byte-for-byte as it was. Shares the safety net below.
     """
     if not pages:
         return pages, []
@@ -232,19 +342,25 @@ def filter_pages(
             v = extra_classifier(p)
         verdicts.append(v)
     drop = {i for i, (is_boiler, _) in enumerate(verdicts) if is_boiler}
+    for page_no in also_drop or ():
+        if 1 <= page_no <= len(pages):
+            drop.add(page_no - 1)
 
     # Never strip a document down to nothing — better a noisy document than a missing one.
     if drop and len(drop) == len([p for p in pages if p and p.strip()]):
         logger.warning(
-            "%s: every page looked like carrier terms — keeping all %d, filter stood down",
+            "%s: the filter wanted every page — keeping all %d, it stood down",
             document_name, len(pages),
         )
         return pages, []
 
     for i in sorted(drop):
+        # A page the CALLER asked to drop has no verdict of its own - saying "carrier terms"
+        # about it would send the next person reading these logs after the wrong rule.
+        why = verdicts[i][1] or "the caller asked for this page to be left out"
         logger.warning(
-            "%s page %d: dropped %d chars of carrier terms — %s",
-            document_name, i + 1, len(pages[i]), verdicts[i][1],
+            "%s page %d: dropped %d chars — %s",
+            document_name, i + 1, len(pages[i]), why,
         )
     return [p for i, p in enumerate(pages) if i not in drop], sorted(i + 1 for i in drop)
 
