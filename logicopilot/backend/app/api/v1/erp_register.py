@@ -84,7 +84,8 @@ def jobs(tenant_id: str, page: int = 1, page_size: int = 50, q: str = "", report
          quotation: str = "", db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
     """Every register row of the customer with every column, newest job first, `page_size` (10-200) a page.
     q: part of the job no / party / BE / quotation / customer / invoice / MBL / HBL. report: pending |
-    completed. quotation: has | missing (import jobs with a BE and no quotation name + branch yet)."""
+    completed. quotation: has (name + branch both read) | empty (either missing) | missing (import jobs
+    with a BE and no quotation name + branch yet - the quotation read robot's queue)."""
     from sqlalchemy import or_
 
     from app.models.erp_job_register import ErpJobRegister as R
@@ -102,6 +103,8 @@ def jobs(tenant_id: str, page: int = 1, page_size: int = 50, q: str = "", report
         query = query.filter(R.branch == branch)
     if quotation == "has":
         query = query.filter(R.quotation != "", R.quotation_branch != "")
+    elif quotation == "empty":
+        query = query.filter(or_(R.quotation == "", R.quotation_branch == ""))
     elif quotation == "missing":
         query = query.filter(R.job_type == "Import", R.be_sb_no != "", or_(R.quotation == "", R.quotation_branch == ""))
     total = query.count()

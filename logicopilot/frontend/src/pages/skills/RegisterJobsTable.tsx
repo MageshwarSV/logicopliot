@@ -68,7 +68,10 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
           {(data?.branches ?? []).map((b) => <option key={b} value={b}>{b}</option>)}
         </Select>
         <Select label="Quotation" value={quotation} onChange={(e) => setQuotation(e.target.value)}>
-          <option value="">All</option><option value="has">Read</option><option value="missing">Waiting (import with BE)</option>
+          <option value="">All</option>
+          <option value="has">With quotation + branch</option>
+          <option value="empty">Empty (no quotation or branch)</option>
+          <option value="missing">Empty - import with BE (the robot's queue)</option>
         </Select>
       </div>
       {error && <Alert>{error}</Alert>}

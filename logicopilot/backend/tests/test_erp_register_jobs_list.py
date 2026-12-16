@@ -21,4 +21,6 @@ def test_jobs_list_pages_every_column(client, db_session):
     assert keys[0] == "erp_job_no" and "quotation_error" in keys and "net_wt" in keys and "tenant_id" not in keys
     assert client.get("/api/v1/erp-register/jobs", params={"tenant_id": t.id, "quotation": "missing"}).json()["total"] == 9
     assert client.get("/api/v1/erp-register/jobs", params={"tenant_id": t.id, "q": "00011"}).json()["total"] == 1
+    assert client.get("/api/v1/erp-register/jobs", params={"tenant_id": t.id, "quotation": "has"}).json()["total"] == 3
+    assert client.get("/api/v1/erp-register/jobs", params={"tenant_id": t.id, "quotation": "empty"}).json()["total"] == 9
     assert r["branches"] == ["MAA"]
