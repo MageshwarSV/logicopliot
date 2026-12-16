@@ -123,3 +123,28 @@ def test_no_new_run_just_before_a_register_read(db_session):
     before_six = datetime(2026, 12, 16, 0, 0, tzinfo=timezone.utc)      # 05:30 India time
     assert oq.near_register_time(sch, before_six) and not oq.near_register_time(sch, NOW)
     assert not oq.near_register_time({"register_on": False, "register_times": ["06:00"]}, before_six)
+
+
+def test_robot_calls_the_queue_pull_not_the_explorer(monkeypatch):
+    """16 Dec 2026 (prod): the queue went in with discover left at True and every job failed
+    "a batch downloads, and needs at least one job" - the robot must ask for the queue pull."""
+    from datetime import date as _date
+    from types import SimpleNamespace
+
+    from app.core import erp_final_pull, ooc_quotation_read as q
+
+    seen = {}
+
+    def fake(db, **kw):
+        seen.update(kw)
+        item = kw["next_job"]()
+        kw["on_job_done"](item, {"show_me": {"name": "N"}})
+        assert kw["next_job"]() is None
+        return {"jobs": [1]}
+
+    monkeypatch.setattr(erp_final_pull, "run_final_pull", fake)
+    row = SimpleNamespace(erp_job_no="MAA/SI/1/26-27", job_date=_date(2026, 12, 1))
+    done = []
+    q._read_from_erp(None, "Chennai", "Sea", [row], lambda r, jr: done.append(r), _date(2026, 12, 16))
+    assert seen["discover"] is False and seen["accept_portal_prompt"] is True and seen["end_other_session"] is True
+    assert done == [row]

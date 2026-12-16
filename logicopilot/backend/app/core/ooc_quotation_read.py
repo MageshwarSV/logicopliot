@@ -313,7 +313,11 @@ def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, tod
         age = (today - r.job_date).days if r.job_date else 30
         return {"job_no": r.erp_job_no, "age_days": max(age, 0)}
 
+    # discover=False: a queue of known jobs (the default True is the one-job explorer - it refused the
+    # queue on production, 16 Dec 2026); the spare login is Cargora's own, so its old session (a run cut
+    # off by a restart) is ended, as the register and learning robots do
     rep = run_final_pull(db, next_job=next_job, mode=mode, branch=branch, show_me=quotation_step(live=True),
-                         on_job_done=lambda item, jr: on_done(by_no[item["job_no"]], jr))
+                         on_job_done=lambda item, jr: on_done(by_no[item["job_no"]], jr),
+                         discover=False, accept_portal_prompt=True, end_other_session=True)
     if rep.get("error") and not rep.get("jobs"):
         raise RuntimeError(rep["error"])
