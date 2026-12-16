@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
-import { FileCheck2, FileSearch, FlaskConical, Inbox, Mail, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Send, Settings2, Trash2 } from "lucide-react";
+import { Building2, CalendarClock, CheckCircle2, Clock, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
-import { Alert } from "../../components/ui/Alert";
+import { Alert, InfoNote } from "../../components/ui/Alert";
+import { Pagination } from "../../components/ui/Pagination";
+import { FilterSelect } from "../../components/ui/FilterBar";
 import { Modal } from "../../components/ui/Modal";
 import { Tabs } from "../../components/ui/Tabs";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -26,6 +28,13 @@ import * as api from "../../api/oocCopies";
 const STORE_KEY = "ooc-copies-mailbox";
 const MODE_LABEL: Record<api.OocMode, string> = { watch: "Watch only", test: "Test - to the test email only", on: "On - sending", paused: "Paused" };
 const MODE_TONE: Record<api.OocMode, Tone> = { watch: "amber", test: "brand", on: "emerald", paused: "slate" };
+const MODE_SHORT: Record<api.OocMode, string> = { watch: "Watch only", test: "Test mode", on: "Live", paused: "Paused" };
+const MODE_HELP: Record<api.OocMode, string> = {
+  watch: "Watch only: reads the OOC copies and shows who it would send to - nothing is sent.",
+  test: "Test: forwards every matched copy to the test email only, marked [TEST] - customers get nothing.",
+  on: "Go live: forwards every matched copy to the customer emails in the list.",
+  paused: "Paused: the mailbox is not read.",
+};
 const STATUS_LABEL: Record<string, string> = {
   would_send: "Would send", test_sent: "Test sent", sent: "Sent", no_pdf: "No PDF", no_job: "No ERP job", hbl_differs: "HBL differs",
   two_jobs: "Two ERP jobs - held", no_quotation: "Waiting for quotation", no_email: "No customer email", error: "Send failed",
@@ -89,19 +98,26 @@ export function OocCopiesPage() {
       subtitle="ICEGATE's final OOC copy, matched to the ERP job and forwarded to the emails set for the job's quotation name + branch."
     >
       <div className="flex flex-col gap-5">
-        <Card className="flex flex-wrap items-end gap-4 px-5 py-4">
+        <Card className="flex flex-wrap items-center gap-4 px-5 py-4">
+          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><Mail className="h-5 w-5" /></span>
           <div className="min-w-72">
             <Select label="OOC mailbox" value={mailbox?.id ?? ""} onChange={(e) => pick(e.target.value)} disabled={!mailboxes?.length}>
               {!mailboxes?.length && <option value="">No OOC mailbox yet</option>}
               {(mailboxes ?? []).map((m) => (
-                <option key={m.id} value={m.id}>{m.email}{m.tenant ? ` - ${m.tenant}` : ""} ({MODE_LABEL[m.mode]})</option>
+                <option key={m.id} value={m.id}>{m.email}{m.tenant ? ` - ${m.tenant}` : ""} ({MODE_SHORT[m.mode]})</option>
               ))}
             </Select>
           </div>
-          <p className="flex-1 text-sm text-slate-500">
+          {mailbox && (
+            <div className="flex items-center gap-1.5 self-end pb-1">
+              <Pill tone={mailbox.mode === "paused" ? "slate" : "emerald"}>{mailbox.mode === "paused" ? "Paused" : "Active"}</Pill>
+              {mailbox.mode !== "paused" && <Pill tone={MODE_TONE[mailbox.mode]}>{MODE_SHORT[mailbox.mode]}</Pill>}
+            </div>
+          )}
+          <InfoNote className="min-w-64 flex-1">
             OOC mailboxes are separate from Mail intake: their mails never become pre-alert jobs. Mails are read without
             changing the mailbox (they stay unread).
-          </p>
+          </InfoNote>
           <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add mailbox</Button>
         </Card>
 
@@ -116,7 +132,7 @@ export function OocCopiesPage() {
         ) : mailbox ? (
           <>
             <Tabs value={tab} onChange={setTab} items={[
-              { key: "copies", label: "OOC copies", icon: <FileCheck2 className="h-4 w-4" /> },
+              { key: "copies", label: "OOC copies", icon: <FileCheck2 className="h-4 w-4" />, count: Object.values(mailbox.counts ?? {}).reduce((a, b) => a + b, 0) || undefined },
               { key: "emails", label: "Customer emails", icon: <Mail className="h-4 w-4" /> },
               { key: "settings", label: "Mailbox settings", icon: <Settings2 className="h-4 w-4" /> },
             ]} />
@@ -386,6 +402,8 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
   const [data, setData] = useState<api.QuotationEmails | null>(null);
   const [edit, setEdit] = useState<EmailEdit | null>(null);
   const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [per, setPer] = useState(10);
 
   const load = useCallback(async () => {
     try {
@@ -425,18 +443,28 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
     const t = q.trim().toUpperCase();
     return (data?.rows ?? []).filter((r) => !t || `${r.quotation} ${r.branch} ${r.emails} ${r.note}`.toUpperCase().includes(t));
   }, [data, q]);
+  useEffect(() => { setPage(1); }, [q, per]);
+  const shown = rows.slice((page - 1) * per, page * per);
 
   const columns: Column<api.QuotationEmail>[] = [
-    { header: "ERP quotation name", render: (r) => (
-      <div><p className="font-medium text-ink">{r.quotation}</p>{!r.in_master && <p className="text-xs text-amber-700">No longer in the Quotation Master</p>}</div>
+    { header: "#", render: (r) => (
+      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{rows.indexOf(r) + 1}</span>
     ) },
-    { header: "Branch", render: (r) => <span className="text-sm text-slate-600">{r.branch || "-"}</span> },
-    { header: "Customer emails", render: (r) => <span className="text-sm text-slate-600">{r.emails}</span> },
-    { header: "Note", render: (r) => <span className="text-xs text-slate-500">{r.note}</span> },
-    { header: "", render: (r) => (
+    { header: "ERP quotation name", render: (r) => (
+      <div><p className="font-semibold text-ink">{r.quotation}</p>{!r.in_master && <p className="text-xs text-amber-700">No longer in the Quotation Master</p>}</div>
+    ) },
+    { header: "Branch", render: (r) => <span className="text-sm text-slate-700">{r.branch || "-"}</span> },
+    { header: "Customer emails", render: (r) => (
+      <div className="text-sm text-slate-700">{r.emails.split(/[,;]\s*/).filter(Boolean).map((e) => <p key={e}>{e}</p>)}</div>
+    ) },
+    { header: "Note", render: (r) => <span className="text-sm text-slate-500">{r.note || "-"}</span> },
+    { header: "Status", render: (r) => r.in_master
+      ? <Pill tone="emerald"><CheckCircle2 className="h-3.5 w-3.5" /> Active</Pill>
+      : <Pill tone="amber">Check quotation</Pill> },
+    { header: "Actions", render: (r) => (
       <div className="flex justify-end gap-1">
-        <Button size="sm" variant="ghost" onClick={() => setEdit({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, isNew: false })}><Pencil className="h-4 w-4" /></Button>
-        <Button size="sm" variant="ghost" onClick={() => void remove(r)}><Trash2 className="h-4 w-4" /></Button>
+        <Button size="sm" variant="secondary" title="Edit the emails" onClick={() => setEdit({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, isNew: false })}><Pencil className="h-4 w-4" /></Button>
+        <Button size="sm" variant="secondary" title="Remove" onClick={() => void remove(r)}><Trash2 className="h-4 w-4" /></Button>
       </div>
     ) },
   ];
@@ -444,20 +472,31 @@ function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
   return (
     <div className="flex flex-col gap-4">
       <Card>
-        <div className="flex flex-wrap items-end gap-3 px-5 pt-4">
-          <SectionHeading icon={<Mail className="h-5 w-5" />} title={`Customers to forward to - ${mailbox.tenant}`} className="mb-0"
+        <div className="flex flex-wrap items-center gap-3 px-5 pt-4">
+          <SectionHeading icon={<Building2 className="h-5 w-5" />} title={`Customers to forward to - ${mailbox.tenant}`} className="mb-0"
             actions={<div className="flex gap-2"><Pill tone="emerald">{data?.rows.length ?? 0} added</Pill>
               {(data?.waiting ?? 0) > 0 && <Pill tone="violet">{data?.waiting} OOC waiting</Pill>}</div>} />
-          <div className="ml-auto w-64"><Input label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Quotation, branch or email" /></div>
-          <Button onClick={() => setEdit({ quotation: "", branch: "", emails: "", note: "", isNew: true })}><Plus className="h-4 w-4" /> Add customer</Button>
+          <div className="ml-auto w-72">
+            <Input label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Quotation, branch or email"
+              trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
+          </div>
+          <Button className="self-end" onClick={() => setEdit({ quotation: "", branch: "", emails: "", note: "", isNew: true })}><Plus className="h-4 w-4" /> Add customer</Button>
         </div>
-        <p className="px-5 pt-2 text-sm text-slate-500">
+        <InfoNote className="mx-5 mt-3">
           Only the quotation name + branch added here are forwarded. Nothing else is sent: an OOC copy whose job has another
           quotation is only listed ("No customer email"). Pick the quotation and branch from the customer's Quotation Master.
-        </p>
+        </InfoNote>
         <div className="mt-3">
-          <DataTable columns={columns} rows={rows} keyFor={(r) => r.id} emptyMessage="No customer added yet - nothing is forwarded." />
+          <DataTable columns={columns} rows={shown} keyFor={(r) => r.id} emptyMessage="No customer added yet - nothing is forwarded." />
         </div>
+        {rows.length > 0 && (
+          <div className="px-5 pb-4">
+            <Pagination page={page} pageSize={per} total={rows.length} onPageChange={setPage} noun="customers"
+              extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
+                <FilterSelect value={per} onChange={(e) => setPer(Number(e.target.value))} className="py-1">
+                  {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} />
+          </div>
+        )}
       </Card>
       <Modal open={edit !== null} onClose={() => setEdit(null)} title={edit?.isNew ? "Add customer" : "Edit customer emails"} maxWidth="max-w-lg">
         {edit && <EmailForm edit={edit} setEdit={setEdit} master={data?.master ?? []} onSubmit={save} />}
@@ -576,70 +615,109 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     await onChanged();
   });
 
+  const modeBtn = (mode: api.OocMode, icon: ReactNode, label: string, extra: { disabled?: boolean; title?: string } = {}) => (
+    <Button variant={mailbox.mode === mode ? "primary" : "secondary"} disabled={busy || mailbox.mode === mode || extra.disabled}
+      title={extra.title} onClick={() => void setMode(mode)}>
+      {icon} {label}{mailbox.mode === mode && <CheckCircle2 className="h-4 w-4" />}
+    </Button>
+  );
+  const next = mailbox.last_check_at && mailbox.mode !== "paused"
+    ? new Date(new Date(mailbox.last_check_at).getTime() + mailbox.check_every_minutes * 60_000).toISOString() : null;
+  const read = Object.values(mailbox.counts ?? {}).reduce((a, b) => a + b, 0);
+  const statusRows: [ReactNode, string, ReactNode][] = [
+    [<CheckCircle2 key="s" className="h-4 w-4 text-emerald-600" />, "Status",
+      <Pill key="v" tone={mailbox.mode === "paused" ? "slate" : MODE_TONE[mailbox.mode]}>{mailbox.mode === "paused" ? "Paused" : `Active (${MODE_SHORT[mailbox.mode]})`}</Pill>],
+    [<Clock key="s" className="h-4 w-4 text-slate-500" />, "Check interval", `Every ${mailbox.check_every_minutes} minutes`],
+    [<CalendarClock key="s" className="h-4 w-4 text-slate-500" />, "Next check at", next ? when(next) : "-"],
+    [<History key="s" className="h-4 w-4 text-slate-500" />, "Last check at", when(mailbox.last_check_at)],
+    [<Mail key="s" className="h-4 w-4 text-slate-500" />, "OOC copies read", read],
+    [<Send key="s" className="h-4 w-4 text-slate-500" />, "Sent from", mailbox.send_from === "cargora" ? "Cargora AI" : "Own mailbox"],
+  ];
+
   return (
-    <Card className="px-5 py-4">
-      <SectionHeading icon={<Settings2 className="h-5 w-5" />} title={`${mailbox.email} - ${mailbox.tenant}`}
-        actions={<Pill tone={MODE_TONE[mailbox.mode]}>{MODE_LABEL[mailbox.mode]}</Pill>} />
-      <div className="mb-5 flex flex-wrap gap-2">
-        <Button variant={mailbox.mode === "watch" ? "primary" : "secondary"} disabled={busy || mailbox.mode === "watch"} onClick={() => void setMode("watch")}>
-          <Inbox className="h-4 w-4" /> Watch only
-        </Button>
-        <Button variant={mailbox.mode === "test" ? "primary" : "secondary"} disabled={busy || mailbox.mode === "test" || !mailbox.test_email}
-          onClick={() => void setMode("test")} title={mailbox.test_email ? "" : "Set and save a test email first"}>
-          <FlaskConical className="h-4 w-4" /> Test
-        </Button>
-        <Button variant={mailbox.mode === "on" ? "primary" : "secondary"} disabled={busy || mailbox.mode === "on"} onClick={() => void setMode("on")}>
-          <Play className="h-4 w-4" /> Go live (On)
-        </Button>
-        <Button variant={mailbox.mode === "paused" ? "primary" : "secondary"} disabled={busy || mailbox.mode === "paused"} onClick={() => void setMode("paused")}>
-          <Pause className="h-4 w-4" /> Pause
-        </Button>
-      </div>
-      <p className="mb-4 text-sm text-slate-500">
-        Watch only: reads the OOC copies and shows who it would send to - nothing is sent. Test: forwards every matched
-        copy to the test email only, marked [TEST] - customers get nothing. Go live: forwards to the customers in the list.
-        Paused: not read.
-      </p>
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium text-ink">Send from</span>
-        <Button size="sm" variant={mailbox.send_from === "own" ? "primary" : "secondary"} disabled={busy || mailbox.send_from === "own"}
-          onClick={() => void setSendFrom("own")}>
-          <Mail className="h-4 w-4" /> Own mailbox ({mailbox.email})
-        </Button>
-        <Button size="sm" variant={mailbox.send_from === "cargora" ? "primary" : "secondary"}
-          disabled={busy || mailbox.send_from === "cargora" || !mailbox.cargora_sender_ready}
-          title={mailbox.cargora_sender_ready ? "" : "Cargora's sending account is not set up yet"}
-          onClick={() => void setSendFrom("cargora")}>
-          <Send className="h-4 w-4" /> Cargora AI ({mailbox.tenant} via Cargora AI)
-        </Button>
-      </div>
-      <form className="grid max-w-3xl gap-4 sm:grid-cols-2" onSubmit={save}>
-        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} />
-        <Input label="New app password (only to change it)" type="password" value={password} autoComplete="new-password"
-          onChange={(e) => setPassword(e.target.value)} />
-        <div className="sm:col-span-2">
-          <Input label="Test email (Test mode and Send test go only here)" value={testEmail} placeholder="you@yourcompany.com"
-            onChange={(e) => setTestEmail(e.target.value)} />
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <Card className="px-5 py-4">
+        <SectionHeading icon={<Mail className="h-5 w-5" />} title="Mailbox configuration"
+          actions={<Pill tone="brand"><Building2 className="h-3.5 w-3.5" /> {mailbox.tenant}</Pill>} />
+        <p className="mb-2 text-sm font-medium text-ink">Mode</p>
+        <div className="mb-3 flex flex-wrap gap-2">
+          {modeBtn("watch", <Inbox className="h-4 w-4" />, "Watch only")}
+          {modeBtn("test", <FlaskConical className="h-4 w-4" />, "Test", { disabled: !mailbox.test_email, title: mailbox.test_email ? "" : "Set and save a test email first" })}
+          {modeBtn("on", <Play className="h-4 w-4" />, "Go live (On)")}
+          {modeBtn("paused", <Pause className="h-4 w-4" />, "Pause")}
         </div>
-        <div className="sm:col-span-2">
-          <Input label="Reply-To (empty = the mailbox itself)" value={replyTo} placeholder={mailbox.email}
-            onChange={(e) => setReplyTo(e.target.value)} />
-        </div>
-        <Input label="Read mails from" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
-        <Input label="Read every (minutes)" type="number" min={1} max={120} value={every}
-          onChange={(e) => setEvery(Number(e.target.value) || 5)} />
-        <p className="text-sm text-slate-500 sm:col-span-2">
-          Only OOC mails that arrive after "Read mails from" are handled (empty = from when it was added). Changing it
-          reads again from the new time; a mail already handled is never handled twice.
-        </p>
-        <div className="flex items-center gap-3 sm:col-span-2">
-          <Button type="submit" disabled={busy}>Save</Button>
-          <span className="text-xs text-slate-500">Changed by {mailbox.changed_by || "-"} · {when(mailbox.updated_at)}</span>
-          <Button type="button" variant="ghost" className="ml-auto" disabled={busy} onClick={() => void remove()}>
-            <Trash2 className="h-4 w-4" /> Remove mailbox
+        <InfoNote className="mb-5">{MODE_HELP[mailbox.mode]}</InfoNote>
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-sm font-medium text-ink">Send from</span>
+          <Button size="sm" variant={mailbox.send_from === "own" ? "primary" : "secondary"} disabled={busy || mailbox.send_from === "own"}
+            onClick={() => void setSendFrom("own")}>
+            <Mail className="h-4 w-4" /> Own mailbox ({mailbox.email}){mailbox.send_from === "own" && <CheckCircle2 className="h-4 w-4" />}
+          </Button>
+          <Button size="sm" variant={mailbox.send_from === "cargora" ? "primary" : "secondary"}
+            disabled={busy || mailbox.send_from === "cargora" || !mailbox.cargora_sender_ready}
+            title={mailbox.cargora_sender_ready ? "" : "Cargora's sending account is not set up yet"}
+            onClick={() => void setSendFrom("cargora")}>
+            <Send className="h-4 w-4" /> Cargora AI ({mailbox.tenant} via Cargora AI){mailbox.send_from === "cargora" && <CheckCircle2 className="h-4 w-4" />}
           </Button>
         </div>
-      </form>
-    </Card>
+        <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
+          <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input label="New app password (only to change it)" type="password" value={password} autoComplete="new-password"
+            onChange={(e) => setPassword(e.target.value)} />
+          <div className="sm:col-span-2">
+            <Input label="Test email (Test mode and Send test go only here)" value={testEmail} placeholder="you@yourcompany.com"
+              onChange={(e) => setTestEmail(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2">
+            <Input label="Reply-To (empty = the mailbox itself)" value={replyTo} placeholder={mailbox.email}
+              onChange={(e) => setReplyTo(e.target.value)} />
+          </div>
+          <Input label="Read mails from" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
+          <Input label="Read every (minutes)" type="number" min={1} max={120} value={every}
+            onChange={(e) => setEvery(Number(e.target.value) || 5)} />
+          <InfoNote className="sm:col-span-2">
+            Only OOC mails that arrive after "Read mails from" are handled (empty = from when it was added). Changing it
+            reads again from the new time; a mail already handled is never handled twice.
+          </InfoNote>
+          <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+            <Button type="submit" disabled={busy}><CheckCircle2 className="h-4 w-4" /> Save changes</Button>
+            <span className="text-xs text-slate-500">Last changed by {mailbox.changed_by || "-"} · {when(mailbox.updated_at)}</span>
+            <Button type="button" variant="danger" size="sm" className="ml-auto" disabled={busy} onClick={() => void remove()}>
+              <Trash2 className="h-4 w-4" /> Remove mailbox
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      <div className="flex flex-col gap-5">
+        <Card className="px-5 py-4">
+          <SectionHeading icon={<Settings2 className="h-5 w-5" />} title="How it works" />
+          <ol className="flex flex-col gap-3">
+            {[`Reads the OOC mails from this mailbox (every ${mailbox.check_every_minutes} minutes).`,
+              "Finds the ERP job by the BE number and date in the mail's subject.",
+              "Takes the job's quotation name + branch, read from Live IMPEX.",
+              "Forwards the PDF to the customer emails set for that pair."].map((t, i) => (
+              <li key={t} className="flex items-start gap-3 text-sm text-slate-700">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-700">{i + 1}</span>
+                {t}
+              </li>
+            ))}
+          </ol>
+        </Card>
+        <Card className="px-5 py-4">
+          <SectionHeading icon={<CalendarClock className="h-5 w-5" />} title="Schedule & status" />
+          <dl className="divide-y divide-slate-100">
+            {statusRows.map(([icon, label, value]) => (
+              <div key={label} className="flex items-center gap-3 py-2.5 text-sm">
+                {icon}
+                <dt className="text-slate-600">{label}</dt>
+                <dd className="ml-auto text-right font-medium text-ink">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {mailbox.last_error && <Alert>{mailbox.last_error}</Alert>}
+        </Card>
+      </div>
+    </div>
   );
 }
