@@ -66,3 +66,19 @@ export const getRegisterJobs = (tenantId: string, opts: { page: number; pageSize
     params: { tenant_id: tenantId, page: opts.page, page_size: opts.pageSize, q: opts.q || undefined, report: opts.report || undefined,
               branch: opts.branch || undefined, quotation: opts.quotation || undefined },
   }).then((r) => r.data);
+
+/** All jobs as an Excel file: every row the filters show, in the columns given (keys, in order). */
+export async function exportRegisterJobs(tenantId: string, opts: { columns: string[]; q?: string; report?: string; branch?: string; quotation?: string }): Promise<void> {
+  const { data, headers } = await apiClient.get<Blob>("/erp-register/jobs/export", {
+    responseType: "blob",
+    params: { tenant_id: tenantId, columns: opts.columns.join(","), q: opts.q || undefined, report: opts.report || undefined,
+              branch: opts.branch || undefined, quotation: opts.quotation || undefined },
+  });
+  const match = /filename="?([^"]+)"?/.exec(String(headers["content-disposition"] ?? ""));
+  const url = URL.createObjectURL(data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = match?.[1] ?? "erp-job-register.xlsx";
+  a.click();
+  URL.revokeObjectURL(url);
+}

@@ -3,19 +3,23 @@
  *  invoice / MBL / HBL, filter by report, branch and quotation. Columns come from the server, so a new
  *  register column shows here by itself. */
 import { useEffect, useState } from "react";
-import { Table2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Columns3, Download, Minus, Plus, Table2 } from "lucide-react";
 import { Card } from "../../components/ui/Card";
 import { Input, Select } from "../../components/ui/Input";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import { Pagination } from "../../components/ui/Pagination";
 import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Modal } from "../../components/ui/Modal";
 import { FilterSelect } from "../../components/ui/FilterBar";
 import * as api from "../../api/erpRegister";
 import { apiError } from "../../api/onboardingTemplate";
 
 type Row = api.RegisterJobsPage["rows"][number];
 const SIZES = [25, 50, 100, 200];
+const COLS_KEY = "erp-register-columns";
+const readCols = (): string[] => { try { return JSON.parse(localStorage.getItem(COLS_KEY) || "[]"); } catch { return []; } };
 
 export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
   const [page, setPage] = useState(1);
@@ -28,6 +32,9 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
   const [data, setData] = useState<api.RegisterJobsPage | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [applied, setApplied] = useState<string[]>(readCols);       // [] = every column
+  const [choosing, setChoosing] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => { const t = window.setTimeout(() => { setQ(typed); setPage(1); }, 400); return () => window.clearTimeout(t); }, [typed]);
   useEffect(() => { setPage(1); }, [tenantId, report, branch, quotation, pageSize]);
@@ -42,7 +49,23 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
     return () => { live = false; };
   }, [tenantId, page, pageSize, q, report, branch, quotation]);
 
-  const columns: Column<Row>[] = (data?.columns ?? []).map((c) => ({
+  const all = data?.columns ?? [];
+  const known = new Set(all.map((c) => c.key));
+  const shownKeys = applied.filter((k) => known.has(k));
+  const shown = shownKeys.length ? shownKeys.map((k) => all.find((c) => c.key === k)!) : all;
+  const apply = (keys: string[]) => {
+    setApplied(keys);
+    localStorage.setItem(COLS_KEY, JSON.stringify(keys));
+    setChoosing(false);
+  };
+  const exportNow = async () => {
+    setExporting(true);
+    try { await api.exportRegisterJobs(tenantId, { columns: shown.map((c) => c.key), q, report, branch, quotation }); }
+    catch (e) { setError(apiError(e, "Could not export the jobs.")); }
+    finally { setExporting(false); }
+  };
+
+  const columns: Column<Row>[] = shown.map((c) => ({
     header: c.label,
     className: "whitespace-nowrap",
     render: (r: Row) => {
@@ -54,7 +77,16 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
 
   return (
     <Card className="px-5 py-4">
-      <SectionHeading icon={<Table2 className="h-5 w-5" />} title={`All jobs${data ? ` (${data.total})` : ""}`} />
+      <SectionHeading icon={<Table2 className="h-5 w-5" />} title={`All jobs${data ? ` (${data.total})` : ""}`}
+        actions={<div className="flex gap-2">
+          <Button variant="secondary" size="sm" disabled={!all.length} onClick={() => setChoosing(true)}>
+            <Columns3 className="h-4 w-4" /> Columns{shownKeys.length ? ` (${shownKeys.length})` : ""}
+          </Button>
+          <Button variant="secondary" size="sm" disabled={exporting || !data?.total} onClick={() => void exportNow()}
+            title="Every row the filters show, in the columns shown">
+            <Download className="h-4 w-4" /> {exporting ? "Exporting…" : "Export Excel"}
+          </Button>
+        </div>} />
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <div className="min-w-64 flex-1">
           <Input label="Search" placeholder="Job no, party, BE, quotation, customer, invoice, MBL, HBL" value={typed}
@@ -91,6 +123,69 @@ export function RegisterJobsTable({ tenantId }: { tenantId: string }) {
             } />
         </div>
       )}
+      <Modal open={choosing} onClose={() => setChoosing(false)} title="Customize columns" maxWidth="max-w-3xl">
+        {choosing && <ColumnChooser all={all} applied={shown.map((c) => c.key)} onApply={apply} onCancel={() => setChoosing(false)} />}
+      </Modal>
     </Card>
+  );
+}
+
+/** Available columns on the left, applied ones (in their order) on the right: add, remove, move, Apply. */
+function ColumnChooser({ all, applied, onApply, onCancel }: {
+  all: { key: string; label: string }[]; applied: string[]; onApply: (keys: string[]) => void; onCancel: () => void;
+}) {
+  const [cols, setCols] = useState<string[]>(applied);
+  const [find, setFind] = useState("");
+  const label = (k: string) => all.find((c) => c.key === k)?.label ?? k;
+  const available = all.filter((c) => !cols.includes(c.key) && (!find.trim() || c.label.toLowerCase().includes(find.trim().toLowerCase())));
+  const move = (i: number, by: number) => setCols((xs) => {
+    const j = i + by;
+    if (j < 0 || j >= xs.length) return xs;
+    const out = [...xs];
+    [out[i], out[j]] = [out[j], out[i]];
+    return out;
+  });
+  const box = "flex h-80 flex-col overflow-y-auto rounded-lg border border-slate-200";
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <p className="mb-1.5 text-sm font-medium text-ink">Available ({available.length})</p>
+          <Input label="Find a column" value={find} onChange={(e) => setFind(e.target.value)} placeholder="e.g. invoice" />
+          <ul className={`${box} mt-2`}>
+            {available.map((c) => (
+              <li key={c.key} className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-1.5 text-sm">
+                <span className="text-slate-700">{c.label}</span>
+                <Button size="sm" variant="ghost" title="Add" onClick={() => setCols((xs) => [...xs, c.key])}><Plus className="h-4 w-4" /></Button>
+              </li>))}
+            {!available.length && <li className="px-3 py-3 text-sm text-slate-500">Every column is applied.</li>}
+          </ul>
+        </div>
+        <div>
+          <p className="mb-1.5 text-sm font-medium text-ink">Applied, in this order ({cols.length})</p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setCols(all.map((c) => c.key))}>Add all</Button>
+            <Button size="sm" variant="secondary" onClick={() => setCols([])}>Remove all</Button>
+          </div>
+          <ul className={`${box} mt-2`}>
+            {cols.map((k, i) => (
+              <li key={k} className="flex items-center gap-1 border-b border-slate-100 px-3 py-1.5 text-sm">
+                <span className="w-6 text-xs text-slate-400">{i + 1}</span>
+                <span className="flex-1 text-ink">{label(k)}</span>
+                <Button size="sm" variant="ghost" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp className="h-4 w-4" /></Button>
+                <Button size="sm" variant="ghost" title="Move down" disabled={i === cols.length - 1} onClick={() => move(i, 1)}><ArrowDown className="h-4 w-4" /></Button>
+                <Button size="sm" variant="ghost" title="Remove" onClick={() => setCols((xs) => xs.filter((x) => x !== k))}><Minus className="h-4 w-4" /></Button>
+              </li>))}
+            {!cols.length && <li className="px-3 py-3 text-sm text-slate-500">No column chosen - add from the left.</li>}
+          </ul>
+        </div>
+      </div>
+      <p className="text-xs text-slate-500">The table and Export Excel use these columns. Kept in this browser.</p>
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={() => onApply([])}>Reset to every column</Button>
+        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+        <Button disabled={!cols.length} onClick={() => onApply(cols)}>Apply</Button>
+      </div>
+    </div>
   );
 }

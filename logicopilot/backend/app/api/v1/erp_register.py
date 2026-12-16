@@ -4,6 +4,7 @@
   GET  /erp-register/summary   jobs in the ERP vs created by Cargora, by shipment type and branch, the gap
   GET  /erp-register/tenants   customers that have register rows (the page's customer picker)
   GET  /erp-register/jobs      every register row with every column, a page at a time (search + filters)
+  GET  /erp-register/jobs/export  the same rows as an Excel file, in the columns chosen
 
 Nothing here reaches the ERP; see app/core/erp_job_register.py.
 """
@@ -79,20 +80,13 @@ def _label(key: str) -> str:
         key, key.replace("_", " ").capitalize())
 
 
-@router.get("/jobs")
-def jobs(tenant_id: str, page: int = 1, page_size: int = 50, q: str = "", report: str = "", branch: str = "",
-         quotation: str = "", db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
-    """Every register row of the customer with every column, newest job first, `page_size` (10-200) a page.
-    q: part of the job no / party / BE / quotation / customer / invoice / MBL / HBL. report: pending |
-    completed. quotation: has (name + branch both read) | empty (either missing) | missing (import jobs
-    with a BE and no quotation name + branch yet - the quotation read robot's queue)."""
+def _jobs_query(db: Session, tenant_id: str, q: str, report: str, branch: str, quotation: str):
     from sqlalchemy import or_
 
     from app.models.erp_job_register import ErpJobRegister as R
 
     if db.get(Tenant, tenant_id) is None:
         raise HTTPException(status_code=404, detail="No such customer")
-    page, page_size = max(page, 1), min(max(page_size, 10), 200)
     query = db.query(R).filter(R.tenant_id == tenant_id)
     if q.strip():
         like = f"%{q.strip()}%"
@@ -107,18 +101,68 @@ def jobs(tenant_id: str, page: int = 1, page_size: int = 50, q: str = "", report
         query = query.filter(or_(R.quotation == "", R.quotation_branch == ""))
     elif quotation == "missing":
         query = query.filter(R.job_type == "Import", R.be_sb_no != "", or_(R.quotation == "", R.quotation_branch == ""))
-    total = query.count()
-    rows = query.order_by(R.job_date.desc().nullslast(), R.erp_job_no.desc()) \
-        .offset((page - 1) * page_size).limit(page_size).all()
-    keys = [c.name for c in R.__table__.columns if c.name not in _HIDDEN]
-    keys = [k for k in _FIRST if k in keys] + [k for k in keys if k not in _FIRST]
+    return query.order_by(R.job_date.desc().nullslast(), R.erp_job_no.desc())
 
-    def val(v):
-        return v.isoformat() if hasattr(v, "isoformat") else v
+
+def _keys() -> list[str]:
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    keys = [c.name for c in R.__table__.columns if c.name not in _HIDDEN]
+    return [k for k in _FIRST if k in keys] + [k for k in keys if k not in _FIRST]
+
+
+def _val(v):
+    return v.isoformat() if hasattr(v, "isoformat") else v
+
+
+@router.get("/jobs")
+def jobs(tenant_id: str, page: int = 1, page_size: int = 50, q: str = "", report: str = "", branch: str = "",
+         quotation: str = "", db: Session = Depends(get_db), _u: User = Depends(_admin)) -> dict:
+    """Every register row of the customer with every column, newest job first, `page_size` (10-200) a page.
+    q: part of the job no / party / BE / quotation / customer / invoice / MBL / HBL. report: pending |
+    completed. quotation: has (name + branch both read) | empty (either missing) | missing (import jobs
+    with a BE and no quotation name + branch yet - the quotation read robot's queue)."""
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    page, page_size = max(page, 1), min(max(page_size, 10), 200)
+    query = _jobs_query(db, tenant_id, q, report, branch, quotation)
+    total = query.order_by(None).count()
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    keys = _keys()
     branches = [b for (b,) in db.query(R.branch).filter(R.tenant_id == tenant_id).distinct().order_by(R.branch) if b]
     return {"total": total, "page": page, "page_size": page_size, "branches": branches,
             "columns": [{"key": k, "label": _label(k)} for k in keys],
-            "rows": [{"id": r.id, **{k: val(getattr(r, k)) for k in keys}} for r in rows]}
+            "rows": [{"id": r.id, **{k: _val(getattr(r, k)) for k in keys}} for r in rows]}
+
+
+EXPORT_MAX = 50_000
+
+
+@router.get("/jobs/export")
+def jobs_export(tenant_id: str, columns: str = "", q: str = "", report: str = "", branch: str = "", quotation: str = "",
+                db: Session = Depends(get_db), _u: User = Depends(_admin)):
+    """The jobs list as an Excel file: every row the filters show (up to 50,000), in the columns given
+    (comma separated keys, in that order; empty = every column)."""
+    import io
+
+    import openpyxl
+    from fastapi.responses import Response
+    from openpyxl.utils import get_column_letter
+
+    allk = _keys()
+    keys = [k for k in columns.split(",") if k in allk] or allk
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet("ERP jobs")
+    ws.append([_label(k) for k in keys])
+    for r in _jobs_query(db, tenant_id, q, report, branch, quotation).limit(EXPORT_MAX).yield_per(1000):
+        ws.append([_val(getattr(r, k)) for k in keys])
+    for i in range(1, len(keys) + 1):
+        ws.column_dimensions[get_column_letter(i)].width = 22
+    buf = io.BytesIO()
+    wb.save(buf)
+    name = f"erp-job-register-{date.today().isoformat()}.xlsx"
+    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/tenants")
