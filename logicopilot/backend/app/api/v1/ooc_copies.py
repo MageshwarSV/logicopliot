@@ -287,29 +287,33 @@ def test_since(mailbox_id: str, body: TestSinceIn, db: Session = Depends(get_db)
 
 @router.get("/mailboxes/{mailbox_id}/send-log")
 def send_log(mailbox_id: str, kind: str = "", result: str = "", q: str = "", date_from: date | None = None,
-             page: int = 1, page_size: int = 50, db: Session = Depends(get_db),
-             _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+             date_to: date | None = None, page: int = 1, page_size: int = 50, export: bool = False,
+             db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))):
     """Sent log: every OOC copy mail sent or tried from this mailbox, newest first. kind: live | test;
-    result: ok | failed; q: part of the BE, job no, quotation, branch, email or subject; date_from (India day)."""
+    result: ok | failed; q: part of the BE, job no, quotation, branch, email or subject; date_from / date_to
+    (India days). export=true: the filtered rows as an Excel file."""
     _mailbox(db, mailbox_id)
-    return _send_log(db, OocSendLog.mailbox_id == mailbox_id, kind, result, q, date_from, page, page_size)
+    return _send_log(db, OocSendLog.mailbox_id == mailbox_id, kind, result, q, date_from, date_to, page, page_size, export)
 
 
 @router.get("/send-log")
 def tenant_send_log(tenant_id: str, kind: str = "", result: str = "", q: str = "", date_from: date | None = None,
-                    page: int = 1, page_size: int = 50, db: Session = Depends(get_db),
-                    user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
+                    date_to: date | None = None, page: int = 1, page_size: int = 50, export: bool = False,
+                    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))):
     """The same Sent log for all of one customer's OOC mailboxes - for the customer's own Tenant Admin too
     (16 Dec 2026)."""
     _own_tenant(user, tenant_id)
-    return _send_log(db, OocSendLog.tenant_id == tenant_id, kind, result, q, date_from, page, page_size)
+    return _send_log(db, OocSendLog.tenant_id == tenant_id, kind, result, q, date_from, date_to, page, page_size, export)
 
 
-def _send_log(db: Session, where, kind: str, result: str, q: str, date_from: date | None, page: int, page_size: int) -> dict:
+def _send_log(db: Session, where, kind: str, result: str, q: str, date_from: date | None, date_to: date | None,
+              page: int, page_size: int, export: bool = False):
+    from datetime import timedelta
     from zoneinfo import ZoneInfo
 
     from sqlalchemy import or_
 
+    ist = ZoneInfo("Asia/Kolkata")
     page, page_size = max(page, 1), min(max(page_size, 10), 200)
     L = OocSendLog
     query = db.query(L).filter(where)
@@ -318,20 +322,56 @@ def _send_log(db: Session, where, kind: str, result: str, q: str, date_from: dat
     if result in ("ok", "failed"):
         query = query.filter(L.ok.is_(result == "ok"))
     if date_from:
-        query = query.filter(L.sent_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")))
+        query = query.filter(L.sent_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=ist))
+    if date_to:
+        query = query.filter(L.sent_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time(), tzinfo=ist))
     if q.strip():
         like = f"%{q.strip()}%"
         query = query.filter(or_(*[c.ilike(like) for c in (L.be_no, L.erp_job_no, L.quotation, L.quotation_branch,
                                                             L.to_emails, L.would_go_to, L.subject)]))
+    if export:
+        return _send_log_xlsx(query.order_by(L.sent_at.desc()).limit(50_000).all())
     totals = dict(db.query(L.kind, func.count(L.id)).filter(where, L.ok.is_(True)).group_by(L.kind).all())
     failed = db.query(func.count(L.id)).filter(where, L.ok.is_(False)).scalar() or 0
+    midnight = datetime.combine(datetime.now(ist).date(), datetime.min.time(), tzinfo=ist)
+    today = db.query(func.count(L.id)).filter(where, L.sent_at >= midnight).scalar() or 0
+    week = db.query(func.count(L.id)).filter(where, L.sent_at >= midnight - timedelta(days=6)).scalar() or 0
     total = query.count()
     rows = query.order_by(L.sent_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
     keys = ("id", "kind", "from_email", "to_emails", "would_go_to", "subject", "attachments", "be_no", "erp_job_no",
             "quotation", "quotation_branch", "message_id", "ok", "error", "ooc_copy_id")
+    ok = totals.get("live", 0) + totals.get("test", 0)
     return {"total": total, "page": page, "page_size": page_size,
-            "summary": {"live": totals.get("live", 0), "test": totals.get("test", 0), "failed": failed},
+            "summary": {"live": totals.get("live", 0), "test": totals.get("test", 0), "failed": failed,
+                        "all": ok + failed, "ok": ok, "today": today, "week": week},
             "rows": [{**{k: getattr(r, k) for k in keys}, "sent_at": r.sent_at.isoformat()} for r in rows]}
+
+
+def _send_log_xlsx(rows):
+    import io
+    from zoneinfo import ZoneInfo
+
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    ist = ZoneInfo("Asia/Kolkata")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sent log"
+    ws.append(["When (India time)", "Type", "Result", "BE no", "ERP job", "Quotation", "Branch", "To", "Would go to (test)",
+               "From", "Subject", "PDF", "Message-ID", "Error"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in rows:
+        ws.append([r.sent_at.astimezone(ist).strftime("%d-%m-%Y %H:%M"), r.kind, "Sent" if r.ok else "Failed", r.be_no,
+                   r.erp_job_no, r.quotation, r.quotation_branch, r.to_emails, r.would_go_to, r.from_email, r.subject,
+                   r.attachments, r.message_id, r.error])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="ooc-sent-log.xlsx"'})
 
 
 @router.post("/copies/{copy_id}/test")
