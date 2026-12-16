@@ -430,6 +430,45 @@ def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = Fa
     db.commit()
 
 
+TEST_BATCH = 15
+
+
+def _test_candidates(db: Session, mailbox, since: datetime):
+    """Copies of the mailbox received since `since` that could go out now and were never test-sent: waiting
+    or would-send - a "Waiting for quotation" copy only once its job's quotation name + branch are read."""
+    from sqlalchemy import and_, exists, or_
+
+    from app.models.erp_job_register import ErpJobRegister as R
+    from app.models.ooc_copies import WAITING, OocCopy
+
+    has_q = exists().where(and_(R.tenant_id == OocCopy.tenant_id, R.erp_job_no == OocCopy.erp_job_no,
+                                R.quotation != "", R.quotation_branch != ""))
+    return (db.query(OocCopy)
+            .filter(OocCopy.mailbox_id == mailbox.id, OocCopy.received_at >= since, OocCopy.test_sent_at.is_(None),
+                    OocCopy.uid.isnot(None), OocCopy.status.in_((*WAITING, "would_send", "error")),
+                    or_(OocCopy.status != "no_quotation", has_q))
+            .order_by(OocCopy.received_at))
+
+
+def test_since(db: Session, mailbox, since: datetime, *, limit: int = TEST_BATCH, connect=None,
+               smtp_factory=None) -> dict:
+    """"Test from date" (16 Dec 2026): every copy since `since` that is ready goes to the mailbox's TEST
+    email only ("[TEST]"), in any mode - never to a customer; `limit` a press (each one reads its mail
+    again). Copies still waiting keep their status with the reason. {"done": {status: n}, "left": n}."""
+    if not split_emails(mailbox.test_email or ""):
+        raise ValueError("Set a test email in Mailbox settings first.")
+    done: dict[str, int] = {}
+    for row in _test_candidates(db, mailbox, since).limit(limit).all():
+        try:
+            resend(db, row, connect=connect, smtp_factory=smtp_factory, test=True)
+        except ValueError as exc:
+            db.rollback()
+            row.status, row.reason = "error", str(exc)[:300]
+            db.commit()
+        done[row.status] = done.get(row.status, 0) + 1
+    return {"done": done, "left": _test_candidates(db, mailbox, since).count()}
+
+
 # --- waiting copies: matched again -------------------------------------------------------------
 
 def _age_days(row, now: datetime) -> float:

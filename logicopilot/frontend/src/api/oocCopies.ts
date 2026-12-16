@@ -94,3 +94,10 @@ export async function rematchNow(mailboxId: string): Promise<Record<string, numb
   const { data } = await apiClient.post<{ counts: Record<string, number> }>(`/ooc-copies/mailboxes/${mailboxId}/rematch`);
   return data.counts;
 }
+
+/** "Test from date": the copies since the date that are ready now go to the TEST email only, 15 a press. */
+export async function testSince(mailboxId: string, dateFrom: string): Promise<{ done: Record<string, number>; left: number }> {
+  const { data } = await apiClient.post<{ done: Record<string, number>; left: number }>(
+    `/ooc-copies/mailboxes/${mailboxId}/test-since`, { date_from: dateFrom });
+  return data;
+}
