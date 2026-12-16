@@ -21,7 +21,7 @@ from app.core import ooc_copies as oc
 from app.core.deps import get_db, require_role
 from app.core.mail_crypto import encrypt_secret
 from app.models.connected_mailbox import ConnectedMailbox
-from app.models.ooc_copies import MODES, SEND_FROM, OocCopy, OocMailbox, OocQuotationEmail
+from app.models.ooc_copies import MODES, SEND_FROM, OocCopy, OocMailbox, OocQuotationEmail, OocSendLog
 from app.models.tenant import Tenant
 from app.models.user import SUPER_ADMIN, User
 
@@ -270,6 +270,41 @@ def test_since(mailbox_id: str, body: TestSinceIn, db: Session = Depends(get_db)
         return oc.test_since(db, m, since)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.get("/mailboxes/{mailbox_id}/send-log")
+def send_log(mailbox_id: str, kind: str = "", result: str = "", q: str = "", date_from: date | None = None,
+             page: int = 1, page_size: int = 50, db: Session = Depends(get_db),
+             _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Sent log: every OOC copy mail sent or tried from this mailbox, newest first. kind: live | test;
+    result: ok | failed; q: part of the BE, job no, quotation, branch, email or subject; date_from (India day)."""
+    from zoneinfo import ZoneInfo
+
+    from sqlalchemy import or_
+
+    _mailbox(db, mailbox_id)
+    page, page_size = max(page, 1), min(max(page_size, 10), 200)
+    L = OocSendLog
+    query = db.query(L).filter(L.mailbox_id == mailbox_id)
+    if kind:
+        query = query.filter(L.kind == kind)
+    if result in ("ok", "failed"):
+        query = query.filter(L.ok.is_(result == "ok"))
+    if date_from:
+        query = query.filter(L.sent_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")))
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(*[c.ilike(like) for c in (L.be_no, L.erp_job_no, L.quotation, L.quotation_branch,
+                                                            L.to_emails, L.would_go_to, L.subject)]))
+    totals = dict(db.query(L.kind, func.count(L.id)).filter(L.mailbox_id == mailbox_id, L.ok.is_(True)).group_by(L.kind).all())
+    failed = db.query(func.count(L.id)).filter(L.mailbox_id == mailbox_id, L.ok.is_(False)).scalar() or 0
+    total = query.count()
+    rows = query.order_by(L.sent_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    keys = ("id", "kind", "from_email", "to_emails", "would_go_to", "subject", "attachments", "be_no", "erp_job_no",
+            "quotation", "quotation_branch", "message_id", "ok", "error", "ooc_copy_id")
+    return {"total": total, "page": page, "page_size": page_size,
+            "summary": {"live": totals.get("live", 0), "test": totals.get("test", 0), "failed": failed},
+            "rows": [{**{k: getattr(r, k) for k in keys}, "sent_at": r.sent_at.isoformat()} for r in rows]}
 
 
 @router.post("/copies/{copy_id}/test")

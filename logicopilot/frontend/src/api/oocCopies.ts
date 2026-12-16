@@ -101,3 +101,18 @@ export async function testSince(mailboxId: string, dateFrom: string): Promise<{ 
     `/ooc-copies/mailboxes/${mailboxId}/test-since`, { date_from: dateFrom });
   return data;
 }
+
+/** Sent log: every OOC copy mail sent or tried (live or test), newest first. */
+export interface OocSendLogRow {
+  id: string; kind: "live" | "test"; from_email: string; to_emails: string; would_go_to: string; subject: string;
+  attachments: string; be_no: string; erp_job_no: string; quotation: string; quotation_branch: string;
+  message_id: string; ok: boolean; error: string; ooc_copy_id: string; sent_at: string;
+}
+export interface OocSendLog { total: number; page: number; page_size: number; summary: { live: number; test: number; failed: number }; rows: OocSendLogRow[] }
+export async function getSendLog(mailboxId: string, opts: { kind?: string; result?: string; q?: string; dateFrom?: string; page: number; pageSize: number }): Promise<OocSendLog> {
+  const { data } = await apiClient.get<OocSendLog>(`/ooc-copies/mailboxes/${mailboxId}/send-log`, {
+    params: { kind: opts.kind || undefined, result: opts.result || undefined, q: opts.q || undefined,
+              date_from: opts.dateFrom || undefined, page: opts.page, page_size: opts.pageSize },
+  });
+  return data;
+}

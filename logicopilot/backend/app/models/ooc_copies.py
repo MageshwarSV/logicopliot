@@ -14,7 +14,7 @@ OocCharge          one OOC copy SENT to the customer (billing): one row per copy
 """
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -113,4 +113,30 @@ class OocCharge(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     ooc_copy_id: Mapped[str] = mapped_column(String(36), nullable=False)
     rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class OocSendLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Every OOC copy mail Cargora sent or tried to send (16 Dec 2026): live to the customer or test to the
+    test email, with who it went to, from which address, its Message-ID and the result - the proof of what
+    went out, kept even when the copy is sent again. Super Admin > OOC Copy Automation > Sent log."""
+
+    __tablename__ = "ooc_send_logs"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    mailbox_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    ooc_copy_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)                 # live | test
+    from_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    to_emails: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    would_go_to: Mapped[str] = mapped_column(Text, nullable=False, default="")    # a test: the customer emails
+    subject: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    attachments: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    be_no: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    erp_job_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    quotation: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    quotation_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    message_id: Mapped[str] = mapped_column(String(998), nullable=False, default="")   # of the mail sent
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)

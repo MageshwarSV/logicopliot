@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
-import { Building2, CalendarClock, CheckCircle2, Clock, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2 } from "lucide-react";
+import { Building2, CalendarClock, CheckCircle2, Clock, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -134,10 +134,12 @@ export function OocCopiesPage() {
             <Tabs value={tab} onChange={setTab} items={[
               { key: "copies", label: "OOC copies", icon: <FileCheck2 className="h-4 w-4" />, count: Object.values(mailbox.counts ?? {}).reduce((a, b) => a + b, 0) || undefined },
               { key: "emails", label: "Customer emails", icon: <Mail className="h-4 w-4" /> },
+              { key: "log", label: "Sent log", icon: <ScrollText className="h-4 w-4" /> },
               { key: "settings", label: "Mailbox settings", icon: <Settings2 className="h-4 w-4" /> },
             ]} />
             {tab === "copies" && <CopiesTab key={mailbox.id} mailbox={mailbox} onError={setError} onInfo={setInfo} onChanged={changed} />}
             {tab === "emails" && <EmailsTab key={mailbox.tenant_id} mailbox={mailbox} onError={setError} onInfo={setInfo} onChanged={changed} />}
+            {tab === "log" && <SendLogTab key={mailbox.id} mailbox={mailbox} onError={setError} onInfo={setInfo} onChanged={changed} />}
             {tab === "settings" && <SettingsTab key={mailbox.id} mailbox={mailbox} onError={setError} onInfo={setInfo} onChanged={changed} />}
           </>
         ) : null}
@@ -719,5 +721,87 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         </Card>
       </div>
     </div>
+  );
+}
+
+/** Sent log: every OOC copy mail Cargora sent or tried from this mailbox - live to the customer or test to the
+ *  test email - with To, From, the Message-ID (search for it in the receiving inbox) and the result. */
+function SendLogTab({ mailbox, onError }: TabProps) {
+  const [data, setData] = useState<api.OocSendLog | null>(null);
+  const [kind, setKind] = useState("");
+  const [result, setResult] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [typed, setTyped] = useState("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [per, setPer] = useState(50);
+
+  useEffect(() => { const t = window.setTimeout(() => { setQ(typed); setPage(1); }, 400); return () => window.clearTimeout(t); }, [typed]);
+  useEffect(() => { setPage(1); }, [kind, result, dateFrom, per]);
+  useEffect(() => {
+    let live = true;
+    api.getSendLog(mailbox.id, { kind, result, q, dateFrom, page, pageSize: per })
+      .then((d) => { if (live) setData(d); }).catch((e) => onError(errText(e)));
+    return () => { live = false; };
+  }, [mailbox.id, kind, result, q, dateFrom, page, per, onError]);
+
+  const columns: Column<api.OocSendLogRow>[] = [
+    { header: "When", render: (r) => <span className="whitespace-nowrap text-sm text-slate-700">{when(r.sent_at)}</span> },
+    { header: "Type", render: (r) => <Pill tone={r.kind === "live" ? "emerald" : "brand"}>{r.kind === "live" ? "Live" : "Test"}</Pill> },
+    { header: "Result", render: (r) => r.ok
+      ? <Pill tone="emerald"><CheckCircle2 className="h-3.5 w-3.5" /> Sent</Pill>
+      : <span className="flex flex-col items-start gap-1"><Pill tone="rose"><XCircle className="h-3.5 w-3.5" /> Failed</Pill>
+          <span className="max-w-56 text-xs text-rose-700">{r.error}</span></span> },
+    { header: "BE / ERP job", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-slate-500">{r.erp_job_no}</p></div> },
+    { header: "Quotation / branch", render: (r) => <div className="max-w-56 text-xs"><p className="text-ink">{r.quotation || "-"}</p><p className="text-slate-500">{r.quotation_branch}</p></div> },
+    { header: "To", render: (r) => (
+      <div className="max-w-64 text-xs">
+        <p className="text-ink">{r.to_emails}</p>
+        {r.kind === "test" && r.would_go_to && <p className="text-slate-500">Live it would go to: {r.would_go_to}</p>}
+      </div>) },
+    { header: "From", render: (r) => <span className="text-xs text-slate-600">{r.from_email}</span> },
+    { header: "Mail", render: (r) => (
+      <div className="max-w-80 text-xs">
+        <p className="text-ink">{r.subject}</p>
+        {r.attachments && <p className="text-slate-500">PDF: {r.attachments}</p>}
+        <p className="break-all text-slate-400" title="Message-ID - search for it in the receiving inbox">{r.message_id}</p>
+      </div>) },
+  ];
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-end gap-3 px-5 pt-4">
+        <SectionHeading icon={<ScrollText className="h-5 w-5" />} title="Sent log" className="mb-0"
+          actions={<div className="flex gap-2">
+            <Pill tone="emerald">{data?.summary.live ?? 0} sent live</Pill>
+            <Pill tone="brand">{data?.summary.test ?? 0} test</Pill>
+            {(data?.summary.failed ?? 0) > 0 && <Pill tone="rose">{data?.summary.failed} failed</Pill>}
+          </div>} />
+      </div>
+      <InfoNote className="mx-5 mt-3">
+        Every OOC copy mail Cargora sent or tried from {mailbox.email}, live or test. To check one: open the receiving
+        inbox and search for its subject, or for the Message-ID shown here. Sending again adds a new line; nothing is removed.
+      </InfoNote>
+      <div className="flex flex-wrap items-end gap-3 px-5 pt-3">
+        <div className="w-36"><Select label="Type" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="">All</option><option value="live">Live</option><option value="test">Test</option></Select></div>
+        <div className="w-36"><Select label="Result" value={result} onChange={(e) => setResult(e.target.value)}>
+          <option value="">All</option><option value="ok">Sent</option><option value="failed">Failed</option></Select></div>
+        <div className="w-40"><Input label="From date" type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
+        <div className="min-w-64 flex-1"><Input label="Search" value={typed} onChange={(e) => setTyped(e.target.value)}
+          placeholder="BE, job no, quotation, branch, email or subject" trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} /></div>
+      </div>
+      <div className="mt-3">
+        <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id} emptyMessage="Nothing sent yet." />
+      </div>
+      {data && data.total > 0 && (
+        <div className="px-5 pb-4">
+          <Pagination page={page} pageSize={per} total={data.total} onPageChange={setPage} noun="mails" showEnds
+            extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
+              <FilterSelect value={per} onChange={(e) => setPer(Number(e.target.value))} className="py-1">
+                {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} />
+        </div>
+      )}
+    </Card>
   );
 }
