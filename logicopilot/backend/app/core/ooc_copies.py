@@ -554,6 +554,15 @@ def _age_days(row, now: datetime) -> float:
     return (now - t).total_seconds() / 86400
 
 
+def _after_live_from(mailbox, row) -> bool:
+    """The copy came at or after the mailbox's "Live from" time (so it goes once ready, in any mode it came in)."""
+    lf, t = getattr(mailbox, "live_from", None), row.received_at
+    if lf is None or t is None:
+        return False
+    lf, t = (lf if lf.tzinfo else lf.replace(tzinfo=timezone.utc)), (t if t.tzinfo else t.replace(tzinfo=timezone.utc))
+    return t >= lf
+
+
 def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect=None, smtp_factory=None) -> dict:
     """Match the customer's waiting copies (no_job / no_quotation / no_email, last REMATCH_DAYS days) again.
     Ready: sent by itself only when it arrived while the mailbox was "on" and the mailbox is still "on" (a
@@ -566,6 +575,11 @@ def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect
     counts: dict[str, int] = {}
     rows = db.query(OocCopy).filter(OocCopy.tenant_id == tenant_id, OocCopy.status.in_(WAITING),
                                     OocCopy.created_at >= since).all()
+    # "Live from": the copies held as would-send since that time, of a mailbox that is On, are matched again too
+    for mb in db.query(OocMailbox).filter(OocMailbox.tenant_id == tenant_id, OocMailbox.mode == "on",
+                                          OocMailbox.live_from.isnot(None)):
+        rows += db.query(OocCopy).filter(OocCopy.mailbox_id == mb.id, OocCopy.status == "would_send",
+                                         OocCopy.received_at >= mb.live_from).all()
     boxes: dict[str, object] = {}
     for row in rows:
         was = row.status
@@ -578,8 +592,8 @@ def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect
         else:
             mb = boxes.get(row.mailbox_id) or db.get(OocMailbox, row.mailbox_id)
             boxes[row.mailbox_id] = mb
-            fresh = was != "no_email" or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
-            live = mb is not None and mb.mode == "on" and row.received_mode == "on" and fresh
+            fresh = was not in ("no_email", "would_send") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
+            live = mb is not None and mb.mode == "on" and fresh and (row.received_mode == "on" or _after_live_from(mb, row))
             test = mb is not None and mb.mode == "test" and row.received_mode == "test" and split_emails(mb.test_email or "")
             if (live or test) and row.uid is not None:
                 try:
@@ -593,7 +607,7 @@ def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect
             else:
                 if mb is not None and mb.mode == "watch" and row.received_mode in ("watch", ""):
                     why = "Watch only"
-                elif row.received_mode != "on":
+                elif row.received_mode != "on" and not _after_live_from(mb, row):
                     why = f"It arrived in {row.received_mode or 'an earlier'} mode, so it is not sent by itself - press Send"
                 elif not fresh:
                     why = f"Its customer email was added more than {AUTO_SEND_NO_EMAIL_DAYS} days after it came - press Send"

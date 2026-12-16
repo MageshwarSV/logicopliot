@@ -572,6 +572,7 @@ function EmailForm({ edit, setEdit, onSubmit }: {
 function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   const [name, setName] = useState(mailbox.name);
   const [start, setStart] = useState(toLocalInput(mailbox.start_from));
+  const [liveFrom, setLiveFrom] = useState(toLocalInput(mailbox.live_from));
   const [every, setEvery] = useState(mailbox.check_every_minutes);
   const [password, setPassword] = useState("");
   const [testEmail, setTestEmail] = useState(mailbox.test_email);
@@ -603,9 +604,12 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     void run(async () => {
       const startIso = start ? new Date(start).toISOString() : null;
       const startChanged = start !== toLocalInput(mailbox.start_from);
+      const liveChanged = liveFrom !== toLocalInput(mailbox.live_from);
+      if (liveChanged && liveFrom && !window.confirm(`Live from ${liveFrom.replace("T", " ")}: while the mailbox is On, every OOC copy received since then goes to its customer once the quotation is active - also the ones that came in Watch. Continue?`)) return;
       const m = await api.updateMailbox(mailbox.id, {
         name, check_every_minutes: every, test_email: testEmail, reply_to: replyTo, footer_text: footerText,
         ...(startChanged ? (startIso ? { start_from: startIso } : { clear_start: true }) : {}),
+        ...(liveChanged ? (liveFrom ? { live_from: new Date(liveFrom).toISOString() } : { clear_live_from: true }) : {}),
         ...(password ? { app_password: password } : {}),
       });
       setPassword("");
@@ -688,6 +692,15 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           <Input label="Read mails from" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
           <Input label="Read every (minutes)" type="number" min={1} max={120} value={every}
             onChange={(e) => setEvery(Number(e.target.value) || 5)} />
+          <div className="flex flex-col gap-1.5 sm:col-span-2">
+            <Input label="Live from (copies received since then go to the customer)" type="datetime-local" value={liveFrom}
+              onChange={(e) => setLiveFrom(e.target.value)} />
+            <p className="text-xs text-slate-500">
+              While the mailbox is On, every OOC copy received since this time goes to its customer once its quotation name +
+              branch is active (within 3 days) - also the ones that came in Watch or Test. Older copies never go by themselves.
+              Empty: only copies that arrive while the mailbox is On.
+            </p>
+          </div>
           <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3.5 sm:col-span-2">
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-medium text-ink">Mail footer</span>

@@ -524,3 +524,34 @@ def test_every_quotation_pair_is_listed_not_active_until_switched_on(client, db_
     top = client.get(url, params={"tenant_id": t.id}).json()
     assert top["rows"][0]["quotation"].startswith("EXPEDITORS") or top["rows"][0]["active"]
     assert top["active"] == sum(1 for x in top["rows"] if x["active"])
+
+
+def test_live_from_sends_the_copies_since_then_whatever_mode_they_came_in(db_session, world):
+    """16 Dec 2026: "Live from" - with the mailbox On, a copy received since that time (also in Watch, also held
+    as would-send) goes to its customer once ready; an older one waits for a person's Send."""
+    from datetime import datetime, timedelta, timezone
+
+    t, mb, _ = world
+    mb.mode = "on"
+    mb.live_from = datetime.now(timezone.utc) - timedelta(hours=6)
+    db_session.commit()
+    _waiting_copy(db_session, t, mb, status="would_send", received_mode="watch", uid=11)          # this morning
+    old = _waiting_copy(db_session, t, mb, status="no_email", received_mode="watch", days_old=1, uid=12)
+    imap = FakeImap({11: _mail(), 12: _mail()})
+    assert oc.rematch(db_session, t.id, connect=lambda *a: imap, smtp_factory=FakeSmtp) == {"sent": 1, "would_send": 1}
+    db_session.refresh(old)
+    assert old.status == "would_send" and "watch mode" in old.reason and len(FakeSmtp.sent) == 1
+    # matched again: the sent one is not sent twice
+    assert oc.rematch(db_session, t.id, connect=lambda *a: imap, smtp_factory=FakeSmtp) == {}
+    assert len(FakeSmtp.sent) == 1
+
+    # a copy since Live from whose pair is set on only after 3 days waits for a person's Send
+    old.status = "sent"                                            # (out of the way)
+    late = _waiting_copy(db_session, t, mb, status="no_email", received_mode="watch", days_old=0, uid=13)
+    mb.live_from = datetime.now(timezone.utc) - timedelta(days=5)
+    late.received_at = datetime.now(timezone.utc) - timedelta(days=4)
+    db_session.commit()
+    for _ in range(2):
+        oc.rematch(db_session, t.id, connect=lambda *a: FakeImap({13: _mail()}), smtp_factory=FakeSmtp)
+    db_session.refresh(late)
+    assert late.status == "would_send" and len(FakeSmtp.sent) == 1
