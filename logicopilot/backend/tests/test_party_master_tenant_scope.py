@@ -14,11 +14,12 @@ from app.models.user import SUPER_ADMIN, TENANT_ADMIN
 from tests.conftest import login, make_tenant, make_user
 
 LABELS = (("name", "ERP Consignee Name"), ("branch", "ERP Importer Address / Branch Code"),
-          ("address", "ERP Branch Address"))
+          ("address", "ERP Branch Address"), ("q_name", "Erp Entry Name"), ("q_branch", "branch_name"),
+          ("q_address", "quotation_address"))
 
 
 def _template(db, tenant, name):
-    group = TemplateGroup(tenant_id=tenant.id, name=name, status="approved")
+    group = TemplateGroup(tenant_id=tenant.id, name=name, status="approved", mode=name)
     db.add(group)
     db.commit()
     fields = {}
@@ -30,10 +31,10 @@ def _template(db, tenant, name):
     return group.id, fields
 
 
-def _xlsx(*rows):
+def _xlsx(*rows, roles=False):
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.append(["Country", "ERP Importer Name", "Branch", "GSTIN", "Branch Address"])
+    ws.append(["Country", "ERP Importer Name", "Branch", "GSTIN", "Branch Address"] + (["Roles"] if roles else []))
     for r in rows:
         ws.append(list(r))
     buf = io.BytesIO()
@@ -114,3 +115,95 @@ def test_only_saas_admin_sets_the_scope(client, db_session):
     r = client.patch(f"/api/v1/tenants/{tenant.id}", json={"party_master_scope": "tenant"})
     assert r.status_code == 200 and r.json()["party_master_scope"] == "tenant"
     assert client.patch(f"/api/v1/tenants/{tenant.id}", json={"party_master_scope": "other"}).status_code == 422
+
+
+def _upload(client, gid, *rows, roles=False):
+    r = client.post(f"/api/v1/master-data/importer-directory/{gid}/upload",
+                    files={"file": ("x.xlsx", _xlsx(*rows, roles=roles), "application/octet-stream")})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_roles_import_templates_see_importers_export_templates_see_exporters(client, db_session):
+    tenant, (air_id, air), _ = _setup(client, db_session, "tenant")
+    exp_id, exp = _template(db_session, tenant, "Air Export")
+    _upload(client, air_id,
+            ["India", "IMPORT ONLY LTD", "1 - CHENNAI", None, "Chennai", "Importer"],
+            ["India", "BOTH WAYS LTD", "2 - MUMBAI", None, "Mumbai", "Importer, Exporter, Customer"],
+            ["India", "EXPORT ONLY LTD", "3 - DELHI", None, "Delhi", "Exporter"], roles=True)
+    # the name and branch rows carry the address row's roles (cascade)
+    names = {r.resolved_value: r.party_roles for r in db_session.query(Ref).filter(
+        Ref.owner_tenant_id == tenant.id, Ref.party_kind == "name")}
+    assert names == {"IMPORT ONLY LTD": ",importer,", "BOTH WAYS LTD": ",importer,exporter,customer,",
+                     "EXPORT ONLY LTD": ",exporter,"}
+
+    def branch(fields, name, br):
+        return lookup_reference(db_session, fields["branch"], [name, br])
+
+    assert branch(air, "IMPORT ONLY LTD", "1 - CHENNAI") == "1 - CHENNAI"
+    assert branch(exp, "IMPORT ONLY LTD", "1 - CHENNAI") is None          # not an exporter
+    assert branch(exp, "EXPORT ONLY LTD", "3 - DELHI") == "3 - DELHI"
+    assert branch(air, "EXPORT ONLY LTD", "3 - DELHI") is None            # not an importer
+    assert branch(air, "BOTH WAYS LTD", "2 - MUMBAI") == branch(exp, "BOTH WAYS LTD", "2 - MUMBAI") == "2 - MUMBAI"
+
+    # The screen lists every record with its roles; editing roles cascades to the pickers.
+    listed = client.get(f"/api/v1/master-data/importer-directory/{air_id}/rows",
+                        params={"country": "India", "gstin_only": "false"}).json()
+    by = {r["name"]: r for r in listed["rows"]}
+    assert by["BOTH WAYS LTD"]["roles"] == ["importer", "exporter", "customer"]
+    r = client.patch(f"/api/v1/master-data/importer-directory/{air_id}/rows/{by['IMPORT ONLY LTD']['id']}",
+                     json={"roles": ["importer", "exporter"]})
+    assert r.status_code == 200 and r.json()["roles"] == ["importer", "exporter"]
+    db_session.expire_all()
+    assert branch(exp, "IMPORT ONLY LTD", "1 - CHENNAI") == "1 - CHENNAI"
+    assert client.patch(f"/api/v1/master-data/importer-directory/{air_id}/rows/{by['IMPORT ONLY LTD']['id']}",
+                        json={"roles": []}).status_code == 422
+
+    # A name learned on an Export job for a company that is only an importer: it becomes an exporter too.
+    remember_reference(db_session, exp["name"], ["IMPORT ONLY", "INDIA"], "IMPORT ONLY LTD")
+    db_session.commit()
+    assert lookup_reference(db_session, exp["name"], ["IMPORT ONLY", "INDIA"]) == "IMPORT ONLY LTD"
+
+
+def test_rows_without_roles_are_offered_everywhere(client, db_session):
+    tenant, (air_id, air), _ = _setup(client, db_session, "tenant")
+    exp_id, exp = _template(db_session, tenant, "Sea Export")
+    _upload(client, air_id, ["India", "OLD CO", "1 - CHENNAI", None, "Chennai"])
+    db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id).update({"party_roles": None})
+    db_session.commit()
+    db_session.info.clear()
+    assert lookup_reference(db_session, exp["branch"], ["OLD CO", "1 - CHENNAI"]) == "1 - CHENNAI"
+    assert lookup_reference(db_session, air["branch"], ["OLD CO", "1 - CHENNAI"]) == "1 - CHENNAI"
+
+
+def test_quotation_master_shared_by_all_templates(client, db_session):
+    tenant, (air_id, air), (sea_id, sea) = _setup(client, db_session, "tenant")
+    r = client.post(f"/api/v1/master-data/quotation-directory/{air_id}/rows",
+                    json={"name": "TVS ELECTRONICS", "branch": "CHENNAI", "address": "Adyar, Chennai"})
+    assert r.status_code == 201, r.text
+    rows = db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id, Ref.party_kind.like("q_%")).all()
+    assert sorted(x.party_kind for x in rows) == ["q_address", "q_branch", "q_name"]
+    assert all(x.custom_field_id is None and x.party_roles is None for x in rows)
+    listed = client.get(f"/api/v1/master-data/quotation-directory/{sea_id}/rows").json()
+    assert listed["total"] == 1 and listed["rows"][0]["address"] == "Adyar, Chennai"
+    [entry] = client.get("/api/v1/master-data/quotation-directory").json()["templates"]
+    assert entry["name"] == "All templates (shared list)"
+    from app.core.ooc_copies import quotation_master
+    assert quotation_master(db_session, tenant.id) == [{"quotation": "TVS ELECTRONICS", "branch": "CHENNAI"}]
+
+
+def test_template_scope_tenant_sees_no_roles_and_same_files(client, db_session):
+    tenant, (air_id, air), (sea_id, sea) = _setup(client, db_session, "template")
+    body = _upload(client, air_id, ["India", "ACME LTD", "CHENNAI", None, "1 Anna Salai", "Exporter"], roles=True)
+    assert body["rows_added"] == 1 and body["roles_added"] == 0
+    row = db_session.query(Ref).filter(Ref.custom_field_id == air["address"]).one()
+    assert row.party_roles is None and row.owner_tenant_id is None
+    tpls = client.get("/api/v1/master-data/importer-directory").json()["templates"]
+    assert all(t["shared"] is False and t["roles"] == [] for t in tpls)
+    wb = openpyxl.load_workbook(io.BytesIO(client.get(f"/api/v1/master-data/importer-directory/{air_id}/template").content))
+    assert [c.value for c in wb.active[1]] == ["Country", "ERP Importer Name", "Branch", "GSTIN", "Branch Address"]
+    # quotation stays per template
+    client.post(f"/api/v1/master-data/quotation-directory/{air_id}/rows",
+                json={"name": "Q CO", "branch": "CHENNAI", "address": "Chennai"})
+    assert client.get(f"/api/v1/master-data/quotation-directory/{sea_id}/rows").json()["total"] == 0
+    assert db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id).count() == 0

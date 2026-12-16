@@ -66,6 +66,11 @@ export function ImporterMasterDataPage() {
 
   const template = templates?.find((t) => t.group_id === groupId);
   const countries = template?.countries ?? [];
+  // One list for the whole tenant: companies with roles (Importer, Exporter, ...) - "Party".
+  const shared = Boolean(template?.shared);
+  const roleOptions = template?.roles ?? [];
+  const roleLabel = (r: string) => roleOptions.find((o) => o.value === r)?.label ?? r;
+  const nameLabel = shared ? "ERP Party Name" : "ERP Importer Name";
 
   // Keep the chosen country when switching template if it exists there; otherwise India,
   // otherwise the biggest one.
@@ -157,8 +162,10 @@ export function ImporterMasterDataPage() {
 
   return (
     <AppShell
-      title="ERP Master Data – Importer"
-      subtitle="Manage importer names, branches and addresses used to fill the ERP importer fields on a job."
+      title={shared ? "ERP Master Data – Party" : "ERP Master Data – Importer"}
+      subtitle={shared
+        ? "One list of companies for all your templates: names, branches, addresses and their roles (Importer, Exporter, ...)."
+        : "Manage importer names, branches and addresses used to fill the ERP importer fields on a job."}
       icon={<DatabaseIcon className="h-6 w-6" />}
     >
       <div className="space-y-5">
@@ -234,7 +241,7 @@ export function ImporterMasterDataPage() {
                       type="search"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search by ERP Importer Name..."
+                      placeholder={`Search by ${nameLabel}...`}
                       className={`${FIELD_CLASS} w-80 pl-9`}
                     />
                   </div>
@@ -255,19 +262,20 @@ export function ImporterMasterDataPage() {
                   <thead>
                     <tr className="bg-slate-50 text-slate-600">
                       <th className="w-16 px-6 py-3 font-semibold">S.No</th>
-                      <SortHeader label="ERP Importer Name" active={sort.key === "name"} dir={sort.dir} onClick={() => toggleSort("name")} />
+                      <SortHeader label={nameLabel} active={sort.key === "name"} dir={sort.dir} onClick={() => toggleSort("name")} />
                       <SortHeader label="Branch / GSTIN" active={sort.key === "branch"} dir={sort.dir} onClick={() => toggleSort("branch")} />
                       <th className="px-4 py-3 font-semibold">Branch Address</th>
+                      {shared && <th className="px-4 py-3 font-semibold">Roles</th>}
                       <th className="w-36 px-4 py-3 font-semibold">Status</th>
                       <th className="w-20 px-6 py-3"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {loading ? (
-                      <tr><td colSpan={6} className="py-16 text-center text-slate-500 dark:text-slate-400">Loading…</td></tr>
+                      <tr><td colSpan={shared ? 7 : 6} className="py-16 text-center text-slate-500 dark:text-slate-400">Loading…</td></tr>
                     ) : rows.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-16 text-center text-slate-500 dark:text-slate-400">
+                        <td colSpan={shared ? 7 : 6} className="py-16 text-center text-slate-500 dark:text-slate-400">
                           {query
                             ? "No records match this search."
                             : includeNoGstin
@@ -295,6 +303,17 @@ export function ImporterMasterDataPage() {
                               <span className="max-w-xl text-slate-700 dark:text-slate-300">{r.address}</span>
                             </div>
                           </td>
+                          {shared && (
+                            <td className="px-4 py-4">
+                              <div className="flex max-w-[14rem] flex-wrap gap-1.5">
+                                {(r.roles ?? []).length === 0
+                                  ? <span className="text-xs text-slate-400">All templates</span>
+                                  : (r.roles ?? []).map((x) => (
+                                    <span key={x} className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700">{roleLabel(x)}</span>
+                                  ))}
+                              </div>
+                            </td>
+                          )}
                           <td className="px-4 py-4">
                             <StatusToggle
                               active={r.is_active}
@@ -351,6 +370,8 @@ export function ImporterMasterDataPage() {
       <ImporterFormModal
         open={addOpen}
         country={country}
+        nameLabel={nameLabel}
+        roleOptions={shared ? roleOptions : []}
         onClose={() => setAddOpen(false)}
         onSave={async (v) => {
           await api.addImporterRow(groupId, v);
@@ -365,9 +386,13 @@ export function ImporterMasterDataPage() {
           open
           country={editRow.country}
           row={editRow}
+          nameLabel={nameLabel}
+          roleOptions={shared ? roleOptions : []}
           onClose={() => setEditRow(null)}
           onSave={async (v) => {
-            await api.updateImporterRow(groupId, editRow.id, { name: v.name, branch: v.branch, address: v.address, gstin: v.gstin });
+            await api.updateImporterRow(groupId, editRow.id, {
+              name: v.name, branch: v.branch, address: v.address, gstin: v.gstin, ...(shared ? { roles: v.roles } : {}),
+            });
             setEditRow(null);
             setNotice("Record updated.");
             await loadRows();
@@ -400,14 +425,18 @@ export function ImporterMasterDataPage() {
 /** Add (no `row`) or edit (`row` given). Editing can change the name, branch, GSTIN and address
  *  of this one record (the server keeps the job-screen pick lists in step); the country is fixed. */
 function ImporterFormModal({
-  open, country, row, onClose, onSave,
+  open, country, row, nameLabel, roleOptions, onClose, onSave,
 }: {
   open: boolean;
   country: string;
   row?: ImporterRow;
+  nameLabel: string;
+  /** Shared list only: the roles to tick. Empty = no roles on this list. */
+  roleOptions: { value: string; label: string }[];
   onClose: () => void;
-  onSave: (v: { country: string; name: string; branch: string; gstin: string; address: string }) => Promise<void>;
+  onSave: (v: { country: string; name: string; branch: string; gstin: string; address: string; roles?: string[] }) => Promise<void>;
 }) {
+  const [roles, setRoles] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [branch, setBranch] = useState("");
   const [gstin, setGstin] = useState("");
@@ -422,19 +451,27 @@ function ImporterFormModal({
     setBranch(row?.branch ?? "");
     setGstin(row?.gstin ?? "");
     setAddress(row?.address ?? "");
+    setRoles(row ? (row.roles ?? []) : ["importer"]);
     setError(null);
   }, [open, row]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !branch.trim() || !address.trim()) {
-      setError("ERP Importer Name, Branch and Branch Address are required.");
+      setError(`${nameLabel}, Branch and Branch Address are required.`);
+      return;
+    }
+    if (roleOptions.length > 0 && roles.length === 0) {
+      setError("Tick at least one role.");
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      await onSave({ country, name: name.trim(), branch: branch.trim(), gstin: gstin.trim(), address: address.trim() });
+      await onSave({
+        country, name: name.trim(), branch: branch.trim(), gstin: gstin.trim(), address: address.trim(),
+        ...(roleOptions.length > 0 ? { roles } : {}),
+      });
     } catch (err) {
       setError(errorText(err, "Could not save the record."));
     } finally {
@@ -444,13 +481,13 @@ function ImporterFormModal({
 
   const flag = countryFlag(country);
   return (
-    <Modal open={open} onClose={onClose} title={editing ? "Edit importer record" : "Add importer record"} maxWidth="max-w-lg">
+    <Modal open={open} onClose={onClose} title={`${editing ? "Edit" : "Add"} ${roleOptions.length > 0 ? "party" : "importer"} record`} maxWidth="max-w-lg">
       <form onSubmit={submit} className="space-y-4">
         {error && <Alert>{error}</Alert>}
         <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600 dark:bg-slate-800/50 dark:text-slate-300">
           <GlobeIcon className="h-4 w-4" /> Country: <span className="font-medium text-slate-900 dark:text-slate-100">{flag} {countryLabel(country)}</span>
         </div>
-        <Input id="imp-name" label="ERP Importer Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={255} />
+        <Input id="imp-name" label={nameLabel} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={255} />
         <Input id="imp-branch" label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} maxLength={255} />
         {editing && <p className="-mt-2 text-xs text-slate-500 dark:text-slate-400">Renaming changes only this branch's record. Jobs pick the new name and branch from now on.</p>}
         <Input id="imp-gstin" label="GSTIN (optional)" value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="33AABCT3125D1ZZ" maxLength={20} className="font-mono" />
@@ -464,6 +501,25 @@ function ImporterFormModal({
             className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
         </div>
+        {roleOptions.length > 0 && (
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="text-sm font-medium text-slate-700">Roles</legend>
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-2">
+              {roleOptions.map((o) => (
+                <label key={o.value} className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={roles.includes(o.value)}
+                    onChange={(e) => setRoles((list) => (e.target.checked ? [...list, o.value] : list.filter((x) => x !== o.value)))}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 accent-brand-600 focus:ring-brand-500"
+                  />
+                  {o.label}
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500">Import templates offer Importers, Export templates offer Exporters.</p>
+          </fieldset>
+        )}
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" isLoading={saving}>{editing ? "Save changes" : "Add record"}</Button>

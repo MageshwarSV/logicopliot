@@ -12,6 +12,9 @@ Adding a record writes all three so it is pickable on a job. Nothing is deleted 
 record is made Inactive (hidden from jobs) or Active again, cascading to the branch / name rows
 the same way the importer screen does.
 
+A tenant whose party_master_scope is "tenant" keeps ONE quotation list for all its templates
+(app/core/party_master.py): every read and write here goes through owner_filter / owner_values.
+
 Keys are compared case-insensitively: the job screen matches name and branch by upper-casing
 both sides, and older rows were stored in mixed case ("Bangalore" vs "BANGALORE"). New rows are
 stored upper-cased with single spaces, punctuation kept - exactly what the job screen compares.
@@ -25,6 +28,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
+from app.core.party_master import owner_filter, owner_values, tenant_scope_on
 from app.core.reference_cache import normalize_key
 from app.models.custom_field import CustomField
 from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
@@ -36,6 +40,7 @@ router = APIRouter(prefix="/master-data/quotation-directory", tags=["master data
 ENTRY_LABEL = "erp entry name"
 BRANCH_LABEL = "branch_name"
 ADDRESS_LABEL = "quotation_address"
+SHARED_LIST_NAME = "All templates (shared list)"
 
 
 def _key(value: str | None) -> str:
@@ -74,11 +79,15 @@ def list_templates(db: Session = Depends(get_db), user: User = Depends(require_r
         .all()
     )
     templates, seen = [], set()
+    if found and tenant_scope_on(db, user.tenant_id):
+        # One list for the whole tenant (party_master_scope = "tenant"): a single entry.
+        found = sorted(found, key=lambda f: f[2].lower())[:1]
+        found = [(found[0][0], found[0][1], SHARED_LIST_NAME)]
     for field_id, group_id, group_name in found:
         if group_id in seen:
             continue
         seen.add(group_id)
-        rows = db.query(func.count(Ref.id)).filter(Ref.custom_field_id == field_id).scalar() or 0
+        rows = db.query(func.count(Ref.id)).filter(*owner_filter(db, field_id)).scalar() or 0
         templates.append({"group_id": group_id, "name": group_name, "rows": rows})
     templates.sort(key=lambda t: t["name"].lower())
     return {"templates": templates}
@@ -97,7 +106,7 @@ def list_rows(
 ) -> dict:
     """Search matches the ERP Quotation Name only (as on the importer screen)."""
     fields = _fields(db, user, group_id)
-    query = db.query(Ref).filter(Ref.custom_field_id == fields["address"].id)
+    query = db.query(Ref).filter(*owner_filter(db, fields["address"].id))
     term = q.strip()
     if term:
         escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -119,7 +128,7 @@ class NewQuotationRow(BaseModel):
 def _matching(db: Session, field_id: str, name: str, branch: str | None = None, *, branch_in_value: bool = False):
     """Rows of one table for this name (and branch), compared case-insensitively. For the
     branch_name table the branch is the row's VALUE (one row per branch), not a key slot."""
-    rows = db.query(Ref).filter(Ref.custom_field_id == field_id, func.upper(Ref.match_value_1) == _key(name)).all()
+    rows = db.query(Ref).filter(*owner_filter(db, field_id), func.upper(Ref.match_value_1) == _key(name)).all()
     rows = [r for r in rows if _key(r.match_value_1) == _key(name)]
     if branch is None:
         return rows
@@ -139,16 +148,16 @@ def add_row(group_id: str, payload: NewQuotationRow, db: Session = Depends(get_d
                   if not any(r.is_active for r in existing)
                   else "This quotation name and branch already exist. Edit that record instead.")
         raise HTTPException(status_code=409, detail=detail)
-    row = Ref(custom_field_id=fields["address"].id, match_value_1=_key(name), match_value_2=_key(branch),
+    row = Ref(**owner_values(db, fields["address"].id), match_value_1=_key(name), match_value_2=_key(branch),
               match_value_3="", match_value_4="", resolved_value=address)
     db.add(row)
     if "branch" in fields and not _matching(db, fields["branch"].id, name, branch, branch_in_value=True):
-        db.add(Ref(custom_field_id=fields["branch"].id, match_value_1=_key(name), match_value_2="",
+        db.add(Ref(**owner_values(db, fields["branch"].id), match_value_1=_key(name), match_value_2="",
                    match_value_3="", match_value_4="", resolved_value=branch))
     if "entry" in fields:
-        entry_rows = db.query(Ref).filter(Ref.custom_field_id == fields["entry"].id).all()
+        entry_rows = db.query(Ref).filter(*owner_filter(db, fields["entry"].id)).all()
         if not any(_key(r.resolved_value).strip(" ,.") == _key(name).strip(" ,.") for r in entry_rows):
-            db.add(Ref(custom_field_id=fields["entry"].id, match_value_1=normalize_key(name), match_value_2="",
+            db.add(Ref(**owner_values(db, fields["entry"].id), match_value_1=normalize_key(name), match_value_2="",
                        match_value_3="", match_value_4="", resolved_value=name))
     db.commit()
     db.refresh(row)
@@ -163,7 +172,7 @@ class QuotationRowUpdate(BaseModel):
 def update_row(group_id: str, row_id: int, payload: QuotationRowUpdate, db: Session = Depends(get_db),
                user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
     fields = _fields(db, user, group_id)
-    row = db.query(Ref).filter(Ref.id == row_id, Ref.custom_field_id == fields["address"].id).first()
+    row = db.query(Ref).filter(Ref.id == row_id, *owner_filter(db, fields["address"].id)).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found")
     if not payload.address.strip():
@@ -185,7 +194,7 @@ def set_active(group_id: str, row_id: int, payload: ActivePayload, db: Session =
     other active address row has this name + branch, and the name's Erp Entry Name rows once
     no active address row is left for the name. Active switches all of them back on."""
     fields = _fields(db, user, group_id)
-    row = db.query(Ref).filter(Ref.id == row_id, Ref.custom_field_id == fields["address"].id).first()
+    row = db.query(Ref).filter(Ref.id == row_id, *owner_filter(db, fields["address"].id)).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found")
     name, branch = row.match_value_1, row.match_value_2
@@ -196,7 +205,7 @@ def set_active(group_id: str, row_id: int, payload: ActivePayload, db: Session =
         for r in _matching(db, fields["branch"].id, name, branch, branch_in_value=True):
             r.is_active = payload.is_active
     if "entry" in fields and (payload.is_active or not still_active):
-        for r in db.query(Ref).filter(Ref.custom_field_id == fields["entry"].id).all():
+        for r in db.query(Ref).filter(*owner_filter(db, fields["entry"].id)).all():
             if _key(r.resolved_value).strip(" ,.") == _key(name).strip(" ,."):
                 r.is_active = payload.is_active
     db.commit()
@@ -210,7 +219,7 @@ def export(group_id: str, db: Session = Depends(get_db), user: User = Depends(re
 
     fields = _fields(db, user, group_id)
     group = db.get(TemplateGroup, group_id)
-    rows = (db.query(Ref).filter(Ref.custom_field_id == fields["address"].id)
+    rows = (db.query(Ref).filter(*owner_filter(db, fields["address"].id))
             .order_by(func.upper(Ref.match_value_1), func.upper(Ref.match_value_2)).all())
     wb = openpyxl.Workbook(write_only=True)
     ws = wb.create_sheet("Quotations")

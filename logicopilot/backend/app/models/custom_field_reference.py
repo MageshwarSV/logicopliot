@@ -63,6 +63,9 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
         String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True
     )
     party_kind: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Tenant party rows only: the company + branch's roles as ",importer,customer," (see
+    # party_master.ROLES). None = no roles set = offered on every template, as before roles.
+    party_roles: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     match_value_1: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     match_value_2: Mapped[str] = mapped_column(String(255), nullable=False, default="")
