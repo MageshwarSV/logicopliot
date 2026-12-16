@@ -412,14 +412,6 @@ export function AppRoutes() {
         }
       />
       <Route
-        path="/super-admin/billing"
-        element={
-          <ProtectedRoute allowedRoles={["super_admin"]}>
-            <BillingUsagePage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
         path="/tenant-admin/billing"
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>
