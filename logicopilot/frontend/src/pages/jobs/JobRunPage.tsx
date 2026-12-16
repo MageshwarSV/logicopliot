@@ -5546,18 +5546,10 @@ function ExtractedField({
   transformBeforeSave,
   neverEdited,
   digitsOnly,
-  carryToAllRows,
   tariffSearch,
-  soloEdit: soloEditProp,
-  onSoloEditChange,
   id,
   headerExtra,
 }: {
-  /** "Only this line", owned by the product card so the Dump/Document picker on the same card
-   *  shares it - pressing it on either one holds back the carry-across for both. Undefined:
-   *  the box keeps its own. */
-  soloEdit?: boolean;
-  onSoloEditChange?: (on: boolean) => void;
   fv: JobFieldValue;
   readOnly: boolean;
   reload: () => Promise<void>;
@@ -5640,19 +5632,13 @@ function ExtractedField({
    *  lit up permanently on a field the operator had never typed into. Same reasoning as the
    *  origin "fixed" exemption just below, which it sits alongside rather than replaces. */
   neverEdited?: boolean;
-  /** Carries a typed value to every OTHER product line, and draws its own "only this line"
-   *  escape hatch next to the label. An invoice's lines are usually all the same commodity,
-   *  so the CTH is usually the same eight digits on every one of them, and typing it a
-   *  hundred and forty-four times is a hundred and forty-four chances to fat-finger a customs
-   *  code. `previous` is what this box held BEFORE the edit, which is what lets the carry
-   *  skip a line somebody has already given a different code of its own (see
-   *  applyCthValueToAllRows). Undefined on every field that is not a per-line code.
-   *  Resolves with how many lines it wrote and how many it deliberately left alone because an
-   *  earlier carry had already filled them - the second number is what the "put it on them
-   *  too" offer under the box counts. */
-  carryToAllRows?: (
-    value: string, previous: string, overwriteCarried?: boolean,
-  ) => Promise<{ written: number; declined: number }>;
+  /* A box on a product card writes ONE line and nothing else. It used to carry a typed CTH
+   * to every other line of the invoice, with an "only this line" button to hold it back -
+   * and because a carry leaves every line it touched holding the same value, the next
+   * correction found them all "following along" and took them all again. One hundred and
+   * forty-four lines could end up as whatever was typed last (JOB-107320). Changing several
+   * lines at once is the Apply CTH button's job - all products, a range of product numbers,
+   * or every line currently on one code - where the operator says outright what they mean. */
   /** Digits only, exactly this many of them. A CTH is eight digits - not "up to eight", so a
    *  shorter one is an UNFINISHED code rather than a different one, and is kept in the box
    *  without being saved until it is whole. Filtered on the way IN as well, because a paste
@@ -5797,15 +5783,6 @@ function ExtractedField({
 
   const dirty = draft !== current;
 
-  // "Only this line": the escape hatch from the carry-across, and the same idea the
-  // Dump/Document picker above this field carries. Carrying a typed code to every line is
-  // right for the common invoice, where every line is the same commodity; it is wrong for
-  // the one line that differs. Resets whenever the card is re-rendered, because it describes
-  // one edit rather than a setting.
-  const [ownSoloEdit, setOwnSoloEdit] = useState(false);
-  const soloEdit = soloEditProp ?? ownSoloEdit;
-  const toggleSoloEdit = () => (onSoloEditChange ? onSoloEditChange(!soloEdit) : setOwnSoloEdit(!soloEdit));
-
   // A NUMBER field - the admin picked "Number (decimals)" in the wizard, which saves the one
   // shared NUMBER_PATTERN. Recognised here by that pattern rather than by the field's name,
   // because naming is exactly what cannot be trusted for this: "CountryOfShipmentCode" and
@@ -5818,12 +5795,6 @@ function ExtractedField({
   // focus, has to be dismissed before the value can be corrected, and is gone the moment it
   // is - so the operator is left looking at a box with no indication of what was wrong.
   const [formatError, setFormatError] = useState<string | null>(null);
-  // Set when a carry found every other line already filled by an EARLIER carry and so wrote
-  // nothing. Holds what to resend if the operator says to replace those lines after all.
-  const [carryOffer, setCarryOffer] = useState<
-    { value: string; previous: string; lines: number } | null
-  >(null);
-  const [carryBusy, setCarryBusy] = useState(false);
 
   // A DATE field - FieldMark.date_picker / CustomField.date_picker, ticked once by an admin
   // in the Template Creation Wizard. Adds a calendar button at the right of the box; the box
@@ -5873,10 +5844,9 @@ function ExtractedField({
     setSaving(true);
     setFailed(false);
     try {
-      // Read BEFORE the write: once correctFieldValue lands, this box's own old value is
-      // gone, and it is the only way to tell a line that was merely following this one along
-      // from a line somebody deliberately set to something else.
-      const previous = (fv.corrected_value ?? fv.extracted_value ?? "").trim();
+      // ONE line. This box used to carry what was typed to every other product line of the
+      // invoice as well - see the note on the props above for why it no longer does, and
+      // Apply CTH for how several lines are changed on purpose.
       await jobsApi.correctFieldValue(fv.id, transformed);
       // The box otherwise kept showing exactly what was typed (e.g. "fob") until a full
       // reload re-synced it from the server - transformBeforeSave's own upper-cased value
@@ -5884,23 +5854,7 @@ function ExtractedField({
       // the operator refresh the page to see it.
       if (transformed !== value) setDraft(transformed);
       setFormatError(null);
-      if (carryToAllRows && !soloEdit) {
-        // Does its own reload at the end, covering this row too.
-        const r = await carryToAllRows(transformed, previous);
-        // Nothing left to fill, but lines an earlier carry had already written were left
-        // alone on purpose. That is normally right - the operator has moved on to the next
-        // line and its code must not undo the last one - but it is also what happens when
-        // they are correcting a code they themselves carried. Offer it, rather than either
-        // doing it silently (the fault this guard exists to stop) or leaving them stuck
-        // retyping a hundred and forty-four lines by hand.
-        setCarryOffer(
-          r.written === 0 && r.declined > 0
-            ? { value: transformed, previous, lines: r.declined }
-            : null,
-        );
-      } else {
-        await reload();
-      }
+      await reload();
     } catch (err) {
       setFailed(true);
       // A save the server refused ON PURPOSE says why (e.g. "MAWB Date can only be filled when
@@ -5985,26 +5939,9 @@ function ExtractedField({
         {failed && (
           <span className="shrink-0 text-[10px] text-rose-600">could not save</span>
         )}
-        {/* Pushed to the right, so it sits where the picker's own "only this line" sits and
-            reads as the same control rather than a second, different one. */}
-        {carryToAllRows && !readOnly && (
-          <button
-            type="button"
-            onClick={toggleSoloEdit}
-            title={
-              soloEdit
-                ? "This line only \u2014 every other product keeps its own code"
-                : "Normally, typing here fills every product. Press to change just this one."
-            }
-            className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-              soloEdit
-                ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-                : "text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
-            }`}
-          >
-            {soloEdit ? "\u270e only this line" : "only this line"}
-          </button>
-        )}
+        {/* There was an "only this line" button here, back when typing in this box filled
+            every product line. Every box is "only this line" now, so there is nothing to
+            hold back and nothing to press. */}
         {headerExtra && <div className="ml-auto shrink-0">{headerExtra}</div>}
       </div>
       <div className="min-w-0">
@@ -6221,9 +6158,6 @@ function ExtractedField({
                 // Typing is how someone FIXES a rejected value, so the complaint goes away as
                 // soon as they start, rather than sitting there contradicting the box.
                 if (formatError) setFormatError(null);
-                // The offer describes the code that was just saved. Typing a different one
-                // makes it stale, and acting on it would put the OLD code on those lines.
-                if (carryOffer) setCarryOffer(null);
                 onDraftChange?.(next);
               }}
               onFocus={() => {
@@ -6398,32 +6332,6 @@ function ExtractedField({
       {formatError && (
         <p className="mt-1 text-[11px] font-medium text-rose-700 dark:text-rose-400">
           {formatError}
-        </p>
-      )}
-      {/* The other lines were filled by an earlier carry, so this one left them alone - see
-          carry_across_rows. Said out loud, with the count, because the alternative is the
-          operator believing a code went everywhere when it went nowhere. */}
-      {carryOffer && carryToAllRows && !readOnly && (
-        <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-          {carryOffer.lines} other line{carryOffer.lines === 1 ? "" : "s"} already{" "}
-          {carryOffer.lines === 1 ? "has" : "have"} a code from an earlier fill — left as{" "}
-          {carryOffer.lines === 1 ? "it is" : "they are"}.{" "}
-          <button
-            type="button"
-            disabled={carryBusy}
-            className="font-semibold text-sky-700 underline underline-offset-2 hover:text-sky-900 disabled:opacity-50 dark:text-sky-400 dark:hover:text-sky-200"
-            onClick={async () => {
-              setCarryBusy(true);
-              try {
-                await carryToAllRows(carryOffer.value, carryOffer.previous, true);
-                setCarryOffer(null);
-              } finally {
-                setCarryBusy(false);
-              }
-            }}
-          >
-            {carryBusy ? "putting it on them…" : `Put ${carryOffer.value} on them too`}
-          </button>
         </p>
       )}
       {/* Indian Customs Tariff: the dump had no tariff code for this line, so the code in this
@@ -6716,19 +6624,13 @@ function DualSourcePicker({
   syncTargets,
   readOnly,
   reload,
-  applyToAllRows,
-  applyValueToAllRows,
+
   flagged,
   tariffOn = false,
-  soloEdit: soloEditProp,
-  onSoloEditChange,
 }: {
   /** Indian Customs Tariff on for this template: the code box searches the tariff, and a
    *  code outside it is refused by the server (shown under the box). */
   tariffOn?: boolean;
-  /** "Only this line", shared with the CTH box on the same product card (see ExtractedField). */
-  soloEdit?: boolean;
-  onSoloEditChange?: (on: boolean) => void;
   primary: JobFieldValue;
   other: JobFieldValue | undefined;
   syncTargets: JobFieldValue[];
@@ -6737,20 +6639,10 @@ function DualSourcePicker({
   /** The CTH layout only: the hidden CTH field's own "mandatory and still blank" state,
    *  passed through so hiding that box does not also hide its warning. */
   flagged?: boolean;
-  /** Ripples the choice just made to every OTHER product line's own copy of this same
-   *  pairing - see applyPairChoiceToAllRows. Undefined only if this field somehow carries no
-   *  custom_field_id of its own (should not happen for a real pairing). */
-  /** Returns the lines the server left unchanged because the picked code is not in the
-   *  Indian Customs Tariff. */
-  applyToAllRows?: (which: "primary" | "other") => Promise<number[]>;
-  /** CTH layout only: carries a typed value to every other product line that has not been
-   *  given its own (see commitPrimary). `previous` is what this box held before the edit,
-   *  which
-   *  is how a line that merely followed the old value is told apart from one somebody
-   *  deliberately set to something different. */
-  applyValueToAllRows?: (
-    customFieldId: string, value: string, previous: string, overwriteCarried?: boolean,
-  ) => Promise<{ written: number; declined: number }>;
+  /* A tick, and a code typed in this box, used to ripple to every other product line of the
+   * invoice, with an "only this line" button to hold it back. Both are gone: one pick, one
+   * line. Several lines at once is Apply CTH, where the operator says which lines they mean
+   * - see the note on ExtractedField's props for what the ripple actually did. */
 }) {
   const otherValue = (other?.corrected_value ?? other?.extracted_value ?? "").trim();
   const [saving, setSaving] = useState(false);
@@ -6827,9 +6719,6 @@ function DualSourcePicker({
   //
   // Declared up here, above the `if (!other)` bail-out further down, because it is a hook:
   // behind that return it would be a conditional one.
-  const [ownSoloEdit, setOwnSoloEdit] = useState(false);
-  const soloEdit = soloEditProp ?? ownSoloEdit;
-  const toggleSoloEdit = () => (onSoloEditChange ? onSoloEditChange(!soloEdit) : setOwnSoloEdit(!soloEdit));
 
   // CTH layout only: follow a value written from ANOTHER product line's box.
   //
@@ -6894,20 +6783,14 @@ function DualSourcePicker({
     setSaving(true);
     try {
       setSelected(which);
-      let skipped: number[] = [];
-      // Held back by "only this line": an operator who has said this one product is
-      // different means it about WHICH SOURCE is right, as much as about a value they typed.
-      if (applyToAllRows && !soloEdit) {
-        // ONE request for the whole job, this line included. The bulk pass writes this row
-        // exactly as the single calls below would - sending both meant two extra round trips
-        // of pure duplication before anything changed on screen.
-        skipped = await applyToAllRows(which);
-      } else {
-        for (const target of syncTargets) {
-          await jobsApi.correctFieldValue(target.id, value);
-        }
-        await reload();
+      // THIS line's pairing and nothing else. A tick says which of the two candidates is
+      // right for this product; it used to also say it for every other product on the
+      // invoice, which is not a thing anyone can know from one line.
+      const skipped: number[] = [];
+      for (const target of syncTargets) {
+        await jobsApi.correctFieldValue(target.id, value);
       }
+      await reload();
       // Hand the tick back to the stored values now the write has been and gone. The optimistic
       // one exists only to cover the round trip; left standing afterwards it reports a choice
       // the database may not have taken, which is exactly how an empty pick looked like it had
@@ -6932,13 +6815,8 @@ function DualSourcePicker({
   // direct correction always carries the synced fields (CTH, RITC, etc.) along with it, the
   // same as picking it would.
   //
-  // On a CTH pairing it ALSO carries to every other product line, unless "only this line" is
-  // on. An invoice's lines are usually all the same commodity, so the code is usually the
-  // same eight digits on every one of them, and typing it twelve times is twelve chances to
-  // fat-finger a customs code. applyValueToAllRows only fills lines that are EMPTY or still
-  // carry the value this box held before the edit, so a line somebody has already given a
-  // different code of its own keeps it - and, since the fix for JOB-107320, a line an EARLIER
-  // carry already filled keeps it too, so the next line's code cannot undo this one's.
+  // THIS line only. It used to carry the typed code to every other product line as well;
+  // see the note on this component's props.
   const commitPrimary = async () => {
     if (readOnly || saving || primaryDraft === primaryValue) return;
     // Never save a half-typed heading. A CTH is eight digits; six is not a different code, it
@@ -6951,18 +6829,10 @@ function DualSourcePicker({
     }
     setSaving(true);
     try {
-      const previous = primaryValue;
       ownPrimaryValueRef.current = primaryDraft;
-      if (isCthPairing && applyValueToAllRows && primary.custom_field_id && !soloEdit) {
-        // One request for every line, this one included: the bulk pass fills any line still
-        // carrying `previous` - which is exactly what this box held a moment ago - and leaves
-        // a line that has a code of its own well alone.
-        await applyValueToAllRows(primary.custom_field_id, primaryDraft, previous);
-      } else {
-        await jobsApi.correctFieldValue(primary.id, primaryDraft);
-        for (const target of syncTargets) await jobsApi.correctFieldValue(target.id, primaryDraft);
-        await reload();
-      }
+      await jobsApi.correctFieldValue(primary.id, primaryDraft);
+      for (const target of syncTargets) await jobsApi.correctFieldValue(target.id, primaryDraft);
+      await reload();
       setSaveError(null);
     } catch (err) {
       // Refused (e.g. not in the Indian Customs Tariff): the box keeps what was typed so it
@@ -7036,26 +6906,6 @@ function DualSourcePicker({
             </span>
           )}
         </p>
-        {/* Only offered when there are other lines to protect - on a single-line invoice this
-            would be a choice with no consequence either way. */}
-        {!readOnly && applyToAllRows !== undefined && (
-          <button
-            type="button"
-            onClick={toggleSoloEdit}
-            title={
-              soloEdit
-                ? "This line only \u2014 every other product keeps its own code"
-                : "Normally, picking or typing here fills every product. Press to change just this one."
-            }
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-              soloEdit
-                ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-                : "text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
-            }`}
-          >
-            {soloEdit ? "\u270e only this line" : "only this line"}
-          </button>
-        )}
       </div>
       <div className="flex flex-col gap-1.5">
         <label className={`flex items-center gap-2 ${readOnly ? "cursor-default" : "cursor-pointer"}`}>
@@ -8400,37 +8250,16 @@ function ExtractionReview({
     return rows;
   }, [job.field_values, active]);
 
-  // Picking a source (Document vs Dump) for one product's picker applies the SAME SOURCE
-  // CHOICE to every other product line's own pairing too - each line keeps its OWN primary/
-  // other values; only which SIDE wins carries across. A one-time ripple triggered by the
-  // explicit pick itself (see DualSourcePicker's own choose()), not an ongoing sync -
-  // correcting one line afterwards (typing a new value directly, or picking the other side
-  // back just for that line) never touches the rest again.
-  // ...every other line of THIS INVOICE, not the job: with two invoices on one job, Invoice
-  // 2's lines are a different supplier's goods, and a choice made on Invoice 1 must not
-  // reach them. Same (set, row) scoping as the product cards (lookedUpByRow).
-  const applyPairChoiceToAllRows = async (customFieldId: string, which: "primary" | "other") => {
-    const r = await jobsApi.carryAcrossRows(jobId, {
-      custom_field_id: customFieldId, mode: "pick", which, set_index: active?.set_index ?? 1,
-    });
-    await reload();
-    // Indian Customs Tariff: lines whose picked code is not in the tariff were left as they
-    // were. The picker says so on the line that was ticked (see DualSourcePicker.choose).
-    return (r as { not_in_tariff_lines?: number[] } | undefined)?.not_in_tariff_lines ?? [];
-  };
-
-  // "Only this line" per product card, shared by its CTH box and its Dump/Document picker.
-  // Each used to keep its own, so pressing it on the picker and then typing in the CTH box
-  // still carried the code to every line (JOB-34236C). Keyed by invoice + line.
-  const [soloLines, setSoloLines] = useState<Set<string>>(() => new Set());
-  const soloKey = (n: number) => `${active?.set_index ?? 1}:${n}`;
-  const setSoloLine = (n: number, on: boolean) =>
-    setSoloLines((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(soloKey(n));
-      else next.delete(soloKey(n));
-      return next;
-    });
+  // A product card writes its OWN line and no other. Typing a CTH, and ticking Document or
+  // Dump, both used to apply to every product line of the invoice, with an "only this line"
+  // button to hold them back. That is what turned 41 typed codes into 7,339 writes on
+  // JOB-107320 - a carry leaves every line it touched holding the same value, so the next
+  // correction found them all "following along" and took them all again, until 221 of 225
+  // lines held whatever was typed last.
+  //
+  // Changing many lines at once is Apply CTH (ApplyCthModal): all products, a range of
+  // product numbers, or every line currently on one code. There the operator says which
+  // lines they mean, sees the count before it happens, and nothing moves on its own.
 
   // Removing a whole product line - every value read for it, plus its reference-sheet
   // lookups (CTH, RITC). For the rows an extraction finds that are not products at all: a
@@ -8506,32 +8335,6 @@ function ExtractionReview({
     }
   };
 
-  // Typing a CTH on one product line fills every OTHER line that has not been given its own.
-  //
-  // An invoice's lines are usually all the same commodity, so the code is usually the same
-  // eight digits on every one - typing it twelve times is twelve chances to mistype a customs
-  // code, and the operator asked for exactly this.
-  //
-  // `previous` is what the edited box held BEFORE the edit, and it is what tells a line that
-  // was merely following this one along from a line somebody deliberately set to something
-  // else. On its own it is not enough: once a carry has run, every line it wrote holds the
-  // same value, so the NEXT edit finds them all "following along" and takes them all again.
-  // The backend holds the two rules that stop that (see carry_across_rows) - a line typed
-  // into by hand is never carried over, and a line an earlier carry filled is only replaced
-  // when this asks for it outright. `rows_declined` is how many were left alone for the
-  // second reason, which is what the "replace it there too" offer below counts.
-  const applyCthValueToAllRows = async (
-    customFieldId: string, value: string, previous: string, overwriteCarried = false,
-  ) => {
-    // Within this invoice only - see applyPairChoiceToAllRows.
-    const r = await jobsApi.carryAcrossRows(jobId, {
-      custom_field_id: customFieldId, mode: "value", value, previous,
-      set_index: active?.set_index ?? 1,
-      ...(overwriteCarried ? { overwrite_carried: true } : {}),
-    });
-    await reload();
-    return { written: r?.rows_written ?? 0, declined: r?.rows_declined ?? 0 };
-  };
 
   // Combined Description Configuration - picking an ordered set of this template's own
   // per-line fields (Part No, Description, ...), each with its own separator, and joining them
@@ -9487,21 +9290,6 @@ function ExtractionReview({
                                   Boolean(job.customs_tariff_on)
                                     && (fv.label_name ?? "").trim().toUpperCase() === "CTH"
                                 }
-                                soloEdit={soloLines.has(soloKey(n))}
-                                onSoloEditChange={(on) => setSoloLine(n, on)}
-                                // Typed by hand, the CTH fills every other product line, the
-                                // same way picking Dump/Document above it already does. Only
-                                // this field: every other box on the card describes ONE
-                                // product and must never reach another.
-                                carryToAllRows={
-                                  (fv.label_name ?? "").trim().toUpperCase() === "CTH"
-                                    && fv.custom_field_id
-                                    ? (value, previous) =>
-                                        applyCthValueToAllRows(
-                                          fv.custom_field_id!, value, previous,
-                                        )
-                                    : undefined
-                                }
                                 flagged={missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
                                 flagNote={
                                   missingRequiredIds.has(fv.id)
@@ -9531,15 +9319,7 @@ function ExtractionReview({
                                   syncTargets={syncTargets}
                                   readOnly={readOnly}
                                   reload={reload}
-                                  applyToAllRows={
-                                    primary.custom_field_id
-                                      ? (which) => applyPairChoiceToAllRows(primary.custom_field_id!, which)
-                                      : undefined
-                                  }
-                                  applyValueToAllRows={applyCthValueToAllRows}
                                   tariffOn={Boolean(job.customs_tariff_on)}
-                                  soloEdit={soloLines.has(soloKey(n))}
-                                  onSoloEditChange={(on) => setSoloLine(n, on)}
                                   // The CTH field is hidden above when this pairing feeds
                                   // one, so its "mandatory and still blank" state has to
                                   // travel with it - otherwise a job is blocked from
