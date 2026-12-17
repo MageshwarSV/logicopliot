@@ -96,6 +96,11 @@ class MailIntakeRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     attachment_types: Mapped[list | None] = mapped_column(JSON, nullable=True)     # pdf / excel / word / image / zip
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)      # lower = checked first
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # "Every mail in a thread is a new pre-alert": set (to the moment it was switched on) for an agent that
+    # sends each new pre-alert inside one long thread with the same subject (DHL's daily Nokia mail to
+    # Jagan, Dec 2026). Mails this rule matches are then never held as a repeat - only mails dated from this
+    # moment, so mail that arrived before it was switched on is never sent again. None = off (the default).
+    each_mail_new_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MailIntakeLog(Base, UUIDPrimaryKeyMixin):

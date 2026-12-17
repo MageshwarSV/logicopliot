@@ -75,6 +75,18 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
   shipments share their first 60 characters. Without this rule, 4S air cargo's 163 shipments over
   60 days arrived as 379 mails, and Cargora's own duplicate check could hold only 16 of the 216
   repeats because those subjects carry no house-bill number for it to read.
+- **Every mail in a thread is a new pre-alert (a setting on one rule, off by default).** Some agents
+  keep even the subject: DHL sends each new Nokia pre-alert to Jagan (`airimport@`) inside one thread
+  with the same subject, and the 17 Dec 2026 mail still said "16-12-2026". The rule above holds such
+  a mail as Same shipment, so the team forwarded it by hand (15-17 Dec 2026: 5 DHL mails, up to
+  4 h 20 min late). With this switch on for a rule, a mail that rule matches is copied even when it
+  answers a mail already sent - the log says "same thread, but this rule takes every mail in it as a
+  new pre-alert". It works only on mail dated from the moment it is switched on: mail held before
+  (already forwarded by hand) is never sent again, also not by a *Re-check from*. A mail whose date
+  cannot be read is held as before. Turn it on only for a rule narrowed to that agent (sender and
+  subject words) - every other rule keeps holding repeats. If the agent ever resends the same AWBs,
+  Cargora's house-bill check holds the copy on Duplicate Emails before any document is read.
+  Changing it is a rule change: an On mailbox goes back to Watch until it is approved again.
 - **A failed copy is tried again** at the next check; reading stops at that mail so nothing is skipped.
 - **No loops.** Mail sent from one of Cargora's own mailboxes is never copied, and a Cargora mailbox
   cannot be added as a source.

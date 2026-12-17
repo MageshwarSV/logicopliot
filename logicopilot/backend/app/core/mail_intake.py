@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
-from email.utils import getaddresses, parseaddr
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 
 from sqlalchemy.orm import Session
 
@@ -66,6 +66,22 @@ def _thread_subject(s: str | None) -> str:
     return t
 
 
+def new_in_thread(rule: "RuleView", date_header: str | None) -> bool:
+    """The rule says every mail in a thread is a new pre-alert, and this mail is dated from the moment that
+    was switched on. A mail from before (or with a date that cannot be read) is held as before - mail that
+    arrived before the switch was already dealt with (forwarded by hand) and is never sent again."""
+    since = rule.each_mail_new_from
+    if since is None:
+        return False
+    try:
+        sent = parsedate_to_datetime(date_header or "")
+    except (TypeError, ValueError, IndexError):
+        return False
+    if sent is None:
+        return False
+    return _aware(sent) >= since
+
+
 def _words(v) -> list[str]:
     return [_norm(w) for w in (v or []) if _norm(w)]
 
@@ -86,6 +102,7 @@ class RuleView:
     has_attachment: bool = False
     attachment_name_contains: tuple = ()
     attachment_types: tuple = ()
+    each_mail_new_from: datetime | None = None    # "every mail in a thread is a new pre-alert" since then
 
     @property
     def needs_full(self) -> bool:
@@ -105,7 +122,8 @@ def rule_view(rule, destination_email: str = "") -> RuleView:
                     has_attachment=bool(getattr(rule, "has_attachment", False)),
                     attachment_name_contains=tuple(x.strip().lower() for x in (getattr(rule, "attachment_name_contains", None) or [])
                                                    if x and x.strip()),
-                    attachment_types=tuple(x for x in (getattr(rule, "attachment_types", None) or []) if x))
+                    attachment_types=tuple(x for x in (getattr(rule, "attachment_types", None) or []) if x),
+                    each_mail_new_from=_aware(getattr(rule, "each_mail_new_from", None)))
 
 
 def mail_parts(raw: bytes) -> dict:
@@ -356,7 +374,8 @@ def rules_hash(db: Session, source) -> str:
     rows = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source.id, MailIntakeRule.active.is_(True))
             .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
     keys = ("destination_mailbox_id", "must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
-            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority")
+            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority",
+            "each_mail_new_from")
     data = [{k: getattr(r, k, None) for k in keys} for r in rows]
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -471,6 +490,11 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             # (15 Dec 2026: 47 of 77 held mails in two days were such new shipments).
             subject_now = _thread_subject(h["subject"])
             answers = next((r for r in (h.get("refs") or []) if already_sent.get(r) == subject_now), None)
+            if answers and rule is not None and new_in_thread(rule, h.get("date")):
+                # This rule's agent sends every new pre-alert inside one thread with the same subject
+                # (DHL's daily Nokia mail): a new shipment, not a repeat.
+                answers = None
+                log.reason = (log.reason + " | same thread, but this rule takes every mail in it as a new pre-alert")[:2000]
             if rule is None:
                 log.decision = "skipped"
                 counts["skipped"] += 1

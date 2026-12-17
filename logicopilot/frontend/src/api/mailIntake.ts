@@ -71,11 +71,15 @@ export interface IntakeRule {
   attachment_types: string[] | null;
   priority: number;
   active: boolean;
+  // "Every mail in this thread is a new pre-alert": on since this moment (null = off)
+  each_mail_new_from?: string | null;
+  // sent when saving: switch it on / off (the server records the moment)
+  each_mail_new?: boolean;
 }
 
 export const ATTACHMENT_TYPES = ["pdf", "excel", "word", "image", "zip"] as const;
 
-export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email">;
+export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email" | "each_mail_new_from">;
 
 export interface IntakeLog {
   id: string;

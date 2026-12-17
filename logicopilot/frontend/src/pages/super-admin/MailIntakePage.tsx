@@ -69,10 +69,10 @@ const detailUrl = (id: string) => `/super-admin/mail-intake/${id}`;
 
 type RuleForm = { name: string; destination_mailbox_id: string; must_contain: string; any_of: string; never_if: string;
   senders_allowed: string; senders_blocked: string; to_contains: string; body_contains: string; has_attachment: boolean;
-  attachment_name_contains: string; attachment_types: string[]; priority: string; active: boolean };
+  attachment_name_contains: string; attachment_types: string[]; priority: string; active: boolean; each_mail_new: boolean };
 const EMPTY_RULE: RuleForm = { name: "", destination_mailbox_id: "", must_contain: "", any_of: "", never_if: fromList(SUGGESTED_NEVER),
   senders_allowed: "", senders_blocked: "", to_contains: "", body_contains: "", has_attachment: false,
-  attachment_name_contains: "", attachment_types: [], priority: "100", active: true };
+  attachment_name_contains: "", attachment_types: [], priority: "100", active: true, each_mail_new: false };
 
 /** One line saying what a rule looks for - used in the rule list and on the approval screen. */
 function ruleSummary(r: api.IntakeRule): string {
@@ -86,6 +86,7 @@ function ruleSummary(r: api.IntakeRule): string {
     r.attachment_name_contains?.length && `attachment named ${fromList(r.attachment_name_contains)}`,
     r.attachment_types?.length && `attachment type ${r.attachment_types.map((t) => TYPE_LABEL[t] ?? t).join(" / ")}`,
     r.never_if.length && `never if ${fromList(r.never_if)}`,
+    r.each_mail_new_from && `every mail in a thread is new (since ${new Date(r.each_mail_new_from).toLocaleString()})`,
   ].filter(Boolean);
   return parts.join(" · ");
 }
@@ -289,7 +290,8 @@ export function MailIntakePage() {
       any_of: fromList(r.any_of), never_if: fromList(r.never_if), senders_allowed: fromList(r.senders_allowed),
       senders_blocked: fromList(r.senders_blocked), to_contains: fromList(r.to_contains), body_contains: fromList(r.body_contains),
       has_attachment: r.has_attachment, attachment_name_contains: fromList(r.attachment_name_contains),
-      attachment_types: r.attachment_types ?? [], priority: String(r.priority), active: r.active }
+      attachment_types: r.attachment_types ?? [], priority: String(r.priority), active: r.active,
+      each_mail_new: Boolean(r.each_mail_new_from) }
       : { ...EMPTY_RULE, destination_mailbox_id: tenantDestinations[0]?.id ?? "" });
     setRuleOpen(true);
   }
@@ -303,7 +305,7 @@ export function MailIntakePage() {
       senders_allowed: toList(ruleForm.senders_allowed), senders_blocked: toList(ruleForm.senders_blocked),
       to_contains: toList(ruleForm.to_contains), body_contains: toList(ruleForm.body_contains), has_attachment: ruleForm.has_attachment,
       attachment_name_contains: toList(ruleForm.attachment_name_contains), attachment_types: ruleForm.attachment_types,
-      priority: Number(ruleForm.priority) || 100, active: ruleForm.active };
+      priority: Number(ruleForm.priority) || 100, active: ruleForm.active, each_mail_new: ruleForm.each_mail_new };
     await run("rule", async () => {
       if (ruleEditId) await api.updateRule(ruleEditId, body); else await api.addRule(body);
       setRuleOpen(false);
@@ -849,6 +851,17 @@ export function MailIntakePage() {
               <option value="1">Active</option>
               <option value="0">Off</option>
             </Select>
+          </div>
+          <div className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
+            <Toggle checked={ruleForm.each_mail_new} label="Every mail in a thread is a new pre-alert"
+              onChange={() => setRuleForm({ ...ruleForm, each_mail_new: !ruleForm.each_mail_new })} />
+            <div className="text-sm">
+              <p className="font-medium text-ink">Every mail in a thread is a new pre-alert</p>
+              <p className="text-slate-500">
+                For an agent who sends each new pre-alert inside one old thread with the same subject. Normally such a mail is held
+                as a repeat; with this on it is copied. Only mail from the moment it is switched on - older mail is never sent again.
+              </p>
+            </div>
           </div>
           <p className="text-xs text-slate-500">Matching ignores upper / lower case and extra spaces. A rule needs at least one word under "must contain" or "contains any of".</p>
           <Button type="submit" isLoading={busy === "rule"}>{ruleEditId ? "Save rule" : "Add rule"}</Button>
