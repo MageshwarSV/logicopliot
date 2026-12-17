@@ -23,7 +23,7 @@ Where: **Tenant Admin > Daily Status Report**.
 | Source | Values |
 |---|---|
 | ERP job register (the robot's Pending Jobs reads) | Job number + date, importer, BE number + date, MBL / HBL, invoice, packages, weight, the job's stage |
-| The job's own screen in Live IMPEX (night read) | Importer Ref No (JUSDA's Batch No), B/E Heading (department, MOOWR), warehouse code, FCL / LCL, inward date (GLD), IGM, supplier, description + CTH, bond, invoice value + currency |
+| The job's own screen in Live IMPEX (night read) | Importer Ref No (JUSDA's Batch No), B/E Heading (department, MOOWR), warehouse code, FCL / LCL, inward date (GLD), IGM, description + CTH, bond, invoice value + currency |
 | OOC Copy Automation | OOC date |
 | Rules | SIMS / NFMIMS from the CTH chapter (72-73 SIMS; 74-76, 78-81 NFMIMS), the liner from the MBL's carrier code (OOLU = OOCL ...), "MOOWR-<warehouse code>" as the BoE type, the department from the B/E Heading |
 | The sheet's fixed values | Consignee name, department, delivery place |
@@ -41,13 +41,20 @@ The cleared sheet keeps only jobs cleared on or after the day the DSR was set up
 
 ## The night read
 Every night at the run time (default 22:00, India time) the ERP server opens **each open job** of
-the DSR in Live IMPEX with the **spare login** and reads its General, Shipment, Invoice (with its
-Supplier / Seller Details), Product and Bond/Cert. tabs. It **only reads**: nothing is typed or saved,
+the DSR in Live IMPEX with the **spare login** and reads its General, Shipment, Invoice, Product and
+Bond/Cert. tabs. The supplier is not read yet (its sub-tab needs a step the job guard blocks), so
+that column stays blank. It **only reads**: nothing is typed or saved,
 and the job is closed with its own Close. It takes its turn after the register read and the OOC
 quotation read - the three share the spare login, so never two at once. A job that cannot be read
-keeps the values read before. Live IMPEX's maintenance window (00:30-01:30) can never be a run time.
+keeps the values read before.
 
-**Read now** asks for a read straight away (for testing).
+Jobs never read come first, then the ones read longest ago, so a read that is cut short carries on
+where it stopped the next time. Live IMPEX's maintenance window (00:30-01:30, India time) can never
+be a run time; a read still going at 00:30 stops cleanly (the rest wait for the next read), and none
+starts inside the window.
+
+**Read now** asks for a read straight away (for testing). Pressed inside the maintenance window it
+is refused; a Read now already waiting starts at 01:30.
 
 ## Settings (Tenant Admin)
 - **Which jobs:** the ERP customer (starts with), the Shipment Type, the branch codes, jobs from.

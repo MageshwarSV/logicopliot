@@ -444,6 +444,8 @@ def dsr_tick(db, *, now: datetime | None = None, execute=_execute_dsr) -> str:
     if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((reg.KIND, "quotation")),
                                        ErpLearningRun.status == "requested").first():
         return "busy"                                        # a register / quotation read asked for goes first
+    if dsr.in_maintenance(now):
+        return "idle"                                        # Live IMPEX is down: a Read now waits until it is back
     req = db.query(ErpLearningRun).filter(ErpLearningRun.kind == dsr.KIND, ErpLearningRun.status == "requested") \
         .order_by(ErpLearningRun.created_at).first()
     if req is None:

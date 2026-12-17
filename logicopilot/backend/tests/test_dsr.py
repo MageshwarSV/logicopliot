@@ -168,22 +168,54 @@ def test_run_saves_what_was_read(db_session, monkeypatch):
     monkeypatch.setattr(erp_learning, "schedule", lambda db=None: {"branch_codes": {}})
     seen = []
 
-    def reader(branch, mode, rows, on_done):
+    monkeypatch.setattr(dsr, "_now", lambda: datetime(2026, 12, 17, 17, 0, tzinfo=timezone.utc))   # 22:30 India
+    db_session.add(ErpJobDetail(tenant_id=t.id, erp_job_no="MAA/SI/04225/26-27", data={},
+                                read_at=datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc)))
+    db_session.commit()
+
+    def reader(branch, mode, rows, on_done, stop):
+        assert stop() is False
         seen.append((branch, mode, [r.erp_job_no for r in rows]))
         for r in rows:
             on_done(r, {"show_me": {"data": {"importer_ref_no": "B-" + r.erp_job_no[-8:-6]}}} if "04171" in r.erp_job_no
                     else {"error": "job not found"})
 
     out = dsr.run(db_session, t.id, reader=reader)
-    assert seen == [("Chennai", "Sea", ["MAA/SI/04171/26-27", "MAA/SI/04224/26-27", "MAA/SI/04225/26-27"])]
-    assert out == {"jobs": 3, "read": 1, "failed": 2, "no_branch_login": 0}
+    # never read first, then the oldest read (04225 was read on the 16th, 04224 later)
+    assert seen == [("Chennai", "Sea", ["MAA/SI/04171/26-27", "MAA/SI/04225/26-27", "MAA/SI/04224/26-27"])]
+    assert out == {"jobs": 3, "read": 1, "failed": 2, "no_branch_login": 0, "left_for_maintenance": 0}
     got = {d.erp_job_no: d for d in db_session.query(ErpJobDetail).all()}
     assert got["MAA/SI/04171/26-27"].data == {"importer_ref_no": "B-71"}
     assert got["MAA/SI/04224/26-27"].data["importer_ref_no"] == "INB820261208000003"   # a failed read keeps old values
     assert got["MAA/SI/04224/26-27"].error == "job not found" and got["MAA/SI/04224/26-27"].tries == 1
 
 
-def test_endpoints(client, db_session):
+def test_maintenance_window_stops_and_waits(db_session, monkeypatch):
+    t, p = _setup(db_session)
+    from app.core import erp_learning
+
+    monkeypatch.setattr(erp_learning, "schedule", lambda db=None: {"branch_codes": {}})
+    clock = {"now": datetime(2026, 12, 17, 18, 50, tzinfo=timezone.utc)}         # 00:20 India
+    monkeypatch.setattr(dsr, "_now", lambda: clock["now"])
+
+    def reader(branch, mode, rows, on_done, stop):
+        on_done(rows[0], {"show_me": {"data": {"importer_ref_no": "B-1"}}})
+        clock["now"] = datetime(2026, 12, 17, 19, 0, tzinfo=timezone.utc)        # 00:30 India: Live IMPEX goes down
+        assert stop() is True
+
+    out = dsr.run(db_session, t.id, reader=reader)
+    assert out["read"] == 1 and out["failed"] == 0 and out["left_for_maintenance"] == 2
+    assert "maintenance" in dsr.request(db_session, tenant_id=t.id, by="x")["error"]
+    db_session.add(ErpLearningRun(kind="dsr", tenant_id=t.id, status="requested"))
+    db_session.commit()
+    ran = []
+    assert sched.dsr_tick(db_session, now=clock["now"], execute=ran.append) == "idle" and ran == []
+    later = datetime(2026, 12, 17, 20, 5, tzinfo=timezone.utc)                     # 01:35 India
+    assert sched.dsr_tick(db_session, now=later, execute=ran.append) == "dsr" and len(ran) == 1
+
+
+def test_endpoints(client, db_session, monkeypatch):
+    monkeypatch.setattr(dsr, "_now", lambda: datetime(2026, 12, 17, 6, 30, tzinfo=timezone.utc))   # noon India
     t = make_tenant(db_session, name="4S")
     admin = make_user(db_session, role=TENANT_ADMIN, tenant=t)
     assert login(client, admin.email).status_code == 200
