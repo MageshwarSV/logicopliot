@@ -2158,6 +2158,36 @@ def _process_one_message(
             return {"from": sender, "subject": subject, "matched": None,
                     "reason": f"duplicate BL {bl_number}", "duplicate": True}
 
+    # ---- any number in the subject already a recent job's house bill (HBL / HAWB)?
+    #
+    # The check above needs a label ("HBL NO:", "HAWB:") in front of the number; many real
+    # subjects have none ("PRE-ALERT // SEC138542304"). Here every number in the subject is
+    # compared with the HBLs this customer's jobs of the last 30 days read off their documents -
+    # still before anything is downloaded. A shipment split out of one pre-alert is skipped: its
+    # subject names its sisters' bills too. app/core/duplicate_hbl.py
+    if not reexamine and resume_job is None:
+        try:
+            from app.core import prealert_shipments as _ps_hdr
+            from app.core.duplicate_hbl import job_for_subject
+
+            hbl_tenants = {g.tenant_id for g in ([single_group] if single_group else candidates) if g is not None}
+            if len(hbl_tenants) == 1 and not msg.get(_ps_hdr.SHIPMENT_HEADER):
+                hbl_job, hbl = job_for_subject(db, next(iter(hbl_tenants)), subject)
+                if hbl_job is not None:
+                    from types import SimpleNamespace
+
+                    if not already_queued(db, mid):
+                        record_duplicate(db, message_id=mid, sender=sender, subject=subject, bl_number=hbl,
+                                         original=SimpleNamespace(job_id=hbl_job.id, created_at=hbl_job.created_at),
+                                         raw=raw)
+                    _record(db, mid, sender, subject, "duplicate_bl",
+                            f"House bill {hbl} is already on job {hbl_job.reference} - held for review")
+                    return {"from": sender, "subject": subject, "matched": None,
+                            "reason": f"duplicate house bill {hbl} ({hbl_job.reference})", "duplicate": True}
+        except Exception:  # noqa: BLE001 - the mail goes through; extraction checks again
+            logger.exception("house-bill subject check failed for %s", mid[:60])
+            db.rollback()
+
     # Keep this claim from looking stale to every OTHER worker/poll while this one is
     # genuinely still working it - see _start_claim_heartbeat's own docstring.
     if resume_job is None:
