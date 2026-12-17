@@ -6196,6 +6196,10 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
             values.setdefault(label, val)
     except Exception:  # noqa: BLE001 - details are extra columns; never stop an Excel for them
         logger.warning("party details not added for %s", job.id, exc_info=True)
+    # Never an exchange rate into any ERP - the ERP's own automation takes the day's rate.
+    from app.core.erp_never_sent import strip_values
+
+    strip_values(values, rows)
     return values, rows
 
 

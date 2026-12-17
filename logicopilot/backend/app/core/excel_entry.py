@@ -196,16 +196,21 @@ def sheet_plans(config: dict) -> list[dict]:
                 # DEEC sheet: just the lines whose Scheme Code is 03 (Advance License).
                 "rows_only_if": entry.get("rows_only_if") if isinstance(entry.get("rows_only_if"), dict) else None,
             })
-        return plans
+        # Never an exchange rate into any ERP, whatever the layout says (app/core/erp_never_sent.py).
+        from app.core.erp_never_sent import clean_plan
+
+        return [clean_plan(p) for p in plans]
     # the original single-sheet shape
-    return [{
+    from app.core.erp_never_sent import clean_plan
+
+    return [clean_plan({
         "sheet": config.get("sheet"),
         "header_row": int(config.get("header_row") or 1),
         # A single-sheet config was always written one row per line item when per-row fields
         # were mapped, so keep that behaviour rather than silently changing it.
         "scope": "line",
         "columns": config.get("columns") or [],
-    }]
+    })]
 
 
 def _leading_digits(value: str) -> str:
@@ -512,6 +517,8 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
                   ONE customs entry with three rows on its INVOICES sheet, each carrying that
                   invoice's own number, date and value.
     """
+    if plan.get("no_rows"):
+        return []                   # an exchange-rate sheet: headers only (erp_never_sent)
     cols = plan["columns"]
     labels = [_picked_field(c, values) for c in cols]
     lits = [_literals(c) for c in cols]
@@ -848,6 +855,8 @@ def build_for_job(
             "Every configured column is unmapped, so the workbook would carry no data. Map at "
             "least one column to a data field."
         )
+    # An exchange-rate sheet is never left holding the template's own sample rows either.
+    live += [p for p in plans if p.get("no_rows") and p not in live]
     source = config.get("source") or "blank"
 
     if source == "template":
