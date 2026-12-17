@@ -135,6 +135,13 @@ def rerun_live(job_id: str, db: Session = Depends(get_db), _=Depends(require_rol
                     "browser and put the same entry into the ERP twice - watch the live run "
                     "instead."),
         )
+    # The same last gate as every other route into the ERP: this job, or the same shipment on
+    # another job of the customer, already there -> not entered again. app/core/duplicate_hbl.py
+    from app.core.duplicate_hbl import erp_block_reason
+
+    blocked = erp_block_reason(db, job)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
     script = next(
         (
             s
@@ -259,6 +266,13 @@ def stepped_start(job_id: str, db: Session = Depends(get_db), _=Depends(require_
                     "browser and put the same entry into the ERP twice - watch the live run "
                     "instead."),
         )
+    # The same last gate as every other route into the ERP: this job, or the same shipment on
+    # another job of the customer, already there -> not entered again. app/core/duplicate_hbl.py
+    from app.core.duplicate_hbl import erp_block_reason
+
+    blocked = erp_block_reason(db, job)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
     script = _script_for_job(db, job)
     login = (
         {"username": script.login_username or "", "password": script.login_password or ""}

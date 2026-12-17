@@ -274,3 +274,51 @@ def test_only_an_admin_can_allow_a_same_shipment_job(client, db_session):
     assert client.post(f"/api/v1/jobs/{job.id}/allow-same-shipment").status_code == 200
     db_session.refresh(job)
     assert "same_house_bill_ok" in (job.accepted_verifications or [])
+
+
+# ---- the job ITSELF already in the ERP ---------------------------------------------------------
+
+from app.core.duplicate_hbl import erp_job_number, reread_block_reason  # noqa: E402
+
+
+def _in_erp_job(db, t, g, ref="MAA/AI/38302/26-27", **kw):
+    now = datetime.now(timezone.utc)
+    return _job(db, t, g, ref, "KULA2605514", completed_at=now, erp_first_submitted_at=now, **kw)
+
+
+def test_a_job_entered_into_the_erp_knows_its_erp_number(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    assert erp_job_number(db_session, _in_erp_job(db_session, t, g)) == "MAA/AI/38302/26-27"
+    captured = _job(db_session, t, g, "JOB-ABC123", None,
+                    erp_captured={"ERP_Job_No": {"value": "MAA/AI/1/26-27"}})
+    assert erp_job_number(db_session, captured) == "MAA/AI/1/26-27"
+    # never entered (placeholder name, nothing captured) - or finished without an ERP entry
+    assert erp_job_number(db_session, _job(db_session, t, g, "JOB-ABC124", None)) is None
+    assert erp_job_number(db_session, _job(db_session, t, g, "JOB-ABC125", None,
+                                           completed_at=datetime.now(timezone.utc))) is None
+
+
+def test_a_job_already_in_the_erp_cannot_be_read_again(client, db_session):
+    from tests.conftest import login, make_user
+
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    job = _in_erp_job(db_session, t, g)
+    admin = make_user(db_session, role="tenant_admin", tenant=t, email="reread-ta@example.com")
+    login(client, admin.email)
+    r = client.post(f"/api/v1/jobs/{job.id}/extract")
+    assert r.status_code == 409 and "Already in the ERP as MAA/AI/38302/26-27" in r.json()["detail"]
+    db_session.refresh(job)
+    assert job.status == "extracted"                  # untouched
+    assert reread_block_reason(db_session, job)
+
+
+def test_a_job_already_in_the_erp_is_never_entered_again(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    job = _in_erp_job(db_session, t, g, gk2_status="preparing_erp")
+    _run_gk2_submission(db_session, job.id, is_excel_entry=True)
+    db_session.refresh(job)
+    assert job.gk2_status == "failed" and "already there as MAA/AI/38302/26-27" in job.erp_reason
+    assert classify(job.erp_reason) == "duplicate_shipment"
