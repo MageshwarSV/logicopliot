@@ -167,3 +167,110 @@ def test_run_extraction_holds_a_second_job_for_the_same_house_bill(db_session):
     assert second.duplicate_of_job_id == first.id
     third = _extract(db_session, t, g, tdoc, "JOB-3", {"HBL No": "BKK11000950", "Invoice No": "INV-2"})
     assert third.status == "extracted"
+
+
+# ---- the last gate before the ERP --------------------------------------------------------------
+
+from app.api.v1.jobs import _run_gk2_submission  # noqa: E402
+from app.core.duplicate_hbl import erp_block_reason, same_shipment_in_erp  # noqa: E402
+from app.core.failure_codes import classify  # noqa: E402
+
+
+def _vals(db, tenant, job, **labels):
+    for label, value in labels.items():
+        db.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name=label.replace("_", " "),
+                             extracted_value=value))
+    db.commit()
+
+
+def test_a_job_whose_house_bill_is_already_in_the_erp_is_never_entered(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    _job(db_session, t, g, "MAA/AI/38399/26-27", "BKK11000936", status="completed", days_ago=1)
+    dup = _job(db_session, t, g, "MAA/AI/38406/26-27", "BKK-11000936", gk2_status="preparing_erp")
+    _run_gk2_submission(db_session, dup.id, is_excel_entry=True)
+    db_session.refresh(dup)
+    assert dup.gk2_status == "failed" and dup.erp_status == "error"
+    assert "MAA/AI/38399/26-27" in dup.erp_reason
+    assert classify(dup.erp_reason) == "duplicate_shipment"     # never auto-retried
+
+
+def test_a_house_bill_the_operator_typed_in_later_is_still_caught(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    _job(db_session, t, g, "MAA/AI/1", "HKG0947746", status="completed", days_ago=1)
+    dup = _job(db_session, t, g, "JOB-NEW", None)
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=dup.id, label_name="HBL No",
+                                 extracted_value="", corrected_value="HKG 0947746"))
+    db_session.commit()
+    assert erp_block_reason(db_session, dup)
+
+
+def test_an_approved_separate_job_is_still_stopped_but_an_admin_allow_lets_it_go(db_session):
+    from app.core.duplicate_hbl import allow_same_house_bill
+
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    orig = _job(db_session, t, g, "MAA/AI/1", "HKG0947746", status="completed", days_ago=1)
+    dup = _job(db_session, t, g, "JOB-NEW", "HKG0947746", duplicate_of_job_id=orig.id)
+    assert erp_block_reason(db_session, dup)
+    allow_same_house_bill(dup)
+    db_session.commit()
+    assert erp_block_reason(db_session, dup) is None
+
+
+def test_only_jobs_really_in_the_erp_count(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    _job(db_session, t, g, "JOB-A", "SEC138542304", days_ago=1)                          # just extracted
+    _job(db_session, t, g, "JOB-B", "SEC138542304", status="possible_duplicate", days_ago=1)
+    _job(db_session, t, g, "JOB-C", "SEC138542304", erp_status="already_submitted", days_ago=1)
+    new = _job(db_session, t, g, "JOB-NEW", "SEC138542304")
+    assert same_shipment_in_erp(db_session, new) == (None, "")
+
+
+def test_two_copies_approved_together_the_earlier_job_goes(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    early = _job(db_session, t, g, "JOB-EARLY", "HANR0648930", gk2_status="preparing_erp", days_ago=0.01)
+    late = _job(db_session, t, g, "JOB-LATE", "HANR0648930", gk2_status="preparing_erp")
+    assert erp_block_reason(db_session, early) is None
+    assert erp_block_reason(db_session, late)
+
+
+def test_no_house_bill_master_bill_and_invoice_together_decide(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    orig = _job(db_session, t, g, "MAA/AI/9", None, status="completed", days_ago=1)
+    _vals(db_session, t, orig, MAWB_Number="176-31078832", Invoice_No="INV-77")
+    same = _job(db_session, t, g, "JOB-S", None)
+    _vals(db_session, t, same, MAWB_Number="17631078832", Invoice_No="inv 77")
+    other_inv = _job(db_session, t, g, "JOB-O", None)
+    _vals(db_session, t, other_inv, MAWB_Number="176-31078832", Invoice_No="INV-78")
+    assert erp_block_reason(db_session, same)
+    assert erp_block_reason(db_session, other_inv) is None      # same master, different shipment
+
+
+def test_another_customers_job_never_blocks(db_session):
+    t, t2 = make_tenant(db_session), make_tenant(db_session, name="Other Tenant")
+    g, g2 = _group(db_session, t), _group(db_session, t2)
+    _job(db_session, t2, g2, "X/1", "HKG0947746", status="completed", days_ago=1)
+    new = _job(db_session, t, g, "JOB-NEW", "HKG0947746")
+    assert erp_block_reason(db_session, new) is None
+
+
+def test_only_an_admin_can_allow_a_same_shipment_job(client, db_session):
+    from tests.conftest import login, make_user
+
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    job = _job(db_session, t, g, "JOB-NEW", "HKG0947746")
+    admin = make_user(db_session, role="tenant_admin", tenant=t, email="same-ship-ta@example.com")
+    op = make_user(db_session, role="operator", tenant=t, email="same-ship-op@example.com")
+    r = login(client, op.email)
+    assert r.status_code == 200, r.text
+    assert client.post(f"/api/v1/jobs/{job.id}/allow-same-shipment").status_code == 403
+    login(client, admin.email)
+    assert client.post(f"/api/v1/jobs/{job.id}/allow-same-shipment").status_code == 200
+    db_session.refresh(job)
+    assert "same_house_bill_ok" in (job.accepted_verifications or [])

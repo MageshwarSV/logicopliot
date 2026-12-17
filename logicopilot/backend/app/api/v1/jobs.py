@@ -3816,6 +3816,19 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
     # gk2_status/erp_status) and job.status quietly disagree forever: "AI - ERP Submitted"
     # showing on a job whose own status still says "failed".
     job.status = "extracted"
+    # The last gate before the ERP: the same shipment (house bill, or master bill + invoice) of
+    # this customer already in the ERP -> not entered, never auto-retried. app/core/duplicate_hbl.py
+    from app.core.duplicate_hbl import erp_block_reason
+
+    blocked = erp_block_reason(db, job)
+    if blocked:
+        job.gk2_status = "failed"
+        job.erp_status = "error"
+        job.erp_reason = blocked
+        job.erp_failed_at = datetime.now(timezone.utc)
+        db.commit()
+        logger.warning("job %s: not entered into the ERP - %s", job.reference, blocked)
+        return
     if not is_excel_entry:
         job.gk2_status = "submitted"
         if job.ai_submitted_at is None:
@@ -13441,6 +13454,29 @@ def extract_job(
         db.add(SupportActivity(kind="retry_extraction", tenant_id=job.tenant_id, job_id=job.id, user_id=user.id,
                                text=f"{job.reference} - extraction retried"))
     _begin_extraction(db, job, only_job_document_id=job_document_id, is_rerun=is_rerun)
+    db.refresh(job)
+    return _build_detail(db, job)
+
+
+@router.post("/jobs/{job_id}/allow-same-shipment", response_model=JobDetailOut)
+def allow_same_shipment(
+    job_id: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(TENANT_ADMIN, SUPER_ADMIN, ADMIN)),
+) -> JobDetailOut:
+    """A Tenant Admin confirms this job really is a separate shipment although another job of the
+    customer already in the ERP has the same house bill - the last gate before the ERP
+    (app/core/duplicate_hbl.same_shipment_in_erp) then lets it through. Only an admin: an
+    operator pressing "not a duplicate" is exactly the slip this gate is there to catch."""
+    from app.core.duplicate_hbl import allow_same_house_bill
+
+    job = _load_job(db, job_id, scope, user)
+    allow_same_house_bill(job)
+    db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status,
+                    note=f"{user.full_name or user.email} allowed this job into the ERP although "
+                         "another job with the same house bill is already there"))
+    db.commit()
     db.refresh(job)
     return _build_detail(db, job)
 

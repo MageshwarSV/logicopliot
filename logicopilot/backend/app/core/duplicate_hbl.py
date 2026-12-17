@@ -172,3 +172,113 @@ def same_house_bill(db: Session, job):
         db.flush()                  # committed with this job's own result by the caller
         return None
     return later[0]
+
+
+# --------------------------------------------------------------------------------------------- #
+# The last gate: right before a job is entered into the ERP (jobs._run_gk2_submission - the one
+# function every route into the ERP ends in: Final Approve, Auto ERP, IRN signing, retries,
+# restart/stuck resume). Reads the job's values AT THAT MOMENT, operator corrections included,
+# so a house bill typed in after extraction, or a duplicate approved as "separate" by mistake,
+# is still caught. The job is not entered; it fails with the reason, and is never auto-retried
+# (failure code duplicate_shipment).
+# --------------------------------------------------------------------------------------------- #
+ERP_WINDOW_DAYS = 60
+# Put in Job.accepted_verifications by allow_same_house_bill() when a Tenant Admin confirms a
+# real separate shipment that shares a house bill (rare: one HAWB entered as two BEs).
+ALLOW_TAG = "same_house_bill_ok"
+
+_MASTER_KEYS = {"mawb number", "mawb no", "mbl no", "mbl number"}
+_INVOICE_KEYS = {"invoice no", "invoice number"}
+# A gk2_status of a job that is being entered or was entered.
+_IN_ERP_GK2 = ("preparing_erp", "entering_erp", "submitted")
+
+
+def _job_values(db: Session, job_id: str, keys: set[str], min_len: int = MIN_LEN) -> set[str]:
+    """Normalised values of these fields. Invoice numbers are short ("INV-77"), so they pass a
+    lower min_len - they only ever count together with a matching master bill."""
+    from app.models.job import JobFieldValue
+
+    out: set[str] = set()
+    for label, corrected, extracted in (
+            db.query(JobFieldValue.label_name, JobFieldValue.corrected_value, JobFieldValue.extracted_value)
+            .filter(JobFieldValue.job_id == job_id).all()):
+        if _label_key(label) in keys:
+            key = normalise_bl(corrected if corrected not in (None, "") else extracted)
+            if min_len <= len(key) <= MAX_LEN and any(c.isdigit() for c in key):
+                out.add(key)
+    return out
+
+
+def _in_erp(other, job) -> bool:
+    """`other` is in the ERP, or is on its way there ahead of `job`."""
+    if other.status == "possible_duplicate":
+        return False
+    if (other.erp_status or "") in ("already_submitted",):
+        return False                    # itself a copy the ERP already had - not an original
+    if other.status == "completed" or (other.erp_status or "") == "ok":
+        return True
+    if (other.gk2_status or "") in _IN_ERP_GK2:
+        # Two copies approved together: the earlier-made job goes, the later one is stopped.
+        return (other.created_at or job.created_at) <= (job.created_at or other.created_at) and other.id != job.id
+    return False
+
+
+def same_shipment_in_erp(db: Session, job):
+    """(the job of this customer already in the ERP for the same shipment, why) or (None, "").
+
+    Same shipment = the same house bill; for a job with no house bill, the same master bill
+    (MAWB / MBL) AND a shared invoice number. Never across customers; the last 60 days."""
+    from app.models.job import Job
+
+    if ALLOW_TAG in (job.accepted_verifications or []):
+        return None, ""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=ERP_WINDOW_DAYS)
+
+    bills = job_house_bills(db, job.id)
+    if bills:
+        found = _jobs_with(db, job.tenant_id, bills, exclude_job_id=job.id, days=ERP_WINDOW_DAYS)
+        for other in db.query(Job).filter(Job.id.in_(list(found))).order_by(Job.created_at.asc()).all():
+            if _in_erp(other, job):
+                return other, f"house bill {', '.join(sorted(found[other.id]))}"
+        return None, ""
+
+    masters = _job_values(db, job.id, _MASTER_KEYS)
+    invoices = _job_values(db, job.id, _INVOICE_KEYS, min_len=3)
+    if not masters or not invoices:
+        return None, ""
+    from app.models.job import JobFieldValue
+
+    cands = {jid for (jid,) in db.query(JobFieldValue.job_id).join(Job, Job.id == JobFieldValue.job_id)
+             .filter(Job.tenant_id == job.tenant_id, Job.id != job.id, Job.created_at >= cutoff,
+                     func.lower(JobFieldValue.label_name).in_(list(_MASTER_KEYS))).distinct().all()}
+    for other in db.query(Job).filter(Job.id.in_(list(cands))).order_by(Job.created_at.asc()).all() if cands else []:
+        if not _in_erp(other, job):
+            continue
+        m = masters & _job_values(db, other.id, _MASTER_KEYS)
+        i = invoices & _job_values(db, other.id, _INVOICE_KEYS, min_len=3)
+        if m and i:
+            return other, f"master bill {sorted(m)[0]} and invoice {sorted(i)[0]}"
+    return None, ""
+
+
+def erp_block_reason(db: Session, job) -> str | None:
+    """The reason this job must not be entered into the ERP, or None. Never raises."""
+    try:
+        other, why = same_shipment_in_erp(db, job)
+    except Exception:  # noqa: BLE001 - a broken check must not stop every ERP entry
+        logger.exception("job %s: same-shipment ERP check failed", getattr(job, "reference", "?"))
+        db.rollback()
+        return None
+    if other is None:
+        return None
+    return (f"Same shipment already in the ERP: {why} is already on job {other.reference}. "
+            "This job was not entered, so the ERP does not get it twice. Delete this job - or, if it "
+            "really is a separate shipment, a Tenant Admin can allow it.")
+
+
+def allow_same_house_bill(job) -> None:
+    """A Tenant Admin confirmed this job is a separate shipment despite the shared bill."""
+    tags = list(job.accepted_verifications or [])
+    if ALLOW_TAG not in tags:
+        tags.append(ALLOW_TAG)
+    job.accepted_verifications = tags
