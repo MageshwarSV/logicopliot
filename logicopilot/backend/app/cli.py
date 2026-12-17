@@ -531,6 +531,54 @@ def ooc_quotation_run(run_id: str = typer.Option(..., help="The quotation read r
         db.close()
 
 
+@cli.command("dsr-run")
+def dsr_run(run_id: str = typer.Option(..., help="The DSR read run (requested or scheduled)")) -> None:
+    """DSR: read every live job of the customer's Daily Status Report from Live IMPEX with the spare read-only
+    login (General / Shipment / Invoice / Product / Bond tabs - never Save) into erp_job_details."""
+    import json
+
+    from app.core.dsr import run as run_dsr
+    from app.models.erp_learning import ErpLearningRun
+
+    db = SessionLocal()
+    try:
+        row = db.get(ErpLearningRun, run_id)
+        out = run_dsr(db, row.tenant_id)
+        typer.echo(json.dumps(out, indent=2, default=str))
+    finally:
+        db.close()
+
+
+@cli.command("erp-job-details-read")
+def erp_job_details_read(
+    job_no: str = typer.Option(..., help="The ERP job number, e.g. MAA/SI/04224/26-27"),
+    branch: str = typer.Option("Chennai", help="The Live IMPEX branch whose job list to search"),
+    age_days: int = typer.Option(10, help="Days since the job date (narrows the job list's dates)"),
+    raw: bool = typer.Option(False, "--raw", help="Also print the raw capture (every field and table)"),
+) -> None:
+    """DSR: open ONE job read-only with the spare login and print what the DSR would take from it (testing)."""
+    import json
+
+    from app.core.erp_final_pull import run_final_pull
+    from app.integrations.erp_job_details_read import details_step
+    from app.integrations.erp_quotation_read import job_mode
+
+    db = SessionLocal()
+    got: dict = {}
+    try:
+        rep = run_final_pull(db, next_job=iter([{"job_no": job_no, "age_days": age_days}, None]).__next__,
+                             mode=job_mode(job_no), branch=branch, show_me=details_step(),
+                             on_job_done=lambda item, jr: got.update(jr or {}), discover=False,
+                             accept_portal_prompt=True, end_other_session=True)
+        sm = got.get("show_me") or {}
+        typer.echo(json.dumps({"job_no": job_no, "error": got.get("error") or rep.get("error"), "tabs": sm.get("tabs"),
+                               "data": sm.get("data"), "closed": (got.get("close") or {}).get("closed_by_erp"),
+                               "blocked": rep.get("blocked_requests", [])[:20],
+                               **({"raw": sm.get("raw")} if raw else {})}, indent=2, default=str))
+    finally:
+        db.close()
+
+
 @cli.command("tracking-erp-look")
 def tracking_erp_look(
     job_no: str = typer.Option(..., help="The ERP job number, e.g. MAA/SI/04084/26-27"),
