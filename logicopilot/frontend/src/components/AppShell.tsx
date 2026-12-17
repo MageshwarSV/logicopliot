@@ -21,7 +21,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet } from "lucide-react";
+import { ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 
@@ -607,6 +607,9 @@ export function AppShell({
                   </Link>
                   <Link to="/tenant-admin/ooc-forwarding" className={navClass("/tenant-admin/ooc-forwarding")}>
                     <FileCheck2 className="h-4 w-4 shrink-0" /> OOC Copy Forwarding
+                  </Link>
+                  <Link to="/tenant-admin/dsr" className={navClass("/tenant-admin/dsr")}>
+                    <ClipboardList className="h-4 w-4 shrink-0" /> Daily Status Report
                   </Link>
                   {printingAllowed && (
                     <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>

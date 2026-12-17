@@ -18,6 +18,7 @@
     {"key": "public-pages", "name": "Public pages & Book a demo"},
     {"key": "whatsapp-cloud", "name": "WhatsApp Cloud API"},
     {"key": "ooc-copies", "name": "OOC Copy Automation"},
+    {"key": "dsr", "name": "Daily Status Report (DSR)"},
     {"key": "sales-crm", "name": "Sales CRM"},
     {"key": "live-dashboard", "name": "Live Job Monitoring & TV mode"},
     {"key": "mobile-app", "name": "Support phone app"},

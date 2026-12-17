@@ -47,6 +47,7 @@ import { CombinedDescriptionsPage } from "../pages/settings/CombinedDescriptions
 import { FixedValueSkillsSettingsPage } from "../pages/tenant-admin/FixedValueSkillsPage";
 import { PrintersPage } from "../pages/tenant-admin/PrintersPage";
 import { WhatsAppReportsPage } from "../pages/tenant-admin/WhatsAppReportsPage";
+import { DsrPage } from "../pages/tenant-admin/DsrPage";
 import { JobOwnersPage } from "../pages/tenant-admin/JobOwnersPage";
 import { ChecklistApprovalPage } from "../pages/tenant-admin/ChecklistApprovalPage";
 import { TrackingPage } from "../modules/tracking/TrackingPage";
@@ -611,6 +612,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>
             <PrintersPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tenant-admin/dsr"
+        element={
+          <ProtectedRoute allowedRoles={["tenant_admin"]}>
+            <DsrPage />
           </ProtectedRoute>
         }
       />

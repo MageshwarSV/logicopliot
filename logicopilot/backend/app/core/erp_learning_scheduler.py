@@ -290,7 +290,7 @@ def register_tick(db, *, now: datetime | None = None, execute=_execute_register)
             r.status, r.finished_at = "failed", now
             r.error = "no answer for 6 hours - closed; the days read before are saved"
     db.commit()
-    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND, "quotation")),
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND, "quotation", "dsr")),
                                        ErpLearningRun.status == "running").first() is not None:
         return "busy"
     req = db.query(ErpLearningRun).filter(ErpLearningRun.kind == reg.KIND, ErpLearningRun.status == "requested") \
@@ -367,7 +367,7 @@ def quotation_tick(db, *, now: datetime | None = None, execute=_execute_quotatio
         if began and now - began > timedelta(seconds=QUOTATION_TIMEOUT_SECONDS + 30 * 60):
             r.status, r.finished_at, r.error = "failed", now, "no answer - closed; the jobs read before are saved"
     db.commit()
-    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND, oq.KIND)),
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND, oq.KIND, "dsr")),
                                        ErpLearningRun.status.in_(("running",))).first() is not None:
         return "busy"
     if db.query(ErpLearningRun).filter(ErpLearningRun.kind == reg.KIND, ErpLearningRun.status == "requested").first():
@@ -385,6 +385,78 @@ def quotation_tick(db, *, now: datetime | None = None, execute=_execute_quotatio
     db.commit()
     execute(req.id)
     return "quotation"
+
+
+DSR_TIMEOUT_SECONDS = 2 * 60 * 60
+
+
+def _execute_dsr(run_id: str) -> None:
+    """One DSR night read (app/core/dsr.py run) in its own process, with a time limit."""
+    import os
+
+    from app.db.session import SessionLocal
+    from app.models.erp_learning import ErpLearningRun
+
+    cmd = [sys.executable, "-m", "app.cli", "dsr-run", "--run-id", run_id]
+    status, error, result = "failed", "", None
+    try:
+        p = subprocess.run(cmd, cwd=str(BACKEND_DIR), capture_output=True, text=True,
+                           timeout=DSR_TIMEOUT_SECONDS, env={**os.environ})
+        result = _last_json(p.stdout.strip())
+        if p.returncode != 0 or result is None:
+            error = (p.stderr + "\n" + p.stdout).strip()[-600:] or f"exit code {p.returncode}"
+        elif result.get("error"):
+            error = str(result["error"])[:600]
+        else:
+            status = "done"
+    except subprocess.TimeoutExpired:
+        error = f"stopped after {DSR_TIMEOUT_SECONDS // 60} minutes - the jobs read before are saved"
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {str(exc)[:300]}"
+    db = SessionLocal()
+    try:
+        run = db.get(ErpLearningRun, run_id)
+        if run is not None:
+            run.status, run.error, run.finished_at = status, error, _now()
+            run.counts = {k: v for k, v in (result or {}).items() if isinstance(v, int)}
+            db.commit()
+    finally:
+        db.close()
+    logger.info("DSR read %s: %s %s", run_id, status, error[:120])
+
+
+def dsr_tick(db, *, now: datetime | None = None, execute=_execute_dsr) -> str:
+    """The DSR night read's turn - after the register's and the quotation read's (the same spare login: never two
+    at once): a requested run first ("Read now"), else one that is due (dsr.due: switched on, past its run time)."""
+    from app.core import dsr
+    from app.core import erp_register_pull as reg
+    from app.models.erp_learning import ErpLearningRun
+
+    now = now or _now()
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == dsr.KIND, ErpLearningRun.status == "running").all():
+        began = _aware(r.started_at or r.created_at)
+        if began and now - began > timedelta(seconds=DSR_TIMEOUT_SECONDS + 30 * 60):
+            r.status, r.finished_at, r.error = "failed", now, "no answer - closed; the jobs read before are saved"
+    db.commit()
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((KIND, reg.KIND, "quotation", dsr.KIND)),
+                                       ErpLearningRun.status == "running").first() is not None:
+        return "busy"
+    if db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_((reg.KIND, "quotation")),
+                                       ErpLearningRun.status == "requested").first():
+        return "busy"                                        # a register / quotation read asked for goes first
+    req = db.query(ErpLearningRun).filter(ErpLearningRun.kind == dsr.KIND, ErpLearningRun.status == "requested") \
+        .order_by(ErpLearningRun.created_at).first()
+    if req is None:
+        due = dsr.due(db, now)
+        if not due:
+            return "idle"
+        req = ErpLearningRun(kind=dsr.KIND, tenant_id=due[0]["tenant_id"], status="requested", counts={},
+                             report={"trigger": "schedule", "slot": due[0]["slot"]})
+        db.add(req)
+    req.status, req.started_at = "running", now
+    db.commit()
+    execute(req.id)
+    return "dsr"
 
 
 def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
@@ -451,6 +523,9 @@ def _fail_interrupted(db) -> None:
     for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "quotation", ErpLearningRun.status == "running").all():
         r.status, r.finished_at = "failed", _now()
         r.error = "stopped by a restart of the server - the jobs read before it are saved; the rest are read next time"
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "dsr", ErpLearningRun.status == "running").all():
+        r.status, r.finished_at = "failed", _now()
+        r.error = "stopped by a restart of the server - the jobs read before it are saved; press Read now for the rest"
     db.commit()
     try:
         from app.core import erp_learning_queue as lq
@@ -487,7 +562,8 @@ def start() -> None:
                 # are learnt from the checklist comparisons - so no learning run starts here any more, night or
                 # requested. tick() stays for its tests and the old runs' history.
                 if register_tick(db) in ("idle", "busy"):
-                    quotation_tick(db)                 # OOC quotation read: only when no register read starts
+                    if quotation_tick(db) in ("idle", "busy"):   # OOC quotation read: only when no register read starts
+                        dsr_tick(db)                   # DSR night read: only when neither starts
             except Exception:  # noqa: BLE001 - the loop must keep going
                 db.rollback()
                 logger.exception("ERP learning scheduler tick failed")
