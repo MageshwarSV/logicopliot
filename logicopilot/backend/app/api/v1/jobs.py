@@ -6383,6 +6383,17 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         ]
         if any(per_line):
             rows[LINE_EXTRA_KEY] = per_line
+    # A tenant on one shared party list (party_master_scope "tenant"): the picked importer's
+    # branch details - "Party IEC", "Party Address 1", ... - for an ERP that takes them in
+    # separate columns (eRoyal Impex). Every other tenant: nothing added, nothing looked up.
+    # Never overwrites a real field of the same name.
+    try:
+        from app.core.party_master import detail_values
+
+        for label, val in detail_values(db, job.tenant_id, values).items():
+            values.setdefault(label, val)
+    except Exception:  # noqa: BLE001 - details are extra columns; never stop an Excel for them
+        logger.warning("party details not added for %s", job.id, exc_info=True)
     # Never an exchange rate into any ERP - the ERP's own automation takes the day's rate.
     from app.core.erp_never_sent import strip_values
 

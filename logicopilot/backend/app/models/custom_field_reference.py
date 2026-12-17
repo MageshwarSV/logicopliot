@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text, true
+from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -66,6 +66,10 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
     # Tenant party rows only: the company + branch's roles as ",importer,customer," (see
     # party_master.ROLES). None = no roles set = offered on every template, as before roles.
     party_roles: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Tenant address rows only: the branch's ERP-specific parts some ERPs take in separate
+    # columns - {"iec", "address1".."address5", "city", "state", "pin"} (party_master.DETAIL_KEYS).
+    # None everywhere else. Read into a job's Excel as "Party IEC", "Party Address 1", ...
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     match_value_1: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     match_value_2: Mapped[str] = mapped_column(String(255), nullable=False, default="")

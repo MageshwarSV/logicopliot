@@ -26,8 +26,8 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
-from app.core.party_master import (ROLE_LABELS, ROLES, owner_filter, owner_values, parse_roles, roles_list,
-                                    roles_text, tenant_scope_on)
+from app.core.party_master import (DETAIL_ALIASES, DETAIL_HEADERS, DETAIL_KEYS, ROLE_LABELS, ROLES, clean_details,
+                                    owner_filter, owner_values, parse_roles, roles_list, roles_text, tenant_scope_on)
 from app.core.reference_cache import normalize_key, stage_upload_row
 from app.models.custom_field import CustomField
 from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
@@ -51,6 +51,8 @@ HEADER_ALIASES = {
     "gstin": {"gstin", "gst", "gst no", "gstin no", "gst number"},
     "address": {"branch address", "address"},
     "roles": {"roles", "role"},   # shared (tenant) list only: "Importer, Customer"
+    # shared (tenant) list only: the ERP's own parts of the branch (party_master.DETAIL_KEYS)
+    **{f"detail:{k}": aliases for k, aliases in DETAIL_ALIASES.items()},
 }
 
 
@@ -88,6 +90,7 @@ def _row_out(r: Ref) -> dict:
         "id": r.id, "name": r.match_value_1, "branch": r.match_value_2, "country": r.match_value_3,
         "gstin": r.gstin, "address": r.resolved_value, "is_active": r.is_active,
         "roles": roles_list(r.party_roles),
+        "details": clean_details(r.details),
         "updated_at": r.updated_at.isoformat() if r.updated_at else None,
     }
 
@@ -411,7 +414,8 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
         (r.match_value_1, r.match_value_2, r.match_value_3): r
         for r in db.query(Ref).filter(*owner_filter(db, addr_id), Ref.match_value_4 == "").all()
     }
-    added = unchanged = gstin_filled = skipped = roles_added = 0
+    added = unchanged = gstin_filled = skipped = roles_added = details_filled = 0
+    tenant_list = tenant_scope_on(db, user.tenant_id)
     conflicts = []
 
     def cell(row, key):
@@ -422,6 +426,7 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
         raw = raw or ()
         name, branch, country, address = cell(raw, "name"), cell(raw, "branch"), cell(raw, "country"), cell(raw, "address")
         gstin = "".join(cell(raw, "gstin").split()).upper()[:20] or None
+        details = clean_details({k: cell(raw, f"detail:{k}") for k in DETAIL_KEYS}) if tenant_list else {}
         key = (normalize_key(name), normalize_key(branch), normalize_key(country))
         if not all(key) or not address:
             skipped += 1
@@ -429,7 +434,8 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
         row = existing.get(key)
         if row is None:
             row = Ref(**owner_values(db, addr_id), match_value_1=key[0], match_value_2=key[1],
-                      match_value_3=key[2], match_value_4="", resolved_value=address, gstin=gstin)
+                      match_value_3=key[2], match_value_4="", resolved_value=address, gstin=gstin,
+                      details=details or None)
             db.add(row)
             existing[key] = row
             _stage_name_and_branch(db, fields, name, branch, country)
@@ -444,6 +450,14 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
             if row.party_roles != before:
                 roles_added += 1
         changed = False
+        if details and row.owner_tenant_id is not None:
+            # Details only fill what the row does not have yet - a part already on file is kept.
+            have = clean_details(row.details)
+            merged = {**details, **have}
+            if merged != have:
+                row.details = merged
+                details_filled += 1
+                changed = True
         if gstin and not row.gstin:
             row.gstin = gstin
             gstin_filled += 1
@@ -458,20 +472,24 @@ def upload(group_id: str, file: UploadFile = File(...), db: Session = Depends(ge
             unchanged += 1
     db.commit()
     return {"rows_added": added, "gstin_filled": gstin_filled, "rows_unchanged": unchanged, "roles_added": roles_added,
+            "details_filled": details_filled,
             "rows_skipped": skipped, "conflicts": conflicts[:500], "conflict_count": len(conflicts)}
 
 
 def _workbook(rows, filename: str, *, roles: bool = False) -> Response:
-    """roles=True (shared tenant list only) adds a Roles column; a per-template list's file is unchanged."""
+    """roles=True (shared tenant list only) adds a Roles column and the party detail columns (IEC,
+    Address 1-5, City, State, PIN); a per-template list's file is unchanged."""
     import openpyxl
 
     wb = openpyxl.Workbook(write_only=True)
     ws = wb.create_sheet("Importers")
-    ws.append(HEADERS + (["Roles"] if roles else []))
+    ws.append(HEADERS + (["Roles"] + [DETAIL_HEADERS[k] for k in DETAIL_KEYS] if roles else []))
     for r in rows:
         line = [r.match_value_3, r.match_value_1, r.match_value_2, r.gstin or "", r.resolved_value]
         if roles:
             line.append(", ".join(ROLE_LABELS[x] for x in roles_list(r.party_roles)))
+            det = clean_details(r.details)
+            line.extend(det.get(k, "") for k in DETAIL_KEYS)
         ws.append(line)
     buffer = io.BytesIO()
     wb.save(buffer)

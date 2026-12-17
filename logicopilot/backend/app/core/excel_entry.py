@@ -367,11 +367,78 @@ def with_country(code: str, country: str) -> str:
     return cc + code[-3:].upper()
 
 
+def _country_name(value: str) -> str:
+    """A 2-letter country code (or a country already written out) -> the country's name in
+    capitals ("CN" -> "CHINA"), for ERPs that take names rather than codes (eRoyal Impex).
+    Anything it cannot place is left as it was."""
+    from app.core.erp_masters import country_name
+
+    return country_name(value)
+
+
+_DATE_FORMATS = ("%d-%b-%Y", "%d-%B-%Y", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%Y-%m-%d", "%d %b %Y",
+                 "%d-%b-%y", "%d/%m/%y", "%Y-%m-%dT%H:%M:%S")
+
+
+def _date_as(fmt: str):
+    def convert(value: str) -> str:
+        """Any date the job carries (10-Dec-2026, 10/12/2026, 2026-12-10) -> one fixed form.
+        A value that is not a date is left exactly as it was."""
+        from datetime import datetime
+
+        text = (value or "").strip()
+        for f in _DATE_FORMATS:
+            try:
+                return datetime.strptime(text, f).strftime(fmt)
+            except ValueError:
+                continue
+        return value
+    return convert
+
+
 _TRANSFORMS = {
     "leading_digits": _leading_digits,
     "code_in_brackets": _code_in_brackets,
     "sea_port_code": _sea_port_code,
+    "country_name": _country_name,
+    "date_dmy": _date_as("%d/%m/%Y"),        # 10/12/2026
+    "date_dmy_dash": _date_as("%d-%m-%Y"),   # 10-12-2026
 }
+
+
+def finish_value(col: dict, val) -> str:
+    """The column's last three, optional, steps - after field / literal / transform / ai_map:
+
+      "value_map": {"S": "Sea", "CNSZX": "SHENZHEN-CNSZX"}  exact match, any case. A value the
+                   map does not hold stays as it was - or goes out blank with
+                   "value_map_strict": true (never a wrong code in the ERP).
+      "chars": [0, 35]   that slice of the text, after line breaks become ", " and runs of
+                   spaces one space - an address split over 35-character ERP columns.
+      "decimals": 3      a number written with exactly that many decimals; text that is not a
+                   number is left as it was.
+    A column without them is unchanged."""
+    text = "" if val is None else str(val)
+    vmap = col.get("value_map")
+    if isinstance(vmap, dict) and vmap and text.strip():
+        hit = {str(k).strip().upper(): v for k, v in vmap.items()}.get(text.strip().upper())
+        if hit is not None:
+            text = str(hit)
+        elif col.get("value_map_strict"):
+            text = ""
+    span = col.get("chars")
+    if isinstance(span, (list, tuple)) and len(span) == 2:
+        flat = re.sub(r"\s+", " ", re.sub(r"\s*,?\s*[\r\n]+\s*", ", ", text)).strip(" ,")
+        try:
+            text = flat[int(span[0]):int(span[1])].strip()
+        except (TypeError, ValueError):
+            pass
+    places = col.get("decimals")
+    if places not in (None, "") and text.strip():
+        try:
+            text = f"{float(text.replace(',', '').strip()):.{int(places)}f}"
+        except ValueError:
+            pass
+    return text
 
 # Set only by the ERP column rules (app/core/erp_rules.py effective_config) - never offered in
 # the column editor, which accepts the _TRANSFORMS names above.
@@ -606,6 +673,8 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
                 # The code's country part follows the country field, read when the workbook is
                 # built - see with_country.
                 val = with_country(str(val), str(_field_value(col["country_from"]) or ""))
+            if col.get("value_map") or col.get("chars") or col.get("decimals") not in (None, ""):
+                val = finish_value(col, val)
             line.append(val)
         # Apply each column's own width limit, if it has one.
         line = [(v if cap is None or v is None or len(str(v)) <= cap else str(v)[:cap])
@@ -643,6 +712,8 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
                     val = transform(val)
                 if isinstance(col.get("ai_map"), dict):
                     val = ai_map_value(val, col["ai_map"])
+                if col.get("value_map") or col.get("chars") or col.get("decimals") not in (None, ""):
+                    val = finish_value(col, val)
                 if caps[k] is not None and len(str(val)) > caps[k]:
                     val = str(val)[:caps[k]]
                 more[k] = val
