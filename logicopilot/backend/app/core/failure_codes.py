@@ -34,6 +34,7 @@ CODES: dict[str, tuple[str, bool, str]] = {
     "value_rejected": ("ERP refused a value", False, "Correct the value(s) the ERP names on the job, then press Retry."),
     "empty_entry": ("ERP entry stayed empty", False, "The ERP created the entry but took no data - check the Excel / template mapping, then Retry."),
     "record_exists": ("Already in the ERP", False, "The ERP says the record already exists - check the ERP; do not run it again."),
+    "duplicate_shipment": ("Same shipment already in the ERP", False, "Cargora stopped it: another job of this customer with the same house bill is already in the ERP. Delete this job, or have a Tenant Admin allow it if it really is a separate shipment."),
     "quotation_not_found": ("Quotation not found", False, "No approved quotation matched - check the quotation number / organisation in the ERP, then Retry."),
     "mandatory_missing": ("Mandatory value missing", False, "Fill the mandatory box the ERP asked for, then Retry."),
     "credit_limit": ("Credit limit", False, "The client is over its credit limit in the ERP - sort it out in the ERP, then Retry."),
@@ -51,6 +52,7 @@ CODES: dict[str, tuple[str, bool, str]] = {
 
 # Ordered: the first match decides. (regex on reason, regex on diagnosis or None, code)
 _RULES: list[tuple[str, str | None, str]] = [
+    (r"same shipment already in the erp", None, "duplicate_shipment"),
     (r"already exists|form is locked", None, "record_exists"),
     (r"would not accept this entry|didn.t accept this entry|invalid data found", None, "value_rejected"),
     (r"nothing went into it", None, "empty_entry"),
@@ -93,7 +95,7 @@ GROUPS: dict[int, str] = {
 }
 NUMBERS: dict[str, int] = {
     "value_rejected": 101, "mandatory_missing": 102, "empty_entry": 103, "excel_build": 104,
-    "quotation_not_found": 201, "credit_limit": 202, "record_exists": 203,
+    "quotation_not_found": 201, "credit_limit": 202, "record_exists": 203, "duplicate_shipment": 204,
     "no_login_setup": 301, "login_dropped": 302,
     "popup": 401, "robot_stuck": 402, "timeout": 403, "not_confirmed": 404,
     "interrupted": 501,
