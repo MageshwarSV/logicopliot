@@ -658,3 +658,124 @@ def test_a_mailbox_with_several_kinds_forwards_each_rule_to_its_own_mailbox(clie
     assert where("Pre-Alert: Juniper Networks Sol //45T0531848") == "Air pre-alerts"
     assert where("RE: Pre-Alert | HAWB - 4052852329 | Joscotec Engineering") is None
     assert where("CHECKLIST // Pre alert // ALLISON TRANSMISSIONS - EOU // HBL #610929169") is None
+
+
+# ------------------------------------- a rule whose agent sends every new pre-alert inside one thread
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+# _raw() dates every test mail Tue, 09 Dec 2026 10:00 +0530
+MAIL_DATE = datetime(2026, 12, 9, 4, 30, tzinfo=timezone.utc)
+DHL_DAILY = "PRE-ALERT 16-12-2026 -- NEED CHECKLIST // TOP URGENT - NOKIA"
+
+
+def _dhl_thread(db_session, src, *, switched_on_at):
+    """Jagan's mailbox, 16-17 Dec 2026: DHL sends each day's Nokia pre-alert inside one thread, with the
+    same subject every time (17 Dec still said 16-12-2026), each mail carrying new AWBs."""
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    rule = db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).first()
+    rule.each_mail_new_from = switched_on_at
+    db_session.commit()
+    return FakeIMAP({1: ("panneerselvam.v@dhl.com", DHL_DAILY),
+                     2: ("panneerselvam.v@dhl.com", DHL_DAILY, "<m1@agent>"),
+                     3: ("panneerselvam.v@dhl.com", DHL_DAILY, "<m1@agent> <m2@agent>")})
+
+
+def test_switch_on_every_mail_in_the_thread_is_a_new_prealert(db_session, setup):
+    """17 Dec 2026: DHL's 08:00 mail was held as a repeat and the team forwarded it by hand at 12:24.
+    With the switch on for the rule, each mail in the thread is copied the moment it arrives."""
+    _, _, src = setup
+    source = _dhl_thread(db_session, src, switched_on_at=MAIL_DATE - timedelta(hours=1))
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+
+    assert (res["forwarded"], res["repeat"]) == (3, 0) and len(dest.appended) == 3
+    log = {x.uid: x for x in db_session.query(MailIntakeLog).all()}
+    assert "takes every mail in it as a new pre-alert" in log[2].reason
+
+
+def test_switch_off_holds_them_as_before(db_session, setup):
+    _, _, src = setup
+    source = _dhl_thread(db_session, src, switched_on_at=None)
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert (res["forwarded"], res["repeat"]) == (1, 2)
+
+
+def test_mail_from_before_the_switch_is_never_sent(db_session, setup):
+    """Only NEW mail: the held mails from before the switch were already forwarded by hand - a mail dated
+    before the moment it was switched on stays held, even when it is read again."""
+    _, _, src = setup
+    source = _dhl_thread(db_session, src, switched_on_at=MAIL_DATE + timedelta(minutes=1))
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert (res["forwarded"], res["repeat"]) == (1, 2) and len(dest.appended) == 1
+
+
+def test_held_repeats_are_not_sent_by_a_recheck_after_the_switch(db_session, setup):
+    """"Re-check from" re-judges skipped / watch / error mails only: a mail logged as a repeat keeps its row,
+    so switching the rule on later never sends the old held mails."""
+    _, _, src = setup
+    plain = _dhl_thread(db_session, src, switched_on_at=None)
+    now = datetime.now(timezone.utc)
+    source = TimedIMAP(plain.mails, {1: now - timedelta(minutes=30), 2: now - timedelta(minutes=20),
+                                     3: now - timedelta(minutes=10)})
+    dest = FakeIMAP({})
+    assert mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)["repeat"] == 2
+    rule = db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).first()
+    rule.each_mail_new_from = MAIL_DATE - timedelta(days=1)          # switched on, dated before those mails
+    db_session.commit()
+    assert mi.recheck_from(db_session, src, now - timedelta(hours=1)) == 0
+    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 0 and len(dest.appended) == 1
+
+
+def test_only_the_rule_with_the_switch_is_affected(db_session, setup):
+    """Jagan's other rules keep holding repeats: K+N's "FW:" copy of a pre-alert already sent stays held."""
+    t, box, src = setup
+    db_session.add(MailIntakeRule(tenant_id=t.id, source_id=src.id, destination_mailbox_id=box.id, priority=5,
+                                  name="DHL - Nokia daily pre-alert", must_contain=["NEED CHECKLIST", "NOKIA"],
+                                  any_of=["PRE-ALERT"], never_if=NEVER, senders_allowed=["@dhl.com"], senders_blocked=[],
+                                  each_mail_new_from=MAIL_DATE - timedelta(hours=1)))
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db_session.commit()
+    kn = "PRE ALERT // HAWB No : HEL0174184 // Shipper : Nokia Solutions and Networks Oy"
+    source = FakeIMAP({1: ("panneerselvam.v@dhl.com", DHL_DAILY),
+                       2: ("panneerselvam.v@dhl.com", DHL_DAILY, "<m1@agent>"),
+                       3: ("madavan@kuehne-nagel.com", kn),
+                       4: ("madavan@kuehne-nagel.com", "FW: " + kn, "<m3@agent>")})
+    dest = FakeIMAP({})
+    mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    log = {x.uid: x.decision for x in db_session.query(MailIntakeLog).all()}
+    assert log == {1: "forwarded", 2: "forwarded", 3: "forwarded", 4: "repeat"}
+
+
+def test_a_date_that_cannot_be_read_is_held_as_before():
+    rule = mi.RuleView(id="r", name="x", must_contain=[], any_of=["A"], never_if=[], senders_allowed=[],
+                       senders_blocked=[], each_mail_new_from=MAIL_DATE)
+    assert mi.new_in_thread(rule, "Tue, 09 Dec 2026 10:00:00 +0530") is True
+    assert mi.new_in_thread(rule, "Mon, 08 Dec 2026 10:00:00 +0530") is False
+    assert mi.new_in_thread(rule, "") is False and mi.new_in_thread(rule, "not a date") is False
+    off = mi.RuleView(id="r", name="x", must_contain=[], any_of=["A"], never_if=[], senders_allowed=[], senders_blocked=[])
+    assert mi.new_in_thread(off, "Tue, 09 Dec 2026 10:00:00 +0530") is False
+
+
+def test_api_switch_keeps_its_first_moment_and_needs_approval_again(client, db_session, setup):
+    t, box, src = setup
+    make_user(db_session, role=SUPER_ADMIN, email="sa9@example.com")
+    assert login(client, "sa9@example.com").status_code == 200
+    assert client.post(f"/api/v1/mail-intake/sources/{src.id}/approve").status_code == 200
+    r = client.post("/api/v1/mail-intake/rules", json={"source_id": src.id, "destination_mailbox_id": box.id,
+                                                       "name": "DHL - Nokia daily pre-alert", "any_of": ["NEED CHECKLIST"],
+                                                       "senders_allowed": ["@dhl.com"], "each_mail_new": True})
+    assert r.status_code == 201 and r.json()["each_mail_new_from"]
+    first = r.json()["each_mail_new_from"]
+    db_session.expire_all()
+    assert db_session.get(MailIntakeSource, src.id).mode == "watch"          # a rule change: approve again
+    again = client.patch(f"/api/v1/mail-intake/rules/{r.json()['id']}", json={"each_mail_new": True, "priority": 5})
+    assert again.json()["each_mail_new_from"] == first                       # saving again keeps the moment
+    off = client.patch(f"/api/v1/mail-intake/rules/{r.json()['id']}", json={"each_mail_new": False})
+    assert off.json()["each_mail_new_from"] is None
+    plain = client.post("/api/v1/mail-intake/rules", json={"source_id": src.id, "destination_mailbox_id": box.id,
+                                                           "name": "other", "any_of": ["PRE ALERT"]})
+    assert plain.json()["each_mail_new_from"] is None                        # off unless asked

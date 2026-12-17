@@ -362,6 +362,20 @@ def list_rules(source_id: str, db: Session = Depends(get_db), _: User = Depends(
     return [_rule_out(db, r) for r in rows]
 
 
+def _set_each_mail_new(r: MailIntakeRule, on: bool | None) -> None:
+    """Switched on: remember the moment, so only mail dated from now on is treated as new - mail that
+    arrived before (already forwarded by hand) is never sent again. Saving the rule again while it is on
+    keeps the first moment. Off: cleared."""
+    from app.core.mail_intake import _now
+
+    if on is None:
+        return
+    if not on:
+        r.each_mail_new_from = None
+    elif r.each_mail_new_from is None:
+        r.each_mail_new_from = _now()
+
+
 @router.post("/rules", response_model=IntakeRuleOut, status_code=status.HTTP_201_CREATED)
 def add_rule(payload: IntakeRuleIn, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeRuleOut:
     """A rule needs at least one word to look for (must contain or any of) - an empty rule would copy everything."""
@@ -370,7 +384,10 @@ def add_rule(payload: IntakeRuleIn, db: Session = Depends(get_db), _: User = Dep
     if not (payload.must_contain or payload.any_of):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Give at least one word under 'must contain' or 'any of' - otherwise every mail would be copied.")
-    r = MailIntakeRule(tenant_id=s.tenant_id, **payload.model_dump())
+    data = payload.model_dump()
+    each_new = data.pop("each_mail_new", False)
+    r = MailIntakeRule(tenant_id=s.tenant_id, **data)
+    _set_each_mail_new(r, each_new)
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -387,6 +404,8 @@ def update_rule(rule_id: str, payload: IntakeRuleUpdate, db: Session = Depends(g
     if r is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
     data = payload.model_dump(exclude_unset=True)
+    if "each_mail_new" in data:
+        _set_each_mail_new(r, data.pop("each_mail_new"))
     if data.get("destination_mailbox_id"):
         _check_destination(db, _source_or_404(db, r.source_id), data["destination_mailbox_id"])
     for k in ("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked", "to_contains",

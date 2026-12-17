@@ -129,6 +129,8 @@ class IntakeRuleOut(BaseModel):
     attachment_types: list[str] | None = None
     priority: int
     active: bool
+    # "Every mail in this thread is a new pre-alert" - on since this moment (None = off)
+    each_mail_new_from: datetime | None = None
 
 
 def _clean_types(v):
@@ -157,6 +159,7 @@ class IntakeRuleIn(BaseModel):
     attachment_types: list[str] = []
     priority: int = 100
     active: bool = True
+    each_mail_new: bool = False      # see MailIntakeRule.each_mail_new_from
 
     _lists = field_validator("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked", "to_contains",
                              "body_contains", "attachment_name_contains", mode="before")(
@@ -179,6 +182,7 @@ class IntakeRuleUpdate(BaseModel):
     attachment_types: list[str] | None = None
     priority: int | None = None
     active: bool | None = None
+    each_mail_new: bool | None = None
 
     _types = field_validator("attachment_types", mode="before")(
         classmethod(lambda cls, v: None if v is None else _clean_types(v)))
