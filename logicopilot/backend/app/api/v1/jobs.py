@@ -13197,13 +13197,25 @@ def run_extraction(
     job.content_checksum = _compute_content_checksum(keyouted)
 
     existing_dup = _find_duplicate_job(db, job)
+    why = "matching content checksum"
+    if existing_dup is None:
+        # The same house bill (HBL / HAWB) as another job of this customer: one shipment, one
+        # job - however differently the mail, subject or files came in. app/core/duplicate_hbl.py
+        try:
+            from app.core.duplicate_hbl import same_house_bill
+
+            existing_dup = same_house_bill(db, job)
+            why = "same house bill"
+        except Exception:  # noqa: BLE001 - never lose an extraction over this check
+            logger.exception("job %s: house-bill duplicate check failed", job.reference)
+            existing_dup = None
     if existing_dup is not None:
         job.duplicate_of_job_id = existing_dup.id
         job.status = "possible_duplicate"
         db.commit()
         db.refresh(job)
-        logger.info("job %s: flagged as a possible duplicate of %s (matching content checksum)",
-                    job.reference, existing_dup.reference)
+        logger.info("job %s: flagged as a possible duplicate of %s (%s)",
+                    job.reference, existing_dup.reference, why)
         return
 
     # The importer the reader matched by itself is held to the same rule as one picked from
