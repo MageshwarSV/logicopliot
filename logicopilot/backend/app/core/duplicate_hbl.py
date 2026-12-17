@@ -186,6 +186,8 @@ ERP_WINDOW_DAYS = 60
 # Put in Job.accepted_verifications by allow_same_house_bill() when a Tenant Admin confirms a
 # real separate shipment that shares a house bill (rare: one HAWB entered as two BEs).
 ALLOW_TAG = "same_house_bill_ok"
+# A Super Admin re-entering a job that is ALREADY in the ERP on purpose (never from the screen).
+ALLOW_REENTER_TAG = "reenter_erp_ok"
 
 _MASTER_KEYS = {"mawb number", "mawb no", "mbl no", "mbl number"}
 _INVOICE_KEYS = {"invoice no", "invoice number"}
@@ -264,6 +266,10 @@ def same_shipment_in_erp(db: Session, job):
 def erp_block_reason(db: Session, job) -> str | None:
     """The reason this job must not be entered into the ERP, or None. Never raises."""
     try:
+        num = erp_job_number(db, job)
+        if num and ALLOW_REENTER_TAG not in (job.accepted_verifications or []):
+            return (f"Same shipment already in the ERP: this job is already there as {num}. "
+                    "It was not entered again, so the ERP does not get it twice.")
         other, why = same_shipment_in_erp(db, job)
     except Exception:  # noqa: BLE001 - a broken check must not stop every ERP entry
         logger.exception("job %s: same-shipment ERP check failed", getattr(job, "reference", "?"))
@@ -282,3 +288,45 @@ def allow_same_house_bill(job) -> None:
     if ALLOW_TAG not in tags:
         tags.append(ALLOW_TAG)
     job.accepted_verifications = tags
+
+
+# --------------------------------------------------------------------------------------------- #
+# The job ITSELF already in the ERP. Prod 16-17 Dec 2026: MAA/AI/38302 and MAA/AI/38273 were
+# completed in the ERP, then "Re-run extraction" put them back in review, and 38273 was started
+# into the ERP a second time from the Entry Browser (stopped by hand after 35 s).
+# --------------------------------------------------------------------------------------------- #
+_PLACEHOLDER = re.compile(r"JOB-[0-9A-F]{6}")
+
+
+def erp_job_number(db: Session, job) -> str | None:
+    """The ERP job number this job already has in the ERP, or None.
+
+    Read back off the ERP (erp_captured ERP_Job_No), or the ERP Job Register's link to this job,
+    or - a job that finished an ERP entry and whose reference was renamed to the ERP's number."""
+    cap = (job.erp_captured or {}).get("ERP_Job_No") if isinstance(job.erp_captured, dict) else None
+    val = str((cap.get("value") if isinstance(cap, dict) else cap) or "").strip()
+    if "/" in val:
+        return val
+    try:
+        from app.models.erp_job_register import ErpJobRegister
+
+        reg = (db.query(ErpJobRegister.erp_job_no)
+               .filter(ErpJobRegister.tenant_id == job.tenant_id, ErpJobRegister.cargora_job_id == job.id)
+               .first())
+        if reg and reg[0]:
+            return reg[0]
+    except Exception:  # noqa: BLE001
+        db.rollback()
+    ref = (job.reference or "").strip()
+    if job.completed_at and job.erp_first_submitted_at and ref and not _PLACEHOLDER.fullmatch(ref):
+        return ref
+    return None
+
+
+def reread_block_reason(db: Session, job) -> str | None:
+    """Why this job must not be read again (its documents re-extracted), or None."""
+    num = erp_job_number(db, job)
+    if not num:
+        return None
+    return (f"Already in the ERP as {num}. It cannot be read again - a re-read would put it back "
+            "in review as if it were not entered. Correct anything still needed in the ERP itself.")

@@ -9831,6 +9831,12 @@ def reclassify_documents(
     action for a job's whole document set, not something to reach for casually.
     """
     job = _load_job(db, job_id, scope, user)
+    # Already entered into the ERP: never read again (it would go back to review as if it were
+    # not entered - prod MAA/AI/38302, 38273, 16 Dec 2026). app/core/duplicate_hbl.py
+    from app.core.duplicate_hbl import reread_block_reason as _reread_block
+    _blocked = _reread_block(db, job)
+    if _blocked:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_blocked)
     if is_extraction_paused(db, tenant_id=job.tenant_id):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Extraction is currently paused by an administrator.")
@@ -13397,6 +13403,12 @@ def extract_job(
     pressing it does not sit the operator's browser on OCR + model calls — the response comes
     back at once with status "extracting", and the screen polls until it settles."""
     job = _load_job(db, job_id, scope, user)
+    # Already entered into the ERP: never read again (it would go back to review as if it were
+    # not entered - prod MAA/AI/38302, 38273, 16 Dec 2026). app/core/duplicate_hbl.py
+    from app.core.duplicate_hbl import reread_block_reason as _reread_block
+    _blocked = _reread_block(db, job)
+    if _blocked:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_blocked)
     if is_extraction_paused(db, tenant_id=job.tenant_id):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Extraction is currently paused by an administrator.")
