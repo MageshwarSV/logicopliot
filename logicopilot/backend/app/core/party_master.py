@@ -175,3 +175,72 @@ def ensure_role(db: Session, row: Ref, custom_field_id: str | None, mark_id: str
     have = roles_list(row.party_roles)
     if have and owner[2] not in have:
         row.party_roles = roles_text(have + [owner[2]])
+
+
+# ---- Party details (tenant lists only) --------------------------------------------------------
+# Some ERPs take a branch's parts in separate columns (eRoyal Impex: IEC_NO, ADDRESS1-5,
+# STATE_NAME, PIN). Kept on the tenant ADDRESS row's `details`; the master's upload / download
+# carry them as extra columns, and a job's Excel reads them as "Party ..." values (detail_values).
+DETAIL_KEYS = ("iec", "address1", "address2", "address3", "address4", "address5", "city", "state", "pin")
+DETAIL_HEADERS = {"iec": "IEC", "address1": "Address 1", "address2": "Address 2", "address3": "Address 3",
+                  "address4": "Address 4", "address5": "Address 5", "city": "City", "state": "State", "pin": "PIN"}
+DETAIL_ALIASES = {
+    "iec": {"iec", "iec no", "iec code", "iec_no"},
+    "address1": {"address 1", "address1", "address line 1"}, "address2": {"address 2", "address2", "address line 2"},
+    "address3": {"address 3", "address3", "address line 3"}, "address4": {"address 4", "address4", "address line 4"},
+    "address5": {"address 5", "address5", "address line 5"},
+    "city": {"city"}, "state": {"state", "state name"}, "pin": {"pin", "pincode", "pin code", "postal code"},
+}
+# The job values a tenant's Excel mapping can name - "Party Address 1" etc.
+DETAIL_FIELD_LABELS = {"iec": "Party IEC", "address1": "Party Address 1", "address2": "Party Address 2",
+                       "address3": "Party Address 3", "address4": "Party Address 4", "address5": "Party Address 5",
+                       "city": "Party City", "state": "Party State", "pin": "Party PIN"}
+EXTRA_FIELD_LABELS = ("Party GSTIN", "Party State Code", "Party Branch No")
+PARTY_FIELD_LABELS = tuple(DETAIL_FIELD_LABELS.values()) + EXTRA_FIELD_LABELS
+_NAME_FIELDS = ("erp consignee name",)
+_BRANCH_FIELDS = ("erp importer address / branch code",)
+_COUNTRY_FIELDS = ("erp consignee country",)
+
+
+def clean_details(raw: dict | None) -> dict:
+    """Only the known keys, trimmed, empty ones dropped."""
+    out = {}
+    for k in DETAIL_KEYS:
+        v = " ".join(str((raw or {}).get(k) or "").split())
+        if v:
+            out[k] = v[:255]
+    return out
+
+
+def detail_values(db: Session, tenant_id: str | None, values: dict) -> dict:
+    """The job's picked party (ERP Consignee Name + branch) -> its details as job values:
+    "Party IEC", "Party Address 1".."5", "Party City", "Party State", "Party PIN", "Party GSTIN",
+    "Party State Code" (first two digits of the GSTIN) and "Party Branch No" (the branch's
+    leading number, "15 - TUMKUR" -> "15"). Only for a tenant on one shared list - every other
+    tenant gets {} and its Excel is exactly as before. Nothing picked or not on the list: {}."""
+    import re
+
+    from app.core.reference_cache import normalize_key
+
+    if not tenant_scope_on(db, tenant_id):
+        return {}
+    low = {str(k).strip().lower(): v for k, v in (values or {}).items() if "@@" not in str(k)}
+    pick = lambda labels: next((str(low[x]).strip() for x in labels if str(low.get(x) or "").strip()), "")  # noqa: E731
+    name, branch = pick(_NAME_FIELDS), pick(_BRANCH_FIELDS)
+    if not name or not branch:
+        return {}
+    query = db.query(Ref).filter(Ref.owner_tenant_id == tenant_id, Ref.party_kind == "address",
+                                 Ref.match_value_1 == normalize_key(name), Ref.match_value_2 == normalize_key(branch),
+                                 Ref.is_active.is_(True))
+    rows = query.all()
+    country = normalize_key(pick(_COUNTRY_FIELDS))
+    row = next((r for r in rows if country and r.match_value_3 == country), rows[0] if rows else None)
+    if row is None:
+        return {}
+    out = {DETAIL_FIELD_LABELS[k]: v for k, v in clean_details(row.details).items()}
+    gstin = (row.gstin or "").strip()
+    out["Party GSTIN"] = gstin
+    out["Party State Code"] = gstin[:2] if gstin[:2].isdigit() else ""
+    m = re.match(r"\s*(\d+)", branch)
+    out["Party Branch No"] = m.group(1) if m else ""
+    return out

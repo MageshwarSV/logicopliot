@@ -112,6 +112,17 @@ def normalize_country(value) -> str:
     return hit or raw
 
 
+
+def country_name(value) -> str:
+    """A country -> its name in capitals ("CN" -> "CHINA", "China" -> "CHINA"), for an ERP that
+    takes names (eRoyal Impex). Placed through normalize_country first, so a code, a name or
+    "BRAZIL (BR)" all work; anything it cannot place is left as it was."""
+    raw = "" if value is None else str(value)
+    code = normalize_country(raw)
+    name = COUNTRIES.get(code.strip().upper()) if isinstance(code, str) else None
+    return name.upper() if name else raw
+
+
 # Currency written as a symbol or a name -> its code, only where there is no doubt ("$" alone
 # could be several dollars, "¥" yen or yuan - those are left for a person).
 _CURRENCY_ALIASES = {

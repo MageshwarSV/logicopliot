@@ -157,9 +157,11 @@ def config_rows(db: Session, group) -> dict:
         ph = _placeholders(col)
         fixed = col.get("value") if col.get("value") not in (None, "") else None
         problems: list[str] = []
+        from app.core.party_master import PARTY_FIELD_LABELS
+
         known = [lb for lb in labels if lb in idx]
         for lb in labels:
-            if lb not in idx:
+            if lb not in idx and lb not in PARTY_FIELD_LABELS:   # "Party IEC" etc.: the party master's own
                 problems.append(f"Field '{lb}' is not on this template - the column always goes out empty")
         for lb in ph:
             if lb not in idx:
