@@ -6185,6 +6185,10 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         ]
         if any(per_line):
             rows[LINE_EXTRA_KEY] = per_line
+    # Never an exchange rate into any ERP - the ERP's own automation takes the day's rate.
+    from app.core.erp_never_sent import strip_values
+
+    strip_values(values, rows)
     return values, rows
 
 
