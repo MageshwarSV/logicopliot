@@ -400,6 +400,11 @@ def file_name(p, today: date | None = None) -> str:
 
 # ------------------------------------------------------------------------------------------- the night read
 
+def in_maintenance(now: datetime | None = None) -> bool:
+    """Live IMPEX's nightly maintenance window (India time): no read starts, and a running read stops."""
+    return MAINTENANCE[0] <= _ist(now or _now()).strftime("%H:%M") < MAINTENANCE[1]
+
+
 def due(db: Session, now: datetime | None = None) -> list[dict]:
     """DSRs whose night read is due: switched on, India time at or past run_time today, not run yet today, and
     not inside Live IMPEX's maintenance window."""
@@ -408,7 +413,7 @@ def due(db: Session, now: datetime | None = None) -> list[dict]:
 
     ist = _ist(now or _now())
     hm = ist.strftime("%H:%M")
-    if MAINTENANCE[0] <= hm < MAINTENANCE[1]:
+    if in_maintenance(now):
         return []
     out = []
     for p in db.query(DsrProfile).filter(DsrProfile.enabled.is_(True)).all():
@@ -427,6 +432,9 @@ def request(db: Session, *, tenant_id: str, by: str) -> dict:
     """"Read now": a requested run for the ERP server's scheduler (one at a time)."""
     from app.models.erp_learning import ErpLearningRun
 
+    if in_maintenance():
+        return {"error": f"Live IMPEX is down for maintenance from {MAINTENANCE[0]} to {MAINTENANCE[1]} - "
+                         f"press Read now after {MAINTENANCE[1]}."}
     busy = db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tenant_id,
                                            ErpLearningRun.status.in_(("requested", "running"))).first()
     if busy is not None:
@@ -474,7 +482,15 @@ def run(db: Session, tenant_id: str, *, reader=None) -> dict:
         return {"error": "no DSR set up"}
     sch = schedule(db)
     rows = live_jobs(db, p)
-    out = {"jobs": len(rows), "read": 0, "failed": 0, "no_branch_login": 0}
+    seen = details(db, tenant_id, [r.erp_job_no for r in rows])
+    never = datetime.min.replace(tzinfo=timezone.utc)
+
+    def last_read(r) -> datetime:              # never read first, then the oldest read: a cut-short read goes on next time
+        at = seen[r.erp_job_no].read_at if r.erp_job_no in seen else None
+        return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) if at else never
+
+    rows.sort(key=last_read)
+    out = {"jobs": len(rows), "read": 0, "failed": 0, "no_branch_login": 0, "left_for_maintenance": 0}
     groups: dict[tuple[str, str], list] = {}
     for r in rows:
         br = login_branch(r.erp_job_no, sch)
@@ -490,19 +506,27 @@ def run(db: Session, tenant_id: str, *, reader=None) -> dict:
         save_detail(db, tenant_id, row.erp_job_no, data, err)
         out["read" if data else "failed"] += 1
 
+    def stop() -> bool:                        # Live IMPEX goes down for maintenance: stop, the rest wait for next time
+        return in_maintenance()
+
     for (branch, mode), items in groups.items():
+        if stop():
+            out["left_for_maintenance"] += len(items)
+            continue
         try:
-            (reader or _read_from_erp)(branch, mode, items, on_done)
+            (reader or _read_from_erp)(branch, mode, items, on_done, stop)
         except Exception as exc:  # noqa: BLE001 - one branch never stops the others
             logger.warning("DSR read %s %s failed", branch, mode, exc_info=True)
             db.rollback()
             for r in items:
                 save_detail(db, tenant_id, r.erp_job_no, None, f"{type(exc).__name__}: {str(exc)[:300]}")
                 out["failed"] += 1
+    out["left_for_maintenance"] += max(out["jobs"] - out["no_branch_login"] - out["read"] - out["failed"]
+                                       - out["left_for_maintenance"], 0)
     return out
 
 
-def _read_from_erp(branch: str, mode: str, rows: list, on_done) -> None:
+def _read_from_erp(branch: str, mode: str, rows: list, on_done, stop=lambda: False) -> None:
     from app.core.erp_final_pull import run_final_pull
     from app.db.session import SessionLocal
     from app.integrations.erp_job_details_read import details_step
@@ -512,7 +536,7 @@ def _read_from_erp(branch: str, mode: str, rows: list, on_done) -> None:
     by_no = {r.erp_job_no: r for r in todo}
 
     def next_job():
-        if not todo:
+        if not todo or stop():
             return None
         r = todo.pop(0)
         return {"job_no": r.erp_job_no, "age_days": max((today - r.job_date).days, 0) if r.job_date else 30}
