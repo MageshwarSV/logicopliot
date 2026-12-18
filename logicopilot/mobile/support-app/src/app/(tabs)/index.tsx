@@ -2,6 +2,7 @@
 // intake and the latest alerts. Tiles and cards open the list behind them.
 import { router } from "expo-router";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BUILD_LABEL } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -86,12 +87,13 @@ export default function HomeScreen() {
   const { email, server, pushProblem, signOut } = useAuth();
   const { data, error, refreshing, reload } = useLoad<Home>("/support/app/home");
   const mail = useLoad<MailIntake>("/support/mail-intake");
+  const insets = useSafeAreaInsets();          // Home has no header bar - start below the status bar
   const h = data?.health;
   const allOk = h && h.problems.length === 0;
   const tone: Tone | undefined = !h ? undefined : h.status === "down" ? "red" : allOk ? "green" : "amber";
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+    <ScrollView contentContainerStyle={{ padding: 16, paddingTop: insets.top + 16, paddingBottom: 32 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { reload(); mail.reload(); }} tintColor={c.brand} />}>
       <Text style={{ color: c.sub, fontSize: T.body }}>{greeting()}{firstName(email) ? `, ${firstName(email)}` : ""}</Text>
       <Text style={{ color: c.text, fontSize: T.display, fontWeight: "700", marginBottom: 16 }}>Production Support</Text>

@@ -48,6 +48,8 @@ Restyled with the mobile-app-ui-design guidance; shared pieces live in `src/lib/
 - White cards with a soft shadow; a coloured bar on the left marks a problem (`Card tone`).
 - Icons from `@expo/vector-icons` (Ionicons) on the tabs and buttons - no emoji as icons.
 - The main action sits in the thumb zone: **New ticket** is a round button at the bottom right.
+- The tab bar's height adds the phone's own bottom inset (Android buttons / gesture bar), from
+  `useSafeAreaInsets` - never give it a fixed height, or the tabs go behind those buttons.
 - Ticket history and a job's timeline are drawn as a timeline (`Timeline`); empty lists say why
   and what to do (`Empty`).
 New screens use these pieces instead of their own colours or sizes.
