@@ -1164,6 +1164,66 @@ _ROW_CELL_JS = r"""(_body, [key, column, token, want]) => {
 }"""
 
 
+_ROW_LIST_JS = r"""(_body, [column]) => {
+  // What the ERP's table really holds - every data row, cell by cell under its heading - so a
+  // failure can say it ("the table has 1 row: ... Item Description [1B38UU500-600...]").
+  const norm = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const c = norm(column);
+  if (!c) return null;
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const heads = [...document.querySelectorAll('th, td')].filter(e => shown(e) && !e.querySelector('input,select,textarea'));
+  const head = heads.find(e => norm(e.innerText) === c) || heads.find(e => norm(e.innerText).includes(c));
+  if (!head) return null;
+  const hb = head.getBoundingClientRect();
+  const hrow = head.closest('tr');
+  const cols = [...hrow.children].filter(e => shown(e) && norm(e.innerText))
+    .map(e => ({name: e.innerText.replace(/\s+/g, ' ').trim(), box: e.getBoundingClientRect(), target: e === head}));
+  const out = [];
+  for (const row of document.querySelectorAll('tr')) {
+    if (row === hrow || !shown(row) || row.querySelector('tr')) continue;
+    const boxes = [...row.querySelectorAll('input:not([type=checkbox]):not([type=hidden]), textarea, select')].filter(shown);
+    if (!boxes.some(b => { const r = b.getBoundingClientRect(), m = r.left + r.width / 2;
+                           return m >= hb.left - 2 && m <= hb.right + 2; })) continue;
+    const parts = [];
+    for (const col of cols) {
+      if (col.target) continue;              // the box being filled - its own value says nothing
+      const cell = [...row.children].find(td => { const r = td.getBoundingClientRect(), m = r.left + r.width / 2;
+                                                  return m >= col.box.left - 2 && m <= col.box.right + 2; });
+      if (!cell) continue;
+      const inp = cell.querySelector('input:not([type=checkbox]):not([type=hidden]), textarea, select');
+      const v = ((inp ? inp.value : cell.innerText) || '').replace(/\s+/g, ' ').trim();
+      if (v) parts.push(col.name + ' ' + v);
+    }
+    if (parts.length) out.push(parts.join(' | ').slice(0, 400));
+    if (out.length >= 15) break;
+  }
+  return out;
+}"""
+
+
+def _row_table_rows(page, frames: list | None, column: str) -> list[str]:
+    """Every data row of the table under the heading `column`, as "Heading value | ..." text -
+    what the ERP really holds, for a failure that names it. [] when it cannot be read."""
+    if not column:
+        return []
+    chains = [list(frames or [])] + [[]] + _frame_paths(page)
+    seen: list = []
+    for chain in chains:
+        if chain in seen:
+            continue
+        seen.append(chain)
+        scope = page
+        for f in chain:
+            scope = scope.frame_locator(f)
+        try:
+            res = scope.locator("body").first.evaluate(_ROW_LIST_JS, [column], timeout=3000)
+        except Exception:  # noqa: BLE001 - a frame mid-navigation
+            continue
+        if res is not None:
+            return [str(r) for r in res]
+    return []
+
+
 def _row_cell_selector(page, frames: list | None, key: str, column: str,
                        want: str = "box") -> tuple[str, list] | None:
     """The input box in the row that HOLDS `key`, under the column headed `column`.
@@ -1236,8 +1296,10 @@ class RowNotFound(RuntimeError):
     Ex-Bond mail lists under a BOE whose inbond job in the ERP does not have that item. Carries
     the one missing key, so the failure names it instead of every key of the step."""
 
-    def __init__(self, key: str, column: str, found: list[str], tick: bool = False):
+    def __init__(self, key: str, column: str, found: list[str], tick: bool = False,
+                 value: str = "", erp_rows: list[str] | None = None):
         self.key, self.column, self.found = key, column, found
+        self.value, self.erp_rows = value, list(erp_rows or [])
         if tick:
             what = f"no row holding {key!r} has a checkbox to tick"
         else:
@@ -1245,11 +1307,20 @@ class RowNotFound(RuntimeError):
         super().__init__(what)
 
     def reason(self) -> str:
+        """The exact reason, with what the ERP's table really holds - the same words go to the
+        screen and to the reply mail."""
+        val = f" ({self.value})" if self.value else ""
         found = (f" The other {len(self.found)} row(s) were found: {', '.join(self.found)}."
                  if self.found else "")
+        if self.erp_rows:
+            n = len(self.erp_rows)
+            has = (f" The ERP's table has {n} row{'s' if n != 1 else ''}: "
+                   + " || ".join(self.erp_rows) + ".")
+        else:
+            has = ""
         return (f"'{self.key}' is not in the ERP's table - no row holds it, so its "
-                f"'{self.column or 'row'}' could not be filled.{found} Check the value in the "
-                "mail against the record in the ERP.")
+                f"'{self.column or 'row'}'{val} could not be filled.{found}{has} Check the value "
+                "in the mail against the record in the ERP.")
 
 
 def _row_fill_all(page, frames: list | None, step: dict, pairs: list[tuple[str, str]]) -> str:
@@ -1267,13 +1338,15 @@ def _row_fill_all(page, frames: list | None, step: dict, pairs: list[tuple[str, 
         if step.get("row_tick"):
             hit = _row_cell_selector(page, frames, key, column, want="tick")
             if hit is None:
-                raise RowNotFound(key, column, found_keys, tick=True)
+                raise RowNotFound(key, column, found_keys, tick=True, value=val,
+                                  erp_rows=_row_table_rows(page, frames, column))
             _perform_step(page, {"action": "check", "selector": hit[0], "frames": hit[1]}, "true")
             _settle_postback(page, frames=hit[1])
         if column:
             hit = _row_cell_selector(page, frames, key, column)
             if hit is None:
-                raise RowNotFound(key, column, found_keys)
+                raise RowNotFound(key, column, found_keys, value=val,
+                                  erp_rows=_row_table_rows(page, frames, column))
             _perform_step(page, {"action": "fill", "selector": hit[0], "frames": hit[1]}, val)
             _settle_postback(page, frames=hit[1])
         done.append(f"{key} = {val}" if column else key)
