@@ -27,10 +27,11 @@ export default function TabsLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerStyle: { backgroundColor: c.bg },
+        // Every tab's heading in the portal colour, like Home's band.
+        headerStyle: { backgroundColor: portal },
         headerShadowVisible: false,
-        headerTitleStyle: { fontSize: T.title, fontWeight: "700" },
-        headerTintColor: c.text,
+        headerTitleStyle: { fontSize: T.title, fontWeight: "700", color: "#FFFFFF" },
+        headerTintColor: "#FFFFFF",
         tabBarStyle: { backgroundColor: shade(portal, -0.08), borderTopWidth: 0, height: 68 + insets.bottom,
           paddingTop: 8, paddingBottom: 8 + insets.bottom, elevation: 12 },
         tabBarLabelStyle: { fontSize: T.caption, fontWeight: "700", marginTop: 4 },

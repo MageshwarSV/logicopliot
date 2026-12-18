@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 
 import { AuthProvider, useAuth } from "../lib/auth";
+import { usePortalColour } from "../lib/portalColour";
 import { useColors } from "../lib/ui";
 import { useOtaUpdates } from "../lib/useOtaUpdates";
 
@@ -20,6 +21,7 @@ function Gate() {
   const segments = useSegments();
   const c = useColors();
   const last = Notifications.useLastNotificationResponse();
+  const portal = usePortalColour(ready && signedIn);
 
   useEffect(() => {
     if (!ready) return;
@@ -41,12 +43,16 @@ function Gate() {
     );
   }
   return (
+    <>
+    {/* White clock / battery over the coloured headings; dark on the light login screen. */}
+    <StatusBar style={signedIn ? "light" : "dark"} />
     <Stack
       screenOptions={{
-        headerStyle: { backgroundColor: c.bg },
+        // Inner screens (job, ticket ...) get the same coloured heading as the tabs.
+        headerStyle: { backgroundColor: portal },
         headerShadowVisible: false,
-        headerTitleStyle: { fontSize: 16, fontWeight: "700" },
-        headerTintColor: c.text,
+        headerTitleStyle: { fontSize: 16, fontWeight: "700", color: "#FFFFFF" },
+        headerTintColor: "#FFFFFF",
         contentStyle: { backgroundColor: c.bg },
       }}
     >
@@ -57,13 +63,13 @@ function Gate() {
       <Stack.Screen name="ticket/new" options={{ title: "New ticket" }} />
       <Stack.Screen name="ticket/[id]" options={{ title: "Ticket" }} />
     </Stack>
+    </>
   );
 }
 
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <StatusBar style="auto" />
       <Gate />
     </AuthProvider>
   );

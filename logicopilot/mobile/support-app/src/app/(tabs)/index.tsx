@@ -1,8 +1,6 @@
 // Home: is everything OK (the one thing to see first), today's numbers, open problems, mail
 // intake and the latest alerts. Tiles and cards open the list behind them.
-import { router, useFocusEffect } from "expo-router";
-import { setStatusBarStyle } from "expo-status-bar";
-import { useCallback } from "react";
+import { router } from "expo-router";
 import { Image } from "react-native";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -93,11 +91,6 @@ export default function HomeScreen() {
   const mail = useLoad<MailIntake>("/support/mail-intake");
   const insets = useSafeAreaInsets();          // Home has no header bar - start below the status bar
   const portal = usePortalColour();
-  // White phone status bar over the coloured band, back to normal on the other tabs.
-  useFocusEffect(useCallback(() => {
-    setStatusBarStyle("light");
-    return () => setStatusBarStyle("auto");
-  }, []));
   const h = data?.health;
   const allOk = h && h.problems.length === 0;
   const tone: Tone | undefined = !h ? undefined : h.status === "down" ? "red" : allOk ? "green" : "amber";

@@ -43,8 +43,8 @@ All paths are under `logicopilot/mobile/support-app`. Navigation is Expo Router 
 Restyled with the mobile-app-ui-design guidance; shared pieces live in `src/lib/ui.tsx`:
 - Cargora's colours (the website's brand blue and ink); blue only for actions and the current
   choice, red / amber / green only for what is wrong or done.
-- The bottom menu and Home's top band ("Cargora Support" and the greeting) are in the **Support
-  portal colour** - the same colour as the website's Production Support sidebar. It is read from
+- The bottom menu, every screen's heading bar and Home's top band ("Cargora Support" and the
+  greeting) are in the **Support portal colour** - the same colour as the website's Production Support sidebar. It is read from
   `GET /portal-themes` (set by the SaaS Admin in Platform Settings > Design System; production uses
   orange-rust) and remembered on the phone (`src/lib/portalColour.ts`). Change it there, not in the app.
 - Four text sizes (`T.caption` 12, `T.body` 14, `T.title` 16, `T.display` 24) and two weights;

@@ -22,19 +22,20 @@ function set(c: string) {
   listeners.forEach((f) => f(c));
 }
 
-export function usePortalColour(): string {
+/** enabled = false (not signed in yet): use the remembered colour, do not ask the server. */
+export function usePortalColour(enabled = true): string {
   const [colour, setColour] = useState(current ?? FALLBACK);
   useEffect(() => {
     listeners.add(setColour);
     if (!current) SecureStore.getItemAsync(KEY).then((v) => { if (v && !current) set(v); }).catch(() => undefined);
-    if (!asked) {
+    if (enabled && !asked) {
       asked = true;
       api<{ themes: Record<string, string> }>("/portal-themes")
         .then((t) => { if (t.themes?.support) set(t.themes.support); })
         .catch(() => { asked = false; });          // try again next time a screen opens
     }
     return () => { listeners.delete(setColour); };
-  }, []);
+  }, [enabled]);
   return colour;
 }
 
