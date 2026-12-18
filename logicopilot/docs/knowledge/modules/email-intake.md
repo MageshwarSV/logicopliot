@@ -209,7 +209,11 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    address when filled in - for testing), from the same mailbox, threaded
    as a reply - the mail's own table with the result column (EXBOND JOB NO) added, a failed group
    marked *FAILED - reason* - the whole reason as the run screen shows it, never cut short
-   (since 18 Dec 2026; it was cut to 150 characters); in the body and as an Excel file. A table read from several Excel files
+   (since 18 Dec 2026; it was cut to 150 characters). A done group shows only its job number. The
+   reason is the **actual** one (`_reason`): the robot's own reason, what the ERP itself said in its
+   pop-ups during the run ("The ERP said: ..."), and the step it stopped at when the reason is a
+   general one; the AI's diagnosis (a guess) only when nothing else says why. A *CHECK ERP* group
+   shows its full reason too; in the body and as an Excel file. A table read from several Excel files
    is answered file by file: one table per file in the body, one Excel per file named after it.
 
 The reply goes **by itself only when every group has its result** (setup: *Reply by itself only when
