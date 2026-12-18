@@ -15,6 +15,7 @@ from fastapi import (APIRouter, Body, Depends, File, Form, HTTPException, Query,
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session, defer
 
 from app.core.billing import record_billable_pages
@@ -980,7 +981,15 @@ def _missing_mandatory_documents(
         if group is None:
             return []
         tdocs = group.documents
-    docs = job.documents if job_documents is None else job_documents
+    if job_documents is not None:
+        docs = job_documents
+    elif "documents" in sa_inspect(job).unloaded:
+        # Only the slot and the file are read - not each document's reading data (18 Dec 2026:
+        # the list loaded it for every job on the page, every 15 s, in every open tab).
+        docs = (db.query(JobDocument.template_document_id, JobDocument.file_path)
+                .filter(JobDocument.job_id == job.id).all())
+    else:
+        docs = job.documents
     filled_ids = {d.template_document_id for d in docs if d.file_path}
     return [td.name for td in tdocs if td.is_required and td.id not in filled_ids]
 
@@ -2428,7 +2437,8 @@ def job_category_counts(
     mc_ids = list(missing_check_candidates.keys())
     docs_by_job: dict[str, list[JobDocument]] = {jid: [] for jid in mc_ids}
     for jd in (
-        db.query(JobDocument).filter(JobDocument.job_id.in_(mc_ids)).all() if mc_ids else []
+        db.query(JobDocument).options(defer(JobDocument.extracted_json))  # only slot + file are read
+        .filter(JobDocument.job_id.in_(mc_ids)).all() if mc_ids else []
     ):
         docs_by_job[jd.job_id].append(jd)
     mc_group_ids = {j.group_id for j in missing_check_candidates.values()}
@@ -2789,7 +2799,8 @@ def list_jobs(
         cand_ids = [j.id for j in candidates]
         docs_by_job: dict[str, list[JobDocument]] = {jid: [] for jid in cand_ids}
         for jd in (
-            db.query(JobDocument).filter(JobDocument.job_id.in_(cand_ids)).all()
+            db.query(JobDocument).options(defer(JobDocument.extracted_json))  # only slot + file are read
+            .filter(JobDocument.job_id.in_(cand_ids)).all()
             if cand_ids else []
         ):
             docs_by_job[jd.job_id].append(jd)
