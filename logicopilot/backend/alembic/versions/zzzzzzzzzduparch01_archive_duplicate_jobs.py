@@ -3,13 +3,13 @@ Additive: two nullable columns, empty for every job that exists - nothing is arc
 duplicate is flagged after this, or Production Support archives the waiting ones.
 
 Revision ID: zzzzzzzzzduparch01
-Revises: zzzzzzzzzexb01
+Revises: zzzzzzzzzlgdoc01
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zzzzzzzzzduparch01"
-down_revision = "zzzzzzzzzexb01"
+down_revision = "zzzzzzzzzlgdoc01"
 branch_labels = None
 depends_on = None
 
