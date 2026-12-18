@@ -10,7 +10,7 @@ import {
   PRIORITY_LABEL, PRIORITY_TONE, STATUS_LABEL, STATUS_TONE,
   type TicketDetail, type TicketOptions, type TicketStatus,
 } from "../../lib/types";
-import { Button, Card, Chip, ErrorLine, agoIso, s, useColors, when } from "../../lib/ui";
+import { Button, Card, Chip, ErrorLine, Icon, Label, Section, T, Timeline, agoIso, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 const ORDER: TicketStatus[] = ["open", "in_progress", "fixed"];
@@ -53,7 +53,7 @@ export default function TicketScreen() {
   };
 
   const input = { borderWidth: 1, borderColor: c.line, backgroundColor: c.card, color: c.text,
-    borderRadius: 12, padding: 12, fontSize: 15, minHeight: 60, textAlignVertical: "top" as const };
+    borderRadius: 12, padding: 12, fontSize: T.body, minHeight: 60, textAlignVertical: "top" as const };
   const images = (t?.files ?? []).filter((f) => f.content_type.startsWith("image/"));
   const others = (t?.files ?? []).filter((f) => !f.content_type.startsWith("image/"));
 
@@ -75,11 +75,11 @@ export default function TicketScreen() {
             Raised by {t.raised_by} · {when(t.created_at)}{t.customer ? ` · ${t.customer}` : ""}
           </Text>
 
-          <Text style={{ color: c.sub, fontSize: 12, fontWeight: "700", marginBottom: 6 }}>STATUS</Text>
+          <Label text="Status" />
           <View style={[s.row, { marginBottom: 12 }]}>
             {ORDER.map((st) => (
               <Pressable key={st} onPress={() => move(st)} disabled={!!busy}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: "center", borderWidth: 1,
+                style={{ flex: 1, minHeight: 48, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 1,
                   backgroundColor: t.status === st ? c[STATUS_TONE[st]] : c.card,
                   borderColor: t.status === st ? c[STATUS_TONE[st]] : c.line }}>
                 <Text style={{ color: t.status === st ? c.card : c.text, fontWeight: "700" }}>{STATUS_LABEL[st]}</Text>
@@ -107,9 +107,12 @@ export default function TicketScreen() {
           )}
 
           <Card>
-            <Text style={{ color: c.sub, fontSize: 12, fontWeight: "700" }}>ASSIGNED TO</Text>
-            <Pressable onPress={() => setPicking(!picking)} style={[s.row, { marginTop: 4 }]}>
-              <Text style={{ color: c.text, fontSize: 16, flex: 1 }}>{t.assigned_to || "Nobody yet"}</Text>
+            <Label text="Assigned to" />
+            <Pressable onPress={() => setPicking(!picking)} style={[s.row, { minHeight: 44 }]}>
+              <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c.brandSoft, alignItems: "center", justifyContent: "center" }}>
+                <Text style={{ color: c.brand, fontWeight: "700" }}>{(t.assigned_to || "?")[0].toUpperCase()}</Text>
+              </View>
+              <Text style={{ color: c.text, fontSize: T.title, flex: 1 }}>{t.assigned_to || "Nobody yet"}</Text>
               <Text style={{ color: c.brand, fontWeight: "700" }}>{picking ? "Close" : "Change"}</Text>
             </Pressable>
             {picking && (
@@ -132,8 +135,11 @@ export default function TicketScreen() {
             )}
             {t.job ? (
               <Pressable onPress={() => router.push(`/job/${t.job!.id}`)} style={{ marginTop: 12 }}>
-                <Text style={{ color: c.sub, fontSize: 12, fontWeight: "700" }}>JOB</Text>
-                <Text style={{ color: c.brand, fontSize: 16, marginTop: 2 }}>{t.job.reference} →</Text>
+                <Label text="Job" />
+                <View style={s.row}>
+                  <Text style={{ color: c.brand, fontSize: T.title, fontWeight: "700" }}>{t.job.reference}</Text>
+                  <Icon name="chevron-forward" size={16} color={c.brand} />
+                </View>
                 {t.job.erp_reason ? <Text style={{ color: c.sub, marginTop: 2 }}>{t.job.erp_reason}</Text> : null}
               </Pressable>
             ) : t.job_ref ? (
@@ -144,13 +150,13 @@ export default function TicketScreen() {
 
           {t.details ? (
             <Card>
-              <Text style={{ color: c.sub, fontSize: 12, fontWeight: "700", marginBottom: 4 }}>DETAILS</Text>
-              <Text style={{ color: c.text, fontSize: 15 }}>{t.details}</Text>
+              <Label text="Details" />
+              <Text style={{ color: c.text, fontSize: T.body }}>{t.details}</Text>
             </Card>
           ) : null}
 
           <Card>
-            <Text style={[s.h2, { color: c.text, marginBottom: 8 }]}>Photos</Text>
+            <Label text="Photos" />
             <View style={[s.row, { flexWrap: "wrap" }]}>
               {images.map((f) => (
                 <Pressable key={f.id} onPress={() => setBig(f.id)}>
@@ -158,20 +164,20 @@ export default function TicketScreen() {
                 </Pressable>
               ))}
             </View>
-            {images.length === 0 && <Text style={{ color: c.sub }}>No photos yet.</Text>}
+            {images.length === 0 && <Text style={{ color: c.sub, fontSize: T.body }}>No photos yet.</Text>}
             {others.map((f) => <Text key={f.id} style={{ color: c.sub, marginTop: 6 }}>📎 {f.file_name} (open on the website)</Text>)}
             <View style={[s.row, { marginTop: 10 }]}>
-              <Button label="📷 Camera" kind="secondary" busy={busy === "photo"} onPress={() => addPhoto(true)} />
-              <Button label="🖼 Gallery" kind="secondary" disabled={busy === "photo"} onPress={() => addPhoto(false)} />
+              <Button label="Camera" icon="camera" kind="secondary" busy={busy === "photo"} onPress={() => addPhoto(true)} />
+              <Button label="Gallery" icon="images" kind="secondary" disabled={busy === "photo"} onPress={() => addPhoto(false)} />
             </View>
           </Card>
 
           <Card>
-            <Text style={[s.h2, { color: c.text, marginBottom: 8 }]}>Add a comment</Text>
+            <Label text="Add a comment" />
             <TextInput style={input} multiline value={comment} onChangeText={setComment}
               placeholder="What did you find or do?" placeholderTextColor={c.sub} />
             <View style={[s.row, { marginTop: 10 }]}>
-              <Button label="Save comment" busy={busy === "comment"} disabled={!comment.trim()}
+              <Button label="Save comment" icon="send" busy={busy === "comment"} disabled={!comment.trim()}
                 onPress={async () => {
                   const ok = await run("comment", () => api(`/support/items/${id}/comments`, { method: "POST", body: { text: comment.trim() } }));
                   if (ok) setComment("");
@@ -179,18 +185,18 @@ export default function TicketScreen() {
             </View>
           </Card>
 
-          <Text style={[s.h2, { color: c.text, marginVertical: 8 }]}>History</Text>
-          {[...t.notes].reverse().map((n) => (
-            <Card key={n.id}>
-              {n.kind === "status" && n.from_status && n.to_status ? (
-                <Text style={{ color: c.text, fontWeight: "700" }}>
-                  {STATUS_LABEL[n.from_status]} → {STATUS_LABEL[n.to_status]}
-                </Text>
-              ) : null}
-              {n.text ? <Text style={{ color: c.text, marginTop: n.kind === "status" ? 4 : 0 }}>{n.text}</Text> : null}
-              <Text style={{ color: c.sub, fontSize: 12, marginTop: 4 }}>{n.user_name} · {when(n.created_at)} · {agoIso(n.created_at)}</Text>
-            </Card>
-          ))}
+          <Section title="History" />
+          <Card>
+            <Timeline items={[...t.notes].reverse().map((n) => ({
+              key: n.id,
+              tone: n.kind === "status" && n.to_status ? STATUS_TONE[n.to_status] : undefined,
+              title: n.kind === "status" && n.from_status && n.to_status
+                ? `${STATUS_LABEL[n.from_status]} → ${STATUS_LABEL[n.to_status]}`
+                : n.kind === "comment" ? `${n.user_name} commented` : n.text,
+              body: n.kind === "status" || n.kind === "comment" ? n.text || undefined : undefined,
+              sub: `${n.user_name} · ${when(n.created_at)} · ${agoIso(n.created_at)}`,
+            }))} />
+          </Card>
         </>
       )}
 

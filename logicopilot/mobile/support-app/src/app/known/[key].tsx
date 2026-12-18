@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 
 import { api } from "../../lib/api";
-import { Button, ErrorLine, s, useColors } from "../../lib/ui";
+import { Button, ErrorLine, s, useColors, T } from "../../lib/ui";
 
 export default function KnownEdit() {
   const c = useColors();
@@ -27,7 +27,7 @@ export default function KnownEdit() {
   };
 
   const input = { borderWidth: 1, borderColor: c.line, backgroundColor: c.card, color: c.text,
-    borderRadius: 12, padding: 12, fontSize: 15, marginBottom: 14 } as const;
+    borderRadius: 12, padding: 12, fontSize: T.body, marginBottom: 14 } as const;
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
@@ -39,7 +39,7 @@ export default function KnownEdit() {
       <TextInput style={[input, { minHeight: 160, textAlignVertical: "top" }]} multiline value={fix} onChangeText={setFix}
         placeholder="e.g. ERP is down for maintenance after 9 PM - retry in the morning. If it fails again, call ..."
         placeholderTextColor={c.sub} />
-      <Text style={{ color: c.sub, fontSize: 12, marginBottom: 14 }}>Cause key: {p.key}</Text>
+      <Text style={{ color: c.sub, fontSize: T.caption, marginBottom: 14 }}>Cause key: {p.key}</Text>
       <ErrorLine text={error} />
       <View style={s.row}>
         <Button label="Save fix" onPress={save} busy={busy} />
