@@ -46,6 +46,17 @@ value beside the document, corrects it, and submits. Where the customer wants a 
   a cross-document check - instead of every value of every job, one job at a time; the template's check settings are read once per refresh. With no filter
   applied, the ERP Failed and Submitted badges are counted by the database instead of loading
   every submitted job; New and Missing Documents load only what their document check needs.
+- **Rows worked out once per change (18 Dec 2026, evening).** A job's list row (stage, status,
+  customer, BL no, branch, operator, missing documents) is kept in the web server's memory and
+  reused on every refresh until the job changes - a change to the job, or to anything that
+  belongs to it (values, documents, events), made by any server, shows on the very next refresh.
+  A template or user-name change shows within 5 minutes. The menu badges and the held-mail count
+  are worked out once for everyone who sees the same jobs and shared for 25 seconds; the menu
+  counts held mails instead of loading the whole Duplicate Emails list. Without Redis everything
+  is worked out per refresh, as before.
+- **Which screen reads how much.** Every request's database rows are counted per screen, per
+  hour. To see the heaviest screens of the last hours, run `logicopilot/deploy/db-load.py` on the
+  app server (see the script's header).
 - The **Importer/Exporter** column (and the customer filter, the print cover sheet) names the
   job's own party: first the **ERP Importer Name** (import) / **ERP Exporter Name** (export)
   chosen on the job - one spelling per customer - counted only when the job holds its own value,

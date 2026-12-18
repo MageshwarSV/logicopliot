@@ -2441,6 +2441,36 @@ def job_category_counts(
     Assigned To "malar", showed a single row). The old separate "Completed Jobs"/"ERP Verified
     Jobs" screen was removed (2026-11-10) - a submitted entry counts the same whether or not it
     has also been verified, so there is nothing left for a fifth bucket to distinguish."""
+    # Every open screen asks this every 30 s, twice (the menu's badges and "my failed jobs").
+    # The answer is the same for everyone who sees the same jobs, so it is worked out once per
+    # 25 s for all of them (app/core/shared_cache.py) - 18 Dec 2026 bandwidth work.
+    from app.core import shared_cache
+
+    key = shared_cache.key_for(
+        "job-category-counts", _visibility_key(scope, user),
+        date_from, date_to, assigned_to, customer, status, shipment_type, erp_branch)
+    hit = shared_cache.get_json(key)
+    if hit is not None:
+        return JobCategoryCounts(**hit)
+    counts = _job_category_counts(db, scope, user, date_from=date_from, date_to=date_to,
+                                  assigned_to=assigned_to, customer=customer, status=status,
+                                  shipment_type=shipment_type, erp_branch=erp_branch)
+    shared_cache.set_json(key, counts.model_dump(), COUNTS_SHARED_SECONDS)
+    return counts
+
+
+COUNTS_SHARED_SECONDS = 25
+
+
+def _visibility_key(scope: TenantScope, user: User) -> tuple:
+    """Everything _jobs_visible_query narrows on - two users with the same key see the same jobs."""
+    who = user.id if user.role in (OPERATOR, MANAGER) and not (user.role == OPERATOR and user.assigned_modes) else ""
+    return (scope.tenant_id, bool(scope.is_super_admin), user.role, sorted(user.assigned_modes or []),
+            sorted(user.assigned_operator_ids or []) if user.role == GK2 else [], who)
+
+
+def _job_category_counts(db: Session, scope: TenantScope, user: User, *, date_from, date_to,
+                         assigned_to, customer, status, shipment_type, erp_branch) -> JobCategoryCounts:
     base = _jobs_visible_query(db, scope, user)
     lo, hi = _count_bound_day_range(date_from, date_to)
     if lo is not None:
@@ -2448,14 +2478,8 @@ def job_category_counts(
     if hi is not None:
         base = base.filter(Job.created_at < hi)
 
-    # ERP Submitted and ERP Verified are windowed on WHEN THEY WENT TO THE ERP, not on when
-    # the job arrived - the same stamp their badge prints, the same one their list is ordered
-    # by, and now the same one the list filters on. Counting them on arrival while the list
-    # filtered on submission would put a number in the sidebar that disagrees with the rows
-    # underneath it, which is the exact complaint the Job Activity chart already had to fix.
-    #
-    # Coalesced to arrival for a job finished before completed_at existed, matching the
-    # ordering, so a job can never fall out of both windows and vanish from the count.
+    # ERP Submitted is windowed on WHEN IT WENT TO THE ERP, not on when the job arrived - the
+    # same stamp its badge prints and its list is ordered and filtered by (_erp_submitted_when).
     erp_base = _jobs_visible_query(db, scope, user)
     _erp_when = _erp_submitted_when()
     if lo is not None:
@@ -2463,26 +2487,15 @@ def job_category_counts(
     if hi is not None:
         erp_base = erp_base.filter(_erp_when < hi)
 
-    def _extra(j: Job) -> bool:
-        return _job_passes_extra_filters(
-            db, j, assigned_to=assigned_to, customer=customer,
-            status=status, shipment_type=shipment_type, erp_branch=erp_branch,
-        )
-
-    # Cannot be a single SQL predicate like the other three (see _is_missing_documents) - the
-    # SQL narrowing already excludes everything it could never be, so this is only ever
-    # re-checking a small candidate set, not the whole tenant's job table.
-    # With no extra filter a badge is just a count - asked of the database as one. Loading every
-    # submitted job of an operator's Shipment Types (all-time, ~1,300 rows a call) only to
-    # count them was ~21% of the database server's traffic on 18 Dec 2026. New / Missing still
-    # need each job's own document check, so they load only the columns that check reads.
+    # With no extra filter a badge is just a count - asked of the database as one (Failed,
+    # Submitted). New / Missing need each job's own document check; the Assigned To / Customer /
+    # Status / Shipment Type / Branch filters need each job's list row. Both are reused while a
+    # job is unchanged (app/core/job_rows.py), so the candidates are read as light rows only.
     plain = not any((assigned_to, customer, status, shipment_type, erp_branch))
-    light = (load_only(Job.id, Job.group_id, Job.status, Job.gk2_status, Job.stage_override),) if plain else ()
-    missing_candidates = _missing_documents_sql_candidates(base).options(*light).all()
-    # "new" excludes "Missing Documents" too (see _category_condition's own comment on "new") -
-    # same reason, applied the same way: a job in missing_candidates that IS actually missing
-    # a document is never counted here.
-    new_candidates = base.filter(_category_condition("new")).options(*light).all()
+    light = load_only(*_LIGHT_JOB_COLUMNS)
+    missing_candidates = _missing_documents_sql_candidates(base).options(light).all()
+    # "new" excludes "Missing Documents" too (see _category_condition's own comment on "new").
+    new_candidates = base.filter(_category_condition("new")).options(light).all()
     # ERP Failed is windowed on when the job was last sent to the ERP - see _erp_failed_when.
     failed_base = _jobs_visible_query(db, scope, user)
     _failed_when = _erp_failed_when()
@@ -2493,39 +2506,29 @@ def job_category_counts(
     failed_q = failed_base.filter(_category_condition("failed"))
     submitted_q = erp_base.filter(_category_condition("submitted"))
 
-    # Batched ONCE across both candidate sets, instead of _is_missing_documents' own two lazy-
-    # loads running once per candidate (found live 2026-11-03 jamming the whole site - this
-    # endpoint backs the sidebar badges, so it fires on nearly every page load, each one its
-    # own flood of per-job queries). See _missing_mandatory_documents' docstring.
-    missing_check_candidates = {j.id: j for j in new_candidates}
-    missing_check_candidates.update({j.id: j for j in missing_candidates})
-    mc_ids = list(missing_check_candidates.keys())
-    docs_by_job: dict[str, list[JobDocument]] = {jid: [] for jid in mc_ids}
-    for jd in (
-        db.query(JobDocument).options(defer(JobDocument.extracted_json))  # only slot + file are read
-        .filter(JobDocument.job_id.in_(mc_ids)).all() if mc_ids else []
-    ):
-        docs_by_job[jd.job_id].append(jd)
-    mc_group_ids = {j.group_id for j in missing_check_candidates.values()}
-    group_docs_by_group: dict[str, list[TemplateDocument]] = {gid: [] for gid in mc_group_ids}
-    for td in (
-        db.query(TemplateDocument).filter(TemplateDocument.group_id.in_(mc_group_ids)).all()
-        if mc_group_ids else []
-    ):
-        group_docs_by_group[td.group_id].append(td)
+    both = {j.id: j for j in new_candidates}
+    both.update({j.id: j for j in missing_candidates})
+    flags = _missing_flags(db, list(both.values()))
 
-    def _missing(j: Job) -> bool:
-        return _is_missing_documents(
-            db, j,
-            job_documents=docs_by_job.get(j.id, []),
-            group_docs=group_docs_by_group.get(j.group_id, []),
-        )
+    def _extra_ok(jobs) -> set[str]:
+        rows = _cached_rows(db, list(jobs))
+        return {jid for jid, row in rows.items() if _row_passes_extra_filters(
+            row, assigned_to=assigned_to, customer=customer, status=status,
+            shipment_type=shipment_type, erp_branch=erp_branch)}
 
+    new_jobs = [j for j in new_candidates if not flags.get(j.id)]
+    missing_jobs = [j for j in missing_candidates if flags.get(j.id)]
+    if plain:
+        return JobCategoryCounts(new=len(new_jobs), missing=len(missing_jobs),
+                                 failed=_db_count(failed_q), submitted=_db_count(submitted_q))
+    failed_jobs = failed_q.options(light).all()
+    submitted_jobs = submitted_q.options(light).all()
+    ok = _extra_ok({j.id: j for j in (*new_jobs, *missing_jobs, *failed_jobs, *submitted_jobs)}.values())
     return JobCategoryCounts(
-        new=sum(1 for j in new_candidates if not _missing(j) and _extra(j)),
-        missing=sum(1 for j in missing_candidates if _missing(j) and _extra(j)),
-        failed=_db_count(failed_q) if plain else sum(1 for j in failed_q.all() if _extra(j)),
-        submitted=_db_count(submitted_q) if plain else sum(1 for j in submitted_q.all() if _extra(j)),
+        new=sum(1 for j in new_jobs if j.id in ok),
+        missing=sum(1 for j in missing_jobs if j.id in ok),
+        failed=sum(1 for j in failed_jobs if j.id in ok),
+        submitted=sum(1 for j in submitted_jobs if j.id in ok),
     )
 
 
@@ -2856,39 +2859,16 @@ def list_jobs(
     # same check applied the OTHER way (excluding, not selecting) - a job already showing its
     # own "Missing Documents" badge must not also appear under New Jobs.
     if group == "missing" or category == "missing" or category == "new":
-        candidates = query.all()
-        # Batched ONCE for every candidate, instead of _is_missing_documents' own two lazy-
-        # loads running once PER CANDIDATE - see _missing_mandatory_documents' docstring for
-        # why that mattered: this branch runs before pagination, so a "New Jobs" list of 40
-        # used to mean 40+ separate database round trips just to decide what to show.
-        cand_ids = [j.id for j in candidates]
-        docs_by_job: dict[str, list[JobDocument]] = {jid: [] for jid in cand_ids}
-        for jd in (
-            db.query(JobDocument).options(defer(JobDocument.extracted_json))  # only slot + file are read
-            .filter(JobDocument.job_id.in_(cand_ids)).all()
-            if cand_ids else []
-        ):
-            docs_by_job[jd.job_id].append(jd)
-        cand_group_ids = {j.group_id for j in candidates}
-        group_docs_by_group: dict[str, list[TemplateDocument]] = {gid: [] for gid in cand_group_ids}
-        for td in (
-            db.query(TemplateDocument).filter(TemplateDocument.group_id.in_(cand_group_ids)).all()
-            if cand_group_ids else []
-        ):
-            group_docs_by_group[td.group_id].append(td)
-
-        def _missing(j: Job) -> bool:
-            return _is_missing_documents(
-                db, j,
-                job_documents=docs_by_job.get(j.id, []),
-                group_docs=group_docs_by_group.get(j.group_id, []),
-            )
-
+        # Light rows for every candidate; each one's document check is reused while the job is
+        # unchanged (app/core/job_rows.py) - this branch runs on every refresh of New Jobs.
+        candidates = query.options(load_only(*_LIGHT_JOB_COLUMNS)).all()
+        flags = _missing_flags(db, candidates)
         if group == "missing" or category == "missing":
-            jobs_all = [j for j in candidates if _missing(j)]
+            jobs_all = [j for j in candidates if flags.get(j.id)]
         else:  # category == "new"
-            jobs_all = [j for j in candidates if not _missing(j)]
-        jobs = jobs_all[offset: offset + limit] if limit is not None else jobs_all
+            jobs_all = [j for j in candidates if not flags.get(j.id)]
+        page = jobs_all[offset: offset + limit] if limit is not None else jobs_all
+        jobs = _reload_jobs(db, [j.id for j in page])
     else:
         if limit is not None:
             query = query.offset(offset).limit(limit)
@@ -2901,6 +2881,15 @@ def list_jobs(
     # for every job sharing one template (CrossDocLink rows, hardcoded-field ids) or that can
     # be read in one query across every job instead of one query per job (job-level field
     # values).
+    # A row is worked out again only when its job changed (app/core/job_rows.py); everything
+    # below runs for those jobs alone.
+    from app.core import job_rows
+
+    all_jobs = jobs
+    vers = job_rows.versions([j.id for j in all_jobs])
+    cached_rows = job_rows.lookup("row", all_jobs, vers)
+    jobs = [j for j in all_jobs if j.id not in cached_rows]
+
     group_ids = {j.group_id for j in jobs}
     links_by_group: dict[str, list] = {
         gid: [] for gid in group_ids
@@ -2947,11 +2936,120 @@ def list_jobs(
         if j.status == "extracted" and not j.stage_override and j.gk2_status != "failed"
         and _has_checks(j.group_id)
     ])
-    return [
-        _job_out(db, j, links_by_group, hardcoded_ids_by_group, job_level_fvs_by_job,
-                 findings_fvs_by_job, cache)
-        for j in jobs
-    ]
+    built: dict[str, JobOut] = {}
+    for j in jobs:
+        row = _job_out(db, j, links_by_group, hardcoded_ids_by_group, job_level_fvs_by_job,
+                       findings_fvs_by_job, cache)
+        job_rows.store("row", j, vers, row)
+        built[j.id] = row
+    return [cached_rows.get(j.id) or built[j.id] for j in all_jobs]
+
+
+# The job columns a candidate check reads (_is_missing_documents) and the cache keys on.
+_LIGHT_JOB_COLUMNS = (Job.id, Job.group_id, Job.status, Job.gk2_status, Job.stage_override,
+                      Job.updated_at, Job.created_at)
+
+
+def _reload_jobs(db: Session, ids: list[str]) -> list[Job]:
+    """These jobs in full (bar the large columns), in this order - for candidates loaded light."""
+    if not ids:
+        return []
+    full = {j.id: j for j in db.query(Job).options(
+        *(defer(getattr(Job, c)) for c in _LIST_DEFERRED if hasattr(Job, c)))
+        .filter(Job.id.in_(ids)).populate_existing().all()}
+    return [full[i] for i in ids if i in full]
+
+
+def _missing_flags(db: Session, jobs: list) -> dict[str, bool]:
+    """{job_id: _is_missing_documents} - reused while a job is unchanged (app/core/job_rows.py),
+    so a refresh loads documents only for jobs that changed since the last one."""
+    from app.core import job_rows
+
+    vers = job_rows.versions([j.id for j in jobs])
+    flags: dict[str, bool] = dict(job_rows.lookup("missing", jobs, vers))
+    todo = [j for j in jobs if j.id not in flags]
+    if not todo:
+        return flags
+    ids = [j.id for j in todo]
+    docs_by_job: dict[str, list[JobDocument]] = {jid: [] for jid in ids}
+    for i in range(0, len(ids), 500):
+        for jd in (db.query(JobDocument).options(defer(JobDocument.extracted_json))  # only slot + file are read
+                   .filter(JobDocument.job_id.in_(ids[i:i + 500])).all()):
+            docs_by_job[jd.job_id].append(jd)
+    gids = {j.group_id for j in todo}
+    group_docs: dict[str, list[TemplateDocument]] = {gid: [] for gid in gids}
+    for td in (db.query(TemplateDocument).filter(TemplateDocument.group_id.in_(gids)).all() if gids else []):
+        group_docs[td.group_id].append(td)
+    for j in todo:
+        f = _is_missing_documents(db, j, job_documents=docs_by_job.get(j.id, []),
+                                  group_docs=group_docs.get(j.group_id, []))
+        flags[j.id] = f
+        job_rows.store("missing", j, vers, f)
+    return flags
+
+
+def _cached_rows(db: Session, jobs: list) -> dict[str, JobOut]:
+    """{job_id: the job's Jobs-list row} for a counts / filter caller - reused while unchanged,
+    built like list_jobs builds them otherwise (bulk-prefetched)."""
+    from app.core import job_rows
+
+    vers = job_rows.versions([j.id for j in jobs])
+    rows: dict[str, JobOut] = dict(job_rows.lookup("row", jobs, vers))
+    todo = _reload_jobs(db, [j.id for j in jobs if j.id not in rows])
+    if not todo:
+        return rows
+    gids = {j.group_id for j in todo}
+    links_by_group: dict[str, list] = {gid: [] for gid in gids}
+    for link in (db.query(CrossDocLink).filter(CrossDocLink.group_id.in_(gids)).all() if gids else []):
+        links_by_group[link.group_id].append(link)
+    from app.models.custom_field import CustomField
+
+    hard: dict[str, set] = {gid: set() for gid in gids}
+    for cf in (db.query(CustomField.id, CustomField.group_id)
+               .filter(CustomField.group_id.in_(gids), CustomField.kind == "hardcoded").all() if gids else []):
+        hard[cf.group_id].add(cf.id)
+    ids = [j.id for j in todo]
+    fvs: dict[str, list] = {jid: [] for jid in ids}
+    for i in range(0, len(ids), 500):
+        for fv in (db.query(JobFieldValue)
+                   .filter(JobFieldValue.job_id.in_(ids[i:i + 500]), JobFieldValue.row_index.is_(None)).all()):
+            fvs[fv.job_id].append(fv)
+    cache: dict = {}
+
+    def _has_checks(gid: str) -> bool:
+        hidden = _memo(cache, ("hidden", gid), lambda: _hidden_mark_ids(db, gid))
+        return any(l.source_mark_id not in hidden and l.target_mark_id not in hidden
+                   for l in links_by_group.get(gid) or [])
+
+    findings = _findings_values_by_job(db, [
+        j.id for j in todo
+        if j.status == "extracted" and not j.stage_override and j.gk2_status != "failed" and _has_checks(j.group_id)
+    ])
+    for j in todo:
+        row = _job_out(db, j, links_by_group, hard, fvs, findings, cache)
+        job_rows.store("row", j, vers, row)
+        rows[j.id] = row
+    return rows
+
+
+def _row_passes_extra_filters(row: JobOut, *, assigned_to: str | None, customer: str | None,
+                              status: str | None, shipment_type: str | None,
+                              erp_branch: str | None = None) -> bool:
+    """_job_passes_extra_filters, answered from the job's list row (the same helpers built it)."""
+    if assigned_to == UNASSIGNED_FILTER:
+        if row.operator_name:
+            return False
+    elif assigned_to and row.operator_name != assigned_to:
+        return False
+    if customer and row.customer_name != customer:
+        return False
+    if status and row.outer_status != status:
+        return False
+    if shipment_type and row.mode != shipment_type:
+        return False
+    if erp_branch and (row.erp_branch or "").strip().lower() != erp_branch.strip().lower():
+        return False
+    return True
 
 
 # The path spells out /jobs itself: this router is mounted with NO prefix, so "/{job_id}/

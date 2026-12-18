@@ -242,8 +242,8 @@ export function AppShell({
     if (!showsJobCategories) return;
     let alive = true;
     const load = () => {
-      duplicateEmailsApi.listDuplicateEmails()
-        .then((rows) => { if (alive) setDuplicateCount(rows.length); })
+      duplicateEmailsApi.countDuplicateEmails()
+        .then((n) => { if (alive) setDuplicateCount(n); })
         .catch(() => {});
     };
     load();

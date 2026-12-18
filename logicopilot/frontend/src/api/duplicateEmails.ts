@@ -29,6 +29,12 @@ export interface DuplicateEmail {
 }
 
 /** Shown as "Duplicate Jobs". `view`: waiting on a decision (default) or archived. */
+/** How many held mails wait on a decision - the menu badge (one count, not the whole list). */
+export async function countDuplicateEmails(): Promise<number> {
+  const { data } = await apiClient.get<{ pending: number }>("/duplicate-emails/count");
+  return data.pending;
+}
+
 export async function listDuplicateEmails(bl?: string, view: "pending" | "archived" = "pending"): Promise<DuplicateEmail[]> {
   const { data } = await apiClient.get<DuplicateEmail[]>("/duplicate-emails", {
     params: { ...(bl ? { bl } : {}), ...(view !== "pending" ? { view } : {}) },

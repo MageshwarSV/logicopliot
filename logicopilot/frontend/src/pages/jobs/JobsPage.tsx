@@ -1020,7 +1020,7 @@ export function JobsPage() {
     const load = () => {
       Promise.all([
         jobsApi.getJobCategoryCounts(filters),
-        duplicateApi.listDuplicateEmails().then((r) => r.length).catch(() => 0),
+        duplicateApi.countDuplicateEmails().catch(() => 0),
       ]).then(([c, dup]) => { if (alive) setCardCounts({ c, dup }); }).catch(() => {});
     };
     load();

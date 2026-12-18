@@ -39,3 +39,9 @@ pool_kwargs = {} if is_sqlite else {
 }
 engine = create_engine(settings.database_url, connect_args=connect_args, **pool_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+# Every session in every process reports which jobs it changed, so the Jobs list's cached rows
+# are replaced on the next refresh (app/core/job_rows.py).
+from app.core import job_rows as _job_rows  # noqa: E402
+
+_job_rows.install()
