@@ -33,6 +33,7 @@ import email
 import json
 import logging
 import os
+import re
 import smtplib
 import ssl
 import threading
@@ -868,15 +869,37 @@ def _reached_success_check(result: dict | None) -> bool:
     return "never came through" in str((result or {}).get("reason") or "")
 
 
+_ALERT = re.compile(r"ALERT: the ERP raised an? \w+ - (['\"])(.*)\1 - (?:accepted|dismissed)")
+
+
 def _reason(result: dict | None) -> str:
+    """The ACTUAL reason a run stopped - the words that go to the run screen and the reply mail:
+    the robot's own reason, what the ERP itself said in its pop-ups during the run, and (when
+    the reason is a general one) the step it stopped at. The AI's diagnosis is a guess, used
+    only when nothing else says why (18 Dec 2026: "a reason, not a random one")."""
     r = result or {}
-    for k in ("reason", "ai_diagnosis", "error"):
-        if r.get(k):
-            return str(r[k])[:2000]
-    for line in reversed(r.get("log") or []):
-        if "FAIL" in str(line).upper() or "ALERT" in str(line).upper():
-            return str(line)[:2000]
-    return ""
+    reason = " ".join(str(r.get("reason") or r.get("error") or "").split())
+    said: list[str] = []
+    for line in r.get("log") or []:
+        m = _ALERT.search(str(line))
+        text = " ".join(m.group(2).split()) if m else ""
+        if text and text not in said and text not in reason:
+            said.append(text)
+    parts = [reason] if reason else []
+    if said:
+        parts.append("The ERP said: " + " / ".join(f'"{t}"' for t in said[-3:]) + ".")
+    steps = [str(x) for x in (r.get("failed_steps") or []) if x]
+    if steps and not any(st in reason for st in steps):
+        parts.append("Stopped at: " + ", ".join(steps[:3]) + ".")
+    if not parts:
+        if r.get("ai_diagnosis"):
+            parts.append(" ".join(str(r["ai_diagnosis"]).split()))
+        else:
+            for line in reversed(r.get("log") or []):
+                if "FAIL" in str(line).upper():
+                    parts.append(" ".join(str(line).split()))
+                    break
+    return " ".join(parts)[:2000]
 
 
 def _finish(db, item, status: str, *, result: str | None = None, error: str | None = None) -> None:
@@ -935,7 +958,7 @@ def _results(items) -> dict[str, str]:
         if i.status in ("done", "skipped") and i.result:
             out[i.group_key] = i.result
         elif i.status == "check":
-            out[i.group_key] = "CHECK ERP - saved, job no not read"
+            out[i.group_key] = "CHECK ERP - " + " ".join((i.error or "saved, job no not read").split())[:1500]
         elif i.status == "failed":
             # the whole reason, as the screen shows it - never cut to its first words
             out[i.group_key] = "FAILED - " + " ".join((i.error or "no job number").split())[:1500]
