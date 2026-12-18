@@ -6015,6 +6015,21 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
 
     group = db.get(TemplateGroup, job.group_id)
     job_fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
+    # A rated air waybill / bill of lading is allowed to fill the Freight Certificate slot so a
+    # shipment arriving WITHOUT a certificate still has its freight read. When a real
+    # certificate answered that charge too, the carrier's copy must not win - and until now the
+    # winner was decided by _priority's final `fv.id`, a random UUID. See
+    # app/core/freight_source.py, in particular why this is a 100x UNDER-declaration and not a
+    # tidying-up: the currency field already says INR while the carrier's figure is USD.
+    try:
+        from app.core.freight_source import carrier_charge_value_ids
+
+        _ignored_charge_ids = carrier_charge_value_ids(db, job, job_fvs)
+    except Exception:  # noqa: BLE001 - never fail an entry over which copy to prefer
+        logger.exception("job %s: could not decide the freight source", job.id)
+        _ignored_charge_ids = set()
+    if _ignored_charge_ids:
+        job_fvs = [fv for fv in job_fvs if fv.id not in _ignored_charge_ids]
     # A custom field ticked "multiple values in this document" (multi_value_from_document),
     # or a mark ticked "its own table" (standalone_multi_value), reads straight off its own
     # document and was never tied to any invoice line item to begin with — a bill of
