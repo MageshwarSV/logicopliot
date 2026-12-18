@@ -21,6 +21,10 @@ export interface SupportOverview {
     failed_pct: number | null;
     delayed: number;
     delayed_pct: number | null;
+    /** Copies of a job Cargora already has - not in any figure above. */
+    duplicate_jobs: number;
+    duplicate_archived: number;
+    duplicate_waiting: number;
   };
   pipeline: { key: string; label: string; count: number }[];
   volume: { day: string; jobs: number; pages: number }[];
@@ -137,6 +141,11 @@ export interface MonitoredJob {
   user: string | null;
   user_how: string | null;
   auto: boolean;
+  /** Duplicate jobs only: the first job it copies, and whether it is archived. */
+  duplicate_of: string | null;
+  duplicate_of_id: string | null;
+  archived: boolean;
+  archived_note: string | null;
 }
 export interface SupportJobs {
   total: number;
@@ -168,6 +177,8 @@ export interface SupportSettings {
   auto_recover_tenants: string[];
   /** Self-healing level 2: customers whose temporary ERP failures retry by themselves. */
   auto_retry_tenants: string[];
+  /** Duplicate jobs whose first job is fine are archived by themselves. */
+  auto_archive_duplicates: boolean;
   customers: { id: string; name: string }[];
 }
 
@@ -176,13 +187,24 @@ export async function getSettings(): Promise<SupportSettings> {
   return data;
 }
 
-export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[]; auto_retry_tenants?: string[] }): Promise<SupportSettings> {
+export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[]; auto_retry_tenants?: string[]; auto_archive_duplicates?: boolean }): Promise<SupportSettings> {
   const { data } = await apiClient.put<SupportSettings>("/support/settings", body);
   return data;
 }
 
 export async function testAlert(): Promise<{ sent_to: string[] }> {
   const { data } = await apiClient.post<{ sent_to: string[] }>("/support/alerts/test");
+  return data;
+}
+
+/** An archived duplicate job back on the customer's Jobs lists (still flagged). */
+export async function restoreDuplicate(jobId: string): Promise<void> {
+  await apiClient.post(`/support/jobs/${jobId}/restore`);
+}
+
+/** Archive every flagged duplicate job whose first job is fine; the rest stay for a person. */
+export async function archiveWaitingDuplicates(): Promise<{ archived: number; references: string[]; left: { reference: string; why: string }[] }> {
+  const { data } = await apiClient.post("/support/duplicates/archive-waiting");
   return data;
 }
 

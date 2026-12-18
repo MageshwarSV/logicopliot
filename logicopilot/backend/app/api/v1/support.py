@@ -10,6 +10,11 @@
   GET  /support/customers     Customer View - per customer totals and open problems
   GET  /support/activity      the support log; POST adds a note / customer call (S4)
   GET/PUT /support/settings   SLA minutes, alert emails (S5); POST /support/alerts/test
+  POST /support/jobs/{job_id}/restore      an archived duplicate job back on the Jobs lists
+  POST /support/duplicates/archive-waiting archive the flagged duplicates whose first job is fine
+
+Duplicate jobs ("possible_duplicate") are left out of every job count here and shown on their
+own: the Duplicate jobs tile and the Job Monitoring "duplicates" view (app/core/duplicate_archive.py).
 
 Retry is the existing job endpoints (gk2/approve, extract), which accept the support role on a
 failed job only - see jobs.py.
@@ -48,6 +53,16 @@ STAGE_LABEL = {"email_to_ai": "Email to AI start", "queue_wait": "Queue waiting 
                "extraction": "AI extraction (per job)", "erp": "ERP submission"}
 
 _desk = require_role(SUPER_ADMIN, SUPPORT)
+
+
+def _split_duplicates(jobs: list[Job]) -> tuple[list[Job], list[Job]]:
+    """(real jobs, duplicate jobs) - a duplicate job is not counted as a job anywhere here."""
+    from app.core.duplicate_archive import is_duplicate
+
+    real, dups = [], []
+    for j in jobs:
+        (dups if is_duplicate(j) else real).append(j)
+    return real, dups
 
 
 def _now() -> datetime:
@@ -295,7 +310,8 @@ def _recent_activity(db: Session, limit: int = 10, kind: str | None = None, job_
 def overview(date_from: str, date_to: str, db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
     d_from, d_to, start, end = _period(date_from, date_to)
     sla = get_config(db)["sla"]
-    jobs = db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all()
+    jobs, dups = _split_duplicates(db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all())
+    dup_archived = sum(1 for j in dups if j.archived_at is not None)
     ids = [j.id for j in jobs]
     pages_by_job: Counter = Counter()
     attachments = 0
@@ -361,6 +377,9 @@ def overview(date_from: str, date_to: str, db: Session = Depends(get_db), _user:
             "manual_submitted_pct": round(100.0 * manual_submitted / submitted, 1) if submitted else None,
             "failed": failed, "failed_pct": pct(failed),
             "delayed": delayed, "delayed_pct": pct(delayed),
+            # Not in any figure above: copies of a job Cargora already has.
+            "duplicate_jobs": len(dups), "duplicate_archived": dup_archived,
+            "duplicate_waiting": len(dups) - dup_archived,
         },
         "pipeline": [{"key": k, "label": label, "count": stages.get(k, 0)} for k, label in PIPELINE],
         "volume": [{"day": day, **v} for day, v in sorted(per_day.items())],
@@ -417,7 +436,7 @@ def mark_handled(job_id: str, payload: NoteIn, db: Session = Depends(get_db), us
 def performance(date_from: str, date_to: str, db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
     _f, _t, start, end = _period(date_from, date_to)
     sla = get_config(db)["sla"]
-    jobs = db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all()
+    jobs, _dups = _split_duplicates(db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all())
     events = _extracting_events(db, [j.id for j in jobs])
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     per_stage: dict[str, list[float]] = defaultdict(list)
@@ -461,6 +480,7 @@ JOB_VIEWS = {
     "submitted": "Submitted to ERP", "auto": "Auto submitted", "manual": "Manually submitted",
     "auto_progress": "Auto - being entered now", "in_review": "Manual - in review",
     "failed": "Failed", "delayed": "Delayed (over SLA)",
+    "duplicates": "Duplicate jobs",
 }
 _REVIEW_STAGES = ("ready_for_review", "in_review", "waiting_approval", "erp_submission")
 
@@ -487,11 +507,13 @@ def jobs_list(date_from: str, date_to: str, tenant_id: str | None = None, stage:
         query = query.filter(Job.tenant_id == tenant_id)
     if q and q.strip():
         query = query.filter(Job.reference.ilike(f"%{q.strip()}%"))
-    jobs = query.order_by(Job.created_at.desc()).all()
+    real, dups = _split_duplicates(query.order_by(Job.created_at.desc()).all())
+    # Duplicate jobs are listed only in their own view, the way the tiles count them.
+    jobs = dups if view == "duplicates" else real
     if stage:
         jobs = [j for j in jobs if _pipeline_stage(j) == stage]
     sla = get_config(db)["sla"]
-    if view and view in JOB_VIEWS:
+    if view and view in JOB_VIEWS and view != "duplicates":
         ev_all = _extracting_events(db, [j.id for j in jobs]) if view == "delayed" else {}
         jobs = [j for j in jobs if _in_view(j, view, view == "delayed" and bool(_breaches(_timings(j, ev_all.get(j.id, [])), sla)))]
     total = len(jobs)
@@ -507,6 +529,9 @@ def jobs_list(date_from: str, date_to: str, tenant_id: str | None = None, stage:
     for jid, pc in (db.query(JobDocument.job_id, JobDocument.page_count)
                     .filter(JobDocument.job_id.in_([j.id for j in jobs])).all()) if jobs else []:
         pages[jid] += pc or 0
+    first_ids = {j.duplicate_of_job_id for j in jobs if j.duplicate_of_job_id}
+    first_refs = ({o.id: o.reference for o in db.query(Job.id, Job.reference).filter(Job.id.in_(first_ids)).all()}
+                  if first_ids else {})
     rows = []
     for j in jobs:
         g = groups.get(j.group_id)
@@ -530,7 +555,11 @@ def jobs_list(date_from: str, date_to: str, tenant_id: str | None = None, stage:
                      "stage": st, "stage_label": PIPELINE_LABEL.get(st, "Other"),
                      "pages": pages[j.id], "created_at": _aware(j.created_at).isoformat(),
                      "timings": t, "delayed": bool(_breaches(t, sla)),
-                     "user": user, "user_how": user_how, "auto": bool(getattr(j, "auto_erp_submitted", False))})
+                     "user": user, "user_how": user_how, "auto": bool(getattr(j, "auto_erp_submitted", False)),
+                     # Duplicate jobs only: the first job it copies, and whether it is archived.
+                     "duplicate_of": first_refs.get(j.duplicate_of_job_id) if j.duplicate_of_job_id else None,
+                     "duplicate_of_id": j.duplicate_of_job_id if j.duplicate_of_job_id in first_refs else None,
+                     "archived": j.archived_at is not None, "archived_note": j.archived_note})
     return {"total": total, "items": rows, "stages": [{"key": k, "label": v} for k, v in PIPELINE],
             "views": [{"key": k, "label": v} for k, v in JOB_VIEWS.items()],
             "customers": [{"id": tid, "name": n} for tid, n in sorted(tenants.items(), key=lambda x: x[1].lower())]}
@@ -539,7 +568,7 @@ def jobs_list(date_from: str, date_to: str, tenant_id: str | None = None, stage:
 @router.get("/customers")
 def customers(date_from: str, date_to: str, db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
     _f, _t, start, end = _period(date_from, date_to)
-    jobs = db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all()
+    jobs, _dups = _split_duplicates(db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all())
     open_by_tenant = Counter(i["tenant_id"] for i in _issues(db))
     rows: dict[str, dict] = {}
     for t in db.query(Tenant).all():
@@ -561,6 +590,39 @@ def customers(date_from: str, date_to: str, db: Session = Depends(get_db), _user
             rows[tid]["last_job_at"] = _aware(at).isoformat()
     items = sorted(rows.values(), key=lambda r: (-r["open_issues"], -r["jobs"], r["name"].lower()))
     return {"items": [r for r in items if r["jobs"] or r["open_issues"] or r["last_job_at"]]}
+
+
+# ---------------------------------------------------------------- duplicate jobs
+
+@router.post("/jobs/{job_id}/restore")
+def restore_duplicate(job_id: str, db: Session = Depends(get_db), user: User = Depends(_desk)) -> dict:
+    """An archived duplicate job back on the customer's Jobs lists, still flagged - the job's own
+    Approve / Delete / Hold decides what it is."""
+    from app.core.duplicate_archive import restore
+
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.archived_at is None:
+        raise HTTPException(status_code=400, detail="This job is not archived.")
+    restore(db, job, user.full_name or user.email)
+    db.add(SupportActivity(kind="note", tenant_id=job.tenant_id, job_id=job.id, user_id=user.id,
+                           text=f"{job.reference} - duplicate job restored from the archive"))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/duplicates/archive-waiting")
+def archive_waiting_duplicates(db: Session = Depends(get_db), user: User = Depends(_desk)) -> dict:
+    """Archive every flagged duplicate job whose first job is fine; the rest stay for a person."""
+    from app.core.duplicate_archive import archive_waiting
+
+    out = archive_waiting(db)
+    if out["archived"]:
+        db.add(SupportActivity(kind="note", user_id=user.id,
+                               text=f"Archived {out['archived']} duplicate job(s): " + ", ".join(out["references"][:30])))
+        db.commit()
+    return out
 
 
 # ---------------------------------------------------------------- activity (S4)
@@ -607,6 +669,7 @@ class SettingsIn(BaseModel):
     alert_emails: list[str] | None = None
     auto_recover_tenants: list[str] | None = None
     auto_retry_tenants: list[str] | None = None
+    auto_archive_duplicates: bool | None = None
 
 
 @router.get("/settings")
@@ -630,7 +693,8 @@ def put_settings(payload: SettingsIn, db: Session = Depends(get_db), _user: User
     from app.core.support_alerts import email_configured, set_config
 
     try:
-        cfg = set_config(db, payload.sla, payload.alert_emails, payload.auto_recover_tenants, payload.auto_retry_tenants)
+        cfg = set_config(db, payload.sla, payload.alert_emails, payload.auto_recover_tenants, payload.auto_retry_tenants,
+                         payload.auto_archive_duplicates)
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="SLA values must be whole minutes")
     return {**cfg, "defaults": DEFAULT_SLA, "email_configured": email_configured(), "labels": STAGE_LABEL,

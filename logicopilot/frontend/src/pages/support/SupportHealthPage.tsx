@@ -5,6 +5,7 @@ import axios from "axios";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Alert } from "../../components/ui/Alert";
+import { Toggle } from "../../components/ui/Toggle";
 import * as supportApi from "../../api/support";
 import type { SupportActivity, SupportHealth, SupportSettings } from "../../api/support";
 import { MonitorIcon } from "../../components/ui/icons";
@@ -26,6 +27,7 @@ export function SupportHealthPage() {
   const [busy, setBusy] = useState(false);
   const [recover, setRecover] = useState<string[]>([]);
   const [retry, setRetry] = useState<string[]>([]);
+  const [archiveDups, setArchiveDups] = useState(true);
 
   const load = useCallback(async () => {
     setError(null);
@@ -39,6 +41,7 @@ export function SupportHealthPage() {
           setSla(s.sla);
           setRecover(s.auto_recover_tenants ?? []);
           setRetry(s.auto_retry_tenants ?? []);
+          setArchiveDups(s.auto_archive_duplicates ?? true);
         }
         return s;
       });
@@ -60,12 +63,14 @@ export function SupportHealthPage() {
     try {
       const s = await supportApi.saveSettings({
         sla, alert_emails: emails.split(/[,\s;]+/).map((e) => e.trim()).filter(Boolean), auto_recover_tenants: recover, auto_retry_tenants: retry,
+        auto_archive_duplicates: archiveDups,
       });
       setSettings(s);
       setEmails(s.alert_emails.join(", "));
       setSla(s.sla);
       setRecover(s.auto_recover_tenants ?? []);
       setRetry(s.auto_retry_tenants ?? []);
+      setArchiveDups(s.auto_archive_duplicates ?? true);
       setNote("Saved.");
     } catch (err) {
       setError(errText(err, "Could not save."));
@@ -204,6 +209,17 @@ export function SupportHealthPage() {
                   </label>
                 ))}
               </div>
+            </div>
+            <div className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-slate-200 p-3">
+              <div>
+                <p className="text-sm font-semibold text-ink">Archive duplicate jobs by themselves</p>
+                <p className="text-xs text-slate-500">
+                  A job Cargora marks as a possible duplicate is archived when its first job is fine (still there, not failed):
+                  hidden from the customer's Jobs list, kept with its link, and can be restored from Job Monitoring &gt; Duplicate jobs.
+                  If the first job is deleted later, its archived copies come back on the list. Duplicate jobs are never counted as jobs.
+                </p>
+              </div>
+              <Toggle checked={archiveDups} onChange={() => setArchiveDups(!archiveDups)} label="Archive duplicate jobs by themselves" />
             </div>
             <div className="mt-4 flex items-center gap-2">
               <button type="button" onClick={save} disabled={busy} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-60">Save</button>

@@ -75,6 +75,7 @@ flowchart TD
 |---|---|
 | Every page read is billed, whatever happens to the job later (rejected, duplicate, failed, deleted) | The AI and server cost is spent the moment the page is read |
 | Bill from the permanent ledger, not live page counts | Deleting pages or jobs must not erase incurred cost |
+| A duplicate job (flagged Possible Duplicate, archived or not) is **not counted as a job** - Billing & Usage and SaaS Finance job counts leave it out - but **its pages are billed** (since 18 Dec 2026) | A copy of a shipment is not a second job, but its pages were read. See Production Support > Duplicate jobs |
 | Excel: 20 rows = 1 page, min 1 per non-empty sheet (agreed 2026-11-19, re-confirmed 2026-11-23) | Classification and server work cost money even when a sheet is not extracted. A "40 table rows" variant was tried and dropped - **do not change without the owner's explicit confirmation** |
 | "Not Required" (unmatched) pages go through the normal tiers | A separate flat rate was tried on 2026-11-09 and reverted the same day; the columns stay but are always 0 |
 | **Billing starts on the go-live date** (`billing_start_date`, Pricing & Plans → Billing start date). No date yet = work not started: nothing is billed (no platform fee, no page charges) and no invoice is raised (since 1 Dec 2026) | A customer still onboarding must not get invoices. Set the date when their work actually starts |

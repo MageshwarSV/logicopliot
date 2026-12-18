@@ -2044,6 +2044,12 @@ def _delete_job_cascade(db: Session, job: Job, deleted_by: User | None = None,
     from app.core.job_email import job_email_dir
     from app.models.supporting_document import SupportingDocument
 
+    # Copies archived because this job was fine come back on the lists - otherwise the shipment
+    # would be left with no job at all (app/core/duplicate_archive.py).
+    from app.core.duplicate_archive import bring_back_copies_of
+
+    bring_back_copies_of(db, job)
+
     dirs = [_job_doc_dir(jd.id)
             for jd in db.query(JobDocument).filter(JobDocument.job_id == job.id).all()]
     dirs += [_supporting_doc_dir(sd.id)
@@ -2200,6 +2206,8 @@ def _jobs_visible_query(db: Session, scope: TenantScope, user: User):
     The large columns (_LIST_DEFERRED) stay in the database unless something reads them."""
     query = scoped_query(db, Job, scope).options(
         *(defer(getattr(Job, c)) for c in _LIST_DEFERRED if hasattr(Job, c)))
+    # Archived duplicate jobs are put away (app/core/duplicate_archive.py) - not on any list or badge.
+    query = query.filter(Job.archived_at.is_(None))
     # Operators see shared jobs (no owner) plus the mail-routed jobs assigned to them —
     # never another operator's routed jobs. Admins see everything in scope.
     if user.role == OPERATOR:
@@ -13344,11 +13352,26 @@ def run_extraction(
     if existing_dup is not None:
         job.duplicate_of_job_id = existing_dup.id
         job.status = "possible_duplicate"
+        # Its first job is fine -> put away, out of the Jobs lists (app/core/duplicate_archive.py).
+        try:
+            from app.core.duplicate_archive import archive_if_first_job_fine
+
+            archive_if_first_job_fine(db, job)
+        except Exception:  # noqa: BLE001 - never lose an extraction over this
+            logger.exception("job %s: archiving the duplicate failed", job.reference)
         db.commit()
         db.refresh(job)
         logger.info("job %s: flagged as a possible duplicate of %s (%s)",
                     job.reference, existing_dup.reference, why)
         return
+    # A later-made copy put on hold because this job finished first (duplicate_hbl): archived
+    # the same way.
+    try:
+        from app.core.duplicate_archive import archive_copies_of
+
+        archive_copies_of(db, job)
+    except Exception:  # noqa: BLE001
+        logger.exception("job %s: archiving its copies failed", job.reference)
 
     # The importer the reader matched by itself is held to the same rule as one picked from
     # the list: an Indian importer with no GSTIN in the dump is left empty for the operator.
@@ -13640,6 +13663,8 @@ def resolve_duplicate(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail='Only "approve" is handled here — see Delete/Hold above.')
     job.status = "extracted"
+    job.archived_at = None          # a separate shipment is never kept in the duplicates archive
+    job.archived_note = None
     db.commit()
     db.refresh(job)
     # A person has just said it is a separate shipment - with Auto ERP Submission on, it now

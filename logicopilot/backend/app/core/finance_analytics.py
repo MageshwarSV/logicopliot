@@ -88,16 +88,20 @@ class Ledger:
     def job_firsts_in(self, m: date) -> list:
         """(job_id, first billable page time) for every job with billable pages in the month - a
         job counts once, on the day its first page was processed (reruns and later uploads do not
-        count it again)."""
-        from sqlalchemy import func
+        count it again). A duplicate job (possible_duplicate) is not counted as a job."""
+        from sqlalchemy import func, or_, select
 
         from app.models.billable_page_event import BillablePageEvent
+        from app.models.job import Job
+
+        duplicates = select(Job.id).where(Job.status == "possible_duplicate")
 
         start = datetime(m.year, m.month, 1, tzinfo=IST).astimezone(timezone.utc)
         end_m = add_months(m, 1)
         end = datetime(end_m.year, end_m.month, 1, tzinfo=IST).astimezone(timezone.utc)
         return (self.db.query(BillablePageEvent.job_id, func.min(BillablePageEvent.created_at))
-                .filter(BillablePageEvent.created_at >= start, BillablePageEvent.created_at < end)
+                .filter(BillablePageEvent.created_at >= start, BillablePageEvent.created_at < end,
+                        or_(BillablePageEvent.job_id.is_(None), BillablePageEvent.job_id.notin_(duplicates)))
                 .group_by(BillablePageEvent.job_id).all())
 
     # -- one month ----------------------------------------------------------------------------
