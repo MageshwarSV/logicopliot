@@ -8,6 +8,7 @@
     {"key": "onboarding", "name": "Customer onboarding (Steps 0-6)"},
     {"key": "job-screen", "name": "Job screen & review (GK1 / GK2)"},
     {"key": "erp-excel", "name": "ERP Excel building"},
+    {"key": "incoterm-charges", "name": "Incoterm charges (imports)"},
     {"key": "erp-rules", "name": "ERP field configuration & checks"},
     {"key": "erp-robot", "name": "ERP robot & scripts"},
     {"key": "auto-erp", "name": "Auto ERP Submission"},
