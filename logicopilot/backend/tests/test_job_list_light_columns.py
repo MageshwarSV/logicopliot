@@ -141,3 +141,94 @@ def test_the_duplicate_mails_list_reads_its_jobs_once_and_light(client, db_sessi
                or "FROM jobs WHERE jobs.id = ?" in s]
     assert per_job == []                                       # one query for all, not one per mail
     assert not [s for s in seen if "jobs.erp_log" in s or "jobs.extracted_keyouted_data" in s]
+
+
+def _checked_jobs(db_session):
+    """Extracted jobs with a cross-document check (matching / mismatching / accepted) and a
+    self-checking AI field, on a template with a Shipment Type."""
+    from app.models.cross_doc_link import CrossDocLink
+    from app.models.custom_field import CustomField
+    from app.models.field_mark import FieldMark
+    from app.models.job import JobFieldValue
+    from app.models.job_event import JobEvent
+
+    t, admin = _jobs(db_session)
+    g = db_session.query(TemplateGroup).filter(TemplateGroup.tenant_id == t.id).one()
+    bl = TemplateDocument(tenant_id=t.id, group_id=g.id, name="BL")
+    db_session.add(bl)
+    db_session.commit()
+    inv = db_session.query(TemplateDocument).filter(TemplateDocument.name == "Invoice").one()
+    marks = [FieldMark(tenant_id=t.id, document_id=d.id, label_name="HBL No", page_number=1,
+                       x=0.1, y=0.1, width=0.1, height=0.1) for d in (bl, inv)]
+    db_session.add_all(marks)
+    cf = CustomField(tenant_id=t.id, group_id=g.id, label_name="Amount Verification", kind="ai")
+    db_session.add(cf)
+    db_session.commit()
+    db_session.add(CrossDocLink(tenant_id=t.id, group_id=g.id, source_mark_id=marks[0].id,
+                                target_mark_id=marks[1].id))
+    for i, (a, b, verdict) in enumerate([("MSKU1234567", "MSKU1234567", "MATCH - ok"),
+                                         ("MSKU1234567", "HLCU9988776", "MATCH - ok"),
+                                         ("MSKU1234567", "MSKU1234567", "MISMATCH - off"),
+                                         (None, "OOLU5544332", None)]):
+        job = Job(tenant_id=t.id, group_id=g.id, reference=f"CHK-{i}", status="extracted")
+        db_session.add(job)
+        db_session.commit()
+        for m, v in ((marks[0], a), (marks[1], b)):
+            if v:
+                db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, mark_id=m.id,
+                                             label_name="HBL No", extracted_value=v))
+        db_session.add(JobEvent(tenant_id=t.id, job_id=job.id, status="ok", stage="ERP Entry"))
+        if verdict:
+            db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, custom_field_id=cf.id,
+                                         label_name=cf.label_name, extracted_value=verdict))
+    db_session.commit()
+    return t, admin
+
+
+def test_the_list_s_stages_come_from_one_light_read_not_one_full_read_per_job(client, db_session):
+    """18 Dec 2026: each list refresh read ALL columns of ALL values of every extracted job on the
+    page, one job at a time, to work out its stage (~17% of the database traffic)."""
+    from app.api.v1 import jobs as jobs_api
+
+    t, admin = _checked_jobs(db_session)
+    one_by_one = {j.reference: jobs_api._job_stage(db_session, j)               # the old way
+                  for j in db_session.query(Job).filter(Job.tenant_id == t.id).all()}
+    assert one_by_one["CHK-0"] == one_by_one["CHK-3"] == "ERP Submission"    # nothing blocks
+    assert one_by_one["CHK-1"] == one_by_one["CHK-2"] == "Data Validation"      # mismatch, self-check
+    db_session.expire_all()
+    assert login(client, admin.email).status_code == 200
+    seen: list[str] = []
+    engine = db_session.get_bind()
+
+    def before(conn, cursor, statement, params, context, executemany):
+        seen.append(" ".join(statement.split()))
+
+    event.listen(engine, "before_cursor_execute", before)
+    try:
+        got = client.get("/api/v1/jobs", params={"limit": 25, "offset": 0})
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+    assert got.status_code == 200, got.text
+    assert {j["reference"]: j["stage"] for j in got.json()} == one_by_one
+    per_job = [s for s in seen if s.endswith("WHERE job_field_values.job_id = ?")]
+    assert per_job == []
+    assert len([s for s in seen if "FROM field_marks WHERE field_marks.id IN" in s]) == 1   # once, not per job
+
+
+def test_badge_counts_are_counted_by_the_database_and_still_agree(client, db_session, monkeypatch):
+    t, admin = _checked_jobs(db_session)
+    for j in db_session.query(Job).filter(Job.reference.in_(["JOB-1", "CHK-3"])).all():
+        j.status, j.gk2_status = "completed", "submitted"
+    db_session.commit()
+    assert login(client, admin.email).status_code == 200
+    seen, stop = _watch(db_session)
+    try:
+        plain = client.get("/api/v1/jobs/category-counts").json()
+    finally:
+        stop()
+    filtered = client.get("/api/v1/jobs/category-counts", params={"shipment_type": "Sea Import"}).json()
+    assert plain == filtered                                       # the filtered path is the old one
+    assert plain["submitted"] == 2 and plain["failed"] >= 1
+    loads = [s for s in seen if s.lstrip().startswith("SELECT jobs.") and "count(" not in s]
+    for sql in loads:
+        assert "jobs.ai_submitted_at" not in sql.split("FROM")[0], sql[:300]   # only light columns
