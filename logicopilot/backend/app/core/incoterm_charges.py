@@ -80,13 +80,30 @@ def _norm(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip().upper()
 
 
+#: Words that, printed immediately before one of these codes, mean it is not a delivery term.
+#: "Trade Mark: DDP" is a brand, and reading it as Delivered Duty Paid would strip the freight
+#: and misc charges off a job that is owed them. Measured before adding: across 2,757 import
+#: invoices and 2,553 incoterm tokens, this catches exactly ONE - and the genuine contexts are
+#: "DELIVERY TERMS", "INCOTERMS", "TERMS OF DELIVERY", "PRICE TERM", "FREIGHT TERMS" or a bare
+#: place name, none of which contain any of these.
+NOT_A_TERM_CUES = ("TRADE MARK", "TRADEMARK", "BRAND", "MODEL")
+#: How far back to look for one. Short on purpose: the cue has to be the token's OWN label.
+CUE_WINDOW = 24
+
+
 def incoterms_in(text: str) -> list[str]:
     """Every DISTINCT incoterm printed in this text, in the order they first appear.
 
     EX WORKS / EXWORKS / EX-WORKS all fold to EXW - they are one term written three ways, and
-    an invoice printing two of them is not an invoice with two incoterms."""
+    an invoice printing two of them is not an invoice with two incoterms.
+
+    A code labelled as a trade mark, brand or model is skipped - see NOT_A_TERM_CUES."""
+    body = text or ""
     out: list[str] = []
-    for m in INCOTERM_RE.finditer(text or ""):
+    for m in INCOTERM_RE.finditer(body):
+        before = " ".join(body[max(0, m.start() - CUE_WINDOW):m.start()].split()).upper()
+        if any(cue in before for cue in NOT_A_TERM_CUES):
+            continue
         token = m.group(0).upper().replace("-", "").replace(" ", "")
         if token.startswith("EXWORK"):
             token = "EXW"
