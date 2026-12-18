@@ -27,7 +27,12 @@ function boesLine(m: api.ExbondMail): string {
   if (m.boes_total === 0) return "No BOE read";
   const done = m.counts.done || 0;
   const busy = (m.counts.waiting || 0) + (m.counts.running || 0);
-  return `${done} of ${m.boes_total} done` + (busy ? ` · ${busy} in progress` : "");
+  const failed = (m.counts.failed || 0) + (m.counts.check || 0);
+  const skipped = m.counts.skipped || 0;
+  return `${done} of ${m.boes_total} done`
+    + (busy ? ` · ${busy} in progress` : "")
+    + (failed ? ` · ${failed} failed` : "")
+    + (skipped ? ` · ${skipped} not entered` : "");
 }
 
 function mailStatus(m: api.ExbondMail): string {
