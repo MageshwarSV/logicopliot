@@ -33,6 +33,12 @@ value beside the document, corrects it, and submits. Where the customer wants a 
 
 - A plain `/jobs` visit shows every category. The old separate "ERP Verified Jobs" screen was
   removed on 2026-11-10; "completed" is now the same as "submitted".
+- **Keeping the list light (18 Dec 2026).** The list, its badge counts and the notification bell
+  refresh every 15-30 seconds, but only while the tab is visible: a hidden tab pauses and catches
+  up the moment it is shown again. They never fetch a job's large columns (the reading's data and
+  the ERP robot's logs) - only the job's own screen does. Before this, these polls re-sent every
+  job in full from the database many times a minute (~500 GB a day), which used up the database
+  server's monthly bandwidth and stopped production for two hours.
 - The **Importer/Exporter** column (and the customer filter, the print cover sheet) names the
   job's own party: first the **ERP Importer Name** (import) / **ERP Exporter Name** (export)
   chosen on the job - one spelling per customer - counted only when the job holds its own value,

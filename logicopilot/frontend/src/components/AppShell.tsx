@@ -24,6 +24,7 @@ import { BrandLogo } from "./BrandLogo";
 import { ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
+import { pollWhileVisible } from "../utils/visiblePoll";
 
 
 function initials(name: string): string {
@@ -206,8 +207,8 @@ export function AppShell({
       }).then((c) => { if (alive) setCategoryCounts(c); }).catch(() => {});
     };
     load();
-    const t = window.setInterval(load, 30000);
-    return () => { alive = false; window.clearInterval(t); };
+    const stop = pollWhileVisible(load, 30000);
+    return () => { alive = false; stop(); };
   }, [showsJobCategories, ccfDateFrom, ccfDateTo, ccfAssignedTo, ccfCustomer, ccfStatus, ccfShipmentType, ccfErpBranch]);
 
   // "Fix now · Failed jobs (n)" in the top bar: the logged-in user's OWN ERP-failed jobs (the
@@ -224,8 +225,8 @@ export function AppShell({
         .catch(() => {});
     };
     load();
-    const t = window.setInterval(load, 30000);
-    return () => { alive = false; window.clearInterval(t); };
+    const stop = pollWhileVisible(load, 30000);
+    return () => { alive = false; stop(); };
   }, [showsJobCategories, myName]);
 
   // Held pre-alerts. Deliberately unfiltered by the Jobs list's own filters, unlike the
@@ -241,8 +242,8 @@ export function AppShell({
         .catch(() => {});
     };
     load();
-    const t = window.setInterval(load, 30000);
-    return () => { alive = false; window.clearInterval(t); };
+    const stop = pollWhileVisible(load, 30000);
+    return () => { alive = false; stop(); };
   }, [showsJobCategories]);
 
   // WhatsApp Reports: the Tenant Admin's link only once the SaaS Admin has allowed it.

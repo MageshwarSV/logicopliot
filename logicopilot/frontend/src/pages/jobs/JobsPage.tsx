@@ -28,6 +28,7 @@ import type { Job, JobEvent } from "../../types/jobs";
 import type { Tenant } from "../../types/tenant";
 import type { User } from "../../types/auth";
 import { useAuth } from "../../auth/useAuth";
+import { pollWhileVisible } from "../../utils/visiblePoll";
 
 // How many rows load at a time — loading a tenant's entire history in one request is what
 // was making this page slow to open. The FIRST batch is small on purpose, so something is on
@@ -497,8 +498,7 @@ export function JobsPage() {
     // open Jobs list tab was part of what exhausted the database connection pool under real
     // concurrent use (see the dashboards' identical change) - 15s is still well inside "feels
     // live" for a status change, at well under half the request volume.
-    const t = window.setInterval(refreshCurrentWindow, 15000);
-    return () => window.clearInterval(t);
+    return pollWhileVisible(refreshCurrentWindow, 15000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantFilter, group, bucket, category]);
 
@@ -1024,8 +1024,8 @@ export function JobsPage() {
       ]).then(([c, dup]) => { if (alive) setCardCounts({ c, dup }); }).catch(() => {});
     };
     load();
-    const t = window.setInterval(load, 30000);
-    return () => { alive = false; window.clearInterval(t); };
+    const stop = pollWhileVisible(load, 30000);
+    return () => { alive = false; stop(); };
   }, [quickRange.from, quickRange.to, assignedTo, customer, erpBranch, shipmentType]);
 
   // The list as a spreadsheet (CSV) - exactly the rows the filters show, in the shown order.
