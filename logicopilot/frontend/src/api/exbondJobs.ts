@@ -42,6 +42,12 @@ export async function retryExbond(runId: string, itemIds?: string[]): Promise<nu
   return data.queued;
 }
 
+/** Send the mail's reply again - to the person who sent the mail. Returns the address it went to. */
+export async function sendExbondReply(runId: string): Promise<string> {
+  const { data } = await apiClient.post<{ sent_to: string }>(`/exbond-jobs/${runId}/send-reply`);
+  return data.sent_to;
+}
+
 /** The ERP screen the robot last saw for a BOE, as a blob URL to show. */
 export async function exbondScreenshot(itemId: string): Promise<string> {
   const { data } = await apiClient.get(`/exbond-jobs/items/${itemId}/screenshot`, { responseType: "blob" });

@@ -3,8 +3,9 @@
 A person the Super Admin has switched on (User.exbond_access) sees their company's Ex-Bond mails
 - "My mails" (MailTableRun.sender = their login or mailbox address, the default) or "All mails"
 - and, per BOE, the job number or the exact reason it failed / was not entered, the ERP screen
-the robot last saw, and "Run failed BOEs again" (only failed / stuck ones - a "check" BOE may
-already be saved in the ERP and is never run again from here). A Super Admin sees every
+the robot last saw, "Run failed BOEs again" (only failed / stuck ones - a "check" BOE may
+already be saved in the ERP and is never run again from here) and "Send the reply again" (to the
+mail's own sender). A Super Admin sees every
 company's mails."""
 from pathlib import Path
 
@@ -137,6 +138,30 @@ def retry_failed_boes(run_id: str, payload: RetryIn | None = None, db: Session =
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="No failed BOE to run again on this mail.")
     return {"queued": n}
+
+
+@router.post("/{run_id}/send-reply")
+def send_reply_to_sender(run_id: str, db: Session = Depends(get_db),
+                         user: User = Depends(_allowed)) -> dict:
+    """Send this mail's reply again - to the person who SENT the mail (its Reply-To), whatever
+    the setup's "Send replies to" test address says: the same job numbers / reasons table."""
+    from app.core.mail_table_runs import send_reply
+
+    run = _visible_run(db, user, run_id)
+    items = (db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run.id)
+             .order_by(MailTableRunItem.position).all())
+    if not items:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="No BOE was read from this mail, so there is nothing to reply with.")
+    if any(i.status in ("waiting", "running") for i in items):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Some BOEs are still running - the reply can go when they finish.")
+    to = send_reply(db, run, items, to_sender=True)
+    db.refresh(run)
+    if not to:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"The reply could not be sent: {run.reply_error or 'unknown error'}")
+    return {"sent_to": to, "replied_at": run.replied_at.isoformat() if run.replied_at else None}
 
 
 @router.get("/items/{item_id}/screenshot")

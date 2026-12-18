@@ -1008,9 +1008,11 @@ def _smtp_host(mailbox) -> str:
     return ("smtp" + host[4:]) if host.startswith("imap") else ("smtp.zoho.com" if not host else host)
 
 
-def send_reply(db, run, items) -> None:
+def send_reply(db, run, items, *, to_sender: bool = False) -> str | None:
     """The answer, to the sender only, from the mailbox that received the mail, as a reply
-    to it - the table in the body and as an Excel file."""
+    to it - the table in the body and as an Excel file. to_sender: always to the mail's own
+    sender (its Reply-To), never the setup's "Send replies to" test address - the end user's
+    "Send the reply again" on Ex-Bond Jobs (18 Dec 2026). Returns the address it went to."""
     from app.core.mail_crypto import decrypt_secret
     from app.core.mail_tables import reply_xlsx
     from app.models.connected_mailbox import ConnectedMailbox
@@ -1021,7 +1023,7 @@ def send_reply(db, run, items) -> None:
             raise RuntimeError("the mailbox is no longer connected")
         original = email.message_from_bytes(Path(run.eml_path).read_bytes()) if run.eml_path else None
         # "Send replies to" on the mailbox's setup wins; otherwise the sender (its Reply-To).
-        to = ((run.config or {}).get("reply_to") or "").strip() or parseaddr(
+        to = ("" if to_sender else ((run.config or {}).get("reply_to") or "").strip()) or parseaddr(
             (original.get("Reply-To") if original else None) or run.sender or "")[1] or run.sender
         if not to:
             raise RuntimeError("the mail has no sender address to reply to")
@@ -1059,11 +1061,13 @@ def send_reply(db, run, items) -> None:
         run.replied_at, run.reply_error = _now(), None
         db.commit()
         logger.info("table run %s: reply sent to %s", run.id, to)
+        return to
     except Exception as exc:  # noqa: BLE001
         logger.exception("table run %s: reply could not be sent", run.id)
         db.rollback()
         run.reply_error = str(exc)[:500]
         db.commit()
+        return None
 
 
 # ---------------------------------------------------------------------------------------------

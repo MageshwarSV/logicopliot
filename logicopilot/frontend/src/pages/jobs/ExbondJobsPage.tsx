@@ -68,6 +68,7 @@ export function ExbondJobsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRun, setConfirmRun] = useState<{ run: api.ExbondMail; boe?: api.ExbondBoe } | null>(null);
   const [shot, setShot] = useState<{ url: string; boe: string } | null>(null);
+  const [confirmReply, setConfirmReply] = useState<api.ExbondMail | null>(null);
 
   const load = useCallback(() => {
     return api.listExbondJobs(scope)
@@ -109,6 +110,23 @@ export function ExbondJobsPage() {
       setError(axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not run it again." : "Could not run it again.");
       setConfirmRun(null);
     } finally {
+      setBusy(null);
+    }
+  }
+
+  async function sendReply() {
+    if (!confirmReply) return;
+    const run = confirmReply;
+    setBusy(run.id);
+    setError(null);
+    try {
+      const to = await api.sendExbondReply(run.id);
+      setNotice(`The reply for "${run.subject ?? "this mail"}" was sent to ${to}.`);
+      await load();
+    } catch (err) {
+      setError(axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not send the reply." : "Could not send the reply.");
+    } finally {
+      setConfirmReply(null);
       setBusy(null);
     }
   }
@@ -212,8 +230,8 @@ export function ExbondJobsPage() {
         <h1 className="text-xl font-semibold text-ink">Ex-Bond Jobs</h1>
         <p className="mt-1 text-sm text-slate-500">
           Ex-Bond mails and what happened to each BOE: its job number when it went into the ERP, or the exact
-          reason it failed or was not entered. Open a mail to see the ERP screen of a BOE or run a failed BOE
-          again. Updates by itself every 30 seconds.
+          reason it failed or was not entered. Open a mail to see the ERP screen of a BOE, run a failed BOE
+          again or send the reply again. Updates by itself every 30 seconds.
         </p>
       </div>
 
@@ -244,13 +262,18 @@ export function ExbondJobsPage() {
                 ) : (
                   <>
                     <DataTable columns={boeColumns} rows={m.items} keyFor={(b) => b.id} />
-                    {(m.counts.failed || 0) > 1 && (
-                      <div className="mt-2 flex justify-end">
+                    <div className="mt-2 flex justify-end gap-2">
+                      {(m.counts.failed || 0) > 1 && (
                         <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setConfirmRun({ run: m })}>
                           Retry all failed BOEs
                         </Button>
-                      </div>
-                    )}
+                      )}
+                      {!(m.counts.waiting || m.counts.running) && (
+                        <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setConfirmReply(m)}>
+                          Send the reply again
+                        </Button>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
@@ -272,6 +295,21 @@ export function ExbondJobsPage() {
             <div className="mt-4 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setConfirmRun(null)}>Cancel</Button>
               <Button onClick={retry} isLoading={busy !== null}>Run again</Button>
+            </div>
+          </>
+        )}
+      </Modal>
+
+      <Modal open={confirmReply !== null} onClose={() => setConfirmReply(null)} title="Send the reply again?">
+        {confirmReply && (
+          <>
+            <p className="text-sm text-slate-600">
+              The reply with every BOE's job number or reason goes back to the person who sent this mail:{" "}
+              <b>{confirmReply.sender}</b>.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConfirmReply(null)}>Cancel</Button>
+              <Button onClick={sendReply} isLoading={busy !== null}>Send</Button>
             </div>
           </>
         )}
