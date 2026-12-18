@@ -129,7 +129,12 @@ submit.
   part number with no row in the grid stops the step - the entry never goes ahead half-done.
   Since 11 Dec 2026 the failure names that one value and the rows already found (e.g. "'118S01049'
   is not in the ERP's table ... The other 2 row(s) were found: 118S00266, 118S00610") instead of
-  "Field rejected the value" listing every part number (`RowNotFound`). It means the mail lists a
+  "Field rejected the value" listing every part number (`RowNotFound`). Since 18 Dec 2026 it
+  also gives the value it had to enter and **what the ERP's table really holds**, row by row
+  under its headings (`_row_table_rows`), e.g. "'1B48AF000-600-GB1' is not in the ERP's table ...
+  'Exbond Quantity' (1584000) could not be filled. The ERP's table has 1 row: Inbond Invoice No.
+  UN2-Q80006 | Balance quantity 24000.000000 | Unit PCS | ... Item Description [1B38UU500-600...]".
+  The same words go to the run screen and the reply mail. It means the mail lists a
   part the ERP record does not have (Foxconn BOE 4417180): check the mail against the ERP, a
   robot change cannot fix it. A grid that reloads after a choice (Exbond = Specific items) needs a
   wait step before the fill - SOFTLINK Ex-Bond has "wait full load" (90s) + 5s there.

@@ -162,8 +162,9 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    the rest of the mail - e.g. Custom House may be missing, and the rules say "no place given
    anywhere = Chennai". **What the rules assumed is told only on failure:** the rules' answer
    carries a short note when they had to assume something the mail does not say ("The document
-   did not mention the place, so I took it as Chennai"). It is kept with the group and put in front
-   of the failure reason (run screen and reply) only if the entry fails; a done entry shows nothing.
+   did not mention the place, so I took it as Chennai"). It is kept with the group (`assumed`) and,
+   since 18 Dec 2026, **never mixed into the failure reason**: a failed group shows the exact reason
+   the ERP run stopped, nothing in front of it.
    **The AI reads a table headed differently** (`ai_read`, a toggle in the Ex-Bond setup, since 18
    Dec 2026): every customer heads the same Ex-Bond list differently (YUZHAN's mail of 16 Dec: *BOE |
    RAW Material part no | Import QTY (A) | Consummed QTY (B)* in the body, plus an annexure Excel full
@@ -207,7 +208,8 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
 6. **Reply** when every group has finished: to the **sender only** (or to the setup's *Send replies to*
    address when filled in - for testing), from the same mailbox, threaded
    as a reply - the mail's own table with the result column (EXBOND JOB NO) added, a failed group
-   marked *FAILED - reason*; in the body and as an Excel file. A table read from several Excel files
+   marked *FAILED - reason* - the whole reason as the run screen shows it, never cut short
+   (since 18 Dec 2026; it was cut to 150 characters); in the body and as an Excel file. A table read from several Excel files
    is answered file by file: one table per file in the body, one Excel per file named after it.
 
 The reply goes **by itself only when every group has its result** (setup: *Reply by itself only when

@@ -872,10 +872,10 @@ def _reason(result: dict | None) -> str:
     r = result or {}
     for k in ("reason", "ai_diagnosis", "error"):
         if r.get(k):
-            return str(r[k])[:500]
+            return str(r[k])[:2000]
     for line in reversed(r.get("log") or []):
         if "FAIL" in str(line).upper() or "ALERT" in str(line).upper():
-            return str(line)[:500]
+            return str(line)[:2000]
     return ""
 
 
@@ -883,11 +883,9 @@ def _finish(db, item, status: str, *, result: str | None = None, error: str | No
     item.status, item.finished_at = status, _now()
     if result is not None:
         item.result = result[:200]
-    # what the rules had to assume for this group (e.g. "the document did not mention the place,
-    # so I took it as Chennai") is told only when the entry fails - a done entry needs no excuse
-    note = str((item.payload or {}).get("assumed") or "").strip()
-    if status == "failed" and note and error and not error.startswith(note):
-        error = f"{note} {error}"
+    # the error is the exact reason the ERP run stopped, nothing put in front of it: what the
+    # rules assumed ("took it as Chennai") stays in the payload, never mixed into the reason
+    # the reply mail shows for the BOE (18 Dec 2026)
     item.error = error
     db.commit()
     finalize(item.run_id)
@@ -939,7 +937,8 @@ def _results(items) -> dict[str, str]:
         elif i.status == "check":
             out[i.group_key] = "CHECK ERP - saved, job no not read"
         elif i.status == "failed":
-            out[i.group_key] = "FAILED - " + ((i.error or "no job number").splitlines()[0])[:150]
+            # the whole reason, as the screen shows it - never cut to its first words
+            out[i.group_key] = "FAILED - " + " ".join((i.error or "no job number").split())[:1500]
     return out
 
 
