@@ -54,7 +54,7 @@ export function SupportItemDetailPage() {
 
   if (!item) {
     return (
-      <AppShell title="Requirements & Defects" icon={<ClipboardList className="h-6 w-6" />}>
+      <AppShell title="Tickets" icon={<ClipboardList className="h-6 w-6" />}>
         <div className="mx-auto max-w-[1100px]">{error ? <Alert>{error}</Alert> : <p className="text-sm text-slate-500">Loading…</p>}</div>
       </AppShell>
     );

@@ -70,7 +70,7 @@ export function PlatformTeamPage() {
           <button type="button" className={newBtnCls} onClick={() => { setEditFinance(null); setFinanceOpen(true); }}><PlusIcon className="h-4 w-4" /> New Finance User</button>,
           <PeopleTable rows={finance} onEdit={(u) => { setEditFinance(u); setFinanceOpen(true); }} onToggle={toggle} empty="No Finance users yet." />)}
 
-        {section("Production Support Users", "Every customer's jobs, read-only, plus Retry on a failed job, and Requirements & Defects. Developers are added here too - one login per person, with their company email.",
+        {section("Production Support Users", "Every customer's jobs, read-only, plus Retry on a failed job, and Tickets. Developers are added here too - one login per person, with their company email.",
           <button type="button" className={newBtnCls} onClick={() => { setEditSupport(null); setSupportOpen(true); }}><PlusIcon className="h-4 w-4" /> New Support User</button>,
           <PeopleTable rows={support} onEdit={(u) => { setEditSupport(u); setSupportOpen(true); }} onToggle={toggle} empty="No Production Support users yet." />)}
 

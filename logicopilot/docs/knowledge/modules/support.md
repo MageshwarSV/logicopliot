@@ -31,7 +31,7 @@ The menu has **four** items (18 Dec 2026 - it had ten). The pages are the same; 
 |---|---|---|
 | **Dashboard** | `/support` | **Overview**: tiles (submitted, auto / manual, in review, failed, delayed, duplicate jobs), **Mail intake** (below), health, pipeline, performance against SLA, jobs per day, items needing attention, failed / delayed list, recent activity. **Application Health** (`?tab=health`): one green / amber / red box per part of the system, queues and servers, plus **Alerts & SLA** settings |
 | **Jobs** | `/support/jobs` | **Needs attention** (default): failed and delayed jobs with reason, age, Retry, Raise defect; sub-tabs All / Extraction / ERP / Other; "show handled". **All jobs**: every customer's jobs, filters (customer, stage, view, reference), time per stage (red when over SLA), who has the job. **Duplicates**: the flagged copies (see 9) |
-| **Requirements & Defects** | `/support/items` | Axiora's own list of requirements and defects, raised by chat or voice; Open / In Progress / Fixed - see [Requirements & Defects](requirements-defects.md) |
+| **Tickets** | `/support/items` | Axiora's own list of requirements and defects, raised by chat or voice; Open / In Progress / Fixed - see [Tickets](requirements-defects.md) |
 | **Reports** | `/support/reports` | **Customers** (default): per customer - jobs this period, submitted, failed, in progress, open problems, last job. **Performance**: average and slowest (90th percentile) time per stage against the SLA. **Users**: the User Job Summary across customers, Export to Excel. **Productivity & Growth**. **Support log**: notes, customer calls, handled, retries, alerts - and a form to log a call or note |
 
 The old addresses still work and open the right tab: `/support/issues`, `/support/health`,
@@ -54,7 +54,7 @@ It reads what the mail poller already records (`system_settings.last_email_cycle
 minute for everyone (`GET /support/mail-intake`).
 
 Period pickers default to **Today** (also 7 days / this month). Times are shown in IST.
-"Investigate" opens the normal job screen, read-only for Support. **Raise defect** on a failed / delayed job opens the Requirements & Defects chat with the job filled in.
+"Investigate" opens the normal job screen, read-only for Support. **Raise defect** on a failed / delayed job opens the Tickets chat with the job filled in.
 
 ## How it works
 

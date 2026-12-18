@@ -789,7 +789,7 @@ export function AppShell({
                     are tabs of Reports (pages/support/SupportHubs.tsx). */}
                 {[
                   { to: "/support/jobs", label: "Jobs", Icon: BriefcaseIcon },
-                  { to: "/support/items", label: "Requirements & Defects", Icon: ClipboardList },
+                  { to: "/support/items", label: "Tickets", Icon: ClipboardList },
                   { to: "/support/reports", label: "Reports", Icon: ChartBarIcon },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>
@@ -807,7 +807,7 @@ export function AppShell({
               <div className="mt-2 space-y-1">
                 <Link to="/support/items" className={navClass("/support/items")}>
                   <ClipboardList className="h-4 w-4 shrink-0" />
-                  Requirements & Defects
+                  Tickets
                 </Link>
               </div>
             </div>

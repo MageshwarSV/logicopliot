@@ -1,4 +1,4 @@
-/** Production Support - Requirements & Defects: the list. Tabs Open / In Progress / Fixed /
+/** Production Support - Tickets: the list. Tabs Open / In Progress / Fixed /
  *  My items, filters, search; + New opens the chat (type or speak) to raise one. */
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -72,7 +72,7 @@ export function SupportItemsPage() {
   ];
 
   return (
-    <AppShell title="Requirements & Defects" subtitle="Raise one by typing or speaking - the AI writes it up. Open, In Progress, Fixed."
+    <AppShell title="Tickets" subtitle="Raise one by typing or speaking - the AI writes it up. Open, In Progress, Fixed."
       icon={<ClipboardList className="h-6 w-6" />}
       actions={<Button onClick={() => navigate("/support/items/new")}><Plus className="h-4 w-4" /> New</Button>}>
       <div className="mx-auto max-w-[1400px] space-y-4">

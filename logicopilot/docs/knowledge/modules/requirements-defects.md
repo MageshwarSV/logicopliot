@@ -1,12 +1,12 @@
 ---
-title: Requirements & Defects (Production Support)
+title: Tickets (Production Support - requirements & defects)
 category: modules
 module: support
 owner: Senthil
 status: draft
 summary: Axiora's own list of requirements and defects inside Production Support - raised by chat or voice, three statuses, one login per person.
 ---
-# Requirements & Defects
+# Tickets (requirements & defects)
 
 ## What it does
 One simple list of everything to build or fix - **Requirements** (something new or changed) and
@@ -26,7 +26,7 @@ history shows who really did what. Customers never see this list.
 18 Dec 2026: developers use the same Production Support app.)
 
 ## Raising one - chat or voice
-1. **Requirements & Defects > New.**
+1. **Tickets > New.**
 2. Type, or press the **microphone** and speak - Tamil, English or both mixed, the way you would
    tell a colleague ("4S la JOB-1234 ku BL number ERP la varala, urgent").
 3. The AI writes it up in clear English on the **Draft** card: type, title, details, priority,

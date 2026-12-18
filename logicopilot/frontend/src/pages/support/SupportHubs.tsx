@@ -1,4 +1,4 @@
-/** Production Support's menu, 10 items -> 4 (18 Dec 2026): Dashboard, Jobs, Requirements & Defects,
+/** Production Support's menu, 10 items -> 4 (18 Dec 2026): Dashboard, Jobs, Tickets,
  *  Reports. Each hub here draws the AppShell and pill tabs; the existing pages are shown inside
  *  as tabs, unchanged (SupportFrame drops their own header there). The tab lives in ?tab=, and
  *  the old addresses (/support/issues, /support/health ...) redirect to their tab. */
