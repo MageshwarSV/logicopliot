@@ -3192,8 +3192,19 @@ def _process_one_message(
         else:
             from app.core import extract_queue
 
+            from app.core import large_job_lane
+
             queued = False
-            if extract_queue.enabled() and not in_lane():
+            if not in_lane() and large_job_lane.is_lane_job(
+                    job, group, large_job_lane.document_count(db, job.id)):
+                # Many documents (separate PDFs, not one big zip): the extraction waits its
+                # turn on the large-job lane instead of a shared worker (TemplateGroup.large_doc_count).
+                job.status = "extracting"
+                job.extraction_is_rerun = False
+                db.commit()
+                large_job_lane.request_extraction(db, job, is_rerun=False)
+                queued = True
+            if not queued and extract_queue.enabled() and not in_lane():
                 # EXTRACT_QUEUE on: this mail's work ends at placement; its extraction goes on
                 # the extraction queue like every other one (app/core/extract_queue.py). Marked
                 # "extracting" first - that is what the queue's worker checks before running.

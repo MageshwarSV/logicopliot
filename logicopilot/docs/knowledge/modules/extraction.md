@@ -874,7 +874,10 @@ template only (`?template=<id>`; no longer a menu item of its own). Set, for eve
 template (email and Smart Upload alike):
 - **Start extraction automatically** (`auto_extract`);
 - **Hold extraction for a large zip** and the size limit in MB (`large_zip_hold`, `large_zip_mb`, 1-500);
-- **Use the large-job lane** (`large_job_lane`);
+- **Use the large-job lane** (`large_job_lane`). With it on, a job also goes to the lane when it
+  has **at least N documents** (`large_doc_count`, 30 by default), however it arrived - separate
+  PDFs in a mail, Duplicate Emails, an upload, a Re-run - not only a mail with a zip over the size.
+  (18 Dec 2026: JOB-202CB1, 170 separate PDFs through Duplicate Emails, took a shared worker for an hour.);
 - **Read Excel by sheet** and the Excel ignore list (`excel_mode`, `excel_ignore_patterns`).
 
 These settings are Super Admin only, because they change how every job of the template is read

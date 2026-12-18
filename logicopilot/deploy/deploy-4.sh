@@ -6,6 +6,10 @@
 #   logicopilot/deploy/deploy-4.sh            check all three, then deploy app -> ai -> erp
 #   logicopilot/deploy/deploy-4.sh --check    only show what WOULD change on each; touch nothing
 #
+# Before deploying, it lists the jobs being read right now (busy-extractions.py, read-only on
+# cargora-app). A restart makes such a job start reading again from its first document, so when
+# one is big (30+ documents) or has read for 10+ minutes it stops and asks you to type yes.
+#
 # Each server runs the repo's own deploy.sh in its checkout (same fetch / server-edit check /
 # fast-forward / pip / restart / health check as SIT and production). What differs per server
 # lives in that server's gitignored deploy.env:
@@ -49,6 +53,27 @@ for s in "${SERVERS[@]}"; do
     exit 1
   fi
 done
+
+say "jobs being read right now (a deploy restarts their reading from the first document)"
+set +e
+busy=$(ssh -o BatchMode=yes -o ConnectTimeout=10 cargora-app \
+  "cd $REMOTE_DIR/logicopilot/backend && venv/bin/python - 2>/dev/null" < "$(dirname "$0")/busy-extractions.py")
+busy_rc=$?
+set -e
+echo "$busy"
+if [ "$busy_rc" -ne 0 ] && [ "$busy_rc" -ne 3 ]; then
+  echo "  (could not check which jobs are being read - carrying on)"
+fi
+if [ "$MODE" != "--check" ] && [ "$busy_rc" -eq 3 ]; then
+  ans=""
+  if [ -t 0 ]; then
+    read -r -p "A big job (BIG above) is being read and would start again. Deploy anyway? Type yes: " ans
+  fi
+  if [ "$ans" != "yes" ]; then
+    echo "Nothing deployed. Run it again once that job has finished reading."
+    exit 1
+  fi
+fi
 
 if [ "$MODE" = "--check" ]; then
   say "check only - nothing was deployed"

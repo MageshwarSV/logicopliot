@@ -452,6 +452,7 @@ class ProcessingSettingsPayload(BaseModel):
     large_zip_hold: bool | None = None
     large_zip_mb: int | None = None
     large_job_lane: bool | None = None
+    large_doc_count: int | None = None
     use_customs_tariff: bool | None = None
     excel_mode: str | None = None                     # "legacy" | "sheet"
     excel_ignore_patterns: list[str] | None = None
@@ -489,6 +490,10 @@ def set_group_processing_settings(
         group.large_zip_hold = payload.large_zip_hold
     if payload.large_job_lane is not None:
         group.large_job_lane = payload.large_job_lane
+    if payload.large_doc_count is not None:
+        if not 5 <= payload.large_doc_count <= 1000:
+            raise HTTPException(status_code=422, detail="The document count must be between 5 and 1000.")
+        group.large_doc_count = payload.large_doc_count
     if payload.use_customs_tariff is not None:
         if payload.use_customs_tariff:
             from app.core.customs_tariff import is_loaded
