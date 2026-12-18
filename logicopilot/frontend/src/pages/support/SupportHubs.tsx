@@ -10,6 +10,7 @@ import { Tabs } from "../../components/ui/Tabs";
 import { SupportCoveragePage } from "../coverage/CoveragePages";
 import { SupportActivityPage } from "./SupportActivityPage";
 import { SupportCustomersPage } from "./SupportCustomersPage";
+import { MailIntakeCard } from "./MailIntakeCard";
 import { SupportHealthPage } from "./SupportHealthPage";
 import { SupportIssuesPage } from "./SupportIssuesPage";
 import { SupportJobsPage } from "./SupportJobsPage";
@@ -47,6 +48,7 @@ export function SupportDashboardHub() {
       tabs={[
         { key: "overview", label: "Overview", page: <SupportOverviewPage /> },
         { key: "health", label: "Application Health", page: <SupportHealthPage /> },
+        { key: "mail", label: "Mail intake", page: <MailIntakeCard /> },
       ]} />
   );
 }

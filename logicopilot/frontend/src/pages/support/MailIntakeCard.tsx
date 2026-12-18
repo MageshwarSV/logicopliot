@@ -1,8 +1,11 @@
-/** Dashboard card: Mail intake (18 Dec 2026). Did every mailbox read in the last cycle, how many of
- *  today's mails did not become a job and why, how many wait for a person to route them, how many
- *  duplicates are held. Refreshed every minute (the server works it out once a minute). */
+/** Mail intake (18 Dec 2026). Did every mailbox read in the last cycle, how many of today's mails
+ *  did not become a job and why, how many wait for a person to route them, how many duplicates are
+ *  held. Refreshed every minute (the server works it out once a minute).
+ *  compact (the Dashboard Overview): only the numbers - the whole card opens the Mail intake tab,
+ *  which shows it in full (reasons, unreadable mailboxes, the last 24 hours list). */
 import { useEffect, useState } from "react";
-import { Mail } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ChevronRight, Mail } from "lucide-react";
 import * as supportApi from "../../api/support";
 import type { MailIntake } from "../../api/support";
 import { Badge, SectionCard, formatWhen } from "./supportUi";
@@ -23,7 +26,7 @@ function Box({ label, value, sub, bad }: { label: string; value: string | number
   );
 }
 
-export function MailIntakeCard() {
+export function MailIntakeCard({ compact = false }: { compact?: boolean }) {
   const [data, setData] = useState<MailIntake | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -36,11 +39,12 @@ export function MailIntakeCard() {
 
   const notJobs = (data?.today_not_jobs ?? []).reduce((n, x) => n + x.count, 0);
   const st = data ? STATUS[data.status] : null;
-  return (
+  const card = (
     <SectionCard title="Mail intake" icon={<Mail className="h-5 w-5" />}
       extra={<>
         {st && <Badge tone={st.tone}>{st.label}</Badge>}
         {data?.last_cycle_at && <span className="text-xs text-slate-500">Last read {formatWhen(data.last_cycle_at)}</span>}
+        {compact && <span className="inline-flex items-center text-sm font-medium text-brand-700">Details <ChevronRight className="h-4 w-4" /></span>}
       </>}>
       {failed && !data && <p className="text-sm text-slate-500">Could not load the mail intake status.</p>}
       {data && (
@@ -56,18 +60,18 @@ export function MailIntakeCard() {
             <Box label="Held as duplicate" value={data.held_duplicates}
               sub={data.held_duplicates_since ? `oldest ${formatWhen(data.held_duplicates_since)}` : "waiting for a decision"} />
           </div>
-          {data.mailbox_errors.length > 0 && (
+          {!compact && data.mailbox_errors.length > 0 && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
               <p className="font-medium">Mailboxes that could not be read in the last cycle:</p>
               <ul className="mt-1 list-disc pl-5">{data.mailbox_errors.map((e) => <li key={e} className="break-all">{e}</li>)}</ul>
             </div>
           )}
-          {data.today_not_jobs.length > 0 && (
+          {!compact && data.today_not_jobs.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {data.today_not_jobs.map((x) => <Badge key={x.key} tone="amber">{x.label}: {x.count}</Badge>)}
             </div>
           )}
-          {data.recent_problems.length > 0 && (
+          {!compact && data.recent_problems.length > 0 && (
             <div>
               <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Last 24 hours - mails that did not become a job</p>
               <ul className="divide-y divide-slate-100 text-sm">
@@ -85,5 +89,11 @@ export function MailIntakeCard() {
         </div>
       )}
     </SectionCard>
+  );
+  if (!compact) return card;
+  return (
+    <Link to="/support?tab=mail" className="block rounded-xl transition-shadow hover:shadow-md" title="Open Mail intake details">
+      {card}
+    </Link>
   );
 }
