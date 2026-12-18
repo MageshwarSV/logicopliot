@@ -365,17 +365,19 @@ def ai_find_table(cfg: dict, msg, subject: str, tenant_id: str | None = None) ->
                 "A mail asks for a list of lines to be entered into an ERP. Different senders head the "
                 "same columns differently, and a mail may carry several tables (its body and Excel "
                 "files - some are only supporting annexures, pivots or registers). Read the mail's "
-                "words and every table, and decide which ONE table holds the lines the mail asks to "
-                "be entered, which of its rows is the heading row, and which heading of that row "
-                "means each wanted column - by meaning, not by the exact name (e.g. 'BOE', 'BOE #', "
-                "'WH.BOE NO' are the same; 'RAW Material part no', 'Materials code', 'BOE PN', "
-                "'Sub Material' are a part number). When two headings could fit a column, pick the "
-                "one the mail's purpose needs and say why. Give each heading exactly as it is "
-                "written in the heading row. A wanted column the table really does not have is "
-                "null. If you are not sure which table or which heading is meant, say so in "
-                '"unsure" - never guess. Reply with JSON: {"table": <table id or null>, '
-                '"header_row": <row number>, "columns": {<wanted column>: <heading or null>}, '
-                '"why": <one short sentence for the operator: which table and the choice made>, '
+                "words and every table, and decide which table holds the lines the mail asks to be "
+                "entered - or, when those lines are split over several tables of the same kind (e.g. "
+                "one Excel file per plant, FATP and MLB), every one of them. For each: which of its "
+                "rows is the heading row, and which heading of that row means each wanted column - "
+                "by meaning, not by the exact name (e.g. 'BOE', 'BOE #', 'WH.BOE NO' are the same; "
+                "'RAW Material part no', 'Materials code', 'BOE PN', 'Sub Material' are a part "
+                "number). When two headings could fit a column, pick the one the mail's purpose needs "
+                "and say why. Give each heading exactly as it is written in the heading row. A wanted "
+                "column the table really does not have is null. If you are not sure which tables or "
+                'which heading is meant, say so in "unsure" - never guess. Reply with JSON: '
+                '{"tables": [{"table": <table id>, "header_row": <row number>, '
+                '"columns": {<wanted column>: <heading or null>}}], '
+                '"why": <one short sentence for the operator: which tables and the choice made>, '
                 '"unsure": <"" or what is unclear>}.')},
             {"role": "user", "content": (
                 (f"What the operator says about these mails:\n{hint}\n\n" if hint else "")
@@ -383,48 +385,66 @@ def ai_find_table(cfg: dict, msg, subject: str, tenant_id: str | None = None) ->
                 f"Wanted columns: {json.dumps(wanted, ensure_ascii=False)}\n\n"
                 "Tables:\n\n" + "\n\n".join(shown))},
         ],
-        **reasoning_safe_chat_params(model, temperature=0, max_tokens=700),
+        **reasoning_safe_chat_params(model, temperature=0, max_tokens=1200),
     )
     data = json.loads(resp.choices[0].message.content or "{}")
     if str(data.get("unsure") or "").strip():
         return None, f"the AI was not sure: {str(data['unsure']).strip()[:300]}"
-    t = next((x for x in tables if x["id"] == str(data.get("table") or "").strip()), None)
-    if t is None:
-        return None, "the AI found no table holding the lines"
-    try:
-        h = int(data.get("header_row"))
-    except (TypeError, ValueError):
-        return None, "the AI gave no heading row"
-    if not 0 <= h < len(t["rows"]) - 1:
-        return None, "the AI's heading row is not in the table"
-    headers = list(t["rows"][h])
-    by_heading = {}
-    for i, cell in enumerate(headers):
-        by_heading.setdefault(norm(cell), i)
-    picked = data.get("columns") if isinstance(data.get("columns"), dict) else {}
-    col = {norm(c): i for i, c in enumerate(headers) if norm(c)}
-    said, missing = [], []
-    for w in wanted:
-        heading = str(picked.get(w["column"]) or "").strip()
-        idx = by_heading.get(norm(heading)) if heading else None
-        if idx is None:
-            if w["required"]:
-                missing.append(w["column"])
+    answers = data.get("tables") if isinstance(data.get("tables"), list) else (
+        [data] if data.get("table") else [])
+    read: list[dict] = []
+    said_all: list[str] = []
+    for ans in answers[:10]:
+        if not isinstance(ans, dict):
             continue
-        col[norm(w["column"])] = idx            # the rest of the run reads it by its configured name
-        said.append(f"{w['column']} <- \"{headers[idx]}\"")
-    if missing:
-        return None, ("the AI could not find " + ", ".join(missing) + f" in {t['name']}")
-    width = len(headers)
-    gi = col[norm(group_by)]
-    rows = [(r + [""] * width)[:width] for r in t["rows"][h + 1:]]
-    rows = [r for r in rows if any(c.strip() for c in r)
-            and not norm(r[gi]).startswith(_TOTAL_ROW)]
-    if not any(r[gi].strip() for r in rows):
-        return None, f"{group_by} is empty on every line of {t['name']}"
+        t = next((x for x in tables if x["id"] == str(ans.get("table") or "").strip()), None)
+        if t is None or any(r["id"] == t["id"] for r in read):
+            continue
+        try:
+            h = int(ans.get("header_row"))
+        except (TypeError, ValueError):
+            return None, f"the AI gave no heading row for {t['name']}"
+        if not 0 <= h < len(t["rows"]) - 1:
+            return None, f"the AI's heading row is not in {t['name']}"
+        headers = list(t["rows"][h])
+        by_heading: dict[str, int] = {}
+        for i, cell in enumerate(headers):
+            by_heading.setdefault(norm(cell), i)
+        picked = ans.get("columns") if isinstance(ans.get("columns"), dict) else {}
+        col = {norm(c): i for i, c in enumerate(headers) if norm(c)}
+        said, missing = [], []
+        for w in wanted:
+            heading = str(picked.get(w["column"]) or "").strip()
+            idx = by_heading.get(norm(heading)) if heading else None
+            if idx is None:
+                if w["required"]:
+                    missing.append(w["column"])
+                continue
+            col[norm(w["column"])] = idx        # the rest of the run reads it by its configured name
+            said.append(f"{w['column']} <- \"{headers[idx]}\"")
+        if missing:
+            return None, ("the AI could not find " + ", ".join(missing) + f" in {t['name']}")
+        width = len(headers)
+        gi = col[norm(group_by)]
+        rows = [(r + [""] * width)[:width] for r in t["rows"][h + 1:]]
+        rows = [r for r in rows if any(c.strip() for c in r)
+                and not norm(r[gi]).startswith(_TOTAL_ROW)]
+        if not any(r[gi].strip() for r in rows):
+            return None, f"{group_by} is empty on every line of {t['name']}"
+        read.append({"id": t["id"], "name": t["name"], "headers": headers, "rows": rows, "col": col})
+        said_all.append(f"{t['name']}: " + ", ".join(said))
+    if not read:
+        return None, "the AI found no table holding the lines"
     why = str(data.get("why") or "").strip()[:200]
-    note = f"AI read {t['name']}: " + ", ".join(said) + (f" ({why})" if why else "")
-    return {"headers": headers, "rows": rows, "col": col, "ai": True}, note[:480]
+    note = ("AI read " + "; ".join(said_all) + (f" ({why})" if why else ""))[:480]
+    if len(read) == 1:
+        r = read[0]
+        return {"headers": r["headers"], "rows": r["rows"], "col": r["col"], "ai": True}, note
+    # the lines split over several files of the same kind (FATP + MLB): one table, as the
+    # normal reading does (mail_tables.combine lines them up by the configured column names)
+    from app.core.mail_tables import combine
+
+    return {**combine(read), "ai": True}, note
 
 
 def read_again(db, run) -> str | None:
@@ -511,7 +531,8 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
         saved["col"] = table["col"]
     if table.get("sources"):
         saved["sources"] = table["sources"]
-        run.note = ("Read from " + ", ".join(s["name"] for s in table["sources"]))[:480]
+        if not ai_note:         # the AI's note already names every file it read
+            run.note = ("Read from " + ", ".join(s["name"] for s in table["sources"]))[:480]
     run.table = saved
     groups = group_rows(table, cfg)
     run.groups_total = len(groups)
