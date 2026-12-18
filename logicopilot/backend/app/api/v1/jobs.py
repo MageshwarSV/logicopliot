@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session, defer, load_only
 
 from app.core.billing import record_billable_pages
 from app.core.config import erp_sessions_dir, get_settings
@@ -605,6 +605,33 @@ def _link_source_key(link: CrossDocLink) -> str:
     return link.source_mark_id or link.source_custom_field_id
 
 
+def _memo(cache: dict | None, key, make):
+    """One answer per request for data that is the same for every job on one template - the
+    jobs list passes a dict (see list_jobs); a single job passes None and simply asks."""
+    if cache is None:
+        return make()
+    if key not in cache:
+        cache[key] = make()
+    return cache[key]
+
+
+# The only columns the verification check reads from a job's field values. The list loads
+# these for a whole page at once instead of every column of every value, one job at a time -
+# 18 Dec 2026 that per-job read was ~17% of the database server's traffic.
+_FINDINGS_FV_COLUMNS = ("job_id", "mark_id", "custom_field_id", "row_index", "set_index",
+                        "job_document_id", "extracted_value", "corrected_value")
+
+
+def _findings_values_by_job(db: Session, job_ids: list[str]) -> dict[str, list]:
+    out: dict[str, list] = {jid: [] for jid in job_ids}
+    if not job_ids:
+        return out
+    cols = [getattr(JobFieldValue, c) for c in _FINDINGS_FV_COLUMNS]
+    for fv in db.query(JobFieldValue).options(load_only(*cols)).filter(JobFieldValue.job_id.in_(job_ids)):
+        out[fv.job_id].append(fv)
+    return out
+
+
 def _hidden_mark_ids(db: Session, group_id: str) -> set[str]:
     """Document fields (marks) any of this template's screen layouts lists as hidden."""
     from app.models.screen_layout import ScreenLayout
@@ -618,7 +645,8 @@ def _hidden_mark_ids(db: Session, group_id: str) -> set[str]:
     return out
 
 
-def _verification_findings(db: Session, job: Job, links: list | None = None) -> list[dict]:
+def _verification_findings(db: Session, job: Job, links: list | None = None, *,
+                           fvs: list | None = None, cache: dict | None = None) -> list[dict]:
     """Every cross-document check on this job — one per (link, set).
 
     Verification runs SET BY SET: invoice 2 is checked against its own packing list, the one
@@ -640,7 +668,7 @@ def _verification_findings(db: Session, job: Job, links: list | None = None) -> 
     # e.g. LUT No on Sea/Air Export) is not checked here either: a check the operator can
     # neither see the field of nor fix would only block the job. The link itself is kept, so
     # taking the field off the hidden list brings the check back.
-    hidden = _hidden_mark_ids(db, job.group_id)
+    hidden = _memo(cache, ("hidden", job.group_id), lambda: _hidden_mark_ids(db, job.group_id))
     if hidden:
         links = [l for l in links if l.source_mark_id not in hidden and l.target_mark_id not in hidden]
     if not links:
@@ -664,24 +692,29 @@ def _verification_findings(db: Session, job: Job, links: list | None = None) -> 
             mark_ids.add(link.source_mark_id)
         else:
             custom_field_ids.add(link.source_custom_field_id)
-    mark_labels = {
-        m.id: m.label_name
-        for m in db.query(FieldMark).filter(FieldMark.id.in_(mark_ids)).all()
-    } if mark_ids else {}
-    if custom_field_ids:
-        from app.models.custom_field import CustomField
+    def _labels() -> dict:
+        labels = {
+            m.id: m.label_name
+            for m in db.query(FieldMark).filter(FieldMark.id.in_(mark_ids)).all()
+        } if mark_ids else {}
+        if custom_field_ids:
+            from app.models.custom_field import CustomField
 
-        mark_labels.update({
-            c.id: c.label_name
-            for c in db.query(CustomField).filter(CustomField.id.in_(custom_field_ids)).all()
-        })
+            labels.update({
+                c.id: c.label_name
+                for c in db.query(CustomField).filter(CustomField.id.in_(custom_field_ids)).all()
+            })
+        return labels
+
+    mark_labels = _memo(cache, ("labels", frozenset(mark_ids), frozenset(custom_field_ids)), _labels)
     party_by_link = {
         link.id: (is_party_field(mark_labels.get(_link_source_key(link)))
                  or is_party_field(mark_labels.get(link.target_mark_id)))
         for link in links
     }
 
-    fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
+    if fvs is None:
+        fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
     vals: dict[tuple, str] = {}          # (set, mark) -> job-level value
     rws: dict = {}                       # (set, mark) -> {row number: value}, then a list
     # mark -> EVERY value seen on a whole-job document, not just the first — see
@@ -793,7 +826,8 @@ def _verification_findings(db: Session, job: Job, links: list | None = None) -> 
 _VERDICT_STATUS_RE = re.compile(r"^\s*(MATCH|MISMATCH|CANNOT VERIFY)\b")
 
 
-def _self_verifying_findings(db: Session, job: Job) -> list[dict]:
+def _self_verifying_findings(db: Session, job: Job, *, fvs: list | None = None,
+                             cache: dict | None = None) -> list[dict]:
     """Some custom fields ARE their own cross-document check: their AI prompt already reads
     several documents and reconciles them itself, returning a verdict in the shape "MATCH -
     ...", "MISMATCH - ..." or "CANNOT VERIFY - ..." (e.g. Air Import's "Quantity
@@ -818,33 +852,41 @@ def _self_verifying_findings(db: Session, job: Job) -> list[dict]:
     """
     from app.models.custom_field import CustomField
 
-    fields = (
-        db.query(CustomField)
-        .filter(CustomField.group_id == job.group_id, CustomField.kind == "ai")
-        .all()
-    )
-    already_linked = {
-        link.source_custom_field_id
-        for link in db.query(CrossDocLink).filter(
-            CrossDocLink.group_id == job.group_id,
-            CrossDocLink.source_custom_field_id.isnot(None),
-        ).all()
-    }
-    candidates = [
-        cf for cf in fields
-        if cf.id not in already_linked
-        and ("verification" in cf.label_name.lower()
-             or cf.label_name.strip().lower().endswith("(calculated)"))
-    ]
+    def _candidates() -> list:
+        fields = (
+            db.query(CustomField)
+            .filter(CustomField.group_id == job.group_id, CustomField.kind == "ai")
+            .all()
+        )
+        already_linked = {
+            link.source_custom_field_id
+            for link in db.query(CrossDocLink).filter(
+                CrossDocLink.group_id == job.group_id,
+                CrossDocLink.source_custom_field_id.isnot(None),
+            ).all()
+        }
+        return [
+            cf for cf in fields
+            if cf.id not in already_linked
+            and ("verification" in cf.label_name.lower()
+                 or cf.label_name.strip().lower().endswith("(calculated)"))
+        ]
+
+    candidates = _memo(cache, ("self_verifying", job.group_id), _candidates)
     if not candidates:
         return []
-    fvs = {
-        fv.custom_field_id: fv.value
-        for fv in db.query(JobFieldValue).filter(
-            JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
-            JobFieldValue.custom_field_id.in_([cf.id for cf in candidates]),
-        ).all()
-    }
+    candidate_ids = {cf.id for cf in candidates}
+    if fvs is not None:      # the list already holds this job's values (see list_jobs)
+        fvs = {fv.custom_field_id: fv.value for fv in fvs
+               if fv.row_index is None and fv.custom_field_id in candidate_ids}
+    else:
+        fvs = {
+            fv.custom_field_id: fv.value
+            for fv in db.query(JobFieldValue).filter(
+                JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
+                JobFieldValue.custom_field_id.in_(candidate_ids),
+            ).all()
+        }
     accepted = set(job.accepted_verifications or [])
     out: list[dict] = []
     for cf in candidates:
@@ -865,7 +907,8 @@ def _self_verifying_findings(db: Session, job: Job) -> list[dict]:
     return out
 
 
-def _job_stage(db: Session, job: Job, links: list | None = None) -> str:
+def _job_stage(db: Session, job: Job, links: list | None = None, *,
+               fvs: list | None = None, cache: dict | None = None) -> str:
     """Where the job sits in the pipeline, for the operator's list/badge:
     Documents → Verification → ERP Entry → Completed.
 
@@ -922,12 +965,12 @@ def _job_stage(db: Session, job: Job, links: list | None = None) -> str:
     # `links` empty means no findings at all (nothing to disagree) - that used to skip
     # straight to ERP Submission below without a human ever seeing the extracted data. A
     # template having no cross-document checks is not the same as needing no review.
-    for f in _verification_findings(db, job, links):
+    for f in _verification_findings(db, job, links, fvs=fvs, cache=cache):
         if f["accepted"]:
             continue
         if f["status"] in BLOCKING_VERIFICATION_STATUSES:
             return "Data Validation"  # something genuinely disagrees — a human must approve
-    for f in _self_verifying_findings(db, job):
+    for f in _self_verifying_findings(db, job, fvs=fvs, cache=cache):
         if f["accepted"]:
             continue
         if f["status"] in BLOCKING_VERIFICATION_STATUSES:
@@ -1860,6 +1903,8 @@ def _job_out(
     links_by_group: dict | None = None,
     hardcoded_ids_by_group: dict | None = None,
     job_level_fvs_by_job: dict | None = None,
+    findings_fvs_by_job: dict | None = None,
+    cache: dict | None = None,
 ) -> JobOut:
     """Builds one job's list-row representation. The three dicts are bulk-prefetched, once for
     the WHOLE list being built (see list_jobs) rather than once per job - None for any of them
@@ -1867,7 +1912,8 @@ def _job_out(
     JobOut (there is none left, but future code might) still works unassisted."""
     out = JobOut.model_validate(job)
     links = links_by_group.get(job.group_id) if links_by_group is not None else None
-    out.stage = _job_stage(db, job, links=links)
+    fvs = findings_fvs_by_job.get(job.id) if findings_fvs_by_job is not None else None
+    out.stage = _job_stage(db, job, links=links, fvs=fvs, cache=cache)
     out.outer_status = _outer_status(db, job, stage=out.stage)
     if out.outer_status == "Missing Documents":
         out.missing_documents = _missing_mandatory_documents(db, job)
@@ -2355,6 +2401,11 @@ def _job_passes_extra_filters(
     return True
 
 
+def _db_count(query) -> int:
+    """How many jobs the query matches - one number back from the database, not the rows."""
+    return query.order_by(None).with_entities(func.count(Job.id)).scalar() or 0
+
+
 @router.get("/jobs/category-counts", response_model=JobCategoryCounts)
 def job_category_counts(
     db: Session = Depends(get_db),
@@ -2413,11 +2464,17 @@ def job_category_counts(
     # Cannot be a single SQL predicate like the other three (see _is_missing_documents) - the
     # SQL narrowing already excludes everything it could never be, so this is only ever
     # re-checking a small candidate set, not the whole tenant's job table.
-    missing_candidates = _missing_documents_sql_candidates(base).all()
+    # With no extra filter a badge is just a count - asked of the database as one. Loading every
+    # submitted job of an operator's Shipment Types (all-time, ~1,300 rows a call) only to
+    # count them was ~21% of the database server's traffic on 18 Dec 2026. New / Missing still
+    # need each job's own document check, so they load only the columns that check reads.
+    plain = not any((assigned_to, customer, status, shipment_type, erp_branch))
+    light = (load_only(Job.id, Job.group_id, Job.status, Job.gk2_status, Job.stage_override),) if plain else ()
+    missing_candidates = _missing_documents_sql_candidates(base).options(*light).all()
     # "new" excludes "Missing Documents" too (see _category_condition's own comment on "new") -
     # same reason, applied the same way: a job in missing_candidates that IS actually missing
     # a document is never counted here.
-    new_candidates = base.filter(_category_condition("new")).all()
+    new_candidates = base.filter(_category_condition("new")).options(*light).all()
     # ERP Failed is windowed on when the job was last sent to the ERP - see _erp_failed_when.
     failed_base = _jobs_visible_query(db, scope, user)
     _failed_when = _erp_failed_when()
@@ -2425,8 +2482,8 @@ def job_category_counts(
         failed_base = failed_base.filter(_failed_when >= lo)
     if hi is not None:
         failed_base = failed_base.filter(_failed_when < hi)
-    failed_candidates = failed_base.filter(_category_condition("failed")).all()
-    submitted_candidates = erp_base.filter(_category_condition("submitted")).all()
+    failed_q = failed_base.filter(_category_condition("failed"))
+    submitted_q = erp_base.filter(_category_condition("submitted"))
 
     # Batched ONCE across both candidate sets, instead of _is_missing_documents' own two lazy-
     # loads running once per candidate (found live 2026-11-03 jamming the whole site - this
@@ -2459,8 +2516,8 @@ def job_category_counts(
     return JobCategoryCounts(
         new=sum(1 for j in new_candidates if not _missing(j) and _extra(j)),
         missing=sum(1 for j in missing_candidates if _missing(j) and _extra(j)),
-        failed=sum(1 for j in failed_candidates if _extra(j)),
-        submitted=sum(1 for j in submitted_candidates if _extra(j)),
+        failed=_db_count(failed_q) if plain else sum(1 for j in failed_q.all() if _extra(j)),
+        submitted=_db_count(submitted_q) if plain else sum(1 for j in submitted_q.all() if _extra(j)),
     )
 
 
@@ -2864,8 +2921,17 @@ def list_jobs(
     ):
         job_level_fvs_by_job[fv.job_id].append(fv)
 
+    # Only a job _job_stage will actually check (see its early returns) needs its values, and
+    # only the columns that check reads - one query for the page, after the one above so the
+    # rows it already loaded in full stay full.
+    findings_fvs_by_job = _findings_values_by_job(db, [
+        j.id for j in jobs
+        if j.status == "extracted" and not j.stage_override and j.gk2_status != "failed"
+    ])
+    cache: dict = {}
     return [
-        _job_out(db, j, links_by_group, hardcoded_ids_by_group, job_level_fvs_by_job)
+        _job_out(db, j, links_by_group, hardcoded_ids_by_group, job_level_fvs_by_job,
+                 findings_fvs_by_job, cache)
         for j in jobs
     ]
 
