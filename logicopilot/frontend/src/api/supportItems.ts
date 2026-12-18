@@ -1,6 +1,6 @@
 import { apiClient } from "./client";
 
-/** Production Support - Requirements & Defects (backend: api/v1/support_items.py). */
+/** Production Support - Tickets (backend: api/v1/support_items.py). */
 export type ItemKind = "requirement" | "defect";
 export type ItemStatus = "open" | "in_progress" | "fixed";
 export type ItemPriority = "blocker" | "critical" | "high" | "medium" | "low";

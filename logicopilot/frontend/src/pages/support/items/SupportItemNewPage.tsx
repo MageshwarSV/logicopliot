@@ -131,7 +131,7 @@ export function SupportItemNewPage() {
   const job = turn?.draft.job && turn.draft.job.reference === draft.job_ref.toUpperCase() ? turn.draft.job : null;
 
   return (
-    <AppShell title="New requirement or defect" subtitle="Type or speak in Tamil or English - the AI writes it up. Nothing is saved until you press Save."
+    <AppShell title="New ticket" subtitle="Type or speak in Tamil or English - the AI writes it up. Nothing is saved until you press Save."
       icon={<ClipboardList className="h-6 w-6" />}
       actions={<Button variant="secondary" onClick={() => navigate("/support/items")}>Back to list</Button>}>
       <div className="mx-auto grid max-w-[1400px] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">

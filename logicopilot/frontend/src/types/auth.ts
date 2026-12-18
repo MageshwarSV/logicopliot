@@ -14,7 +14,7 @@ export type Role =
   | "support"
   // Sales: Axiora's own sales team - the sales portal (/sales) only, no customer data.
   | "sales"
-  // Developer: Axiora's own developers - Requirements & Defects (/support/items) only.
+  // Developer: Axiora's own developers - Tickets (/support/items) only.
   | "developer";
 
 export interface User {

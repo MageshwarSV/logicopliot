@@ -1,4 +1,4 @@
-/** Requirements & Defects - small shared bits (status / priority / type labels in the fixed tones). */
+/** Tickets - small shared bits (status / priority / type labels in the fixed tones). */
 import { Pill, type Tone } from "../../../components/ui/StatusBadge";
 import {
   KIND_LABEL, PRIORITY_LABEL, STATUS_LABEL, type ItemKind, type ItemPriority, type ItemStatus,

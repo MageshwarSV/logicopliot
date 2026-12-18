@@ -175,7 +175,7 @@ export function IssuesTable({
                         <EyeIcon className="h-3.5 w-3.5" />Investigate
                       </Link>
                       <Link to={`/support/items/new?job=${encodeURIComponent(r.reference)}&text=${encodeURIComponent(`${r.client}: ${r.stage} - ${r.reason || ""}`.slice(0, 400))}`}
-                        title="Raise a defect for this job in Requirements & Defects"
+                        title="Raise a defect for this job in Tickets"
                         className={`${btn} border border-slate-200 text-slate-700 hover:bg-slate-50`}>
                         <ClipboardList className="h-3.5 w-3.5" />Raise defect
                       </Link>
