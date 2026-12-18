@@ -151,7 +151,7 @@ export function ExbondJobsPage() {
       header: "Job No / Reason",
       render: (b) =>
         b.job_no ? <span className="font-semibold text-emerald-700">{b.job_no}</span>
-          : b.reason ? <p className="max-w-2xl whitespace-normal text-slate-600">{b.reason}</p>
+          : b.reason ? <p className="max-w-lg whitespace-normal text-slate-600">{b.reason}</p>
             : <span className="text-slate-400">—</span>,
     },
     {
@@ -190,7 +190,7 @@ export function ExbondJobsPage() {
     {
       header: "Mail",
       render: (m) => (
-        <div className="min-w-0 max-w-xl">
+        <div className="min-w-0 max-w-md">
           <p className="truncate font-medium text-ink" title={m.subject ?? ""}>{m.subject || "(no subject)"}</p>
           <p className="truncate text-xs text-slate-500">{m.sender}</p>
         </div>
@@ -238,7 +238,7 @@ export function ExbondJobsPage() {
             keyFor={(m) => m.id}
             onRowClick={(m) => toggle(m.id)}
             renderExpanded={(m) => open.has(m.id) ? (
-              <div className="bg-slate-50 px-5 py-3">
+              <div>
                 {m.items.length === 0 ? (
                   <p className="text-sm text-rose-700">{m.note || "No BOE could be read from this mail."}</p>
                 ) : (
