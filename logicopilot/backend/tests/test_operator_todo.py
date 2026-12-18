@@ -211,3 +211,39 @@ def test_manager_team_rows(client, db_session):
     team = {r["owner"]: r for r in client.get("/api/v1/operator/app/todo").json()["team"]}
     assert team["Priya"]["todo"] == 1 and team["Priya"]["sent_today"] == 1 and team["Priya"]["oldest_in_erp_at"]
     assert team["Ravi"] == {"owner": "Ravi", "todo": 0, "sent_today": 0, "oldest_in_erp_at": None}
+
+
+def test_pushes_follow_my_work_and_managers_see_gaps(client, db_session, monkeypatch):
+    """A new job in the ERP reaches its owner AND every operator whose picks fit; one whose picks do
+    not fit hears nothing. The manager sees the Shipment Type nobody follows."""
+    from app.core import operator_app, operator_todo
+
+    t, g = _setup(db_session)
+    sea = TemplateGroup(tenant_id=t.id, name="Sea export", mode="Sea Export", entry_mode="excel", status="approved")
+    db_session.add(sea)
+    priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya6@example.com")
+    ravi = make_user(db_session, role=OPERATOR, tenant=t, full_name="Ravi", email="ravi6@example.com")
+    anu = make_user(db_session, role=OPERATOR, tenant=t, full_name="Anu", email="anu6@example.com")
+    ravi.job_owner_rule = {"streams": ["Air Import"]}
+    anu.job_owner_rule = {"streams": ["Air Import"], "clients": ["Nokia"]}
+    priya.job_owner_rule = {"streams": ["Air Import"], "clients": ["ABC Industries"]}
+    db_session.commit()
+    for u, tok in ((priya, "p"), (ravi, "r"), (anu, "a")):
+        _phone(db_session, u, f"ExponentPushToken[{tok}]")
+    _job(db_session, t, g, priya, "J1", "MAA/AI/1/26-27")
+    got: list[tuple[list, str]] = []
+    monkeypatch.setattr(operator_app, "push", lambda db, toks, title, body, data=None: got.append((toks, title)) or len(toks))
+
+    assert operator_todo._push_new(db_session, t.id, datetime.now(timezone.utc)) == 2
+    assert sorted(tok for toks, _ in got for tok in toks) == ["ExponentPushToken[p]", "ExponentPushToken[r]"]   # not Anu
+
+    mgr = make_user(db_session, role=MANAGER, tenant=t, email="mgr6@example.com")
+    assert login(client, mgr.email).status_code == 200
+    gaps = client.get("/api/v1/operator/app/todo").json()["gaps"]
+    assert {"stream": "Sea Export", "branch": "", "partly": False} in gaps
+    assert not any(x["stream"] == "Air Import" for x in gaps)                  # Ravi follows all of Air Import
+    work = client.get("/api/v1/operator/app/team-work").json()
+    assert {o["name"]: o["clients"] for o in work["operators"]}["Anu"] == ["Nokia"]
+    client.post("/api/v1/auth/logout")
+    assert login(client, ravi.email).status_code == 200
+    assert client.get("/api/v1/operator/app/team-work").status_code == 403

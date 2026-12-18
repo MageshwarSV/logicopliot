@@ -54,7 +54,7 @@
     "extra": {
       "defaultServer": "https://cargora.axioralabs.ai",
       "router": {},
-      "buildLabel": "1.1.0 · OTA 2",
+      "buildLabel": "1.1.0 · OTA 3",
       "eas": {
         "projectId": "a2d2162b-9979-4e48-841b-8fcd10de4b41"
       }

@@ -5,8 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { api } from "../../lib/api";
-import type { MyWork, MyWorkRule } from "../../lib/types";
+import type { MyWork, MyWorkRule, TeamWork } from "../../lib/types";
 import { Button, Card, Chip, ErrorLine, SearchBox, s, shortClient, useColors } from "../../lib/ui";
+import { useLoad } from "../../lib/useLoad";
 
 const EMPTY: MyWorkRule = { clients: [], branches: [], streams: [] };
 
@@ -72,14 +73,7 @@ export default function MyWorkScreen() {
 
   const label = { color: c.sub, fontSize: 12, fontWeight: "700" as const, letterSpacing: 0.4, marginTop: 16, marginBottom: 8 };
 
-  if (w && !w.can_pick) {
-    return (
-      <ScrollView contentContainerStyle={{ padding: 16 }}>
-        <Text style={[s.h1, { color: c.text }]}>My work</Text>
-        <Card><Text style={{ color: c.text }}>As a manager you see every job of the company - there is nothing to pick.</Text></Card>
-      </ScrollView>
-    );
-  }
+  if (w && !w.can_pick) return <TeamView />;
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled"
@@ -149,6 +143,54 @@ export default function MyWorkScreen() {
           </Text>
         </>
       )}
+    </ScrollView>
+  );
+}
+
+
+/** A manager / customer admin: what each operator follows, and what nobody follows. Read-only here -
+ *  operators pick on their phones; a manager can change someone's on the website (Job Owners). */
+function TeamView() {
+  const c = useColors();
+  const { data, error, refreshing, reload } = useLoad<TeamWork>("/operator/app/team-work");
+  const part = (xs: string[], all: string, short = false) =>
+    xs.length ? xs.map((x) => (short ? shortClient(x) : x)).join(", ") : all;
+  return (
+    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}>
+      <Text style={[s.h1, { color: c.text }]}>Team</Text>
+      <Text style={{ color: c.sub, marginBottom: 12 }}>
+        You see every job of the company. Each operator picks what they follow on their own phone.
+      </Text>
+      <ErrorLine text={error} />
+      {data && data.gaps.length > 0 && (
+        <Card tone="amber">
+          <Text style={{ color: c.amber, fontWeight: "800", marginBottom: 4 }}>Nobody follows</Text>
+          {data.gaps.map((g) => (
+            <Text key={`${g.stream}-${g.branch}`} style={{ color: c.text, marginTop: 4 }}>
+              {g.stream}{g.branch ? ` · ${g.branch}` : ""}{g.partly ? " (only some clients)" : ""}
+            </Text>
+          ))}
+          <Text style={{ color: c.sub, fontSize: 12, marginTop: 8 }}>
+            Jobs here reach only their owner, or you when they have none. Ask someone to add it in My work.
+          </Text>
+        </Card>
+      )}
+      {data && data.gaps.length === 0 && (
+        <Card tone="green"><Text style={{ color: c.green, fontWeight: "700" }}>Every Shipment Type and branch has someone following it.</Text></Card>
+      )}
+      {data?.operators.map((o) => (
+        <Card key={o.id}>
+          <View style={[s.row, { justifyContent: "space-between" }]}>
+            <Text style={{ color: c.text, fontWeight: "800", fontSize: 15 }}>{o.name}</Text>
+            {!o.chosen && <Chip label="Not picked yet" tone="amber" />}
+          </View>
+          <Text style={{ color: c.sub, marginTop: 6 }}>{part(o.streams, "All Shipment Types")}</Text>
+          <Text style={{ color: c.sub, marginTop: 2 }}>{part(o.branches, "All branches")}</Text>
+          <Text style={{ color: c.sub, marginTop: 2 }} numberOfLines={3}>{part(o.clients, "All clients", true)}</Text>
+        </Card>
+      ))}
+      {data && data.operators.length === 0 && <Text style={{ color: c.sub }}>No operators yet.</Text>}
     </ScrollView>
   );
 }

@@ -433,6 +433,11 @@ def set_status(item_id: str, payload: StatusIn, db: Session = Depends(get_db), u
     if back and item.assigned_to_id and item.assigned_to_id != user.id:
         _notify([item.assigned_to_id], f"{_key(item.number)} moved back to {STATUS_LABEL[new]}",
                 f"{comment} - {_name(user)}", item)
+    if item.from_customer and not back:
+        # The customer hears it moved forward - never a move back or its reason (internal).
+        from app.api.v1.customer_tickets import tell_customer
+        tell_customer(db, item, f"{_key(item.number)} is fixed" if new == "fixed" else f"{_key(item.number)}: we are working on it",
+                      item.title)
     return get_item(item.id, db, user)
 
 
@@ -441,9 +446,13 @@ def add_comment(item_id: str, payload: CommentIn, db: Session = Depends(get_db),
     """A comment. On a ticket the customer raised, to_customer=True makes it a reply they see in
     the Cargora AI app; otherwise it is an internal note only our team sees."""
     item = _get(db, item_id)
-    _note(db, item, user, "comment", payload.text.strip(), to_customer=payload.to_customer and item.from_customer)
+    reply = payload.to_customer and item.from_customer
+    _note(db, item, user, "comment", payload.text.strip(), to_customer=reply)
     item.updated_at = datetime.now(timezone.utc)
     db.commit()
+    if reply:
+        from app.api.v1.customer_tickets import tell_customer
+        tell_customer(db, item, f"Cargora Support replied on {_key(item.number)}", payload.text.strip()[:200])
     return get_item(item.id, db, user)
 
 

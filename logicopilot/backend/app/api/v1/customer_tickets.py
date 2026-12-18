@@ -14,6 +14,10 @@ What a customer can see - decided 2026-12-19:
 It lands in our Tickets list (support_items.py) with from_customer = True ("From customer"), and
 every support phone gets a push. A customer comment pushes the assignee (or the whole desk if
 nobody has it yet).
+
+Back to the customer (step 3, 19 Dec 2026): our Reply to customer, and the ticket moving to In
+Progress or Fixed, push the Cargora AI phones of the person who raised it and of anyone from their
+company who wrote on it (tell_customer). Internal notes and moving back never push.
 """
 from __future__ import annotations
 
@@ -118,6 +122,44 @@ def _push_desk(item: SupportItem, title: str, body: str) -> None:
     """Assignee's phones, or every support phone while nobody has it. Tests replace this."""
     from app.core.support_app import push_to_users_later
     push_to_users_later([item.assigned_to_id] if item.assigned_to_id else None, title, body, {"ticket_id": item.id})
+
+
+def _push_customer_later(user_ids: list[str], title: str, body: str, data: dict) -> None:
+    """Expo push to these people's Cargora AI (operator app) phones on a background thread with its
+    own DB session, so a slow Expo answer never holds up our desk. Never raises."""
+    import threading
+
+    ids = [u for u in dict.fromkeys(user_ids) if u]
+    if not ids:
+        return
+
+    def run() -> None:
+        from app.core.operator_app import push, tokens
+        from app.db.session import SessionLocal
+
+        db = SessionLocal()
+        try:
+            toks = tokens(db, ids)
+            if toks:
+                push(db, toks, title, body, data)
+        except Exception:  # noqa: BLE001
+            logger.exception("customer ticket push failed")
+        finally:
+            db.close()
+
+    threading.Thread(target=run, name="customer-ticket-push", daemon=True).start()
+
+
+def tell_customer(db: Session, item: SupportItem, title: str, body: str) -> None:
+    """Our reply / a status change reaches the customer: the person who raised the ticket and anyone
+    from their company who wrote on it. Only customer tickets. Tests replace this."""
+    if not item.from_customer or not item.tenant_id:
+        return
+    company = _company_user_ids(db, item.tenant_id)
+    wrote = {n.user_id for n in db.query(SupportItemNote).filter(SupportItemNote.item_id == item.id,
+                                                                 SupportItemNote.kind == "comment").all()}
+    ids = [item.raised_by_id] + sorted(u for u in wrote if u in company)
+    _push_customer_later([u for u in ids if u in company], title, body, {"ticket_id": item.id})
 
 
 # ------------------------------------------------------------------------------------ list / read

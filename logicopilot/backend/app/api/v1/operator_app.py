@@ -13,6 +13,7 @@ them, else made by them - app.core.operator_app.owners); a manager / customer ad
   GET  /operator/app/my-work           my picks (Shipment Types, branches, clients) + what I can pick
   GET  /operator/app/my-work/clients   clients to pick from (q=search, stream=)
   PUT  /operator/app/my-work           save my picks (operators; app/core/my_work.py)
+  GET  /operator/app/team-work         managers: each operator's picks and the gaps nobody follows
 
 Tapping an alert opens the website's /tracking?id=<shipment> - the same screen as on the computer.
 """
@@ -209,3 +210,14 @@ def save_my_work(body: MyWorkIn, db: Session = Depends(get_db), user: User = Dep
     user.job_owner_rule = None if is_empty(rule) else rule
     db.commit()
     return _my_work(db, user)
+
+
+@router.get("/team-work")
+def team_work(db: Session = Depends(get_db), user: User = Depends(_app_user)) -> dict:
+    """A manager / customer admin: who follows what, and the Shipment Type + branch pairs nobody
+    follows (partly = only for some clients). Change someone's picks on the website (Job Owners)."""
+    from app.core.my_work import team
+
+    if user.role not in core.LEAD_ROLES:
+        raise HTTPException(status_code=403, detail="Only a manager sees the team's work.")
+    return team(db, user.tenant_id)

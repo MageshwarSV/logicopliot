@@ -60,7 +60,11 @@ export type MyWorkRule = { clients: string[]; branches: string[]; streams: strin
 export type Todo = {
   todo: TodoJob[]; needs_you: TodoJob[]; on_the_way?: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean; team?: TeamRow[];
   name?: string; role?: string; today?: Today; my_work?: MyWorkRule & { chosen: boolean };
+  gaps?: Gap[];
 };
+// A Shipment Type at a branch no operator follows (partly = only for some clients) - managers only.
+export type Gap = { stream: string; branch: string; partly: boolean };
+export type TeamWork = { operators: (MyWorkRule & { id: string; name: string; chosen: boolean })[]; gaps: Gap[] };
 // My work (GET /operator/app/my-work): what I follow; nothing chosen = my login's Shipment Types.
 export type MyWork = MyWorkRule & { chosen: boolean; can_pick: boolean; options: { streams: string[]; branches: string[] } };
 
