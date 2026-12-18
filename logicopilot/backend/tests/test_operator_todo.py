@@ -42,18 +42,25 @@ def _job(db, t, g, owner, ref, erp_no="", **kw):
 
 def test_todo_needs_you_swipe_and_undo(client, db_session):
     t, g = _setup(db_session)
+    sea = TemplateGroup(tenant_id=t.id, name="Sea export", mode="Sea Export", entry_mode="excel", status="approved")
+    db_session.add(sea)
+    db_session.commit()
     priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya@example.com")
+    priya.assigned_modes = ["Air Import"]          # her login's Shipment Types = what she sees before picking
+    db_session.commit()
     ravi = make_user(db_session, role=OPERATOR, tenant=t, full_name="Ravi", email="ravi@example.com")
     mine = _job(db_session, t, g, priya, "J1", "MAA/AI/04512/26-27")
-    _job(db_session, t, g, ravi, "J2", "MAA/AI/04513/26-27")                                   # Ravi's, not on Priya's list
+    _job(db_session, t, sea, ravi, "J2", "MAA/SE/04513/26-27")                                 # Sea Export: not hers
     stopped = _job(db_session, t, g, priya, "J3", status="failed", erp_reason="Invoice missing")
-    _job(db_session, t, g, priya, "J4")                                                          # still on its way: nowhere
+    reading = _job(db_session, t, g, priya, "J4")                                                # still on its way
 
     assert login(client, priya.email).status_code == 200
     r = client.get("/api/v1/operator/app/todo").json()
     assert [x["erp_job_no"] for x in r["todo"]] == ["MAA/AI/04512/26-27"]
-    assert r["todo"][0]["client"] == "ABC Industries" and r["todo"][0]["invoice_no"] == "INV/77"
+    assert r["todo"][0]["client"] == "ABC Industries" and r["todo"][0]["invoice_no"] == "INV/77" and r["todo"][0]["mine"]
     assert [x["id"] for x in r["needs_you"]] == [stopped.id] and r["needs_you"][0]["reason"] == "Invoice missing"
+    assert [x["id"] for x in r["on_the_way"]] == [reading.id]
+    assert r["today"]["todo"] == 1 and r["today"]["received"] == 3 and r["my_work"]["chosen"] is False
 
     assert client.post(f"/api/v1/operator/app/jobs/{mine.id}/checklist-sent", json={"sent": True}).status_code == 200
     r = client.get("/api/v1/operator/app/todo").json()
@@ -66,6 +73,41 @@ def test_todo_needs_you_swipe_and_undo(client, db_session):
 
     other = db_session.query(Job).filter(Job.reference == "J2").one()
     assert client.post(f"/api/v1/operator/app/jobs/{other.id}/checklist-sent", json={"sent": True}).status_code == 404
+
+
+def test_my_work_picks_decide_what_an_operator_sees(client, db_session):
+    """Everyone whose picks fit a job sees it (no Take it); the owner always does; nothing picked =
+    the login's Shipment Types; picks never go outside the login's Shipment Types."""
+    t, g = _setup(db_session)
+    priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya5@example.com")
+    ravi = make_user(db_session, role=OPERATOR, tenant=t, full_name="Ravi", email="ravi5@example.com")
+    priya.assigned_modes = ["Air Import"]
+    db_session.commit()
+    ravis = _job(db_session, t, g, ravi, "J1", "MAA/AI/1/26-27")            # Ravi's job, client ABC Industries
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=ravis.id, label_name="Importer", extracted_value="ABC Industries"))
+    db_session.commit()
+
+    assert login(client, priya.email).status_code == 200
+    w = client.get("/api/v1/operator/app/my-work").json()
+    assert w["chosen"] is False and w["streams"] == ["Air Import"] and w["can_pick"] is True
+    assert w["options"]["streams"] == ["Air Import"]
+    todo = client.get("/api/v1/operator/app/todo").json()["todo"]
+    assert [x["id"] for x in todo] == [ravis.id] and todo[0]["mine"] is False and todo[0]["owner"] == "Ravi"
+
+    w = client.put("/api/v1/operator/app/my-work", json={"streams": ["Air Import", "Sea Export"], "clients": ["Nokia"]}).json()
+    assert w["chosen"] is True and w["streams"] == ["Air Import"] and w["clients"] == ["Nokia"]   # Sea Export not hers
+    assert client.get("/api/v1/operator/app/todo").json()["todo"] == []                              # not Nokia
+    assert client.post(f"/api/v1/operator/app/jobs/{ravis.id}/checklist-sent", json={"sent": True}).status_code == 404
+
+    client.put("/api/v1/operator/app/my-work", json={"clients": [], "streams": [], "branches": []})   # back to default
+    db_session.expire_all()
+    assert db_session.get(type(priya), priya.id).job_owner_rule is None
+
+    mgr = make_user(db_session, role=MANAGER, tenant=t, email="mgr5@example.com")
+    client.post("/api/v1/auth/logout")
+    assert login(client, mgr.email).status_code == 200
+    assert client.get("/api/v1/operator/app/my-work").json()["can_pick"] is False
+    assert client.put("/api/v1/operator/app/my-work", json={"clients": ["X"]}).status_code == 403
 
 
 def test_manager_sees_everyone_with_the_owner(client, db_session):

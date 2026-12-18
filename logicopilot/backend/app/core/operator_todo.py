@@ -6,14 +6,17 @@ is not sent yet - the operator finishes in Live IMPEX, then swipes "Checklist se
              Auto ERP held them back) - fixed on the website
   sent today my jobs whose checklist was sent today (India time), with Undo
 
-"My" job = assigned to me, else made by me (as app.core.operator_app.owners). A manager / customer
-admin sees everyone's, with the owner's name.
+  on the way jobs of today still being read or going into the ERP (Cargora AI app, 19 Dec 2026)
+
+Which jobs (19 Dec 2026, Cargora AI app): the operator's own jobs (assigned to them, else made by
+them) AND every job that fits their My work picks - app/core/my_work.py. Nothing picked = the
+Shipment Types of their login. A manager / customer admin sees everyone's, with the owner's name.
+Pushes still go to the job's owner only.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.operator_app import LEAD_ROLES
@@ -45,20 +48,11 @@ def in_erp_at(job):
     return job.erp_first_submitted_at or job.completed_at or job.erp_submitted_at
 
 
-def _mine(q, user):
-    from app.models.job import Job
-
-    if user.role in LEAD_ROLES:
-        return q
-    return q.filter(or_(Job.assigned_operator_id == user.id,
-                        (Job.assigned_operator_id.is_(None)) & (Job.created_by_id == user.id)))
-
-
-def _row(db: Session, job, names: dict) -> dict:
+def _row(db: Session, job, names: dict, facts: dict | None = None, me: str | None = None) -> dict:
     from app.core.job_owner import job_facts
     from app.models.job import JobFieldValue
 
-    f = job_facts(db, job)
+    f = facts or job_facts(db, job)
     inv = ""
     for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all():
         low = (fv.label_name or "").lower()
@@ -72,7 +66,7 @@ def _row(db: Session, job, names: dict) -> dict:
             "in_erp_at": at.isoformat() if at else None,
             "created_at": job.created_at.isoformat() if job.created_at else None,
             "checklist_sent_at": job.checklist_sent_at.isoformat() if job.checklist_sent_at else None,
-            "owner": names.get(owner or "", "")}
+            "owner": names.get(owner or "", ""), "mine": bool(me) and owner == me}
 
 
 def _stop_reason(job) -> str | None:
@@ -86,34 +80,73 @@ def _stop_reason(job) -> str | None:
     return None
 
 
+WAY_STATUS = ("extracting", "extracted", "processing", "queued", "classifying")
+
+
+def _way(job) -> str:
+    """Where a job of today with no ERP number is, in a few words."""
+    if job.status in ("queued", "classifying", "extracting"):
+        return "Reading the documents"
+    if job.status == "processing" or (job.erp_status or "") in ("queued", "running", "submitting", "in_progress"):
+        return "Going into the ERP"
+    return "Read - waiting to go into the ERP"
+
+
 def lists(db: Session, user, now: datetime | None = None) -> dict:
+    from app.core.my_work import Seer
     from app.models.job import Job
     from app.models.user import User
 
     now = now or datetime.now(timezone.utc)
+    seer = Seer(db, user)
     names = {u.id: (u.full_name or u.email) for u in db.query(User).filter(User.tenant_id == user.tenant_id).all()}
-    base = _mine(db.query(Job).filter(Job.tenant_id == user.tenant_id), user)
+    base = db.query(Job).filter(Job.tenant_id == user.tenant_id)
+    # Midnight India time, given to the database in UTC (SQLite in the tests keeps no time zone).
+    day_start = datetime.combine(now.astimezone(IST).date(), datetime.min.time(), tzinfo=IST).astimezone(timezone.utc)
 
-    todo, needs = [], []
+    def row(j, **extra):
+        return {**_row(db, j, names, seer.facts_of(j), user.id), **extra}
+
+    todo, needs, way = [], [], []
     since = now - timedelta(days=max(TODO_DAYS, NEEDS_DAYS))
     for j in base.filter(Job.checklist_sent_at.is_(None), Job.created_at >= since - timedelta(days=7)) \
-            .order_by(Job.created_at).limit(600).all():
+            .order_by(Job.created_at.desc()).limit(2500).all():
         no = erp_no(j)
-        at = in_erp_at(j)
-        if no and _fresh(at, now, TODO_DAYS):
-            todo.append(_row(db, j, names))
-        elif not no and _fresh(j.created_at, now, NEEDS_DAYS):
+        if no:
+            if _fresh(in_erp_at(j), now, TODO_DAYS) and seer.sees(j):
+                todo.append(row(j))
+        elif _fresh(j.created_at, now, NEEDS_DAYS):
             why = _stop_reason(j)
             if why:
-                needs.append({**_row(db, j, names), "reason": why})
+                if seer.sees(j):
+                    needs.append(row(j, reason=why))
+            elif j.status in WAY_STATUS and _aware(j.created_at) >= day_start and seer.sees(j):
+                way.append(row(j, reason=_way(j)))
     todo.sort(key=lambda r: r["in_erp_at"] or "")
+    way.sort(key=lambda r: r["created_at"] or "", reverse=True)
 
-    day_start = datetime.combine(now.astimezone(IST).date(), datetime.min.time(), tzinfo=IST)
-    sent = [_row(db, j, names) for j in base.filter(Job.checklist_sent_at >= day_start)
-            .order_by(Job.checklist_sent_at.desc()).limit(200).all()]
-    out = {"todo": todo, "needs_you": needs, "sent_today": sent, "sees_all": user.role in LEAD_ROLES}
-    if user.role in LEAD_ROLES:
+    sent = [row(j) for j in base.filter(Job.checklist_sent_at >= day_start)
+            .order_by(Job.checklist_sent_at.desc()).limit(400).all() if seer.sees(j)]
+
+    # Today's numbers for Home: jobs that came in today, and jobs that went into the ERP today.
+    received = in_erp = 0
+    for j in base.filter(Job.created_at >= day_start - timedelta(days=3), Job.status != "draft").limit(3000).all():
+        came = _aware(j.created_at) >= day_start
+        went = bool(erp_no(j)) and (_aware(in_erp_at(j)) or day_start - timedelta(days=1)) >= day_start
+        if (came or went) and seer.sees(j):
+            received += came
+            in_erp += went
+
+    lead = user.role in LEAD_ROLES
+    out = {"todo": todo, "needs_you": needs, "on_the_way": way, "sent_today": sent, "sees_all": lead,
+           "name": user.full_name or user.email, "role": user.role,
+           "today": {"received": received, "in_erp": in_erp, "todo": len(todo), "needs_you": len(needs),
+                     "on_the_way": len(way), "sent_today": len(sent)},
+           "my_work": {"chosen": seer.chosen, **seer.rule}}
+    if lead:
         out["team"] = team(db, user.tenant_id, todo, sent)
+        out["today"]["no_owner"] = base.filter(Job.assigned_operator_id.is_(None), Job.created_by_id.is_(None),
+                                               Job.status != "draft", Job.created_at >= now - timedelta(days=1)).count()
     return out
 
 
@@ -140,9 +173,11 @@ def mark_sent(db: Session, user, job_id: str, sent: bool) -> dict:
     """Checklist sent (or Undo). Only my own job, or any job of my company for a manager / admin."""
     from app.models.job import Job
 
-    job = _mine(db.query(Job).filter(Job.tenant_id == user.tenant_id, Job.id == job_id), user).first()
-    if job is None:
-        return {"error": "No such job on your list"}
+    from app.core.my_work import Seer
+
+    # Anyone who sees the job (its owner, a person whose My work fits it, a manager) may mark it.
+    job = db.query(Job).filter(Job.tenant_id == user.tenant_id, Job.id == job_id).first()
+    if job is None or not Seer(db, user).sees(job):        return {"error": "No such job on your list"}
     if sent:
         if job.checklist_sent_at is None:
             job.checklist_sent_at, job.checklist_sent_by_id = datetime.now(timezone.utc), user.id

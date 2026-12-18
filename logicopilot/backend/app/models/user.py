@@ -146,7 +146,9 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     # Which jobs this OPERATOR owns when a job arrives with no owner (auto-forwarded pre-alerts):
     # {"clients": [...], "branches": [...], "streams": [...]}, each an empty list = any; the most
-    # specific matching rule wins (app/core/job_owner.py). Set by a Tenant Admin or Manager.
+    # specific matching rule wins (app/core/job_owner.py). Set by a Tenant Admin or Manager, or by the
+    # operator on the phone as "My work" (19 Dec 2026) - it also decides which jobs they see there
+    # (app/core/my_work.py).
     job_owner_rule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Super Admin's switch (18 Dec 2026): this person sees "Ex-Bond Jobs" under Duplicate Jobs -
     # the Ex-Bond mails THEY sent and each BOE's job number / reason (app/api/v1/exbond_jobs.py).

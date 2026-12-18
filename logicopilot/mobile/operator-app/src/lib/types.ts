@@ -48,11 +48,21 @@ export type Shipments = { tracking_on: boolean; total: number; items: ShipmentIt
 export type TodoJob = {
   id: string; reference: string; erp_job_no: string; client: string; stream: string; branch: string;
   invoice_no: string; in_erp_at: string | null; created_at: string | null; checklist_sent_at: string | null;
-  owner: string; reason?: string;
+  owner: string; mine?: boolean; reason?: string;
 };
 // A manager's view: one row per operator (and "No owner"), busiest first.
 export type TeamRow = { owner: string; todo: number; sent_today: number; oldest_in_erp_at: string | null };
-export type Todo = { todo: TodoJob[]; needs_you: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean; team?: TeamRow[] };
+export type Today = {
+  received: number; in_erp: number; todo: number; needs_you: number; on_the_way: number; sent_today: number;
+  no_owner?: number;
+};
+export type MyWorkRule = { clients: string[]; branches: string[]; streams: string[] };
+export type Todo = {
+  todo: TodoJob[]; needs_you: TodoJob[]; on_the_way?: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean; team?: TeamRow[];
+  name?: string; role?: string; today?: Today; my_work?: MyWorkRule & { chosen: boolean };
+};
+// My work (GET /operator/app/my-work): what I follow; nothing chosen = my login's Shipment Types.
+export type MyWork = MyWorkRule & { chosen: boolean; can_pick: boolean; options: { streams: string[]; branches: string[] } };
 
 // Help - tickets to Axiora's support team (GET /customer/tickets). The company sees its own
 // tickets, our replies and status changes - never our internal notes.

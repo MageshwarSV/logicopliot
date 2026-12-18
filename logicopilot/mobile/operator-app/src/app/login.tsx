@@ -46,7 +46,7 @@ export default function Login() {
         <View style={{ alignItems: "center", marginBottom: 36 }}>
           <BrandTitle big />
           <Text style={{ color: c.sub, marginTop: 10, fontSize: 15, textAlign: "center" }}>
-            Your To do list, shipments and customs alerts.
+            Your jobs, your checklists and help from Cargora - in your pocket.
           </Text>
         </View>
 

@@ -4,7 +4,7 @@ category: modules
 module: cargora-ai-app
 owner: Senthil
 status: draft
-summary: The phone app for customer staff (operators, managers, tenant admins) - Help tab with tickets to our support team; Home, Jobs and My work to follow.
+summary: The phone app for customer staff (operators, managers, tenant admins) - Home, Jobs, My work and Help (tickets to our support team).
 ---
 # Cargora AI app (for customers)
 
@@ -14,13 +14,40 @@ who sign in with their own Cargora login. It is the former **Cargora Operator** 
 (`logicopilot/mobile/operator-app`), being renamed **Cargora AI**. The separate Manager app is
 retired once this one is ready.
 
-Planned tabs: **Home - Jobs - Help**. Built in steps (decided 19 Dec 2026):
-1. **Help** - tickets to Axiora's support team (built, below).
-2. Home + Jobs + **My work** (each operator picks their Shipment Types, branches and clients).
-3. Pushes to customers (replies, their jobs) and the manager's team view.
+The menu, in the Operations portal colour (Cargora Navy, set under Platform Settings > Design
+System): **Home - Jobs - My work - Help**. Built in steps (decided 19 Dec 2026):
+1. **Help** - tickets to Axiora's support team (built).
+2. **Home + Jobs + My work** (built).
+3. Pushes that follow My work, replies pushed to customers, the manager's gaps view ("nobody covers X").
 4. A new APK named "Cargora AI".
 
-Container tracking is stopped, so there is no Shipments tab in the new app.
+Container tracking is stopped, so the old Shipments tab is gone; the old To do tab lives inside Jobs.
+
+## My work - which jobs I follow
+Each operator picks, on the phone, the **Shipment Types**, **branches** and **clients** they work on -
+several of each, nothing ticked in a row = all. No manager approval.
+- They see **their own jobs** (assigned to them, else made by them) **and every job that fits** -
+  and so does anyone else whose picks fit. There is no "Take it" button.
+- **Nothing picked yet** = what their login allows today: its Shipment Types, all branches, all
+  clients. The Shipment Types offered are only those of their login.
+- It is the same rule as **Job Owners** on the website: the picks also decide who owns a new job
+  that arrives with no owner (the most specific rule wins). A Tenant Admin or Manager can still
+  change it there.
+- Managers and customer admins see every job of the company; nothing to pick.
+- Pushes still go to the job's owner only (until step 3).
+
+## Home
+Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to send**, **On the way**,
+**Checklists sent**, **Came in today**, **Into the ERP today** (managers also: **No owner** in the last
+24 hours). A number opens its list in Jobs. Below: what My work is set to, and Help.
+
+## Jobs
+- **To do** - jobs in the ERP whose checklist is not sent yet; swipe right = Checklist sent (Undo for
+  5 seconds). **Needs you** on top: jobs that stopped before the ERP. A manager also sees a row per
+  operator. Anyone who sees the job may swipe it.
+- **On the way** - today's jobs still being read or going into the ERP.
+- **Sent** - checklists sent today, with Undo.
+- A job someone else owns shows their name. Tapping a stopped or on-the-way job opens it on the website.
 
 ## Help - tickets to our support team
 - **Help** lists the company's tickets: **Open / In Progress / Fixed** with counts, and
@@ -49,5 +76,7 @@ Operator app is not enough. Uploads go through expo-file-system's `uploadAsync`,
 (Expo's fetch cannot send a file part). Every request sends `X-Requested-With: XMLHttpRequest`.
 
 ## Where in the code
-- Phone: `mobile/operator-app/src/app/(tabs)/help.tsx`, `src/app/help/new.tsx`, `src/app/help/[id].tsx`.
-- Server: `backend/app/api/v1/customer_tickets.py`.
+- Phone: `mobile/operator-app/src/app/(tabs)/` - `index.tsx` (Home), `jobs.tsx`, `mywork.tsx`, `help.tsx`;
+  `src/app/help/new.tsx`, `src/app/help/[id].tsx`.
+- Server: `backend/app/api/v1/operator_app.py` (`/operator/app/todo`, `/operator/app/my-work`),
+  `backend/app/core/operator_todo.py`, `backend/app/core/my_work.py`, `backend/app/api/v1/customer_tickets.py`.
