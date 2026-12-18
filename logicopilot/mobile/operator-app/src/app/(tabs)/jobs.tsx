@@ -1,7 +1,10 @@
+// Jobs (Cargora AI app): To do / On the way / Sent today. Which jobs: mine and every job that fits
+// My work (server: app/core/operator_todo.py). A job someone else owns shows their name.
 // To do: the jobs Cargora put into the ERP whose checklist is not sent yet - like a mail inbox.
 // Swipe a job to the right = "Checklist sent" (a green Undo bar stays 5 s). Needs you (red) on top:
 // jobs that stopped before the ERP, fixed on the website. Sent today: the swiped ones, with Undo.
 // A manager sees everyone's jobs and a row per person (to do · sent today · oldest); tap one to filter.
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Animated, FlatList, Linking, PanResponder, Pressable, RefreshControl, Text, View } from "react-native";
 
@@ -52,7 +55,7 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
               <Text style={{ color: c.sub, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>
                 {[j.stream, j.invoice_no && `Inv ${j.invoice_no}`].filter(Boolean).join("  ·  ")}
               </Text>
-              {sees_all && !!j.owner && <Text style={{ color: c.brand, fontSize: 12, fontWeight: "700" }}>{j.owner}</Text>}
+              {(sees_all || j.mine === false) && !!j.owner && <Text style={{ color: c.brand, fontSize: 12, fontWeight: "700" }}>{j.owner}</Text>}
             </View>
           </View>
         </View>
@@ -71,6 +74,27 @@ function Stopped({ j }: { j: TodoJob }) {
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{shortClient(j.client) || j.reference}</Text>
           <Text style={{ color: c.sub, fontSize: 12, marginTop: 1 }} numberOfLines={1}>{[j.stream, j.reference].filter(Boolean).join("  ·  ")}</Text>
           <Text style={{ color: c.red, marginTop: 3, fontWeight: "700", fontSize: 13 }} numberOfLines={2}>{j.reason}</Text>
+        </View>
+        <Text style={{ color: c.sub, fontSize: 22 }}>›</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function OnTheWay({ j }: { j: TodoJob }) {
+  const c = useColors();
+  return (
+    <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))}>
+      <View style={[s.card, { flexDirection: "row", gap: 12, alignItems: "center" }]}>
+        <IconBox glyph="➜" tone="blue" />
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{shortClient(j.client) || j.reference}</Text>
+          <Text style={{ color: c.sub, fontSize: 12, marginTop: 1 }} numberOfLines={1}>
+            {[j.stream, j.reference, j.mine === false && j.owner].filter(Boolean).join("  ·  ")}
+          </Text>
+          <Text style={{ color: c.brand, marginTop: 3, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
+            {j.reason} · {waited(j.created_at)}
+          </Text>
         </View>
         <Text style={{ color: c.sub, fontSize: 22 }}>›</Text>
       </View>
@@ -112,10 +136,17 @@ function AllDone({ text }: { text: string }) {
   );
 }
 
-export default function TodoScreen() {
+type Tab = "todo" | "way" | "sent";
+
+export default function JobsScreen() {
   const c = useColors();
   const { data, error, refreshing, reload } = useLoad<Todo>("/operator/app/todo");
-  const [tab, setTab] = useState<"todo" | "sent">("todo");
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<Tab>("todo");
+  // Home's numbers open the matching list.
+  useEffect(() => {
+    if (params.tab === "todo" || params.tab === "way" || params.tab === "sent") setTab(params.tab);
+  }, [params.tab]);
   const [q, setQ] = useState("");
   const [who, setWho] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -155,6 +186,7 @@ export default function TodoScreen() {
   const todo = (data?.todo ?? []).filter((j) => !hidden.has(j.id) && hit(j) && own(j));
   const done = (data?.sent_today ?? []).filter((j) => hit(j) && own(j));
   const needs = (data?.needs_you ?? []).filter(own);
+  const way = (data?.on_the_way ?? []).filter((j) => hit(j) && own(j));
   const team = data?.sees_all ? (data?.team ?? []) : [];
   const todoCount = (data?.todo ?? []).filter((j) => !hidden.has(j.id)).length;
 
@@ -196,9 +228,10 @@ export default function TodoScreen() {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6, gap: 10, backgroundColor: c.card }}>
         <SearchBox value={q} onChangeText={setQ} placeholder="Search job no., client, invoice" />
-        <View style={s.row}>
+        <View style={[s.row, { flexWrap: "wrap" }]}>
           <Chip label={`To do · ${todoCount}`} tone="brand" active={tab === "todo"} onPress={() => setTab("todo")} />
-          <Chip label={`Sent today · ${data?.sent_today.length ?? 0}`} tone="green" active={tab === "sent"} onPress={() => setTab("sent")} />
+          <Chip label={`On the way · ${data?.on_the_way?.length ?? 0}`} tone="brand" active={tab === "way"} onPress={() => setTab("way")} />
+          <Chip label={`Sent · ${data?.sent_today.length ?? 0}`} tone="green" active={tab === "sent"} onPress={() => setTab("sent")} />
         </View>
       </View>
       <ErrorLine text={error || fail} />
@@ -212,6 +245,16 @@ export default function TodoScreen() {
           renderItem={({ item }) => <JobRow j={item} sees_all={!!data?.sees_all} onSent={sent} />}
           ListEmptyComponent={data ? (words || who ? <Text style={{ color: c.sub, textAlign: "center", padding: 32 }}>Nothing matches.</Text>
             : <AllDone text={"All checklists sent.\nNice work!"} />) : null}
+        />
+      ) : tab === "way" ? (
+        <FlatList
+          data={way}
+          keyExtractor={(j) => j.id}
+          contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}
+          ListHeaderComponent={way.length ? <Text style={{ color: c.sub, marginBottom: 8 }}>Today's jobs Cargora is still reading or putting into the ERP. Tap one to open it on the website.</Text> : null}
+          renderItem={({ item }) => <OnTheWay j={item} />}
+          ListEmptyComponent={data ? <Text style={{ color: c.sub, textAlign: "center", padding: 32 }}>Nothing on the way right now.</Text> : null}
         />
       ) : (
         <FlatList

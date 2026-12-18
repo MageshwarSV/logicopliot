@@ -157,14 +157,14 @@ export function BrandMark({ size = 28 }: { size?: number }) {
   return <Image source={MARK} style={{ width: size * 0.91, height: size }} resizeMode="contain" />;
 }
 
-/** The header: the Cargora mark, "Cargora" and "Operator". */
-export function BrandTitle({ big = false }: { big?: boolean }) {
+/** The header: the Cargora mark and "Cargora AI" - white on the navy menu (onDark), else ink. */
+export function BrandTitle({ big = false, onDark = false }: { big?: boolean; onDark?: boolean }) {
   const c = useColors();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <BrandMark size={big ? 44 : 26} />
-      <Text style={{ color: c.text, fontSize: big ? 34 : 20, fontWeight: "800", letterSpacing: -0.5 }}>Cargora</Text>
-      <Text style={{ color: c.sub, fontSize: big ? 18 : 14, fontWeight: "600", marginTop: big ? 8 : 3 }}>Operator</Text>
+      <Text style={{ color: onDark ? "#FFFFFF" : c.text, fontSize: big ? 34 : 20, fontWeight: "800", letterSpacing: -0.5 }}>Cargora</Text>
+      <Text style={{ color: onDark ? c.cyan : c.brand, fontSize: big ? 34 : 20, fontWeight: "800", letterSpacing: -0.5 }}>AI</Text>
     </View>
   );
 }

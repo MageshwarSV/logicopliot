@@ -10,6 +10,9 @@ them, else made by them - app.core.operator_app.owners); a manager / customer ad
   POST /operator/app/devices/remove    {token} - on logout
   GET  /operator/app/todo              To do (in ERP, checklist not sent), Needs you, Sent today
   POST /operator/app/jobs/{id}/checklist-sent     {sent: true|false} - swipe / Undo (also the website)
+  GET  /operator/app/my-work           my picks (Shipment Types, branches, clients) + what I can pick
+  GET  /operator/app/my-work/clients   clients to pick from (q=search, stream=)
+  PUT  /operator/app/my-work           save my picks (operators; app/core/my_work.py)
 
 Tapping an alert opens the website's /tracking?id=<shipment> - the same screen as on the computer.
 """
@@ -155,3 +158,54 @@ def checklist_sent(job_id: str, body: ChecklistIn, db: Session = Depends(get_db)
     if out.get("error"):
         raise HTTPException(status_code=404, detail=out["error"])
     return out
+
+
+# ------------------------------------------------------------------ My work (Cargora AI app, 19 Dec 2026)
+class MyWorkIn(BaseModel):
+    clients: list[str] = []
+    branches: list[str] = []
+    streams: list[str] = []
+
+
+def _my_work(db: Session, user: User) -> dict:
+    from app.api.v1.job_owners import _branches
+    from app.core.my_work import allowed_streams, effective
+    from app.core.skill_party import streams
+
+    rule, chosen = effective(user)
+    allowed = {m.casefold() for m in allowed_streams(user)}
+    options = [x["stream"] for x in streams(db, user.tenant_id) if not allowed or x["stream"].casefold() in allowed]
+    return {"chosen": chosen, "can_pick": user.role == OPERATOR, **rule,
+            "options": {"streams": options, "branches": _branches(db, user.tenant_id)}}
+
+
+@router.get("/my-work")
+def my_work(db: Session = Depends(get_db), user: User = Depends(_app_user)) -> dict:
+    """What I follow. Nothing chosen = the Shipment Types of my login, all branches, all clients.
+    A manager / customer admin follows the whole company (can_pick false)."""
+    return _my_work(db, user)
+
+
+@router.get("/my-work/clients")
+def my_work_clients(q: str = "", stream: str = "", db: Session = Depends(get_db), user: User = Depends(_app_user)) -> dict:
+    from app.api.v1.job_owners import clients
+
+    return clients(stream=stream, q=q, db=db, user=user)
+
+
+@router.put("/my-work")
+def save_my_work(body: MyWorkIn, db: Session = Depends(get_db), user: User = Depends(_app_user)) -> dict:
+    """The operator's own picks - no approval (decided 19 Dec 2026). The same rule as Job Owners, so it
+    also decides who owns a new job that arrives with no owner. Empty = back to today's access."""
+    from app.core.job_owner import clean_rule, is_empty
+    from app.core.my_work import allowed_streams
+
+    if user.role != OPERATOR:
+        raise HTTPException(status_code=403, detail="Managers follow the whole company - nothing to pick.")
+    rule = clean_rule(body.model_dump())
+    allowed = {m.casefold() for m in allowed_streams(user)}
+    if allowed:
+        rule["streams"] = [x for x in rule["streams"] if x.casefold() in allowed]
+    user.job_owner_rule = None if is_empty(rule) else rule
+    db.commit()
+    return _my_work(db, user)
