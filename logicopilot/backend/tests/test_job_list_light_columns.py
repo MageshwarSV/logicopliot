@@ -94,3 +94,50 @@ def test_a_job_s_own_screen_still_gets_its_large_columns(client, db_session):
     assert r.status_code == 200, r.text
     db_session.expire_all()
     assert db_session.get(Job, job.id).erp_log == BIG_LOG          # untouched, still there for the job screen
+
+
+def test_the_duplicate_mails_list_reads_its_jobs_once_and_light(client, db_session):
+    """18 Dec 2026: the list (polled every 30 s per open tab, only to count it) loaded each held
+    mail's job in full and all of its field values, one job at a time - ~20 Mbit/s."""
+    from app.api.v1 import duplicate_emails as dup_api
+    from app.models.duplicate_email import DuplicateEmail
+    from app.models.erp_script import ErpScript
+    from app.models.job import JobFieldValue
+
+    t, admin = _jobs(db_session)
+    jobs = db_session.query(Job).order_by(Job.reference).all()
+    db_session.add(ErpScript(tenant_id=t.id, name="Entry", url="https://erp", status="ready",
+                             template_ids=[jobs[0].group_id], branch_field="Destination"))
+    for i, j in enumerate(jobs):
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Destination",
+                                     extracted_value=("Chennai" if i % 2 else "Bangalore")))
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Invoice No", extracted_value="INV"))
+        db_session.add(DuplicateEmail(message_id=f"<m{i}@x>", tenant_id=t.id, group_id=j.group_id,
+                                      sender="a@b.com", subject=f"PRE ALERT {i}", bl_number=f"BL{i}",
+                                      status="pending", original_job_id=j.id, original_reference=j.reference))
+    db_session.commit()
+    assert login(client, admin.email).status_code == 200
+    rows = db_session.query(DuplicateEmail).all()
+    one_by_one = {r.id: dup_api._original_extras(db_session, r) for r in rows}   # the old way
+    db_session.expire_all()
+    seen: list[str] = []
+    engine = db_session.get_bind()
+
+    def before(conn, cursor, statement, params, context, executemany):
+        seen.append(" ".join(statement.split()))
+
+    event.listen(engine, "before_cursor_execute", before)
+    try:
+        got = client.get("/api/v1/duplicate-emails")
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+    assert got.status_code == 200, got.text
+    by_id = {r["id"]: r for r in got.json()}
+    assert len(by_id) == 5
+    for rid, extras in one_by_one.items():
+        assert by_id[rid]["erp_branch"] == extras["erp_branch"] and by_id[rid]["assigned_to"] == extras["assigned_to"]
+    assert {r["erp_branch"] for r in by_id.values()} == {"Chennai", "Bangalore"}
+    per_job = [s for s in seen if "FROM job_field_values WHERE job_field_values.job_id = ?" in s
+               or "FROM jobs WHERE jobs.id = ?" in s]
+    assert per_job == []                                       # one query for all, not one per mail
+    assert not [s for s in seen if "jobs.erp_log" in s or "jobs.extracted_keyouted_data" in s]
