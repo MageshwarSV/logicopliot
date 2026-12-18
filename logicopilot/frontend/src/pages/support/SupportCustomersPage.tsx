@@ -2,12 +2,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import { BuildingIcon } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
 import type { CustomerRow } from "../../api/support";
-import { Badge, DEFAULT_PERIOD, EmptyRow, Pager, PeriodPicker, ROW_EDGE, SectionCard, T, formatWhen, rangeFor, usePaged, type Period } from "./supportUi";
+import { Badge, DEFAULT_PERIOD, EmptyRow, Pager, PeriodPicker, ROW_EDGE, SectionCard, T, formatWhen, rangeFor, usePaged, type Period, SupportFrame } from "./supportUi";
 
 export function SupportCustomersPage() {
   const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
@@ -28,7 +27,7 @@ export function SupportCustomersPage() {
   const paged = usePaged(rows ?? [], period);
 
   return (
-    <AppShell title="Customer View" icon={<BuildingIcon className="h-6 w-6" />}
+    <SupportFrame title="Customer View" icon={<BuildingIcon className="h-6 w-6" />}
       subtitle="Each customer's jobs this period, and what is open for them now.">
       <div className="space-y-4">
         <PeriodPicker value={period} onChange={setPeriod} />
@@ -66,6 +65,6 @@ export function SupportCustomersPage() {
           <Pager {...paged} />
         </SectionCard>
       </div>
-    </AppShell>
+    </SupportFrame>
   );
 }

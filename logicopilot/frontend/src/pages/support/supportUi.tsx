@@ -1,7 +1,8 @@
 /** Shared look for the Production Support pages: period picker (Today by default), stage and
  *  type badges with one colour meaning everywhere (red = failed, green = in the ERP, blue =
  *  working, amber = waiting on a person), tables, pagination, tiles and the activity list. */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { AppShell } from "../../components/AppShell";
 import { Link } from "react-router-dom";
 import type { HealthBox, SupportActivity } from "../../api/support";
 import { ModeIcon } from "../../components/ModeIcon";
@@ -261,5 +262,23 @@ export function ActivityList({ items, empty = "Nothing logged yet." }: { items: 
         );
       })}
     </ul>
+  );
+}
+
+// ---------------------------------------------------------------- frame (18 Dec 2026)
+
+/** True inside a tab of the Dashboard / Jobs / Reports pages (SupportHubs.tsx). */
+export const SupportEmbedded = createContext(false);
+
+/** A support page's frame: the full AppShell on its own, only its content (and its header
+ *  actions) when shown as a tab of a hub page - the hub draws the AppShell and the tabs. */
+export function SupportFrame(props: ComponentProps<typeof AppShell>) {
+  const embedded = useContext(SupportEmbedded);
+  if (!embedded) return <AppShell {...props} />;
+  return (
+    <div className="space-y-4">
+      {props.actions && <div className="flex justify-end">{props.actions}</div>}
+      {props.children}
+    </div>
   );
 }

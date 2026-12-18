@@ -25,17 +25,33 @@ The same data is on the phone through the **Cargora Support app** (see the Suppo
 - The backend endpoints also accept `super_admin`, but the website pages are shown to the `support` role only.
 
 ## The pages
-| Menu item | Route | What it shows |
+The menu has **four** items (18 Dec 2026 - it had ten). The pages are the same; most are now tabs.
+
+| Menu item | Route | Tabs - what they show |
 |---|---|---|
-| Dashboard (Overview) | `/support` | Tiles (submitted, auto / manual, in review, failed, delayed, duplicate jobs), health, pipeline, performance against SLA, jobs per day, items needing attention, failed / delayed list, recent activity |
-| Application Health | `/support/health` | One green / amber / red box per part of the system, queues and servers, plus **Alerts & SLA** settings |
-| Job Monitoring | `/support/jobs` | Every customer's jobs, filters (customer, stage, view, reference), time per stage (red when over SLA), who has the job. View **Duplicate jobs** lists the flagged copies (see 9) |
-| Failed / Delayed Jobs | `/support/issues` | Open problems with reason, age and Retry; tabs All / Extraction / ERP / Other; "show handled" |
-| Processing Performance | `/support/performance` | Average and slowest (90th percentile) time per stage against the SLA, and the jobs that went over |
-| Customer View | `/support/customers` | Per customer: jobs this period, submitted, failed, in progress, open problems, last job |
-| User Job Summary | `/support/user-summary` | The Tenant Admin User Job Summary across customers: Customer (default All customers - each user then shows their customer), Operation, Branch (default All branches), Period; Export to Excel. Read-only |
-| Issues & Resolution | `/support/activity` | The support log: notes, customer calls, handled, retries, alerts - and a form to log a call or note |
-| Requirements & Defects | `/support/items` | Axiora's own list of requirements and defects, raised by chat or voice; Open / In Progress / Fixed. Developers see only this page - see [Requirements & Defects](requirements-defects.md) |
+| **Dashboard** | `/support` | **Overview**: tiles (submitted, auto / manual, in review, failed, delayed, duplicate jobs), **Mail intake** (below), health, pipeline, performance against SLA, jobs per day, items needing attention, failed / delayed list, recent activity. **Application Health** (`?tab=health`): one green / amber / red box per part of the system, queues and servers, plus **Alerts & SLA** settings |
+| **Jobs** | `/support/jobs` | **Needs attention** (default): failed and delayed jobs with reason, age, Retry, Raise defect; sub-tabs All / Extraction / ERP / Other; "show handled". **All jobs**: every customer's jobs, filters (customer, stage, view, reference), time per stage (red when over SLA), who has the job. **Duplicates**: the flagged copies (see 9) |
+| **Requirements & Defects** | `/support/items` | Axiora's own list of requirements and defects, raised by chat or voice; Open / In Progress / Fixed - see [Requirements & Defects](requirements-defects.md) |
+| **Reports** | `/support/reports` | **Customers** (default): per customer - jobs this period, submitted, failed, in progress, open problems, last job. **Performance**: average and slowest (90th percentile) time per stage against the SLA. **Users**: the User Job Summary across customers, Export to Excel. **Productivity & Growth**. **Support log**: notes, customer calls, handled, retries, alerts - and a form to log a call or note |
+
+The old addresses still work and open the right tab: `/support/issues`, `/support/health`,
+`/support/performance`, `/support/customers`, `/support/user-summary`, `/support/coverage`,
+`/support/activity`. A Dashboard tile that links to jobs with a filter (Failed, Delayed, a stage, a
+customer) opens **All jobs** with that filter.
+
+### Mail intake (Dashboard)
+One card for "is mail coming in?":
+- **Mailboxes read** in the last poll cycle (e.g. 7 / 8). A mailbox that could not be read is listed
+  in red with its error. No read for 15 minutes or more marks the card red.
+- **Mails today** and how many became jobs.
+- **Did not become a job** today, by reason: no readable attachment, customer not recognised,
+  more than one customer matched, attachment could not be read, error. The last 24 hours of these
+  are listed with sender and subject.
+- **Waiting to be routed** (Pending Mail - customer not found) and **Held as duplicate** (Duplicate
+  Emails waiting for a decision), each with the oldest one's time.
+It reads what the mail poller already records (`system_settings.last_email_cycle_status`,
+`email_seen`, `pending_emails`, `duplicate_emails`); nothing in mail intake changed. Worked out once a
+minute for everyone (`GET /support/mail-intake`).
 
 Period pickers default to **Today** (also 7 days / this month). Times are shown in IST.
 "Investigate" opens the normal job screen, read-only for Support. **Raise defect** on a failed / delayed job opens the Requirements & Defects chat with the job filled in.

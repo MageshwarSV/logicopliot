@@ -18,8 +18,8 @@ import { Avatar } from "./ui/Avatar";
 import {
   LayersIcon, DocumentIcon, CreditCardIcon, UsersIcon, DatabaseIcon, GearIcon,
   BriefcaseIcon, ChartBarIcon, ChevronDownIcon, BuildingIcon,
-  CodeIcon, MonitorIcon, UserIcon, LockIcon, LogoutIcon,
-  ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
+  CodeIcon, UserIcon, LockIcon, LogoutIcon,
+  CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
 import { ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
@@ -784,16 +784,13 @@ export function AppShell({
               <h3 className={groupHead}>Production Support</h3>
               <div className="mt-2 space-y-1">
                 {/* The Overview is the Dashboard link above. */}
+                {/* 18 Dec 2026: 10 items -> 4. Health is a tab of the Dashboard; Failed / Delayed,
+                    Job Monitoring and Duplicates are tabs of Jobs; the reports and the support log
+                    are tabs of Reports (pages/support/SupportHubs.tsx). */}
                 {[
-                  { to: "/support/health", label: "Application Health", Icon: MonitorIcon },
-                  { to: "/support/jobs", label: "Job Monitoring", Icon: BriefcaseIcon },
-                  { to: "/support/issues", label: "Failed / Delayed Jobs", Icon: ExclamationTriangleIcon },
-                  { to: "/support/performance", label: "Processing Performance", Icon: ClockIcon },
-                  { to: "/support/customers", label: "Customer View", Icon: BuildingIcon },
-                  { to: "/support/user-summary", label: "User Job Summary", Icon: ChartBarIcon },
-                  { to: "/support/coverage", label: "Productivity & Growth", Icon: ChartBarIcon },
-                  { to: "/support/activity", label: "Issues & Resolution", Icon: CheckBadgeIcon },
+                  { to: "/support/jobs", label: "Jobs", Icon: BriefcaseIcon },
                   { to: "/support/items", label: "Requirements & Defects", Icon: ClipboardList },
+                  { to: "/support/reports", label: "Reports", Icon: ChartBarIcon },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>
                     <Icon className="h-4 w-4 shrink-0" />

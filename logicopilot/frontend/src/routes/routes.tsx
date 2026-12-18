@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ProtectedRoute } from "../auth/ProtectedRoute";
 import { LivePage } from "../pages/live/LivePage";
-import { SupportCoveragePage, TenantCoveragePage } from "../pages/coverage/CoveragePages";
+import { TenantCoveragePage } from "../pages/coverage/CoveragePages";
 import { TvPage } from "../pages/live/TvPage";
 import { DesignSystemPage } from "../pages/super-admin/DesignSystemPage";
 import { LoginPage } from "../pages/LoginPage";
@@ -86,17 +86,10 @@ import { KnowledgeHubPage } from "../pages/knowledge/KnowledgeHub";
 import { SkillStudioPage } from "../pages/skills/SkillStudio";
 import { SKILL_STUDIO_ENABLED } from "../features/skillStudio";
 import { SalesPortal } from "../pages/sales/SalesPortal";
-import { SupportOverviewPage } from "../pages/support/SupportOverviewPage";
-import { SupportIssuesPage } from "../pages/support/SupportIssuesPage";
-import { SupportHealthPage } from "../pages/support/SupportHealthPage";
-import { SupportPerformancePage } from "../pages/support/SupportPerformancePage";
-import { SupportJobsPage } from "../pages/support/SupportJobsPage";
-import { SupportCustomersPage } from "../pages/support/SupportCustomersPage";
-import { SupportActivityPage } from "../pages/support/SupportActivityPage";
+import { SupportDashboardHub, SupportJobsHub, SupportRedirect, SupportReportsHub } from "../pages/support/SupportHubs";
 import { SupportItemsPage } from "../pages/support/items/SupportItemsPage";
 import { SupportItemNewPage } from "../pages/support/items/SupportItemNewPage";
 import { SupportItemDetailPage } from "../pages/support/items/SupportItemDetailPage";
-import { SupportUserJobSummaryPage } from "../pages/support/SupportUserJobSummaryPage";
 import { SaasFinanceCustomersPage } from "../pages/saas-finance/CustomersPage";
 import { SaasFinanceCustomerDetailPage } from "../pages/saas-finance/CustomerDetailPage";
 import { SaasFinanceUsageBillingPage } from "../pages/saas-finance/UsageBillingPage";
@@ -762,7 +755,7 @@ export function AppRoutes() {
         path="/support"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportOverviewPage />
+            <SupportDashboardHub />
           </ProtectedRoute>
         }
       />
@@ -770,7 +763,7 @@ export function AppRoutes() {
         path="/support/issues"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportIssuesPage />
+            <SupportRedirect to="/support/jobs" tab="attention" />
           </ProtectedRoute>
         }
       />
@@ -778,7 +771,7 @@ export function AppRoutes() {
         path="/support/health"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportHealthPage />
+            <SupportRedirect to="/support" tab="health" />
           </ProtectedRoute>
         }
       />
@@ -786,7 +779,7 @@ export function AppRoutes() {
         path="/support/performance"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportPerformancePage />
+            <SupportRedirect to="/support/reports" tab="performance" />
           </ProtectedRoute>
         }
       />
@@ -794,7 +787,7 @@ export function AppRoutes() {
         path="/support/jobs"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportJobsPage />
+            <SupportJobsHub />
           </ProtectedRoute>
         }
       />
@@ -802,7 +795,7 @@ export function AppRoutes() {
         path="/support/user-summary"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportUserJobSummaryPage />
+            <SupportRedirect to="/support/reports" tab="users" />
           </ProtectedRoute>
         }
       />
@@ -810,7 +803,7 @@ export function AppRoutes() {
         path="/support/customers"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportCustomersPage />
+            <SupportRedirect to="/support/reports" tab="customers" />
           </ProtectedRoute>
         }
       />
@@ -818,7 +811,7 @@ export function AppRoutes() {
         path="/support/activity"
         element={
           <ProtectedRoute allowedRoles={["support"]}>
-            <SupportActivityPage />
+            <SupportRedirect to="/support/reports" tab="log" />
           </ProtectedRoute>
         }
       />
@@ -960,7 +953,8 @@ export function AppRoutes() {
       <Route path="/support/items" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemsPage /></ProtectedRoute>} />
       <Route path="/support/items/new" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemNewPage /></ProtectedRoute>} />
       <Route path="/support/items/:itemId" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemDetailPage /></ProtectedRoute>} />
-      <Route path="/support/coverage" element={<ProtectedRoute allowedRoles={["support"]}><SupportCoveragePage /></ProtectedRoute>} />
+      <Route path="/support/coverage" element={<ProtectedRoute allowedRoles={["support"]}><SupportRedirect to="/support/reports" tab="growth" /></ProtectedRoute>} />
+      <Route path="/support/reports" element={<ProtectedRoute allowedRoles={["support"]}><SupportReportsHub /></ProtectedRoute>} />
       <Route path="/tenant-admin/coverage" element={<ProtectedRoute allowedRoles={["tenant_admin", "manager"]}><TenantCoveragePage /></ProtectedRoute>} />
       <Route
         path="/tenant-admin/live"
