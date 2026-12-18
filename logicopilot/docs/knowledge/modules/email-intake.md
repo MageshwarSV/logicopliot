@@ -270,6 +270,14 @@ attachment none of these can place is left out rather than put in the wrong job.
 shipment then runs as if it were a separate mail. If a shipment has no Air Waybill attached, a
 one-page **Air Waybill (Pre-Alert)** PDF is built from the mail's own data.
 
+Each split shipment is duplicate-checked for **its own HAWB only** against this customer's jobs of
+the last 30 days, before anything is downloaded or read (since 18 Dec 2026). If a recent job
+already has that house bill, the shipment is held on **Duplicate Emails** - no job, no reading, no
+bill. The other HAWBs in the same mail (its sister shipments) never hold it, and a retried
+shipment is never held by the job it made itself. Before this, split shipments skipped the house
+bill check: on 18 Dec 2026 the DHL original of a pre-alert 4S had forwarded an hour earlier was
+split into the same 13 shipments and all 13 were read and billed again.
+
 **Air consolidation zips.** When a zip has a main folder and sub-folders, the Air Waybill is
 taken only from the main folder. Waybills found in sub-folders go to Unclassified.
 
@@ -306,6 +314,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 | Excel by sheet: an Excel sheet with the same invoice number as a PDF already placed goes to Unclassified | The PDF is kept as the source |
 | Excel sheets are billed at intake: 20 data rows = 1 page, minimum 1 per non-empty sheet | Classification and server work cost money even when a sheet is not extracted |
 | Pre-alert split only when at least two shipments are found, each with its own attachment | A mail that only *looks* like several numbers must never become empty jobs |
+| A split shipment is held when a recent job of the customer already has its own HAWB; its sister shipments' numbers never count | A second copy of a split pre-alert (forwarded and original) must not become a second set of jobs |
 | A HAWB the model reports but that is not printed in the mail is ignored | Prevents invented shipments |
 | A switched-off tenant's mailboxes are never read | Tenants > Disable must fully stop intake |
 

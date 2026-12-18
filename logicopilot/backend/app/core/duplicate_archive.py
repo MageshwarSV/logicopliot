@@ -6,7 +6,7 @@ Nothing here decides what IS a duplicate; this module only decides what happens 
 
 - Counts: Production Support (Total jobs, pipeline, jobs per day, customers) and Finance (Jobs)
   leave duplicate jobs out and show them on their own (Production Support's Duplicate jobs tile).
-  Pages read for a duplicate are still billed - the page was read (app/core/billing.py).
+  Pages read for a duplicate are not billed - it is Cargora's mistake (app/core/billing.py set_duplicate_pages).
 - Archive: when a job is flagged and its first job (duplicate_of_job_id) is fine - it still exists,
   has not failed and is not itself a duplicate - the copy is archived by itself (the Production
   Support setting "Archive duplicate jobs by themselves", on by default). An archived job keeps

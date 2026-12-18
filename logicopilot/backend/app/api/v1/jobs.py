@@ -13367,6 +13367,10 @@ def run_extraction(
     if existing_dup is not None:
         job.duplicate_of_job_id = existing_dup.id
         job.status = "possible_duplicate"
+        # Cargora's mistake, not the customer's: this job's pages are not billed (app/core/billing.py).
+        from app.core.billing import set_duplicate_pages
+
+        set_duplicate_pages(db, job.id, True)
         # Its first job is fine -> put away, out of the Jobs lists (app/core/duplicate_archive.py).
         try:
             from app.core.duplicate_archive import archive_if_first_job_fine
@@ -13379,6 +13383,15 @@ def run_extraction(
         logger.info("job %s: flagged as a possible duplicate of %s (%s)",
                     job.reference, existing_dup.reference, why)
         return
+    # Not a duplicate (any more - e.g. a re-read of a job flagged earlier): its pages are billed.
+    try:
+        from app.core.billing import set_duplicate_pages
+
+        db.flush()                  # the extraction's own writes stay outside the savepoint
+        with db.begin_nested():     # committed with the rest of this extraction
+            set_duplicate_pages(db, job.id, False)
+    except Exception:  # noqa: BLE001 - never lose an extraction over billing
+        logger.exception("job %s: could not clear its duplicate billing mark", job.reference)
     # A later-made copy put on hold because this job finished first (duplicate_hbl): archived
     # the same way.
     try:
@@ -13680,6 +13693,10 @@ def resolve_duplicate(
     job.status = "extracted"
     job.archived_at = None          # a separate shipment is never kept in the duplicates archive
     job.archived_note = None
+    # A separate shipment after all: its pages are billed like any other job's.
+    from app.core.billing import set_duplicate_pages
+
+    set_duplicate_pages(db, job.id, False)
     db.commit()
     db.refresh(job)
     # A person has just said it is a separate shipment - with Auto ERP Submission on, it now
