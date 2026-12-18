@@ -53,8 +53,10 @@ its failure already filled in.
 on JOB-1A2B3C". Pressing In Progress on an item nobody is assigned to assigns it to you.
 
 ## The list and an item
-- Tabs **Open / In Progress / Fixed / My items / All** with counts; filters for type, priority,
-  assigned person and customer; search by RD number, words or job number.
+- The list opens on **My tickets** - assigned to you **or** raised by you - with **All tickets**
+  next to it (web and phone). Inside each: **Open / In Progress / Fixed / All** with counts.
+- Filters for type, priority, assigned person (All tickets only) and customer; search by RD
+  number, words or job number.
 - Each item is numbered **RD-0001, RD-0002 ...**. Its page has the details (Edit), status
   buttons, assignee, comments, files (screenshots) and the **history** - who raised, assigned,
   edited and moved it, and when. History and comments are never edited or deleted.

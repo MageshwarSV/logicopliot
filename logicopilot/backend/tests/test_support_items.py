@@ -207,3 +207,26 @@ def test_voice_uses_the_chosen_language_and_never_returns_a_hindi_guess(client, 
     assert send().json()["text"] == "BL number missing" and calls == [None, "en"]   # guessed Hindi -> English
     calls.clear()
     assert send(language="hi").json()["text"] == "BL number missing" and calls == [None, "en"]  # only en / ta
+
+
+def test_my_tickets_are_the_ones_assigned_to_me_or_raised_by_me(client, db_session):
+    make_user(db_session, role=SUPPORT, email="mine-a@x.com", full_name="A")
+    b = make_user(db_session, role=DEVELOPER, email="mine-b@x.com", full_name="B")
+    login(client, "mine-a@x.com")
+    raised = client.post(API, json={"title": "A raised, B works on it", "assigned_to_id": b.id}).json()
+    _as(client, "mine-b@x.com")
+    client.post(API, json={"title": "B raised for nobody"})
+    client.post(API, json={"title": "B raised for A"})
+    _as(client, "mine-a@x.com")
+    other = client.post(API, json={"title": "A to self later"}).json()
+    client.post(f"{API}/{other['id']}/status", json={"status": "fixed"})
+
+    mine = client.get(API, params={"assigned": "mine"}).json()
+    titles = {i["title"] for i in mine["items"]}
+    assert titles == {"A raised, B works on it", "A to self later"}
+    assert mine["counts"] == {"open": 1, "in_progress": 0, "fixed": 1} and mine["mine_open"] == 1
+    _as(client, "mine-b@x.com")
+    b_mine = client.get(API, params={"assigned": "mine"}).json()
+    assert {i["title"] for i in b_mine["items"]} == {"A raised, B works on it", "B raised for nobody", "B raised for A"}
+    assert raised["id"] in {i["id"] for i in b_mine["items"]}
+    assert len(client.get(API).json()["items"]) == 4                       # All

@@ -1,5 +1,6 @@
-/** Production Support - Tickets: the list. Tabs Open / In Progress / Fixed /
- *  My items, filters, search; + New opens the chat (type or speak) to raise one. */
+/** Production Support - Tickets: the list. Opens on My tickets (assigned to me or raised by me),
+ *  All tickets next to it; then Open / In Progress / Fixed / All, filters, search; + New opens the
+ *  chat (type or speak) to raise one. */
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ClipboardList, Plus } from "lucide-react";
@@ -14,11 +15,13 @@ import * as api from "../../../api/supportItems";
 import type { ItemList, ItemOptions, SupportItem } from "../../../api/supportItems";
 import { KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
 
-type TabKey = "open" | "in_progress" | "fixed" | "mine" | "all";
+type Scope = "mine" | "all";
+type StatusTab = "open" | "in_progress" | "fixed" | "all";
 
 export function SupportItemsPage() {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<TabKey>("open");
+  const [scope, setScope] = useState<Scope>("mine");
+  const [tab, setTab] = useState<StatusTab>("open");
   const [kind, setKind] = useState("");
   const [priority, setPriority] = useState("");
   const [assigned, setAssigned] = useState("");
@@ -35,18 +38,18 @@ export function SupportItemsPage() {
     setError(null);
     try {
       setData(await api.listItems({
-        status: tab === "mine" || tab === "all" ? undefined : tab,
-        assigned: tab === "mine" ? "me" : assigned || undefined,
+        status: tab === "all" ? undefined : tab,
+        assigned: scope === "mine" ? "mine" : assigned || undefined,
         kind: kind || undefined, priority: priority || undefined,
         tenant_id: customer || undefined, q: search || undefined,
       }));
     } catch (err) {
       setError(errorText(err, "Could not load the list."));
     }
-  }, [tab, kind, priority, assigned, customer, search]);
+  }, [scope, tab, kind, priority, assigned, customer, search]);
   useEffect(() => { load(); }, [load]);
 
-  const rows = tab === "mine" ? (data?.items ?? []).filter((i) => i.status !== "fixed") : (data?.items ?? []);
+  const rows = data?.items ?? [];
   const counts = data?.counts;
   const total = counts ? counts.open + counts.in_progress + counts.fixed : undefined;
 
@@ -77,13 +80,18 @@ export function SupportItemsPage() {
       actions={<Button onClick={() => navigate("/support/items/new")}><Plus className="h-4 w-4" /> New</Button>}>
       <div className="mx-auto max-w-[1400px] space-y-4">
         {error && <Alert>{error}</Alert>}
-        <Tabs value={tab} onChange={(k) => setTab(k as TabKey)} items={[
-          { key: "open", label: "Open", count: counts?.open },
-          { key: "in_progress", label: "In Progress", count: counts?.in_progress },
-          { key: "fixed", label: "Fixed", count: counts?.fixed },
-          { key: "mine", label: "My items", count: data?.mine_open },
-          { key: "all", label: "All", count: total },
-        ]} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs value={scope} onChange={(k) => setScope(k as Scope)} items={[
+            { key: "mine", label: "My tickets", count: data?.mine_open },
+            { key: "all", label: "All tickets" },
+          ]} />
+          <Tabs value={tab} onChange={(k) => setTab(k as StatusTab)} items={[
+            { key: "open", label: "Open", count: counts?.open },
+            { key: "in_progress", label: "In Progress", count: counts?.in_progress },
+            { key: "fixed", label: "Fixed", count: counts?.fixed },
+            { key: "all", label: "All", count: total },
+          ]} />
+        </div>
         <FilterBar onReset={() => { setKind(""); setPriority(""); setAssigned(""); setCustomer(""); setQ(""); setSearch(""); }}>
           <FilterField label="Search" width="w-64">
             <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") setSearch(q.trim()); }}
@@ -103,7 +111,7 @@ export function SupportItemsPage() {
               {(opts?.priorities ?? []).map((p) => <option key={p} value={p}>{api.PRIORITY_LABEL[p]}</option>)}
             </FilterSelect>
           </FilterField>
-          {tab !== "mine" && (
+          {scope === "all" && (
             <FilterField label="Assigned to" width="w-48">
               <FilterSelect value={assigned} onChange={(e) => setAssigned(e.target.value)}>
                 <option value="">Anyone</option>

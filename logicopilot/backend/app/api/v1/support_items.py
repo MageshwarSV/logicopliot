@@ -233,8 +233,9 @@ def list_items(
     assigned: str | None = None, tenant_id: str | None = None, q: str | None = None,
     db: Session = Depends(get_db), user: User = Depends(_people),
 ) -> dict:
-    """Items, newest first, plus counts per status (for the tabs) and how many are open on me.
-    assigned = "me" | "none" | a user id."""
+    """Items, newest first, plus counts per status (for the tabs) and how many of mine are open.
+    assigned = "mine" (assigned to me OR raised by me - the My tickets tab) | "me" (assigned to me)
+    | "none" | a user id."""
     base = db.query(SupportItem)
     if kind:
         base = base.filter(SupportItem.kind == kind)
@@ -242,7 +243,10 @@ def list_items(
         base = base.filter(SupportItem.priority == priority)
     if tenant_id:
         base = base.filter(SupportItem.tenant_id == tenant_id)
-    if assigned == "me":
+    mine_cond = or_(SupportItem.assigned_to_id == user.id, SupportItem.raised_by_id == user.id)
+    if assigned == "mine":
+        base = base.filter(mine_cond)
+    elif assigned == "me":
         base = base.filter(SupportItem.assigned_to_id == user.id)
     elif assigned == "none":
         base = base.filter(SupportItem.assigned_to_id.is_(None))
@@ -263,7 +267,7 @@ def list_items(
     items = rows.order_by(SupportItem.number.desc()).limit(1000).all()
     users, tenants = _names(db, items)
     mine = (db.query(func.count(SupportItem.id))
-            .filter(SupportItem.assigned_to_id == user.id, SupportItem.status != "fixed").scalar() or 0)
+            .filter(mine_cond, SupportItem.status != "fixed").scalar() or 0)
     return {"items": [_row(i, users, tenants) for i in items], "counts": counts, "mine_open": mine}
 
 
