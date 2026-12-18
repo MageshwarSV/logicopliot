@@ -35,9 +35,10 @@ The same data is on the phone through the **Cargora Support app** (see the Suppo
 | Customer View | `/support/customers` | Per customer: jobs this period, submitted, failed, in progress, open problems, last job |
 | User Job Summary | `/support/user-summary` | The Tenant Admin User Job Summary across customers: Customer (default All customers - each user then shows their customer), Operation, Branch (default All branches), Period; Export to Excel. Read-only |
 | Issues & Resolution | `/support/activity` | The support log: notes, customer calls, handled, retries, alerts - and a form to log a call or note |
+| Requirements & Defects | `/support/items` | Axiora's own list of requirements and defects, raised by chat or voice; Open / In Progress / Fixed. Developers see only this page - see [Requirements & Defects](requirements-defects.md) |
 
 Period pickers default to **Today** (also 7 days / this month). Times are shown in IST.
-"Investigate" opens the normal job screen, read-only for Support.
+"Investigate" opens the normal job screen, read-only for Support. **Raise defect** on a failed / delayed job opens the Requirements & Defects chat with the job filled in.
 
 ## How it works
 

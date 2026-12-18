@@ -3,6 +3,7 @@
  *  (a failed ERP entry, or an extraction that did not finish); Mark handled with a note. */
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { ClipboardList } from "lucide-react";
 import axios from "axios";
 import * as supportApi from "../../api/support";
 import type { IssueTab, SupportIssue, SupportIssues } from "../../api/support";
@@ -172,6 +173,11 @@ export function IssuesTable({
                       <Link to={`/jobs/${r.job_id}`}
                         className={`${btn} border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800`}>
                         <EyeIcon className="h-3.5 w-3.5" />Investigate
+                      </Link>
+                      <Link to={`/support/items/new?job=${encodeURIComponent(r.reference)}&text=${encodeURIComponent(`${r.client}: ${r.stage} - ${r.reason || ""}`.slice(0, 400))}`}
+                        title="Raise a defect for this job in Requirements & Defects"
+                        className={`${btn} border border-slate-200 text-slate-700 hover:bg-slate-50`}>
+                        <ClipboardList className="h-3.5 w-3.5" />Raise defect
                       </Link>
                     </div>
                   </td>

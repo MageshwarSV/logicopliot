@@ -1,0 +1,574 @@
+"""Production Support - Requirements & Defects (2026-12-18).
+
+Axiora's own list of Requirements and Defects, inside Production Support instead of a separate
+tracker. Support, developers (role `developer`, this list only) and the Super Admin use it.
+
+  * Three statuses only: Open -> In Progress -> Fixed. Moving back (Fixed -> Open / In Progress,
+    In Progress -> Open) needs a reason, kept in the history.
+  * Raising one is a chat: the person types or speaks (Tamil / English / mixed, voice turned to
+    text by OpenAI), the AI asks at most three short questions and writes a draft card
+    (/chat). NOTHING is saved until the person presses Save (POST ""). The AI never changes a
+    status, closes or deletes anything. The plain form posts to the same endpoint.
+  * The job number the person names is looked up in Cargora and its customer and last ERP
+    error are added; similar open items are shown so a duplicate becomes a comment instead.
+  * Every change writes a SupportItemNote (comment / created / status / assigned / edited),
+    which is never edited or deleted.
+
+AI cost: when SUPPORT_AI_OPENAI_API_KEY is set (a key of its own OpenAI project) chat and voice
+use it, so the cost shows as its own line on the API Cost screen; otherwise the main key.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.deps import get_db, require_role
+from app.models.job import Job
+from app.models.support_item import KINDS, PRIORITIES, STATUSES, SupportItem, SupportItemFile, SupportItemNote
+from app.models.tenant import Tenant
+from app.models.user import DEVELOPER, SUPER_ADMIN, SUPPORT, User
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/support/items", tags=["support-items"])
+
+_people = require_role(SUPPORT, DEVELOPER, SUPER_ADMIN)
+
+MAX_FILE_BYTES = 15 * 1024 * 1024
+MAX_VOICE_BYTES = 25 * 1024 * 1024        # OpenAI's own limit per recording
+MAX_QUESTIONS = 3                          # the AI asks at most this many, then drafts anyway
+MODULES = ("Mail intake", "Extraction", "Job screen", "ERP entry", "Checklist", "Billing", "Reports",
+           "Skills", "Tracking", "Mobile app", "Login & users", "Other")
+STATUS_LABEL = {"open": "Open", "in_progress": "In Progress", "fixed": "Fixed"}
+_ORDER = {s: i for i, s in enumerate(STATUSES)}
+
+
+# ------------------------------------------------------------------------------------ schemas
+class ItemIn(BaseModel):
+    kind: str = "defect"
+    title: str = Field(min_length=3, max_length=300)
+    details: str = ""
+    product: str = "Cargora"
+    module: str = ""
+    priority: str = "medium"
+    tenant_id: str | None = None
+    job_ref: str = ""
+    assigned_to_id: str | None = None
+    due_date: date | None = None
+    source: str = "form"
+    original_text: str = ""
+
+
+class ItemPatch(BaseModel):
+    kind: str | None = None
+    title: str | None = Field(default=None, min_length=3, max_length=300)
+    details: str | None = None
+    product: str | None = None
+    module: str | None = None
+    priority: str | None = None
+    tenant_id: str | None = None
+    job_ref: str | None = None
+    assigned_to_id: str | None = None
+    due_date: date | None = None
+    # Which of the optional fields above were sent as null on purpose (to clear them).
+    clear: list[str] = []
+
+
+class StatusIn(BaseModel):
+    status: str
+    comment: str = ""
+
+
+class CommentIn(BaseModel):
+    text: str = Field(min_length=1, max_length=10000)
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatIn(BaseModel):
+    messages: list[ChatMessage]
+
+
+# ------------------------------------------------------------------------------------ helpers
+def _key(number: int) -> str:
+    return f"RD-{number:04d}"
+
+
+def _name(user: User) -> str:
+    return (user.full_name or user.email or "").strip()
+
+
+def _check(value: str, allowed: tuple, what: str) -> str:
+    v = (value or "").strip().lower()
+    if v not in allowed:
+        raise HTTPException(status_code=422, detail=f"{what} must be one of: {', '.join(allowed)}")
+    return v
+
+
+def _assignable(db: Session) -> list[User]:
+    return (db.query(User).filter(User.role.in_((SUPPORT, DEVELOPER, SUPER_ADMIN)), User.is_active.is_(True))
+            .order_by(User.full_name).all())
+
+
+def _assignee(db: Session, user_id: str | None) -> str | None:
+    if not user_id:
+        return None
+    u = db.get(User, user_id)
+    if u is None or not u.is_active or u.role not in (SUPPORT, DEVELOPER, SUPER_ADMIN):
+        raise HTTPException(status_code=422, detail="Assign to a support person or a developer.")
+    return u.id
+
+
+def _find_job(db: Session, ref: str, tenant_id: str | None = None) -> Job | None:
+    ref = (ref or "").strip()
+    if not ref:
+        return None
+    q = db.query(Job).filter(func.upper(Job.reference) == ref.upper())
+    if tenant_id:
+        q = q.filter(Job.tenant_id == tenant_id)
+    return q.order_by(Job.created_at.desc()).first()
+
+
+def _note(db: Session, item: SupportItem, user: User, kind: str, text: str = "",
+          from_status: str | None = None, to_status: str | None = None) -> None:
+    db.add(SupportItemNote(item_id=item.id, kind=kind, text=text, from_status=from_status, to_status=to_status,
+                           user_id=user.id, user_name=_name(user)))
+
+
+def _names(db: Session, items: list[SupportItem]) -> tuple[dict, dict]:
+    uids = {i.assigned_to_id for i in items if i.assigned_to_id}
+    tids = {i.tenant_id for i in items if i.tenant_id}
+    users = {u.id: _name(u) for u in db.query(User).filter(User.id.in_(uids)).all()} if uids else {}
+    tenants = {t.id: t.name for t in db.query(Tenant).filter(Tenant.id.in_(tids)).all()} if tids else {}
+    return users, tenants
+
+
+def _row(i: SupportItem, users: dict, tenants: dict) -> dict:
+    return {
+        "id": i.id, "key": _key(i.number), "number": i.number, "kind": i.kind, "title": i.title,
+        "details": i.details, "product": i.product, "module": i.module, "priority": i.priority,
+        "status": i.status, "tenant_id": i.tenant_id, "customer": tenants.get(i.tenant_id, "") if i.tenant_id else "",
+        "job_id": i.job_id, "job_ref": i.job_ref, "assigned_to_id": i.assigned_to_id,
+        "assigned_to": users.get(i.assigned_to_id, "") if i.assigned_to_id else "",
+        "raised_by": i.raised_by_name, "due_date": i.due_date.isoformat() if i.due_date else None,
+        "source": i.source, "created_at": i.created_at.isoformat(), "updated_at": i.updated_at.isoformat(),
+        "fixed_at": i.fixed_at.isoformat() if i.fixed_at else None,
+    }
+
+
+def _get(db: Session, item_id: str) -> SupportItem:
+    item = db.get(SupportItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return item
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]{3,}", (text or "").lower())
+            if w not in {"the", "and", "for", "not", "with", "this", "that", "from", "are", "was", "job", "jobs"}}
+
+
+def _similar(db: Session, title: str, details: str = "", job_ref: str = "", limit: int = 3) -> list[dict]:
+    """Open / In Progress items that look like the same thing: same job, or most title words shared."""
+    want = _words(title) | _words(details)
+    out = []
+    for i in db.query(SupportItem).filter(SupportItem.status != "fixed").all():
+        same_job = bool(job_ref) and (i.job_ref or "").upper() == job_ref.upper()
+        have = _words(i.title)
+        score = len(want & have) / max(1, len(have))
+        if same_job or (len(have) >= 2 and score >= 0.6):
+            out.append((1.0 if same_job else score, i))
+    out.sort(key=lambda x: -x[0])
+    return [{"id": i.id, "key": _key(i.number), "title": i.title, "status": i.status} for _s, i in out[:limit]]
+
+
+def _files_dir() -> Path:
+    p = Path(get_settings().uploads_dir) / "support_items"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _ai_client(timeout: float):
+    """(client or None). None = use the shared pool (create_chat_completion_with_retry picks)."""
+    key = os.getenv("SUPPORT_AI_OPENAI_API_KEY", "").strip()
+    if not key:
+        return None
+    from openai import OpenAI
+
+    return OpenAI(api_key=key, timeout=timeout)
+
+
+# ------------------------------------------------------------------------------------ list
+@router.get("")
+def list_items(
+    status: str | None = None, kind: str | None = None, priority: str | None = None,
+    assigned: str | None = None, tenant_id: str | None = None, q: str | None = None,
+    db: Session = Depends(get_db), user: User = Depends(_people),
+) -> dict:
+    """Items, newest first, plus counts per status (for the tabs) and how many are open on me.
+    assigned = "me" | "none" | a user id."""
+    base = db.query(SupportItem)
+    if kind:
+        base = base.filter(SupportItem.kind == kind)
+    if priority:
+        base = base.filter(SupportItem.priority == priority)
+    if tenant_id:
+        base = base.filter(SupportItem.tenant_id == tenant_id)
+    if assigned == "me":
+        base = base.filter(SupportItem.assigned_to_id == user.id)
+    elif assigned == "none":
+        base = base.filter(SupportItem.assigned_to_id.is_(None))
+    elif assigned:
+        base = base.filter(SupportItem.assigned_to_id == assigned)
+    if q and q.strip():
+        term = q.strip()
+        num = re.sub(r"(?i)^rd-?", "", term)
+        like = f"%{term}%"
+        cond = [SupportItem.title.ilike(like), SupportItem.details.ilike(like), SupportItem.job_ref.ilike(like)]
+        if num.isdigit():
+            cond.append(SupportItem.number == int(num))
+        base = base.filter(or_(*cond))
+    counts = {s: 0 for s in STATUSES}
+    for s, n in base.with_entities(SupportItem.status, func.count(SupportItem.id)).group_by(SupportItem.status).all():
+        counts[s] = n
+    rows = base.filter(SupportItem.status == status) if status else base
+    items = rows.order_by(SupportItem.number.desc()).limit(1000).all()
+    users, tenants = _names(db, items)
+    mine = (db.query(func.count(SupportItem.id))
+            .filter(SupportItem.assigned_to_id == user.id, SupportItem.status != "fixed").scalar() or 0)
+    return {"items": [_row(i, users, tenants) for i in items], "counts": counts, "mine_open": mine}
+
+
+@router.get("/options")
+def options(db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    """What the form and filters offer: people to assign, customers, modules, priorities."""
+    return {
+        "people": [{"id": u.id, "name": _name(u), "role": u.role} for u in _assignable(db)],
+        "customers": [{"id": t.id, "name": t.name} for t in db.query(Tenant).order_by(Tenant.name).all()],
+        "modules": list(MODULES), "priorities": list(PRIORITIES), "kinds": list(KINDS),
+        "statuses": [{"key": s, "label": STATUS_LABEL[s]} for s in STATUSES],
+        "me": user.id,
+    }
+
+
+# ------------------------------------------------------------------------------------ create
+@router.post("", status_code=201)
+def create_item(payload: ItemIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    kind = _check(payload.kind, KINDS, "Type")
+    priority = _check(payload.priority, PRIORITIES, "Priority")
+    tenant_id = payload.tenant_id or None
+    if tenant_id and db.get(Tenant, tenant_id) is None:
+        raise HTTPException(status_code=422, detail="Unknown customer")
+    job = _find_job(db, payload.job_ref, tenant_id)
+    if job is not None and not tenant_id:
+        tenant_id = job.tenant_id
+    # Numbers are handed out under a row lock on the highest one, so two saves never share one.
+    last = db.query(SupportItem).order_by(SupportItem.number.desc()).with_for_update().first()
+    item = SupportItem(
+        number=(last.number if last else 0) + 1, kind=kind, title=payload.title.strip(),
+        details=payload.details.strip(), product=(payload.product or "Cargora").strip()[:100],
+        module=(payload.module or "").strip()[:100], priority=priority, status="open",
+        tenant_id=tenant_id, job_id=job.id if job else None, job_ref=(payload.job_ref or "").strip()[:255],
+        assigned_to_id=_assignee(db, payload.assigned_to_id), raised_by_id=user.id, raised_by_name=_name(user),
+        due_date=payload.due_date, source=payload.source if payload.source in ("chat", "form") else "form",
+        original_text=payload.original_text.strip(),
+    )
+    db.add(item)
+    db.flush()
+    _note(db, item, user, "created", f"Raised by {'chat' if item.source == 'chat' else 'form'}")
+    db.commit()
+    logger.info("support items: %s raised %s (%s)", user.email, _key(item.number), kind)
+    users, tenants = _names(db, [item])
+    return _row(item, users, tenants)
+
+
+# ------------------------------------------------------------------------------------ detail
+@router.get("/{item_id}")
+def get_item(item_id: str, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    item = _get(db, item_id)
+    users, tenants = _names(db, [item])
+    out = _row(item, users, tenants)
+    out["original_text"] = item.original_text
+    out["notes"] = [{
+        "id": n.id, "kind": n.kind, "text": n.text, "from_status": n.from_status, "to_status": n.to_status,
+        "user_name": n.user_name, "created_at": n.created_at.isoformat(),
+    } for n in db.query(SupportItemNote).filter(SupportItemNote.item_id == item.id)
+        .order_by(SupportItemNote.created_at, SupportItemNote.id).all()]
+    out["files"] = [{
+        "id": f.id, "file_name": f.file_name, "content_type": f.content_type, "size": f.size,
+        "user_name": f.user_name, "created_at": f.created_at.isoformat(),
+    } for f in db.query(SupportItemFile).filter(SupportItemFile.item_id == item.id)
+        .order_by(SupportItemFile.created_at).all()]
+    job = db.get(Job, item.job_id) if item.job_id else None
+    out["job"] = ({"id": job.id, "reference": job.reference, "status": job.status,
+                   "erp_reason": job.erp_reason or ""} if job else None)
+    return out
+
+
+@router.patch("/{item_id}")
+def update_item(item_id: str, payload: ItemPatch, db: Session = Depends(get_db),
+                user: User = Depends(_people)) -> dict:
+    item = _get(db, item_id)
+    changed: list[str] = []
+    sent = payload.model_dump(exclude_unset=True)
+    if "kind" in sent and payload.kind:
+        v = _check(payload.kind, KINDS, "Type")
+        if v != item.kind:
+            item.kind = v; changed.append(f"type → {v}")
+    if "priority" in sent and payload.priority:
+        v = _check(payload.priority, PRIORITIES, "Priority")
+        if v != item.priority:
+            item.priority = v; changed.append(f"priority → {v}")
+    for field in ("title", "details", "product", "module"):
+        if field in sent and getattr(payload, field) is not None:
+            v = getattr(payload, field).strip()
+            if v != getattr(item, field):
+                setattr(item, field, v); changed.append(field)
+    if "tenant_id" in sent or "tenant_id" in payload.clear:
+        v = payload.tenant_id or None
+        if v and db.get(Tenant, v) is None:
+            raise HTTPException(status_code=422, detail="Unknown customer")
+        if v != item.tenant_id:
+            item.tenant_id = v; changed.append("customer")
+    if "job_ref" in sent and payload.job_ref is not None:
+        v = payload.job_ref.strip()
+        if v != item.job_ref:
+            job = _find_job(db, v, item.tenant_id)
+            item.job_ref, item.job_id = v, job.id if job else None
+            if job and not item.tenant_id:
+                item.tenant_id = job.tenant_id
+            changed.append("job")
+    if "due_date" in sent or "due_date" in payload.clear:
+        if payload.due_date != item.due_date:
+            item.due_date = payload.due_date; changed.append("due date")
+    if "assigned_to_id" in sent or "assigned_to_id" in payload.clear:
+        v = _assignee(db, payload.assigned_to_id)
+        if v != item.assigned_to_id:
+            item.assigned_to_id = v
+            who = _name(db.get(User, v)) if v else "nobody"
+            _note(db, item, user, "assigned", f"Assigned to {who}")
+    if changed:
+        _note(db, item, user, "edited", "Changed " + ", ".join(changed))
+    item.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return get_item(item.id, db, user)
+
+
+@router.post("/{item_id}/status")
+def set_status(item_id: str, payload: StatusIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    item = _get(db, item_id)
+    new = _check(payload.status, STATUSES, "Status")
+    if new == item.status:
+        return get_item(item.id, db, user)
+    back = _ORDER[new] < _ORDER[item.status]
+    comment = payload.comment.strip()
+    if back and not comment:
+        raise HTTPException(status_code=422, detail="Say why it is moving back (for example: still happening on JOB-1234).")
+    old = item.status
+    item.status = new
+    item.fixed_at = datetime.now(timezone.utc) if new == "fixed" else None
+    if new == "in_progress" and not item.assigned_to_id and user.role in (DEVELOPER, SUPPORT, SUPER_ADMIN):
+        item.assigned_to_id = user.id          # starting work on an unassigned item takes it
+    item.updated_at = datetime.now(timezone.utc)
+    _note(db, item, user, "status", comment, from_status=old, to_status=new)
+    db.commit()
+    return get_item(item.id, db, user)
+
+
+@router.post("/{item_id}/comments")
+def add_comment(item_id: str, payload: CommentIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    item = _get(db, item_id)
+    _note(db, item, user, "comment", payload.text.strip())
+    item.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return get_item(item.id, db, user)
+
+
+@router.post("/{item_id}/files")
+async def add_file(item_id: str, file: UploadFile = File(...), db: Session = Depends(get_db),
+                   user: User = Depends(_people)) -> dict:
+    item = _get(db, item_id)
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="The file is empty.")
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="The file is larger than 15 MB.")
+    name = Path(file.filename or "file").name[:200] or "file"
+    path = _files_dir() / f"{uuid.uuid4().hex}{Path(name).suffix[:10]}"
+    path.write_bytes(data)
+    db.add(SupportItemFile(item_id=item.id, file_name=name, path=str(path),
+                           content_type=(file.content_type or "").split(";")[0][:100], size=len(data),
+                           user_id=user.id, user_name=_name(user)))
+    item.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return get_item(item.id, db, user)
+
+
+@router.get("/files/{file_id}")
+def get_file(file_id: str, db: Session = Depends(get_db), user: User = Depends(_people)) -> FileResponse:
+    f = db.get(SupportItemFile, file_id)
+    if f is None or not Path(f.path).is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(f.path, filename=f.file_name, media_type=f.content_type or "application/octet-stream")
+
+
+# ------------------------------------------------------------------------------------ chat + voice
+@router.post("/chat/voice")
+async def chat_voice(file: UploadFile = File(...), user: User = Depends(_people)) -> dict:
+    """A voice note -> text (OpenAI transcription; Tamil and English mixed is fine). The
+    recording is not kept - only the text goes into the chat."""
+    from app.core import skill_library as sl
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="The recording is empty. Record again.")
+    if len(data) > MAX_VOICE_BYTES:
+        raise HTTPException(status_code=400, detail="The recording is too long. Keep it under about 10 minutes.")
+    ctype = (file.content_type or "audio/webm").split(";")[0].strip()
+    ext = {"audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/ogg": ".ogg", "audio/mpeg": ".mp3",
+           "audio/wav": ".wav"}.get(ctype, ".webm")
+    try:
+        client = _ai_client(120)
+        if client is not None:
+            resp = client.audio.transcriptions.create(
+                model=os.getenv("SKILL_TRANSCRIBE_MODEL", "whisper-1"),
+                file=(f"note{ext}", data, ctype), prompt=_TRANSCRIBE_HINT)
+            text = (getattr(resp, "text", "") or "").strip()
+        else:
+            text = sl.transcribe(data, f"note{ext}", ctype)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("support items: voice to text failed for %s", user.email, exc_info=True)
+        raise HTTPException(status_code=502, detail=f"Could not turn the recording into text ({exc}). Type it instead, or try again.")
+    return {"text": text}
+
+
+_TRANSCRIBE_HINT = ("Software support for Cargora, Tamil and English mixed. Terms: Cargora, job, JOB, ERP, "
+                    "Live IMPEX, extraction, mail intake, checklist, BL, HBL, AWB, invoice, packing list, "
+                    "operator, gate keeper, Production Support, defect, requirement, SIT, production.")
+
+
+def _system_prompt(db: Session) -> str:
+    customers = ", ".join(t.name for t in db.query(Tenant).order_by(Tenant.name).all()) or "(none)"
+    people = ", ".join(_name(u) for u in _assignable(db)) or "(none)"
+    return (
+        "You help Axiora's support team and developers raise ONE item for their Requirements & "
+        "Defects list. Axiora's main product is Cargora: it reads shipping/customs documents that "
+        "arrive by email, fills a job, and enters it into the customer's ERP (Live IMPEX). Other "
+        "products: TrackContainer, iClinicalAI, MeetingClosure.\n"
+        "The person writes or speaks in English, Tamil or a mix (voice turned to text, so expect "
+        "spelling mistakes). Always write the draft in clear, simple English.\n\n"
+        "Decide:\n"
+        "- kind: 'defect' = something that should work is broken or wrong; 'requirement' = a new "
+        "feature or a change to how it works. If you cannot tell, ask.\n"
+        "- priority: 'blocker' = a customer's work has stopped; 'critical' = many jobs or a whole "
+        "customer affected; 'high' = the person says urgent, or it keeps happening; 'medium' = "
+        "default; 'low' = cosmetic / wording.\n"
+        f"- module: one of {', '.join(MODULES)}.\n"
+        f"- customer: one of these names if mentioned, else empty: {customers}.\n"
+        "- job_ref: a job number like JOB-1A2B3C if mentioned (upper case), else empty.\n"
+        f"- assign_to: one of these people only if the person asks to assign, else empty: {people}.\n"
+        "- title: at most 90 characters, says what is wrong or wanted.\n"
+        "- details: for a defect use the lines 'What happened:', 'Expected:', 'Where:' and "
+        "'Steps:' when known; for a requirement 'What is needed:' and 'Why:'. Never invent facts "
+        "that were not said - leave a line out instead.\n\n"
+        "Ask a question ONLY when the item would be unclear without it (kind unclear, or what "
+        "actually goes wrong unclear). One short question at a time, in simple English. Never ask "
+        f"more than {MAX_QUESTIONS} questions in the whole chat. If the person asks for a change "
+        "to the draft (for example 'make it critical' or 'assign to Divya'), apply it.\n\n"
+        "Reply ONLY with JSON: {\"reply\": <short message shown to the person: the question, or "
+        "'Here is the draft. Press Save, or tell me what to change.'>, \"ready\": <true when no "
+        "question is pending>, \"draft\": {\"kind\", \"title\", \"details\", \"priority\", \"module\", "
+        "\"customer\", \"job_ref\", \"assign_to\"}}. Always fill the draft with your best version so far."
+    )
+
+
+@router.post("/chat")
+def chat(payload: ChatIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    """One turn of the raise-an-item chat. Returns the AI's reply, a draft card (customer, job,
+    assignee matched to real records) and similar open items. Saves nothing."""
+    from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
+
+    msgs = [m for m in payload.messages if m.role in ("user", "assistant") and m.content.strip()][-20:]
+    if not msgs or msgs[-1].role != "user":
+        raise HTTPException(status_code=422, detail="Say or type what the item is about.")
+    asked = sum(1 for m in msgs if m.role == "assistant" and m.content.strip().endswith("?"))
+    settings = get_settings()
+    if not settings.openai_api_key and not os.getenv("SUPPORT_AI_OPENAI_API_KEY"):
+        raise HTTPException(status_code=503, detail="The AI is not set up. Use the form instead.")
+    system = _system_prompt(db)
+    if asked >= MAX_QUESTIONS:
+        system += "\nYou have already asked enough questions: do not ask more, give the draft now with ready=true."
+    model = settings.openai_model
+    try:
+        resp = create_chat_completion_with_retry(
+            client=_ai_client(60), timeout=60, model=model,
+            response_format={"type": "json_object"},
+            messages=[{"role": "system", "content": system}] + [{"role": m.role, "content": m.content} for m in msgs],
+            **reasoning_safe_chat_params(model, temperature=0.2, max_tokens=900),
+        )
+        out = json.loads(resp.choices[0].message.content or "{}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("support items: chat failed for %s", user.email, exc_info=True)
+        raise HTTPException(status_code=502, detail=f"The AI could not answer ({str(exc)[:120]}). Try again, or use the form.")
+
+    d = out.get("draft") or {}
+    kind = str(d.get("kind") or "").lower()
+    priority = str(d.get("priority") or "").lower()
+    module = str(d.get("module") or "")
+    draft = {
+        "kind": kind if kind in KINDS else "defect",
+        "title": str(d.get("title") or "").strip()[:300],
+        "details": str(d.get("details") or "").strip(),
+        "priority": priority if priority in PRIORITIES else "medium",
+        "module": module if module in MODULES else "",
+        "product": "Cargora", "tenant_id": None, "customer": "", "job_ref": "", "job": None,
+        "assigned_to_id": None, "assigned_to": "",
+    }
+    cust = str(d.get("customer") or "").strip().lower()
+    if cust:
+        for t in db.query(Tenant).all():
+            if t.name.lower() == cust or cust in t.name.lower():
+                draft["tenant_id"], draft["customer"] = t.id, t.name
+                break
+    ref = str(d.get("job_ref") or "").strip().upper()
+    if ref:
+        draft["job_ref"] = ref
+        job = _find_job(db, ref, draft["tenant_id"])
+        if job is not None:
+            t = db.get(Tenant, job.tenant_id)
+            draft["job"] = {"id": job.id, "reference": job.reference, "status": job.status,
+                            "erp_reason": job.erp_reason or "", "found": True}
+            if not draft["tenant_id"] and t is not None:
+                draft["tenant_id"], draft["customer"] = t.id, t.name
+            if job.erp_reason and "ERP error:" not in draft["details"]:
+                draft["details"] = (draft["details"] + f"\n\nERP error on {job.reference}: {job.erp_reason}").strip()
+        else:
+            draft["job"] = {"reference": ref, "found": False}
+    who = str(d.get("assign_to") or "").strip().lower()
+    if who:
+        for u in _assignable(db):
+            if who in _name(u).lower():
+                draft["assigned_to_id"], draft["assigned_to"] = u.id, _name(u)
+                break
+    ready = bool(out.get("ready")) or asked >= MAX_QUESTIONS
+    return {
+        "reply": str(out.get("reply") or "").strip() or "Here is the draft. Press Save, or tell me what to change.",
+        "ready": ready, "draft": draft,
+        "similar": _similar(db, draft["title"], draft["details"], draft["job_ref"]) if draft["title"] else [],
+    }

@@ -1,0 +1,150 @@
+"""2026-12-18: Requirements & Defects in Production Support - a developer login sees this list
+and no customer data; three statuses, moving back needs a reason; the chat drafts but never
+saves, matches the job / customer / person to real records and warns about a similar item."""
+import json
+from types import SimpleNamespace
+
+from app.models.job import Job
+from app.models.template_group import TemplateGroup
+from app.models.user import DEVELOPER, SUPER_ADMIN, SUPPORT
+from tests.conftest import login, make_tenant, make_user
+
+API = "/api/v1/support/items"
+
+
+def _as(client, email, password=None):
+    client.post("/api/v1/auth/logout")
+    login(client, email, **({"password": password} if password else {}))
+
+
+def _job(db, tenant, ref="JOB-AB12CD", erp_reason="IEC code not found"):
+    group = TemplateGroup(tenant_id=tenant.id, name="Sea Import", status="approved", mode="Sea Import")
+    db.add(group)
+    db.commit()
+    job = Job(tenant_id=tenant.id, group_id=group.id, reference=ref, status="extracted", erp_reason=erp_reason)
+    db.add(job)
+    db.commit()
+    return job
+
+
+def test_super_admin_creates_a_developer_login_that_sees_only_this_list(client, db_session):
+    make_user(db_session, role=SUPER_ADMIN, email="sa-dev@x.com")
+    login(client, "sa-dev@x.com")
+    r = client.post("/api/v1/users", json={"email": "divya@axioralabs.ai", "password": "Passw0rd!x",
+                                           "full_name": "Divya", "role": "developer"})
+    assert r.status_code == 201, r.text
+    assert r.json()["tenant_id"] is None
+    _as(client, "divya@axioralabs.ai", "Passw0rd!x")
+    assert client.get(API).status_code == 200
+    for path in ("/api/v1/jobs", "/api/v1/users", "/api/v1/tenants", "/api/v1/support/overview",
+                 "/api/v1/support/issues"):
+        assert client.get(path).status_code in (403, 404), path
+
+
+def test_raise_assign_and_three_statuses_with_a_reason_to_move_back(client, db_session):
+    tenant = make_tenant(db_session, name="4S Logistics")
+    job = _job(db_session, tenant)
+    make_user(db_session, role=SUPPORT, email="desk@x.com", full_name="Support Desk")
+    dev = make_user(db_session, role=DEVELOPER, email="mage@x.com", full_name="Mageshwar")
+    login(client, "desk@x.com")
+
+    r = client.post(API, json={"kind": "defect", "title": "BL number not filled in ERP", "priority": "high",
+                               "job_ref": "job-ab12cd", "assigned_to_id": dev.id})
+    assert r.status_code == 201, r.text
+    item = r.json()
+    assert item["key"] == "RD-0001" and item["status"] == "open"
+    assert item["job_id"] == job.id and item["customer"] == "4S Logistics"      # job found, customer from it
+    assert item["assigned_to"] == "Mageshwar" and item["raised_by"] == "Support Desk"
+    assert client.post(API, json={"title": "Second one"}).json()["key"] == "RD-0002"
+    assert client.post(API, json={"title": "Bad", "priority": "urgent"}).status_code == 422
+
+    _as(client, "mage@x.com")
+    lst = client.get(API, params={"assigned": "me"}).json()
+    assert [i["key"] for i in lst["items"]] == ["RD-0001"] and lst["mine_open"] == 1
+    assert client.post(f"{API}/{item['id']}/status", json={"status": "in_progress"}).json()["status"] == "in_progress"
+    done = client.post(f"{API}/{item['id']}/status", json={"status": "fixed"}).json()
+    assert done["status"] == "fixed" and done["fixed_at"]
+
+    _as(client, "desk@x.com")
+    assert client.post(f"{API}/{item['id']}/status", json={"status": "open"}).status_code == 422   # needs a reason
+    back = client.post(f"{API}/{item['id']}/status", json={"status": "open", "comment": "Still on JOB-AB12CD"}).json()
+    assert back["status"] == "open" and back["fixed_at"] is None
+    history = [(n["kind"], n["from_status"], n["to_status"]) for n in back["notes"]]
+    assert ("status", "fixed", "open") in history and history[0][0] == "created"
+    counts = client.get(API).json()["counts"]
+    assert counts == {"open": 2, "in_progress": 0, "fixed": 0}
+
+
+def test_comment_edit_and_attach_a_screenshot(client, db_session):
+    make_user(db_session, role=DEVELOPER, email="ash@x.com", full_name="Ashraf")
+    login(client, "ash@x.com")
+    item = client.post(API, json={"kind": "requirement", "title": "Export the DSR as Excel"}).json()
+    out = client.post(f"{API}/{item['id']}/comments", json={"text": "Needed by Friday"}).json()
+    assert out["notes"][-1]["text"] == "Needed by Friday"
+    out = client.patch(f"{API}/{item['id']}", json={"priority": "critical", "module": "Reports"}).json()
+    assert out["priority"] == "critical" and out["module"] == "Reports"
+    assert "priority" in out["notes"][-1]["text"]
+    out = client.post(f"{API}/{item['id']}/files", files={"file": ("shot.png", b"\x89PNG data", "image/png")}).json()
+    f = out["files"][0]
+    assert f["file_name"] == "shot.png"
+    assert client.get(f"{API}/files/{f['id']}").content == b"\x89PNG data"
+
+
+def test_chat_drafts_without_saving_and_matches_job_customer_person_and_similar(client, db_session, monkeypatch):
+    tenant = make_tenant(db_session, name="4S Logistics")
+    _job(db_session, tenant, ref="JOB-77AA11", erp_reason="Port code invalid")
+    make_user(db_session, role=DEVELOPER, email="divya@x.com", full_name="Divya")
+    make_user(db_session, role=SUPPORT, email="desk2@x.com", full_name="Desk")
+    login(client, "desk2@x.com")
+    client.post(API, json={"title": "Port code invalid in ERP entry", "job_ref": "JOB-77AA11"})
+
+    seen = {}
+
+    def fake(client=None, timeout=30, tenant_id=None, **kw):
+        seen["messages"] = kw["messages"]
+        body = {"reply": "Here is the draft.", "ready": True, "draft": {
+            "kind": "defect", "title": "Port code invalid in ERP entry", "details": "What happened: ERP refused",
+            "priority": "high", "module": "ERP entry", "customer": "", "job_ref": "job-77aa11", "assign_to": "divya"}}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(body)))])
+
+    monkeypatch.setenv("SUPPORT_AI_OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr("app.api.v1.support_items._ai_client", lambda timeout: None)
+    monkeypatch.setattr("app.core.llm.create_chat_completion_with_retry", fake)
+    r = client.post(f"{API}/chat", json={"messages": [
+        {"role": "user", "content": "4S la JOB-77AA11 port code ERP la error, Divya ku assign pannunga"}]})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    d = out["draft"]
+    assert d["job"]["found"] and d["job_ref"] == "JOB-77AA11" and d["customer"] == "4S Logistics"
+    assert d["assigned_to"] == "Divya" and "Port code invalid" in d["details"]          # job's ERP error added
+    assert [s["key"] for s in out["similar"]] == ["RD-0001"]                             # same job, still open
+    assert "Tamil" in seen["messages"][0]["content"]
+    assert client.get(API).json()["counts"]["open"] == 1                                 # nothing saved by chat
+
+
+def test_chat_stops_asking_after_three_questions(client, db_session, monkeypatch):
+    make_user(db_session, role=SUPPORT, email="desk3@x.com")
+    login(client, "desk3@x.com")
+    seen = {}
+
+    def fake(client=None, timeout=30, tenant_id=None, **kw):
+        seen["system"] = kw["messages"][0]["content"]
+        body = {"reply": "Which screen?", "ready": False, "draft": {"kind": "defect", "title": "Something"}}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(body)))])
+
+    monkeypatch.setenv("SUPPORT_AI_OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr("app.api.v1.support_items._ai_client", lambda timeout: None)
+    monkeypatch.setattr("app.core.llm.create_chat_completion_with_retry", fake)
+    msgs = []
+    for q in ("Defect or requirement?", "Which job?", "What did you expect?"):
+        msgs += [{"role": "user", "content": "it is broken"}, {"role": "assistant", "content": q}]
+    out = client.post(f"{API}/chat", json={"messages": msgs + [{"role": "user", "content": "no idea"}]}).json()
+    assert out["ready"] is True and "do not ask more" in seen["system"]
+
+
+def test_customers_cannot_open_the_list(client, db_session):
+    tenant = make_tenant(db_session, name="Cust")
+    make_user(db_session, role="tenant_admin", tenant=tenant, email="ta@cust.com")
+    login(client, "ta@cust.com")
+    assert client.get(API).status_code == 403
+    assert client.post(API, json={"title": "Hello there"}).status_code == 403

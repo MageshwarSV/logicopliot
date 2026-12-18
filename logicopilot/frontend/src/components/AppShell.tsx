@@ -415,6 +415,8 @@ export function AppShell({
               ? "/support"
             : user?.role === "sales"
               ? "/sales"
+            : user?.role === "developer"
+              ? "/support/items"
             : user?.role === "admin" || user?.role === "gk2"
               ? "/jobs"
               : "/operator";
@@ -791,12 +793,25 @@ export function AppShell({
                   { to: "/support/user-summary", label: "User Job Summary", Icon: ChartBarIcon },
                   { to: "/support/coverage", label: "Productivity & Growth", Icon: ChartBarIcon },
                   { to: "/support/activity", label: "Issues & Resolution", Icon: CheckBadgeIcon },
+                  { to: "/support/items", label: "Requirements & Defects", Icon: ClipboardList },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>
                     <Icon className="h-4 w-4 shrink-0" />
                     {label}
                   </Link>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {user?.role === "developer" && (
+            <div className="mt-8">
+              <h3 className={groupHead}>Production Support</h3>
+              <div className="mt-2 space-y-1">
+                <Link to="/support/items" className={navClass("/support/items")}>
+                  <ClipboardList className="h-4 w-4 shrink-0" />
+                  Requirements & Defects
+                </Link>
               </div>
             </div>
           )}

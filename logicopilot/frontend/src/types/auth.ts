@@ -13,7 +13,9 @@ export type Role =
   // on a failed job. Lands on /support.
   | "support"
   // Sales: Axiora's own sales team - the sales portal (/sales) only, no customer data.
-  | "sales";
+  | "sales"
+  // Developer: Axiora's own developers - Requirements & Defects (/support/items) only.
+  | "developer";
 
 export interface User {
   id: string;
