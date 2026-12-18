@@ -2,12 +2,11 @@
  *  marked handled, retries and alerts - and a form to log a call or a note. */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import { CheckBadgeIcon, PencilIcon } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
 import type { SupportActivity } from "../../api/support";
-import { ActivityList, Pager, SectionCard, usePaged } from "./supportUi";
+import { ActivityList, Pager, SectionCard, usePaged, SupportFrame } from "./supportUi";
 
 const FILTERS: { key: string; label: string }[] = [
   { key: "", label: "All" }, { key: "customer_call", label: "Customer calls" }, { key: "note", label: "Notes" },
@@ -59,7 +58,7 @@ export function SupportActivityPage() {
 
   const field = "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm dark:border-slate-700 dark:bg-slate-900";
   return (
-    <AppShell title="Issues & Resolution" icon={<CheckBadgeIcon className="h-6 w-6" />}
+    <SupportFrame title="Issues & Resolution" icon={<CheckBadgeIcon className="h-6 w-6" />}
       subtitle="Everything the support desk did and heard - calls, notes, handled issues, retries, alerts.">
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <SectionCard title="Log a call or note" icon={<PencilIcon className="h-5 w-5" />} className="h-fit">
@@ -96,6 +95,6 @@ export function SupportActivityPage() {
           <Pager {...paged} />
         </SectionCard>
       </div>
-    </AppShell>
+    </SupportFrame>
   );
 }

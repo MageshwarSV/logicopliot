@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { BriefcaseIcon, SearchIcon } from "../../components/ui/icons";
@@ -12,8 +11,7 @@ import * as supportApi from "../../api/support";
 import type { SupportJobs } from "../../api/support";
 import {
   Badge, DEFAULT_PERIOD, EmptyRow, PERIODS, Pager, PeriodPicker, ROW_EDGE, STAGE_TONE, SectionCard, StageBadge, T, TypeCell,
-  formatWhen, mins, rangeFor, usePaged, type Period,
-} from "./supportUi";
+  formatWhen, mins, rangeFor, usePaged, type Period, SupportFrame } from "./supportUi";
 
 type StageKey = "email_to_ai" | "queue_wait" | "extraction" | "erp";
 
@@ -97,7 +95,7 @@ export function SupportJobsPage() {
 
   const field = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm dark:border-slate-700 dark:bg-slate-900";
   return (
-    <AppShell title="Job Monitoring" icon={<BriefcaseIcon className="h-6 w-6" />}
+    <SupportFrame title="Job Monitoring" icon={<BriefcaseIcon className="h-6 w-6" />}
       subtitle="Every customer's jobs - where each one is and how long each stage took.">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -236,6 +234,6 @@ export function SupportJobsPage() {
         </SectionCard>
         )}
       </div>
-    </AppShell>
+    </SupportFrame>
   );
 }

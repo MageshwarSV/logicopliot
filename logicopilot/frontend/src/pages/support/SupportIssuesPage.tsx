@@ -1,13 +1,12 @@
 /** Production Support - every failed / stuck job across all customers, with Retry. */
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import { ExclamationTriangleIcon } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
 import type { IssueTab, SupportIssues } from "../../api/support";
 import { IssuesTable } from "./IssuesTable";
-import { SectionCard } from "./supportUi";
+import { SectionCard, SupportFrame } from "./supportUi";
 
 export function SupportIssuesPage() {
   const [tab, setTab] = useState<IssueTab>("all");
@@ -31,7 +30,7 @@ export function SupportIssuesPage() {
   }, [load]);
 
   return (
-    <AppShell title="Failed / Delayed Jobs" icon={<ExclamationTriangleIcon className="h-6 w-6" />}
+    <SupportFrame title="Failed / Delayed Jobs" icon={<ExclamationTriangleIcon className="h-6 w-6" />}
       subtitle="Every customer. Open a job to investigate; retry where it is allowed.">
       <div className="space-y-4">
         {error && <Alert>{error}</Alert>}
@@ -49,6 +48,6 @@ export function SupportIssuesPage() {
           never re-read from here, so the operator's work is kept. Jobs from the last 60 days; refreshes every minute.
         </p>
       </div>
-    </AppShell>
+    </SupportFrame>
   );
 }

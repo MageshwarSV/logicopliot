@@ -2,7 +2,6 @@
  *  system, the queues and servers, the SLA minutes and who gets alert emails. */
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Alert } from "../../components/ui/Alert";
 import { Toggle } from "../../components/ui/Toggle";
@@ -10,7 +9,7 @@ import * as supportApi from "../../api/support";
 import type { SupportActivity, SupportHealth, SupportSettings } from "../../api/support";
 import { MonitorIcon } from "../../components/ui/icons";
 import { PrintingMonitorPanel } from "../../components/PrintingMonitorPanel";
-import { ActivityList, Badge, SectionCard, STATUS_STYLE, formatWhen } from "./supportUi";
+import { ActivityList, Badge, SectionCard, STATUS_STYLE, formatWhen, SupportFrame } from "./supportUi";
 
 function errText(err: unknown, fallback: string): string {
   return axios.isAxiosError(err) && typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback;
@@ -94,7 +93,7 @@ export function SupportHealthPage() {
   }
 
   return (
-    <AppShell title="Application Health" icon={<MonitorIcon className="h-6 w-6" />} subtitle="Every part of Cargora, checked every 30 seconds.">
+    <SupportFrame title="Application Health" icon={<MonitorIcon className="h-6 w-6" />} subtitle="Every part of Cargora, checked every 30 seconds.">
       <div className="space-y-5">
         {error && <Alert>{error}</Alert>}
         <SectionCard title="Systems" icon={<MonitorIcon className="h-5 w-5" />}
@@ -236,6 +235,6 @@ export function SupportHealthPage() {
           <ActivityList items={alerts} empty="No alerts raised." />
         </Card>
       </div>
-    </AppShell>
+    </SupportFrame>
   );
 }

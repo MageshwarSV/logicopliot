@@ -224,3 +224,27 @@ export async function getFailureCodes(days = 7): Promise<FailureCount[]> {
   const { data } = await apiClient.get<{ items: FailureCount[] }>("/support/failure-codes", { params: { days } });
   return data.items;
 }
+
+/** The Dashboard's Mail intake card (18 Dec 2026): last poll cycle, today's mails that did not
+ *  become a job, mails waiting to be routed, duplicates held. */
+export interface MailIntake {
+  status: "ok" | "warn" | "down";
+  last_cycle_at: string | null;
+  last_cycle_stale: boolean;
+  mailboxes_total: number;
+  mailboxes_ok: number;
+  mailbox_errors: string[];
+  today_received: number;
+  today_jobs: number;
+  today_not_jobs: { key: string; label: string; count: number }[];
+  recent_problems: { at: string | null; sender: string; subject: string; reason: string; note: string }[];
+  waiting_route: number;
+  waiting_route_since: string | null;
+  held_duplicates: number;
+  held_duplicates_since: string | null;
+}
+
+export async function getMailIntake(): Promise<MailIntake> {
+  const { data } = await apiClient.get<MailIntake>("/support/mail-intake");
+  return data;
+}

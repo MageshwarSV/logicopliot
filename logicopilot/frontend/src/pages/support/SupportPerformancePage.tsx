@@ -3,12 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import { CheckCircleIcon, ClockIcon, ExclamationTriangleIcon } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
 import type { SupportPerformance } from "../../api/support";
-import { DEFAULT_PERIOD, EmptyRow, Pager, PeriodPicker, ROW_EDGE, SectionCard, T, formatWhen, mins, rangeFor, usePaged, type Period } from "./supportUi";
+import { DEFAULT_PERIOD, EmptyRow, Pager, PeriodPicker, ROW_EDGE, SectionCard, T, formatWhen, mins, rangeFor, usePaged, type Period, SupportFrame } from "./supportUi";
 
 export function SupportPerformancePage() {
   const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
@@ -29,7 +28,7 @@ export function SupportPerformancePage() {
   const paged = usePaged(data?.delayed ?? [], period);
 
   return (
-    <AppShell title="Processing Performance" icon={<ClockIcon className="h-6 w-6" />}
+    <SupportFrame title="Processing Performance" icon={<ClockIcon className="h-6 w-6" />}
       subtitle="How long each stage takes, against the agreed SLA.">
       <div className="space-y-4">
         <PeriodPicker value={period} onChange={setPeriod} />
@@ -84,6 +83,6 @@ export function SupportPerformancePage() {
           <Pager {...paged} />
         </SectionCard>
       </div>
-    </AppShell>
+    </SupportFrame>
   );
 }

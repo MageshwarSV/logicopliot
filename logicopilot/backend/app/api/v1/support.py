@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
@@ -466,6 +467,77 @@ def performance(date_from: str, date_to: str, db: Session = Depends(get_db), _us
 
 
 # ---------------------------------------------------------------- health (S2)
+
+# ---------------------------------------------------------------- mail intake (18 Dec 2026)
+
+MAIL_PROBLEMS = {
+    "no_documents": "No readable attachment", "no_customer": "Customer not recognised",
+    "ambiguous": "More than one customer matched", "unreadable": "Attachment could not be read",
+    "error": "Error while reading the mail",
+}
+
+
+@router.get("/mail-intake")
+def mail_intake(db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
+    """The Dashboard's Mail intake card: did every mailbox read in the last cycle, how many mails
+    today did not become a job (and why), how many wait for a person to route them, how many are
+    held as duplicates. Read-only; worked out once a minute for every support screen open."""
+    from app.core import shared_cache
+
+    key = shared_cache.key_for("support-mail-intake", _now().astimezone(IST).date().isoformat())
+    hit = shared_cache.get_json(key)
+    if hit is not None:
+        return hit
+    out = _mail_intake(db)
+    shared_cache.set_json(key, out, 60)
+    return out
+
+
+def _mail_intake(db: Session) -> dict:
+    from app.core.email_puller import get_last_cycle_status
+    from app.models.duplicate_email import DuplicateEmail
+    from app.models.email_seen import EmailSeen
+    from app.models.pending_email import PendingEmail
+
+    cycle = get_last_cycle_status(db) or {}
+    errors = [str(e)[:240] for e in (cycle.get("mailbox_errors") or [])]
+    start = datetime.combine(_now().astimezone(IST).date(), datetime.min.time(), tzinfo=IST)
+    verdicts = dict(db.query(EmailSeen.verdict, func.count(EmailSeen.id))
+                    .filter(EmailSeen.created_at >= start).group_by(EmailSeen.verdict).all())
+    since = _now() - timedelta(hours=24)
+    recent = (db.query(EmailSeen.created_at, EmailSeen.sender, EmailSeen.subject, EmailSeen.verdict, EmailSeen.note)
+              .filter(EmailSeen.created_at >= since, EmailSeen.verdict.in_(tuple(MAIL_PROBLEMS)))
+              .order_by(EmailSeen.created_at.desc()).limit(15).all())
+    waiting = db.query(func.count(PendingEmail.id), func.min(PendingEmail.created_at)).filter(
+        PendingEmail.status == "pending").one()
+    held = db.query(func.count(DuplicateEmail.id), func.min(DuplicateEmail.created_at)).filter(
+        DuplicateEmail.status == "pending").one()
+    not_jobs = [{"key": k, "label": v, "count": verdicts.get(k, 0)} for k, v in MAIL_PROBLEMS.items() if verdicts.get(k)]
+    finished = cycle.get("finished_at")
+    stale = False
+    if finished:
+        try:
+            stale = (_now() - datetime.fromisoformat(finished)).total_seconds() > 15 * 60
+        except ValueError:
+            stale = False
+    status = "down" if (stale or (cycle.get("mailboxes_total") and not cycle.get("mailboxes_ok"))) else (
+        "warn" if errors or verdicts.get("error") or verdicts.get("unreadable") else "ok")
+    return {
+        "status": status,
+        "last_cycle_at": finished, "last_cycle_stale": stale,
+        "mailboxes_total": cycle.get("mailboxes_total", 0), "mailboxes_ok": cycle.get("mailboxes_ok", 0),
+        "mailbox_errors": errors,
+        "today_received": sum(verdicts.values()), "today_jobs": verdicts.get("matched", 0),
+        "today_not_jobs": not_jobs,
+        "recent_problems": [{"at": _aware(r[0]).isoformat() if r[0] else None, "sender": r[1] or "",
+                             "subject": (r[2] or "")[:200], "reason": MAIL_PROBLEMS.get(r[3], r[3]),
+                             "note": (r[4] or "")[:240]} for r in recent],
+        "waiting_route": waiting[0] or 0,
+        "waiting_route_since": _aware(waiting[1]).isoformat() if waiting[1] else None,
+        "held_duplicates": held[0] or 0,
+        "held_duplicates_since": _aware(held[1]).isoformat() if held[1] else None,
+    }
+
 
 @router.get("/health")
 def health(db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:

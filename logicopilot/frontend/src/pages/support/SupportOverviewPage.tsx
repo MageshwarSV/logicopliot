@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import {
   ArrowPathIcon, BriefcaseIcon, CheckBadgeIcon, CheckCircleIcon, ChartBarIcon, ClockIcon, DocumentIcon,
@@ -13,9 +12,9 @@ import {
 import * as supportApi from "../../api/support";
 import type { FailureCount, IssueTab, SupportHealth, SupportIssues, SupportOverview, SupportPerformance } from "../../api/support";
 import { IssuesTable } from "./IssuesTable";
+import { MailIntakeCard } from "./MailIntakeCard";
 import {
-  ActivityList, Badge, DEFAULT_PERIOD, PeriodPicker, STAGE_TONE, STATUS_STYLE, SectionCard, StatTile, mins, rangeFor, type Period,
-} from "./supportUi";
+  ActivityList, Badge, DEFAULT_PERIOD, PeriodPicker, STAGE_TONE, STATUS_STYLE, SectionCard, StatTile, mins, rangeFor, type Period, SupportFrame } from "./supportUi";
 
 const PIPE_TONE: Record<string, string> = {
   red: "bg-rose-50 text-rose-800 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-500/30",
@@ -87,7 +86,7 @@ export function SupportOverviewPage() {
   const t = data?.tiles;
   const viewAll = (to: string) => <Link to={to} className="text-sm font-medium text-brand-700 hover:underline dark:text-brand-300">View all →</Link>;
   return (
-    <AppShell title="Production Support" icon={<MonitorIcon className="h-6 w-6" />}
+    <SupportFrame title="Production Support" icon={<MonitorIcon className="h-6 w-6" />}
       subtitle="Every customer's jobs - what is moving, what failed, what needs action.">
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -112,6 +111,8 @@ export function SupportOverviewPage() {
           <Link to={`/support/jobs?period=${period}&view=delayed`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Delayed (> SLA)" value={t?.delayed ?? "—"} sub={t?.delayed_pct != null ? `${t.delayed_pct}%` : undefined} icon={<ClockIcon className="h-5 w-5" />} tone="amber" /></Link>
           <Link to={`/support/jobs?period=${period}&view=duplicates`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Duplicate jobs" value={t?.duplicate_jobs ?? "—"} sub={t ? `${t.duplicate_archived} archived · ${t.duplicate_waiting} to decide` : undefined} icon={<FolderIcon className="h-5 w-5" />} tone="slate" /></Link>
         </div>
+
+        <MailIntakeCard />
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
           <SectionCard className="xl:col-span-2" title="Application Health" icon={<MonitorIcon className="h-5 w-5" />}
@@ -203,7 +204,7 @@ export function SupportOverviewPage() {
           </SectionCard>
         </div>
       </div>
-    </AppShell>
+    </SupportFrame>
   );
 }
 
