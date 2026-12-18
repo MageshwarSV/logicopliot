@@ -317,6 +317,7 @@ class TemplateGroupOut(BaseModel):
     large_zip_hold: bool = False
     large_zip_mb: int = 5
     large_job_lane: bool = False
+    large_doc_count: int = 30
     use_customs_tariff: bool = False
     # See TemplateGroup.docket_format (None = no docket).
     docket_format: str | None = None

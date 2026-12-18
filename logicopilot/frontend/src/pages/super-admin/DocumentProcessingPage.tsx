@@ -18,6 +18,7 @@ type Draft = {
   large_zip_hold: boolean;
   large_zip_mb: number;
   large_job_lane: boolean;
+  large_doc_count: number;
   excel_sheet: boolean;
   ignore: string;
   docket: string;
@@ -29,6 +30,7 @@ function draftOf(g: TemplateGroup): Draft {
     large_zip_hold: g.large_zip_hold === true,
     large_zip_mb: g.large_zip_mb ?? 5,
     large_job_lane: g.large_job_lane === true,
+    large_doc_count: g.large_doc_count ?? 30,
     excel_sheet: (g.excel_mode ?? "legacy") === "sheet",
     ignore: (g.excel_ignore_patterns ?? DEFAULT_EXCEL_IGNORE).join("\n"),
     docket: g.docket_format ?? "none",
@@ -91,6 +93,7 @@ export function DocumentProcessingPage() {
         large_zip_hold: d.large_zip_hold,
         large_zip_mb: d.large_zip_mb,
         large_job_lane: d.large_job_lane,
+        large_doc_count: d.large_doc_count,
         excel_mode: d.excel_sheet ? "sheet" : "legacy",
         excel_ignore_patterns: listOf(d.ignore),
         docket_format: d.docket,
@@ -239,8 +242,19 @@ export function DocumentProcessingPage() {
                   on={d.large_zip_hold} onChange={(v) => set(g.id, { large_zip_hold: v })} />
                 <SettingRow
                   title="Use the large-job lane"
-                  text={`A mail with a zip over ${d.large_zip_mb} MB gets its own worker, one large job at a time - the mail cycle does not wait for it and small jobs keep their workers. Its Run extraction also waits its turn there.`}
+                  text={`A mail with a zip over ${d.large_zip_mb} MB, or any job with ${d.large_doc_count} documents or more (separate files, Duplicate Emails, uploads), gets its own worker, one large job at a time - the mail cycle does not wait for it and small jobs keep their workers. Its Run extraction also waits its turn there.`}
                   on={d.large_job_lane} onChange={(v) => set(g.id, { large_job_lane: v })} />
+                {d.large_job_lane && (
+                  <div className="flex flex-wrap items-center gap-3 pt-4">
+                    <span className="text-sm font-medium text-slate-800">A job is also "large" with at least</span>
+                    <span className="inline-flex items-center overflow-hidden rounded-lg border border-slate-300">
+                      <input type="number" min={5} max={1000} value={d.large_doc_count}
+                        onChange={(e) => set(g.id, { large_doc_count: Math.max(5, Math.min(1000, Number(e.target.value) || 5)) })}
+                        className="w-20 bg-white px-3 py-1.5 text-sm tabular-nums focus:outline-none" />
+                      <span className="border-l border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-500">documents</span>
+                    </span>
+                  </div>
+                )}
               </Panel>
 
               <Panel title="Docket" icon={<DocumentIcon className="h-4 w-4" />}>

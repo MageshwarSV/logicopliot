@@ -108,6 +108,7 @@ export interface TemplateGroup {
   large_zip_hold?: boolean;
   large_zip_mb?: number;
   large_job_lane?: boolean;
+  large_doc_count?: number;
   use_customs_tariff?: boolean;
   /** Which paper docket the template's jobs print; null = none. */
   docket_format?: string | null;

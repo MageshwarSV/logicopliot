@@ -113,12 +113,27 @@ def waiting_extractions() -> list[dict]:
     return out
 
 
-def is_lane_job(job, group) -> bool:
-    """A job whose extraction belongs on the lane: its template uses the lane and the job was
-    read on the lane (attachment_notes["large_job"], set by email_puller only on the lane's
-    thread - a Smart Upload, even of a big zip, never carries it)."""
+def is_lane_job(job, group, doc_count: int | None = None) -> bool:
+    """A job whose extraction belongs on the lane: its template uses the lane and either the job
+    was read on the lane (attachment_notes["large_job"], set by email_puller only on the lane's
+    thread) or it has the template's large_doc_count documents or more (`doc_count`, when the
+    caller knows it) - a consolidation sent as separate PDFs, through Duplicate Emails or an
+    upload is just as big as one sent as a zip (JOB-202CB1, 18 Dec 2026: 170 PDFs)."""
+    if group is None or getattr(group, "large_job_lane", False) is not True:
+        return False
     notes = job.attachment_notes if isinstance(job.attachment_notes, dict) else {}
-    return bool(group is not None and getattr(group, "large_job_lane", False) is True and notes.get("large_job"))
+    if notes.get("large_job"):
+        return True
+    limit = getattr(group, "large_doc_count", None) or 30
+    return doc_count is not None and doc_count >= limit
+
+
+def document_count(db, job_id: str) -> int:
+    """The documents a full extraction of this job reads (files placed in a slot)."""
+    from app.models.job import JobDocument
+
+    return (db.query(JobDocument.id)
+            .filter(JobDocument.job_id == job_id, JobDocument.file_path.isnot(None)).count())
 
 
 def request_extraction(db, job, *, is_rerun: bool) -> None:

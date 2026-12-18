@@ -98,7 +98,8 @@ Open **All Templates → ⋯ → Document Processing** on the template's row. Th
 template only (**← All Templates** goes back). Set:
 - **Start extraction automatically** (**Auto**).
 - **Hold extraction for a large zip** / **Use the large-job lane** (**Large lane**), with the size
-  at which a zip counts as large.
+  at which a zip counts as large. With the lane on, also the number of documents at which any
+  job counts as large (30 by default).
 - **Read Excel by sheet**.
 - **Excel files not used** - file-name parts that send an Excel file straight to "not used"
   without the AI reading it.

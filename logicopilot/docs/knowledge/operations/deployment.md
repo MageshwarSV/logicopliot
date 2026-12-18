@@ -51,6 +51,11 @@ flowchart LR
 3. Check on SIT.
 4. Production: merge `origin/main` into `production`, push, then `logicopilot/deploy/deploy-4.sh --check` and `deploy-4.sh`.
 
+Before it deploys, `deploy-4.sh` lists the jobs being read right now (`deploy/busy-extractions.py`,
+read-only). A restart makes a job start reading again from its first document, so when one is big
+(30+ documents) or has been reading 10+ minutes it stops and asks you to type **yes** - better to
+wait until it has finished.
+
 Rules: never force-push; never deploy production before SIT; stop if `--check` reports edits made directly on a server; the other pm2 apps on the servers are not ours.
 
 ## Configuration that is NOT in git

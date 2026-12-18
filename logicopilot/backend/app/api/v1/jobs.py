@@ -1403,9 +1403,9 @@ def _begin_extraction(
         # A large consolidation on a template using the large-job lane: its extraction waits its
         # turn on the lane instead of taking a shared worker (app/core/large_job_lane.py). A
         # one-document re-read stays on the normal path - it is small.
-        from app.core.large_job_lane import is_lane_job, request_extraction
+        from app.core.large_job_lane import document_count, is_lane_job, request_extraction
 
-        if is_lane_job(job, db.get(TemplateGroup, job.group_id)):
+        if is_lane_job(job, db.get(TemplateGroup, job.group_id), document_count(db, job.id)):
             request_extraction(db, job, is_rerun=is_rerun)
             return
     _start_extraction_background(job.id, only_job_document_id=only_job_document_id, is_rerun=is_rerun)
