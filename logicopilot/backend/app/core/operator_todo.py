@@ -144,7 +144,10 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
                      "on_the_way": len(way), "sent_today": len(sent)},
            "my_work": {"chosen": seer.chosen, **seer.rule}}
     if lead:
+        from app.core.my_work import team as work_team
+
         out["team"] = team(db, user.tenant_id, todo, sent)
+        out["gaps"] = work_team(db, user.tenant_id)["gaps"]
         out["today"]["no_owner"] = base.filter(Job.assigned_operator_id.is_(None), Job.created_by_id.is_(None),
                                                Job.status != "draft", Job.created_at >= now - timedelta(days=1)).count()
     return out
@@ -207,21 +210,23 @@ def _aware(t):
     return t.replace(tzinfo=t.tzinfo or timezone.utc) if t else None
 
 
-def _owner(job) -> str | None:
-    return job.assigned_operator_id or job.created_by_id
-
-
 def _push_new(db: Session, tenant_id: str, now: datetime) -> int:
+    """New jobs in the ERP, grouped per person: the owner and everyone whose My work fits (19 Dec 2026)."""
+    from app.core.my_work import recipients, watchers
     from app.core.operator_app import push, tokens
     from app.models.job import Job
 
     jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.todo_pushed_at.is_(None), Job.checklist_sent_at.is_(None),
                                 Job.created_at >= now - timedelta(days=TODO_DAYS + 7)).all()
+    seers = watchers(db, tenant_id)
     per: dict[str, list] = {}
+    fresh = []
     for j in jobs:
         at = _aware(in_erp_at(j))
-        if erp_no(j) and at and at >= max(now - NEW_WINDOW, TODO_SINCE) and _owner(j):
-            per.setdefault(_owner(j), []).append(j)
+        if erp_no(j) and at and at >= max(now - NEW_WINDOW, TODO_SINCE):
+            fresh.append(j)
+            for uid in recipients(j, seers):
+                per.setdefault(uid, []).append(j)
     sent = 0
     for uid, js in per.items():
         js.sort(key=lambda j: _aware(in_erp_at(j)))
@@ -235,30 +240,39 @@ def _push_new(db: Session, tenant_id: str, now: datetime) -> int:
                 title = f"{len(js)} new jobs in ERP"
                 body = ", ".join(erp_no(j) for j in js[:3]) + (f" +{len(js) - 3} more" if len(js) > 3 else "")
             sent += push(db, toks, title, body + " - checklist to send", {"kind": "todo", "screen": "todo"})
-        for j in js:
-            j.todo_pushed_at = now
+    for j in fresh:
+        j.todo_pushed_at = now
     db.commit()
     return sent
 
 
 def _push_needs(db: Session, tenant_id: str, now: datetime) -> int:
+    """Jobs that stopped before the ERP: the owner and everyone whose My work fits. An unowned job
+    with nobody following it goes to the managers instead (_push_unowned)."""
+    from app.core.my_work import recipients, watchers
     from app.core.operator_app import push, tokens
     from app.models.job import Job
 
     jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.needs_pushed_at.is_(None),
                                 Job.created_at >= now - timedelta(days=NEEDS_DAYS)).all()
+    seers = watchers(db, tenant_id)
     per: dict[str, list] = {}
+    told = []
     for j in jobs:
-        if not erp_no(j) and _owner(j) and _stop_reason(j) and _fresh(j.created_at, now, NEEDS_DAYS):
-            per.setdefault(_owner(j), []).append(j)
+        if not erp_no(j) and _stop_reason(j) and _fresh(j.created_at, now, NEEDS_DAYS):
+            who = recipients(j, seers)
+            if who:
+                told.append(j)
+            for uid in who:
+                per.setdefault(uid, []).append(j)
     sent = 0
     for uid, js in per.items():
         toks = tokens(db, [uid])
         if toks:
             title = "A job needs you" if len(js) == 1 else f"{len(js)} jobs need you"
             sent += push(db, toks, title, f"{js[0].reference}: {_stop_reason(js[0])}"[:200], {"kind": "needs_you", "screen": "todo"})
-        for j in js:
-            j.needs_pushed_at = now
+    for j in told:
+        j.needs_pushed_at = now
     db.commit()
     return sent
 

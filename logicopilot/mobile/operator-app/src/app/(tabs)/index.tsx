@@ -73,6 +73,21 @@ export default function HomeScreen() {
           {data?.sees_all && <Tile label="No owner (24 h)" glyph="?" tone="amber" value={t?.no_owner ?? 0} />}
         </View>
 
+        {data?.sees_all && (data.gaps?.length ?? 0) > 0 && (
+          <Pressable onPress={() => router.push("/mywork")}>
+            <Card tone="amber">
+              <Text style={{ color: c.amber, fontWeight: "800", fontSize: 16 }}>Nobody follows</Text>
+              {data.gaps!.slice(0, 4).map((g) => (
+                <Text key={`${g.stream}-${g.branch}`} style={{ color: c.text, marginTop: 4 }}>
+                  {g.stream}{g.branch ? ` · ${g.branch}` : ""}{g.partly ? " (only some clients)" : ""}
+                </Text>
+              ))}
+              {data.gaps!.length > 4 && <Text style={{ color: c.sub, marginTop: 4 }}>+{data.gaps!.length - 4} more</Text>}
+              <Text style={{ color: c.brand, fontWeight: "700", marginTop: 8 }}>See the team ›</Text>
+            </Card>
+          </Pressable>
+        )}
+
         <Pressable onPress={() => router.push("/mywork")}>
           <Card>
             <View style={[s.row, { alignItems: "flex-start" }]}>
@@ -80,13 +95,11 @@ export default function HomeScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={{ color: c.text, fontWeight: "800", fontSize: 16 }}>My work</Text>
                 <Text style={{ color: c.sub, marginTop: 4 }}>
-                  {data?.sees_all ? "You see the whole company's jobs." : data?.my_work ? picks(data.my_work) : " "}
+                  {data?.sees_all ? "You see the whole company's jobs. See what each operator follows." : data?.my_work ? picks(data.my_work) : " "}
                 </Text>
-                {!data?.sees_all && (
-                  <Text style={{ color: c.brand, fontWeight: "700", marginTop: 8 }}>
-                    {data?.my_work?.chosen ? "Change ›" : "Pick what you work on ›"}
-                  </Text>
-                )}
+                <Text style={{ color: c.brand, fontWeight: "700", marginTop: 8 }}>
+                  {data?.sees_all ? "Team ›" : data?.my_work?.chosen ? "Change ›" : "Pick what you work on ›"}
+                </Text>
               </View>
             </View>
           </Card>

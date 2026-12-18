@@ -18,7 +18,7 @@ The menu, in the Operations portal colour (Cargora Navy, set under Platform Sett
 System): **Home - Jobs - My work - Help**. Built in steps (decided 19 Dec 2026):
 1. **Help** - tickets to Axiora's support team (built).
 2. **Home + Jobs + My work** (built).
-3. Pushes that follow My work, replies pushed to customers, the manager's gaps view ("nobody covers X").
+3. Pushes that follow My work, replies pushed to customers, the manager's team view (built).
 4. A new APK named "Cargora AI".
 
 Container tracking is stopped, so the old Shipments tab is gone; the old To do tab lives inside Jobs.
@@ -34,7 +34,21 @@ several of each, nothing ticked in a row = all. No manager approval.
   that arrives with no owner (the most specific rule wins). A Tenant Admin or Manager can still
   change it there.
 - Managers and customer admins see every job of the company; nothing to pick.
-- Pushes still go to the job's owner only (until step 3).
+
+## Pushes
+- **New job in ERP** and **A job needs you** go to the job's owner **and every operator whose My
+  work fits** it (grouped: "3 new jobs in ERP"). Each job is told once.
+- The 2 PM / 6 PM "checklists not sent yet" reminder counts the jobs each person sees.
+- A job with no owner and nobody following it: the managers hear at once ("A job has no owner").
+- Ticket replies and a ticket moving forward reach the customer - see the Tickets page.
+- Nothing 10 PM - 7 AM India time.
+
+## Team view (managers)
+A manager's My work tab shows **Team**: what each operator follows ("Not picked yet" = their
+login's Shipment Types), and **Nobody follows** - each Shipment Type at a branch that no operator
+follows ("only some clients" when the ones who do follow it picked particular clients). The same
+list shows on the manager's Home. Operators change their own picks; a manager can change someone's
+on the website (Job Owners).
 
 ## Home
 Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to send**, **On the way**,

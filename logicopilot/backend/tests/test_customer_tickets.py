@@ -24,6 +24,14 @@ def pushes(monkeypatch):
     return sent
 
 
+@pytest.fixture(autouse=True)
+def told(monkeypatch):
+    """What reached the customer's phones: (user ids, title)."""
+    out = []
+    monkeypatch.setattr(ct, "_push_customer_later", lambda ids, title, body, data: out.append((set(ids), title)))
+    return out
+
+
 def _as(client, email):
     client.post("/api/v1/auth/logout")
     assert login(client, email).status_code == 200
@@ -46,12 +54,12 @@ def _job(db, tenant, ref):
     return j
 
 
-def test_customer_raises_and_sees_only_our_replies(client, db_session, pushes):
+def test_customer_raises_and_sees_only_our_replies(client, db_session, pushes, told):
     four_s = _company(db_session, "4S Logistics")
     other = _company(db_session, "Other Co")
     job = _job(db_session, four_s, "JOB-AAA111")
     _job(db_session, other, "JOB-BBB222")
-    make_user(db_session, role=OPERATOR, tenant=four_s, email="op@4s.com", full_name="Kumar")
+    kumar = make_user(db_session, role=OPERATOR, tenant=four_s, email="op@4s.com", full_name="Kumar")
     make_user(db_session, role=MANAGER, tenant=four_s, email="mgr@4s.com", full_name="Priya")
     make_user(db_session, role=OPERATOR, tenant=other, email="op@other.com")
     make_user(db_session, role=SUPPORT, email="desk@ax.ai", full_name="Desk")
@@ -74,8 +82,11 @@ def test_customer_raises_and_sees_only_our_replies(client, db_session, pushes):
     client.patch(f"{DESK}/{t['id']}", json={"assigned_to_id": dev.id})
     client.post(f"{DESK}/{t['id']}/comments", json={"text": "Robot login was expired - internal"})
     client.post(f"{DESK}/{t['id']}/comments", json={"text": "We are fixing it, sorry for the delay.", "to_customer": True})
+    assert told == [({kumar.id}, "Cargora Support replied on RD-0001")]    # the internal note told nobody
     client.post(f"{DESK}/{t['id']}/status", json={"status": "fixed"})
+    assert told[-1] == ({kumar.id}, "RD-0001 is fixed")
     client.post(f"{DESK}/{t['id']}/status", json={"status": "in_progress", "comment": "still failing on JOB-AAA111 - our side"})
+    assert len(told) == 2                                                    # moving back is not told
 
     # the manager of the same company sees it - only the reply, status changes without reasons
     _as(client, "mgr@4s.com")

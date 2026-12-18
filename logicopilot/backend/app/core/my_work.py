@@ -11,6 +11,10 @@ Decided 19 Dec 2026:
     (User.assigned_modes), all branches, all clients.
   * A manager / customer admin sees every job of the company.
   * The Shipment Types offered are only those the login is allowed (assigned_modes, when set).
+  * Pushes follow the picks (step 3): "new job in ERP" / "a job needs you" go to the owner and to
+    every operator whose picks fit (app/core/operator_todo.py).
+  * Managers see who follows what, and the gaps: a Shipment Type at a branch nobody follows
+    (team()).
 """
 from __future__ import annotations
 
@@ -88,3 +92,57 @@ class Seer:
         if not (r["branches"] or r["clients"]):
             return True
         return fits(r, self.facts_of(job))
+
+
+def watchers(db: Session, tenant_id: str) -> list[Seer]:
+    """A Seer per active operator of the company with a phone, sharing one facts cache."""
+    from app.models.operator_app import OperatorDevice
+    from app.models.user import OPERATOR, User
+
+    users = (db.query(User).join(OperatorDevice, OperatorDevice.user_id == User.id)
+             .filter(User.tenant_id == tenant_id, User.role == OPERATOR, User.is_active.is_(True)).distinct().all())
+    facts: dict[str, dict] = {}
+    modes: dict[str, str] = {}
+    out = []
+    for u in users:
+        x = Seer(db, u)
+        x.facts, x.modes = facts, modes
+        out.append(x)
+    return out
+
+
+def recipients(job, seers: list[Seer]) -> set[str]:
+    """Who hears about this job: its owner, and every operator (with a phone) whose picks fit it."""
+    ids = {x.user.id for x in seers if x.sees(job)}
+    owner = job.assigned_operator_id or job.created_by_id
+    if owner:
+        ids.add(owner)
+    return ids
+
+
+def team(db: Session, tenant_id: str) -> dict:
+    """For a manager: each operator's picks, and the gaps - a Shipment Type at a branch that no
+    operator follows (partly = only for some clients)."""
+    from app.api.v1.job_owners import _branches
+    from app.core.job_owner import operators
+    from app.core.skill_party import streams
+
+    rows = []
+    for u in operators(db, tenant_id):
+        rule, chosen = effective(u)
+        rows.append({"id": u.id, "name": u.full_name or u.email, "chosen": chosen, **rule})
+    all_streams = [x["stream"] for x in streams(db, tenant_id)]
+    branches = _branches(db, tenant_id) or [""]
+
+    def covers(r: dict, st: str, br: str) -> bool:
+        if r["streams"] and st.casefold() not in {x.casefold() for x in r["streams"]}:
+            return False
+        return not (br and r["branches"]) or any(_same_branch(x, br) for x in r["branches"])
+
+    gaps = []
+    for st in all_streams:
+        for br in branches:
+            fit = [r for r in rows if covers(r, st, br)]
+            if not any(not r["clients"] for r in fit):
+                gaps.append({"stream": st, "branch": br, "partly": bool(fit)})
+    return {"operators": rows, "gaps": gaps}

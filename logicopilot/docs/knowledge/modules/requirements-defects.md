@@ -107,8 +107,10 @@ On a From customer ticket the comment box has two buttons (web and Support phone
 "Sent to customer", "Internal note" or "Customer". On our own tickets nothing changes - every
 comment is internal.
 
-Not yet: a push to the customer's phone when we reply (step 3 of the app plan) - they see the
-reply when they open the ticket.
+Pushes to the customer (Cargora AI app): **Reply to customer** ("Cargora Support replied on
+RD-0012") and moving the ticket **forward** to In Progress or Fixed reach the phones of the person
+who raised it and of anyone from their company who wrote on it. Tapping opens the ticket. Internal
+notes and moving back never push.
 
 Code: `backend/app/api/v1/customer_tickets.py` (the customer side, `/customer/tickets`),
 `from_customer` on the ticket and `to_customer` on a comment.
