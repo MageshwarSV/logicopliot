@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Cargora Operator",
+    "name": "Cargora AI",
     "slug": "cargora-operator",
     "version": "1.1.0",
     "orientation": "portrait",
@@ -12,14 +12,14 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#FFFFFF",
+        "backgroundColor": "#09153A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "ai.axioralabs.cargora.operator",
-      "versionCode": 2,
+      "versionCode": 3,
       "googleServicesFile": "./google-services.json"
     },
     "web": {
@@ -54,7 +54,7 @@
     "extra": {
       "defaultServer": "https://cargora.axioralabs.ai",
       "router": {},
-      "buildLabel": "1.1.0 · OTA 3",
+      "buildLabel": "1.1.0 · Cargora AI",
       "eas": {
         "projectId": "a2d2162b-9979-4e48-841b-8fcd10de4b41"
       }
