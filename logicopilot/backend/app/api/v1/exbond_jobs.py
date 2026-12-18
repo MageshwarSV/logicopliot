@@ -1,11 +1,15 @@
 """Ex-Bond Jobs - the sidebar page under Duplicate Jobs (18 Dec 2026).
 
-A person the Super Admin has switched on (User.exbond_access) sees the Ex-Bond mails THEY sent
-(MailTableRun.sender = their login or mailbox address) and, per BOE, the job number or the
-exact reason it failed / was not entered. View only: re-running BOEs and sending the reply stay
-on the Super Admin's Email Puller screen (app/api/v1/mail_table_runs.py). A Super Admin sees
-every sender's mails here."""
+A person the Super Admin has switched on (User.exbond_access) sees their company's Ex-Bond mails
+- "My mails" (MailTableRun.sender = their login or mailbox address, the default) or "All mails"
+- and, per BOE, the job number or the exact reason it failed / was not entered, the ERP screen
+the robot last saw, and "Run failed BOEs again" (only failed / stuck ones - a "check" BOE may
+already be saved in the ERP and is never run again from here). A Super Admin sees every
+company's mails."""
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -19,6 +23,10 @@ router = APIRouter(prefix="/exbond-jobs", tags=["exbond jobs"])
 
 class AccessIn(BaseModel):
     enabled: bool
+
+
+class RetryIn(BaseModel):
+    item_ids: list[str] | None = None   # none = every failed / stuck BOE of the mail
 
 
 def _allowed(user: User = Depends(get_current_user)) -> User:
@@ -41,11 +49,23 @@ def _mine(q, user: User):
     return q.filter(or_(*conds)) if conds else q.filter(False)
 
 
-def _scoped(db: Session, user: User):
-    q = db.query(MailTableRun)
-    if user.role != SUPER_ADMIN and user.tenant_id:
-        q = q.filter(MailTableRun.tenant_id == user.tenant_id)
-    return _mine(q, user)
+def _company(q, user: User):
+    """A Super Admin: every company. Anyone else: their own company's mails only."""
+    if user.role == SUPER_ADMIN:
+        return q
+    return q.filter(MailTableRun.tenant_id == user.tenant_id) if user.tenant_id else q.filter(False)
+
+
+def _scoped(db: Session, user: User, everyone: bool = False):
+    q = _company(db.query(MailTableRun), user)
+    return q if everyone else _mine(q, user)
+
+
+def _visible_run(db: Session, user: User, run_id: str) -> MailTableRun:
+    run = _company(db.query(MailTableRun), user).filter(MailTableRun.id == run_id).first()
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mail not found")
+    return run
 
 
 def _item(i: MailTableRunItem) -> dict:
@@ -55,14 +75,16 @@ def _item(i: MailTableRunItem) -> dict:
             # out ("NOT ENTERED - ..."), the error for a failed / check one
             "reason": (i.error or None) if i.status in ("failed", "check") else
                       (i.result if i.status == "skipped" else None),
+            "has_screenshot": bool(i.screenshot_path),
             "finished_at": i.finished_at.isoformat() if i.finished_at else None}
 
 
 @router.get("")
-def list_exbond_jobs(limit: int = 100, db: Session = Depends(get_db),
+def list_exbond_jobs(scope: str = "mine", limit: int = 100, db: Session = Depends(get_db),
                      user: User = Depends(_allowed)) -> dict:
-    """The newest Ex-Bond mails this person sent, each with its BOEs."""
-    runs = (_scoped(db, user).order_by(MailTableRun.created_at.desc())
+    """The newest Ex-Bond mails, each with its BOEs: scope "mine" = the ones this person sent,
+    "all" = every one of their company's."""
+    runs = (_scoped(db, user, everyone=(scope == "all")).order_by(MailTableRun.created_at.desc())
             .limit(max(1, min(limit, 300))).all())
     ids = [r.id for r in runs]
     items: dict[str, list] = {i: [] for i in ids}
@@ -76,7 +98,7 @@ def list_exbond_jobs(limit: int = 100, db: Session = Depends(get_db),
         counts: dict[str, int] = {}
         for i in its:
             counts[i.status] = counts.get(i.status, 0) + 1
-        out.append({"id": r.id, "sender": r.sender, "subject": r.subject, "status": r.status,
+        out.append({"id": r.id, "sender": r.sender, "mine": _is_mine(r, user), "subject": r.subject, "status": r.status,
                     "boes_total": len(its), "counts": counts,
                     # a mail read with no BOE at all says why (no table found ...)
                     "note": r.note if not its else None,
@@ -84,6 +106,48 @@ def list_exbond_jobs(limit: int = 100, db: Session = Depends(get_db),
                     "created_at": r.created_at.isoformat() if r.created_at else None,
                     "items": [_item(i) for i in its]})
     return {"runs": out}
+
+
+def _is_mine(run: MailTableRun, user: User) -> bool:
+    sender = (run.sender or "").strip().lower()
+    return any(a and (sender == a.strip().lower() or sender.endswith(f"<{a.strip().lower()}>"))
+               for a in (user.email, user.mail_email))
+
+
+@router.post("/{run_id}/retry")
+def retry_failed_boes(run_id: str, payload: RetryIn | None = None, db: Session = Depends(get_db),
+                      user: User = Depends(_allowed)) -> dict:
+    """Run this mail's failed / stuck BOEs again (never a "check" one - it may already be in
+    the ERP). The reply goes again when they finish."""
+    from app.core.mail_table_runs import retry_items
+
+    run = _visible_run(db, user, run_id)
+    wanted = (payload.item_ids if payload else None) or None
+    if wanted:
+        # failed / stuck only - retry_items would also take a named "check" BOE, which may be
+        # in the ERP already; that choice stays with the Super Admin
+        allowed = {i.id for i in db.query(MailTableRunItem).filter(
+            MailTableRunItem.run_id == run.id, MailTableRunItem.status != "check").all()}
+        wanted = [i for i in wanted if i in allowed]
+        if not wanted:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail="That BOE cannot be run again from here.")
+    n = retry_items(db, run, wanted)
+    if not n:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="No failed BOE to run again on this mail.")
+    return {"queued": n}
+
+
+@router.get("/items/{item_id}/screenshot")
+def boe_screenshot(item_id: str, db: Session = Depends(get_db), user: User = Depends(_allowed)):
+    """The ERP screen the robot last saw for this BOE."""
+    item = db.get(MailTableRunItem, item_id)
+    if item is not None:
+        _visible_run(db, user, item.run_id)
+    if item is None or not item.screenshot_path or not Path(item.screenshot_path).exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No screenshot")
+    return FileResponse(item.screenshot_path, media_type="image/png")
 
 
 @router.get("/count")
