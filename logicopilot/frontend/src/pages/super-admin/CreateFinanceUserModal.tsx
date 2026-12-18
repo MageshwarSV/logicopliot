@@ -88,7 +88,7 @@ export function CreateFinanceUserModal({
         />
         {error && <Alert>{error}</Alert>}
         <Button type="submit" isLoading={isSubmitting} className="mt-1">
-          {isEdit ? "Save changes" : "Create Finance user"}
+          {isEdit ? "Save changes" : `Create ${noun}`}
         </Button>
       </form>
     </Modal>
