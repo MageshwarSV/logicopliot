@@ -101,3 +101,63 @@ export const OUTCOMES: { key: string; label: string }[] = [
   { key: "erp_side", label: "ERP side issue" },
   { key: "not_our_issue", label: "Not our issue" },
 ];
+
+// ------------------------------------------------------------------ Tickets (support_items.py)
+export type TicketStatus = "open" | "in_progress" | "fixed";
+export type TicketKind = "requirement" | "defect";
+export type TicketPriority = "blocker" | "critical" | "high" | "medium" | "low";
+
+export type Ticket = {
+  id: string; key: string; number: number; kind: TicketKind; title: string; details: string;
+  product: string; module: string; priority: TicketPriority; status: TicketStatus;
+  tenant_id: string | null; customer: string; job_id: string | null; job_ref: string;
+  assigned_to_id: string | null; assigned_to: string; raised_by: string; due_date: string | null;
+  source: string; created_at: string; updated_at: string; fixed_at: string | null;
+};
+
+export type TicketDetail = Ticket & {
+  original_text: string;
+  notes: { id: string; kind: string; text: string; from_status: TicketStatus | null; to_status: TicketStatus | null;
+    user_name: string; created_at: string }[];
+  files: { id: string; file_name: string; content_type: string; size: number; user_name: string; created_at: string }[];
+  job: { id: string; reference: string; status: string; erp_reason: string } | null;
+};
+
+export type TicketList = { items: Ticket[]; counts: Record<TicketStatus, number>; mine_open: number };
+
+export type TicketOptions = {
+  people: { id: string; name: string; role: string }[];
+  customers: { id: string; name: string }[];
+  modules: string[];
+  me: string;
+};
+
+export type ChatDraft = {
+  kind: TicketKind; title: string; details: string; priority: TicketPriority; module: string; product: string;
+  tenant_id: string | null; customer: string; job_ref: string;
+  job: { id?: string; reference: string; status?: string; found: boolean } | null;
+  assigned_to_id: string | null; assigned_to: string;
+};
+
+export type ChatTurn = {
+  reply: string; ready: boolean; draft: ChatDraft;
+  similar: { id: string; key: string; title: string; status: TicketStatus }[];
+};
+
+export const STATUS_LABEL: Record<TicketStatus, string> = { open: "Open", in_progress: "In Progress", fixed: "Fixed" };
+export const PRIORITY_LABEL: Record<TicketPriority, string> = {
+  blocker: "Blocker", critical: "Critical", high: "High", medium: "Medium", low: "Low",
+};
+export const STATUS_TONE: Record<TicketStatus, "amber" | "blue" | "green"> = { open: "amber", in_progress: "blue", fixed: "green" };
+export const PRIORITY_TONE: Record<TicketPriority, "red" | "amber" | "blue" | undefined> = {
+  blocker: "red", critical: "red", high: "amber", medium: "blue", low: undefined,
+};
+
+export type MailIntake = {
+  status: "ok" | "warn" | "down"; last_cycle_at: string | null; last_cycle_stale: boolean;
+  mailboxes_total: number; mailboxes_ok: number; mailbox_errors: string[];
+  today_received: number; today_jobs: number; today_not_jobs: { key: string; label: string; count: number }[];
+  recent_problems: { at: string | null; sender: string; subject: string; reason: string; note: string }[];
+  waiting_route: number; waiting_route_since: string | null;
+  held_duplicates: number; held_duplicates_since: string | null;
+};

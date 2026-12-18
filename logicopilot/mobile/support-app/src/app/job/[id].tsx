@@ -114,6 +114,10 @@ export default function Job() {
             </View>
           )}
           <ErrorLine text={actionError} />
+          <View style={[s.row, { marginBottom: 12 }]}>
+            <Button label="＋ Raise ticket" kind="secondary"
+              onPress={() => router.push({ pathname: "/ticket/new", params: { job: j.reference, text: j.reason || "" } })} />
+          </View>
 
           <Card>
             <Text style={[s.h2, { color: c.text, marginBottom: 8 }]}>Add a note</Text>

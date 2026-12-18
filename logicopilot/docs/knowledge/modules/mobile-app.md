@@ -16,7 +16,12 @@ The Production Support desk on a phone. A support user can:
 - press **Retry ERP** / **Retry AI**, or **Mark handled**,
 - add a **note with a status** (Investigating, Fixed, Customer informed, ERP side issue, Not our issue),
 - read and write **Known issues** - the fix written once per cause, shown on every job with that cause,
-- get **push notifications** for failed jobs, delays, stuck queues and anything DOWN.
+- see the **Mail intake** card on Home (same as the website's Dashboard),
+- work **Tickets** (from 1.0.3): the list, a new ticket by voice (Tamil / English) or typing with
+  photos from the camera or gallery, and one ticket's status, assignee, comments, photos and history.
+  A job has a **Raise ticket** button that starts a ticket with the job filled in,
+- get **push notifications** for failed jobs, delays, stuck queues and anything DOWN, and when a
+  ticket is assigned to you or moved back on you.
 
 It is separate from the Cargora **Manager** app (that one is for customer managers).
 
@@ -28,6 +33,9 @@ It is separate from the Cargora **Manager** app (that one is for customer manage
 | Needs action (open problems) | `src/app/(tabs)/issues.tsx` |
 | Known issues | `src/app/(tabs)/known.tsx`, `src/app/known/[key].tsx` |
 | One job | `src/app/job/[id].tsx` |
+| Tickets list (Open / In Progress / Fixed / Mine) | `src/app/(tabs)/tickets.tsx` |
+| New ticket (chat, voice, photos) | `src/app/ticket/new.tsx` |
+| One ticket | `src/app/ticket/[id].tsx` |
 
 All paths are under `logicopilot/mobile/support-app`. Navigation is Expo Router (every file in `src/app` is a screen).
 
@@ -58,6 +66,19 @@ The website sends the same header. Any new request code in the app must keep it 
 3. The server's alert loop (every 5 minutes, see the Production Support page) sends each new alert through the **Expo push service** to every active support user's registered phone.
 4. On Android, Expo delivers through **Firebase Cloud Messaging (FCM)**. The app has its own Firebase project; its Android config file is referenced from `app.json`, and the FCM server credential is uploaded to Expo once with `eas credentials`.
 5. A notification for one failed job carries the job id, so tapping it opens that job.
+6. Tickets push only to **one person's** phones: "RD-0012 assigned to you" when someone else assigns
+   it to you (on create or change), and "RD-0012 moved back to Open: <reason>" when someone else
+   moves your ticket back. Assigning yourself sends nothing. The notification carries the ticket id,
+   so tapping it opens the ticket. The send runs in the background so the save is never slowed.
+
+### Voice and photos (Tickets)
+- The microphone and camera / photos are asked for only when first used. If refused, the screen says
+  so and typing still works.
+- A recording is sent as an `.m4a` file to the same voice-to-text endpoint the website uses; only the
+  text comes back, the recording is not kept.
+- Photos picked while writing a new ticket are uploaded right after Save. If one fails, the ticket is
+  still saved and the photo can be added again on the ticket.
+- Uploads (`upload()` in `src/lib/api.ts`) send the same Bearer token and `X-Requested-With` header.
 6. Phones Expo reports as no longer registered are removed automatically.
 
 Push does **not** work in Expo Go or on an emulator - it needs a real phone and a built app.

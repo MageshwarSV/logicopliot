@@ -68,7 +68,18 @@ on JOB-1A2B3C". Pressing In Progress on an item nobody is assigned to assigns it
 - Estimate (Dec 2026): roughly Rs 0.30-0.55 per minute of voice and under Rs 1 per item for the
   chat - a few hundred rupees a month at about 10 items a day.
 
+## On the phone
+The Cargora Support phone app (1.0.3 and later) has a **Tickets** tab with the same list, the chat
+with voice and photos, and the ticket screen - see the Support phone app page.
+
+## Push to the phone
+- Assigned to someone else (when raising it or later): that person's phones get
+  "RD-0012 assigned to you".
+- Moved back (Fixed -> Open / In Progress, In Progress -> Open) by someone else: the assignee's
+  phones get "RD-0012 moved back to Open" with the reason.
+- Nothing is sent for assigning yourself or for moving forward. Code: `_notify` in
+  `backend/app/api/v1/support_items.py`, `push_to_users_later` in `backend/app/core/support_app.py`.
+
 ## Not in this version
-- The phone (support app) screens - next step, after the web version is tested.
 - Copying the old tracker's items in.
-- Email / push when something is assigned to you (the "My items" count shows it for now).
+- Email when something is assigned to you.

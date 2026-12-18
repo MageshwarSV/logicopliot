@@ -11,8 +11,9 @@ issue_key(job, kind)
       erp_other              any other ERP failure
       erp_slow / extraction_slow / extraction_failed / missing_documents   (support._issues kinds)
 
-send_push(db, title, body, data)
-    Every active support user's registered phone, through the Expo push service
+send_push(db, title, body, data, user_ids=None)
+    Every active support user's registered phone (or, with user_ids, only those people's
+    phones - Tickets uses this for "assigned to you" / "moved back"), through the Expo push service
     (https://exp.host). Only the alert's short text and a job id go out - no documents, no
     customer data beyond the job reference already in the alert. Never raises.
 """
@@ -83,14 +84,15 @@ def default_title(key: str, job=None) -> str:
 
 # ---------------------------------------------------------------- push
 
-def _tokens(db: Session) -> list[str]:
+def _tokens(db: Session, user_ids: list[str] | None = None) -> list[str]:
     from app.models.support_app import SupportDevice
     from app.models.user import SUPPORT, User
 
-    rows = (db.query(SupportDevice.push_token)
-            .join(User, User.id == SupportDevice.user_id)
-            .filter(User.role == SUPPORT, User.is_active.is_(True)).all())
-    return [r[0] for r in rows]
+    q = (db.query(SupportDevice.push_token)
+         .join(User, User.id == SupportDevice.user_id)
+         .filter(User.is_active.is_(True)))
+    q = q.filter(User.id.in_(user_ids)) if user_ids is not None else q.filter(User.role == SUPPORT)
+    return [r[0] for r in q.all()]
 
 
 def _post(messages: list[dict]) -> list[dict]:
@@ -101,12 +103,15 @@ def _post(messages: list[dict]) -> list[dict]:
         return (json.loads(resp.read() or b"{}").get("data")) or []
 
 
-def send_push(db: Session, title: str, body: str, data: dict | None = None) -> int:
+def send_push(db: Session, title: str, body: str, data: dict | None = None,
+              user_ids: list[str] | None = None) -> int:
     """Returns how many phones it was sent to. Phones Expo says are gone are forgotten."""
     from app.models.support_app import SupportDevice
 
+    if user_ids is not None and not user_ids:
+        return 0
     try:
-        tokens = _tokens(db)
+        tokens = _tokens(db, user_ids)
     except Exception:  # noqa: BLE001
         logger.exception("support push: could not read devices")
         return 0
@@ -127,6 +132,28 @@ def send_push(db: Session, title: str, body: str, data: dict | None = None) -> i
         db.query(SupportDevice).filter(SupportDevice.push_token.in_(gone)).delete(synchronize_session=False)
         db.commit()
     return sent
+
+
+def push_to_users_later(user_ids: list[str], title: str, body: str, data: dict | None = None) -> None:
+    """send_push to these people's phones on a background thread with its own DB session, so a
+    slow Expo answer never holds up the request that caused it. Never raises."""
+    import threading
+
+    ids = [u for u in dict.fromkeys(user_ids) if u]
+    if not ids:
+        return
+
+    def run() -> None:
+        from app.db.session import SessionLocal
+        db = SessionLocal()
+        try:
+            send_push(db, title, body, data, user_ids=ids)
+        except Exception:  # noqa: BLE001
+            logger.exception("support push to users failed")
+        finally:
+            db.close()
+
+    threading.Thread(target=run, name="support-push", daemon=True).start()
 
 
 def now_iso() -> str:

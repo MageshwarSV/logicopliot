@@ -9,8 +9,9 @@ import { useColors } from "../lib/ui";
 import { useOtaUpdates } from "../lib/useOtaUpdates";
 
 function openFromNotification(data: unknown) {
-  const jobId = (data as { job_id?: string } | undefined)?.job_id;
-  router.push(jobId ? `/job/${jobId}` : "/issues");
+  const d = (data ?? {}) as { job_id?: string; ticket_id?: string };
+  if (d.ticket_id) router.push(`/ticket/${d.ticket_id}`);
+  else router.push(d.job_id ? `/job/${d.job_id}` : "/issues");
 }
 
 function Gate() {
@@ -27,7 +28,7 @@ function Gate() {
     else if (signedIn && onLogin) router.replace("/");
   }, [ready, signedIn, segments]);
 
-  // Tapping an alert opens that job (or the Needs action list when it is about several).
+  // Tapping an alert opens that ticket or job (or the Needs action list when it is about several).
   useEffect(() => {
     if (signedIn && last?.notification) openFromNotification(last.notification.request.content.data);
   }, [signedIn, last]);
@@ -51,6 +52,8 @@ function Gate() {
       <Stack.Screen name="login" options={{ headerShown: false }} />
       <Stack.Screen name="job/[id]" options={{ title: "Job" }} />
       <Stack.Screen name="known/[key]" options={{ title: "Known issue" }} />
+      <Stack.Screen name="ticket/new" options={{ title: "New ticket" }} />
+      <Stack.Screen name="ticket/[id]" options={{ title: "Ticket" }} />
     </Stack>
   );
 }

@@ -9,7 +9,20 @@ from app.models.template_group import TemplateGroup
 from app.models.user import DEVELOPER, SUPER_ADMIN, SUPPORT
 from tests.conftest import login, make_tenant, make_user
 
+import pytest
+
+from app.api.v1 import support_items as support_items_api
+
 API = "/api/v1/support/items"
+
+
+@pytest.fixture(autouse=True)
+def pushes(monkeypatch):
+    """Phone pushes are captured, never sent."""
+    sent = []
+    monkeypatch.setattr(support_items_api, "_notify",
+                        lambda ids, title, body, item: sent.append((list(ids), title, body)))
+    return sent
 
 
 def _as(client, email, password=None):
@@ -148,3 +161,26 @@ def test_customers_cannot_open_the_list(client, db_session):
     login(client, "ta@cust.com")
     assert client.get(API).status_code == 403
     assert client.post(API, json={"title": "Hello there"}).status_code == 403
+
+
+def test_phone_push_on_assign_and_move_back_only_to_the_assignee(client, db_session, pushes):
+    make_user(db_session, role=SUPPORT, email="desk2@x.com", full_name="Desk")
+    dev = make_user(db_session, role=DEVELOPER, email="dev2@x.com", full_name="Divya")
+    login(client, "desk2@x.com")
+
+    item = client.post(API, json={"title": "No push yet"}).json()
+    assert pushes == []                                            # nobody assigned
+    client.patch(f"{API}/{item['id']}", json={"assigned_to_id": dev.id})
+    assert pushes == [([dev.id], f"{item['key']} assigned to you", "No push yet - from Desk")]
+    client.patch(f"{API}/{item['id']}", json={"assigned_to_id": dev.id})
+    assert len(pushes) == 1                                        # same person again: no push
+
+    client.post(f"{API}/{item['id']}/status", json={"status": "fixed"})
+    assert len(pushes) == 1                                        # forward moves: no push
+    r = client.post(f"{API}/{item['id']}/status", json={"status": "open", "comment": "Still on JOB-1"})
+    assert r.status_code == 200
+    assert pushes[-1] == ([dev.id], f"{item['key']} moved back to Open", "Still on JOB-1 - Desk")
+
+    me = client.get(f"{API}/options").json()["me"]
+    mine = client.post(API, json={"title": "Self", "assigned_to_id": me})
+    assert mine.status_code == 201 and len(pushes) == 2           # assigning yourself: no push

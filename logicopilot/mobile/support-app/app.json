@@ -2,7 +2,7 @@
   "expo": {
     "name": "Cargora Support",
     "slug": "cargora-support",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -20,7 +20,7 @@
       "predictiveBackGestureEnabled": false,
       "package": "ai.axioralabs.cargora.support",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 3
+      "versionCode": 4
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -34,7 +34,21 @@
           "color": "#4F46E5"
         }
       ],
-      "expo-updates"
+      "expo-updates",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Cargora Support uses the microphone so you can speak a new ticket.",
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cargora Support uses your photos so you can add a screenshot to a ticket.",
+          "cameraPermission": "Cargora Support uses the camera so you can add a photo to a ticket."
+        }
+      ]
     ],
     "scheme": "cargorasupport",
     "extra": {
@@ -43,7 +57,7 @@
       "eas": {
         "projectId": "64d7e761-1dfb-4afb-b3b3-f4404f8c2452"
       },
-      "buildLabel": "1.0.2 · OTA"
+      "buildLabel": "1.0.3 \u00b7 Tickets"
     },
     "owner": "axioralabs",
     "runtimeVersion": {

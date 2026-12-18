@@ -22,6 +22,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: ({ color }) => <Glyph ch="⌂" color={color} /> }} />
       <Tabs.Screen name="issues" options={{ title: "Needs action", tabBarIcon: ({ color }) => <Glyph ch="⚠" color={color} /> }} />
+      <Tabs.Screen name="tickets" options={{ title: "Tickets", tabBarIcon: ({ color }) => <Glyph ch="☰" color={color} /> }} />
       <Tabs.Screen name="known" options={{ title: "Known issues", tabBarIcon: ({ color }) => <Glyph ch="✎" color={color} /> }} />
     </Tabs>
   );
