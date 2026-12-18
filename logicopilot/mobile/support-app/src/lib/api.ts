@@ -187,13 +187,15 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 /** Sends one file (a voice recording or a photo) as multipart form data. It goes through
  *  expo-file-system's native uploader, NOT fetch: Expo replaces fetch with its own (expo/fetch),
  *  which cannot send a FormData part given as { uri } - the 1.0.3 voice button failed on that. */
-export async function upload<T>(path: string, file: { uri: string; name: string; type: string }): Promise<T> {
+export async function upload<T>(path: string, file: { uri: string; name: string; type: string },
+  fields?: Record<string, string>): Promise<T> {
   const call = () =>
     uploadAsync(`${server}/api/v1${path}`, file.uri, {
       httpMethod: "POST",
       uploadType: FileSystemUploadType.MULTIPART,
       fieldName: "file",
       mimeType: file.type,
+      ...(fields ? { parameters: fields } : {}),
       headers: { "X-Requested-With": "XMLHttpRequest", ...(access ? { Authorization: `Bearer ${access}` } : {}) },
     });
   let res: Awaited<ReturnType<typeof call>>;

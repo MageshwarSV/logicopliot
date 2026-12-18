@@ -5,6 +5,7 @@ import {
   RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder,
 } from "expo-audio";
 import * as ImagePicker from "expo-image-picker";
+import * as SecureStore from "expo-secure-store";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -24,6 +25,7 @@ const EMPTY: ChatDraft = {
   kind: "defect", title: "", details: "", priority: "medium", module: "", product: "Cargora",
   tenant_id: null, customer: "", job_ref: "", job: null, assigned_to_id: null, assigned_to: "",
 };
+const K_LANG = "cargora.voiceLang";
 const PRIORITIES: TicketPriority[] = ["blocker", "critical", "high", "medium", "low"];
 
 export default function NewTicket() {
@@ -41,6 +43,13 @@ export default function NewTicket() {
   const [recording, setRecording] = useState(false);
   const [hearing, setHearing] = useState(false);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  // Which language you speak - told to the speech-to-text so it does not guess (it guessed
+  // Hindi for English). Remembered on this phone.
+  const [lang, setLang] = useState<"en" | "ta">("en");
+  useEffect(() => {
+    SecureStore.getItemAsync(K_LANG).then((v) => { if (v === "ta" || v === "en") setLang(v); }).catch(() => undefined);
+  }, []);
+  const chooseLang = (v: "en" | "ta") => { setLang(v); SecureStore.setItemAsync(K_LANG, v).catch(() => undefined); };
   const scroll = useRef<ScrollView>(null);
 
   useEffect(() => { api<TicketOptions>("/support/items/options").then(setOpts).catch(() => undefined); }, []);
@@ -66,7 +75,7 @@ export default function NewTicket() {
         const uri = recorder.uri;
         if (!uri) throw new Error("Nothing was recorded. Try again.");
         const out = await upload<{ text: string }>("/support/items/chat/voice",
-          { uri, name: "voice.m4a", type: "audio/mp4" });
+          { uri, name: "voice.m4a", type: "audio/mp4" }, { language: lang });
         const t = (out.text || "").trim();
         if (!t) setError("Could not hear anything. Speak again, a little closer.");
         else setText((cur) => (cur ? `${cur} ${t}` : t));
@@ -177,6 +186,11 @@ export default function NewTicket() {
         ))}
         {thinking && <View style={[s.row, { marginBottom: 8 }]}><ActivityIndicator color={c.brand} /><Text style={{ color: c.sub }}>Thinking…</Text></View>}
 
+        <View style={[s.row, { justifyContent: "center", marginTop: 8 }]}>
+          <Text style={{ color: c.sub }}>I speak:</Text>
+          <Chip label="English" tone="brand" active={lang === "en"} onPress={recording || hearing ? undefined : () => chooseLang("en")} />
+          <Chip label="தமிழ்" tone="brand" active={lang === "ta"} onPress={recording || hearing ? undefined : () => chooseLang("ta")} />
+        </View>
         <Pressable onPress={toggleVoice} disabled={hearing || thinking}
           style={{ alignSelf: "center", width: 92, height: 92, borderRadius: 46, marginVertical: 12,
             alignItems: "center", justifyContent: "center", backgroundColor: recording ? c.red : c.brand,
