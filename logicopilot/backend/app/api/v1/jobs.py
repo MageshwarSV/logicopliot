@@ -13262,6 +13262,15 @@ def run_extraction(
         logger.info("job %s: %s emptied after extraction - the importer has no GSTIN in the dump",
                     job.reference, emptied_importer)
 
+    # Freight and miscellaneous charges belong on an import only when the invoice price leaves
+    # them out, and the incoterm printed on the invoice is what says so. Here, at the end, for
+    # the same reason as the importer rule above: the charge comes off the freight certificate
+    # and the incoterm off the invoice, which are different files read at different moments.
+    # See app/core/incoterm_charges.py - in particular why it cannot read the TOI field.
+    from app.core.incoterm_charges import clear_charges_by_incoterm
+
+    clear_charges_by_incoterm(db, job)
+
     job.status = "extracted"
     job.extraction_finished_at = datetime.now(timezone.utc)
     db.commit()
