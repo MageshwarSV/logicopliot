@@ -42,7 +42,21 @@ export default function HomeScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}>
       <ErrorLine text={error} />
       {data && !data.tracking_on && (
-        <Card tone="amber"><Text style={{ color: c.amber }}>Container tracking is not switched on for your company yet.</Text></Card>
+        // Container tracking is stopped (Dec 2026): Home points to Help until the new Home (step 2).
+        <Pressable onPress={() => router.push("/help")}>
+          <Card>
+            <View style={[s.row, { alignItems: "flex-start" }]}>
+              <IconBox glyph="?" tone="blue" size={40} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: c.text, fontWeight: "800", fontSize: 16 }}>Need help from Cargora?</Text>
+                <Text style={{ color: c.sub, marginTop: 4 }}>
+                  Something wrong or stuck? Tell our support team - speak or type, in English or Tamil.
+                </Text>
+                <Text style={{ color: c.brand, fontWeight: "700", marginTop: 8 }}>Open Help ›</Text>
+              </View>
+            </View>
+          </Card>
+        </Pressable>
       )}
       {data && data.tracking_on && (
         <>
