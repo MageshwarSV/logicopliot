@@ -374,9 +374,12 @@ def rules_hash(db: Session, source) -> str:
     rows = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source.id, MailIntakeRule.active.is_(True))
             .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
     keys = ("destination_mailbox_id", "must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
-            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority",
-            "each_mail_new_from")
-    data = [{k: getattr(r, k, None) for k in keys} for r in rows]
+            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority")
+    # Settings added later count only once they are used: a new, unused setting must not change every mailbox's
+    # fingerprint (each_mail_new_from did on 17 Dec 2026 - every approved mailbox fell back to Watch only).
+    later = ("each_mail_new_from",)
+    data = [{k: getattr(r, k, None) for k in keys} | {k: getattr(r, k) for k in later if getattr(r, k, None) is not None}
+            for r in rows]
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
 
 

@@ -402,6 +402,28 @@ def test_rule_change_after_approval_goes_back_to_watch(client, db_session, setup
     assert s.mode == "watch" and mi.approval_state(db_session, s) == "changed"
 
 
+def test_a_new_unused_rule_setting_keeps_old_approvals(db_session, setup):
+    """17 Dec 2026: each_mail_new_from joined the fingerprint and every approved mailbox fell back to Watch only.
+    An approval made before a setting existed stays valid until that setting is used."""
+    import hashlib
+    import json
+    from datetime import datetime, timezone
+
+    t, box, src = setup
+    rows = (db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id, MailIntakeRule.active.is_(True))
+            .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
+    keys = ("destination_mailbox_id", "must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
+            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority")
+    before = hashlib.sha256(json.dumps([{k: getattr(r, k, None) for k in keys} for r in rows], sort_keys=True,
+                                       default=str).encode()).hexdigest()       # the fingerprint before 17 Dec
+    src.mode, src.approved_hash, src.approved_at = "on", before, datetime.now(timezone.utc)
+    db_session.commit()
+    assert mi.approval_state(db_session, src) == "approved"
+    rows[0].each_mail_new_from = datetime(2026, 12, 15, tzinfo=timezone.utc)   # using it is a rule change
+    db_session.commit()
+    assert mi.approval_state(db_session, src) == "changed"
+
+
 def test_body_and_attachment_conditions():
     raw = (b"From: a@agent.com\r\nTo: airimport@4s.com\r\nSubject: NOKIA PRE ALERT\r\nMIME-Version: 1.0\r\n"
            b"Content-Type: multipart/mixed; boundary=X\r\n\r\n--X\r\nContent-Type: text/plain\r\n\r\nPlease find HAWB 123\r\n"

@@ -87,6 +87,8 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
   subject words) - every other rule keeps holding repeats. If the agent ever resends the same AWBs,
   Cargora's house-bill check holds the copy on Duplicate Emails before any document is read.
   Changing it is a rule change: an On mailbox goes back to Watch until it is approved again.
+  While it is off it is not part of the approval, so adding this setting left every approved mailbox
+  approved (a new rule setting only counts once it is used).
 - **A failed copy is tried again** at the next check; reading stops at that mail so nothing is skipped.
 - **No loops.** Mail sent from one of Cargora's own mailboxes is never copied, and a Cargora mailbox
   cannot be added as a source.
