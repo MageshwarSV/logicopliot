@@ -184,3 +184,26 @@ def test_phone_push_on_assign_and_move_back_only_to_the_assignee(client, db_sess
     me = client.get(f"{API}/options").json()["me"]
     mine = client.post(API, json={"title": "Self", "assigned_to_id": me})
     assert mine.status_code == 201 and len(pushes) == 2           # assigning yourself: no push
+
+
+def test_voice_uses_the_chosen_language_and_never_returns_a_hindi_guess(client, db_session, monkeypatch):
+    make_user(db_session, role=SUPPORT, email="voice@x.com")
+    login(client, "voice@x.com")
+    calls = []
+
+    def create(**kw):
+        calls.append(kw.get("language"))
+        heard = {"en": "BL number missing", "ta": "BL எண் இல்லை"}.get(kw.get("language"), "बीएल नंबर मिसिंग")
+        return SimpleNamespace(text=heard)
+
+    fake = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(support_items_api, "_ai_client", lambda timeout: fake)
+    send = lambda **form: client.post(f"{API}/chat/voice", data=form,
+                                      files={"file": ("voice.m4a", b"audio", "audio/mp4")})
+
+    assert send(language="en").json()["text"] == "BL number missing" and calls == ["en"]
+    assert send(language="ta").json()["text"] == "BL எண் இல்லை" and calls[-1] == "ta"
+    calls.clear()
+    assert send().json()["text"] == "BL number missing" and calls == [None, "en"]   # guessed Hindi -> English
+    calls.clear()
+    assert send(language="hi").json()["text"] == "BL number missing" and calls == [None, "en"]  # only en / ta

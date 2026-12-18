@@ -28,7 +28,7 @@ import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
@@ -449,12 +449,19 @@ def get_file(file_id: str, db: Session = Depends(get_db), user: User = Depends(_
 
 
 # ------------------------------------------------------------------------------------ chat + voice
-@router.post("/chat/voice")
-async def chat_voice(file: UploadFile = File(...), user: User = Depends(_people)) -> dict:
-    """A voice note -> text (OpenAI transcription; Tamil and English mixed is fine). The
-    recording is not kept - only the text goes into the chat."""
-    from app.core import skill_library as sl
+VOICE_LANGUAGES = ("en", "ta")                  # what the phone / web may ask for
+_DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 
+
+@router.post("/chat/voice")
+async def chat_voice(file: UploadFile = File(...), language: str = Form(""),
+                     user: User = Depends(_people)) -> dict:
+    """A voice note -> text (OpenAI transcription). The recording is not kept - only the text
+    goes into the chat.
+
+    language "en" or "ta" tells the model what is spoken. Without it the model guesses, and
+    whisper-1 often hears Indian-accented English as Hindi and writes Hindi script - nobody on
+    the desk speaks Hindi, so a guessed result in Hindi script is listened to again as English."""
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="The recording is empty. Record again.")
@@ -468,15 +475,24 @@ async def chat_voice(file: UploadFile = File(...), user: User = Depends(_people)
         ext = own if own in (".m4a", ".mp4", ".ogg", ".mp3", ".wav", ".webm") else ".webm"
         ctype = {".m4a": "audio/mp4", ".mp4": "audio/mp4", ".ogg": "audio/ogg", ".mp3": "audio/mpeg",
                  ".wav": "audio/wav"}.get(ext, "audio/webm")
+    lang = language.strip().lower()
+    lang = lang if lang in VOICE_LANGUAGES else ""
     try:
         client = _ai_client(120)
-        if client is not None:
+        if client is None:
+            from app.core.openai_pool import get_openai_client
+            client, _key = get_openai_client(timeout=120)
+
+        def hear(code: str) -> str:
             resp = client.audio.transcriptions.create(
                 model=os.getenv("SKILL_TRANSCRIBE_MODEL", "whisper-1"),
-                file=(f"note{ext}", data, ctype), prompt=_TRANSCRIBE_HINT)
-            text = (getattr(resp, "text", "") or "").strip()
-        else:
-            text = sl.transcribe(data, f"note{ext}", ctype)
+                file=(f"note{ext}", data, ctype), prompt=_TRANSCRIBE_HINT,
+                **({"language": code} if code else {}))
+            return (getattr(resp, "text", "") or "").strip()
+
+        text = hear(lang)
+        if not lang and _DEVANAGARI.search(text):
+            text = hear("en")
     except Exception as exc:  # noqa: BLE001
         logger.warning("support items: voice to text failed for %s", user.email, exc_info=True)
         raise HTTPException(status_code=502, detail=f"Could not turn the recording into text ({exc}). Type it instead, or try again.")

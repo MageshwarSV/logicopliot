@@ -62,6 +62,10 @@ on JOB-1A2B3C". Pressing In Progress on an item nobody is assigned to assigns it
 ## AI and its cost
 - Voice is turned into text by OpenAI's transcription model (the one Skill Studio uses,
   `SKILL_TRANSCRIBE_MODEL`); the recording itself is not kept, only the text.
+- The phone sends the language you chose (English or Tamil) so the model does not guess. Left to
+  guess, whisper-1 often heard Indian-accented English as Hindi and wrote Hindi script. When no
+  language is sent (the website) and the text comes back in Hindi script, the server listens again
+  as English - a second, small charge only in that case.
 - The draft is written by the main model (`OPENAI_MODEL`).
 - Setting `SUPPORT_AI_OPENAI_API_KEY` (a key of its own OpenAI project) in the backend `.env` makes
   this cost a separate line on the API Cost screen; without it the main key is used.

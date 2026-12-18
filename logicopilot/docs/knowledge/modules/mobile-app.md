@@ -74,6 +74,9 @@ The website sends the same header. Any new request code in the app must keep it 
 ### Voice and photos (Tickets)
 - The microphone and camera / photos are asked for only when first used. If refused, the screen says
   so and typing still works.
+- Above the mic: **I speak: English / தமிழ்** (starts on English, remembered on the phone). It is
+  sent with the recording so the speech-to-text does not guess the language. For Tamil and English
+  mixed, choose Tamil.
 - A recording is sent as an `.m4a` file to the same voice-to-text endpoint the website uses; only the
   text comes back, the recording is not kept.
 - Photos picked while writing a new ticket are uploaded right after Save. If one fails, the ticket is
