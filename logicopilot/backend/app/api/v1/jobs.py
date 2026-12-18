@@ -2924,11 +2924,21 @@ def list_jobs(
     # Only a job _job_stage will actually check (see its early returns) needs its values, and
     # only the columns that check reads - one query for the page, after the one above so the
     # rows it already loaded in full stay full.
+    # ...and only on a template that has a cross-document check left once hidden fields are
+    # taken out - exactly when _verification_findings itself would read them. Reading them for
+    # every extracted job (18 Dec 2026, first version) loaded ~7,000 rows a refresh nobody used.
+    cache: dict = {}
+
+    def _has_checks(gid: str) -> bool:
+        hidden = _memo(cache, ("hidden", gid), lambda: _hidden_mark_ids(db, gid))
+        return any(l.source_mark_id not in hidden and l.target_mark_id not in hidden
+                   for l in links_by_group.get(gid) or [])
+
     findings_fvs_by_job = _findings_values_by_job(db, [
         j.id for j in jobs
         if j.status == "extracted" and not j.stage_override and j.gk2_status != "failed"
+        and _has_checks(j.group_id)
     ])
-    cache: dict = {}
     return [
         _job_out(db, j, links_by_group, hardcoded_ids_by_group, job_level_fvs_by_job,
                  findings_fvs_by_job, cache)

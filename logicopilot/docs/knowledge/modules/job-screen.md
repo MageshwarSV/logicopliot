@@ -42,8 +42,8 @@ value beside the document, corrects it, and submits. Where the customer wants a 
   The Duplicate Emails list (also polled, for its badge) reads the held mails' original jobs in
   one query, without their large columns, and only the ERP branch field of each.
   Each row's stage (which can depend on the cross-document checks) is worked out from one read of
-  the page's values - only the few columns the check needs - instead of every value of every job,
-  one job at a time; the template's check settings are read once per refresh. With no filter
+  the page's values - only the few columns the check needs, and only for jobs whose template has
+  a cross-document check - instead of every value of every job, one job at a time; the template's check settings are read once per refresh. With no filter
   applied, the ERP Failed and Submitted badges are counted by the database instead of loading
   every submitted job; New and Missing Documents load only what their document check needs.
 - The **Importer/Exporter** column (and the customer filter, the print cover sheet) names the

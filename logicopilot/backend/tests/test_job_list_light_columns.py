@@ -190,7 +190,17 @@ def test_the_list_s_stages_come_from_one_light_read_not_one_full_read_per_job(cl
     page, one job at a time, to work out its stage (~17% of the database traffic)."""
     from app.api.v1 import jobs as jobs_api
 
+    from app.models.job import JobFieldValue
+
     t, admin = _checked_jobs(db_session)
+    plain = TemplateGroup(tenant_id=t.id, name="Air Import", status="approved", mode="Air Import")
+    db_session.add(plain)
+    db_session.commit()
+    unchecked = Job(tenant_id=t.id, group_id=plain.id, reference="NOCHK", status="extracted")
+    db_session.add(unchecked)
+    db_session.commit()
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=unchecked.id, label_name="HBL No", extracted_value="X"))
+    db_session.commit()
     one_by_one = {j.reference: jobs_api._job_stage(db_session, j)               # the old way
                   for j in db_session.query(Job).filter(Job.tenant_id == t.id).all()}
     assert one_by_one["CHK-0"] == one_by_one["CHK-3"] == "ERP Submission"    # nothing blocks
@@ -200,8 +210,13 @@ def test_the_list_s_stages_come_from_one_light_read_not_one_full_read_per_job(cl
     seen: list[str] = []
     engine = db_session.get_bind()
 
+    read_for: list = []
+
     def before(conn, cursor, statement, params, context, executemany):
         seen.append(" ".join(statement.split()))
+        flat = " ".join(statement.split())
+        if "FROM job_field_values WHERE job_field_values.job_id IN" in flat and "row_index IS NULL" not in flat:
+            read_for.extend(params or ())
 
     event.listen(engine, "before_cursor_execute", before)
     try:
@@ -212,6 +227,7 @@ def test_the_list_s_stages_come_from_one_light_read_not_one_full_read_per_job(cl
     assert {j["reference"]: j["stage"] for j in got.json()} == one_by_one
     per_job = [s for s in seen if s.endswith("WHERE job_field_values.job_id = ?")]
     assert per_job == []
+    assert unchecked.id not in read_for            # a template with no checks: values never read
     assert len([s for s in seen if "FROM field_marks WHERE field_marks.id IN" in s]) == 1   # once, not per job
 
 
