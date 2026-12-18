@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { BUILD_LABEL, DEFAULT_SERVER, loadSession } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { Button, ErrorLine, s, useColors } from "../lib/ui";
+import { Button, ErrorLine, Icon, T, s, useColors } from "../lib/ui";
 
 export default function Login() {
   const c = useColors();
@@ -38,18 +38,16 @@ export default function Login() {
   };
 
   const input = { borderWidth: 1, borderColor: c.line, backgroundColor: c.card, color: c.text,
-    borderRadius: 12, padding: 14, fontSize: 16, marginBottom: 12 } as const;
+    borderRadius: 12, padding: 14, fontSize: T.title, marginBottom: 12 } as const;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 96 }} keyboardShouldPersistTaps="handled">
         <View style={[s.row, { marginBottom: 6 }]}>
-          <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: c.brand, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ color: "#fff", fontSize: 22, fontWeight: "800" }}>C</Text>
-          </View>
+          <Image source={require("../../assets/icon.png")} style={{ width: 48, height: 48, borderRadius: 12 }} />
           <Text style={[s.h1, { color: c.text }]}>Cargora Support</Text>
         </View>
-        <Text style={{ color: c.sub, marginBottom: 28, fontSize: 15 }}>
+        <Text style={{ color: c.sub, marginBottom: 32, fontSize: T.body }}>
           Production Support login - every customer&apos;s jobs, what failed and why.
         </Text>
 
@@ -62,7 +60,7 @@ export default function Login() {
           <Pressable onPress={() => setShowPass((v) => !v)} hitSlop={12} accessibilityRole="button"
             accessibilityLabel={showPass ? "Hide password" : "Show password"}
             style={{ position: "absolute", right: 14, top: 0, bottom: 12, justifyContent: "center" }}>
-            <Text style={{ color: c.sub, fontSize: 18 }}>{showPass ? "🙈" : "👁"}</Text>
+            <Icon name={showPass ? "eye-off" : "eye"} size={20} />
           </Pressable>
         </View>
 
@@ -71,11 +69,11 @@ export default function Login() {
           style={[s.row, { marginBottom: 16 }]}>
           <View style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 2, alignItems: "center", justifyContent: "center",
             borderColor: remember ? c.brand : c.line, backgroundColor: remember ? c.brand : "transparent" }}>
-            {remember && <Text style={{ color: "#fff", fontSize: 14, fontWeight: "800" }}>✓</Text>}
+            {remember && <Icon name="checkmark" size={16} color="#FFFFFF" />}
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: c.text, fontWeight: "600" }}>Remember me</Text>
-            <Text style={{ color: c.sub, fontSize: 12 }}>Stay logged in on this phone until you tap Log out</Text>
+            <Text style={{ color: c.text, fontWeight: "700" }}>Remember me</Text>
+            <Text style={{ color: c.sub, fontSize: T.caption }}>Stay logged in on this phone until you tap Log out</Text>
           </View>
         </Pressable>
 
@@ -95,7 +93,7 @@ export default function Login() {
         <View style={s.row}>
           <Button label="Log in" onPress={go} busy={busy} disabled={!email || !password} />
         </View>
-        <Text style={{ color: c.sub, fontSize: 11, textAlign: "center", marginTop: 24 }}>Build {BUILD_LABEL}</Text>
+        <Text style={{ color: c.sub, fontSize: T.caption, textAlign: "center", marginTop: 24 }}>Build {BUILD_LABEL}</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );

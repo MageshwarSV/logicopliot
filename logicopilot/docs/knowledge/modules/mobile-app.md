@@ -39,6 +39,19 @@ It is separate from the Cargora **Manager** app (that one is for customer manage
 
 All paths are under `logicopilot/mobile/support-app`. Navigation is Expo Router (every file in `src/app` is a screen).
 
+## Look (18 Dec 2026)
+Restyled with the mobile-app-ui-design guidance; shared pieces live in `src/lib/ui.tsx`:
+- Cargora's colours (the website's brand blue and ink); blue only for actions and the current
+  choice, red / amber / green only for what is wrong or done.
+- Four text sizes (`T.caption` 12, `T.body` 14, `T.title` 16, `T.display` 24) and two weights;
+  numbers are bigger than their labels. Spacing on an 8-point grid.
+- White cards with a soft shadow; a coloured bar on the left marks a problem (`Card tone`).
+- Icons from `@expo/vector-icons` (Ionicons) on the tabs and buttons - no emoji as icons.
+- The main action sits in the thumb zone: **New ticket** is a round button at the bottom right.
+- Ticket history and a job's timeline are drawn as a timeline (`Timeline`); empty lists say why
+  and what to do (`Empty`).
+New screens use these pieces instead of their own colours or sizes.
+
 ## How it works
 
 ### Login

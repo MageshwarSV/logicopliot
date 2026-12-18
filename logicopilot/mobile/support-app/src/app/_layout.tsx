@@ -43,7 +43,9 @@ function Gate() {
   return (
     <Stack
       screenOptions={{
-        headerStyle: { backgroundColor: c.card },
+        headerStyle: { backgroundColor: c.bg },
+        headerShadowVisible: false,
+        headerTitleStyle: { fontSize: 16, fontWeight: "700" },
         headerTintColor: c.text,
         contentStyle: { backgroundColor: c.bg },
       }}
