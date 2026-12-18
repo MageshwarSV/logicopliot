@@ -4,8 +4,10 @@
   "main": "expo-router/entry",
   "dependencies": {
     "expo": "~57.0.34",
+    "expo-audio": "~57.0.5",
     "expo-constants": "~57.0.25",
     "expo-device": "~57.0.2",
+    "expo-image-picker": "~57.0.22",
     "expo-linking": "~57.0.14",
     "expo-notifications": "~57.0.26",
     "expo-router": "~57.0.32",

@@ -3,7 +3,7 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native"
 
 import { BUILD_LABEL } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import type { Home } from "../../lib/types";
+import type { Home, MailIntake } from "../../lib/types";
 import { Card, Chip, ErrorLine, KIND_LABEL, agoIso, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
@@ -21,17 +21,59 @@ function Tile({ label, value, tone, onPress }: {
   );
 }
 
+/** Mail intake, the same card as the website's Dashboard: are the mailboxes being read, what came
+ *  in today, and mails that did not become a job. */
+function MailCard({ m }: { m: MailIntake }) {
+  const c = useColors();
+  const tone = m.status === "down" ? "red" : m.status === "warn" ? "amber" : "green";
+  return (
+    <Card tone={tone}>
+      <Text style={[s.h2, { color: c[tone] }]}>
+        {m.status === "ok" ? "✓ Mail intake OK" : m.status === "down" ? "✕ Mail intake stopped" : "! Mail intake needs a look"}
+      </Text>
+      <Text style={{ color: c.sub, fontSize: 12, marginTop: 4 }}>
+        Last read {m.last_cycle_at ? `${when(m.last_cycle_at)} · ${agoIso(m.last_cycle_at)}` : "—"}
+        {m.last_cycle_stale ? " (late)" : ""} · Mailboxes {m.mailboxes_ok}/{m.mailboxes_total} OK
+      </Text>
+      {m.mailbox_errors.map((e, i) => <Text key={i} style={{ color: c.red, marginTop: 4 }}>{e}</Text>)}
+      <Text style={{ color: c.text, marginTop: 8 }}>
+        Today: {m.today_received} mail{m.today_received === 1 ? "" : "s"} · {m.today_jobs} job{m.today_jobs === 1 ? "" : "s"}
+      </Text>
+      {m.today_not_jobs.length > 0 && (
+        <View style={[s.row, { flexWrap: "wrap", marginTop: 6 }]}>
+          {m.today_not_jobs.map((n) => <Chip key={n.key} label={`${n.label}: ${n.count}`} tone="amber" />)}
+        </View>
+      )}
+      {m.waiting_route > 0 && (
+        <Text style={{ color: c.amber, marginTop: 6 }}>
+          {m.waiting_route} waiting for a Shipment Type{m.waiting_route_since ? ` since ${when(m.waiting_route_since)}` : ""}
+        </Text>
+      )}
+      {m.held_duplicates > 0 && (
+        <Text style={{ color: c.amber, marginTop: 4 }}>{m.held_duplicates} duplicate mail{m.held_duplicates === 1 ? "" : "s"} held</Text>
+      )}
+      {m.recent_problems.slice(0, 3).map((p, i) => (
+        <View key={i} style={{ marginTop: 8 }}>
+          <Text style={{ color: c.text, fontWeight: "600" }} numberOfLines={1}>{p.subject || "(no subject)"}</Text>
+          <Text style={{ color: c.sub, fontSize: 12 }} numberOfLines={2}>{p.reason}{p.note ? ` - ${p.note}` : ""} · {agoIso(p.at)}</Text>
+        </View>
+      ))}
+    </Card>
+  );
+}
+
 export default function HomeScreen() {
   const c = useColors();
   const { email, server, pushProblem, signOut } = useAuth();
   const { data, error, refreshing, reload } = useLoad<Home>("/support/app/home");
+  const mail = useLoad<MailIntake>("/support/mail-intake");
   const h = data?.health;
   const allOk = h && h.problems.length === 0;
   const tone = !h ? undefined : h.status === "down" ? "red" : allOk ? "green" : "amber";
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}>
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { reload(); mail.reload(); }} tintColor={c.brand} />}>
       <ErrorLine text={error} />
       {h && (
         <Card tone={tone}>
@@ -74,6 +116,8 @@ export default function HomeScreen() {
               </View>
             </Card>
           </Pressable>
+
+          {mail.data && <MailCard m={mail.data} />}
 
           <Text style={[s.h2, { color: c.text, marginVertical: 8 }]}>Latest alerts</Text>
           {data.alerts.length === 0 && <Text style={{ color: c.sub, marginBottom: 12 }}>No alerts.</Text>}

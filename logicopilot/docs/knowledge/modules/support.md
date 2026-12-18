@@ -246,7 +246,7 @@ have filled 271 the same way in 269.
 | Duplicate jobs | `backend/app/core/duplicate_archive.py` - `archive_if_first_job_fine`, `archive_copies_of`, `archive_waiting`, `restore`, `bring_back_copies_of`; called from `jobs.run_extraction` and `jobs._delete_job_cascade`; `Job.archived_at` hides a job in `jobs._jobs_visible_query` |
 | Health boxes | `backend/app/core/support_health.py` - `components` |
 | Alerts | `backend/app/core/support_alerts.py` - `get_config`, `set_config`, `find_alerts`, `check_once`, `send_email`, `start_alert_loop` |
-| Push to phones | `backend/app/core/support_app.py` - `send_push` |
+| Push to phones | `backend/app/core/support_app.py` - `send_push`, `push_to_users_later` (one person, used by Tickets) |
 | Retry | `backend/app/api/v1/jobs.py` - `gk2_approve`, `extract_job` (the `SUPPORT` checks) |
 | Read access rule | `backend/app/core/deps.py` - `_SUPPORT_READ_PREFIXES`, `_support_may_read`, `require_role` |
 | Support log table | `backend/app/models/support_activity.py` - `SupportActivity` (kinds: note, customer_call, handled, retry_erp, retry_extraction, alert) |

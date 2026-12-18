@@ -198,6 +198,18 @@ def _similar(db: Session, title: str, details: str = "", job_ref: str = "", limi
     return [{"id": i.id, "key": _key(i.number), "title": i.title, "status": i.status} for _s, i in out[:limit]]
 
 
+def _notify(user_ids: list[str], title: str, body: str, item: SupportItem) -> None:
+    """Push to these people's support phones (the Cargora Support app). Tests replace this."""
+    from app.core.support_app import push_to_users_later
+    push_to_users_later(user_ids, title, body, {"ticket_id": item.id})
+
+
+def _notify_assigned(item: SupportItem, actor: User) -> None:
+    if item.assigned_to_id and item.assigned_to_id != actor.id:
+        _notify([item.assigned_to_id], f"{_key(item.number)} assigned to you",
+                f"{item.title} - from {_name(actor)}", item)
+
+
 def _files_dir() -> Path:
     p = Path(get_settings().uploads_dir) / "support_items"
     p.mkdir(parents=True, exist_ok=True)
@@ -294,6 +306,7 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db), user: User = Dep
     _note(db, item, user, "created", f"Raised by {'chat' if item.source == 'chat' else 'form'}")
     db.commit()
     logger.info("support items: %s raised %s (%s)", user.email, _key(item.number), kind)
+    _notify_assigned(item, user)
     users, tenants = _names(db, [item])
     return _row(item, users, tenants)
 
@@ -357,9 +370,11 @@ def update_item(item_id: str, payload: ItemPatch, db: Session = Depends(get_db),
     if "due_date" in sent or "due_date" in payload.clear:
         if payload.due_date != item.due_date:
             item.due_date = payload.due_date; changed.append("due date")
+    newly_assigned = False
     if "assigned_to_id" in sent or "assigned_to_id" in payload.clear:
         v = _assignee(db, payload.assigned_to_id)
         if v != item.assigned_to_id:
+            newly_assigned = bool(v)
             item.assigned_to_id = v
             who = _name(db.get(User, v)) if v else "nobody"
             _note(db, item, user, "assigned", f"Assigned to {who}")
@@ -367,6 +382,8 @@ def update_item(item_id: str, payload: ItemPatch, db: Session = Depends(get_db),
         _note(db, item, user, "edited", "Changed " + ", ".join(changed))
     item.updated_at = datetime.now(timezone.utc)
     db.commit()
+    if newly_assigned:
+        _notify_assigned(item, user)
     return get_item(item.id, db, user)
 
 
@@ -388,6 +405,9 @@ def set_status(item_id: str, payload: StatusIn, db: Session = Depends(get_db), u
     item.updated_at = datetime.now(timezone.utc)
     _note(db, item, user, "status", comment, from_status=old, to_status=new)
     db.commit()
+    if back and item.assigned_to_id and item.assigned_to_id != user.id:
+        _notify([item.assigned_to_id], f"{_key(item.number)} moved back to {STATUS_LABEL[new]}",
+                f"{comment} - {_name(user)}", item)
     return get_item(item.id, db, user)
 
 
@@ -441,8 +461,13 @@ async def chat_voice(file: UploadFile = File(...), user: User = Depends(_people)
     if len(data) > MAX_VOICE_BYTES:
         raise HTTPException(status_code=400, detail="The recording is too long. Keep it under about 10 minutes.")
     ctype = (file.content_type or "audio/webm").split(";")[0].strip()
-    ext = {"audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/ogg": ".ogg", "audio/mpeg": ".mp3",
-           "audio/wav": ".wav"}.get(ctype, ".webm")
+    ext = {"audio/mp4": ".m4a", "audio/m4a": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".m4a",
+           "audio/ogg": ".ogg", "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/webm": ".webm"}.get(ctype)
+    if ext is None:      # the phone app may send a generic type - go by the file name instead
+        own = Path(file.filename or "").suffix.lower()
+        ext = own if own in (".m4a", ".mp4", ".ogg", ".mp3", ".wav", ".webm") else ".webm"
+        ctype = {".m4a": "audio/mp4", ".mp4": "audio/mp4", ".ogg": "audio/ogg", ".mp3": "audio/mpeg",
+                 ".wav": "audio/wav"}.get(ext, "audio/webm")
     try:
         client = _ai_client(120)
         if client is not None:

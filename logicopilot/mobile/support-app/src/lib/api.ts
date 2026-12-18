@@ -183,6 +183,37 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   return (await res.json()) as T;
 }
 
+/** Sends one file (a voice recording or a photo) as multipart form data - the phone's FormData
+ *  takes { uri, name, type }. No Content-Type here: fetch adds it with the boundary. */
+export async function upload<T>(path: string, file: { uri: string; name: string; type: string }): Promise<T> {
+  const call = () => {
+    const form = new FormData();
+    form.append("file", file as unknown as Blob);
+    return fetch(`${server}/api/v1${path}`, {
+      method: "POST",
+      headers: { "X-Requested-With": "XMLHttpRequest", ...(access ? { Authorization: `Bearer ${access}` } : {}) },
+      body: form,
+    });
+  };
+  let res: Response;
+  try {
+    res = await call();
+    if (res.status === 401 && (await refreshOnce()) === "ok") res = await call();
+  } catch {
+    throw new ApiError(0, "Can't reach Cargora - check the connection and try again.");
+  }
+  if (!res.ok) throw new ApiError(res.status, await detail(res));
+  return (await res.json()) as T;
+}
+
+/** Full address + login headers, for showing a ticket photo with <Image source={...} />. */
+export function authedSource(path: string) {
+  return {
+    uri: `${server}/api/v1${path}`,
+    headers: { "X-Requested-With": "XMLHttpRequest", ...(access ? { Authorization: `Bearer ${access}` } : {}) },
+  };
+}
+
 /** Called once at start: no session but Remember me is on - sign in by itself. With no
  *  signal the remembered password still counts: open the app, and sign in once it's back. */
 export async function ensureSession(): Promise<boolean> {
