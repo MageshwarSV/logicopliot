@@ -53,9 +53,14 @@ SUPPORT = "support"
 # Sales (2026-12-05): Axiora's own sales team - the sales portal (/sales) and nothing else: no
 # customer's jobs, users or settings (get_tenant_scope refuses it). No tenant. Created by the Super Admin.
 SALES = "sales"
-ROLES = (SUPER_ADMIN, TENANT_ADMIN, OPERATOR, ADMIN, GK2, MANAGER, SAAS_FINANCE, APP_MANAGER, SUPPORT, SALES)
+# Developer (2026-12-18): Axiora's own developers - Production Support's Requirements & Defects
+# list and nothing else: no customer's jobs, users or settings (get_tenant_scope refuses it).
+# No tenant. Created by the Super Admin, one login per person with their company email.
+DEVELOPER = "developer"
+ROLES = (SUPER_ADMIN, TENANT_ADMIN, OPERATOR, ADMIN, GK2, MANAGER, SAAS_FINANCE, APP_MANAGER, SUPPORT, SALES,
+         DEVELOPER)
 # Roles that belong to no tenant (tenant_id NULL).
-CROSS_TENANT_ROLES = ("super_admin", "admin", "saas_finance", "support", "sales")
+CROSS_TENANT_ROLES = ("super_admin", "admin", "saas_finance", "support", "sales", "developer")
 
 
 class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -63,8 +68,8 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __table_args__ = (
         CheckConstraint(f"role IN {ROLES}", name="ck_users_role_valid"),
         CheckConstraint(
-            "(role IN ('super_admin', 'admin', 'saas_finance', 'support', 'sales') AND tenant_id IS NULL) OR "
-            "(role NOT IN ('super_admin', 'admin', 'saas_finance', 'support', 'sales') AND tenant_id IS NOT NULL)",
+            "(role IN ('super_admin', 'admin', 'saas_finance', 'support', 'sales', 'developer') AND tenant_id IS NULL) OR "
+            "(role NOT IN ('super_admin', 'admin', 'saas_finance', 'support', 'sales', 'developer') AND tenant_id IS NOT NULL)",
             name="ck_users_tenant_scope",
         ),
     )

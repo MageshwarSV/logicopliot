@@ -1,0 +1,74 @@
+---
+title: Requirements & Defects (Production Support)
+category: modules
+module: support
+owner: Senthil
+status: draft
+summary: Axiora's own list of requirements and defects inside Production Support - raised by chat or voice, three statuses, one login per person.
+---
+# Requirements & Defects
+
+## What it does
+One simple list of everything to build or fix - **Requirements** (something new or changed) and
+**Defects** (something broken) - inside Production Support, instead of a separate tracker. The
+team is small, so there is no other app to open: support and developers use the same Cargora
+login page. (The old tracker at axioralabs.ai/qa is not used for new items; copying its items in
+is a later step.)
+
+## Who uses it
+| Role | Sees |
+|---|---|
+| Production Support | all Production Support screens, plus this list |
+| **Developer** (new role, 18 Dec 2026) | **only** this list - no customer's jobs, users or settings |
+
+Every person has their **own login with their company email** - the Super Admin adds them under
+**Platform Users > Developers** (New Developer). Shared logins are not used, so the history shows
+who really did what. Customers never see this list.
+
+## Raising one - chat or voice
+1. **Requirements & Defects > New.**
+2. Type, or press the **microphone** and speak - Tamil, English or both mixed, the way you would
+   tell a colleague ("4S la JOB-1234 ku BL number ERP la varala, urgent").
+3. The AI writes it up in clear English on the **Draft** card: type, title, details, priority,
+   area, customer, job, assignee. It asks a short question only when something is unclear -
+   **never more than three** in one chat.
+4. Correct anything in the chat ("make it critical", "assign to Divya") or on the card itself.
+5. **Save.** Nothing is saved before that, and the AI never changes a status or closes anything.
+
+Checks while drafting:
+- A **job number** (JOB-xxxxxx) is looked up in Cargora: its customer is filled in and its last
+  ERP error is added to the details. A number that is not found is shown as such.
+- **Similar open items** (same job, or mostly the same title) are shown, so a repeat becomes a
+  comment on the existing item instead of a new one.
+- What was typed or said is kept under the item ("What was said when it was raised").
+
+The card is also the plain form: if the AI is not wanted or not working, fill it by hand and Save.
+
+From **Failed / Delayed Jobs**, **Raise defect** on a job opens the chat with the job number and
+its failure already filled in.
+
+## Statuses - only three
+**Open -> In Progress -> Fixed.** Anyone in the list can move an item forward. Moving it back
+(Fixed -> Open or In Progress, In Progress -> Open) needs a reason, for example "still happening
+on JOB-1A2B3C". Pressing In Progress on an item nobody is assigned to assigns it to you.
+
+## The list and an item
+- Tabs **Open / In Progress / Fixed / My items / All** with counts; filters for type, priority,
+  assigned person and customer; search by RD number, words or job number.
+- Each item is numbered **RD-0001, RD-0002 ...**. Its page has the details (Edit), status
+  buttons, assignee, comments, files (screenshots) and the **history** - who raised, assigned,
+  edited and moved it, and when. History and comments are never edited or deleted.
+
+## AI and its cost
+- Voice is turned into text by OpenAI's transcription model (the one Skill Studio uses,
+  `SKILL_TRANSCRIBE_MODEL`); the recording itself is not kept, only the text.
+- The draft is written by the main model (`OPENAI_MODEL`).
+- Setting `SUPPORT_AI_OPENAI_API_KEY` (a key of its own OpenAI project) in the backend `.env` makes
+  this cost a separate line on the API Cost screen; without it the main key is used.
+- Estimate (Dec 2026): roughly Rs 0.30-0.55 per minute of voice and under Rs 1 per item for the
+  chat - a few hundred rupees a month at about 10 items a day.
+
+## Not in this version
+- The phone (support app) screens - next step, after the web version is tested.
+- Copying the old tracker's items in.
+- Email / push when something is assigned to you (the "My items" count shows it for now).

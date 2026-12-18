@@ -93,6 +93,9 @@ import { SupportPerformancePage } from "../pages/support/SupportPerformancePage"
 import { SupportJobsPage } from "../pages/support/SupportJobsPage";
 import { SupportCustomersPage } from "../pages/support/SupportCustomersPage";
 import { SupportActivityPage } from "../pages/support/SupportActivityPage";
+import { SupportItemsPage } from "../pages/support/items/SupportItemsPage";
+import { SupportItemNewPage } from "../pages/support/items/SupportItemNewPage";
+import { SupportItemDetailPage } from "../pages/support/items/SupportItemDetailPage";
 import { SupportUserJobSummaryPage } from "../pages/support/SupportUserJobSummaryPage";
 import { SaasFinanceCustomersPage } from "../pages/saas-finance/CustomersPage";
 import { SaasFinanceCustomerDetailPage } from "../pages/saas-finance/CustomerDetailPage";
@@ -946,6 +949,9 @@ export function AppRoutes() {
       <Route path="/case-studies/:name" element={<CaseStudyRedirect />} />
       {/* The live dashboard on an office TV: a screen link, no login, counts only. */}
       <Route path="/tv/:token" element={<TvPage />} />
+      <Route path="/support/items" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemsPage /></ProtectedRoute>} />
+      <Route path="/support/items/new" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemNewPage /></ProtectedRoute>} />
+      <Route path="/support/items/:itemId" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemDetailPage /></ProtectedRoute>} />
       <Route path="/support/coverage" element={<ProtectedRoute allowedRoles={["support"]}><SupportCoveragePage /></ProtectedRoute>} />
       <Route path="/tenant-admin/coverage" element={<ProtectedRoute allowedRoles={["tenant_admin", "manager"]}><TenantCoveragePage /></ProtectedRoute>} />
       <Route

@@ -23,6 +23,7 @@ export function portalFor(role: string | undefined, jobsWorkspace = false): Port
     case "tenant_admin": return jobsWorkspace ? "operations" : "tenant";
     case "saas_finance": return "finance";
     case "support": return "support";
+    case "developer": return "support";
     case "sales": return "sales";
     default: return "operations";            // operator, gk2, manager, admin
   }

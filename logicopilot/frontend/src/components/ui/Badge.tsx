@@ -11,6 +11,7 @@ const ROLE_CLASSES: Record<Role, string> = {
   app_manager: "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-500/10 dark:text-fuchsia-300",
   support: "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
   sales: "bg-lime-50 text-lime-700 dark:bg-lime-500/10 dark:text-lime-300",
+  developer: "bg-violet-50 text-violet-700",
 };
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -26,6 +27,7 @@ const ROLE_LABELS: Record<Role, string> = {
   app_manager: "Mobile App Login",
   support: "Production Support",
   sales: "Sales",
+  developer: "Developer",
 };
 
 export function RoleBadge({ role }: { role: Role }) {

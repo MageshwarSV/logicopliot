@@ -20,6 +20,8 @@ export function PlatformTeamPage() {
   const [salesOpen, setSalesOpen] = useState(false);
   const [editSales, setEditSales] = useState<User | null>(null);
   const [editSupport, setEditSupport] = useState<User | null>(null);
+  const [devOpen, setDevOpen] = useState(false);
+  const [editDev, setEditDev] = useState<User | null>(null);
 
   async function refresh() {
     setError(null);
@@ -45,6 +47,7 @@ export function PlatformTeamPage() {
   const finance = users.filter((u) => u.role === "saas_finance");
   const support = users.filter((u) => u.role === "support");
   const sales = users.filter((u) => u.role === "sales");
+  const developers = users.filter((u) => u.role === "developer");
   const superAdmins = users.filter((u) => u.role === "super_admin");
 
   const section = (title: string, text: string, button: React.ReactNode, body: React.ReactNode) => (
@@ -78,6 +81,10 @@ export function PlatformTeamPage() {
           <button type="button" className={newBtnCls} onClick={() => { setEditSales(null); setSalesOpen(true); }}><PlusIcon className="h-4 w-4" /> New Sales User</button>,
           <PeopleTable rows={sales} onEdit={(u) => { setEditSales(u); setSalesOpen(true); }} onToggle={toggle} empty="No Sales users yet." />)}
 
+        {section("Developers", "Axiora's own developers: the Requirements & Defects list only - no customer data. One login per person, with their company email.",
+          <button type="button" className={newBtnCls} onClick={() => { setEditDev(null); setDevOpen(true); }}><PlusIcon className="h-4 w-4" /> New Developer</button>,
+          <PeopleTable rows={developers} onEdit={(u) => { setEditDev(u); setDevOpen(true); }} onToggle={toggle} empty="No developers yet." />)}
+
         {superAdmins.length > 0 && section("Super Admins", "Full access to every customer and every setting. Listed for reference.", null,
           <PeopleTable rows={superAdmins} readOnly empty="" />)}
       </div>
@@ -88,6 +95,9 @@ export function PlatformTeamPage() {
       <CreateFinanceUserModal role="sales" open={salesOpen} editUser={editSales}
         onClose={() => { setSalesOpen(false); setEditSales(null); }}
         onCreated={() => { setSalesOpen(false); setEditSales(null); refresh(); }} />
+      <CreateFinanceUserModal role="developer" open={devOpen} editUser={editDev}
+        onClose={() => { setDevOpen(false); setEditDev(null); }}
+        onCreated={() => { setDevOpen(false); setEditDev(null); refresh(); }} />
       <CreateFinanceUserModal role="support" open={supportOpen} editUser={editSupport}
         onClose={() => { setSupportOpen(false); setEditSupport(null); }}
         onCreated={() => { setSupportOpen(false); setEditSupport(null); refresh(); }} />
