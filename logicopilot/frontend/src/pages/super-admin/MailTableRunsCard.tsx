@@ -73,6 +73,18 @@ export function MailTableRunsCard() {
     } finally { setBusy(false); }
   }
 
+  async function readAgain(runId: string) {
+    setBusy(true); setMessage(null);
+    try {
+      const r = await api.readTableRunAgain(runId);
+      setMessage(r.groups_total ? `Read again: ${r.groups_total} BOE(s) found.` : `Read again: ${r.note ?? "no table found."}`);
+      setOpen(null); setDetail(null);
+      await load();
+    } catch (err: any) {
+      setMessage(err?.response?.data?.detail ?? "The mail could not be read again.");
+    } finally { setBusy(false); }
+  }
+
   async function resend(runId: string) {
     setBusy(true); setMessage(null);
     try {
@@ -143,9 +155,16 @@ export function MailTableRunsCard() {
                   {open === r.id && detail && (
                     <tr>
                       <td colSpan={6} className="bg-slate-50 px-4 py-3">
-                        {detail.note && <p className="mb-2 text-xs text-rose-700">{detail.note}</p>}
+                        {detail.note && (
+                          <p className={`mb-2 text-xs ${detail.status === "failed" ? "text-rose-700" : "text-slate-600"}`}>{detail.note}</p>
+                        )}
                         {detail.reply_error && <p className="mb-2 text-xs text-rose-700">Reply: {detail.reply_error}</p>}
                         <div className="mb-2 flex flex-wrap gap-2">
+                          {r.groups_total === 0 && r.status === "failed" && (
+                            <Button size="sm" variant="secondary" disabled={busy} onClick={() => readAgain(r.id)}>
+                              Read the mail again (with today's setup)
+                            </Button>
+                          )}
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => retry(r.id)}>
                             Run failed / stuck BOEs again (not "check ERP")
                           </Button>

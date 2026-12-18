@@ -37,6 +37,11 @@ export interface TableRunConfig {
   only_if?: { column: string; in: string[] } | null;
   /** The mailbox's rules in plain words: which groups to enter and on which branch. */
   rules?: string;
+  /** No table has the configured headings: the AI reads the mail and says which table and which
+   *  heading is each column (the values are still copied from the mail, never typed by the AI). */
+  ai_read?: boolean;
+  /** What the AI should know about these mails, in plain words. */
+  ai_hint?: string;
 }
 
 export const DEFAULT_TABLE_RUN_CONFIG: TableRunConfig = {
@@ -63,6 +68,8 @@ export const DEFAULT_TABLE_RUN_CONFIG: TableRunConfig = {
   workers: 3,
   only_if: null,
   rules: "",
+  ai_read: false,
+  ai_hint: "",
 };
 
 export interface TableRun {
@@ -115,6 +122,12 @@ export async function getTableRun(id: string): Promise<TableRun & { items: Table
 /** Failed or stuck groups back on the queue (all of them, or the ones named). */
 export async function retryTableRun(id: string, itemIds?: string[]): Promise<{ queued: number }> {
   const { data } = await apiClient.post(`/email-puller/table-runs/${id}/retry`, { item_ids: itemIds ?? null });
+  return data;
+}
+
+/** A mail whose table was not found (0 BOEs) read again with the mailbox's setup as it is now. */
+export async function readTableRunAgain(id: string): Promise<{ run_id: string; status: string; groups_total: number; note: string | null }> {
+  const { data } = await apiClient.post(`/email-puller/table-runs/${id}/read-again`);
   return data;
 }
 

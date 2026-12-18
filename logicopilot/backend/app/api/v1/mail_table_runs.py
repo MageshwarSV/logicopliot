@@ -72,6 +72,22 @@ def retry(run_id: str, payload: RetryIn, db: Session = Depends(get_db),
     return {"queued": retry_items(db, run, payload.item_ids)}
 
 
+@router.post("/{run_id}/read-again")
+def read_mail_again(run_id: str, db: Session = Depends(get_db),
+                    _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Read a mail whose table was not found (0 BOEs) again, with the mailbox's setup as it is
+    now - e.g. after switching on "let the AI read the mail". The run is replaced by the new one."""
+    from app.core.mail_table_runs import read_again
+
+    run = _run_or_404(db, run_id)
+    try:
+        new_id = read_again(db, run)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    new = _run_or_404(db, new_id)
+    return {"run_id": new.id, "status": new.status, "groups_total": new.groups_total, "note": new.note}
+
+
 @router.post("/{run_id}/send-reply")
 def send_reply_again(run_id: str, db: Session = Depends(get_db),
                      _: User = Depends(require_role(SUPER_ADMIN))) -> dict:

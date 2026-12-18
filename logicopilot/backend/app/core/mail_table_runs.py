@@ -77,6 +77,12 @@ def default_config(script_id: str | None = None) -> dict:
         # the mailbox's own rules, in plain words: which groups to enter and on which branch
         # (apply_rules - e.g. "only Custom House ending in 1 (sea)", "subject BLR = Bangalore")
         "rules": "",
+        # when no table has the configured headings (every customer heads it differently), the AI
+        # reads the mail's body and Excel files and says which table holds the lines and which of
+        # its headings is which configured column - the values are then copied by code, never by
+        # the AI (ai_find_table). ai_hint = what the AI should know, in plain words.
+        "ai_read": False,
+        "ai_hint": "",
         "result_column": "EXBOND JOB NO",
         "result_capture": "ERP_Job_No",
         "reply": True,
@@ -127,6 +133,8 @@ def clean_config(cfg: dict | None) -> dict | None:
         out[k] = str(out.get(k) or base[k]).strip()
     out["reply_to"] = str(out.get("reply_to") or "").strip()
     out["rules"] = str(out.get("rules") or "").strip()[:4000]
+    out["ai_read"] = bool(out.get("ai_read"))
+    out["ai_hint"] = str(out.get("ai_hint") or "").strip()[:2000]
     out["enabled"] = bool(out.get("enabled"))
     out["reply"] = bool(out.get("reply"))
     out["dry_run"] = bool(out.get("dry_run"))
@@ -295,6 +303,161 @@ def needed_columns(cfg: dict) -> list:
     return out
 
 
+_TOTAL_ROW = ("total", "grandtotal", "subtotal")
+
+
+def _preview(rows: list[list[str]], max_rows: int = 15, max_cols: int = 40, max_cell: int = 60) -> list[str]:
+    """A table's first rows for the AI: "row N: a | b | c" (row numbers count from 0)."""
+    out = []
+    for n, r in enumerate(rows[:max_rows]):
+        cells = [str(c or "").strip()[:max_cell] for c in r[:max_cols]]
+        while cells and not cells[-1]:
+            cells.pop()
+        out.append(f"row {n}: " + " | ".join(cells))
+    if len(rows) > max_rows:
+        out.append(f"... {len(rows) - max_rows} more rows")
+    return out
+
+
+def ai_find_table(cfg: dict, msg, subject: str, tenant_id: str | None = None) -> tuple[dict | None, str]:
+    """No table has the configured headings: the AI reads every table of the mail (Excel sheets
+    and the body, mail_tables.candidate_tables) with the mail's own words and answers WHICH table
+    holds the lines, WHICH row is its heading row and WHICH heading is each configured column.
+    The values are then taken from that table by code, exactly as written - the AI never types a
+    BOE number, part number or quantity. Returns (table in find_table's shape, note for the run)
+    or (None, why not). A required column the AI cannot place = no table: never a guess."""
+    from app.core.config import get_settings
+    from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
+    from app.core.mail_tables import candidate_tables, norm
+
+    tables = candidate_tables(msg, _html_of(msg))
+    if not tables:
+        return None, "the mail has no table in its body or Excel files"
+    group_by = cfg.get("group_by") or ""
+    cols = cfg.get("columns") or []
+    wanted = [{"column": group_by, "meaning": "the grouping column - one ERP entry per value",
+               "required": True}]
+    for c in cols:
+        if c["column"] == group_by:
+            wanted[0]["also_called"] = c.get("also") or []
+            wanted[0]["script_field"] = c.get("field")
+            continue
+        wanted.append({"column": c["column"], "script_field": c.get("field"),
+                       "also_called": c.get("also") or [],
+                       "one_value_per_line": bool(c.get("per_line")),
+                       "required": not (c.get("optional") or c.get("default"))})
+    budget, shown = 60000, []
+    for t in tables:
+        block = f"[{t['id']}] {t['name']} ({len(t['rows'])} rows)\n" + "\n".join(_preview(t["rows"]))
+        if budget - len(block) < 0:
+            break
+        budget -= len(block)
+        shown.append(block)
+    hint = cfg.get("ai_hint") or ""
+    model = get_settings().openai_model
+    resp = create_chat_completion_with_retry(
+        timeout=90,
+        tenant_id=tenant_id,
+        model=model,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": (
+                "A mail asks for a list of lines to be entered into an ERP. Different senders head the "
+                "same columns differently, and a mail may carry several tables (its body and Excel "
+                "files - some are only supporting annexures, pivots or registers). Read the mail's "
+                "words and every table, and decide which ONE table holds the lines the mail asks to "
+                "be entered, which of its rows is the heading row, and which heading of that row "
+                "means each wanted column - by meaning, not by the exact name (e.g. 'BOE', 'BOE #', "
+                "'WH.BOE NO' are the same; 'RAW Material part no', 'Materials code', 'BOE PN', "
+                "'Sub Material' are a part number). When two headings could fit a column, pick the "
+                "one the mail's purpose needs and say why. Give each heading exactly as it is "
+                "written in the heading row. A wanted column the table really does not have is "
+                "null. If you are not sure which table or which heading is meant, say so in "
+                '"unsure" - never guess. Reply with JSON: {"table": <table id or null>, '
+                '"header_row": <row number>, "columns": {<wanted column>: <heading or null>}, '
+                '"why": <one short sentence for the operator: which table and the choice made>, '
+                '"unsure": <"" or what is unclear>}.')},
+            {"role": "user", "content": (
+                (f"What the operator says about these mails:\n{hint}\n\n" if hint else "")
+                + f"Mail subject: {subject}\n\nMail text: {_plain_text(msg, 2500)}\n\n"
+                f"Wanted columns: {json.dumps(wanted, ensure_ascii=False)}\n\n"
+                "Tables:\n\n" + "\n\n".join(shown))},
+        ],
+        **reasoning_safe_chat_params(model, temperature=0, max_tokens=700),
+    )
+    data = json.loads(resp.choices[0].message.content or "{}")
+    if str(data.get("unsure") or "").strip():
+        return None, f"the AI was not sure: {str(data['unsure']).strip()[:300]}"
+    t = next((x for x in tables if x["id"] == str(data.get("table") or "").strip()), None)
+    if t is None:
+        return None, "the AI found no table holding the lines"
+    try:
+        h = int(data.get("header_row"))
+    except (TypeError, ValueError):
+        return None, "the AI gave no heading row"
+    if not 0 <= h < len(t["rows"]) - 1:
+        return None, "the AI's heading row is not in the table"
+    headers = list(t["rows"][h])
+    by_heading = {}
+    for i, cell in enumerate(headers):
+        by_heading.setdefault(norm(cell), i)
+    picked = data.get("columns") if isinstance(data.get("columns"), dict) else {}
+    col = {norm(c): i for i, c in enumerate(headers) if norm(c)}
+    said, missing = [], []
+    for w in wanted:
+        heading = str(picked.get(w["column"]) or "").strip()
+        idx = by_heading.get(norm(heading)) if heading else None
+        if idx is None:
+            if w["required"]:
+                missing.append(w["column"])
+            continue
+        col[norm(w["column"])] = idx            # the rest of the run reads it by its configured name
+        said.append(f"{w['column']} <- \"{headers[idx]}\"")
+    if missing:
+        return None, ("the AI could not find " + ", ".join(missing) + f" in {t['name']}")
+    width = len(headers)
+    gi = col[norm(group_by)]
+    rows = [(r + [""] * width)[:width] for r in t["rows"][h + 1:]]
+    rows = [r for r in rows if any(c.strip() for c in r)
+            and not norm(r[gi]).startswith(_TOTAL_ROW)]
+    if not any(r[gi].strip() for r in rows):
+        return None, f"{group_by} is empty on every line of {t['name']}"
+    why = str(data.get("why") or "").strip()[:200]
+    note = f"AI read {t['name']}: " + ", ".join(said) + (f" ({why})" if why else "")
+    return {"headers": headers, "rows": rows, "col": col, "ai": True}, note[:480]
+
+
+def read_again(db, run) -> str | None:
+    """A run that read NO group (no table found - e.g. headed differently before the AI reading
+    was switched on) read again from its kept mail, with the mailbox's setup as it is now. Only
+    such a run: with nothing queued or entered, nothing can be entered twice. The old run is
+    replaced by the new one. Returns the new run id (None = the mailbox's setup is off)."""
+    from app.models.connected_mailbox import ConnectedMailbox
+    from app.models.mail_table_run import MailTableRunItem
+
+    if db.query(MailTableRunItem.id).filter(MailTableRunItem.run_id == run.id).first() is not None:
+        raise ValueError("This mail's table was already read - run its failed BOEs again instead.")
+    mailbox = db.get(ConnectedMailbox, run.mailbox_id) if run.mailbox_id else None
+    if mailbox is None:
+        raise ValueError("The mailbox this mail came to is no longer connected.")
+    path = Path(run.eml_path or "")
+    if not run.eml_path or not path.exists():
+        raise ValueError("The mail itself was not kept, so it cannot be read again.")
+    raw = path.read_bytes()
+    message_id, sender, subject = run.message_id, run.sender or "", run.subject or ""
+    db.delete(run)
+    db.flush()
+    new_id = create_from_mail(db, mailbox, message_id, sender, subject, raw)
+    if new_id is None:
+        db.rollback()
+        raise ValueError("The mailbox's 'Enter the mail's table into the ERP' is switched off.")
+    try:
+        path.unlink()           # the new run keeps its own copy of the mail
+    except OSError:
+        pass
+    return new_id
+
+
 def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, raw: bytes) -> str | None:
     """Read the mail's table and queue its groups. Returns the run id, or None when the
     mailbox has no switched-on setup. A mail already taken is never taken twice."""
@@ -323,14 +486,29 @@ def create_from_mail(db, mailbox, message_id: str, sender: str, subject: str, ra
     # the mail's body only when no Excel has the columns.
     found = excel_tables(msg, needed)
     table = combine(found) if found else find_table(_html_of(msg), needed)
+    ai_note = ""
+    if table is None and cfg.get("ai_read"):
+        # headed differently from every name configured: the AI says which table and which
+        # heading is which column; the values are still copied by code (ai_find_table)
+        try:
+            table, ai_note = ai_find_table(cfg, msg, subject, tenant_id=mailbox.tenant_id)
+        except Exception as exc:  # noqa: BLE001 - nothing is entered on a reading that failed
+            logger.exception("table run %s: the AI could not read the mail", run.id)
+            table, ai_note = None, f"the AI reading failed ({str(exc)[:200]})"
     if table is None:
         run.status = "failed"
         run.note = ("No table in the mail's Excel attachments or body has every configured column: "
                     + ", ".join(" / ".join(n) for n in needed if isinstance(n, list))
-                    + ". Nothing was entered.")
+                    + (f". AI reading: {ai_note}" if ai_note else "")
+                    + ". Nothing was entered.")[:2000]
         db.commit()
         return run.id
+    if ai_note:
+        run.note = ai_note
     saved = {"headers": table["headers"], "rows": table["rows"]}
+    if table.get("ai"):
+        # which heading the AI said is which column - the reply reads the table by the same
+        saved["col"] = table["col"]
     if table.get("sources"):
         saved["sources"] = table["sources"]
         run.note = ("Read from " + ", ".join(s["name"] for s in table["sources"]))[:480]
@@ -753,7 +931,9 @@ def reply_parts(run, items) -> tuple[str, str, list[tuple[str, list[str], list[l
     t = run.table or {"headers": [], "rows": []}
     sources = t.get("sources") or []
     # by the same headings the run read it by - "BOE" in a file where the setup says "WH.BOE NO"
-    col = match_columns(t["headers"], _alternatives(needed_columns(clean_config(cfg) or cfg))) \
+    # (or by the headings the AI chose, kept with the table when it read the mail - ai_find_table)
+    col = t.get("col") \
+        or match_columns(t["headers"], _alternatives(needed_columns(clean_config(cfg) or cfg))) \
         or {norm(c): i for i, c in enumerate(t["headers"]) if norm(c)}
     table = {"headers": t["headers"], "rows": t["rows"], "col": col,
              "starts": [s["start"] for s in sources]}

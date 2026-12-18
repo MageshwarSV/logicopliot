@@ -164,6 +164,24 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    carries a short note when they had to assume something the mail does not say ("The document
    did not mention the place, so I took it as Chennai"). It is kept with the group and put in front
    of the failure reason (run screen and reply) only if the entry fails; a done entry shows nothing.
+   **The AI reads a table headed differently** (`ai_read`, a toggle in the Ex-Bond setup, since 18
+   Dec 2026): every customer heads the same Ex-Bond list differently (YUZHAN's mail of 16 Dec: *BOE |
+   RAW Material part no | Import QTY (A) | Consummed QTY (B)* in the body, plus an annexure Excel full
+   of SAP data and pivots), so the fixed names found nothing and 0 BOEs were read. With the toggle on,
+   when no table has the configured columns under any of their names, one AI call reads the mail's
+   words and every table it carries - each Excel sheet and each body table - and answers which table
+   holds the lines, which row is its heading row and which heading is each configured column, by
+   meaning (`ai_find_table`). **The values are then copied from that table by code, exactly as
+   written - the AI never types a BOE, part number or quantity.** A required column it cannot place,
+   or an answer it marks unsure, = the run fails with the reason and nothing is entered. Total /
+   subtotal lines are left out. The run's note says what was read: *AI read mail body, table 1: WH.BOE
+   NO <- "BOE", BOE PN <- "RAW Material part no", Sum of Match Quantity <- "Consummed QTY (B)"*.
+   **What the AI should know** (`ai_hint`, a text box under the toggle): plain words for choices the
+   headings alone do not settle - for Ex-Bond, *the quantity to enter is the quantity to be ex-bonded
+   (consumed / matched / requested / to be cleared), never the original import quantity*.
+   **Read the mail again** (button on a failed run that read 0 BOEs, since 18 Dec 2026): reads the
+   kept mail again with the mailbox's setup as it is now (e.g. after switching the AI reading on); the
+   old run is replaced. Only for a run with no BOE read, so nothing can be entered twice.
    **No branch login = the group fails** (since 12 Dec 2026): when the branch chosen for a group has
    no login, it fails with that reason (add the login, then Retry). It never falls back to the
    script's own login - that one's "kill the other session" step would log the live branch user out.
@@ -294,7 +312,7 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
   `large_zip_hold`, `large_zip_mb`, `large_job_lane`, `excel_mode`, `excel_ignore_patterns`.
 - Per mailbox (Email Puller): tenant, template, paused, Ex-Bond subjects (`exbond_subjects`, in the row's drawer).
 - Per mailbox (API only for now): `exbond_attachment_words` (FATP, MLB) and `prealert_subjects` (default PRE ALERT, PRE ADVICE).
-- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also`, a `default` and `optional` (may be missing), `only_if` line filter, `rules` (plain-word rules: enter or not, branch), result column, reply, dry run).
+- Per mailbox: `table_run_config` - Mail table → ERP (script, group-by column, column → field map with other headings `also`, a `default` and `optional` (may be missing), `only_if` line filter, `rules` (plain-word rules: enter or not, branch), `ai_read` + `ai_hint` (the AI reads a table headed differently), result column, reply, dry run).
 
 ## Design decisions
 - **Harvest then process.** Fetching is cheap and runs one thread per mailbox. The expensive
