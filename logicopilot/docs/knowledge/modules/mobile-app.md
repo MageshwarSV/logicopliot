@@ -79,6 +79,10 @@ The website sends the same header. Any new request code in the app must keep it 
 - Photos picked while writing a new ticket are uploaded right after Save. If one fails, the ticket is
   still saved and the photo can be added again on the ticket.
 - Uploads (`upload()` in `src/lib/api.ts`) send the same Bearer token and `X-Requested-With` header.
+- Uploads go through expo-file-system's native uploader (`uploadAsync`, multipart), **not** `fetch`.
+  Expo replaces `fetch` with its own, which cannot send a file given by its path on the phone - in
+  the first 1.0.3 build the voice button failed on that and nothing reached the server. Any new file
+  upload in the app must use `upload()`.
 6. Phones Expo reports as no longer registered are removed automatically.
 
 Push does **not** work in Expo Go or on an emulator - it needs a real phone and a built app.
