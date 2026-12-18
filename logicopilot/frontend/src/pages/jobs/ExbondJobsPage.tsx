@@ -149,10 +149,9 @@ export function ExbondJobsPage() {
     },
     {
       header: "Job No / Reason",
-      className: "whitespace-normal",
       render: (b) =>
         b.job_no ? <span className="font-semibold text-emerald-700">{b.job_no}</span>
-          : b.reason ? <span className="text-slate-600">{b.reason}</span>
+          : b.reason ? <p className="max-w-2xl whitespace-normal text-slate-600">{b.reason}</p>
             : <span className="text-slate-400">—</span>,
     },
     {
