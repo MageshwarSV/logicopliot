@@ -36,6 +36,7 @@ import { OperatorDashboard } from "../pages/operator/DashboardShell";
 import { ManagerDashboard } from "../pages/manager/DashboardShell";
 import { JobsPage } from "../pages/jobs/JobsPage";
 import { DuplicateEmailsPage } from "../pages/jobs/DuplicateEmailsPage";
+import { ExbondJobsPage } from "../pages/jobs/ExbondJobsPage";
 import { JobRunPage } from "../pages/jobs/JobRunPage";
 import { EDocketPage } from "../pages/jobs/EDocketPage";
 import { BondDocumentsPage } from "../pages/jobs/BondDocumentsPage";
@@ -697,6 +698,15 @@ export function AppRoutes() {
         }
       />
       <Route path="/duplicate-emails" element={<Navigate to="/duplicate-jobs" replace />} />
+      {/* Ex-Bond Jobs: who may open it is the Super Admin's per-user switch (checked by the API). */}
+      <Route
+        path="/exbond-jobs"
+        element={
+          <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin"]}>
+            <ExbondJobsPage />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/jobs/:jobId"
         element={

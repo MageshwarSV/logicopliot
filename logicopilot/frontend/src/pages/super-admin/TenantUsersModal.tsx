@@ -2,11 +2,13 @@ import { useState } from "react";
 import axios from "axios";
 import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
+import { Toggle } from "../../components/ui/Toggle";
 import { RoleBadge, StatusBadge } from "../../components/ui/Badge";
 import { CreateTenantAdminModal } from "./CreateTenantAdminModal";
 import { CreateAppLoginModal } from "./CreateAppLoginModal";
 import { UserBranchAccessModal } from "./UserBranchAccessModal";
 import * as usersApi from "../../api/users";
+import * as exbondApi from "../../api/exbondJobs";
 import type { User } from "../../types/auth";
 import type { Tenant } from "../../types/tenant";
 
@@ -36,7 +38,25 @@ export function TenantUsersModal({
   // Which ERP branch logins this user may turn on and off from their own top bar.
   const [branchUser, setBranchUser] = useState<User | null>(null);
 
+  // "Ex-Bond Jobs" under Duplicate Jobs, per person (the Ex-Bond mails they sent). Kept here
+  // after a switch so the row shows the new state without reloading every user.
+  const [exbond, setExbond] = useState<Record<string, boolean>>({});
+
   const tenantUsers = tenant ? users.filter((u) => u.tenant_id === tenant.id) : [];
+
+  async function switchExbond(u: User) {
+    const next = !(exbond[u.id] ?? !!u.exbond_access);
+    setBusyId(u.id);
+    setError(null);
+    try {
+      const saved = await exbondApi.setExbondAccess(u.id, next);
+      setExbond((prev) => ({ ...prev, [u.id]: saved }));
+    } catch (err) {
+      setError(axios.isAxiosError(err) ? err.response?.data?.detail ?? "Could not save." : "Could not save.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function remove(u: User) {
     setBusyId(u.id);
@@ -81,6 +101,13 @@ export function TenantUsersModal({
               <Button size="sm" variant="ghost" onClick={() => setBranchUser(u)}>
                 ERP Branch
               </Button>
+              {u.role !== "app_manager" && (
+                <span className="flex items-center gap-1.5 text-xs text-slate-500" title="Shows Ex-Bond Jobs (the Ex-Bond mails this person sent) under Duplicate Jobs">
+                  Ex-Bond
+                  <Toggle checked={exbond[u.id] ?? !!u.exbond_access} onChange={() => switchExbond(u)}
+                    disabled={busyId === u.id} label={`Ex-Bond Jobs for ${u.full_name}`} />
+                </span>
+              )}
               {u.role === "tenant_admin" && (
                 <Button size="sm" variant="ghost" onClick={() => { setEditAdmin(u); setAdminModalOpen(true); }}>
                   Edit

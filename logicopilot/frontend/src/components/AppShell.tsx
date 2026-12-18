@@ -6,6 +6,7 @@ import { RoleBadge } from "./ui/Badge";
 import { superAdminFeatures, SUPER_ADMIN_FEATURE_GROUPS } from "../features/registry";
 import * as jobsApi from "../api/jobs";
 import * as duplicateEmailsApi from "../api/duplicateEmails";
+import * as exbondJobsApi from "../api/exbondJobs";
 import * as printingApi from "../api/printing";
 import * as waApi from "../api/biWhatsapp";
 import * as mySkillsApi from "../api/mySkills";
@@ -21,7 +22,7 @@ import {
   ExclamationTriangleIcon, ClockIcon, CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet } from "lucide-react";
+import { ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 import { pollWhileVisible } from "../utils/visiblePoll";
@@ -190,6 +191,10 @@ export function AppShell({
   // field on the job counts: these are NOT jobs - they were deliberately never created -
   // and the counts endpoint only knows about rows in the jobs table.
   const [duplicateCount, setDuplicateCount] = useState<number | null>(null);
+  // Ex-Bond Jobs, under Duplicate Jobs: only for a person the Super Admin switched on
+  // (user.exbond_access). Badge = their Ex-Bond mails with a BOE that failed or needs checking.
+  const showsExbond = showsJobCategories && !!user?.exbond_access;
+  const [exbondCount, setExbondCount] = useState<number | null>(null);
   const ccfDateFrom = categoryCountFilters?.dateFrom;
   const ccfDateTo = categoryCountFilters?.dateTo;
   const ccfAssignedTo = categoryCountFilters?.assignedTo;
@@ -245,6 +250,19 @@ export function AppShell({
     const stop = pollWhileVisible(load, 30000);
     return () => { alive = false; stop(); };
   }, [showsJobCategories]);
+
+  useEffect(() => {
+    if (!showsExbond) return;
+    let alive = true;
+    const load = () => {
+      exbondJobsApi.exbondAttentionCount()
+        .then((n) => { if (alive) setExbondCount(n); })
+        .catch(() => {});
+    };
+    load();
+    const stop = pollWhileVisible(load, 30000);
+    return () => { alive = false; stop(); };
+  }, [showsExbond]);
 
   // WhatsApp Reports: the Tenant Admin's link only once the SaaS Admin has allowed it.
   const [waAllowed, setWaAllowed] = useState(false);
@@ -367,6 +385,21 @@ export function AppShell({
         )}
       </Link>
     ));
+    if (showsExbond) {
+      links.push((
+        <Link
+          key="exbond"
+          to="/exbond-jobs"
+          className={location.pathname === "/exbond-jobs" ? navA : navI}
+        >
+          <Warehouse className="h-4 w-4 shrink-0 text-cyan-500" />
+          <span className="min-w-0 flex-1 truncate">Ex-Bond Jobs</span>
+          {exbondCount !== null && exbondCount > 0 && (
+            <CountBadge count={exbondCount} cls="bg-rose-50 text-rose-700" />
+          )}
+        </Link>
+      ));
+    }
     return links;
   }
   const dashboardPath =

@@ -47,6 +47,8 @@ class UserOut(BaseModel):
     # type's underlying base_role — these two are purely the label to show for it.
     user_type_id: str | None = None
     user_type_name: str | None = None
+    # Super Admin's switch: the "Ex-Bond Jobs" page under Duplicate Jobs (app/api/v1/exbond_jobs.py).
+    exbond_access: bool = False
 
 
 class UserCreate(BaseModel):
