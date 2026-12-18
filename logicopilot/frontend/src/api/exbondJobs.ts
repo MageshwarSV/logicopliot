@@ -9,6 +9,8 @@ export interface ExbondBoe {
   status: "waiting" | "running" | "done" | "failed" | "check" | "skipped" | string;
   job_no: string | null;
   reason: string | null;
+  /** The ERP screen the robot last saw for this BOE can be opened. */
+  has_screenshot: boolean;
   finished_at: string | null;
 }
 
@@ -16,6 +18,8 @@ export interface ExbondBoe {
 export interface ExbondMail {
   id: string;
   sender: string | null;
+  /** Sent by the signed-in person. */
+  mine: boolean;
   subject: string | null;
   status: string;
   boes_total: number;
@@ -26,9 +30,22 @@ export interface ExbondMail {
   items: ExbondBoe[];
 }
 
-export async function listExbondJobs(): Promise<ExbondMail[]> {
-  const { data } = await apiClient.get<{ runs: ExbondMail[] }>("/exbond-jobs");
+/** "mine" = the mails the signed-in person sent; "all" = every one of their company's. */
+export async function listExbondJobs(scope: "mine" | "all" = "mine"): Promise<ExbondMail[]> {
+  const { data } = await apiClient.get<{ runs: ExbondMail[] }>("/exbond-jobs", { params: { scope } });
   return data.runs;
+}
+
+/** Run a mail's failed BOEs again - all of them, or just the ones named. Never a "Check ERP" one. */
+export async function retryExbond(runId: string, itemIds?: string[]): Promise<number> {
+  const { data } = await apiClient.post<{ queued: number }>(`/exbond-jobs/${runId}/retry`, { item_ids: itemIds ?? null });
+  return data.queued;
+}
+
+/** The ERP screen the robot last saw for a BOE, as a blob URL to show. */
+export async function exbondScreenshot(itemId: string): Promise<string> {
+  const { data } = await apiClient.get(`/exbond-jobs/items/${itemId}/screenshot`, { responseType: "blob" });
+  return URL.createObjectURL(data);
 }
 
 /** The sidebar badge: mails with a BOE that failed or needs checking. */

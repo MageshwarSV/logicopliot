@@ -230,12 +230,16 @@ its BOEs with job numbers, errors and the last ERP screen, groups **stuck** (run
 per person: Super Admin → the tenant's **Users** → the **Ex-Bond** switch on that person's row
 (`users.exbond_access`, off for everyone by default). That person then sees **Ex-Bond Jobs** (a
 warehouse icon) in the sidebar right under Duplicate Jobs, with a badge counting their mails that
-have a BOE failed or to check. The page lists **only the Ex-Bond mails they sent** (the run's
-sender = their login or mailbox address; a Super Admin sees every sender's): received, subject,
-status, "2 of 3 done", reply sent; a row opens to each BOE with its **job number**, or the exact
-reason it failed / was not entered (the same words the reply carries), or why no BOE could be read.
-It refreshes every 30 seconds. **View only** - running BOEs again and sending the reply stay on the
-Super Admin's Ex-Bond runs screen.
+have a BOE failed or to check. A quick filter switches between **My mails** (the run's sender =
+their login or mailbox address; the default) and **All mails** (every Ex-Bond mail of their
+company; a Super Admin sees every company's). Each row: received, subject, status, "2 of 3 done",
+reply sent; Received / Status / BOEs sort by a click on the heading (newest first by default). A
+row opens to each BOE with its **job number**, or the exact reason it failed / was not entered (the
+same words the reply carries), or why no BOE could be read; **Screen** shows the ERP screen the
+robot last saw, **Retry** runs a failed BOE again (and *Retry all failed BOEs* every failed one),
+after a confirm; the reply then goes again. A *Check ERP* BOE (maybe already saved) is never run
+again from here - that stays with the Super Admin's Ex-Bond runs screen, as does *Send the reply
+again*. It refreshes every 30 seconds.
 
 ## How it works - Smart Upload
 1. The operator drops one or more files on a job (`smart_upload`). Files are sent **together in
