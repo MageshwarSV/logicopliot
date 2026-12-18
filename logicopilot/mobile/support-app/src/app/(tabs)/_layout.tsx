@@ -10,7 +10,9 @@ import { type IconName, T, useColors } from "../../lib/ui";
 
 const icon = (on: IconName, off: IconName) =>
   ({ color, focused }: { color: ColorValue; focused: boolean }) => (
-    <View style={{ paddingHorizontal: 16, paddingVertical: 4, borderRadius: 16,
+    // A fixed-size pill: the tab bar gives the icon a small fixed box, and padding inside that box
+    // squeezed the icon to nothing (OTA 7). A fixed width simply overflows the box, centred.
+    <View style={{ width: 56, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center",
       backgroundColor: focused ? "rgba(255,255,255,0.22)" : "transparent" }}>
       <Ionicons name={focused ? on : off} size={22} color={color as string} />
     </View>
