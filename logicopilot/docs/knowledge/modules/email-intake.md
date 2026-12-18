@@ -226,6 +226,17 @@ its BOEs with job numbers, errors and the last ERP screen, groups **stuck** (run
 20 min), and *Run failed / stuck BOEs again* (the reply is sent again with the whole table) and
 *Send the reply again*.
 
+**Ex-Bond Jobs for the person who sent the mail (since 18 Dec 2026).** A Super Admin switches it on
+per person: Super Admin → the tenant's **Users** → the **Ex-Bond** switch on that person's row
+(`users.exbond_access`, off for everyone by default). That person then sees **Ex-Bond Jobs** (a
+warehouse icon) in the sidebar right under Duplicate Jobs, with a badge counting their mails that
+have a BOE failed or to check. The page lists **only the Ex-Bond mails they sent** (the run's
+sender = their login or mailbox address; a Super Admin sees every sender's): received, subject,
+status, "2 of 3 done", reply sent; a row opens to each BOE with its **job number**, or the exact
+reason it failed / was not entered (the same words the reply carries), or why no BOE could be read.
+It refreshes every 30 seconds. **View only** - running BOEs again and sending the reply stay on the
+Super Admin's Ex-Bond runs screen.
+
 ## How it works - Smart Upload
 1. The operator drops one or more files on a job (`smart_upload`). Files are sent **together in
    one request**, so the classifier can weigh them against each other (for example, three

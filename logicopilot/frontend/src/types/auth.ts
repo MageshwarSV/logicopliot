@@ -41,6 +41,8 @@ export interface User {
   // "Supervisor") — role above still carries that type's underlying base role.
   user_type_id?: string | null;
   user_type_name?: string | null;
+  // Super Admin's switch: shows "Ex-Bond Jobs" under Duplicate Jobs (the Ex-Bond mails this person sent).
+  exbond_access?: boolean;
   // True until this account sets its OWN password - set whenever an admin creates the account
   // or resets its password. Drives the blocking "set a permanent password" modal in
   // ProtectedRoute until the user changes it themselves.

@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, JSON, String
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
@@ -142,6 +143,10 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # {"clients": [...], "branches": [...], "streams": [...]}, each an empty list = any; the most
     # specific matching rule wins (app/core/job_owner.py). Set by a Tenant Admin or Manager.
     job_owner_rule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Super Admin's switch (18 Dec 2026): this person sees "Ex-Bond Jobs" under Duplicate Jobs -
+    # the Ex-Bond mails THEY sent and each BOE's job number / reason (app/api/v1/exbond_jobs.py).
+    exbond_access: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false(),
+                                                nullable=False)
     # The last "checklists not sent yet" reminder slot sent to this operator's phone ("2026-12-08T14").
     todo_reminded: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
