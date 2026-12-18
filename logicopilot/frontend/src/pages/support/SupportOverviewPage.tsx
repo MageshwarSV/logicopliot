@@ -112,7 +112,7 @@ export function SupportOverviewPage() {
           <Link to={`/support/jobs?period=${period}&view=duplicates`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Duplicate jobs" value={t?.duplicate_jobs ?? "—"} sub={t ? `${t.duplicate_archived} archived · ${t.duplicate_waiting} to decide` : undefined} icon={<FolderIcon className="h-5 w-5" />} tone="slate" /></Link>
         </div>
 
-        <MailIntakeCard />
+        <MailIntakeCard compact />
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
           <SectionCard className="xl:col-span-2" title="Application Health" icon={<MonitorIcon className="h-5 w-5" />}
