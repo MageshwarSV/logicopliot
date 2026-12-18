@@ -170,7 +170,8 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    of SAP data and pivots), so the fixed names found nothing and 0 BOEs were read. With the toggle on,
    when no table has the configured columns under any of their names, one AI call reads the mail's
    words and every table it carries - each Excel sheet and each body table - and answers which table
-   holds the lines, which row is its heading row and which heading is each configured column, by
+   holds the lines (or every table, when they are split over files of the same kind - Foxconn's FATP
+   and MLB files are read together, as the normal reading does), which row is its heading row and which heading is each configured column, by
    meaning (`ai_find_table`). **The values are then copied from that table by code, exactly as
    written - the AI never types a BOE, part number or quantity.** A required column it cannot place,
    or an answer it marks unsure, = the run fails with the reason and nothing is entered. Total /
