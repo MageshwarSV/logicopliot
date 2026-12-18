@@ -115,6 +115,14 @@ notes and moving back never push.
 Code: `backend/app/api/v1/customer_tickets.py` (the customer side, `/customer/tickets`),
 `from_customer` on the ticket and `to_customer` on a comment.
 
+## The old tracker's items
+Everything from the old tracker (axioralabs.ai/qa) is copied in once, with
+`app/core/old_tracker_import.py` (dry run first, then `--apply`; safe to run again). Each copied
+ticket starts its details with "Old tracker: CD-0012" (search for the old number), keeps its raised
+date, comments, self-test and QA results (as comments) and attachments. Old statuses become: New /
+Assigned = Open; In Development to QA Rejected = In Progress; QA Approved, Ready for Production and
+Deployed = Fixed. People are matched to Cargora logins by email; others keep their name only.
+Releases are not copied.
+
 ## Not in this version
-- Copying the old tracker's items in.
 - Email when something is assigned to you.
