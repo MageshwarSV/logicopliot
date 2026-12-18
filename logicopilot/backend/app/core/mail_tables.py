@@ -231,6 +231,24 @@ def excel_tables(msg, needed: list) -> list[dict]:
     return out
 
 
+def candidate_tables(msg, html: str) -> list[dict]:
+    """Every table the mail carries, for the AI reading (mail_table_runs.ai_find_table) when no
+    table has the configured headings: each Excel sheet (attachments at any depth) and each table
+    of the mail's body (newest reply first) - {"id", "name", "rows"}, rows as text, blank rows out.
+    Nothing is matched here; the AI says which one holds the lines and which heading is which."""
+    out: list[dict] = []
+    for fname, data in _excel_files(msg):
+        for sheet, rows in _sheets(fname, data):
+            rows = [r for r in rows if any(c.strip() for c in r)]
+            if len(rows) >= 2:
+                out.append({"id": f"T{len(out) + 1}", "name": f"{fname} / {sheet}", "rows": rows})
+    for n, t in enumerate(html_tables(html), 1):
+        rows = [r for r in t if any(c.strip() for c in r)]
+        if len(rows) >= 2:
+            out.append({"id": f"T{len(out) + 1}", "name": f"mail body, table {n}", "rows": rows})
+    return out[:40]
+
+
 def combine(tables: list[dict]) -> dict:
     """One table out of several with the same columns (FATP + MLB): the first one's headings,
     each other's rows lined up by heading; "starts" marks where each source begins so a blank

@@ -110,6 +110,29 @@ export function TableRunSetup({
         </Button>
       </div>
 
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center gap-2 text-sm text-slate-700">
+          <Toggle checked={!!cfg.ai_read} onChange={() => set("ai_read", !cfg.ai_read)}
+            label="Let the AI read mails whose table is headed differently" />
+          Let the AI read mails whose table is headed differently
+        </div>
+        <p className="text-xs text-slate-500">
+          When no table in the mail has the columns above under any of their names, the AI reads the mail's
+          words, its body tables and its Excel files and says which table holds the lines and which heading is
+          each column (e.g. "RAW Material part no" = Part No). The values are then copied from the mail exactly
+          as written — the AI never types a number. If it is not sure, nothing is entered and the run says why.
+        </p>
+        {cfg.ai_read && (
+          <Textarea
+            label="What the AI should know about these mails"
+            rows={3}
+            value={cfg.ai_hint ?? ""}
+            onChange={(e) => set("ai_hint", e.target.value)}
+            placeholder={"The quantity to enter is the quantity to be ex-bonded: consumed / matched / requested / to be cleared - never the original import quantity."}
+          />
+        )}
+      </div>
+
       <Textarea
         label="Rules for this mailbox — which groups to enter, and on which branch"
         rows={5}
