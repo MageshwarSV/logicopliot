@@ -23,6 +23,7 @@
     {"key": "sales-crm", "name": "Sales CRM"},
     {"key": "live-dashboard", "name": "Live Job Monitoring & TV mode"},
     {"key": "mobile-app", "name": "Support phone app"},
+    {"key": "cargora-ai-app", "name": "Cargora AI app (customers)"},
     {"key": "printing", "name": "Office printing"},
     {"key": "billing", "name": "Billing & invoices"},
     {"key": "users-roles", "name": "Users, roles & access"},

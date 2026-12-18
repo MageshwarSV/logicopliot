@@ -53,3 +53,28 @@ export type TodoJob = {
 // A manager's view: one row per operator (and "No owner"), busiest first.
 export type TeamRow = { owner: string; todo: number; sent_today: number; oldest_in_erp_at: string | null };
 export type Todo = { todo: TodoJob[]; needs_you: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean; team?: TeamRow[] };
+
+// Help - tickets to Axiora's support team (GET /customer/tickets). The company sees its own
+// tickets, our replies and status changes - never our internal notes.
+export type TicketStatus = "open" | "in_progress" | "fixed";
+export type TicketPriority = "blocker" | "critical" | "high" | "medium" | "low";
+export type HelpTicket = {
+  id: string; key: string; kind: "defect" | "requirement"; title: string; details: string; status: TicketStatus;
+  job_ref: string; raised_by: string; mine: boolean; created_at: string; updated_at: string; fixed_at: string | null;
+};
+export type HelpList = { items: HelpTicket[]; counts: Record<TicketStatus, number> };
+export type HelpEntry = {
+  id: string; kind: "created" | "status" | "reply" | "comment"; text: string; by: string; at: string;
+  to_status?: TicketStatus;
+};
+export type HelpDetail = HelpTicket & {
+  thread: HelpEntry[];
+  files: { id: string; file_name: string; content_type: string; size: number; user_name: string; created_at: string }[];
+};
+export type HelpDraft = {
+  kind: "defect" | "requirement"; title: string; details: string; priority: TicketPriority; module: string;
+  job_ref: string; job: { id?: string; reference: string; status?: string; found: boolean } | null;
+};
+export type HelpTurn = { reply: string; ready: boolean; draft: HelpDraft; similar: { id: string; key: string; title: string; status: TicketStatus }[] };
+export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = { open: "Open", in_progress: "In Progress", fixed: "Fixed" };
+export const TICKET_STATUS_TONE: Record<TicketStatus, "amber" | "blue" | "green"> = { open: "amber", in_progress: "blue", fixed: "green" };

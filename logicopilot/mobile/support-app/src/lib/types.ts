@@ -113,12 +113,13 @@ export type Ticket = {
   tenant_id: string | null; customer: string; job_id: string | null; job_ref: string;
   assigned_to_id: string | null; assigned_to: string; raised_by: string; due_date: string | null;
   source: string; created_at: string; updated_at: string; fixed_at: string | null;
+  from_customer?: boolean;   // raised in the customer's Cargora AI app
 };
 
 export type TicketDetail = Ticket & {
   original_text: string;
   notes: { id: string; kind: string; text: string; from_status: TicketStatus | null; to_status: TicketStatus | null;
-    user_name: string; created_at: string }[];
+    user_name: string; created_at: string; to_customer?: boolean; by_customer?: boolean }[];
   files: { id: string; file_name: string; content_type: string; size: number; user_name: string; created_at: string }[];
   job: { id: string; reference: string; status: string; erp_reason: string } | null;
 };

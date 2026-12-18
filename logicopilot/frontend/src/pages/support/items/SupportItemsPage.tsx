@@ -13,7 +13,7 @@ import { FilterBar, FilterField, FilterSelect } from "../../../components/ui/Fil
 import { Tabs } from "../../../components/ui/Tabs";
 import * as api from "../../../api/supportItems";
 import type { ItemList, ItemOptions, SupportItem } from "../../../api/supportItems";
-import { KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
+import { FromCustomerPill, KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
 
 type Scope = "mine" | "all";
 type StatusTab = "open" | "in_progress" | "fixed" | "all";
@@ -60,7 +60,9 @@ export function SupportItemsPage() {
       header: "Title",
       render: (i) => (
         <div className="min-w-[16rem]">
-          <p className="font-medium text-ink">{i.title}</p>
+          <p className="font-medium text-ink">
+            {i.title}{i.from_customer && <span className="ml-2 align-middle"><FromCustomerPill /></span>}
+          </p>
           <p className="text-xs text-slate-500">
             {[i.customer, i.job_ref, i.module].filter(Boolean).join(" · ") || i.product}
           </p>

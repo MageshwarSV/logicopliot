@@ -1,0 +1,144 @@
+"""2026-12-19: customer tickets (Cargora AI app, Help tab). A customer's login raises a ticket into
+our Tickets list ("From customer"); they see only their own company's customer tickets, and on
+them only our replies - never internal notes, the move-back reason, the assignee or other
+companies' jobs."""
+import pytest
+
+from app.api.v1 import customer_tickets as ct
+from app.api.v1 import support_items as si
+from app.models.job import Job
+from app.models.support_item import SupportItem
+from app.models.template_group import TemplateGroup
+from app.models.user import DEVELOPER, MANAGER, OPERATOR, SUPPORT, TENANT_ADMIN
+from tests.conftest import login, make_tenant, make_user
+
+API = "/api/v1/customer/tickets"
+DESK = "/api/v1/support/items"
+
+
+@pytest.fixture(autouse=True)
+def pushes(monkeypatch):
+    sent = []
+    monkeypatch.setattr(ct, "_push_desk", lambda item, title, body: sent.append((item.assigned_to_id, title, body)))
+    monkeypatch.setattr(si, "_notify", lambda ids, title, body, item: None)
+    return sent
+
+
+def _as(client, email):
+    client.post("/api/v1/auth/logout")
+    assert login(client, email).status_code == 200
+
+
+def _company(db, name):
+    """A tenant with its Tenant Admin (operators cannot sign in to a company with no admin)."""
+    t = make_tenant(db, name=name)
+    make_user(db, role=TENANT_ADMIN, tenant=t, email=f"admin@{name.split()[0].lower()}.com")
+    return t
+
+
+def _job(db, tenant, ref):
+    g = TemplateGroup(tenant_id=tenant.id, name="Air Import", status="approved", mode="Air Import")
+    db.add(g)
+    db.commit()
+    j = Job(tenant_id=tenant.id, group_id=g.id, reference=ref, status="extracted", erp_reason="Invoice Date is required")
+    db.add(j)
+    db.commit()
+    return j
+
+
+def test_customer_raises_and_sees_only_our_replies(client, db_session, pushes):
+    four_s = _company(db_session, "4S Logistics")
+    other = _company(db_session, "Other Co")
+    job = _job(db_session, four_s, "JOB-AAA111")
+    _job(db_session, other, "JOB-BBB222")
+    make_user(db_session, role=OPERATOR, tenant=four_s, email="op@4s.com", full_name="Kumar")
+    make_user(db_session, role=MANAGER, tenant=four_s, email="mgr@4s.com", full_name="Priya")
+    make_user(db_session, role=OPERATOR, tenant=other, email="op@other.com")
+    make_user(db_session, role=SUPPORT, email="desk@ax.ai", full_name="Desk")
+    dev = make_user(db_session, role=DEVELOPER, email="dev@ax.ai", full_name="Divya")
+
+    _as(client, "op@4s.com")
+    r = client.post(API, json={"title": "Job not going to ERP", "job_ref": "job-aaa111", "priority": "high"})
+    assert r.status_code == 201, r.text
+    t = r.json()
+    assert t["key"] == "RD-0001" and t["status"] == "open" and t["mine"] is True
+    assert pushes[-1] == (None, "New customer ticket RD-0001", "4S Logistics: Job not going to ERP")   # whole desk
+    # another company's job number is not linked
+    other_job = client.post(API, json={"title": "Wrong company job", "job_ref": "JOB-BBB222"}).json()
+
+    # our desk: it is in Tickets, from the customer, on the right customer and job
+    _as(client, "desk@ax.ai")
+    row = next(i for i in client.get(DESK, params={"assigned": ""}).json()["items"] if i["key"] == "RD-0001")
+    assert row["from_customer"] is True and row["customer"] == "4S Logistics" and row["job_id"] == job.id
+    assert db_session.get(SupportItem, other_job["id"]).job_id is None
+    client.patch(f"{DESK}/{t['id']}", json={"assigned_to_id": dev.id})
+    client.post(f"{DESK}/{t['id']}/comments", json={"text": "Robot login was expired - internal"})
+    client.post(f"{DESK}/{t['id']}/comments", json={"text": "We are fixing it, sorry for the delay.", "to_customer": True})
+    client.post(f"{DESK}/{t['id']}/status", json={"status": "fixed"})
+    client.post(f"{DESK}/{t['id']}/status", json={"status": "in_progress", "comment": "still failing on JOB-AAA111 - our side"})
+
+    # the manager of the same company sees it - only the reply, status changes without reasons
+    _as(client, "mgr@4s.com")
+    lst = client.get(API).json()
+    assert {i["key"] for i in lst["items"]} == {"RD-0001", "RD-0002"} and lst["counts"]["in_progress"] == 1
+    d = client.get(f"{API}/{t['id']}").json()
+    texts = " ".join(x["text"] for x in d["thread"])
+    assert "We are fixing it" in texts and "internal" not in texts and "our side" not in texts
+    assert [x["to_status"] for x in d["thread"] if x["kind"] == "status"] == ["fixed", "in_progress"]
+    assert next(x for x in d["thread"] if x["kind"] == "reply")["by"] == "Cargora Support"
+    assert "assigned_to" not in d and "priority" not in d
+    r = client.post(f"{API}/{t['id']}/comments", json={"text": "Still failing today"})
+    assert r.status_code == 200
+    last = r.json()["thread"][-1]
+    assert last["kind"] == "comment" and last["by"] == "Priya" and last["text"] == "Still failing today"
+    assert pushes[-1][0] == dev.id and pushes[-1][1] == "RD-0001: customer wrote"   # to the assignee
+
+    # our desk sees the customer's comment marked as theirs
+    _as(client, "desk@ax.ai")
+    notes = client.get(f"{DESK}/{t['id']}").json()["notes"]
+    assert next(n for n in notes if n["text"] == "Still failing today")["by_customer"] is True
+    assert next(n for n in notes if n["text"].startswith("We are fixing"))["to_customer"] is True
+    assert next(n for n in notes if n["text"].startswith("Robot login"))["to_customer"] is False
+
+    # another company sees nothing, and cannot open it
+    _as(client, "op@other.com")
+    assert client.get(API).json()["items"] == []
+    assert client.get(f"{API}/{t['id']}").status_code == 404
+    assert client.post(f"{API}/{t['id']}/comments", json={"text": "x"}).status_code == 404
+
+
+def test_internal_tickets_stay_internal_and_roles_are_kept_apart(client, db_session):
+    four_s = _company(db_session, "4S Logistics")
+    make_user(db_session, role=OPERATOR, tenant=four_s, email="op2@4s.com")
+    make_user(db_session, role=SUPPORT, email="desk2@ax.ai")
+    _as(client, "desk2@ax.ai")
+    internal = client.post(DESK, json={"title": "Robot slow for 4S", "tenant_id": four_s.id}).json()
+    assert internal["from_customer"] is False
+    client.post(f"{DESK}/{internal['id']}/comments", json={"text": "x", "to_customer": True})
+    assert client.get(f"{DESK}/{internal['id']}").json()["notes"][-1]["to_customer"] is False   # not a customer ticket
+    assert client.get(API).status_code == 403                                                  # desk is not a customer
+
+    _as(client, "op2@4s.com")
+    assert client.get(API).json()["items"] == []                                               # our internal ticket is hidden
+    assert client.get(f"{API}/{internal['id']}").status_code == 404
+    assert client.get(DESK).status_code == 403                                                 # customer cannot see our list
+
+
+def test_customer_chat_never_sees_other_customers(client, db_session, monkeypatch):
+    four_s = _company(db_session, "4S Logistics")
+    other = _company(db_session, "Secret Customer")
+    _job(db_session, other, "JOB-SEC999")
+    make_user(db_session, role=OPERATOR, tenant=four_s, email="op3@4s.com")
+    seen = {}
+
+    def fake_ai(payload, system, user):
+        seen["system"] = system
+        return {"reply": "Here is your ticket.", "ready": True,
+                "draft": {"kind": "defect", "title": "Job stuck", "priority": "high", "job_ref": "JOB-SEC999"}}, 0
+
+    monkeypatch.setattr(si, "ask_ai", fake_ai)
+    _as(client, "op3@4s.com")
+    r = client.post(f"{API}/chat", json={"messages": [{"role": "user", "content": "JOB-SEC999 stuck"}]})
+    assert r.status_code == 200, r.text
+    assert "Secret Customer" not in seen["system"] and "4S Logistics" not in seen["system"]
+    assert r.json()["draft"]["job"] == {"reference": "JOB-SEC999", "found": False}            # not their job

@@ -68,6 +68,7 @@ export default function TicketScreen() {
             <Text style={{ color: c.sub, fontWeight: "700" }}>{t.key}</Text>
             <Chip label={t.kind === "defect" ? "Defect" : "Requirement"} tone={t.kind === "defect" ? "red" : "blue"} />
             <Chip label={PRIORITY_LABEL[t.priority]} tone={PRIORITY_TONE[t.priority]} />
+            {t.from_customer ? <Chip label="From customer" icon="person" tone="amber" /> : null}
             {t.module ? <Chip label={t.module} /> : null}
           </View>
           <Text style={[s.h1, { color: c.text }]}>{t.title}</Text>
@@ -173,15 +174,35 @@ export default function TicketScreen() {
           </Card>
 
           <Card>
-            <Label text="Add a comment" />
+            <Label text={t.from_customer ? "Reply to customer or internal note" : "Add a comment"} />
+            {t.from_customer ? (
+              <Text style={{ color: c.sub, fontSize: T.caption, marginBottom: 8 }}>
+                The customer sees only replies and the status, never internal notes.
+              </Text>
+            ) : null}
             <TextInput style={input} multiline value={comment} onChangeText={setComment}
-              placeholder="What did you find or do?" placeholderTextColor={c.sub} />
-            <View style={[s.row, { marginTop: 10 }]}>
-              <Button label="Save comment" icon="send" busy={busy === "comment"} disabled={!comment.trim()}
-                onPress={async () => {
-                  const ok = await run("comment", () => api(`/support/items/${id}/comments`, { method: "POST", body: { text: comment.trim() } }));
-                  if (ok) setComment("");
-                }} />
+              placeholder={t.from_customer ? "Write here" : "What did you find or do?"} placeholderTextColor={c.sub} />
+            <View style={[s.row, { marginTop: 10, flexWrap: "wrap" }]}>
+              {t.from_customer ? (
+                <>
+                  <Button label="Reply to customer" icon="send" busy={busy === "reply"} disabled={!comment.trim() || !!busy}
+                    onPress={async () => {
+                      const ok = await run("reply", () => api(`/support/items/${id}/comments`, { method: "POST", body: { text: comment.trim(), to_customer: true } }));
+                      if (ok) setComment("");
+                    }} />
+                  <Button label="Internal note" icon="lock-closed" kind="secondary" busy={busy === "comment"} disabled={!comment.trim() || !!busy}
+                    onPress={async () => {
+                      const ok = await run("comment", () => api(`/support/items/${id}/comments`, { method: "POST", body: { text: comment.trim() } }));
+                      if (ok) setComment("");
+                    }} />
+                </>
+              ) : (
+                <Button label="Save comment" icon="send" busy={busy === "comment"} disabled={!comment.trim()}
+                  onPress={async () => {
+                    const ok = await run("comment", () => api(`/support/items/${id}/comments`, { method: "POST", body: { text: comment.trim() } }));
+                    if (ok) setComment("");
+                  }} />
+              )}
             </View>
           </Card>
 
@@ -192,7 +213,9 @@ export default function TicketScreen() {
               tone: n.kind === "status" && n.to_status ? STATUS_TONE[n.to_status] : undefined,
               title: n.kind === "status" && n.from_status && n.to_status
                 ? `${STATUS_LABEL[n.from_status]} → ${STATUS_LABEL[n.to_status]}`
-                : n.kind === "comment" ? `${n.user_name} commented` : n.text,
+                : n.kind === "comment"
+                  ? n.by_customer ? `${n.user_name} (customer) wrote` : n.to_customer ? `${n.user_name} replied to the customer` : `${n.user_name} commented`
+                  : n.text,
               body: n.kind === "status" || n.kind === "comment" ? n.text || undefined : undefined,
               sub: `${n.user_name} · ${when(n.created_at)} · ${agoIso(n.created_at)}`,
             }))} />

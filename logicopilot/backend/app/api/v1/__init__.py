@@ -41,6 +41,7 @@ from app.api.v1.saas_finance import router as saas_finance_router
 from app.api.v1.support import router as support_router
 from app.api.v1.support_app import router as support_app_router
 from app.api.v1.support_items import router as support_items_router
+from app.api.v1.customer_tickets import router as customer_tickets_router
 from app.api.v1.operator_app import router as operator_app_router
 from app.api.v1.job_owners import router as job_owners_router
 from app.api.v1.dsr import router as dsr_router
@@ -119,6 +120,7 @@ api_router.include_router(duplicate_emails_router)
 api_router.include_router(public_irn_router)
 api_router.include_router(saas_finance_router)
 api_router.include_router(support_items_router)
+api_router.include_router(customer_tickets_router)
 api_router.include_router(support_router)
 api_router.include_router(support_app_router)
 api_router.include_router(operator_app_router)
