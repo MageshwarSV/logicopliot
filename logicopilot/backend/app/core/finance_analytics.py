@@ -83,7 +83,8 @@ class Ledger:
         end = datetime(end_m.year, end_m.month, 1, tzinfo=IST).astimezone(timezone.utc)
         return (self.db.query(BillablePageEvent.tenant_id, BillablePageEvent.shipment_type,
                               BillablePageEvent.page_count, BillablePageEvent.created_at)
-                .filter(BillablePageEvent.created_at >= start, BillablePageEvent.created_at < end).all())
+                .filter(BillablePageEvent.created_at >= start, BillablePageEvent.created_at < end,
+                        BillablePageEvent.not_billed.is_(None)).all())
 
     def job_firsts_in(self, m: date) -> list:
         """(job_id, first billable page time) for every job with billable pages in the month - a
@@ -101,6 +102,7 @@ class Ledger:
         end = datetime(end_m.year, end_m.month, 1, tzinfo=IST).astimezone(timezone.utc)
         return (self.db.query(BillablePageEvent.job_id, func.min(BillablePageEvent.created_at))
                 .filter(BillablePageEvent.created_at >= start, BillablePageEvent.created_at < end,
+                        BillablePageEvent.not_billed.is_(None),
                         or_(BillablePageEvent.job_id.is_(None), BillablePageEvent.job_id.notin_(duplicates)))
                 .group_by(BillablePageEvent.job_id).all())
 

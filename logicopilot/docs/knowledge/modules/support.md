@@ -216,8 +216,9 @@ have filled 271 the same way in 269.
 - **An unfinished extraction is "failed" only after 10 minutes**, so a job still arriving or queued is not flagged.
 - **Alerts without email still show on screen.** If email is not set up on the server, alerts are logged and pushed; only the email is skipped.
 - **Alert addresses**: at most 20, stored lower-case. SLA values are whole minutes, at least 1.
-- **A duplicate job is not a job in any count, but its pages are billed.** Reason: counting copies made
-  the job totals wrong (18 Dec 2026: 19 of 138 jobs were copies), while the AI cost of reading them was spent.
+- **A duplicate job is not a job in any count, and its pages are not billed.** Reason: counting copies made
+  the job totals wrong (18 Dec 2026: 19 of 138 jobs were copies), and a copy Cargora made is Cargora's
+  mistake, not the customer's (owner's decision, 18 Dec 2026). Approve as a separate shipment bills it again.
 - **Archive, never delete, a duplicate.** Reason: a flagged job can be a real second shipment; an archived
   copy keeps everything and comes back with one click - or by itself if its first job is deleted.
 

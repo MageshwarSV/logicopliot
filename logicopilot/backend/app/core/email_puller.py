@@ -2163,16 +2163,23 @@ def _process_one_message(
     # The check above needs a label ("HBL NO:", "HAWB:") in front of the number; many real
     # subjects have none ("PRE-ALERT // SEC138542304"). Here every number in the subject is
     # compared with the HBLs this customer's jobs of the last 30 days read off their documents -
-    # still before anything is downloaded. A shipment split out of one pre-alert is skipped: its
-    # subject names its sisters' bills too. app/core/duplicate_hbl.py
+    # still before anything is downloaded. A shipment split out of one pre-alert is checked for
+    # its OWN house bill only (its subject can name its sisters' bills too, and those must never
+    # hold it) - without that, a second copy of a split pre-alert became a second set of jobs.
+    # app/core/duplicate_hbl.py
     if not reexamine and resume_job is None:
         try:
             from app.core import prealert_shipments as _ps_hdr
-            from app.core.duplicate_hbl import job_for_subject
+            from app.core.duplicate_hbl import job_for_split_shipment, job_for_subject
 
             hbl_tenants = {g.tenant_id for g in ([single_group] if single_group else candidates) if g is not None}
-            if len(hbl_tenants) == 1 and not msg.get(_ps_hdr.SHIPMENT_HEADER):
-                hbl_job, hbl = job_for_subject(db, next(iter(hbl_tenants)), subject)
+            if len(hbl_tenants) == 1:
+                tenant_for_hbl = next(iter(hbl_tenants))
+                if msg.get(_ps_hdr.SHIPMENT_HEADER):
+                    own = _ps_hdr.shipment_from_message(msg) or {}
+                    hbl_job, hbl = job_for_split_shipment(db, tenant_for_hbl, own.get("hawb"), mid)
+                else:
+                    hbl_job, hbl = job_for_subject(db, tenant_for_hbl, subject)
                 if hbl_job is not None:
                     from types import SimpleNamespace
 

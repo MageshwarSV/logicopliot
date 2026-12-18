@@ -98,8 +98,8 @@ def compute_usage(db: Session, tenant_id: str, period_start: date, *,
 
     "Jobs" counts still come straight from Job - a job's own count isn't subject to the same
     delete-erases-history problem an individual page's cost is. A duplicate job (flagged
-    "possible_duplicate", archived or not - app/core/duplicate_archive.py) is not counted as a job;
-    its pages still are.
+    "possible_duplicate", archived or not - app/core/duplicate_archive.py) is not counted as a job,
+    and its pages are not billed either (BillablePageEvent.not_billed - see set_duplicate_pages).
 
     `bounds` (with `job_dates`, the same window as calendar days) narrows it to a shorter window
     than the month - the finance screen's Today / This week. Usage figures only: a bill is
@@ -135,6 +135,7 @@ def compute_usage(db: Session, tenant_id: str, period_start: date, *,
         .filter(
             BillablePageEvent.tenant_id == tenant_id,
             BillablePageEvent.created_at >= start_dt, BillablePageEvent.created_at < end_dt,
+            BillablePageEvent.not_billed.is_(None),
         )
         .all()
     )
@@ -324,7 +325,7 @@ def _resolve_job_billing_rows(db: Session, agg_rows: list) -> list[JobBillingRow
                     func.coalesce(BillablePageEvent.page_count, 0)
                 ).filter(BillablePageEvent.is_rerun.is_(True)),
             )
-            .filter(BillablePageEvent.job_id.in_(job_ids))
+            .filter(BillablePageEvent.job_id.in_(job_ids), BillablePageEvent.not_billed.is_(None))
             .group_by(BillablePageEvent.job_id)
             .all()
         ):
@@ -507,7 +508,33 @@ def record_billable_pages(
     db.add(BillablePageEvent(
         tenant_id=job.tenant_id, job_id=job.id, job_reference=job.reference,
         shipment_type=shipment_type, page_count=page_count, is_rerun=is_rerun,
+        not_billed=DUPLICATE_PAGES if job.status == "possible_duplicate" else None,
     ))
+
+
+# BillablePageEvent.not_billed for pages read for a duplicate job.
+DUPLICATE_PAGES = "duplicate"
+
+
+def set_duplicate_pages(db: Session, job_id: str, duplicate: bool) -> int:
+    """Mark (duplicate=True) or unmark the pages read for this job as not billed.
+
+    Billing rule (owner's decision, 18 Dec 2026): a second job Cargora made for a shipment it
+    already had (flagged possible_duplicate - the same house bill or the same contents) is
+    Cargora's mistake, so its pages are NOT billed. A person who approves it as a separate
+    shipment, or a re-read that no longer finds a duplicate, makes it billed again. A job the
+    ERP reports as already there ("Job Already Exists") is the customer's own duplicate and is
+    billed as usual - nothing here touches it. Does not commit; returns the rows changed."""
+    if not job_id:
+        return 0
+    q = db.query(BillablePageEvent).filter(BillablePageEvent.job_id == job_id)
+    if duplicate:
+        q = q.filter(BillablePageEvent.not_billed.is_(None))
+        value = DUPLICATE_PAGES
+    else:
+        q = q.filter(BillablePageEvent.not_billed == DUPLICATE_PAGES)
+        value = None
+    return q.update({BillablePageEvent.not_billed: value}, synchronize_session=False)
 
 
 class BillBreakdown(NamedTuple):

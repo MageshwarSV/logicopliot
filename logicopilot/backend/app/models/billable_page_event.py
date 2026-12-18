@@ -39,3 +39,9 @@ class BillablePageEvent(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # for every other call site: Smart Upload, email-pulled jobs, and a manual upload/re-upload
     # on Document Capture are all still "first time this content was billed", by request.
     is_rerun: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Set when these pages must not be billed - "duplicate": they were read for a job Cargora
+    # flagged possible_duplicate (a second job for a shipment it already had: Cargora's mistake,
+    # not the customer's). Cleared when a person approves the job as a separate shipment, or a
+    # re-read finds it is not a duplicate after all. The row is kept either way - the ledger is
+    # append-only; only whether it is billed changes. See app/core/billing.py set_duplicate_pages.
+    not_billed: Mapped[str | None] = mapped_column(String(40), nullable=True)

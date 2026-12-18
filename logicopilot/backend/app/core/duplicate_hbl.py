@@ -115,13 +115,42 @@ def _jobs_with(db: Session, tenant_id: str, bills: set[str], *, exclude_job_id: 
 
 def job_for_subject(db: Session, tenant_id: str | None, subject: str | None):
     """(the earliest recent job of this customer whose HBL is named in the subject, that HBL), or (None, None)."""
+    return job_for_bills(db, tenant_id, subject_numbers(subject))
+
+
+def job_for_split_shipment(db: Session, tenant_id: str | None, hawb: str | None, message_id: str | None):
+    """(the earliest recent job of this customer that already has this split shipment's OWN house
+    bill, that HBL), or (None, None).
+
+    A pre-alert covering several shipments is split into one mail per shipment
+    (prealert_shipments.split_message). Each of those is checked for its own HAWB only - never for
+    the other numbers in the subject, so the sister shipments of the same pre-alert never hold each
+    other. The job this very split mail already made (a retry) is not counted as an original.
+    Production, 18 Dec 2026: the DHL original of a pre-alert 4S had forwarded an hour earlier was
+    split into the same 13 shipments and all 13 were read and billed again."""
+    from app.models.email_seen import EmailSeen
+
+    key = usable(hawb)
+    if not key:
+        return None, None
+    own = set()
+    if message_id:
+        own = {r[0] for r in db.query(EmailSeen.job_id)
+               .filter(EmailSeen.message_id == message_id, EmailSeen.job_id.isnot(None)).all()}
+    return job_for_bills(db, tenant_id, {key}, exclude_job_ids=own)
+
+
+def job_for_bills(db: Session, tenant_id: str | None, bills: set[str], *, exclude_job_ids=()):
+    """(the earliest recent job of this customer carrying any of `bills`, that HBL), or (None, None)."""
     from app.models.job import Job
 
-    numbers = subject_numbers(subject)
+    numbers = set(bills or ())
     if not tenant_id or not numbers:
         return None, None
     try:
         found = _jobs_with(db, tenant_id, numbers)
+        for job_id in exclude_job_ids or ():
+            found.pop(job_id, None)
     except Exception:  # noqa: BLE001 - never stop the mail over this check
         logger.exception("house-bill subject check failed")
         db.rollback()
@@ -164,9 +193,12 @@ def same_house_bill(db: Session, job):
         return earlier[0]
     later = others
     if all(_untouched(o) for o in later):
+        from app.core.billing import set_duplicate_pages
+
         for o in later:
             o.status = "possible_duplicate"
             o.duplicate_of_job_id = job.id
+            set_duplicate_pages(db, o.id, True)     # Cargora's mistake: not billed
             logger.info("job %s: held as a possible duplicate of %s (same house bill %s, read first)",
                         o.reference, job.reference, ", ".join(sorted(found[o.id])))
         db.flush()                  # committed with this job's own result by the caller
