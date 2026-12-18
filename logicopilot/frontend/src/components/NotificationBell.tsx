@@ -9,6 +9,7 @@ import {
   CheckCircleIcon,
   ExclamationTriangleIcon,
 } from "./ui/icons";
+import { pollWhileVisible } from "../utils/visiblePoll";
 
 /** How often the bell re-checks. Was a minute; the bell now POPS UP a result the moment it is
  *  seen, and the user has just been sent to the dashboard to wait for exactly that - a minute
@@ -155,8 +156,7 @@ export function NotificationBell() {
 
   useEffect(() => {
     void load();
-    const t = setInterval(() => void load(), POLL_MS);
-    return () => clearInterval(t);
+    return pollWhileVisible(() => void load(), POLL_MS);
   }, [load]);
 
   // Refresh on open: between polls the list can be a minute stale, and the moment someone

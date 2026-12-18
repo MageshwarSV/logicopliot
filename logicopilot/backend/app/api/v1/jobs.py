@@ -15,7 +15,7 @@ from fastapi import (APIRouter, Body, Depends, File, Form, HTTPException, Query,
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.billing import record_billable_pages
 from app.core.config import erp_sessions_dir, get_settings
@@ -2129,11 +2129,22 @@ def _apply_dashboard_filter(query, group: str, bucket: str):
     return query
 
 
+# The job columns no list, badge or count reads - the reading's data and the ERP robot's logs.
+# They are ~75% of a job row (18 Dec 2026: these polls re-sent every job's copy of them from the
+# database many times a minute - ~500 GB a day - until the database server hit its bandwidth cap
+# and production stopped). Deferred, not dropped: code that does read one still gets it, per job.
+_LIST_DEFERRED = ("extracted_keyouted_data", "erp_log", "auto_erp_items", "erp_captured", "auto_erp_note",
+                  "erp_reason", "edocket_state", "erp_diagnosis", "erp_help", "erp_failed_value",
+                  "line_extra_sets", "bond_state", "attachment_notes")
+
+
 def _jobs_visible_query(db: Session, scope: TenantScope, user: User):
     """The same job rows `list_jobs` itself shows for this user - tenant scope plus the
     role-based narrowing below - extracted so a count-only caller (category_counts) does not
-    have to duplicate it and risk drifting out of sync with what the list actually shows."""
-    query = scoped_query(db, Job, scope)
+    have to duplicate it and risk drifting out of sync with what the list actually shows.
+    The large columns (_LIST_DEFERRED) stay in the database unless something reads them."""
+    query = scoped_query(db, Job, scope).options(
+        *(defer(getattr(Job, c)) for c in _LIST_DEFERRED if hasattr(Job, c)))
     # Operators see shared jobs (no owner) plus the mail-routed jobs assigned to them —
     # never another operator's routed jobs. Admins see everything in scope.
     if user.role == OPERATOR:
