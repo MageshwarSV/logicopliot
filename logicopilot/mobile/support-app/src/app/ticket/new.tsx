@@ -51,6 +51,8 @@ export default function NewTicket() {
   }, []);
   const chooseLang = (v: "en" | "ta") => { setLang(v); SecureStore.setItemAsync(K_LANG, v).catch(() => undefined); };
   const scroll = useRef<ScrollView>(null);
+  // "Job JOB-xxxx:" when opened from a job - kept in front of a new recording until the first Send.
+  const jobLead = useRef("");
 
   useEffect(() => { api<TicketOptions>("/support/items/options").then(setOpts).catch(() => undefined); }, []);
   useEffect(() => {
@@ -58,7 +60,8 @@ export default function NewTicket() {
     const said = params.text || "";
     if (job || said) {
       setDraft((d) => ({ ...d, job_ref: job }));
-      setText([job && `Job ${job}:`, said].filter(Boolean).join(" "));
+      jobLead.current = job ? `Job ${job}:` : "";
+      setText([jobLead.current, said].filter(Boolean).join(" "));
     }
   }, [params.job, params.text]);
 
@@ -78,7 +81,8 @@ export default function NewTicket() {
           { uri, name: "voice.m4a", type: "audio/mp4" }, { language: lang });
         const t = (out.text || "").trim();
         if (!t) setError("Could not hear anything. Speak again, a little closer.");
-        else setText((cur) => (cur ? `${cur} ${t}` : t));
+        // A new recording replaces what is in the box (it used to be added on).
+        else setText([jobLead.current, t].filter(Boolean).join(" "));
       } catch (e) {
         setError((e as Error).message);
       } finally {
@@ -106,6 +110,7 @@ export default function NewTicket() {
     if (!said || thinking) return;
     const next: Msg[] = [...msgs, { role: "user", content: said }];
     setMsgs(next); setText(""); setThinking(true); setError(null);
+    jobLead.current = "";
     try {
       const out = await api<ChatTurn>("/support/items/chat", { method: "POST", body: { messages: next } });
       setTurn(out);
