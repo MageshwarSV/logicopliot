@@ -218,6 +218,37 @@ def _visible_duplicates(db: Session, scope, user: User):
     return q
 
 
+class DuplicateEmailCount(BaseModel):
+    pending: int
+
+
+@router.get("/count", response_model=DuplicateEmailCount)
+def count_duplicate_emails(
+    db: Session = Depends(get_db),
+    scope=Depends(get_tenant_scope),
+    user: User = Depends(require_role(OPERATOR, SUPER_ADMIN, TENANT_ADMIN, ADMIN, GK2,
+                                      MANAGER)),
+) -> DuplicateEmailCount:
+    """How many held mails wait on a decision - the menu's badge. The menu used to fetch the
+    whole list (every row, its first job and that job's values) every 30 s on every open screen
+    just to count it (18 Dec 2026). One count, shared by everyone who sees the same mails for
+    25 s (app/core/shared_cache.py)."""
+    from sqlalchemy import func
+
+    from app.api.v1.jobs import COUNTS_SHARED_SECONDS, _visibility_key
+    from app.core import shared_cache
+
+    key = shared_cache.key_for("duplicate-emails-count", _visibility_key(scope, user))
+    hit = shared_cache.get_json(key)
+    if hit is not None:
+        return DuplicateEmailCount(**hit)
+    n = (_visible_duplicates(db, scope, user).filter(DuplicateEmail.status == "pending")
+         .order_by(None).with_entities(func.count(DuplicateEmail.id)).scalar() or 0)
+    out = DuplicateEmailCount(pending=int(n))
+    shared_cache.set_json(key, out.model_dump(), COUNTS_SHARED_SECONDS)
+    return out
+
+
 @router.get("", response_model=list[DuplicateEmailOut])
 def list_duplicate_emails(
     bl: str | None = Query(None, description="filter by BL number, any spelling"),

@@ -63,6 +63,11 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=403, content={"detail": "Missing required header"})
         return await call_next(request)
 
+    # Rows read from the database per screen, per hour (app/core/db_load.py; deploy/db-load.py).
+    from app.core import db_load
+
+    db_load.install(app)
+
     app.include_router(api_router)
     # Container Tracking: a self-contained module in logicopilot/tracking, mounted through its adapter.
     from app.integrations.tracking_host import mount as _mount_tracking
