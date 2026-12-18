@@ -89,18 +89,50 @@ def _copies_of_same_mail(db: Session, row: DuplicateEmail,
             if (c.sender or "").strip().lower() == sender and _plain_subject(c.subject) == subject]
 
 
-def _original_extras(db: Session, row: DuplicateEmail) -> dict:
+def _original_extras(db: Session, row: DuplicateEmail, jobs: dict | None = None,
+                     rows_by_job: dict | None = None) -> dict:
+    """The original job's ERP branch and operator, for the list's filters. `jobs` / `rows_by_job`
+    come from _originals (the whole list at once); without them this reads the one job."""
     from app.api.v1.jobs import _erp_branch, _operator_name
     from app.models.job import Job
 
-    job = db.get(Job, row.original_job_id) if row.original_job_id else None
+    if jobs is not None:
+        job = jobs.get(row.original_job_id)
+    else:
+        job = db.get(Job, row.original_job_id) if row.original_job_id else None
     if job is None:
         return {}
     try:
-        return {"erp_branch": _erp_branch(db, job), "assigned_to": _operator_name(db, job)}
+        rows = rows_by_job.get(job.id, []) if rows_by_job is not None else None
+        return {"erp_branch": _erp_branch(db, job, rows=rows), "assigned_to": _operator_name(db, job)}
     except Exception:  # noqa: BLE001 - a filter value is never worth failing the list over
         logger.exception("could not read branch / operator for duplicate %s", row.id)
         return {}
+
+
+def _originals(db: Session, rows: list) -> tuple[dict, dict]:
+    """The list's original jobs in ONE query, without their large columns, and only the branch
+    field of each (18 Dec 2026: the list - polled every 30 s per open tab only to count it -
+    loaded every held mail's job in full plus all ~170 of its field values: ~20 Mbit/s from the
+    database, part of what used up its monthly bandwidth)."""
+    from sqlalchemy.orm import defer
+
+    from app.api.v1.jobs import _LIST_DEFERRED, _branch_field_for
+    from app.models.job import Job, JobFieldValue
+
+    ids = list({r.original_job_id for r in rows if r.original_job_id})
+    if not ids:
+        return {}, {}
+    jobs = {j.id: j for j in db.query(Job).options(*(defer(getattr(Job, c)) for c in _LIST_DEFERRED
+                                                      if hasattr(Job, c))).filter(Job.id.in_(ids)).all()}
+    labels = {f for f in (_branch_field_for(db, j.group_id) for j in jobs.values()) if f}
+    rows_by_job: dict = {jid: [] for jid in jobs}
+    if labels:
+        for fv in (db.query(JobFieldValue).filter(JobFieldValue.job_id.in_(list(jobs)),
+                                                  JobFieldValue.row_index.is_(None),
+                                                  JobFieldValue.label_name.in_(labels)).all()):
+            rows_by_job[fv.job_id].append(fv)
+    return jobs, rows_by_job
 
 
 def _out(row: DuplicateEmail, customer: str | None,
@@ -210,10 +242,11 @@ def list_duplicate_emails(
     rows = q.order_by(DuplicateEmail.received_at.desc()).all()
 
     groups = {g.id: g for g in db.query(TemplateGroup).all()}
+    jobs, rows_by_job = _originals(db, rows)
     return [
         _out(r, (groups.get(r.group_id).name if groups.get(r.group_id) else None),
              (groups.get(r.group_id).mode if groups.get(r.group_id) else None),
-             _original_extras(db, r))
+             _original_extras(db, r, jobs, rows_by_job))
         for r in rows
     ]
 
