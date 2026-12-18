@@ -27,9 +27,9 @@ The same data is on the phone through the **Cargora Support app** (see the Suppo
 ## The pages
 | Menu item | Route | What it shows |
 |---|---|---|
-| Dashboard (Overview) | `/support` | Tiles (submitted, auto / manual, in review, failed, delayed), health, pipeline, performance against SLA, jobs per day, items needing attention, failed / delayed list, recent activity |
+| Dashboard (Overview) | `/support` | Tiles (submitted, auto / manual, in review, failed, delayed, duplicate jobs), health, pipeline, performance against SLA, jobs per day, items needing attention, failed / delayed list, recent activity |
 | Application Health | `/support/health` | One green / amber / red box per part of the system, queues and servers, plus **Alerts & SLA** settings |
-| Job Monitoring | `/support/jobs` | Every customer's jobs, filters (customer, stage, view, reference), time per stage (red when over SLA), who has the job |
+| Job Monitoring | `/support/jobs` | Every customer's jobs, filters (customer, stage, view, reference), time per stage (red when over SLA), who has the job. View **Duplicate jobs** lists the flagged copies (see 9) |
 | Failed / Delayed Jobs | `/support/issues` | Open problems with reason, age and Retry; tabs All / Extraction / ERP / Other; "show handled" |
 | Processing Performance | `/support/performance` | Average and slowest (90th percentile) time per stage against the SLA, and the jobs that went over |
 | Customer View | `/support/customers` | Per customer: jobs this period, submitted, failed, in progress, open problems, last job |
@@ -103,6 +103,28 @@ print agents and failed prints with **Retry** (Support can only retry; logged in
 Alerts: **Print agent offline** (an agent with printers silent 10+ minutes, office hours Mon-Sat
 9:00-19:00 IST) and **Print failed** (after its retries). See
 [Office printing](/knowledge/p/modules/office-printing).
+
+### 9. Duplicate jobs (kept out of the counts, archived by themselves)
+A **duplicate job** is one Cargora flagged **Possible Duplicate** (the same house bill, or the same
+contents, as another job of the customer). Mails held before they became a job are a different
+thing - they stay on the **Duplicate Jobs** mail screen (see Email intake).
+
+- **Not counted.** Total jobs, the pipeline, jobs per day, Processing Performance and Customer View
+  leave duplicate jobs out. So do Finance's job counts (Billing & Usage, SaaS Finance). Their
+  **pages are still billed** - the page was read.
+- **Own tile.** The Dashboard's **Duplicate jobs** tile shows how many came in this period: how many
+  are archived and how many are still to decide. It opens Job Monitoring on the Duplicate jobs view.
+- **Archived by themselves.** When a job is flagged and the job it copies (its *first job*) is fine
+  (still there, not failed, not itself a duplicate), the copy is **archived**: it keeps its status
+  and its link, is logged on the job, and is hidden from the Jobs lists and badges. When the first
+  job is missing or failed, the copy stays on the Jobs list for a person to decide (Approve /
+  Delete / Hold on the job, as before).
+- **Restore.** The Duplicate jobs view has **Restore** on each archived copy (it goes back on the
+  Jobs list, still flagged), and **Archive the ones whose first job is fine** for copies that came in
+  while the setting was off. Approving a copy ("a separate shipment") also takes it out of the archive.
+- **First job deleted.** If someone deletes the first job later, its archived copies come back on the
+  Jobs list, so the shipment is never left with no job.
+- **Switch.** Application Health > Alerts & SLA > **Archive duplicate jobs by themselves** (on by default).
 
 ## Self-healing level 1: auto-recover stuck jobs
 Switched on per customer in **Application Health > Alerts & SLA > Auto-recover stuck jobs** (off by
@@ -194,11 +216,16 @@ have filled 271 the same way in 269.
 - **An unfinished extraction is "failed" only after 10 minutes**, so a job still arriving or queued is not flagged.
 - **Alerts without email still show on screen.** If email is not set up on the server, alerts are logged and pushed; only the email is skipped.
 - **Alert addresses**: at most 20, stored lower-case. SLA values are whole minutes, at least 1.
+- **A duplicate job is not a job in any count, but its pages are billed.** Reason: counting copies made
+  the job totals wrong (18 Dec 2026: 19 of 138 jobs were copies), while the AI cost of reading them was spent.
+- **Archive, never delete, a duplicate.** Reason: a flagged job can be a real second shipment; an archived
+  copy keeps everything and comes back with one click - or by itself if its first job is deleted.
 
 ## Where in the code
 | Part | Code |
 |---|---|
-| Desk API | `backend/app/api/v1/support.py` - `overview`, `issues`, `mark_handled`, `performance`, `health`, `jobs_list`, `customers`, `activity`, `add_activity`, `get_settings_`, `put_settings`, `test_alert`; helpers `_issues`, `_pipeline_stage`, `_timings`, `_breaches`, `_reason` |
+| Desk API | `backend/app/api/v1/support.py` - `overview`, `issues`, `mark_handled`, `performance`, `health`, `jobs_list`, `customers`, `activity`, `add_activity`, `get_settings_`, `put_settings`, `test_alert`; `restore_duplicate`, `archive_waiting_duplicates`; helpers `_issues`, `_pipeline_stage`, `_timings`, `_breaches`, `_reason`, `_split_duplicates` |
+| Duplicate jobs | `backend/app/core/duplicate_archive.py` - `archive_if_first_job_fine`, `archive_copies_of`, `archive_waiting`, `restore`, `bring_back_copies_of`; called from `jobs.run_extraction` and `jobs._delete_job_cascade`; `Job.archived_at` hides a job in `jobs._jobs_visible_query` |
 | Health boxes | `backend/app/core/support_health.py` - `components` |
 | Alerts | `backend/app/core/support_alerts.py` - `get_config`, `set_config`, `find_alerts`, `check_once`, `send_email`, `start_alert_loop` |
 | Push to phones | `backend/app/core/support_app.py` - `send_push` |
@@ -210,7 +237,7 @@ have filled 271 the same way in 269.
 | Menu and routes | `frontend/src/components/AppShell.tsx`, `frontend/src/routes/routes.tsx` |
 
 ## Settings
-- In the app (Application Health > Alerts & SLA, stored in system settings `support_config`): SLA minutes per stage, alert email addresses.
+- In the app (Application Health > Alerts & SLA, stored in system settings `support_config`): SLA minutes per stage, alert email addresses, `auto_archive_duplicates` (Archive duplicate jobs by themselves, on by default).
 - Server `.env` for alert email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`.
 - Redis is needed for the alert lock (a file lock is used without it), heartbeats and the backup box.
 

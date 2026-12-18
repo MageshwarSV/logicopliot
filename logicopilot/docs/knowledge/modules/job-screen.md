@@ -221,6 +221,10 @@ Started · AI - ERP Submitted · Failed · Job Already Exists · AI - Processing
 · Document Capture · GK1 Review (nothing touched yet) · GK1 Reviewing (operator has started) ·
 Ready for Submission · Submitted · Duplicate / Possible Duplicate.
 
+A Possible Duplicate whose first job is fine is **archived** by itself (since 18 Dec 2026): it is
+not on the Jobs list or in the badges, and Production Support can restore it. Approving it
+("a separate shipment") also restores it. See Production Support > Duplicate jobs.
+
 ### 7. Failed jobs
 - A failed ERP run leaves the job's data as extracted so it can be retried; the job opens on
   ERP Submission with the failure banner.

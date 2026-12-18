@@ -53,12 +53,16 @@ def get_config(db: Session) -> dict:
             "auto_recover_tenants": list(raw.get("auto_recover_tenants") or []),
             # Self-healing level 2 (app/core/failure_codes.py): customers whose temporary ERP
             # failures are retried by themselves.
-            "auto_retry_tenants": list(raw.get("auto_retry_tenants") or [])}
+            "auto_retry_tenants": list(raw.get("auto_retry_tenants") or []),
+            # Duplicate jobs whose first job is fine are archived by themselves
+            # (app/core/duplicate_archive.py). On unless switched off.
+            "auto_archive_duplicates": bool(raw.get("auto_archive_duplicates", True))}
 
 
 def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
                auto_recover_tenants: list[str] | None = None,
-               auto_retry_tenants: list[str] | None = None) -> dict:
+               auto_retry_tenants: list[str] | None = None,
+               auto_archive_duplicates: bool | None = None) -> dict:
     from app.core.system_settings import get_system_settings
 
     row = get_system_settings(db)
@@ -71,6 +75,8 @@ def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
         cur["auto_recover_tenants"] = sorted({t for t in auto_recover_tenants if t})
     if auto_retry_tenants is not None:
         cur["auto_retry_tenants"] = sorted({t for t in auto_retry_tenants if t})
+    if auto_archive_duplicates is not None:
+        cur["auto_archive_duplicates"] = bool(auto_archive_duplicates)
     row.support_config = cur
     db.commit()
     return cur

@@ -1,15 +1,17 @@
 /** Production Support - Job Monitoring: every customer's jobs, where each one is and how long
- *  each stage took (red when over the SLA). Today by default; paged. */
+ *  each stage took (red when over the SLA). Today by default; paged. Duplicate jobs are listed
+ *  only in their own view ("Duplicate jobs": the first job each copies, archived or not, Restore). */
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { AppShell } from "../../components/AppShell";
-import { Alert } from "../../components/ui/Alert";
+import { Alert, InfoNote } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
 import { BriefcaseIcon, SearchIcon } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
 import type { SupportJobs } from "../../api/support";
 import {
-  DEFAULT_PERIOD, EmptyRow, PERIODS, Pager, PeriodPicker, ROW_EDGE, STAGE_TONE, SectionCard, StageBadge, T, TypeCell,
+  Badge, DEFAULT_PERIOD, EmptyRow, PERIODS, Pager, PeriodPicker, ROW_EDGE, STAGE_TONE, SectionCard, StageBadge, T, TypeCell,
   formatWhen, mins, rangeFor, usePaged, type Period,
 } from "./supportUi";
 
@@ -27,6 +29,8 @@ export function SupportJobsPage() {
   const [sla, setSla] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => { supportApi.getSettings().then((s) => setSla(s.sla)).catch(() => undefined); }, []);
 
@@ -50,6 +54,36 @@ export function SupportJobsPage() {
 
   const paged = usePaged(data?.items ?? [], `${period}|${stage}|${view}|${tenant}|${q}`);
   const viewLabel = data?.views?.find((v) => v.key === view)?.label;
+  const duplicates = view === "duplicates";
+
+  const restore = async (jobId: string, reference: string) => {
+    setBusy(jobId);
+    setError(null);
+    try {
+      await supportApi.restoreDuplicate(jobId);
+      setNotice(`${reference} is back on the customer's Jobs list, still marked as a possible duplicate.`);
+      await load();
+    } catch (err) {
+      setError(axios.isAxiosError(err) ? (err.response?.data?.detail ?? "Could not restore it.") : "Could not restore it.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const archiveWaiting = async () => {
+    setBusy("all");
+    setError(null);
+    try {
+      const out = await supportApi.archiveWaitingDuplicates();
+      const left = out.left.length ? ` ${out.left.length} left for a person: ${out.left.slice(0, 5).map((l) => `${l.reference} (${l.why})`).join(", ")}${out.left.length > 5 ? " …" : ""}` : "";
+      setNotice(`Archived ${out.archived} duplicate job(s).${left}`);
+      await load();
+    } catch (err) {
+      setError(axios.isAxiosError(err) ? (err.response?.data?.detail ?? "Could not archive them.") : "Could not archive them.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const timeCell = (v: number | null, key: StageKey) => {
     const over = v != null && sla[key] != null && v > sla[key];
@@ -92,6 +126,54 @@ export function SupportJobsPage() {
           </div>
         </div>
         {error && <Alert>{error}</Alert>}
+        {notice && <InfoNote>{notice}</InfoNote>}
+        {duplicates ? (
+        <SectionCard padded={false} title={<>Duplicate jobs <span className="text-sm font-normal text-slate-500">({data?.total ?? 0})</span></>}
+          extra={<Button variant="secondary" size="sm" isLoading={busy === "all"} disabled={busy !== null} onClick={archiveWaiting}
+            title="Archive every duplicate job whose first job is fine (all dates)">Archive the ones whose first job is fine</Button>}>
+          <p className="px-4 pt-3 text-xs text-slate-500">
+            Copies of a job Cargora already has. They are not counted in Total jobs. An archived one is hidden from the customer's Jobs list; Restore brings it back, still marked as a possible duplicate.
+          </p>
+          <div className={T.wrap}>
+            <table className={T.table}>
+              <thead className={T.thead}>
+                <tr>
+                  <th className={T.thSno}>S.No</th><th className={T.th}>Job No.</th><th className={T.th}>Client</th><th className={T.th}>Type</th>
+                  <th className={T.th}>Copy of</th><th className={T.thRight}>Pages</th><th className={T.th}>Arrived</th><th className={T.th}>State</th><th className={T.th} />
+                </tr>
+              </thead>
+              <tbody>
+                {paged.shown.length === 0 && <EmptyRow cols={9} loading={loading && !data} text="No duplicate jobs in this period." />}
+                {paged.shown.map((j, i) => (
+                  <tr key={j.job_id} className={T.row}>
+                    <td className={T.tdSno}>{(paged.page - 1) * paged.size + i + 1}</td>
+                    <td className={`${T.td} whitespace-nowrap`}><Link to={`/jobs/${j.job_id}`} className={T.link}>{j.reference}</Link></td>
+                    <td className={T.td}>{j.client}</td>
+                    <td className={T.td}><TypeCell type={j.type} /></td>
+                    <td className={`${T.td} whitespace-nowrap`}>
+                      {j.duplicate_of_id ? <Link to={`/jobs/${j.duplicate_of_id}`} className={T.link}>{j.duplicate_of}</Link>
+                        : <span className="text-slate-500">First job deleted</span>}
+                    </td>
+                    <td className={T.tdRight}>{j.pages}</td>
+                    <td className={`${T.td} whitespace-nowrap text-slate-600 dark:text-slate-300`}>{formatWhen(j.created_at)}</td>
+                    <td className={T.td}>
+                      {j.archived ? <Badge tone="slate" title={j.archived_note ?? undefined}>Archived</Badge>
+                        : <Badge tone="amber" title="On the customer's Jobs list - Approve, Delete or Hold on the job">To decide</Badge>}
+                    </td>
+                    <td className={`${T.td} text-right`}>
+                      {j.archived && (
+                        <Button variant="ghost" size="sm" isLoading={busy === j.job_id} disabled={busy !== null}
+                          onClick={() => restore(j.job_id, j.reference)}>Restore</Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Pager {...paged} />
+        </SectionCard>
+        ) : (
         <SectionCard padded={false} title={<>Jobs <span className="text-sm font-normal text-slate-500">({data?.total ?? 0})</span></>}
           extra={<span className="text-xs text-slate-500">Times in red are over the SLA</span>}>
           <div className={T.wrap}>
@@ -152,6 +234,7 @@ export function SupportJobsPage() {
             <p className="px-4 pb-3 text-xs text-slate-500">The newest {data.items.length} of {data.total} are listed - narrow the filters to see older ones.</p>
           )}
         </SectionCard>
+        )}
       </div>
     </AppShell>
   );

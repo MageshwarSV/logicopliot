@@ -8,7 +8,7 @@ import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
 import {
   ArrowPathIcon, BriefcaseIcon, CheckBadgeIcon, CheckCircleIcon, ChartBarIcon, ClockIcon, DocumentIcon,
-  ExclamationTriangleIcon, LayersIcon, MonitorIcon,
+  ExclamationTriangleIcon, FolderIcon, LayersIcon, MonitorIcon,
 } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
 import type { FailureCount, IssueTab, SupportHealth, SupportIssues, SupportOverview, SupportPerformance } from "../../api/support";
@@ -99,8 +99,8 @@ export function SupportOverviewPage() {
         </div>
         {error && <Alert>{error}</Alert>}
 
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          <Link to={`/support/jobs?period=${period}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Total jobs" value={t?.total_jobs ?? "—"} icon={<BriefcaseIcon className="h-5 w-5" />} tone="blue" /></Link>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+          <Link to={`/support/jobs?period=${period}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Total jobs" value={t?.total_jobs ?? "—"} sub={t?.duplicate_jobs ? "Duplicates not counted" : undefined} icon={<BriefcaseIcon className="h-5 w-5" />} tone="blue" /></Link>
           <Link to={`/support/jobs?period=${period}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Pages" value={t?.pages ?? "—"} sub={t?.avg_pages != null ? `Avg ${t.avg_pages} / job` : undefined} icon={<DocumentIcon className="h-5 w-5" />} tone="violet" /></Link>
           <Link to={`/support/jobs?period=${period}&view=submitted`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Submitted to ERP" value={t?.submitted ?? "—"} sub={t?.submitted_pct != null ? `${t.submitted_pct}% of jobs` : undefined} icon={<CheckCircleIcon className="h-5 w-5" />} tone="green" /></Link>
           <SplitTile period={period}
@@ -110,6 +110,7 @@ export function SupportOverviewPage() {
                      view: "manual", extra: t?.manual_in_review ? `+${t.manual_in_review} in review` : undefined, extraView: "in_review" }} />
           <Link to={`/support/jobs?period=${period}&view=failed`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Failed" value={t?.failed ?? "—"} sub={t?.failed_pct != null ? `${t.failed_pct}%` : undefined} icon={<ExclamationTriangleIcon className="h-5 w-5" />} tone="red" /></Link>
           <Link to={`/support/jobs?period=${period}&view=delayed`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Delayed (> SLA)" value={t?.delayed ?? "—"} sub={t?.delayed_pct != null ? `${t.delayed_pct}%` : undefined} icon={<ClockIcon className="h-5 w-5" />} tone="amber" /></Link>
+          <Link to={`/support/jobs?period=${period}&view=duplicates`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Duplicate jobs" value={t?.duplicate_jobs ?? "—"} sub={t ? `${t.duplicate_archived} archived · ${t.duplicate_waiting} to decide` : undefined} icon={<FolderIcon className="h-5 w-5" />} tone="slate" /></Link>
         </div>
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">

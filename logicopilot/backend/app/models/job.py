@@ -156,6 +156,11 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     duplicate_of_job_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True
     )
+    # A "possible_duplicate" job put away because its first job (duplicate_of_job_id) is fine -
+    # see app/core/duplicate_archive.py. Hidden from the Jobs lists and badges, kept with its
+    # link and status so it can be restored. Null = not archived (every job before 2026-12-18).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    archived_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Values read back OUT of the ERP after entry — the reference it generated (Bill of Entry
     # number, ICEGATE acknowledgement) as captured by get_text steps. Without this a completed

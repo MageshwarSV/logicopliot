@@ -97,7 +97,9 @@ def compute_usage(db: Session, tenant_id: str, period_start: date, *,
     app/api/v1/jobs.py), silently erasing cost that was already incurred.
 
     "Jobs" counts still come straight from Job - a job's own count isn't subject to the same
-    delete-erases-history problem an individual page's cost is.
+    delete-erases-history problem an individual page's cost is. A duplicate job (flagged
+    "possible_duplicate", archived or not - app/core/duplicate_archive.py) is not counted as a job;
+    its pages still are.
 
     `bounds` (with `job_dates`, the same window as calendar days) narrows it to a shorter window
     than the month - the finance screen's Today / This week. Usage figures only: a bill is
@@ -106,7 +108,8 @@ def compute_usage(db: Session, tenant_id: str, period_start: date, *,
 
     jobs = (
         db.query(Job.id, Job.group_id)
-        .filter(Job.tenant_id == tenant_id, Job.created_at >= start_dt, Job.created_at < end_dt)
+        .filter(Job.tenant_id == tenant_id, Job.created_at >= start_dt, Job.created_at < end_dt,
+                Job.status != "possible_duplicate")
         .all()
     )
     job_group = {j.id: j.group_id for j in jobs}
