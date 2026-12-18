@@ -20,8 +20,6 @@ export function PlatformTeamPage() {
   const [salesOpen, setSalesOpen] = useState(false);
   const [editSales, setEditSales] = useState<User | null>(null);
   const [editSupport, setEditSupport] = useState<User | null>(null);
-  const [devOpen, setDevOpen] = useState(false);
-  const [editDev, setEditDev] = useState<User | null>(null);
 
   async function refresh() {
     setError(null);
@@ -47,7 +45,6 @@ export function PlatformTeamPage() {
   const finance = users.filter((u) => u.role === "saas_finance");
   const support = users.filter((u) => u.role === "support");
   const sales = users.filter((u) => u.role === "sales");
-  const developers = users.filter((u) => u.role === "developer");
   const superAdmins = users.filter((u) => u.role === "super_admin");
 
   const section = (title: string, text: string, button: React.ReactNode, body: React.ReactNode) => (
@@ -73,17 +70,13 @@ export function PlatformTeamPage() {
           <button type="button" className={newBtnCls} onClick={() => { setEditFinance(null); setFinanceOpen(true); }}><PlusIcon className="h-4 w-4" /> New Finance User</button>,
           <PeopleTable rows={finance} onEdit={(u) => { setEditFinance(u); setFinanceOpen(true); }} onToggle={toggle} empty="No Finance users yet." />)}
 
-        {section("Production Support Users", "Every customer's jobs, read-only, plus Retry on a failed job. They land on the Production Support screen.",
+        {section("Production Support Users", "Every customer's jobs, read-only, plus Retry on a failed job, and Requirements & Defects. Developers are added here too - one login per person, with their company email.",
           <button type="button" className={newBtnCls} onClick={() => { setEditSupport(null); setSupportOpen(true); }}><PlusIcon className="h-4 w-4" /> New Support User</button>,
           <PeopleTable rows={support} onEdit={(u) => { setEditSupport(u); setSupportOpen(true); }} onToggle={toggle} empty="No Production Support users yet." />)}
 
         {section("Sales Users", "Axiora's own sales team: the sales portal (leads, calls, meetings) only - no customer data. They land on /sales.",
           <button type="button" className={newBtnCls} onClick={() => { setEditSales(null); setSalesOpen(true); }}><PlusIcon className="h-4 w-4" /> New Sales User</button>,
           <PeopleTable rows={sales} onEdit={(u) => { setEditSales(u); setSalesOpen(true); }} onToggle={toggle} empty="No Sales users yet." />)}
-
-        {section("Developers", "Axiora's own developers: the Requirements & Defects list only - no customer data. One login per person, with their company email.",
-          <button type="button" className={newBtnCls} onClick={() => { setEditDev(null); setDevOpen(true); }}><PlusIcon className="h-4 w-4" /> New Developer</button>,
-          <PeopleTable rows={developers} onEdit={(u) => { setEditDev(u); setDevOpen(true); }} onToggle={toggle} empty="No developers yet." />)}
 
         {superAdmins.length > 0 && section("Super Admins", "Full access to every customer and every setting. Listed for reference.", null,
           <PeopleTable rows={superAdmins} readOnly empty="" />)}
@@ -95,9 +88,6 @@ export function PlatformTeamPage() {
       <CreateFinanceUserModal role="sales" open={salesOpen} editUser={editSales}
         onClose={() => { setSalesOpen(false); setEditSales(null); }}
         onCreated={() => { setSalesOpen(false); setEditSales(null); refresh(); }} />
-      <CreateFinanceUserModal role="developer" open={devOpen} editUser={editDev}
-        onClose={() => { setDevOpen(false); setEditDev(null); }}
-        onCreated={() => { setDevOpen(false); setEditDev(null); refresh(); }} />
       <CreateFinanceUserModal role="support" open={supportOpen} editUser={editSupport}
         onClose={() => { setSupportOpen(false); setEditSupport(null); }}
         onCreated={() => { setSupportOpen(false); setEditSupport(null); refresh(); }} />

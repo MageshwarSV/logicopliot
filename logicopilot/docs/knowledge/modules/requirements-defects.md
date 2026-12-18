@@ -16,14 +16,14 @@ login page. (The old tracker at axioralabs.ai/qa is not used for new items; copy
 is a later step.)
 
 ## Who uses it
-| Role | Sees |
-|---|---|
-| Production Support | all Production Support screens, plus this list |
-| **Developer** (new role, 18 Dec 2026) | **only** this list - no customer's jobs, users or settings |
+Support **and developers** both log in as **Production Support** users: they work in the whole
+Production Support app (dashboard, health, job monitoring, failed jobs, Retry) and this list is
+one of its menus. Every person has their **own login with their company email** - the Super Admin
+adds them under **Platform Users > Production Support Users**. Shared logins are not used, so the
+history shows who really did what. Customers never see this list.
 
-Every person has their **own login with their company email** - the Super Admin adds them under
-**Platform Users > Developers** (New Developer). Shared logins are not used, so the history shows
-who really did what. Customers never see this list.
+(A separate Developer role that sees only this list exists in the code but is not used - decided
+18 Dec 2026: developers use the same Production Support app.)
 
 ## Raising one - chat or voice
 1. **Requirements & Defects > New.**
