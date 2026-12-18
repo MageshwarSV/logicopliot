@@ -134,13 +134,14 @@ def send_push(db: Session, title: str, body: str, data: dict | None = None,
     return sent
 
 
-def push_to_users_later(user_ids: list[str], title: str, body: str, data: dict | None = None) -> None:
+def push_to_users_later(user_ids: list[str] | None, title: str, body: str, data: dict | None = None) -> None:
     """send_push to these people's phones on a background thread with its own DB session, so a
-    slow Expo answer never holds up the request that caused it. Never raises."""
+    slow Expo answer never holds up the request that caused it. user_ids None = every support
+    user's phone (a new customer ticket). Never raises."""
     import threading
 
-    ids = [u for u in dict.fromkeys(user_ids) if u]
-    if not ids:
+    ids = None if user_ids is None else [u for u in dict.fromkeys(user_ids) if u]
+    if ids is not None and not ids:
         return
 
     def run() -> None:

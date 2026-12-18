@@ -21,6 +21,11 @@ export function KindPill({ kind }: { kind: ItemKind }) {
   return <Pill tone={kind === "defect" ? "rose" : "violet"}>{KIND_LABEL[kind]}</Pill>;
 }
 
+/** Raised by the customer in the Cargora AI app (they see our replies on it). */
+export function FromCustomerPill() {
+  return <Pill tone="accent">From customer</Pill>;
+}
+
 export function when(iso: string | null): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });

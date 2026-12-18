@@ -34,7 +34,21 @@
           "color": "#0E7490"
         }
       ],
-      "expo-updates"
+      "expo-updates",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Cargora uses the microphone so you can speak a ticket to the support team.",
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cargora uses your photos so you can add a screenshot to a ticket.",
+          "cameraPermission": "Cargora uses the camera so you can add a photo to a ticket."
+        }
+      ]
     ],
     "scheme": "cargoraoperator",
     "extra": {

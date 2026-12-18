@@ -2,7 +2,7 @@
  *  (moving back asks for a reason), comments, files and the history of who did what. */
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ClipboardList, History, MessageSquare, Paperclip, Pencil } from "lucide-react";
+import { ClipboardList, History, MessageSquare, Paperclip, Pencil, Send } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
@@ -10,9 +10,10 @@ import { Card } from "../../../components/ui/Card";
 import { Input, Select, Textarea } from "../../../components/ui/Input";
 import { Modal } from "../../../components/ui/Modal";
 import { SectionHeading } from "../../../components/ui/SectionHeading";
+import { Pill } from "../../../components/ui/StatusBadge";
 import * as api from "../../../api/supportItems";
 import type { ItemKind, ItemOptions, ItemPriority, ItemStatus, SupportItemDetail } from "../../../api/supportItems";
-import { KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
+import { FromCustomerPill, KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
 
 const ORDER: ItemStatus[] = ["open", "in_progress", "fixed"];
 
@@ -75,6 +76,7 @@ export function SupportItemDetailPage() {
               <KindPill kind={item.kind} />
               <PriorityPill priority={item.priority} />
               <StatusPill status={item.status} />
+              {item.from_customer && <FromCustomerPill />}
               {item.module && <span className="text-sm text-slate-500">{item.module}</span>}
               <span className="ml-auto" />
               {!editing && <Button variant="ghost" size="sm" onClick={startEdit}><Pencil className="h-4 w-4" /> Edit</Button>}
@@ -135,17 +137,36 @@ export function SupportItemDetailPage() {
           <Card className="p-5">
             <SectionHeading icon={<MessageSquare className="h-5 w-5" />} title={`Comments (${comments.length})`} />
             <div className="space-y-3">
+              {item.from_customer && (
+                <p className="text-xs text-slate-500">
+                  Raised by the customer in the Cargora AI app. They see only the replies marked "Sent to customer" and the status - internal notes stay with our team.
+                </p>
+              )}
               {comments.map((n) => (
-                <div key={n.id} className="rounded-lg bg-slate-50 p-3 text-sm">
-                  <p className="text-xs text-slate-500"><span className="font-semibold text-ink">{n.user_name}</span> · {when(n.created_at)}</p>
+                <div key={n.id} className={`rounded-lg p-3 text-sm ${n.to_customer ? "bg-brand-50" : "bg-slate-50"}`}>
+                  <p className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span><span className="font-semibold text-ink">{n.user_name}</span> · {when(n.created_at)}</span>
+                    {n.by_customer ? <Pill tone="accent">Customer</Pill> : n.to_customer ? <Pill tone="brand">Sent to customer</Pill> : item.from_customer ? <Pill tone="slate">Internal note</Pill> : null}
+                  </p>
                   <p className="mt-1 whitespace-pre-wrap text-ink">{n.text}</p>
                 </div>
               ))}
-              <Textarea label="Add a comment" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
-              <div className="flex justify-end">
-                <Button size="sm" isLoading={busy} disabled={!comment.trim()} onClick={async () => {
-                  if (await run(() => api.addItemComment(item.id, comment))) setComment("");
-                }}>Add comment</Button>
+              <Textarea label={item.from_customer ? "Write a reply or an internal note" : "Add a comment"} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
+              <div className="flex justify-end gap-2">
+                {item.from_customer ? (
+                  <>
+                    <Button size="sm" variant="secondary" isLoading={busy} disabled={!comment.trim()} onClick={async () => {
+                      if (await run(() => api.addItemComment(item.id, comment, false))) setComment("");
+                    }}>Internal note</Button>
+                    <Button size="sm" isLoading={busy} disabled={!comment.trim()} onClick={async () => {
+                      if (await run(() => api.addItemComment(item.id, comment, true))) setComment("");
+                    }}><Send className="h-4 w-4" /> Reply to customer</Button>
+                  </>
+                ) : (
+                  <Button size="sm" isLoading={busy} disabled={!comment.trim()} onClick={async () => {
+                    if (await run(() => api.addItemComment(item.id, comment))) setComment("");
+                  }}>Add comment</Button>
+                )}
               </div>
             </div>
           </Card>

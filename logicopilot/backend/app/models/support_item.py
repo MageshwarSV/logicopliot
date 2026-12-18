@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -45,6 +45,9 @@ class SupportItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # What the person actually typed or said (voice turned to text), before the AI wrote it up.
     original_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Raised by the customer's own login (Cargora AI app, Help tab - 2026-12-19). The customer sees
+    # only these tickets of their own company, and on them only our replies (notes to_customer).
+    from_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class SupportItemNote(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -63,6 +66,9 @@ class SupportItemNote(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     user_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     user_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # Shown to the customer (on a from_customer ticket): our reply, or the customer's own comment.
+    # False = an internal note only our team sees.
+    to_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class SupportItemFile(Base, UUIDPrimaryKeyMixin, TimestampMixin):

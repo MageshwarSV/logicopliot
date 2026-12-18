@@ -20,7 +20,8 @@ Support **and developers** both log in as **Production Support** users: they wor
 Production Support app (dashboard, health, job monitoring, failed jobs, Retry) and this list is
 one of its menus. Every person has their **own login with their company email** - the Super Admin
 adds them under **Platform Users > Production Support Users**. Shared logins are not used, so the
-history shows who really did what. Customers never see this list.
+history shows who really did what. Customers never see this list - they see only the tickets
+their own company raised in the Cargora AI app (below), and on those only our replies.
 
 (A separate Developer role that sees only this list exists in the code but is not used - decided
 18 Dec 2026: developers use the same Production Support app.)
@@ -85,6 +86,32 @@ with voice and photos, and the ticket screen - see the Support phone app page.
   phones get "RD-0012 moved back to Open" with the reason.
 - Nothing is sent for assigning yourself or for moving forward. Code: `_notify` in
   `backend/app/api/v1/support_items.py`, `push_to_users_later` in `backend/app/core/support_app.py`.
+
+## Tickets from customers (Cargora AI app, 19 Dec 2026)
+A customer's own login (operator, manager or tenant admin) can raise a ticket in the **Help** tab
+of the Cargora AI phone app - the same chat with voice (Tamil / English) and photos. It lands in
+this list marked **From customer**, with the customer filled in, and every support phone gets
+"New customer ticket RD-xxxx" (or only the assignee's phones once someone has it).
+
+What the customer sees:
+- Every ticket **their own company** raised in the app - never another company's, and never the
+  tickets our team raised about them.
+- The status changes (Open / In Progress / Fixed) without our move-back reason, their own
+  company's messages, and **only the comments we send as a reply**. Our replies are signed
+  "Cargora Support", not with a person's name.
+- Never: internal notes, the assignee, the priority we set, edits, or other customers' jobs. A job
+  number is looked up only among their own company's jobs.
+
+On a From customer ticket the comment box has two buttons (web and Support phone app):
+**Reply to customer** (they see it) and **Internal note** (only our team). Each comment shows
+"Sent to customer", "Internal note" or "Customer". On our own tickets nothing changes - every
+comment is internal.
+
+Not yet: a push to the customer's phone when we reply (step 3 of the app plan) - they see the
+reply when they open the ticket.
+
+Code: `backend/app/api/v1/customer_tickets.py` (the customer side, `/customer/tickets`),
+`from_customer` on the ticket and `to_customer` on a comment.
 
 ## Not in this version
 - Copying the old tracker's items in.

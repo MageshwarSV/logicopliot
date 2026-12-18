@@ -94,6 +94,8 @@ class StatusIn(BaseModel):
 
 class CommentIn(BaseModel):
     text: str = Field(min_length=1, max_length=10000)
+    # On a ticket the customer raised: True = a reply the customer sees; False = internal note.
+    to_customer: bool = False
 
 
 class ChatMessage(BaseModel):
@@ -145,9 +147,19 @@ def _find_job(db: Session, ref: str, tenant_id: str | None = None) -> Job | None
     return q.order_by(Job.created_at.desc()).first()
 
 
+def _team_ids(db: Session, user_ids: list) -> set:
+    """Which of these users are our team (support / developer / super admin) - the rest wrote as
+    the customer."""
+    ids = {u for u in user_ids if u}
+    if not ids:
+        return set()
+    return {u.id for u in db.query(User).filter(User.id.in_(ids), User.role.in_((SUPPORT, DEVELOPER, SUPER_ADMIN))).all()}
+
+
 def _note(db: Session, item: SupportItem, user: User, kind: str, text: str = "",
-          from_status: str | None = None, to_status: str | None = None) -> None:
+          from_status: str | None = None, to_status: str | None = None, to_customer: bool = False) -> None:
     db.add(SupportItemNote(item_id=item.id, kind=kind, text=text, from_status=from_status, to_status=to_status,
+                           to_customer=to_customer,
                            user_id=user.id, user_name=_name(user)))
 
 
@@ -169,6 +181,7 @@ def _row(i: SupportItem, users: dict, tenants: dict) -> dict:
         "raised_by": i.raised_by_name, "due_date": i.due_date.isoformat() if i.due_date else None,
         "source": i.source, "created_at": i.created_at.isoformat(), "updated_at": i.updated_at.isoformat(),
         "fixed_at": i.fixed_at.isoformat() if i.fixed_at else None,
+        "from_customer": bool(i.from_customer),
     }
 
 
@@ -184,11 +197,16 @@ def _words(text: str) -> set[str]:
             if w not in {"the", "and", "for", "not", "with", "this", "that", "from", "are", "was", "job", "jobs"}}
 
 
-def _similar(db: Session, title: str, details: str = "", job_ref: str = "", limit: int = 3) -> list[dict]:
-    """Open / In Progress items that look like the same thing: same job, or most title words shared."""
+def _similar(db: Session, title: str, details: str = "", job_ref: str = "", limit: int = 3,
+             customer_of: str | None = None) -> list[dict]:
+    """Open / In Progress items that look like the same thing: same job, or most title words shared.
+    customer_of = a tenant id: only that customer's own tickets (what a customer may see)."""
     want = _words(title) | _words(details)
     out = []
-    for i in db.query(SupportItem).filter(SupportItem.status != "fixed").all():
+    q = db.query(SupportItem).filter(SupportItem.status != "fixed")
+    if customer_of:
+        q = q.filter(SupportItem.tenant_id == customer_of, SupportItem.from_customer.is_(True))
+    for i in q.all():
         same_job = bool(job_ref) and (i.job_ref or "").upper() == job_ref.upper()
         have = _words(i.title)
         score = len(want & have) / max(1, len(have))
@@ -322,11 +340,14 @@ def get_item(item_id: str, db: Session = Depends(get_db), user: User = Depends(_
     users, tenants = _names(db, [item])
     out = _row(item, users, tenants)
     out["original_text"] = item.original_text
+    notes = (db.query(SupportItemNote).filter(SupportItemNote.item_id == item.id)
+             .order_by(SupportItemNote.created_at, SupportItemNote.id).all())
+    team = _team_ids(db, [n.user_id for n in notes])
     out["notes"] = [{
         "id": n.id, "kind": n.kind, "text": n.text, "from_status": n.from_status, "to_status": n.to_status,
         "user_name": n.user_name, "created_at": n.created_at.isoformat(),
-    } for n in db.query(SupportItemNote).filter(SupportItemNote.item_id == item.id)
-        .order_by(SupportItemNote.created_at, SupportItemNote.id).all()]
+        "to_customer": bool(n.to_customer), "by_customer": bool(n.user_id) and n.user_id not in team,
+    } for n in notes]
     out["files"] = [{
         "id": f.id, "file_name": f.file_name, "content_type": f.content_type, "size": f.size,
         "user_name": f.user_name, "created_at": f.created_at.isoformat(),
@@ -417,8 +438,10 @@ def set_status(item_id: str, payload: StatusIn, db: Session = Depends(get_db), u
 
 @router.post("/{item_id}/comments")
 def add_comment(item_id: str, payload: CommentIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    """A comment. On a ticket the customer raised, to_customer=True makes it a reply they see in
+    the Cargora AI app; otherwise it is an internal note only our team sees."""
     item = _get(db, item_id)
-    _note(db, item, user, "comment", payload.text.strip())
+    _note(db, item, user, "comment", payload.text.strip(), to_customer=payload.to_customer and item.from_customer)
     item.updated_at = datetime.now(timezone.utc)
     db.commit()
     return get_item(item.id, db, user)
@@ -428,6 +451,12 @@ def add_comment(item_id: str, payload: CommentIn, db: Session = Depends(get_db),
 async def add_file(item_id: str, file: UploadFile = File(...), db: Session = Depends(get_db),
                    user: User = Depends(_people)) -> dict:
     item = _get(db, item_id)
+    await store_file(db, item, file, user)
+    return get_item(item.id, db, user)
+
+
+async def store_file(db: Session, item: SupportItem, file: UploadFile, user: User) -> None:
+    """Keep an uploaded screenshot / file on the item (also used by the customer tickets API)."""
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="The file is empty.")
@@ -441,7 +470,6 @@ async def add_file(item_id: str, file: UploadFile = File(...), db: Session = Dep
                            user_id=user.id, user_name=_name(user)))
     item.updated_at = datetime.now(timezone.utc)
     db.commit()
-    return get_item(item.id, db, user)
 
 
 @router.get("/files/{file_id}")
@@ -460,6 +488,10 @@ _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 @router.post("/chat/voice")
 async def chat_voice(file: UploadFile = File(...), language: str = Form(""),
                      user: User = Depends(_people)) -> dict:
+    return await voice_to_text(file, language, user)
+
+
+async def voice_to_text(file: UploadFile, language: str, user: User) -> dict:
     """A voice note -> text (OpenAI transcription). The recording is not kept - only the text
     goes into the chat.
 
@@ -543,20 +575,18 @@ def _system_prompt(db: Session) -> str:
     )
 
 
-@router.post("/chat")
-def chat(payload: ChatIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
-    """One turn of the raise-an-item chat. Returns the AI's reply, a draft card (customer, job,
-    assignee matched to real records) and similar open items. Saves nothing."""
+def ask_ai(payload: ChatIn, system: str, user: User) -> tuple[dict, int]:
+    """One chat turn to the AI: the JSON it answered and how many questions it has asked so far
+    (after MAX_QUESTIONS it is told to give the draft). Also used by the customer tickets API."""
     from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
 
     msgs = [m for m in payload.messages if m.role in ("user", "assistant") and m.content.strip()][-20:]
     if not msgs or msgs[-1].role != "user":
-        raise HTTPException(status_code=422, detail="Say or type what the item is about.")
+        raise HTTPException(status_code=422, detail="Say or type what it is about.")
     asked = sum(1 for m in msgs if m.role == "assistant" and m.content.strip().endswith("?"))
     settings = get_settings()
     if not settings.openai_api_key and not os.getenv("SUPPORT_AI_OPENAI_API_KEY"):
         raise HTTPException(status_code=503, detail="The AI is not set up. Use the form instead.")
-    system = _system_prompt(db)
     if asked >= MAX_QUESTIONS:
         system += "\nYou have already asked enough questions: do not ask more, give the draft now with ready=true."
     model = settings.openai_model
@@ -567,10 +597,17 @@ def chat(payload: ChatIn, db: Session = Depends(get_db), user: User = Depends(_p
             messages=[{"role": "system", "content": system}] + [{"role": m.role, "content": m.content} for m in msgs],
             **reasoning_safe_chat_params(model, temperature=0.2, max_tokens=900),
         )
-        out = json.loads(resp.choices[0].message.content or "{}")
+        return json.loads(resp.choices[0].message.content or "{}"), asked
     except Exception as exc:  # noqa: BLE001
         logger.warning("support items: chat failed for %s", user.email, exc_info=True)
         raise HTTPException(status_code=502, detail=f"The AI could not answer ({str(exc)[:120]}). Try again, or use the form.")
+
+
+@router.post("/chat")
+def chat(payload: ChatIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    """One turn of the raise-an-item chat. Returns the AI's reply, a draft card (customer, job,
+    assignee matched to real records) and similar open items. Saves nothing."""
+    out, asked = ask_ai(payload, _system_prompt(db), user)
 
     d = out.get("draft") or {}
     kind = str(d.get("kind") or "").lower()

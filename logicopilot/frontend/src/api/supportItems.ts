@@ -25,6 +25,8 @@ export interface SupportItem {
   raised_by: string;
   due_date: string | null;
   source: string;
+  /** Raised by the customer in the Cargora AI app - they see our replies on it. */
+  from_customer: boolean;
   created_at: string;
   updated_at: string;
   fixed_at: string | null;
@@ -38,6 +40,10 @@ export interface ItemNote {
   to_status: ItemStatus | null;
   user_name: string;
   created_at: string;
+  /** A reply the customer sees (only on from_customer tickets). */
+  to_customer?: boolean;
+  /** Written by the customer's own staff. */
+  by_customer?: boolean;
 }
 
 export interface ItemFile {
@@ -124,8 +130,8 @@ export const updateItem = (id: string, body: Partial<ItemInput> & { clear?: stri
   apiClient.patch<SupportItemDetail>(`/support/items/${id}`, body).then((r) => r.data);
 export const setItemStatus = (id: string, status: ItemStatus, comment = "") =>
   apiClient.post<SupportItemDetail>(`/support/items/${id}/status`, { status, comment }).then((r) => r.data);
-export const addItemComment = (id: string, text: string) =>
-  apiClient.post<SupportItemDetail>(`/support/items/${id}/comments`, { text }).then((r) => r.data);
+export const addItemComment = (id: string, text: string, toCustomer = false) =>
+  apiClient.post<SupportItemDetail>(`/support/items/${id}/comments`, { text, to_customer: toCustomer }).then((r) => r.data);
 export function addItemFile(id: string, file: File) {
   const form = new FormData();
   form.append("file", file);

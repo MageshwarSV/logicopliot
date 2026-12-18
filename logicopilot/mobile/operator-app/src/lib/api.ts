@@ -2,6 +2,7 @@
 // (/auth/login with token_response=true). Tokens live in the phone's secure store.
 // A 401 refreshes once (rotation: the new refresh token replaces the old) and retries.
 import Constants from "expo-constants";
+import { FileSystemUploadType, uploadAsync } from "expo-file-system/legacy";
 import * as SecureStore from "expo-secure-store";
 
 const K_SERVER = "cargora.server";   // own app = own secure store: no clash with the Support app
@@ -184,6 +185,44 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   }
   if (!res.ok) throw new ApiError(res.status, await detail(res));
   return (await res.json()) as T;
+}
+
+/** Sends one file (a voice recording or a photo) as multipart form data. It goes through
+ *  expo-file-system's native uploader, NOT fetch: Expo replaces fetch with its own (expo/fetch),
+ *  which cannot send a FormData part given as { uri }. Needs the native module - new APK. */
+export async function upload<T>(path: string, file: { uri: string; name: string; type: string },
+  fields?: Record<string, string>): Promise<T> {
+  const call = () =>
+    uploadAsync(`${server}/api/v1${path}`, file.uri, {
+      httpMethod: "POST",
+      uploadType: FileSystemUploadType.MULTIPART,
+      fieldName: "file",
+      mimeType: file.type,
+      ...(fields ? { parameters: fields } : {}),
+      headers: { "X-Requested-With": "XMLHttpRequest", ...(access ? { Authorization: `Bearer ${access}` } : {}) },
+    });
+  let res: Awaited<ReturnType<typeof call>>;
+  try {
+    res = await call();
+    if (res.status === 401 && (await refreshOnce()) === "ok") res = await call();
+  } catch (e) {
+    throw new ApiError(0, `Could not send the file - check the connection and try again. (${(e as Error).message})`);
+  }
+  let body: unknown = null;
+  try { body = JSON.parse(res.body || "null"); } catch { /* not JSON */ }
+  if (res.status < 200 || res.status >= 300) {
+    const d = (body as { detail?: unknown } | null)?.detail;
+    throw new ApiError(res.status, typeof d === "string" ? d : `Upload failed (${res.status})`);
+  }
+  return body as T;
+}
+
+/** Full address + login headers, for showing a ticket photo with <Image source={...} />. */
+export function authedSource(path: string) {
+  return {
+    uri: `${server}/api/v1${path}`,
+    headers: { "X-Requested-With": "XMLHttpRequest", ...(access ? { Authorization: `Bearer ${access}` } : {}) },
+  };
 }
 
 /** Called once at start: no session but Remember me is on - sign in by itself. With no
