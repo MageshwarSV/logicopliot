@@ -2510,20 +2510,24 @@ def _job_category_counts(db: Session, scope: TenantScope, user: User, *, date_fr
     both.update({j.id: j for j in missing_candidates})
     flags = _missing_flags(db, list(both.values()))
 
-    def _extra_ok(jobs) -> set[str]:
-        rows = _cached_rows(db, list(jobs))
-        return {jid for jid, row in rows.items() if _row_passes_extra_filters(
-            row, assigned_to=assigned_to, customer=customer, status=status,
-            shipment_type=shipment_type, erp_branch=erp_branch)}
-
     new_jobs = [j for j in new_candidates if not flags.get(j.id)]
     missing_jobs = [j for j in missing_candidates if flags.get(j.id)]
     if plain:
         return JobCategoryCounts(new=len(new_jobs), missing=len(missing_jobs),
                                  failed=_db_count(failed_q), submitted=_db_count(submitted_q))
-    failed_jobs = failed_q.options(light).all()
-    submitted_jobs = submitted_q.options(light).all()
-    ok = _extra_ok({j.id: j for j in (*new_jobs, *missing_jobs, *failed_jobs, *submitted_jobs)}.values())
+    # The Assigned To / Customer / Status / Shipment Type / Branch filters: each job's own small
+    # check (_job_passes_extra_filters), as before 18 Dec. Building every candidate's full list
+    # row instead (all its field values) read ~750,000 rows per call on production on 18 Dec
+    # 2026 - an all-time ERP Submitted screen with a filter has thousands of candidates.
+    failed_jobs = failed_q.all()
+    submitted_jobs = submitted_q.all()
+    full = {j.id: j for j in (*failed_jobs, *submitted_jobs)}
+    rest = [j.id for j in (*new_jobs, *missing_jobs) if j.id not in full]
+    for i in range(0, len(rest), 1000):
+        full.update({j.id: j for j in _reload_jobs(db, rest[i:i + 1000])})
+    ok = {jid for jid, j in full.items() if _job_passes_extra_filters(
+        db, j, assigned_to=assigned_to, customer=customer, status=status,
+        shipment_type=shipment_type, erp_branch=erp_branch)}
     return JobCategoryCounts(
         new=sum(1 for j in new_jobs if j.id in ok),
         missing=sum(1 for j in missing_jobs if j.id in ok),
@@ -2986,70 +2990,6 @@ def _missing_flags(db: Session, jobs: list) -> dict[str, bool]:
         flags[j.id] = f
         job_rows.store("missing", j, vers, f)
     return flags
-
-
-def _cached_rows(db: Session, jobs: list) -> dict[str, JobOut]:
-    """{job_id: the job's Jobs-list row} for a counts / filter caller - reused while unchanged,
-    built like list_jobs builds them otherwise (bulk-prefetched)."""
-    from app.core import job_rows
-
-    vers = job_rows.versions([j.id for j in jobs])
-    rows: dict[str, JobOut] = dict(job_rows.lookup("row", jobs, vers))
-    todo = _reload_jobs(db, [j.id for j in jobs if j.id not in rows])
-    if not todo:
-        return rows
-    gids = {j.group_id for j in todo}
-    links_by_group: dict[str, list] = {gid: [] for gid in gids}
-    for link in (db.query(CrossDocLink).filter(CrossDocLink.group_id.in_(gids)).all() if gids else []):
-        links_by_group[link.group_id].append(link)
-    from app.models.custom_field import CustomField
-
-    hard: dict[str, set] = {gid: set() for gid in gids}
-    for cf in (db.query(CustomField.id, CustomField.group_id)
-               .filter(CustomField.group_id.in_(gids), CustomField.kind == "hardcoded").all() if gids else []):
-        hard[cf.group_id].add(cf.id)
-    ids = [j.id for j in todo]
-    fvs: dict[str, list] = {jid: [] for jid in ids}
-    for i in range(0, len(ids), 500):
-        for fv in (db.query(JobFieldValue)
-                   .filter(JobFieldValue.job_id.in_(ids[i:i + 500]), JobFieldValue.row_index.is_(None)).all()):
-            fvs[fv.job_id].append(fv)
-    cache: dict = {}
-
-    def _has_checks(gid: str) -> bool:
-        hidden = _memo(cache, ("hidden", gid), lambda: _hidden_mark_ids(db, gid))
-        return any(l.source_mark_id not in hidden and l.target_mark_id not in hidden
-                   for l in links_by_group.get(gid) or [])
-
-    findings = _findings_values_by_job(db, [
-        j.id for j in todo
-        if j.status == "extracted" and not j.stage_override and j.gk2_status != "failed" and _has_checks(j.group_id)
-    ])
-    for j in todo:
-        row = _job_out(db, j, links_by_group, hard, fvs, findings, cache)
-        job_rows.store("row", j, vers, row)
-        rows[j.id] = row
-    return rows
-
-
-def _row_passes_extra_filters(row: JobOut, *, assigned_to: str | None, customer: str | None,
-                              status: str | None, shipment_type: str | None,
-                              erp_branch: str | None = None) -> bool:
-    """_job_passes_extra_filters, answered from the job's list row (the same helpers built it)."""
-    if assigned_to == UNASSIGNED_FILTER:
-        if row.operator_name:
-            return False
-    elif assigned_to and row.operator_name != assigned_to:
-        return False
-    if customer and row.customer_name != customer:
-        return False
-    if status and row.outer_status != status:
-        return False
-    if shipment_type and row.mode != shipment_type:
-        return False
-    if erp_branch and (row.erp_branch or "").strip().lower() != erp_branch.strip().lower():
-        return False
-    return True
 
 
 # The path spells out /jobs itself: this router is mounted with NO prefix, so "/{job_id}/

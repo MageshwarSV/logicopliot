@@ -53,7 +53,9 @@ value beside the document, corrects it, and submits. Where the customer wants a 
   A template or user-name change shows within 5 minutes. The menu badges and the held-mail count
   are worked out once for everyone who sees the same jobs and shared for 25 seconds; the menu
   counts held mails instead of loading the whole Duplicate Emails list. Without Redis everything
-  is worked out per refresh, as before.
+  is worked out per refresh, as before. A badge count with an Assigned To / Customer / Status /
+  Shipment Type / Branch filter checks each job on its own small facts, not on its full list
+  row: building full rows for every filtered job read ~750,000 rows per call on 18 Dec.
 - **Which screen reads how much.** Every request's database rows are counted per screen, per
   hour. To see the heaviest screens of the last hours, run `logicopilot/deploy/db-load.py` on the
   app server (see the script's header).
