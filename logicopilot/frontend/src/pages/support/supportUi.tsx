@@ -13,13 +13,30 @@ import { SectionHeading } from "../../components/ui/SectionHeading";
 
 // ---------------------------------------------------------------- period
 
-export type Period = "today" | "7d" | "month";
+/** A quick pick, or "custom:<from>:<to>" (ISO dates) - one value, so a link carries the range too. */
+export type Period = "today" | "yesterday" | "7d" | "month" | `custom:${string}`;
 export const DEFAULT_PERIOD: Period = "today";
 export const PERIODS: { key: Period; label: string }[] = [
   { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
   { key: "7d", label: "Last 7 days" },
   { key: "month", label: "This month" },
 ];
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function customRange(p: string): [string, string] | null {
+  const [kind, from, to] = p.split(":");
+  if (kind !== "custom" || !ISO_DAY.test(from ?? "") || !ISO_DAY.test(to ?? "")) return null;
+  return from <= to ? [from, to] : [to, from];
+}
+
+/** A period read from a link (?period=...): a quick pick or a valid custom range, else null. */
+export function parsePeriod(value: string | null): Period | null {
+  if (!value) return null;
+  if (PERIODS.some((p) => p.key === value)) return value as Period;
+  return customRange(value) ? (value as Period) : null;
+}
 
 function istToday(): Date {
   const now = new Date();
@@ -32,23 +49,50 @@ function iso(d: Date): string {
 
 export function rangeFor(p: Period): [string, string] {
   const t = istToday();
-  if (p === "today") return [iso(t), iso(t)];
+  const custom = customRange(p);
+  if (custom) return custom;
+  if (p === "yesterday") {
+    const y = iso(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1));
+    return [y, y];
+  }
   if (p === "7d") return [iso(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 6)), iso(t)];
-  return [iso(new Date(t.getFullYear(), t.getMonth(), 1)), iso(t)];
+  if (p === "month") return [iso(new Date(t.getFullYear(), t.getMonth(), 1)), iso(t)];
+  return [iso(t), iso(t)];
 }
 
+const DATE_FIELD = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30";
+
 export function PeriodPicker({ value, onChange }: { value: Period; onChange: (p: Period) => void }) {
+  const custom = value.startsWith("custom:");
+  const [from, to] = rangeFor(value);
+  const pill = (on: boolean) => `rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${on
+    ? "bg-brand-600 text-white shadow-sm"
+    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`;
+  const setRange = (a: string, b: string) => {
+    if (ISO_DAY.test(a) && ISO_DAY.test(b)) onChange(`custom:${a <= b ? a : b}:${a <= b ? b : a}`);
+  };
   return (
-    <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-      <CalendarIcon className="ml-2 mr-1 h-4 w-4 text-slate-400" />
-      {PERIODS.map((p) => (
-        <button key={p.key} type="button" onClick={() => onChange(p.key)}
-          className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${value === p.key
-            ? "bg-brand-600 text-white shadow-sm"
-            : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
-          {p.label}
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+        <CalendarIcon className="ml-2 mr-1 h-4 w-4 text-slate-400" />
+        {PERIODS.map((p) => (
+          <button key={p.key} type="button" onClick={() => onChange(p.key)} className={pill(value === p.key)}>
+            {p.label}
+          </button>
+        ))}
+        <button type="button" onClick={() => { if (!custom) setRange(from, to); }} className={pill(custom)}>
+          Custom
         </button>
-      ))}
+      </div>
+      {custom && (
+        <div className="inline-flex items-center gap-2">
+          <input type="date" aria-label="From" value={from} max={to} className={DATE_FIELD}
+            onChange={(e) => setRange(e.target.value, to)} />
+          <span className="text-sm font-medium text-slate-600">to</span>
+          <input type="date" aria-label="To" value={to} min={from} className={DATE_FIELD}
+            onChange={(e) => setRange(from, e.target.value)} />
+        </div>
+      )}
     </div>
   );
 }
