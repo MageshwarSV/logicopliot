@@ -150,8 +150,12 @@ submit.
   success-check step (e.g. reading the job number after Save) waits like a required step - given the
   optional few-second look on a page still settling after Save, it failed six Ex-Bond entries that
   had in fact been saved.
-  A success-check **read** also waits up to 20 s for a value: the job-number box is on screen before
-  the ERP writes the new number into it, and an instant read came back empty.
+  A success-check **read** also waits up to 60 s (`SUCCESS_CHECK_WAIT_S`, 20 s until 19 Dec 2026) for a
+  value: the job-number box is on screen before the ERP writes the new number into it, and a branch
+  login running several entries at once is slow to fill it. While it waits it presses any **optional
+  click skipped in the 6 steps before it** whose element has since come up - the "Job saved
+  successfully" Ok box is optional, and under load it came up after its short look, so the number
+  never appeared (Ex-Bond BOE 9904683, 19 Dec 2026). The log says "done late" when that happens.
 - **Iframes.** Each step stores the chain of frames it was recorded in; the robot searches inside
   that chain, and tries other frames when the element has moved (`_elsewhere`, `_frame_paths`).
 - **Native alerts.** Dialog steps become rules for answering ERP pop-ups. An alert the script did

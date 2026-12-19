@@ -3,9 +3,10 @@
 A person the Super Admin has switched on (User.exbond_access) sees their company's Ex-Bond mails
 - "My mails" (MailTableRun.sender = their login or mailbox address, the default) or "All mails"
 - and, per BOE, the job number or the exact reason it failed / was not entered, the ERP screen
-the robot last saw, "Run failed BOEs again" (only failed / stuck ones - a "check" BOE may
-already be saved in the ERP and is never run again from here) and "Send the reply again" (to the
-mail's own sender). A Super Admin sees every
+the robot last saw and its step log, "Run failed BOEs again" (failed / stuck ones; a "check" BOE
+- saved in the ERP? no job number read - only one at a time, after the person confirms it is NOT
+in the ERP), "Save job no" (the number read off the ERP by hand) and "Send the reply again" (to
+the mail's own sender). A Super Admin sees every
 company's mails."""
 from pathlib import Path
 
@@ -28,6 +29,12 @@ class AccessIn(BaseModel):
 
 class RetryIn(BaseModel):
     item_ids: list[str] | None = None   # none = every failed / stuck BOE of the mail
+    # a named "check" BOE is run again only when the person confirmed it is NOT in the ERP
+    include_check: bool = False
+
+
+class JobNoIn(BaseModel):
+    job_no: str
 
 
 def _allowed(user: User = Depends(get_current_user)) -> User:
@@ -77,6 +84,7 @@ def _item(i: MailTableRunItem) -> dict:
             "reason": (i.error or None) if i.status in ("failed", "check") else
                       (i.result if i.status == "skipped" else None),
             "has_screenshot": bool(i.screenshot_path),
+            "has_log": bool(i.run_log),
             "finished_at": i.finished_at.isoformat() if i.finished_at else None}
 
 
@@ -118,17 +126,19 @@ def _is_mine(run: MailTableRun, user: User) -> bool:
 @router.post("/{run_id}/retry")
 def retry_failed_boes(run_id: str, payload: RetryIn | None = None, db: Session = Depends(get_db),
                       user: User = Depends(_allowed)) -> dict:
-    """Run this mail's failed / stuck BOEs again (never a "check" one - it may already be in
-    the ERP). The reply goes again when they finish."""
+    """Run this mail's failed / stuck BOEs again. A "check" BOE (it may already be in the ERP)
+    only when named and include_check is set - the screen asks first. The reply goes again
+    when they finish."""
     from app.core.mail_table_runs import retry_items
 
     run = _visible_run(db, user, run_id)
     wanted = (payload.item_ids if payload else None) or None
     if wanted:
-        # failed / stuck only - retry_items would also take a named "check" BOE, which may be
-        # in the ERP already; that choice stays with the Super Admin
-        allowed = {i.id for i in db.query(MailTableRunItem).filter(
-            MailTableRunItem.run_id == run.id, MailTableRunItem.status != "check").all()}
+        # a "check" BOE may be in the ERP already: only after the person said it is not
+        q = db.query(MailTableRunItem).filter(MailTableRunItem.run_id == run.id)
+        if not (payload and payload.include_check):
+            q = q.filter(MailTableRunItem.status != "check")
+        allowed = {i.id for i in q.all()}
         wanted = [i for i in wanted if i in allowed]
         if not wanted:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
@@ -173,6 +183,38 @@ def boe_screenshot(item_id: str, db: Session = Depends(get_db), user: User = Dep
     if item is None or not item.screenshot_path or not Path(item.screenshot_path).exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No screenshot")
     return FileResponse(item.screenshot_path, media_type="image/png")
+
+
+@router.put("/items/{item_id}/job-no")
+def save_boe_job_no(item_id: str, payload: JobNoIn, db: Session = Depends(get_db),
+                    user: User = Depends(_allowed)) -> dict:
+    """Save job no: the person read this BOE's job number off the ERP (a "check" or failed BOE
+    that IS in the ERP). The BOE becomes done and the reply goes again once nothing runs."""
+    from app.core.mail_table_runs import set_result
+
+    item = db.get(MailTableRunItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="BOE not found")
+    _visible_run(db, user, item.run_id)
+    job_no = (payload.job_no or "").strip()
+    if not job_no:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="Type the job number from the ERP.")
+    if item.status not in ("check", "failed"):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Only a BOE that failed or needs checking takes a job number here.")
+    set_result(db, item, job_no)
+    return {"id": item.id, "status": item.status, "job_no": item.result}
+
+
+@router.get("/items/{item_id}/log")
+def boe_run_log(item_id: str, db: Session = Depends(get_db), user: User = Depends(_allowed)) -> dict:
+    """The robot's step-by-step log of this BOE's last ERP run."""
+    item = db.get(MailTableRunItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="BOE not found")
+    _visible_run(db, user, item.run_id)
+    return {"log": item.run_log or ""}
 
 
 @router.get("/count")
