@@ -64,9 +64,9 @@ export default function HomeScreen() {
         <ErrorLine text={error} />
         <Text style={[s.h2, { color: c.text, marginBottom: 10 }]}>Today</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
-          <Tile label="Need you" glyph="!" tone="red" value={t?.needs_you ?? 0} onPress={jobs("todo")} />
-          <Tile label="Checklists to send" glyph="✓" tone="amber" value={t?.todo ?? 0} onPress={jobs("todo")} />
-          <Tile label="On the way" glyph="➜" tone="blue" value={t?.on_the_way ?? 0} onPress={jobs("way")} />
+          <Tile label="Need you" glyph="!" tone="red" value={t?.needs_you ?? 0} onPress={jobs("failed")} />
+          <Tile label="Checklists to send" glyph="✓" tone="amber" value={t?.todo ?? 0} onPress={jobs("submitted")} />
+          <Tile label="On the way" glyph="➜" tone="blue" value={t?.on_the_way ?? 0} onPress={jobs("review")} />
           <Tile label="Checklists sent" glyph="✓" tone="green" value={t?.sent_today ?? 0} onPress={jobs("sent")} />
           <Tile label="Came in today" glyph="✉" tone="blue" value={t?.received ?? 0} />
           <Tile label="Into the ERP today" glyph="▤" tone="green" value={t?.in_erp ?? 0} />
