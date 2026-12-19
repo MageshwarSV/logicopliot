@@ -109,3 +109,26 @@ def test_residual():
     assert m.residual(["85177910", "85177920", "85177990"]) == "85177990"
     assert m.residual(["01012100"]) == "01012100"
     assert m.residual([]) == ""
+
+
+def test_a_line_the_first_guess_cannot_place_gets_one_more_try_with_the_shipment(tariff, monkeypatch):
+    """20 Dec 2026: Vestas "TUBE 10,3X1000 FOR CABLE TIE" was left with no CTH after one guess."""
+    calls = []
+
+    def ai(system, user, tenant_id, n_lines):
+        calls.append(user)
+        if system == m._GUESS_SYSTEM:
+            return {1: {"n": 1, "cth": "39231090" if "Shipment: Supplier Name: VESTAS" in user else ""}}
+        return {1: {"n": 1, "cth": "39231090", "confidence": "medium"}}
+
+    monkeypatch.setattr(m, "_ask", ai)
+    out = m.suggest_many(tariff, [m.Line("a", "", "1117323", "TUBE 10,3X1000 FOR CABLE TIE")], None,
+                         context="Supplier Name: VESTAS")
+    assert out["a"].cth == "39231090" and out["a"].how == "ai"
+    assert len(calls) == 3 and m._RETRY_NOTE in calls[1]
+
+
+def test_two_failed_tries_leave_the_line_empty_with_a_note(tariff, monkeypatch):
+    monkeypatch.setattr(m, "_ask", lambda *a: {})
+    out = m.suggest_many(tariff, [m.Line("a", "", "3TJ00427AAAA", "MPP_FS-M2_5-L4-PH_")], None)
+    assert out["a"].cth == "" and "two tries" in out["a"].note
