@@ -14176,10 +14176,11 @@ def _apply_value_links(db: Session, fv: JobFieldValue, value: str) -> None:
     disagree. Same line = same set_index and row_index, as _carry_to_synced_partners. Does not
     commit; the caller does.
     """
+    from app.core.show_if import met
+
     job = db.get(Job, fv.job_id)
     group = db.get(TemplateGroup, job.group_id) if job is not None else None
     cfg = (group.excel_config or {}) if group is not None else {}
-    have = (value or "").strip().upper()
     for plan in cfg.get("sheets") or []:
         for col in plan.get("columns") or []:
             cond = col.get("only_if")
@@ -14193,8 +14194,10 @@ def _apply_value_links(db: Session, fv: JobFieldValue, value: str) -> None:
             # the buyer's name and address on the job.
             if not str(col.get("value") or "").strip():
                 continue
-            met = have in {str(x).strip().upper() for x in (cond.get("in") or [])}
-            new = str(col.get("value") or "") if met else ""
+            # The same reader the workbook uses for this column (excel_entry._condition_met)
+            # and the same one show_if uses, so the box on screen and the cell in the file can
+            # never disagree about what "Scheme Code is 99" means.
+            new = str(col.get("value") or "") if met(cond, [value]) else ""
             targets = db.query(JobFieldValue).filter(
                 JobFieldValue.job_id == fv.job_id,
                 JobFieldValue.label_name == target_label,
@@ -14215,18 +14218,25 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
     "Y"}: N on a line whose Scheme Code is 99, Y on every other line. The Excel column just sends
     the field, so an operator's own choice still counts. After extraction (as_correction False)
     only the reading is set, never an operator's correction; when the deciding field is saved
-    (changed_label = its label) that line's field is set again. Does not commit."""
-    from app.core.show_if import met
+    (changed_label = its label) that line's field is set again. Does not commit.
+
+    `default_by` may also be a LIST of those rules, read in order: the FIRST rule whose condition
+    is met gives its `then`, and when none is met the LAST rule's `else` is the answer. One rule
+    on its own behaves exactly as it always did, so every existing template is unchanged. Marks &
+    Nos needs the list (4S Sea / Air Export, 2026-12-19): an NFEI shipment - Scheme Code 99, no
+    foreign exchange involved - carries its own declaration, and only when the scheme is NOT 99
+    does the RODTEP / IGST wording apply. See docs/knowledge/business-logic/nfei-scheme-99.md."""
+    from app.core.show_if import chain_value, rules as _rule_list
 
     group = db.get(TemplateGroup, job.group_id)
-    rules = []
+    rules: list[tuple[str, list[dict]]] = []
     for plan in ((group.excel_config or {}).get("sheets") or []) if group is not None else []:
         for col in plan.get("columns") or []:
-            cond = col.get("default_by")
+            chain = _rule_list(col.get("default_by"))
             target = str(col.get("field") or "").split("@@")[0].strip()
-            if isinstance(cond, dict) and cond.get("field") and target and not target.startswith("#"):
-                if changed_label is None or changed_label == cond["field"]:
-                    rules.append((target, cond))
+            if chain and target and not target.startswith("#"):
+                if changed_label is None or any(changed_label == c["field"] for c in chain):
+                    rules.append((target, chain))
     if not rules:
         return 0
     fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
@@ -14234,19 +14244,43 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
     def _v(f) -> str:
         return (f.corrected_value if f.corrected_value is not None else f.extracted_value) or ""
 
+    # One deciding value per (set, line), per deciding field. A job-level field can sit on
+    # several documents (LUT / IGST on the invoice AND the packing list): an operator's own
+    # choice wins, then any reading, and a blank copy never overrides either - a dict built in
+    # database order let the packing list's blank decide, so choosing IGST on the invoice still
+    # wrote the LUT text into Marks & Nos (SIT, 2026-12-03).
+    deciding_by_field: dict[str, dict[tuple, str]] = {}
+
+    def _deciding(label: str) -> dict[tuple, str]:
+        if label not in deciding_by_field:
+            out: dict[tuple, str] = {}
+            for f in sorted((f for f in fvs if f.label_name == label),
+                            key=lambda f: (not (f.corrected_value or "").strip(), not _v(f).strip())):
+                out.setdefault((f.set_index or 1, f.row_index), _v(f))
+            deciding_by_field[label] = out
+        return deciding_by_field[label]
+
+    def _values_for(label: str, t) -> list[str]:
+        """The deciding field's value(s) that apply to this slot. Its own line first; and for a
+        JOB-LEVEL field decided by a PER-LINE one, every line of the same invoice set - the rule
+        show_if has always used ("a job-level field is shown when any line matches"). Marks &
+        Nos is job-level and Scheme Code is per-line, so without this the scheme could never
+        decide it: the (set, None) key simply is not there and the lookup read as blank."""
+        vals = _deciding(label)
+        here = (t.set_index or 1, t.row_index)
+        if here in vals:
+            return [vals[here]]
+        if t.row_index is not None:
+            return [""]
+        same_set = [v for (st, _r), v in vals.items() if st == (t.set_index or 1)]
+        return same_set or list(vals.values())
+
     changed = 0
-    for target, cond in rules:
-        # One deciding value per (set, line). A job-level field can sit on several documents
-        # (LUT / IGST on the invoice AND the packing list): an operator's own choice wins, then
-        # any reading, and a blank copy never overrides either - a dict built in database order
-        # let the packing list's blank decide, so choosing IGST on the invoice still wrote the
-        # LUT text into Marks & Nos (SIT, 2026-12-03).
-        deciding: dict[tuple, str] = {}
-        for f in sorted((f for f in fvs if f.label_name == cond["field"]),
-                        key=lambda f: (not (f.corrected_value or "").strip(), not _v(f).strip())):
-            deciding.setdefault((f.set_index or 1, f.row_index), _v(f))
+    for target, chain in rules:
         for t in (f for f in fvs if f.label_name == target):
-            new = cond.get("then", "") if met(cond, [deciding.get((t.set_index or 1, t.row_index), "")])                 else cond.get("else", "")
+            # First rule that is met answers; nothing met falls through to the last rule's else,
+            # which is the single-rule behaviour this has always had - show_if.chain_value.
+            new = chain_value(chain, lambda label, _t=t: _values_for(label, _t))
             if as_correction:
                 if _v(t) != new:
                     _apply_correction(db, t, new)

@@ -73,7 +73,8 @@ Each column in a sheet plan can carry:
   characters).
 - **`only_if`** - the column is filled only on rows where another field has one of the listed
   values, and left empty on every other row - e.g. NFEI_Category_Code is FTS only on a line
-  whose Scheme Code is 99. Checked when the workbook is built, so changing that field on the
+  whose Scheme Code is 99. The value is matched the way `show_if` matches it, so "99",
+  "99-NFEI", "99:99-NFEI" and "99 (NFEI)" are all the same Scheme Code 99. Checked when the workbook is built, so changing that field on the
   job screen changes the column with it - and saving the watched field on the job screen also
   sets the column's own field on that line (FTS, or empty), so the screen shows the same. That
   screen sync is only for a column with a fixed value; a column that just sends a field when the
@@ -99,6 +100,14 @@ Each column in a sheet plan can carry:
   list), an operator's choice wins, then any reading; a blank copy never decides. Sea / Air Export
   Marks & Nos: `{"field": "LUT / IGST", "in": ["IGST"], "then": "<RODTEP text>SUPPLY MEANT FOR
   EXPORT WITH PAYMENT OF IGST", "else": "<RODTEP text>"}` - LUT or blank gets the RODTEP text.
+
+  It may also be a **list** of those rules, read in order: the first rule whose condition is met
+  gives its `then`, and when none is met the **last** rule's `else` answers. One rule on its own
+  behaves exactly as it always did. Marks & Nos uses the list - the NFEI declaration when a line
+  is on Scheme Code 99, otherwise the RODTEP / IGST wording (see Scheme Code 99 (NFEI) exports).
+
+  A JOB-LEVEL field decided by a PER-LINE one (Marks & Nos by Scheme Code) follows the rule
+  `show_if` uses: any line of the same invoice set matching is enough.
 - **`country_from`** - the column's code takes its first two letters from another field's
   country: Air Export's Discharge_Port_Code = Discharge Country's code + the airport's 3-letter
   code (KR + ICN = KRICN; change the country to DE and it becomes DEICN). Read when the workbook

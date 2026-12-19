@@ -512,11 +512,18 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
 
         def _condition_met(cond) -> bool:
             """only_if: {"field": "Scheme Code", "in": ["99"]} - this row's (or the job's) value of
-            that field must be one of the listed values. Compared case-insensitively, trimmed."""
+            that field must be one of the listed values.
+
+            Matched by app.core.show_if.met, the same reader show_if and default_by already use,
+            so one saved value is judged identically wherever it is read: "99", "99-NFEI",
+            "99:99-NFEI" and "99 (NFEI)" are all the Scheme Code 99 this names. It used to be an
+            exact string compare here and a lenient one everywhere else, so a dropdown whose
+            stored value carried its label would hide the column while still showing the field."""
             if not isinstance(cond, dict) or not cond.get("field"):
                 return True
-            have = str(_field_value(cond["field"]) or "").strip().upper()
-            return have in {str(x).strip().upper() for x in (cond.get("in") or [])}
+            from app.core.show_if import met
+
+            return met(cond, [_field_value(cond["field"])])
 
         def _shown(cond, label) -> bool:
             """show_if (app/core/show_if.py): a product-line column follows this row's value of

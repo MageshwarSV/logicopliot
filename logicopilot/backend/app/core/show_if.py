@@ -54,3 +54,23 @@ def met(cond: dict | None, values) -> bool:
     if isinstance(values, (str, type(None))):
         values = [values]
     return any(_keys(v) & allowed for v in values)
+
+
+def rules(value) -> list[dict]:
+    """One condition, or a list of them, as a list - the shape `default_by` is read in."""
+    return [c for c in (value if isinstance(value, list) else [value])
+            if isinstance(c, dict) and str(c.get("field") or "").strip()]
+
+
+def chain_value(chain: list[dict], values_for) -> str:
+    """What a chain of `default_by` rules decides. The FIRST rule whose condition is met gives
+    its "then"; when none is met the LAST rule's "else" answers. `values_for(field)` returns the
+    deciding field's value(s) that apply here.
+
+    A single rule is the old behaviour exactly: met -> then, not met -> its own else."""
+    if not chain:
+        return ""
+    for cond in chain:
+        if met(cond, values_for(cond["field"])):
+            return cond.get("then", "")
+    return chain[-1].get("else", "")
