@@ -68,6 +68,44 @@ def _thread_subject(s: str | None) -> str:
     return t
 
 
+# What the email puller wrote for a mail it read but made no job from.
+NO_JOB_VERDICTS = ("no_documents", "unreadable", "no_customer", "ambiguous", "error")
+# Real documents. Pictures are left out: a signature logo or a pasted screenshot is not a pre-alert.
+DOCUMENT_KINDS = ("pdf", "excel", "word", "zip")
+
+
+def documents_but_no_job(db: Session, tenant_id: str, answered: list[str], subject: str, full) -> str | None:
+    """Why a mail that would be held as "Same shipment" (a reply in a thread already sent) must go through
+    after all - or None to hold it.
+
+    It goes through when (1) it carries real documents, (2) every mail of the thread it answers was read by
+    the email puller and made no job (e.g. the agent's first "pre-alert" with nothing attached, a "please
+    file under MOOWR" note), and (3) no recent job of this customer carries a number its subject names.
+    15-16 Dec 2026: Flex 6283102512 and Geodis HKGA26557555 - the mails with the documents were held, the
+    earlier mail of the thread had made no job, and the shipment never reached Cargora.
+    A mail the puller has not read yet may still make a job, so a reply to it is held as before."""
+    from app.core import shipment_check as sc
+    from app.core.duplicate_hbl import job_for_bills
+    from app.models.email_seen import EmailSeen
+
+    if not answered:
+        return None
+    seen = {e.message_id: e for e in db.query(EmailSeen).filter(EmailSeen.message_id.in_(answered))}
+    if any(m not in seen or seen[m].job_id or seen[m].verdict not in NO_JOB_VERDICTS for m in answered):
+        return None
+    parts = full() if full else None
+    docs = [n for n, kind in (parts or {}).get("files", []) if kind in DOCUMENT_KINDS]
+    if not docs:
+        return None
+    nums = sc.numbers(subject)
+    if nums:
+        job, bill = job_for_bills(db, tenant_id, nums)
+        if job is not None:
+            return None
+    return (f"it carries documents ({', '.join(docs[:3])}) and the earlier mail of the thread made no job "
+            f"({seen[answered[0]].verdict.replace('_', ' ')}) - sent as the pre-alert")
+
+
 def new_in_thread(rule: "RuleView", date_header: str | None) -> bool:
     """The rule says every mail in a thread is a new pre-alert, and this mail is dated from the moment that
     was switched on. A mail from before (or with a date that cannot be read) is held as before - mail that
@@ -654,12 +692,18 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             # day's Nokia pre-alert) - their subject changes, and they are new shipments
             # (15 Dec 2026: 47 of 77 held mails in two days were such new shipments).
             subject_now = _thread_subject(h["subject"])
-            answers = next((r for r in (h.get("refs") or []) if already_sent.get(r) == subject_now), None)
+            answered = [r for r in dict.fromkeys(h.get("refs") or []) if already_sent.get(r) == subject_now]
+            answers = answered[0] if answered else None
             if answers and rule is not None and new_in_thread(rule, h.get("date")):
                 # This rule's agent sends every new pre-alert inside one thread with the same subject
                 # (DHL's daily Nokia mail): a new shipment, not a repeat.
                 answers = None
                 log.reason = (log.reason + " | same thread, but this rule takes every mail in it as a new pre-alert")[:2000]
+            if answers and rule is not None:
+                why_not = documents_but_no_job(db, source.tenant_id, answered, h["subject"], full)
+                if why_not:
+                    answers = None
+                    log.reason = (log.reason + " | same thread, but " + why_not)[:2000]
             nums = sc.numbers(h["subject"]) if known is not None else set()
             held = known.find(nums) if nums and rule is not None and not answers else None
             if held and check_mode == "watch":
