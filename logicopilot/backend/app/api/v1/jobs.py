@@ -6068,6 +6068,23 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         _ignored_charge_ids = set()
     if _ignored_charge_ids:
         job_fvs = [fv for fv in job_fvs if fv.id not in _ignored_charge_ids]
+    # A numberless invoice set that is the same invoice as a numbered one (same line amounts and
+    # totals) is a copy - the Turkish e-Fatura beside commercial invoice 627657 on JOB-EE281A sent
+    # 5,400 EUR instead of 2,700. Left out of the ERP line-up only. app/core/invoice_set_copies.py
+    try:
+        from app.core.invoice_set_copies import copy_sets
+
+        _inv_doc_ids = {td.id for td in db.query(TemplateDocument).filter(
+            TemplateDocument.group_id == job.group_id).all() if (td.doc_type or "").strip().lower() == "invoice"}
+        _copy_of = copy_sets(job_fvs, {fv.set_index for fv in job_fvs if fv.set_index and fv.row_index is None
+                                       and fv.template_document_id in _inv_doc_ids})
+    except Exception:  # noqa: BLE001 - never fail an entry over a copy check
+        logger.exception("job %s: invoice copy check failed", job.id)
+        _copy_of = {}
+    if _copy_of:
+        logger.info("job %s: invoice set(s) %s left out - copies of set(s) %s", job.reference,
+                    sorted(_copy_of), [_copy_of[k] for k in sorted(_copy_of)])
+        job_fvs = [fv for fv in job_fvs if fv.set_index not in _copy_of]
     # A custom field ticked "multiple values in this document" (multi_value_from_document),
     # or a mark ticked "its own table" (standalone_multi_value), reads straight off its own
     # document and was never tied to any invoice line item to begin with — a bill of
