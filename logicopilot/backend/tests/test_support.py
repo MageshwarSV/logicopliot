@@ -291,3 +291,15 @@ def test_an_archived_job_that_is_not_a_duplicate_is_not_counted():
     dup = SimpleNamespace(status="possible_duplicate", archived_at=datetime.now(timezone.utc))
     real, dups = _split_duplicates([live, gone, dup])
     assert real == [live] and dups == [dup]
+
+
+def test_a_job_the_erp_already_has_is_its_own_stage_not_ready_for_review():
+    """20 Dec 2026: Auto ERP jobs the ERP answered "a job already exists" read Ready for Review."""
+    from types import SimpleNamespace
+
+    from app.api.v1.support import PIPELINE_LABEL, _pipeline_stage
+
+    j = SimpleNamespace(gk2_status="already_submitted", status="extracted", ai_submitted_at=None,
+                        review_started_at=None)
+    assert _pipeline_stage(j) == "already_exists"
+    assert PIPELINE_LABEL["already_exists"] == "Job Already Exists"

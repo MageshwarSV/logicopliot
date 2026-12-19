@@ -23,7 +23,10 @@ const PIPE_TONE: Record<string, string> = {
   amber: "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30",
   violet: "bg-violet-50 text-violet-800 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-200 dark:ring-violet-500/30",
   slate: "bg-slate-50 text-slate-800 ring-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700",
+  orange: "bg-accent-50 text-accent-700 ring-accent-200",
 };
+// Pipeline ends a job can reach instead of moving on - no arrow leads into them.
+const SIDE_OUTCOMES = ["already_exists", "failed"];
 
 function VolumeBars({ data }: { data: SupportOverview["volume"] }) {
   const shown = data.slice(-14);
@@ -143,7 +146,7 @@ export function SupportOverviewPage() {
                     <p className="text-2xl font-bold tabular-nums">{p.count}</p>
                     <p className="text-xs font-medium">{p.label}</p>
                   </Link>
-                  {i < all.length - 2 && <span className="text-slate-300 dark:text-slate-600">→</span>}
+                  {i < all.length - 1 && !SIDE_OUTCOMES.includes(all[i + 1].key) && <span className="text-slate-300 dark:text-slate-600">→</span>}
                 </div>
               ))}
             </div>
