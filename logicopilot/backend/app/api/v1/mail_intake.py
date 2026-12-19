@@ -35,6 +35,9 @@ def _source_out(db: Session, s: MailIntakeSource) -> IntakeSourceOut:
             .filter(MailIntakeLog.source_id == s.id, MailIntakeLog.created_at >= since).group_by(MailIntakeLog.decision).all())
     d = dict(rows)
     out.forwarded_today, out.watch_today = d.get("forwarded", 0), d.get("watch", 0)
+    out.possible_misses_today = (db.query(func.count(MailIntakeLog.id))
+                                 .filter(MailIntakeLog.source_id == s.id, MailIntakeLog.created_at >= since,
+                                         MailIntakeLog.flag == "new_number").scalar() or 0)
     if s.id in _testing:
         out.last_test = {**(s.last_test or {}), "running": True}
     from app.core.mail_intake import approval_state, rule_state, waiting_rows
@@ -218,6 +221,8 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
             db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                 detail=f"A rule still forwards elsewhere ({exc.detail}) - change or switch off that rule first.")
+    if data.get("shipment_check"):
+        s.shipment_check = data["shipment_check"]
     if "check_every_minutes" in data:
         s.check_every_minutes = data["check_every_minutes"] or None
     if data.get("start_from") or data.get("clear_start"):
@@ -494,11 +499,12 @@ def delete_rule(rule_id: str, db: Session = Depends(get_db), _: User = Depends(r
 # --------------------------------------------------------------------------------- log
 
 @router.get("/log", response_model=list[IntakeLogOut])
-def list_log(source_id: str, decision: str | None = None, q: str | None = None,
+def list_log(source_id: str, decision: str | None = None, q: str | None = None, flag: str | None = None,
              since: datetime | None = None, until: datetime | None = None,
              limit: int = Query(200, ge=1, le=1000), db: Session = Depends(get_db),
              _: User = Depends(require_role(SUPER_ADMIN))) -> list[IntakeLogOut]:
     """Every mail a source's checks looked at, newest first: forwarded / watch / skipped / error, and why.
+    `flag`: only the shipment check's same_number / would_hold / new_number (possible missed pre-alerts).
     `since` / `until` limit it to a period (Today, Yesterday, Last 7 days, This month on the screen)."""
     query = db.query(MailIntakeLog).filter(MailIntakeLog.source_id == source_id)
     if since:
@@ -507,6 +513,8 @@ def list_log(source_id: str, decision: str | None = None, q: str | None = None,
         query = query.filter(MailIntakeLog.created_at < (until if until.tzinfo else until.replace(tzinfo=timezone.utc)))
     if decision:
         query = query.filter(MailIntakeLog.decision == decision)
+    if flag:
+        query = query.filter(MailIntakeLog.flag == flag)
     if q:
         like = f"%{q.strip()}%"
         query = query.filter((MailIntakeLog.subject.ilike(like)) | (MailIntakeLog.sender.ilike(like)))

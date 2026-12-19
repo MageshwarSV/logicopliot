@@ -1,0 +1,161 @@
+"""Shipment check for Mail intake (one switch per customer mailbox: off / watch / on, off by default).
+
+The AWB / HAWB numbers in a mail's subject are compared with what Cargora already has for the customer:
+
+  * a recent job (last 30 days) whose house bill ("HBL No", as duplicate_hbl reads it) is that number, or
+  * a mail forwarded to Cargora from any of the customer's mailboxes in the last 30 days that named it.
+
+Two uses, while the mail is decided (mail_intake.check_source):
+
+  1. A mail a rule would forward that names a number Cargora already has is a reminder, an update or a
+     second copy of the same pre-alert, not a new shipment. On: it is held ("Same shipment") and not
+     copied. Watch: it is forwarded as before and the log says it would be held. This catches what the
+     thread check cannot: the same pre-alert sent twice in different threads, or to two mailboxes - before
+     the first copy has become a job with its house bill read.
+  2. A mail NO rule took that is about a shipment (AWB / HAWB / B/L / pre-alert / arrival / landing / cargo in
+     the subject) and names numbers Cargora has never seen, from outside the customer (not its own staff, not
+     Cargora), is flagged as a **possible missed pre-alert** - once per number - a same-day warning, without an ERP
+     export, that a rule is missing (Gap check, 17-19 Dec 2026: DHL "Landing" / "CARGO DHL AWB" mails).
+
+Numbers: every number-like word of the subject that duplicate_hbl would read as a house bill (6-25 letters
+and digits with a digit, not after a MAWB / MBL label) - except dates (17-12-2026, 20261217), which
+different shipments share.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+MODES = ("off", "watch", "on")
+DAYS = 30
+FLAG_HELD = "same_number"           # held (On) - a number Cargora already has
+FLAG_WOULD_HOLD = "would_hold"      # Watch: would have been held
+FLAG_NEW = "new_number"             # skipped, but names a number Cargora has never seen
+
+# A skipped mail is flagged only when its subject also says it is about a shipment - without this, booking,
+# invoice, PO and ticket numbers in everyday threads flag ~340 mails a day at 4S (19 Dec 2026 trial).
+_SHIPMENT_WORDS = re.compile(r"\b(?:H?AWB|HBL|MBL|B\s*/\s*L|PRE[\s_-]?ALERT|PRE[\s_-]?ADVICE|ARRIVAL|LANDING|CARGO|"
+                             r"CONSIGNMENT|AIR\s*WAY\s*BILL|BILL\s+OF\s+LADING)\b", re.IGNORECASE)
+_WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9./-]*[A-Za-z0-9])?")
+_SEP_DATE = re.compile(r"^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$")
+
+
+def _is_date(raw: str) -> bool:
+    if _SEP_DATE.match(raw):
+        return True
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) == 8 and digits == raw:
+        for fmt in ("%Y%m%d", "%d%m%Y"):
+            try:
+                d = datetime.strptime(digits, fmt).date()
+                if 2000 <= d.year <= 2100:
+                    return True
+            except ValueError:
+                pass
+    return False
+
+
+def about_a_shipment(subject: str | None) -> bool:
+    return bool(_SHIPMENT_WORDS.search(subject or ""))
+
+
+def numbers(subject: str | None) -> set[str]:
+    """The shipment numbers a subject names, normalised (see the module docstring)."""
+    from app.core.duplicate_hbl import usable
+    from app.core.email_bl import _MASTER
+
+    text = " ".join((subject or "").split())
+    out: set[str] = set()
+    for m in _WORD.finditer(text):
+        raw = m.group().strip("./-")
+        if _is_date(raw) or _MASTER.search(text[max(0, m.start() - 24): m.start()]):
+            continue
+        for part in ([raw] if "/" not in raw else raw.split("/")):
+            key = usable(part)
+            if key and not _is_date(part):
+                out.add(key)
+    return out
+
+
+class Known:
+    """What Cargora already has for one customer, read once per check: the house bills of its jobs of the last
+    30 days, and the numbers its mailboxes forwarded in the last 30 days."""
+
+    def __init__(self, db: Session, tenant_id: str, now: datetime | None = None):
+        from sqlalchemy import func
+
+        from app.core.duplicate_hbl import HOUSE_BILL_KEY, _label_key, usable
+        from app.models.job import Job, JobFieldValue
+        from app.models.mail_intake import MailIntakeLog, MailIntakeSource
+
+        since = (now or datetime.now(timezone.utc)) - timedelta(days=DAYS)
+        self.jobs: dict[str, str] = {}
+        q = (db.query(Job.reference, JobFieldValue.label_name, JobFieldValue.corrected_value, JobFieldValue.extracted_value)
+             .join(JobFieldValue, JobFieldValue.job_id == Job.id)
+             .filter(Job.tenant_id == tenant_id, Job.created_at >= since, Job.status.notin_(("possible_duplicate", "draft")),
+                     JobFieldValue.row_index.is_(None), func.lower(JobFieldValue.label_name).like("%hbl%"))
+             .order_by(Job.created_at))
+        for ref, label, corrected, extracted in q.all():
+            if _label_key(label) == HOUSE_BILL_KEY:
+                key = usable(corrected if corrected not in (None, "") else extracted)
+                if key:
+                    self.jobs.setdefault(key, ref)
+        # Forwarded mails count only when they made a job, or the email puller has not read them yet: an agent's
+        # first "Pre-Alert Notification" often carries no documents (no job), and the next mail with the
+        # documents must still go through.
+        from app.models.email_seen import EmailSeen
+
+        self.sent: dict[str, tuple[str, str]] = {}
+        rows = (db.query(MailIntakeLog.message_id, MailIntakeLog.subject, MailIntakeLog.created_at, MailIntakeSource.email)
+                .join(MailIntakeSource, MailIntakeSource.id == MailIntakeLog.source_id)
+                .filter(MailIntakeLog.tenant_id == tenant_id, MailIntakeLog.decision == "forwarded",
+                        MailIntakeLog.created_at >= since).order_by(MailIntakeLog.created_at).all())
+        ids = [r[0] for r in rows if r[0]]
+        no_job: set[str] = set()
+        for i in range(0, len(ids), 500):
+            no_job |= {m for m, verdict, job in db.query(EmailSeen.message_id, EmailSeen.verdict, EmailSeen.job_id)
+                       .filter(EmailSeen.message_id.in_(ids[i:i + 500])) if not job}
+        for mid, subject, at, email in rows:
+            if mid in no_job:
+                continue
+            for n in numbers(subject):
+                self.sent.setdefault(n, (email, at.isoformat() if at else ""))
+        # numbers already flagged as a possible missed pre-alert: each is flagged once, not on every reply
+        self.flagged: set[str] = set()
+        for (subject,) in db.query(MailIntakeLog.subject).filter(MailIntakeLog.tenant_id == tenant_id,
+                                                                 MailIntakeLog.flag == FLAG_NEW,
+                                                                 MailIntakeLog.created_at >= since):
+            self.flagged |= numbers(subject)
+
+    def find(self, nums: set[str]) -> str | None:
+        """Why one of these numbers is already in Cargora, in words - or None."""
+        for n in sorted(nums):
+            if n in self.jobs:
+                return f"{n} is already job {self.jobs[n]}"
+        for n in sorted(nums):
+            if n in self.sent:
+                email, at = self.sent[n]
+                return f"{n} was already forwarded from {email}" + (f" ({at[:16].replace('T', ' ')} UTC)" if at else "")
+        return None
+
+    def possible_miss(self, nums: set[str], subject: str) -> bool:
+        """A skipped mail about a shipment whose numbers Cargora has never seen nor flagged. Flags them."""
+        new = {n for n in nums if n not in self.jobs and n not in self.sent and n not in self.flagged}
+        if not new or new != nums or not about_a_shipment(subject):
+            return False
+        self.flagged |= new
+        return True
+
+    def add(self, subject: str, email: str) -> None:
+        stamp = datetime.now(timezone.utc).isoformat()
+        for n in numbers(subject):
+            self.sent.setdefault(n, (email, stamp))
+
+
+def outside(sender: str, source_email: str, own: set[str]) -> bool:
+    """From outside the customer: not its own staff (the mailbox's domain) and not a Cargora mailbox."""
+    s = (sender or "").strip().lower()
+    dom = (source_email or "").rsplit("@", 1)[-1].lower()
+    return bool(s) and s not in own and not (dom and s.endswith("@" + dom))

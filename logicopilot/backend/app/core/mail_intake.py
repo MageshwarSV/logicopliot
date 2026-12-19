@@ -557,7 +557,10 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
     from app.models.connected_mailbox import ConnectedMailbox
     from app.models.mail_intake import MailIntakeLog
 
-    counts = {"looked": 0, "forwarded": 0, "watch": 0, "waiting": 0, "skipped": 0, "repeat": 0, "errors": 0}
+    from app.core import shipment_check as sc
+
+    counts = {"looked": 0, "forwarded": 0, "watch": 0, "waiting": 0, "skipped": 0, "repeat": 0, "errors": 0,
+              "possible_misses": 0}
     if source.mode == "paused":
         return counts
     # Forwarding uses each rule's approved copy; a new or edited rule only says what it would do
@@ -599,6 +602,9 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             MailIntakeLog.decision.in_(_earlier),
             MailIntakeLog.created_at >= _now() - timedelta(days=ONE_JOB_PER_THREAD_DAYS)).all() if m}
         todo = [u for u in all_uids if u > (source.last_uid or 0)][:MAX_PER_CHECK]
+        # Shipment check (off by default): what Cargora already has for this customer, read once per check.
+        check_mode = source.shipment_check if source.shipment_check in sc.MODES else "off"
+        known = sc.Known(db, source.tenant_id) if check_mode != "off" and todo else None
         if not todo:
             source.last_check_at, source.last_error = _now(), None
             db.commit()
@@ -654,9 +660,25 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 # (DHL's daily Nokia mail): a new shipment, not a repeat.
                 answers = None
                 log.reason = (log.reason + " | same thread, but this rule takes every mail in it as a new pre-alert")[:2000]
+            nums = sc.numbers(h["subject"]) if known is not None else set()
+            held = known.find(nums) if nums and rule is not None and not answers else None
+            if held and check_mode == "watch":
+                log.flag = sc.FLAG_WOULD_HOLD
+                log.reason = (log.reason + f" | shipment check (Watch) would hold it: {held}")[:2000]
             if rule is None:
                 log.decision = "skipped"
                 counts["skipped"] += 1
+                if nums and sc.outside(h["sender"], source.email, own) and known.possible_miss(nums, h["subject"]):
+                    # no rule took it, yet it names a shipment Cargora has never seen
+                    log.flag = sc.FLAG_NEW
+                    log.reason = (log.reason + " | possible missed pre-alert: names " + ", ".join(sorted(nums)[:3])
+                                  + " that Cargora has not seen")[:2000]
+                    counts["possible_misses"] += 1
+            elif held and check_mode == "on":
+                # the same shipment again (a reminder, an update, a second copy in another thread or mailbox)
+                log.decision, log.flag = "repeat", sc.FLAG_HELD
+                log.reason = (log.reason + f" | shipment check: {held} - held as the same shipment")[:2000]
+                counts["repeat"] += 1
             elif answers:
                 # A reply to a pre-alert this mailbox already sent on. The thread runs for days
                 # and every reply matches the same rule, so without this one shipment becomes
@@ -685,6 +707,8 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                     log.decision = "forwarded"
                     counts["forwarded"] += 1
                     source.last_forward_at = _now()
+                    if known is not None:
+                        known.add(h["subject"], source.email)
                 except Exception as exc:  # noqa: BLE001 - stop here; this mail is tried again next check
                     counts["errors"] += 1
                     source.last_error = f"copy failed for '{h['subject'][:80]}': {exc}"[:2000]

@@ -46,6 +46,10 @@ export interface IntakeSource {
   rules_waiting: number;
   /** Mails held for a rule that waits for approval. */
   waiting_mails: number;
+  /** Shipment check: off / watch / on (holds a mail naming an AWB / HAWB Cargora already has; flags possible misses). */
+  shipment_check: ShipmentCheck;
+  /** Skipped mails of the last 24 h naming a shipment number Cargora has not seen. */
+  possible_misses_today: number;
   approved_at: string | null;
   approved_by: string;
   last_forward_at: string | null;
@@ -99,6 +103,8 @@ export const ATTACHMENT_TYPES = ["pdf", "excel", "word", "image", "zip"] as cons
 export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email" | "each_mail_new_from" | "approval" | "approved_version"
   | "approved_destination_email" | "approved_at" | "approved_by" | "waiting_mails">;
 
+export type ShipmentCheck = "off" | "watch" | "on";
+
 export interface IntakeLog {
   id: string;
   source_id: string;
@@ -110,6 +116,8 @@ export interface IntakeLog {
   // "waiting" = matched only by a rule that waits for approval - forwarded when that rule is approved
   decision: "forwarded" | "watch" | "waiting" | "skipped" | "repeat" | "error";
   reason: string;
+  /** Shipment check: same_number (held), would_hold (Watch), new_number (possible missed pre-alert). */
+  flag?: "" | "same_number" | "would_hold" | "new_number";
   destination_email: string;
   created_at: string;
 }
@@ -138,7 +146,7 @@ export async function addSource(tenantId: string, email: string, appPassword: st
   return data;
 }
 export async function updateSource(id: string, patch: { name?: string; mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
-  start_from?: string; clear_start?: boolean; shipment_type?: string }): Promise<IntakeSource> {
+  start_from?: string; clear_start?: boolean; shipment_type?: string; shipment_check?: ShipmentCheck }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;
 }
@@ -173,9 +181,10 @@ export async function updateRule(id: string, patch: Partial<IntakeRuleInput>): P
 export async function deleteRule(id: string): Promise<void> {
   await apiClient.delete(`/mail-intake/rules/${id}`);
 }
-export async function listLog(sourceId: string, decision?: string, q?: string, period?: { since?: string; until?: string }): Promise<IntakeLog[]> {
+export async function listLog(sourceId: string, decision?: string, q?: string, period?: { since?: string; until?: string },
+  flag?: string): Promise<IntakeLog[]> {
   const { data } = await apiClient.get<IntakeLog[]>("/mail-intake/log", { params: { source_id: sourceId, decision: decision || undefined, q: q || undefined,
-    since: period?.since, until: period?.until } });
+    since: period?.since, until: period?.until, flag: flag || undefined } });
   return data;
 }
 
