@@ -26,6 +26,10 @@ export function FromCustomerPill() {
   return <Pill tone="accent">From customer</Pill>;
 }
 
+export function ArchivedPill() {
+  return <Pill tone="slate">Archived</Pill>;
+}
+
 export function when(iso: string | null): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });

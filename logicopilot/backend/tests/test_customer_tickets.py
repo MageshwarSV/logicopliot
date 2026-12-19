@@ -153,3 +153,46 @@ def test_customer_chat_never_sees_other_customers(client, db_session, monkeypatc
     assert r.status_code == 200, r.text
     assert "Secret Customer" not in seen["system"] and "4S Logistics" not in seen["system"]
     assert r.json()["draft"]["job"] == {"reference": "JOB-SEC999", "found": False}            # not their job
+
+
+def test_fixed_tickets_move_to_archived(client, db_session):
+    """A Fixed ticket stays in Fixed for ARCHIVE_AFTER_DAYS, then is in Archived (desk and customer);
+    Archive moves it at once; moving it back or the customer writing on it brings it out again."""
+    from datetime import datetime, timedelta, timezone
+
+    four_s = _company(db_session, "4S Logistics")
+    make_user(db_session, role=OPERATOR, tenant=four_s, email="op9@4s.com")
+    make_user(db_session, role=SUPPORT, email="desk9@ax.ai")
+    _as(client, "op9@4s.com")
+    a = client.post(API, json={"title": "Old fixed problem"}).json()
+    b = client.post(API, json={"title": "Fixed today"}).json()
+    c = client.post(API, json={"title": "Still open"}).json()
+
+    _as(client, "desk9@ax.ai")
+    assert client.post(f"{DESK}/{c['id']}/archive", json={"archived": True}).status_code == 422   # not Fixed
+    for t in (a, b):
+        client.post(f"{DESK}/{t['id']}/status", json={"status": "fixed"})
+    old = db_session.get(SupportItem, a["id"])
+    old.fixed_at = datetime.now(timezone.utc) - timedelta(days=8)
+    db_session.commit()
+
+    lst = client.get(DESK, params={"assigned": ""}).json()
+    assert {i["title"] for i in lst["items"]} == {"Fixed today", "Still open"} and lst["archived_count"] == 1
+    assert lst["counts"]["fixed"] == 1
+    arc = client.get(DESK, params={"assigned": "", "archived": True}).json()
+    assert [i["title"] for i in arc["items"]] == ["Old fixed problem"] and arc["items"][0]["archived"] is True
+
+    assert client.post(f"{DESK}/{b['id']}/archive", json={"archived": True}).json()["archived"] is True
+    assert client.get(DESK, params={"assigned": ""}).json()["archived_count"] == 2
+    assert client.post(f"{DESK}/{b['id']}/archive", json={"archived": False}).json()["archived"] is False
+
+    _as(client, "op9@4s.com")
+    assert {i["title"] for i in client.get(API).json()["items"]} == {"Fixed today", "Still open"}
+    assert [i["title"] for i in client.get(API, params={"archived": True}).json()["items"]] == ["Old fixed problem"]
+    client.post(f"{API}/{a['id']}/comments", json={"text": "Still wrong today"})               # back out of the archive
+    assert "Old fixed problem" in {i["title"] for i in client.get(API).json()["items"]}
+
+    _as(client, "desk9@ax.ai")
+    client.post(f"{DESK}/{b['id']}/archive", json={"archived": True})
+    client.post(f"{DESK}/{b['id']}/status", json={"status": "open", "comment": "came back"})       # moving back clears it
+    assert db_session.get(SupportItem, b["id"]).archived_at is None

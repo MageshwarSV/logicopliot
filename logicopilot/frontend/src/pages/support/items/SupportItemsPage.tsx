@@ -1,9 +1,10 @@
 /** Production Support - Tickets: the list. Opens on My tickets (assigned to me or raised by me),
  *  All tickets next to it; then Open / In Progress / Fixed / All, filters, search; + New opens the
- *  chat (type or speak) to raise one. */
+ *  chat (type or speak) to raise one. With `archived` it is the Archived tickets page (sidebar):
+ *  Fixed tickets that were archived, or Fixed more than archive_after_days ago. */
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ClipboardList, Plus } from "lucide-react";
+import { Archive, ClipboardList, Plus } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
@@ -18,9 +19,9 @@ import { FromCustomerPill, KindPill, PriorityPill, StatusPill, errorText, when }
 type Scope = "mine" | "all";
 type StatusTab = "open" | "in_progress" | "fixed" | "all";
 
-export function SupportItemsPage() {
+export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
   const navigate = useNavigate();
-  const [scope, setScope] = useState<Scope>("mine");
+  const [scope, setScope] = useState<Scope>(archived ? "all" : "mine");
   const [tab, setTab] = useState<StatusTab>("open");
   const [kind, setKind] = useState("");
   const [priority, setPriority] = useState("");
@@ -38,7 +39,8 @@ export function SupportItemsPage() {
     setError(null);
     try {
       setData(await api.listItems({
-        status: tab === "all" ? undefined : tab,
+        status: archived || tab === "all" ? undefined : tab,
+        archived: archived ? "true" : undefined,
         assigned: scope === "mine" ? "mine" : assigned || undefined,
         kind: kind || undefined, priority: priority || undefined,
         tenant_id: customer || undefined, q: search || undefined,
@@ -46,7 +48,7 @@ export function SupportItemsPage() {
     } catch (err) {
       setError(errorText(err, "Could not load the list."));
     }
-  }, [scope, tab, kind, priority, assigned, customer, search]);
+  }, [archived, scope, tab, kind, priority, assigned, customer, search]);
   useEffect(() => { load(); }, [load]);
 
   const rows = data?.items ?? [];
@@ -77,9 +79,12 @@ export function SupportItemsPage() {
   ];
 
   return (
-    <AppShell title="Tickets" subtitle="Raise one by typing or speaking - the AI writes it up. Open, In Progress, Fixed."
-      icon={<ClipboardList className="h-6 w-6" />}
-      actions={<Button onClick={() => navigate("/support/items/new")}><Plus className="h-4 w-4" /> New</Button>}>
+    <AppShell title={archived ? "Archived tickets" : "Tickets"}
+      subtitle={archived
+        ? `Fixed tickets move here ${data?.archive_after_days ?? 7} days after they were fixed, or when someone presses Archive.`
+        : "Raise one by typing or speaking - the AI writes it up. Open, In Progress, Fixed."}
+      icon={archived ? <Archive className="h-6 w-6" /> : <ClipboardList className="h-6 w-6" />}
+      actions={archived ? undefined : <Button onClick={() => navigate("/support/items/new")}><Plus className="h-4 w-4" /> New</Button>}>
       <div className="mx-auto max-w-[1400px] space-y-4">
         {error && <Alert>{error}</Alert>}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -87,12 +92,12 @@ export function SupportItemsPage() {
             { key: "mine", label: "My tickets", count: data?.mine_open },
             { key: "all", label: "All tickets" },
           ]} />
-          <Tabs value={tab} onChange={(k) => setTab(k as StatusTab)} items={[
+          {!archived && <Tabs value={tab} onChange={(k) => setTab(k as StatusTab)} items={[
             { key: "open", label: "Open", count: counts?.open },
             { key: "in_progress", label: "In Progress", count: counts?.in_progress },
             { key: "fixed", label: "Fixed", count: counts?.fixed },
             { key: "all", label: "All", count: total },
-          ]} />
+          ]} />}
         </div>
         <FilterBar onReset={() => { setKind(""); setPriority(""); setAssigned(""); setCustomer(""); setQ(""); setSearch(""); }}>
           <FilterField label="Search" width="w-64">
@@ -132,8 +137,14 @@ export function SupportItemsPage() {
         <Card className="overflow-hidden">
           <DataTable columns={columns} rows={rows} keyFor={(i) => i.id} headClassName="bg-slate-50"
             onRowClick={(i) => navigate(`/support/items/${i.id}`)}
-            emptyMessage={data ? "Nothing here. Press New to raise a requirement or a defect." : "Loading…"} />
+            emptyMessage={data ? (archived ? "No archived tickets." : "Nothing here. Press New to raise a requirement or a defect.") : "Loading…"} />
         </Card>
+        {!archived && !!data?.archived_count && (
+          <p className="text-center text-xs text-slate-500">
+            {data.archived_count} older Fixed {data.archived_count === 1 ? "ticket is" : "tickets are"} in{" "}
+            <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => navigate("/support/items/archived")}>Archived tickets</button>.
+          </p>
+        )}
       </div>
     </AppShell>
   );

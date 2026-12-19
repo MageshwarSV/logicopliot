@@ -114,6 +114,7 @@ export type Ticket = {
   assigned_to_id: string | null; assigned_to: string; raised_by: string; due_date: string | null;
   source: string; created_at: string; updated_at: string; fixed_at: string | null;
   from_customer?: boolean;   // raised in the customer's Cargora AI app
+  archived?: boolean;        // Fixed and moved to Archived (pressed, or fixed 7+ days ago)
 };
 
 export type TicketDetail = Ticket & {
@@ -124,7 +125,7 @@ export type TicketDetail = Ticket & {
   job: { id: string; reference: string; status: string; erp_reason: string } | null;
 };
 
-export type TicketList = { items: Ticket[]; counts: Record<TicketStatus, number>; mine_open: number };
+export type TicketList = { items: Ticket[]; counts: Record<TicketStatus, number>; mine_open: number; archived_count?: number };
 
 export type TicketOptions = {
   people: { id: string; name: string; role: string }[];

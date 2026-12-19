@@ -31,13 +31,16 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_
+from sqlalchemy import func, not_, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.deps import get_db, require_role
 from app.models.job import Job
-from app.models.support_item import KINDS, PRIORITIES, STATUSES, SupportItem, SupportItemFile, SupportItemNote
+from app.models.support_item import (
+    ARCHIVE_AFTER_DAYS, KINDS, PRIORITIES, STATUSES, SupportItem, SupportItemFile, SupportItemNote, archived_condition,
+    is_archived,
+)
 from app.models.tenant import Tenant
 from app.models.user import DEVELOPER, SUPER_ADMIN, SUPPORT, User
 
@@ -181,7 +184,7 @@ def _row(i: SupportItem, users: dict, tenants: dict) -> dict:
         "raised_by": i.raised_by_name, "due_date": i.due_date.isoformat() if i.due_date else None,
         "source": i.source, "created_at": i.created_at.isoformat(), "updated_at": i.updated_at.isoformat(),
         "fixed_at": i.fixed_at.isoformat() if i.fixed_at else None,
-        "from_customer": bool(i.from_customer),
+        "from_customer": bool(i.from_customer), "archived": is_archived(i),
     }
 
 
@@ -248,12 +251,13 @@ def _ai_client(timeout: float):
 @router.get("")
 def list_items(
     status: str | None = None, kind: str | None = None, priority: str | None = None,
-    assigned: str | None = None, tenant_id: str | None = None, q: str | None = None,
+    assigned: str | None = None, tenant_id: str | None = None, q: str | None = None, archived: bool = False,
     db: Session = Depends(get_db), user: User = Depends(_people),
 ) -> dict:
     """Items, newest first, plus counts per status (for the tabs) and how many of mine are open.
     assigned = "mine" (assigned to me OR raised by me - the My tickets tab) | "me" (assigned to me)
-    | "none" | a user id."""
+    | "none" | a user id. archived=true: only the Archived tickets (the Archived menu); otherwise
+    they are left out - a Fixed ticket moves there after ARCHIVE_AFTER_DAYS or when Archive is pressed."""
     base = db.query(SupportItem)
     if kind:
         base = base.filter(SupportItem.kind == kind)
@@ -278,6 +282,9 @@ def list_items(
         if num.isdigit():
             cond.append(SupportItem.number == int(num))
         base = base.filter(or_(*cond))
+    arch = archived_condition()
+    archived_count = base.filter(arch).count()
+    base = base.filter(arch) if archived else base.filter(not_(arch))
     counts = {s: 0 for s in STATUSES}
     for s, n in base.with_entities(SupportItem.status, func.count(SupportItem.id)).group_by(SupportItem.status).all():
         counts[s] = n
@@ -286,7 +293,8 @@ def list_items(
     users, tenants = _names(db, items)
     mine = (db.query(func.count(SupportItem.id))
             .filter(mine_cond, SupportItem.status != "fixed").scalar() or 0)
-    return {"items": [_row(i, users, tenants) for i in items], "counts": counts, "mine_open": mine}
+    return {"items": [_row(i, users, tenants) for i in items], "counts": counts, "mine_open": mine,
+            "archived_count": archived_count, "archive_after_days": ARCHIVE_AFTER_DAYS}
 
 
 @router.get("/options")
@@ -425,6 +433,7 @@ def set_status(item_id: str, payload: StatusIn, db: Session = Depends(get_db), u
     old = item.status
     item.status = new
     item.fixed_at = datetime.now(timezone.utc) if new == "fixed" else None
+    item.archived_at = None                     # moving it (back) takes it out of the archive
     if new == "in_progress" and not item.assigned_to_id and user.role in (DEVELOPER, SUPPORT, SUPER_ADMIN):
         item.assigned_to_id = user.id          # starting work on an unassigned item takes it
     item.updated_at = datetime.now(timezone.utc)
@@ -438,6 +447,30 @@ def set_status(item_id: str, payload: StatusIn, db: Session = Depends(get_db), u
         from app.api.v1.customer_tickets import tell_customer
         tell_customer(db, item, f"{_key(item.number)} is fixed" if new == "fixed" else f"{_key(item.number)}: we are working on it",
                       item.title)
+    return get_item(item.id, db, user)
+
+
+class ArchiveIn(BaseModel):
+    archived: bool = True
+
+
+@router.post("/{item_id}/archive")
+def archive_item(item_id: str, payload: ArchiveIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    """Archive a Fixed ticket now (it leaves the lists; Archived shows it), or bring it back to the
+    Fixed list. Only Fixed tickets: an open one is still being worked on. Bringing back keeps it in
+    Fixed for another ARCHIVE_AFTER_DAYS."""
+    item = _get(db, item_id)
+    if item.status != "fixed":
+        raise HTTPException(status_code=422, detail="Only a Fixed ticket can be archived.")
+    now = datetime.now(timezone.utc)
+    if payload.archived:
+        item.archived_at = now
+        _note(db, item, user, "edited", "Archived")
+    else:
+        item.archived_at = None
+        item.fixed_at = now
+        _note(db, item, user, "edited", "Taken out of the archive")
+    db.commit()
     return get_item(item.id, db, user)
 
 

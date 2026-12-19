@@ -951,6 +951,7 @@ export function AppRoutes() {
       {/* The live dashboard on an office TV: a screen link, no login, counts only. */}
       <Route path="/tv/:token" element={<TvPage />} />
       <Route path="/support/items" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemsPage /></ProtectedRoute>} />
+      <Route path="/support/items/archived" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemsPage archived /></ProtectedRoute>} />
       <Route path="/support/items/new" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemNewPage /></ProtectedRoute>} />
       <Route path="/support/items/:itemId" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemDetailPage /></ProtectedRoute>} />
       <Route path="/support/coverage" element={<ProtectedRoute allowedRoles={["support"]}><SupportRedirect to="/support/reports" tab="growth" /></ProtectedRoute>} />

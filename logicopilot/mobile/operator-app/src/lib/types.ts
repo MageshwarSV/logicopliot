@@ -75,8 +75,9 @@ export type TicketPriority = "blocker" | "critical" | "high" | "medium" | "low";
 export type HelpTicket = {
   id: string; key: string; kind: "defect" | "requirement"; title: string; details: string; status: TicketStatus;
   job_ref: string; raised_by: string; mine: boolean; created_at: string; updated_at: string; fixed_at: string | null;
+  archived?: boolean;   // Fixed a week ago or more, or archived by the support team
 };
-export type HelpList = { items: HelpTicket[]; counts: Record<TicketStatus, number> };
+export type HelpList = { items: HelpTicket[]; counts: Record<TicketStatus, number>; archived_count?: number };
 export type HelpEntry = {
   id: string; kind: "created" | "status" | "reply" | "comment"; text: string; by: string; at: string;
   to_status?: TicketStatus;

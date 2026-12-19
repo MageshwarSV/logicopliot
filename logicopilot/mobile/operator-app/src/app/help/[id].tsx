@@ -49,7 +49,7 @@ export default function HelpTicketScreen() {
           <>
             <Card>
               <View style={[s.row, { marginBottom: 8 }]}>
-                <Chip label={TICKET_STATUS_LABEL[t.status]} tone={TICKET_STATUS_TONE[t.status]} />
+                <Chip label={t.archived ? "Archived" : TICKET_STATUS_LABEL[t.status]} tone={TICKET_STATUS_TONE[t.status]} />
                 <Chip label={t.kind === "defect" ? "Problem" : "New need"} tone={t.kind === "defect" ? "red" : "blue"} />
               </View>
               <Text style={[s.h2, { color: c.text }]}>{t.title}</Text>

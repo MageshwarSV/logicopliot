@@ -2,7 +2,7 @@
  *  (moving back asks for a reason), comments, files and the history of who did what. */
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ClipboardList, History, MessageSquare, Paperclip, Pencil, Send } from "lucide-react";
+import { Archive, ArchiveRestore, ClipboardList, History, MessageSquare, Paperclip, Pencil, Send } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
@@ -13,7 +13,7 @@ import { SectionHeading } from "../../../components/ui/SectionHeading";
 import { Pill } from "../../../components/ui/StatusBadge";
 import * as api from "../../../api/supportItems";
 import type { ItemKind, ItemOptions, ItemPriority, ItemStatus, SupportItemDetail } from "../../../api/supportItems";
-import { FromCustomerPill, KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
+import { ArchivedPill, FromCustomerPill, KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
 
 const ORDER: ItemStatus[] = ["open", "in_progress", "fixed"];
 
@@ -67,7 +67,7 @@ export function SupportItemDetailPage() {
   return (
     <AppShell title={`${item.key} · ${item.title}`} subtitle={`Raised by ${item.raised_by} on ${when(item.created_at)}`}
       icon={<ClipboardList className="h-6 w-6" />}
-      actions={<Button variant="secondary" onClick={() => navigate("/support/items")}>Back to list</Button>}>
+      actions={<Button variant="secondary" onClick={() => navigate(item.archived ? "/support/items/archived" : "/support/items")}>Back to list</Button>}>
       <div className="mx-auto grid max-w-[1400px] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
         <div className="space-y-5">
           {error && <Alert>{error}</Alert>}
@@ -77,6 +77,7 @@ export function SupportItemDetailPage() {
               <PriorityPill priority={item.priority} />
               <StatusPill status={item.status} />
               {item.from_customer && <FromCustomerPill />}
+              {item.archived && <ArchivedPill />}
               {item.module && <span className="text-sm text-slate-500">{item.module}</span>}
               <span className="ml-auto" />
               {!editing && <Button variant="ghost" size="sm" onClick={startEdit}><Pencil className="h-4 w-4" /> Edit</Button>}
@@ -181,6 +182,15 @@ export function SupportItemDetailPage() {
                   onClick={() => move(s)}>{api.STATUS_LABEL[s]}</Button>
               ))}
             </div>
+            {item.status === "fixed" && (item.archived ? (
+              <Button size="sm" variant="secondary" className="w-full" disabled={busy} onClick={() => run(() => api.archiveItem(item.id, false))}>
+                <ArchiveRestore className="h-4 w-4" /> Bring back to Fixed
+              </Button>
+            ) : (
+              <Button size="sm" variant="ghost" className="w-full" disabled={busy} onClick={() => run(() => api.archiveItem(item.id, true))}>
+                <Archive className="h-4 w-4" /> Archive now
+              </Button>
+            ))}
             <Select label="Assigned to" value={item.assigned_to_id || ""} disabled={busy}
               onChange={(e) => run(() => api.updateItem(item.id, { assigned_to_id: e.target.value || null, clear: e.target.value ? [] : ["assigned_to_id"] }))}>
               <option value="">Nobody yet</option>

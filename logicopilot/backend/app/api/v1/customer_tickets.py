@@ -28,12 +28,14 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, not_
 from sqlalchemy.orm import Session
 
 from app.api.v1 import support_items as si
 from app.core.deps import get_db, require_role
-from app.models.support_item import KINDS, PRIORITIES, STATUSES, SupportItem, SupportItemFile, SupportItemNote
+from app.models.support_item import (
+    KINDS, PRIORITIES, STATUSES, SupportItem, SupportItemFile, SupportItemNote, archived_condition, is_archived,
+)
 from app.models.tenant import Tenant
 from app.models.user import MANAGER, OPERATOR, TENANT_ADMIN, User
 
@@ -84,7 +86,7 @@ def _row(i: SupportItem, user: User) -> dict:
         "id": i.id, "key": si._key(i.number), "kind": i.kind, "title": i.title, "details": i.details,
         "status": i.status, "job_ref": i.job_ref, "raised_by": i.raised_by_name, "mine": i.raised_by_id == user.id,
         "created_at": i.created_at.isoformat(), "updated_at": i.updated_at.isoformat(),
-        "fixed_at": i.fixed_at.isoformat() if i.fixed_at else None,
+        "fixed_at": i.fixed_at.isoformat() if i.fixed_at else None, "archived": is_archived(i),
     }
 
 
@@ -164,18 +166,23 @@ def tell_customer(db: Session, item: SupportItem, title: str, body: str) -> None
 
 # ------------------------------------------------------------------------------------ list / read
 @router.get("")
-def list_tickets(status: str | None = None, mine: bool = False, db: Session = Depends(get_db),
+def list_tickets(status: str | None = None, mine: bool = False, archived: bool = False, db: Session = Depends(get_db),
                  user: User = Depends(_customer)) -> dict:
-    """The company's tickets, newest first, with counts per status. mine=true: only the ones I raised."""
+    """The company's tickets, newest first, with counts per status. mine=true: only the ones I raised.
+    archived=true: only the Archived ones (Fixed a week ago, or archived by our team); else they are
+    left out."""
     base = db.query(SupportItem).filter(SupportItem.tenant_id == _tenant(user), SupportItem.from_customer.is_(True))
     if mine:
         base = base.filter(SupportItem.raised_by_id == user.id)
+    arch = archived_condition()
+    archived_count = base.filter(arch).count()
+    base = base.filter(arch) if archived else base.filter(not_(arch))
     counts = {s: 0 for s in STATUSES}
     for s, n in base.with_entities(SupportItem.status, func.count(SupportItem.id)).group_by(SupportItem.status).all():
         counts[s] = n
     rows = base.filter(SupportItem.status == status) if status in STATUSES else base
     return {"items": [_row(i, user) for i in rows.order_by(SupportItem.number.desc()).limit(500).all()],
-            "counts": counts}
+            "counts": counts, "archived_count": archived_count}
 
 
 @router.get("/files/{file_id}")
@@ -227,6 +234,10 @@ def add_comment(item_id: str, payload: CommentIn, db: Session = Depends(get_db),
     item = _own(db, item_id, user)
     si._note(db, item, user, "comment", payload.text.strip(), to_customer=True)
     item.updated_at = datetime.now(timezone.utc)
+    if is_archived(item):
+        # The customer wrote on an archived ticket ("still wrong"): back in our Fixed list, so it is seen.
+        item.archived_at = None
+        item.fixed_at = item.updated_at
     db.commit()
     _push_desk(item, f"{si._key(item.number)}: customer wrote", f"{si._name(user)}: {payload.text.strip()}")
     return _detail(db, item, user)
