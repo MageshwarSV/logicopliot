@@ -10,6 +10,8 @@ connected mailboxes (e.g. cargora.airimport@...), where the email puller makes t
   MailIntakeRule    which mails go where: must contain all / any of / never if / senders, for one
                     customer and one destination mailbox. First matching rule (by priority) wins.
   MailIntakeLog     every mail looked at: forwarded, would forward (watch), skipped or error - and why.
+  MailRuleSuggestion  a rule Cargora suggests from mails the AI check (or a person) said were pre-alerts - a person
+                    approves it (the rule is added) or rejects it (never suggested again).
   MailGapRun        one Gap check: the customer's ERP jobs of some days against Cargora's jobs (job number,
                     then house bill), and for each job Cargora does not have, the mail and why it was missed.
 """
@@ -57,6 +59,10 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Shipment check (app/core/shipment_check.py): off / watch / on. On holds a mail naming an AWB / HAWB Cargora
     # already has; Watch only logs it. Both flag a skipped mail naming a number Cargora has never seen.
     shipment_check: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
+    # AI check (app/core/mail_ai.py): off / watch / on. Asks the AI about mails no rule took (from outside, with
+    # documents, about a shipment Cargora has not seen): new pre-alert yes / no / unsure. On (and the mailbox On)
+    # forwards a yes; Watch only logs the answer.
+    ai_check: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
     # Where reading got to: the IMAP UID of the last mail looked at, and the folder's UIDVALIDITY
     # (if that changes the UIDs mean something else, so reading starts again from the newest mail).
     last_uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -115,6 +121,8 @@ class MailIntakeRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     approved_version: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    # Where the rule came from, in words ("AI suggestion, approved by Senthil on 20 Dec 2026"); "" = made by hand.
+    origin: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
 
 
 class MailIntakeLog(Base, UUIDPrimaryKeyMixin):
@@ -136,6 +144,9 @@ class MailIntakeLog(Base, UUIDPrimaryKeyMixin):
     decision: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
     # shipment check: same_number (held), would_hold (Watch), new_number (skipped, possible missed pre-alert)
     flag: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
+    # AI check: yes / no / unsure ("" = not asked), and its reason in a few words
+    ai_answer: Mapped[str] = mapped_column(String(10), nullable=False, default="", server_default="", index=True)
+    ai_note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     destination_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
@@ -159,3 +170,28 @@ class MailGapRun(Base, UUIDPrimaryKeyMixin):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     totals: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     rows: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+
+class MailRuleSuggestion(Base, UUIDPrimaryKeyMixin):
+    """A rule Cargora suggests for one customer mailbox (app/core/mail_ai.py): 3 or more mails the AI check said
+    were new pre-alerts (or a person forwarded by hand) from one sender domain with the same subject words and
+    different shipment numbers. Never added by itself: a person approves it (the rule is added, approved) or
+    rejects it - a rejected one (same sender and words) is never suggested again."""
+    __tablename__ = "mail_rule_suggestions"
+    __table_args__ = (UniqueConstraint("source_id", "key", name="uq_mail_rule_suggestion_key"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id: Mapped[str] = mapped_column(String(36), ForeignKey("mail_intake_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(300), nullable=False)              # "@dhl.com|AWB|LANDING"
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    senders_allowed: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    must_contain: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    never_if: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    destination_mailbox_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("connected_mailboxes.id", ondelete="SET NULL"), nullable=True)
+    examples: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # [{log_id, sender, subject, at, by}]
+    test: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)     # the last 14 days of the log, see mail_ai.test_rule
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="open", index=True)  # open / approved / rejected
+    rule_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("mail_intake_rules.id", ondelete="SET NULL"), nullable=True)
+    decided_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)

@@ -598,7 +598,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
     from app.core import shipment_check as sc
 
     counts = {"looked": 0, "forwarded": 0, "watch": 0, "waiting": 0, "skipped": 0, "repeat": 0, "errors": 0,
-              "possible_misses": 0}
+              "possible_misses": 0, "ai_asked": 0, "ai_yes": 0}
     if source.mode == "paused":
         return counts
     # Forwarding uses each rule's approved copy; a new or edited rule only says what it would do
@@ -642,7 +642,19 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
         todo = [u for u in all_uids if u > (source.last_uid or 0)][:MAX_PER_CHECK]
         # Shipment check (off by default): what Cargora already has for this customer, read once per check.
         check_mode = source.shipment_check if source.shipment_check in sc.MODES else "off"
-        known = sc.Known(db, source.tenant_id) if check_mode != "off" and todo else None
+        # AI check (off by default): asks about mails no rule took - see app/core/mail_ai.py
+        from app.core import mail_ai
+
+        ai_mode = source.ai_check if source.ai_check in mail_ai.MODES else "off"
+        ai_left = (min(mail_ai.MAX_PER_CHECK, mail_ai.DAILY_LIMIT - mail_ai.asked_today(db, source.id))
+                   if ai_mode != "off" and todo else 0)
+        ai_box = mail_ai.destination(db, source) if ai_left > 0 and ai_mode == "on" and source.mode == "on" else None
+        customer = ""
+        if ai_left > 0:
+            from app.models.tenant import Tenant
+
+            customer = getattr(db.get(Tenant, source.tenant_id), "name", "") or ""
+        known = sc.Known(db, source.tenant_id) if (check_mode != "off" or ai_left > 0) and todo else None
         if not todo:
             source.last_check_at, source.last_error = _now(), None
             db.commit()
@@ -709,10 +721,37 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             if held and check_mode == "watch":
                 log.flag = sc.FLAG_WOULD_HOLD
                 log.reason = (log.reason + f" | shipment check (Watch) would hold it: {held}")[:2000]
-            if rule is None:
+            ai_forward = None
+            if rule is None and ai_left > 0 and not answers and sc.outside(h["sender"], source.email, own) \
+                    and not (nums and known.find(nums)):
+                parts = full()
+                files = mail_ai.documents(parts)
+                if files:
+                    ai_left -= 1
+                    counts["ai_asked"] += 1
+                    answer, note = mail_ai.ask(
+                        tenant_id=source.tenant_id, customer=customer, shipment_type=source.shipment_type or "",
+                        sender=h["sender"], sender_name=h.get("sender_name", ""), subject=h["subject"],
+                        to=h.get("to") or [], files=[n for n, _ in (parts or {}).get("files", [])],
+                        body=(parts or {}).get("body", ""))
+                    log.ai_answer, log.ai_note = answer, note
+                    if answer:
+                        log.reason = (log.reason + f" | AI check: {answer} - {note}")[:2000]
+                    if answer == "yes":
+                        counts["ai_yes"] += 1
+                        if ai_box is not None:
+                            ai_forward = ai_box
+                            log.rule_name, log.destination_email = mail_ai.AI_RULE_NAME, ai_box.email
+                        elif ai_mode == "watch":
+                            log.reason = (log.reason + " | AI check (Watch): would forward it")[:2000]
+                        else:
+                            log.reason = (log.reason + " | not forwarded: the mailbox is in Watch, or its rules "
+                                          "forward to more than one Cargora mailbox - use Forward now")[:2000]
+            if rule is None and ai_forward is None:
                 log.decision = "skipped"
                 counts["skipped"] += 1
-                if nums and sc.outside(h["sender"], source.email, own) and known.possible_miss(nums, h["subject"]):
+                if check_mode != "off" and nums and sc.outside(h["sender"], source.email, own) \
+                        and known.possible_miss(nums, h["subject"]):
                     # no rule took it, yet it names a shipment Cargora has never seen
                     log.flag = sc.FLAG_NEW
                     log.reason = (log.reason + " | possible missed pre-alert: names " + ", ".join(sorted(nums)[:3])
@@ -739,7 +778,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             else:
                 try:
                     raw = cache.get("raw") or _fetch_full(conn, uid)
-                    box = db.get(ConnectedMailbox, rule.destination_mailbox_id)
+                    box = ai_forward if rule is None else db.get(ConnectedMailbox, rule.destination_mailbox_id)
                     if box is None:
                         raise RuntimeError("the destination Cargora mailbox is no longer connected")
                     if box.id not in dest_conns:
@@ -767,6 +806,12 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             db.commit()
         source.last_check_at, source.last_error = _now(), None
         db.commit()
+        if counts["ai_yes"]:
+            try:        # 3+ such mails from one sender with the same words: suggest a rule for a person to approve
+                counts["suggested"] = mail_ai.refresh_suggestions(db, source)
+            except Exception:  # noqa: BLE001 - a suggestion is never worth failing the check
+                logger.exception("rule suggestions for %s failed", source.email)
+                db.rollback()
         return counts
     finally:
         for c in [conn, *dest_conns.values()]:

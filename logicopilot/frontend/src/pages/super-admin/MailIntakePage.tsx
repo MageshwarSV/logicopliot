@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
   ExternalLink, Lightbulb, Save, ScanSearch, ScrollText, Search, Send, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert, Layers,
+  Sparkles, ThumbsDown, ThumbsUp,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -46,6 +47,20 @@ const SHIPMENT_CHECK: { key: api.ShipmentCheck; title: string; text: string }[] 
   { key: "watch", title: "Watch", text: "Notes the mails it would hold and flags possible missed pre-alerts - changes nothing" },
   { key: "on", title: "On", text: "Holds a mail naming an AWB / HAWB Cargora already has, and flags possible missed pre-alerts" },
 ];
+const AI_CHECK: { key: api.AiCheck; title: string; text: string }[] = [
+  { key: "off", title: "Off", text: "Only the rules decide - no AI" },
+  { key: "watch", title: "Watch", text: "Asks the AI and logs its answer - forwards nothing" },
+  { key: "on", title: "On", text: "Forwards the mails the AI says are new pre-alerts (the mailbox must be on Automatic forwarding)" },
+];
+const AI_LABEL: Record<api.AiAnswer, string> = { yes: "AI: new pre-alert", no: "AI: not a pre-alert", unsure: "AI: unsure" };
+const AI_TONE: Record<api.AiAnswer, Tone> = { yes: "emerald", no: "slate", unsure: "amber" };
+/** The log's filter tab: a decision, or "flag:<shipment check mark>", or "ai:<answer>". */
+function logArgs(filter: string): [string, string, string] {
+  if (filter.startsWith("flag:")) return ["", filter.slice(5), ""];
+  if (filter.startsWith("ai:")) return ["", "", filter.slice(3)];
+  return [filter, "", ""];
+}
+type SuggestionEdit = { words: string; never: string; box: string };
 // what Forward now may send from the log: a mail the rules did not forward
 const LATE = ["skipped", "watch", "waiting", "repeat", "error"];
 const isWaiting = (r: api.IntakeRule) => r.approval === "new" || r.approval === "changed";
@@ -188,6 +203,10 @@ export function MailIntakePage() {
   const [startEdit, setStartEdit] = useState("");
   const [everyEdit, setEveryEdit] = useState("0");
   const [recheckAt, setRecheckAt] = useState("");
+  // Suggested rules (AI check): open / approved / rejected, and the words a person changed before approving
+  const [suggestions, setSuggestions] = useState<api.RuleSuggestion[]>([]);
+  const [suggestStatus, setSuggestStatus] = useState("open");
+  const [suggestEdit, setSuggestEdit] = useState<Record<string, SuggestionEdit>>({});
 
   const selected = useMemo(() => sources.find((s) => s.id === selectedId) ?? null, [sources, selectedId]);
   // A rule offers only the Cargora mailboxes of the source's shipment type (all of the customer's for an older source).
@@ -270,9 +289,22 @@ export function MailIntakePage() {
 
   useEffect(() => {
     if (!selectedId || tab !== "log") return;
-    const flag = logFilter.startsWith("flag:") ? logFilter.slice(5) : "";
-    api.listLog(selectedId, flag ? "" : logFilter, logQuery, periodRange(logPeriod), flag).then(setLog).catch((e) => setError(errText(e)));
+    const [decision, flag, ai] = logArgs(logFilter);
+    api.listLog(selectedId, decision, logQuery, periodRange(logPeriod), flag, ai).then(setLog).catch((e) => setError(errText(e)));
   }, [selectedId, tab, logFilter, logQuery, logPeriod]);
+
+  useEffect(() => {
+    if (!selectedId || tab !== "suggest") return;
+    api.listSuggestions(selectedId, suggestStatus).then(setSuggestions).catch((e) => setError(errText(e)));
+  }, [selectedId, tab, suggestStatus]);
+
+  /** A suggestion as the person has edited it (words, never-words, destination). */
+  function suggestionEdit(g: api.RuleSuggestion): SuggestionEdit {
+    return suggestEdit[g.id] ?? { words: fromList(g.must_contain), never: fromList(g.never_if),
+      box: g.destination_mailbox_id ?? tenantDestinations[0]?.id ?? "" };
+  }
+  const suggestionChanges = (e: SuggestionEdit): api.SuggestionChanges =>
+    ({ must_contain: toList(e.words), never_if: toList(e.never), destination_mailbox_id: e.box || undefined });
 
   useEffect(() => {
     if (!selectedId || tab !== "approval") return;
@@ -377,7 +409,9 @@ export function MailIntakePage() {
           <span className="mt-1 flex flex-wrap items-center gap-1.5">
             <Pill tone={RULE_TONE[r.approval]}>{RULE_LABEL[r.approval]}</Pill>
             {!!r.waiting_mails && <span className="text-xs text-brand-700">{r.waiting_mails} mail{r.waiting_mails === 1 ? "" : "s"} held</span>}
+            {r.quiet && <span title={`Last mail ${when(r.last_match_at)}`}><Pill tone="slate">No mail for 30 days - clean up?</Pill></span>}
           </span>)}
+        {r.origin && <span className="mt-1 flex items-center gap-1 text-xs text-violet-700"><Sparkles className="h-3.5 w-3.5" /> {r.origin}</span>}
       </span>) },
     { header: "Looks for", render: (r) => <span className="block min-w-[14rem] whitespace-normal text-sm text-slate-600">{ruleSummary(r)}</span> },
     { header: "", render: (r) => (
@@ -418,6 +452,8 @@ export function MailIntakePage() {
         <span className="flex flex-col">
           <span>{s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`}</span>
           {!!s.possible_misses_today && <span className="text-xs text-rose-600">{s.possible_misses_today} possible missed pre-alert{s.possible_misses_today === 1 ? "" : "s"}</span>}
+          {!!s.ai_today?.yes && <span className="text-xs text-emerald-700">{s.ai_today.yes} new pre-alert{s.ai_today.yes === 1 ? "" : "s"} found by AI</span>}
+          {!!s.suggestions_open && <span className="text-xs text-violet-700">{s.suggestions_open} suggested rule{s.suggestions_open === 1 ? "" : "s"}</span>}
         </span></span>) },
     { header: "Checks", render: (s) => (
       <span className="flex items-start gap-2 whitespace-nowrap text-sm">
@@ -441,6 +477,7 @@ export function MailIntakePage() {
       <span className="flex flex-col items-start gap-1">
         <Pill tone={DECISION_TONE[l.decision]}>{DECISION_LABEL[l.decision]}</Pill>
         {l.flag && <Pill tone={FLAG_TONE[l.flag]}>{FLAG_LABEL[l.flag]}</Pill>}
+        {l.ai_answer && <Pill tone={AI_TONE[l.ai_answer]}><Sparkles className="h-3.5 w-3.5" /> {AI_LABEL[l.ai_answer]}</Pill>}
       </span>) },
     { header: "From", render: (l) => <span className="text-slate-600">{l.sender}</span> },
     { header: "Subject", render: (l) => <span className="text-ink">{l.subject}</span> },
@@ -624,6 +661,7 @@ export function MailIntakePage() {
               { key: "filters", label: "Filters", icon: <Filter className="h-4 w-4" />, count: rules.length },
               { key: "preview", label: "Email Preview", icon: <Eye className="h-4 w-4" /> },
               { key: "approval", label: "Approval", icon: <ShieldCheck className="h-4 w-4" /> },
+              { key: "suggest", label: "Suggested rules", icon: <Sparkles className="h-4 w-4" />, count: selected.suggestions_open || undefined },
               { key: "log", label: "Logs", icon: <ScrollText className="h-4 w-4" /> },
             ]} />
 
@@ -703,6 +741,27 @@ export function MailIntakePage() {
                           await api.updateSource(selected.id, { shipment_check: o.key }); await loadSources();
                           setNotice(`Shipment check ${o.title} - from the next check.`); })} />))}
                   </div>
+                </Block>
+
+                <Block title="AI check" icon={<Sparkles />}>
+                  <p className="mb-3 text-sm text-slate-600">The rules decide first. The AI is asked only about a mail no rule took that
+                    comes from outside the customer, carries documents (PDF, Excel, Word, zip) and names no shipment Cargora already has.
+                    It reads the sender, subject, file names and the start of the body - never the documents - and answers: new pre-alert
+                    yes / no / unsure. At most 300 mails a day. Its yes answers become suggested rules (Suggested rules tab), so it is
+                    needed less over time.</p>
+                  <div className="flex flex-col gap-3 md:flex-row">
+                    {AI_CHECK.map((o) => (
+                      <ModeCard key={o.key} active={(selected.ai_check ?? "off") === o.key} title={o.title} text={o.text}
+                        disabled={busy === "aicheck"} onClick={() => (selected.ai_check ?? "off") !== o.key && run("aicheck", async () => {
+                          await api.updateSource(selected.id, { ai_check: o.key }); await loadSources();
+                          setNotice(`AI check ${o.title} - from the next check.`); })} />))}
+                  </div>
+                  {(selected.ai_check ?? "off") !== "off" && (
+                    <p className="mt-3 text-sm text-slate-600">Last 24 h: {selected.ai_today?.yes ?? 0} new pre-alert(s), {selected.ai_today?.unsure ?? 0} unsure,
+                      {" "}{selected.ai_today?.no ?? 0} not a pre-alert.{" "}
+                      <button type="button" className="font-medium text-brand-600 underline" onClick={() => { setLogFilter("ai:unsure"); setTab("log"); }}>See the unsure ones</button></p>)}
+                  {selected.ai_check === "on" && selected.mode !== "on" && (
+                    <p className="mt-2 text-sm text-amber-700">The mailbox is in Watch only - the AI's answers are logged, nothing is forwarded.</p>)}
                 </Block>
 
                 <Block title="Re-check from a time" icon={<RotateCcw />}>
@@ -897,6 +956,96 @@ export function MailIntakePage() {
               </div>
             )}
 
+            {tab === "suggest" && (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="max-w-3xl text-sm text-slate-600">When the AI says yes (or someone forwards by hand) to 3 or more mails from one
+                    sender with the same subject words and different shipment numbers, Cargora suggests a rule. Check the words and the test on
+                    the last 14 days, then approve it - the rule is added, already approved, and the next such mail goes through it without AI.
+                    A rejected suggestion is never made again.</p>
+                  <Tabs value={suggestStatus} onChange={setSuggestStatus}
+                    items={[{ key: "open", label: "Open" }, { key: "approved", label: "Approved" }, { key: "rejected", label: "Rejected" }]} />
+                </div>
+                {!suggestions.length && (
+                  <EmptyState icon={<Sparkles className="h-6 w-6" />} title={suggestStatus === "open" ? "No suggested rule" : `None ${suggestStatus}`}
+                    text={(selected.ai_check ?? "off") === "off" ? "Switch the AI check to Watch or On (Configuration tab) - its answers become suggestions."
+                      : "Suggestions appear once the AI finds 3 or more pre-alerts of one kind that no rule takes."} />)}
+                {suggestions.map((g) => {
+                  const e = suggestionEdit(g);
+                  const set = (patch: Partial<SuggestionEdit>) => setSuggestEdit((m) => ({ ...m, [g.id]: { ...e, ...patch } }));
+                  const t = g.test ?? {};
+                  return (
+                    <div key={g.id} className="rounded-xl border border-violet-200 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <Sparkles className="h-4 w-4 text-violet-600" />
+                          <span className="font-semibold text-ink">{g.name}</span>
+                          <Pill tone="violet">from {fromList(g.senders_allowed)}</Pill>
+                          {g.status !== "open" && <Pill tone={g.status === "approved" ? "emerald" : "slate"}>
+                            {g.status === "approved" ? "Approved" : "Rejected"}{g.decided_by ? ` by ${g.decided_by}` : ""} · {when(g.decided_at)}</Pill>}
+                        </span>
+                        <span className="text-xs text-slate-500">suggested {when(g.created_at)}</span>
+                      </div>
+                      {g.status === "open" ? (
+                        <div className="mt-3 grid gap-3 md:grid-cols-3">
+                          <Input label="Subject must contain" value={e.words} onChange={(ev) => set({ words: ev.target.value })} />
+                          <Input label="Never if the subject contains" value={e.never} onChange={(ev) => set({ never: ev.target.value })} />
+                          <Select label="Forward to (Cargora mailbox)" value={e.box} onChange={(ev) => set({ box: ev.target.value })}>
+                            {!e.box && <option value="">Choose…</option>}
+                            {tenantDestinations.map((d) => <option key={d.id} value={d.id}>{d.email}{d.shipment_type ? ` (${d.shipment_type})` : ""}</option>)}
+                          </Select>
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-sm text-slate-600">Subject has {fromList(g.must_contain)} · never if {fromList(g.never_if) || "—"} · to {g.destination_email ?? "—"}</p>
+                      )}
+                      <div className="mt-3 grid gap-3 md:grid-cols-2">
+                        <div className="rounded-lg bg-slate-50 p-3 text-sm">
+                          <p className="text-xs font-medium text-slate-500">Why: {g.examples.length} pre-alert{g.examples.length === 1 ? "" : "s"} like this</p>
+                          <ul className="mt-1 flex flex-col gap-1">
+                            {g.examples.map((x) => (
+                              <li key={x.log_id} className="text-slate-700">{x.subject}
+                                <span className="block text-xs text-slate-500">{x.sender} · {when(x.at)} · {x.by}</span></li>))}
+                          </ul>
+                        </div>
+                        <div className="rounded-lg bg-brand-50 p-3 text-sm">
+                          <p className="text-xs font-medium text-slate-500">Test on the last {t.days ?? 14} days of the log{t.at ? ` (${when(t.at)})` : ""}</p>
+                          <p className="mt-1 text-slate-700">Takes <b>{t.matches ?? 0}</b> mail(s): {t.already_forwarded ?? 0} already forwarded,
+                            {" "}<b>{t.new ?? 0}</b> that were not.</p>
+                          {!!t.ai_no?.length && (
+                            <div className="mt-2">
+                              <p className="flex items-center gap-1 text-xs font-medium text-rose-700"><TriangleAlert className="h-3.5 w-3.5" /> It would also take {t.ai_no.length} mail(s) the AI said are not pre-alerts:</p>
+                              <ul className="mt-1 flex flex-col gap-1">{t.ai_no.map((x) => (
+                                <li key={x.log_id} className="text-slate-700">{x.subject}<span className="block text-xs text-slate-500">{x.ai_note}</span></li>))}</ul>
+                            </div>)}
+                          {!t.ai_no?.length && !!t.examples?.length && (
+                            <ul className="mt-2 flex flex-col gap-1">{t.examples.slice(0, 5).map((x) => (
+                              <li key={x.log_id} className="text-xs text-slate-600">{x.subject} · {DECISION_LABEL[x.decision] ?? x.decision}</li>))}</ul>)}
+                        </div>
+                      </div>
+                      {g.status === "open" && (
+                        <div className="mt-3 flex flex-wrap justify-end gap-2">
+                          <Button size="sm" variant="ghost" isLoading={busy === `stest-${g.id}`} onClick={() => run(`stest-${g.id}`, async () => {
+                            const r = await api.testSuggestion(g.id, suggestionChanges(e));
+                            setSuggestions((l) => l.map((x) => (x.id === g.id ? { ...x, test: r.test } : x))); })}>
+                            <Play className="h-4 w-4" /> Test again</Button>
+                          <Button size="sm" variant="secondary" isLoading={busy === `sreject-${g.id}`} onClick={() => run(`sreject-${g.id}`, async () => {
+                            if (!window.confirm(`Reject "${g.name}"? It is never suggested again.`)) return;
+                            await api.rejectSuggestion(g.id);
+                            setSuggestions(await api.listSuggestions(selected.id, suggestStatus)); await loadSources();
+                            setNotice("Rejected - it is not suggested again."); })}>
+                            <ThumbsDown className="h-4 w-4" /> Reject</Button>
+                          <Button size="sm" disabled={!e.box || !toList(e.words).length} isLoading={busy === `sapprove-${g.id}`} onClick={() => run(`sapprove-${g.id}`, async () => {
+                            const rule = await api.approveSuggestion(g.id, suggestionChanges(e));
+                            setSuggestions(await api.listSuggestions(selected.id, suggestStatus));
+                            setRules(await api.listRules(selected.id)); await loadSources();
+                            setNotice(`Rule "${rule.name}" added and approved - such mails are forwarded by the rule from the next check.`); })}>
+                            <ThumbsUp className="h-4 w-4" /> Approve and add rule</Button>
+                        </div>)}
+                    </div>);
+                })}
+              </div>
+            )}
+
             {tab === "log" && (
               <div className="flex flex-col gap-3">
                 <Tabs value={logPeriod} onChange={setLogPeriod} items={LOG_PERIODS} />
@@ -904,6 +1053,7 @@ export function MailIntakePage() {
                   <Tabs value={logFilter} onChange={setLogFilter}
                     items={[{ key: "", label: "All" }, { key: "forwarded", label: "Forwarded" }, { key: "watch", label: "Would forward" },
                       { key: "flag:new_number", label: "Possible missed pre-alerts" },
+                      { key: "ai:yes", label: "AI: new pre-alert" }, { key: "ai:unsure", label: "AI: unsure" },
                       { key: "waiting", label: "Waiting for approval" }, { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
                   <div className="w-64"><Input label="Search subject or sender" value={logQuery} onChange={(e) => setLogQuery(e.target.value)} /></div>
                 </div>
@@ -935,8 +1085,8 @@ export function MailIntakePage() {
               <Button isLoading={busy === "fwd"} disabled={!fwdBox} onClick={() => run("fwd", async () => {
                 const res = await api.forwardNow(fwdLog.id, fwdBox);
                 setFwdLog(null);
-                const flag = logFilter.startsWith("flag:") ? logFilter.slice(5) : "";
-                setLog(await api.listLog(selected.id, flag ? "" : logFilter, logQuery, periodRange(logPeriod), flag));
+                const [decision, flag, ai] = logArgs(logFilter);
+                setLog(await api.listLog(selected.id, decision, logQuery, periodRange(logPeriod), flag, ai));
                 setNotice(`Forwarded to ${res.destination_email} - the job is made at the email puller's next read.`);
               })}><Send className="h-4 w-4" /> Forward now</Button>
             </div>
