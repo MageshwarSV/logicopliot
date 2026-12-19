@@ -12,7 +12,14 @@ its branches. In auto mode (app/core/auto_erp.py) the system picks instead:
     "Expeditors International (UK) BFS") may be billed through its Indian company.
   * A branch (importer or quotation) - the only one, else the one naming the job's branch
     (Bangalore), else the AI chooses using the consignee address on the document, else the first.
-  * Junk rows ("." and the like) are never chosen.
+  * Junk rows ("." and the like) are never chosen. A number-only code ("0", "4") is a real value: many
+    importers' only ERP branch is "0" (19 Dec 2026: Big Bang Boom, Yushin India were sent "NA").
+
+Auto ERP sends as many jobs as it can and 4S corrects a wrong pick in the ERP (the user, 19 Dec 2026), so for
+the importer name the search is wide: every company word of the document's name is looked for (a typo like
+"AMALGAMTION" still meets "AMALGAMATIONS", initials like "ASP" meet "ADVANCED STERILIZATION PRODUCTS"), and when
+nothing is sure enough the NEAREST name of the importer's country is taken (nearest_names) - never the first name
+of the whole list, which sent a Chinese supplier with no Indian branch and made the ERP refuse the job.
 """
 from __future__ import annotations
 
@@ -33,8 +40,11 @@ _DROP = {"THE", "M/S", "MS", "MESSRS"}
 
 
 def is_junk(value: str | None) -> bool:
-    """"." / "-" / "N/A"-style rows that exist in the masters but name nothing."""
+    """"." / "-" / "N/A"-style rows that exist in the masters but name nothing. A number-only code ("0", "4")
+    is real - the ERP's branch "0" is often an importer's only branch."""
     v = (value or "").strip()
+    if re.fullmatch(r"\d+", v):
+        return False
     return not re.search(r"[A-Za-z0-9]{2,}", v) or v.upper() in {"NA", "N/A", "NIL", "NONE", "TBA"}
 
 
@@ -43,6 +53,35 @@ def norm_company(name: str | None) -> str:
     s = re.sub(r"[^A-Z0-9& ]+", " ", s)
     words = [_WORDS.get(w, w) for w in s.split() if w not in _DROP]
     return " ".join(words)
+
+
+# Words every company name carries - they say nothing about which company it is.
+_GENERIC = {"PRIVATE", "LIMITED", "COMPANY", "CORPORATION", "INCORPORATED", "INDIA", "AND", "OF", "LLP", "THE",
+            "PLC", "GMBH", "SA", "AG", "BV"}
+
+
+def _distinct(norm: str) -> list[str]:
+    return [w for w in norm.split() if w not in _GENERIC and len(w) > 1]
+
+
+def _word_like(a: str, b: str) -> bool:
+    """The same word, or one typed a little differently (AMALGAMTION / AMALGAMATIONS)."""
+    return a == b or (len(a) >= 5 and len(b) >= 5 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85)
+
+
+def _initials_hit(target: str, cand: str) -> bool:
+    """A short word of the document's name is the initials of the master name (ASP = ADVANCED
+    STERILIZATION PRODUCTS)."""
+    words = _distinct(cand)
+    letters = "".join(w[0] for w in words)
+    return any(2 <= len(t) <= 5 and t.isalpha() and len(words) >= len(t) and letters.startswith(t)
+               for t in _distinct(target))
+
+
+def _related(target: str, cand: str) -> bool:
+    """Worth comparing at all: a company word in common (typos allowed), or the initials."""
+    td, cd = _distinct(target), _distinct(cand)
+    return any(_word_like(t, c) for t in td for c in cd) or _initials_hit(target, cand)
 
 
 def _score(a: str, b: str) -> float:
@@ -96,13 +135,14 @@ def match_name(doc_name: str | None, options: list[dict], country: str | None = 
     if exact:
         return by_country(exact), "exact match"
 
-    first = target.split()[0]
     scored: dict[str, float] = {}
     for v, c in rows:
         n = norm_company(v)
-        if first not in n.split():
+        if not _related(target, n):
             continue
         s = _score(target, n) + (0.05 if want_country and c == want_country else 0)
+        if _initials_hit(target, n):
+            s = max(s, 0.75)
         scored[v] = max(scored.get(v, 0), s)
     top = sorted(scored.items(), key=lambda kv: -kv[1])[:6]
     top = [(v, s) for v, s in top if s >= 0.5]
@@ -120,6 +160,64 @@ def match_name(doc_name: str | None, options: list[dict], country: str | None = 
     if pick is not None:
         return top[pick][0], "AI match"
     return None, ""
+
+
+def nearest_names(targets: list[str], options: list[dict], country: str | None = None) -> list[tuple[str, float, str]]:
+    """Every master name ranked by how near it is to any of the document's names: [(value, score, the document
+    name it is nearest to)], best first. Names of the importer's own country come first (an Indian consignee is
+    never a Chinese supplier); without any, the whole list. The last resort of Auto ERP - the pick is flagged
+    "check it in the ERP"."""
+    want = (country or "").strip().upper()
+    rows = [(o["value"], ((o.get("match_values") or [None, None])[1] or "").strip().upper())
+            for o in options if o.get("value") and not is_junk(o["value"])]
+    same = [(v, c) for v, c in rows if want and c == want]
+    pool = list(dict.fromkeys(v for v, _ in (same or rows)))
+    best: dict[str, tuple[float, str]] = {}
+    for t in targets:
+        tn = norm_company(t)
+        if not _distinct(tn):
+            continue        # nothing but company words ("PRIVATE LIMITED") - not a name to go near
+        td = " ".join(_distinct(tn))
+        for v in pool:
+            n = norm_company(v)
+            # Only the company's own words count: "ASP INDIA PVT LTD" is not near "ISPT INDIA PRIVATE LIMITED"
+            # for sharing "INDIA PRIVATE LIMITED" (19 Dec 2026, JOB-407D75).
+            s = _score(td, " ".join(_distinct(n)))
+            if _initials_hit(tn, n):
+                s = max(s, 0.75)
+            if s > best.get(v, (0.0, ""))[0]:
+                best[v] = (s, t)
+    return sorted(((v, s, t) for v, (s, t) in best.items()), key=lambda x: -x[1])
+
+
+# Words of a pre-alert subject that are not the company (19 Dec 2026, kamatchi@: "Tomorrow Landing - DHL AWB NO -
+# 5038207392 - AMALGAMTION VALEO", "22G0590255/ADVANCED STERILIZATION PRODUCTS/HB# 4071901838/MB# 235-7880").
+_SUBJECT_WORDS = {
+    "RE", "FW", "FWD", "PRE", "ALERT", "PREALERT", "ADVICE", "ADVISE", "AWB", "HAWB", "MAWB", "HB", "MB", "HBL",
+    "MBL", "BL", "NO", "NUMBER", "DHL", "CARGO", "LANDING", "LANDED", "TODAY", "TOMORROW", "MONDAY", "TUESDAY",
+    "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY", "SHIPMENT", "ARRIVAL", "NOTICE", "CLEARANCE",
+    "DOCUMENTS", "DOCS", "AIR", "IMPORT", "CHENNAI", "MAA", "NEED", "CHECKLIST", "URGENT", "TOP", "AND", "FOR",
+    "OF", "ETA", "ETD", "FLIGHT", "DETAILS", "INVOICE", "COPY", "MOOWR", "DTA", "SEZ",
+}
+
+
+def name_from_subject(subject: str | None) -> str:
+    """The company a pre-alert subject names, or "": its parts (split at - / | # // :) without numbers, dates
+    and shipment words, the longest one left."""
+    text = re.sub(r"\s*[\r\n]+\s*", " ", subject or "")          # a folded subject is one line
+    text = re.sub(r"^\s*((re|fw|fwd)\s*:\s*)+", "", text, flags=re.IGNORECASE)
+    best = ""
+    for part in re.split(r"\s-\s|/|\||#|:|\s{3,}", text):
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z&.'()-]*", part)
+                 if not all(p in _SUBJECT_WORDS for p in re.split(r"[-.()]", w.upper()) if p)]
+        if not words or re.search(r"\d{5,}", "".join(words)):
+            continue
+        cand = " ".join(words).strip(" .-")
+        if not _distinct(norm_company(cand)):
+            continue        # "PRIVATE LIMITED" alone names no company
+        if len(re.sub(r"[^A-Za-z]", "", cand)) >= 4 and len(cand) > len(best):
+            best = cand
+    return best[:120]
 
 
 def pick_branch(options: list[str], *, job_branch: str | None = None, address: str | None = None,
