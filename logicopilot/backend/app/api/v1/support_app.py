@@ -166,7 +166,7 @@ def job_detail(job_id: str, db: Session = Depends(get_db), _u: User = Depends(_d
     return {
         "job_id": j.id, "reference": j.reference, "client": tenant.name if tenant else "",
         "type": (g.mode if g is not None else None) or "", "template": g.name if g is not None else "",
-        "status": j.status, "gk2_status": j.gk2_status, "stage": desk.PIPELINE_LABEL.get(desk._pipeline_stage(j)),
+        "status": j.status, "gk2_status": j.gk2_status, "stage": desk.status_words(db, [j])[j.id],
         "problem": issue["kind"] if issue else None,
         "reason": issue["reason"] if issue else (desk._reason(j) if desk._is_failed(j) else None),
         "since": issue["since"] if issue else None, "age_minutes": issue["age_minutes"] if issue else None,

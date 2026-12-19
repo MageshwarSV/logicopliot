@@ -21,6 +21,8 @@ failed job only - see jobs.py.
 """
 from __future__ import annotations
 
+import logging
+import time
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
@@ -39,6 +41,8 @@ from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
 from app.models.user import SUPER_ADMIN, SUPPORT, User
 from app.core import failure_codes as _fc
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/support", tags=["support"])
 
@@ -114,32 +118,89 @@ def _is_submitted(j: Job) -> bool:
             or (j.ai_submitted_at is None and j.status == "completed"))
 
 
-def _pipeline_stage(j: Job) -> str:
-    if _is_failed(j):
-        return "failed"
-    if _is_submitted(j):
-        return "erp_submitted"
-    if j.gk2_status == "already_submitted":
-        # The ERP answered "a job already exists" (4S keyed it by hand) - the job screen's own
-        # "Job Already Exists" (jobs._outer_status). Was shown here as Ready for Review.
-        return "already_exists"
-    if j.gk2_status in ("preparing_erp", "entering_erp", "submitted"):
-        return "erp_submission"
-    if j.gk2_status in ("pending", "irn_document_process"):
-        return "waiting_approval"
-    if j.status == "extracting":
-        return "ai_processing"
-    if j.status == "draft":
-        return "received"
-    if j.status == "extracted":
-        return "in_review" if j.review_started_at is not None else "ready_for_review"
-    return "other"
+# A job's status is the Jobs list's own word (jobs._outer_status) - the one every portal shows
+# (job screen, Jobs list, operator to-do, live dashboard, Cargora AI app). Support groups those
+# words into its pipeline; it never works out a status of its own (20 Dec 2026: Support read
+# "Ready for Review" for jobs the Jobs list called Missing Documents / Job Already Exists).
+WORD_STAGE = {
+    "Document Capture": "received", "Document Classifying": "received",
+    "AI - Processing": "ai_processing", "AI - Re-Extraction": "ai_processing",
+    "Missing Documents": "missing_documents",
+    "GK1 Review": "ready_for_review",
+    "GK1 Reviewing": "in_review", "Ready for Submission": "in_review",
+    "Pending GK2 Approval": "waiting_approval", "IRN Document Process": "waiting_approval",
+    "AI - Preparing for ERP": "erp_submission", "ERP Entry Process Started": "erp_submission",
+    "Submitted": "erp_submission",
+    "AI - ERP Submitted": "erp_submitted",
+    "Job Already Exists": "already_exists",
+    "Failed": "failed",
+    "Possible Duplicate": "duplicate", "Duplicate": "duplicate",
+}
+
+# Working out the word for an open job reads its findings (seconds for a few hundred jobs), so it
+# is kept per job and worked out again only when the job, one of its values or one of its
+# documents changes - or after _WORD_TTL seconds at the latest. The first look after a restart takes seconds.
+_WORD_TTL = 1800
+_word_cache: dict[str, tuple[tuple, str, float]] = {}
+_FINISHED = ("processing", "possible_duplicate", "failed", "completed", "extracting")
+
+
+def _change_marks(db: Session, job_ids: list[str]) -> dict[str, tuple]:
+    """{job_id: (latest value change, latest document change)} for the cache key."""
+    from app.models.job import JobFieldValue
+
+    marks: dict[str, list] = {i: [None, None] for i in job_ids}
+    for chunk in range(0, len(job_ids), 500):
+        ids = job_ids[chunk:chunk + 500]
+        for jid, t in (db.query(JobFieldValue.job_id, func.max(JobFieldValue.updated_at))
+                       .filter(JobFieldValue.job_id.in_(ids)).group_by(JobFieldValue.job_id)):
+            marks[jid][0] = t
+        for jid, t in (db.query(JobDocument.job_id, func.max(JobDocument.updated_at))
+                       .filter(JobDocument.job_id.in_(ids)).group_by(JobDocument.job_id)):
+            marks[jid][1] = t
+    return {k: tuple(v) for k, v in marks.items()}
+
+
+def status_words(db: Session, jobs: list[Job]) -> dict[str, str]:
+    """{job_id: the Jobs list's status word} for these jobs."""
+    from app.api.v1.jobs import _outer_status
+
+    open_ids = [j.id for j in jobs if not j.gk2_status and j.status not in _FINISHED]
+    marks = _change_marks(db, open_ids) if open_ids else {}
+    now = time.monotonic()
+    out: dict[str, str] = {}
+    for j in jobs:
+        key = None
+        if j.id in marks:
+            key = (j.updated_at, j.status, j.gk2_status, j.stage_override, marks[j.id])
+            hit = _word_cache.get(j.id)
+            if hit and hit[0] == key and now - hit[2] < _WORD_TTL:
+                out[j.id] = hit[1]
+                continue
+        try:
+            word = _outer_status(db, j)
+        except Exception:  # noqa: BLE001 - one odd job never blanks the desk
+            logger.exception("support: no status word for job %s", j.id)
+            db.rollback()
+            word = "Failed" if _is_failed(j) else "Other"
+        out[j.id] = word
+        if key is not None:
+            _word_cache[j.id] = (key, word, now)
+    if len(_word_cache) > 20000:
+        for k in [k for k, v in _word_cache.items() if now - v[2] >= _WORD_TTL]:
+            _word_cache.pop(k, None)
+    return out
+
+
+def stage_of(word: str) -> str:
+    return WORD_STAGE.get(word, "other")
 
 
 PIPELINE = [
-    ("received", "Received"), ("ai_processing", "AI Processing"), ("ready_for_review", "Ready for Review"),
-    ("in_review", "In Review"), ("waiting_approval", "Waiting Approval"), ("erp_submission", "ERP Submission"),
-    ("erp_submitted", "ERP Submitted"), ("already_exists", "Job Already Exists"), ("failed", "Failed"),
+    ("received", "Received"), ("ai_processing", "AI Processing"), ("missing_documents", "Missing Documents"),
+    ("ready_for_review", "Ready for Review"), ("in_review", "In Review"), ("waiting_approval", "Waiting Approval"),
+    ("erp_submission", "ERP Submission"), ("erp_submitted", "ERP Submitted"),
+    ("already_exists", "Job Already Exists"), ("failed", "Failed"),
 ]
 PIPELINE_LABEL = dict(PIPELINE)
 
@@ -341,16 +402,19 @@ def overview(date_from: str, date_to: str, db: Session = Depends(get_db), _user:
     manual_submitted = submitted - auto_submitted
     # Not submitted yet, not failed: an auto job is on its way into the ERP; a manual one is
     # still with a person (review / approval / their own ERP run).
-    open_jobs = [j for j in jobs if not _is_failed(j) and not (_is_submitted(j) and not _is_failed(j))]
+    words = status_words(db, jobs)
+    stage_by = {j.id: stage_of(words[j.id]) for j in jobs}
+    # A job the ERP already has (Job Already Exists) is not "being entered" either.
+    open_jobs = [j for j in jobs if not _is_failed(j) and not (_is_submitted(j) and not _is_failed(j))
+                 and stage_by[j.id] != "already_exists"]
     auto_in_progress = sum(1 for j in open_jobs if getattr(j, "auto_erp_submitted", False))
     manual_in_review = sum(1 for j in open_jobs if not getattr(j, "auto_erp_submitted", False)
-                           and _pipeline_stage(j) in ("ready_for_review", "in_review", "waiting_approval",
-                                                      "erp_submission"))
+                           and stage_by[j.id] in _REVIEW_STAGES)
     failed = sum(1 for j in jobs if _is_failed(j))
     events = _extracting_events(db, ids)
     delayed = sum(1 for j in jobs if _breaches(_timings(j, events.get(j.id, [])), sla))
 
-    stages = Counter(_pipeline_stage(j) for j in jobs)
+    stages = Counter(stage_by.values())
     per_day: dict[str, dict] = defaultdict(lambda: {"jobs": 0, "pages": 0})
     d = d_from
     while d <= d_to:
@@ -567,14 +631,14 @@ JOB_VIEWS = {
 _REVIEW_STAGES = ("ready_for_review", "in_review", "waiting_approval", "erp_submission")
 
 
-def _in_view(j: Job, view: str, delayed: bool) -> bool:
+def _in_view(j: Job, view: str, delayed: bool, stage: str) -> bool:
     """The overview tiles' own definitions (overview()), so a tile and its list always agree."""
     auto = bool(getattr(j, "auto_erp_submitted", False))
     submitted = _is_submitted(j) and not _is_failed(j)
-    open_ = not _is_failed(j) and not submitted
+    open_ = not _is_failed(j) and not submitted and stage != "already_exists"
     return {
         "submitted": submitted, "auto": submitted and auto, "manual": submitted and not auto,
-        "auto_progress": open_ and auto, "in_review": open_ and not auto and _pipeline_stage(j) in _REVIEW_STAGES,
+        "auto_progress": open_ and auto, "in_review": open_ and not auto and stage in _REVIEW_STAGES,
         "failed": _is_failed(j), "delayed": delayed,
     }.get(view, True)
 
@@ -592,12 +656,14 @@ def jobs_list(date_from: str, date_to: str, tenant_id: str | None = None, stage:
     real, dups = _split_duplicates(query.order_by(Job.created_at.desc()).all())
     # Duplicate jobs are listed only in their own view, the way the tiles count them.
     jobs = dups if view == "duplicates" else real
+    words = status_words(db, jobs)
     if stage:
-        jobs = [j for j in jobs if _pipeline_stage(j) == stage]
+        jobs = [j for j in jobs if stage_of(words[j.id]) == stage]
     sla = get_config(db)["sla"]
     if view and view in JOB_VIEWS and view != "duplicates":
         ev_all = _extracting_events(db, [j.id for j in jobs]) if view == "delayed" else {}
-        jobs = [j for j in jobs if _in_view(j, view, view == "delayed" and bool(_breaches(_timings(j, ev_all.get(j.id, [])), sla)))]
+        jobs = [j for j in jobs if _in_view(j, view, view == "delayed" and bool(_breaches(_timings(j, ev_all.get(j.id, [])), sla)),
+                                            stage_of(words[j.id]))]
     total = len(jobs)
     jobs = jobs[:max(1, min(limit, 1000))]
     groups = {g.id: g for g in db.query(TemplateGroup).all()}
@@ -617,7 +683,7 @@ def jobs_list(date_from: str, date_to: str, tenant_id: str | None = None, stage:
     rows = []
     for j in jobs:
         g = groups.get(j.group_id)
-        st = _pipeline_stage(j)
+        st = stage_of(words[j.id])
         t = _timings(j, events.get(j.id, []))
         if getattr(j, "auto_erp_submitted", False):
             # The job still has an owner - the operator its mail was routed to / it is assigned
@@ -634,7 +700,7 @@ def jobs_list(date_from: str, date_to: str, tenant_id: str | None = None, stage:
             user, user_how = None, None
         rows.append({"job_id": j.id, "reference": j.reference, "client": tenants.get(j.tenant_id) or "",
                      "type": (g.mode if g else None) or "", "template": g.name if g else "",
-                     "stage": st, "stage_label": PIPELINE_LABEL.get(st, "Other"),
+                     "stage": st, "stage_label": words[j.id],
                      "pages": pages[j.id], "created_at": _aware(j.created_at).isoformat(),
                      "timings": t, "delayed": bool(_breaches(t, sla)),
                      "user": user, "user_how": user_how, "auto": bool(getattr(j, "auto_erp_submitted", False)),
