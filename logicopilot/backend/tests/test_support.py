@@ -293,13 +293,45 @@ def test_an_archived_job_that_is_not_a_duplicate_is_not_counted():
     assert real == [live] and dups == [dup]
 
 
-def test_a_job_the_erp_already_has_is_its_own_stage_not_ready_for_review():
-    """20 Dec 2026: Auto ERP jobs the ERP answered "a job already exists" read Ready for Review."""
-    from types import SimpleNamespace
+def test_support_groups_the_jobs_list_word_never_its_own():
+    """20 Dec 2026: Support read "Ready for Review" for jobs the Jobs list called Missing Documents
+    or Job Already Exists. Every Jobs-list word has its Support stage."""
+    from app.api.v1.support import PIPELINE_LABEL, stage_of
 
-    from app.api.v1.support import PIPELINE_LABEL, _pipeline_stage
-
-    j = SimpleNamespace(gk2_status="already_submitted", status="extracted", ai_submitted_at=None,
-                        review_started_at=None)
-    assert _pipeline_stage(j) == "already_exists"
+    assert stage_of("Job Already Exists") == "already_exists"
     assert PIPELINE_LABEL["already_exists"] == "Job Already Exists"
+    assert stage_of("Missing Documents") == "missing_documents"
+    assert stage_of("GK1 Review") == "ready_for_review"
+    assert stage_of("GK1 Reviewing") == "in_review"
+    assert stage_of("AI - ERP Submitted") == "erp_submitted"
+    assert stage_of("Pending GK2 Approval") == "waiting_approval"
+
+
+def test_support_shows_the_same_word_as_the_jobs_list_and_keeps_it_until_the_job_changes(db_session):
+    from unittest.mock import patch
+
+    from app.api.v1 import support
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+    from tests.conftest import make_tenant
+
+    t = make_tenant(db_session)
+    g = TemplateGroup(tenant_id=t.id, name="Air Import", status="approved")
+    db_session.add(g)
+    db_session.commit()
+    done = Job(tenant_id=t.id, group_id=g.id, reference="JOB-DONE", status="extracted",
+               gk2_status="already_submitted")
+    open_ = Job(tenant_id=t.id, group_id=g.id, reference="JOB-OPEN", status="extracted")
+    db_session.add_all([done, open_])
+    db_session.commit()
+    support._word_cache.clear()
+    from app.api.v1.jobs import _outer_status
+
+    words = support.status_words(db_session, [done, open_])
+    assert words[done.id] == "Job Already Exists" == _outer_status(db_session, done)
+    assert words[open_.id] == _outer_status(db_session, open_)
+    with patch("app.api.v1.jobs._outer_status", side_effect=AssertionError("not again")):
+        assert support.status_words(db_session, [open_])[open_.id] == words[open_.id]
+    open_.stage_override = "Document Classifying"
+    db_session.commit()
+    assert support.status_words(db_session, [open_])[open_.id] == _outer_status(db_session, open_)
