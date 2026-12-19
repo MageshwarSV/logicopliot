@@ -10,14 +10,14 @@ import { BriefcaseIcon, SearchIcon } from "../../components/ui/icons";
 import * as supportApi from "../../api/support";
 import type { SupportJobs } from "../../api/support";
 import {
-  Badge, DEFAULT_PERIOD, EmptyRow, PERIODS, Pager, PeriodPicker, ROW_EDGE, STAGE_TONE, SectionCard, StageBadge, T, TypeCell,
+  Badge, DEFAULT_PERIOD, EmptyRow, Pager, parsePeriod, PeriodPicker, ROW_EDGE, STAGE_TONE, SectionCard, StageBadge, T, TypeCell,
   formatWhen, mins, rangeFor, usePaged, type Period, SupportFrame } from "./supportUi";
 
 type StageKey = "email_to_ai" | "queue_wait" | "extraction" | "erp";
 
 export function SupportJobsPage() {
   const [params] = useSearchParams();
-  const initialPeriod = PERIODS.some((p) => p.key === params.get("period")) ? (params.get("period") as Period) : DEFAULT_PERIOD;
+  const initialPeriod = parsePeriod(params.get("period")) ?? DEFAULT_PERIOD;
   const [period, setPeriod] = useState<Period>(initialPeriod);
   const [stage, setStage] = useState(params.get("stage") ?? "");
   const [tenant, setTenant] = useState(params.get("customer") ?? "");
