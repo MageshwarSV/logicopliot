@@ -27,6 +27,8 @@ export interface SupportItem {
   source: string;
   /** Raised by the customer in the Cargora AI app - they see our replies on it. */
   from_customer: boolean;
+  /** Fixed and moved to Archived (pressed, or Fixed more than archive_after_days ago). */
+  archived: boolean;
   created_at: string;
   updated_at: string;
   fixed_at: string | null;
@@ -66,6 +68,9 @@ export interface ItemList {
   items: SupportItem[];
   counts: Record<ItemStatus, number>;
   mine_open: number;
+  /** Tickets in Archived for the same filters. */
+  archived_count: number;
+  archive_after_days: number;
 }
 
 export interface ItemOptions {
@@ -130,6 +135,9 @@ export const updateItem = (id: string, body: Partial<ItemInput> & { clear?: stri
   apiClient.patch<SupportItemDetail>(`/support/items/${id}`, body).then((r) => r.data);
 export const setItemStatus = (id: string, status: ItemStatus, comment = "") =>
   apiClient.post<SupportItemDetail>(`/support/items/${id}/status`, { status, comment }).then((r) => r.data);
+/** Archive a Fixed ticket now, or bring it back to the Fixed list (archived = false). */
+export const archiveItem = (id: string, archived = true) =>
+  apiClient.post<SupportItemDetail>(`/support/items/${id}/archive`, { archived }).then((r) => r.data);
 export const addItemComment = (id: string, text: string, toCustomer = false) =>
   apiClient.post<SupportItemDetail>(`/support/items/${id}/comments`, { text, to_customer: toCustomer }).then((r) => r.data);
 export function addItemFile(id: string, file: File) {

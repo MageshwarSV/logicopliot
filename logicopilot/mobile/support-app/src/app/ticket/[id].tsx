@@ -69,6 +69,7 @@ export default function TicketScreen() {
             <Chip label={t.kind === "defect" ? "Defect" : "Requirement"} tone={t.kind === "defect" ? "red" : "blue"} />
             <Chip label={PRIORITY_LABEL[t.priority]} tone={PRIORITY_TONE[t.priority]} />
             {t.from_customer ? <Chip label="From customer" icon="person" tone="amber" /> : null}
+            {t.archived ? <Chip label="Archived" icon="archive-outline" /> : null}
             {t.module ? <Chip label={t.module} /> : null}
           </View>
           <Text style={[s.h1, { color: c.text }]}>{t.title}</Text>
@@ -87,6 +88,13 @@ export default function TicketScreen() {
               </Pressable>
             ))}
           </View>
+          {t.status === "fixed" ? (
+            <View style={{ marginBottom: 12 }}>
+              <Button label={t.archived ? "Bring back to Fixed" : "Archive now"} icon="archive-outline" kind="secondary"
+                busy={busy === "archive"} disabled={!!busy}
+                onPress={() => run("archive", () => api(`/support/items/${id}/archive`, { method: "POST", body: { archived: !t.archived } }))} />
+            </View>
+          ) : null}
 
           {back && (
             <Card tone="amber">

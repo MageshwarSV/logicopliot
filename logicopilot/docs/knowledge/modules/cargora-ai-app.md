@@ -66,8 +66,9 @@ Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to s
 - A job someone else owns shows their name. Tapping a stopped or on-the-way job opens it on the website.
 
 ## Help - tickets to our support team
-- **Help** lists the company's tickets: **Open / In Progress / Fixed** with counts, and
-  **Company / Raised by me**. Anyone in the company can raise one and sees all of the company's.
+- **Help** lists the company's tickets: **Open / In Progress / Fixed / Archived** with counts, and
+  **Company / Raised by me**. A Fixed ticket moves to **Archived** a week after it was fixed (or
+  sooner if our team archives it); a comment on it brings it back to Fixed. Anyone in the company can raise one and sees all of the company's.
 - **New ticket**: speak (English or Tamil - the choice is remembered) or type. The AI writes the
   ticket in clear English, asks at most three short questions, and fills the card: problem or new
   need, title, details, how urgent, job number, photos. Nothing is sent until **Send to support**.

@@ -1,5 +1,6 @@
 // Tickets (requirements + defects) - same list as the website's Production Support > Tickets.
 // Opens on My tickets (assigned to me or raised by me); All tickets next to it; then the status.
+// Archived = Fixed tickets that were archived, or fixed more than 7 days ago (left out of the rest).
 import { router } from "expo-router";
 import { useState } from "react";
 import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
@@ -9,17 +10,18 @@ import { Card, Chip, Empty, ErrorLine, Fab, T, agoIso, s, useColors } from "../.
 import { useLoad } from "../../lib/useLoad";
 
 type Scope = "mine" | "all";
-type Tab = TicketStatus | "all";
+type Tab = TicketStatus | "all" | "archived";
 
 export default function Tickets() {
   const c = useColors();
   const [scope, setScope] = useState<Scope>("mine");
   const [tab, setTab] = useState<Tab>("open");
-  const qs = [scope === "mine" && "assigned=mine", tab !== "all" && `status=${tab}`].filter(Boolean).join("&");
+  const qs = [scope === "mine" && "assigned=mine", tab === "archived" ? "archived=true" : tab !== "all" && `status=${tab}`].filter(Boolean).join("&");
   const { data, error, refreshing, reload } = useLoad<TicketList>(`/support/items${qs ? `?${qs}` : ""}`);
   const items = data?.items ?? [];
   const counts = data?.counts;
-  const count = (t: Tab) => (!counts ? undefined : t === "all" ? counts.open + counts.in_progress + counts.fixed : counts[t]);
+  const count = (t: Tab) => (!counts ? undefined : t === "archived" ? (tab === "archived" ? items.length : data?.archived_count)
+    : tab === "archived" ? undefined : t === "all" ? counts.open + counts.in_progress + counts.fixed : counts[t]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -42,9 +44,9 @@ export default function Tickets() {
               ))}
             </View>
             <View style={[s.row, { flexWrap: "wrap", marginBottom: 16 }]}>
-              {(["open", "in_progress", "fixed", "all"] as Tab[]).map((t) => {
+              {(["open", "in_progress", "fixed", "all", "archived"] as Tab[]).map((t) => {
                 const n = count(t);
-                const label = t === "all" ? "All" : STATUS_LABEL[t];
+                const label = t === "all" ? "All" : t === "archived" ? "Archived" : STATUS_LABEL[t];
                 return (
                   <Chip key={t} tone="brand" active={tab === t} onPress={() => setTab(t)}
                     label={n != null ? `${label} · ${n}` : label} />
@@ -55,7 +57,7 @@ export default function Tickets() {
           </View>
         }
         ListEmptyComponent={data ? (
-          <Empty icon="ticket-outline" text={scope === "mine" ? "Nothing of yours here" : "No tickets here"}
+          <Empty icon="ticket-outline" text={tab === "archived" ? "No archived tickets" : scope === "mine" ? "Nothing of yours here" : "No tickets here"}
             hint="Tap New ticket and say what is wrong or what you need - in English or Tamil." />
         ) : null}
         renderItem={({ item: i }) => (

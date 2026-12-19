@@ -53,6 +53,16 @@ its failure already filled in.
 (Fixed -> Open or In Progress, In Progress -> Open) needs a reason, for example "still happening
 on JOB-1A2B3C". Pressing In Progress on an item nobody is assigned to assigns it to you.
 
+## Archived tickets
+Fixed tickets do not stay in the lists for ever. A Fixed ticket moves to **Archived** 7 days after it
+was fixed (the customer can still say "still wrong" in that week), or straight away when someone
+presses **Archive now** on its page. **Archived tickets** has its own menu item on the website
+(Production Support, also for developers) and an **Archived** chip on the phone. On an archived
+ticket, **Bring back to Fixed** puts it back in Fixed for another 7 days. Moving it back to Open or
+In Progress, or a comment from the customer, also takes it out of the archive. Customers see their
+archived tickets under Help > Archived but cannot archive. The number of days is
+`ARCHIVE_AFTER_DAYS` in the ticket model.
+
 ## The list and an item
 - The list opens on **My tickets** - assigned to you **or** raised by you - with **All tickets**
   next to it (web and phone). Inside each: **Open / In Progress / Fixed / All** with counts.

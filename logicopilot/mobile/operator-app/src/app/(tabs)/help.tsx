@@ -1,5 +1,6 @@
 // Help: your company's tickets to Axiora's support team - Open / In Progress / Fixed - and
 // "New ticket" (speak or type; photos). Everyone in the company sees the company's tickets.
+// Archived: Fixed tickets a week after they were fixed (or archived by our team) - kept out of Fixed.
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -8,13 +9,18 @@ import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE, type HelpList, type TicketStat
 import { Button, Card, Chip, Empty, ErrorLine, IconBox, agoIso, s, useColors } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
-const TABS: TicketStatus[] = ["open", "in_progress", "fixed"];
+type Tab = TicketStatus | "archived";
+const TABS: Tab[] = ["open", "in_progress", "fixed", "archived"];
 
 export default function HelpScreen() {
   const c = useColors();
-  const [tab, setTab] = useState<TicketStatus>("open");
+  const [tab, setTab] = useState<Tab>("open");
   const [mine, setMine] = useState(false);
-  const { data, error, refreshing, reload } = useLoad<HelpList>(`/customer/tickets?status=${tab}${mine ? "&mine=true" : ""}`);
+  const { data, error, refreshing, reload } = useLoad<HelpList>(
+    `/customer/tickets?${tab === "archived" ? "archived=true" : `status=${tab}`}${mine ? "&mine=true" : ""}`);
+  const count = (t: Tab) => (!data ? "" : t === "archived"
+    ? (tab === "archived" ? ` ${data.items.length}` : ` ${data.archived_count ?? 0}`)
+    : tab === "archived" ? "" : ` ${data.counts[t] ?? 0}`);
 
   return (
     <View style={{ flex: 1 }}>
@@ -28,7 +34,7 @@ export default function HelpScreen() {
         <View style={[s.row, { flexWrap: "wrap", marginBottom: 8 }]}>
           {TABS.map((t) => (
             <Chip key={t} tone="brand" active={tab === t} onPress={() => setTab(t)}
-              label={`${TICKET_STATUS_LABEL[t]}${data ? ` ${data.counts[t] ?? 0}` : ""}`} />
+              label={`${t === "archived" ? "Archived" : TICKET_STATUS_LABEL[t]}${count(t)}`} />
           ))}
         </View>
         <View style={[s.row, { marginBottom: 12 }]}>
@@ -38,7 +44,8 @@ export default function HelpScreen() {
 
         <ErrorLine text={error} />
         {data && data.items.length === 0 && (
-          <Empty text={tab === "fixed" ? "Nothing fixed yet." : "No tickets here. Press New ticket to tell us about a problem."} />
+          <Empty text={tab === "archived" ? "Nothing archived yet. Fixed tickets move here after a week."
+            : tab === "fixed" ? "Nothing fixed in the last week." : "No tickets here. Press New ticket to tell us about a problem."} />
         )}
         {data?.items.map((t) => (
           <Pressable key={t.id} onPress={() => router.push(`/help/${t.id}`)}>

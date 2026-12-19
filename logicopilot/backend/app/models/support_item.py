@@ -48,6 +48,9 @@ class SupportItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Raised by the customer's own login (Cargora AI app, Help tab - 2026-12-19). The customer sees
     # only these tickets of their own company, and on them only our replies (notes to_customer).
     from_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # Archive (20 Dec 2026): pressed Archive on a Fixed ticket. A Fixed ticket also counts as archived
+    # once fixed_at is ARCHIVE_AFTER_DAYS old (archived_condition). Moving it back clears this.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SupportItemNote(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -85,3 +88,30 @@ class SupportItemFile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     user_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     user_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+# A Fixed ticket stays in the Fixed list this long (the customer can still say "still wrong"), then
+# moves to Archived by itself (20 Dec 2026).
+ARCHIVE_AFTER_DAYS = 7
+
+
+def archived_condition(now=None):
+    """SQL condition: the ticket is archived - Fixed AND (Archive pressed OR fixed long enough ago)."""
+    from datetime import timedelta, timezone as tz
+
+    from sqlalchemy import and_, or_
+
+    cutoff = (now or datetime.now(tz.utc)) - timedelta(days=ARCHIVE_AFTER_DAYS)
+    return and_(SupportItem.status == "fixed",
+                or_(SupportItem.archived_at.isnot(None), SupportItem.fixed_at.is_(None), SupportItem.fixed_at < cutoff))
+
+
+def is_archived(item, now=None) -> bool:
+    from datetime import timedelta, timezone as tz
+
+    if item.status != "fixed":
+        return False
+    if item.archived_at is not None or item.fixed_at is None:
+        return True
+    fixed = item.fixed_at if item.fixed_at.tzinfo else item.fixed_at.replace(tzinfo=tz.utc)
+    return fixed < (now or datetime.now(tz.utc)) - timedelta(days=ARCHIVE_AFTER_DAYS)

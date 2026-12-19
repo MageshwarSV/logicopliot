@@ -22,7 +22,7 @@ import {
   CheckBadgeIcon, DownloadIcon, PrinterIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
+import { Archive, ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 import { pollWhileVisible } from "../utils/visiblePoll";
@@ -790,6 +790,7 @@ export function AppShell({
                 {[
                   { to: "/support/jobs", label: "Jobs", Icon: BriefcaseIcon },
                   { to: "/support/items", label: "Tickets", Icon: ClipboardList },
+                  { to: "/support/items/archived", label: "Archived tickets", Icon: Archive },
                   { to: "/support/reports", label: "Reports", Icon: ChartBarIcon },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>
@@ -808,6 +809,10 @@ export function AppShell({
                 <Link to="/support/items" className={navClass("/support/items")}>
                   <ClipboardList className="h-4 w-4 shrink-0" />
                   Tickets
+                </Link>
+                <Link to="/support/items/archived" className={navClass("/support/items/archived")}>
+                  <Archive className="h-4 w-4 shrink-0" />
+                  Archived tickets
                 </Link>
               </div>
             </div>
