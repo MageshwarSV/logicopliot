@@ -217,3 +217,76 @@ export interface RuleApproveResult {
 export async function approveRule(id: string, forwardWaiting: boolean): Promise<RuleApproveResult> {
   return (await apiClient.post<RuleApproveResult>(`/mail-intake/rules/${id}/approve`, { forward_waiting: forwardWaiting })).data;
 }
+
+// ------------------------------------------------------------------ Gap check (ERP jobs vs Cargora jobs)
+
+export type GapReason = "no_number" | "not_in_mailbox" | "skipped" | "watch" | "waiting" | "repeat" | "error"
+  | "forwarded_no_job" | "forwarded_late";
+
+export interface GapMail {
+  log_id: string; source_id: string; source_email: string; decision: IntakeLog["decision"]; rule_name: string;
+  reason: string; subject: string; sender: string; at: string | null; destination_email: string;
+}
+
+export interface GapRow {
+  erp_job_no: string; job_date: string | null; branch: string; party_name: string; customer: string;
+  hawb: string; mawb: string; pending_for: string;
+  in_cargora: boolean; matched_by: "" | "job_no" | "hawb" | "mail";
+  job: { id: string; reference: string; status: string } | null;
+  /** Why it is not in Cargora ("" when it is). */
+  reason: "" | GapReason;
+  /** The number the mail was found by. */
+  found_by: "" | "hawb" | "mawb";
+  mail: GapMail | null;
+  mails_found?: number;
+  /** For a forwarded mail with no job: what the email puller decided. */
+  puller: { verdict: string; note: string } | null;
+}
+
+export interface GapTotals {
+  erp: number; in_cargora: number; missing: number; erp_with_hawb: number;
+  matched_by: Record<string, number>; reasons: Record<string, number>;
+  by_importer: { name: string; erp: number; cargora: number; missing: number }[];
+  by_day: { day: string; erp: number; cargora: number; missing: number }[];
+  mailboxes?: string[]; mails_read?: number;
+}
+
+export interface GapRun {
+  id: string; tenant_id: string; shipment_type: string; branch: string; date_from: string; date_to: string;
+  source_ids: string[]; run_by: string; created_at: string | null; totals: GapTotals; rows?: GapRow[];
+}
+
+export interface GapOptions {
+  shipment_types: string[]; branches: string[]; latest_job_date: string | null; register_read_at: string | null;
+  hawb_last_7_days: { shipment_type: string; jobs: number; with_hawb: number }[];
+  mailboxes: { id: string; email: string; name: string; shipment_type: string | null; mode: IntakeMode }[];
+}
+
+export async function gapOptions(tenantId: string): Promise<GapOptions> {
+  return (await apiClient.get<GapOptions>("/mail-intake/gap-check/options", { params: { tenant_id: tenantId } })).data;
+}
+
+export async function runGapCheck(body: { tenant_id: string; shipment_type: string; date_from: string; date_to: string;
+  branch?: string; source_ids?: string[] }): Promise<GapRun> {
+  return (await apiClient.post<GapRun>("/mail-intake/gap-check", body)).data;
+}
+
+export async function gapRuns(tenantId: string): Promise<GapRun[]> {
+  return (await apiClient.get<GapRun[]>("/mail-intake/gap-check/runs", { params: { tenant_id: tenantId } })).data;
+}
+
+export async function gapRun(id: string): Promise<GapRun> {
+  return (await apiClient.get<GapRun>(`/mail-intake/gap-check/runs/${id}`)).data;
+}
+
+/** Forward now one mail the rules did not forward, into one of the customer's Cargora mailboxes. */
+export async function forwardNow(logId: string, destinationMailboxId: string): Promise<{ forwarded: number; destination_email: string }> {
+  return (await apiClient.post(`/mail-intake/log/${logId}/forward`, { destination_mailbox_id: destinationMailboxId })).data;
+}
+
+export interface SuggestedRule { source_id: string; subject: string; sender: string; name: string;
+  senders_allowed: string[]; must_contain: string[] }
+
+export async function suggestRule(logId: string): Promise<SuggestedRule> {
+  return (await apiClient.get<SuggestedRule>(`/mail-intake/log/${logId}/suggest-rule`)).data;
+}

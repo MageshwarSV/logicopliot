@@ -10,10 +10,12 @@ connected mailboxes (e.g. cargora.airimport@...), where the email puller makes t
   MailIntakeRule    which mails go where: must contain all / any of / never if / senders, for one
                     customer and one destination mailbox. First matching rule (by priority) wins.
   MailIntakeLog     every mail looked at: forwarded, would forward (watch), skipped or error - and why.
+  MailGapRun        one Gap check: the customer's ERP jobs of some days against Cargora's jobs (job number,
+                    then house bill), and for each job Cargora does not have, the mail and why it was missed.
 """
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.modes import MODES
@@ -132,3 +134,23 @@ class MailIntakeLog(Base, UUIDPrimaryKeyMixin):
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     destination_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class MailGapRun(Base, UUIDPrimaryKeyMixin):
+    """One Gap check (Super Admin > Mail Intake > Gap check, app/core/mail_gap_check.py): the customer's ERP
+    jobs of one shipment type and some days (the ERP job register) against Cargora's jobs, and for each job
+    Cargora does not have, the mail in the customer's mailboxes that named its HAWB / MAWB and why it was not
+    made into a job. Kept so checks can be compared over time; `rows` holds one entry per ERP job."""
+    __tablename__ = "mail_gap_runs"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    shipment_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    branch: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
+    date_from: Mapped[date] = mapped_column(Date, nullable=False)
+    date_to: Mapped[date] = mapped_column(Date, nullable=False)
+    # the customer mailboxes looked in (MailIntakeSource ids); empty = every mailbox of the customer
+    source_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    run_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    totals: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    rows: Mapped[list] = mapped_column(JSON, nullable=False, default=list)

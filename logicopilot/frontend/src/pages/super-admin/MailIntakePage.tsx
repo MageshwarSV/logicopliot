@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
   ExternalLink, Save, ScrollText, Search, Send, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert, Layers,
@@ -20,6 +20,7 @@ import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as api from "../../api/mailIntake";
 import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
+import { MailGapCheck } from "./MailGapCheck";
 
 /** Super Admin > Mail intake: a customer's own mailbox (e.g. airimport@...) is read on its own interval and
  *  each mail matching a rule is copied, unchanged, into one of Cargora's mailboxes - no forwarding by hand.
@@ -165,6 +166,10 @@ export function MailIntakePage() {
   const [approval, setApproval] = useState<api.IntakeApproval | null>(null);
   // per waiting rule: also forward the mails it held while it waited (default yes)
   const [forwardHeld, setForwardHeld] = useState<Record<string, boolean>>({});
+  // the list page: the mailboxes, or the Gap check (ERP jobs vs Cargora jobs)
+  const [listTab, setListTab] = useState("mailboxes");
+  // ?suggest=<log id> (from the Gap check): open the rule form filled in from that mail
+  const [params, setParams] = useSearchParams();
   // the Pulling Schedule being edited (saved with Save changes)
   const [startEdit, setStartEdit] = useState("");
   const [everyEdit, setEveryEdit] = useState("0");
@@ -220,6 +225,21 @@ export function MailIntakePage() {
     if (!selectedId) { setRules([]); setLog([]); return; }
     api.listRules(selectedId).then(setRules).catch((e) => setError(errText(e)));
   }, [selectedId]);
+
+  useEffect(() => {
+    const logId = params.get("suggest");
+    if (!logId || !selected || !destinations.length) return;
+    setParams({}, { replace: true });
+    api.suggestRule(logId).then((sug) => {
+      if (sug.source_id !== selected.id) return;
+      setTab("filters");
+      setRuleEditId(null);
+      setRuleForm({ ...EMPTY_RULE, destination_mailbox_id: tenantDestinations[0]?.id ?? "", name: sug.name,
+        senders_allowed: sug.senders_allowed.join(", "), must_contain: sug.must_contain.join(", ") });
+      setRuleOpen(true);
+      setNotice(`Rule suggested from "${sug.subject}" (${sug.sender}). Check the words, run Email Preview after saving, then approve it.`);
+    }).catch((e) => setError(errText(e)));
+  }, [params, selected?.id, destinations.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the schedule boxes follow the selected mailbox
   useEffect(() => {
@@ -486,6 +506,17 @@ export function MailIntakePage() {
       {notice && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{notice}</p>}
 
       {!isDetail && (
+        <Tabs value={listTab} onChange={setListTab}
+          items={[{ key: "mailboxes", label: "Mailboxes", icon: <Inbox className="h-4 w-4" /> },
+            { key: "gap", label: "Gap check", icon: <Search className="h-4 w-4" /> }]} />
+      )}
+
+      {!isDetail && listTab === "gap" && (
+        <MailGapCheck tenants={tenants} destinations={destinations}
+          initialTenantId={tenantId || (tenants.find((x) => x.name.toLowerCase().startsWith("4s"))?.id ?? tenants[0]?.id ?? "")} />
+      )}
+
+      {!isDetail && listTab === "mailboxes" && (
         <Card className="p-5">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-wrap items-end gap-3">
