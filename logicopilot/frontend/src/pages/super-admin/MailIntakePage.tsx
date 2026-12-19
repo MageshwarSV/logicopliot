@@ -3,7 +3,7 @@ import axios from "axios";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
-  ExternalLink, Save, ScrollText, Search, Send, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert, Layers,
+  ExternalLink, Lightbulb, Save, ScanSearch, ScrollText, Search, Send, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert, Layers,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -37,6 +37,17 @@ const DECISION_LABEL: Record<string, string> = { forwarded: "Forwarded", watch: 
 const RULE_TONE: Record<api.RuleApproval, Tone> = { approved: "emerald", new: "amber", changed: "amber", off: "slate" };
 const RULE_LABEL: Record<api.RuleApproval, string> = { approved: "Approved", new: "New - waiting for approval",
   changed: "Edited - waiting for approval", off: "Off" };
+// the shipment check's marks on a log row
+const FLAG_LABEL: Record<string, string> = { same_number: "Shipment already in Cargora", would_hold: "Shipment check would hold",
+  new_number: "Possible missed pre-alert" };
+const FLAG_TONE: Record<string, Tone> = { same_number: "violet", would_hold: "amber", new_number: "rose" };
+const SHIPMENT_CHECK: { key: api.ShipmentCheck; title: string; text: string }[] = [
+  { key: "off", title: "Off", text: "Mails are decided by the rules only" },
+  { key: "watch", title: "Watch", text: "Notes the mails it would hold and flags possible missed pre-alerts - changes nothing" },
+  { key: "on", title: "On", text: "Holds a mail naming an AWB / HAWB Cargora already has, and flags possible missed pre-alerts" },
+];
+// what Forward now may send from the log: a mail the rules did not forward
+const LATE = ["skipped", "watch", "waiting", "repeat", "error"];
 const isWaiting = (r: api.IntakeRule) => r.approval === "new" || r.approval === "changed";
 /** The rule as its approved copy reads, to show next to the edit. */
 function approvedCopy(r: api.IntakeRule): api.IntakeRule | null {
@@ -170,6 +181,9 @@ export function MailIntakePage() {
   const [listTab, setListTab] = useState("mailboxes");
   // ?suggest=<log id> (from the Gap check): open the rule form filled in from that mail
   const [params, setParams] = useSearchParams();
+  // Forward now from the log
+  const [fwdLog, setFwdLog] = useState<api.IntakeLog | null>(null);
+  const [fwdBox, setFwdBox] = useState("");
   // the Pulling Schedule being edited (saved with Save changes)
   const [startEdit, setStartEdit] = useState("");
   const [everyEdit, setEveryEdit] = useState("0");
@@ -230,6 +244,12 @@ export function MailIntakePage() {
     const logId = params.get("suggest");
     if (!logId || !selected || !destinations.length) return;
     setParams({}, { replace: true });
+    suggestFrom(logId);
+  }, [params, selected?.id, destinations.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Open the rule form filled in from one logged mail (sender's domain, first subject words). */
+  function suggestFrom(logId: string) {
+    if (!selected) return;
     api.suggestRule(logId).then((sug) => {
       if (sug.source_id !== selected.id) return;
       setTab("filters");
@@ -239,7 +259,7 @@ export function MailIntakePage() {
       setRuleOpen(true);
       setNotice(`Rule suggested from "${sug.subject}" (${sug.sender}). Check the words, run Email Preview after saving, then approve it.`);
     }).catch((e) => setError(errText(e)));
-  }, [params, selected?.id, destinations.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   // the schedule boxes follow the selected mailbox
   useEffect(() => {
@@ -250,7 +270,8 @@ export function MailIntakePage() {
 
   useEffect(() => {
     if (!selectedId || tab !== "log") return;
-    api.listLog(selectedId, logFilter, logQuery, periodRange(logPeriod)).then(setLog).catch((e) => setError(errText(e)));
+    const flag = logFilter.startsWith("flag:") ? logFilter.slice(5) : "";
+    api.listLog(selectedId, flag ? "" : logFilter, logQuery, periodRange(logPeriod), flag).then(setLog).catch((e) => setError(errText(e)));
   }, [selectedId, tab, logFilter, logQuery, logPeriod]);
 
   useEffect(() => {
@@ -394,7 +415,10 @@ export function MailIntakePage() {
     { header: "Rules", render: (s) => s.rules ? <Pill tone="brand"><Layers className="h-3.5 w-3.5" /> {s.rules}</Pill> : <span className="text-slate-400">—</span> },
     { header: "Last 24 h", render: (s) => (
       <span className="flex items-center gap-2 whitespace-nowrap text-slate-700"><Mail className="h-4 w-4 text-slate-400" />
-        {s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`}</span>) },
+        <span className="flex flex-col">
+          <span>{s.mode === "on" ? `${s.forwarded_today} forwarded` : `${s.watch_today} would forward`}</span>
+          {!!s.possible_misses_today && <span className="text-xs text-rose-600">{s.possible_misses_today} possible missed pre-alert{s.possible_misses_today === 1 ? "" : "s"}</span>}
+        </span></span>) },
     { header: "Checks", render: (s) => (
       <span className="flex items-start gap-2 whitespace-nowrap text-sm">
         <RefreshCw className="mt-0.5 h-4 w-4 text-brand-600" />
@@ -413,10 +437,21 @@ export function MailIntakePage() {
   const logColumns: Column<api.IntakeLog>[] = [
     { header: "Sl No", render: (l) => <span className="text-slate-500">{logSlNo.get(l.id)}</span> },
     { header: "When", render: (l) => <span className="whitespace-nowrap text-slate-600">{when(l.created_at)}</span> },
-    { header: "Result", render: (l) => <Pill tone={DECISION_TONE[l.decision]}>{DECISION_LABEL[l.decision]}</Pill> },
+    { header: "Result", render: (l) => (
+      <span className="flex flex-col items-start gap-1">
+        <Pill tone={DECISION_TONE[l.decision]}>{DECISION_LABEL[l.decision]}</Pill>
+        {l.flag && <Pill tone={FLAG_TONE[l.flag]}>{FLAG_LABEL[l.flag]}</Pill>}
+      </span>) },
     { header: "From", render: (l) => <span className="text-slate-600">{l.sender}</span> },
     { header: "Subject", render: (l) => <span className="text-ink">{l.subject}</span> },
     { header: "Why", render: (l) => <span className="text-slate-600">{l.rule_name ? `${l.rule_name}: ` : ""}{l.reason}</span> },
+    { header: "", render: (l) => LATE.includes(l.decision) ? (
+      <div className="flex justify-end gap-1">
+        <Button size="sm" variant="secondary" onClick={() => { setFwdBox(tenantDestinations[0]?.id ?? ""); setFwdLog(l); }}>
+          <Send className="h-4 w-4" /> Forward now</Button>
+        {l.decision === "skipped" && (
+          <Button size="sm" variant="ghost" onClick={() => suggestFrom(l.id)}><Lightbulb className="h-4 w-4" /> Suggest rule</Button>)}
+      </div>) : null },
   ];
 
   const test = selected?.last_test;
@@ -657,6 +692,19 @@ export function MailIntakePage() {
                   </div>
                 </Block>
 
+                <Block title="Shipment check" icon={<ScanSearch />}>
+                  <p className="mb-3 text-sm text-slate-600">Compares the AWB / HAWB numbers in each mail's subject with the customer's
+                    Cargora jobs and forwarded mails of the last 30 days. A mail naming a shipment Cargora already has is a reminder or a
+                    second copy; a skipped mail from outside naming a new shipment is flagged as a possible missed pre-alert (Log tab).</p>
+                  <div className="flex flex-col gap-3 md:flex-row">
+                    {SHIPMENT_CHECK.map((o) => (
+                      <ModeCard key={o.key} active={(selected.shipment_check ?? "off") === o.key} title={o.title} text={o.text}
+                        disabled={busy === "shipcheck"} onClick={() => (selected.shipment_check ?? "off") !== o.key && run("shipcheck", async () => {
+                          await api.updateSource(selected.id, { shipment_check: o.key }); await loadSources();
+                          setNotice(`Shipment check ${o.title} - from the next check.`); })} />))}
+                  </div>
+                </Block>
+
                 <Block title="Re-check from a time" icon={<RotateCcw />}>
                   <div className="flex flex-wrap items-end gap-3">
                     <div className="min-w-[14rem]">
@@ -855,6 +903,7 @@ export function MailIntakePage() {
                 <div className="flex flex-wrap items-end gap-3">
                   <Tabs value={logFilter} onChange={setLogFilter}
                     items={[{ key: "", label: "All" }, { key: "forwarded", label: "Forwarded" }, { key: "watch", label: "Would forward" },
+                      { key: "flag:new_number", label: "Possible missed pre-alerts" },
                       { key: "waiting", label: "Waiting for approval" }, { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
                   <div className="w-64"><Input label="Search subject or sender" value={logQuery} onChange={(e) => setLogQuery(e.target.value)} /></div>
                 </div>
@@ -868,6 +917,32 @@ export function MailIntakePage() {
             text="It may have been removed. Go back to the Mail Intake list." /></Card>
         ))}
       </div>
+
+      <Modal open={!!fwdLog} onClose={() => setFwdLog(null)} title="Forward now" maxWidth="max-w-lg">
+        {fwdLog && selected && (
+          <div className="flex flex-col gap-4">
+            <div className="rounded-lg bg-slate-50 p-3 text-sm">
+              <p className="text-ink">{fwdLog.subject}</p>
+              <p className="text-xs text-slate-500">{fwdLog.sender} · {when(fwdLog.created_at)}</p>
+            </div>
+            <Select label="Forward to (Cargora mailbox)" value={fwdBox} onChange={(e) => setFwdBox(e.target.value)}>
+              {tenantDestinations.map((d) => <option key={d.id} value={d.id}>{d.email}{d.shipment_type ? ` (${d.shipment_type})` : ""}</option>)}
+            </Select>
+            <p className="text-sm text-slate-600">The mail is copied unchanged, once, and the email puller makes the job as for any
+              forwarded mail. Cargora's duplicate check still holds it if a job already has its HAWB.</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setFwdLog(null)}>Cancel</Button>
+              <Button isLoading={busy === "fwd"} disabled={!fwdBox} onClick={() => run("fwd", async () => {
+                const res = await api.forwardNow(fwdLog.id, fwdBox);
+                setFwdLog(null);
+                const flag = logFilter.startsWith("flag:") ? logFilter.slice(5) : "";
+                setLog(await api.listLog(selected.id, flag ? "" : logFilter, logQuery, periodRange(logPeriod), flag));
+                setNotice(`Forwarded to ${res.destination_email} - the job is made at the email puller's next read.`);
+              })}><Send className="h-4 w-4" /> Forward now</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add mail intake" maxWidth="max-w-2xl">
         <form className="flex flex-col gap-4" onSubmit={handleAdd}>

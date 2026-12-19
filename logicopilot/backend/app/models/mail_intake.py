@@ -54,6 +54,9 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     shipment_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # watch: decide and log, copy nothing (every new rule starts here) / on: copy / paused: not read
     mode: Mapped[str] = mapped_column(String(10), nullable=False, default="watch")
+    # Shipment check (app/core/shipment_check.py): off / watch / on. On holds a mail naming an AWB / HAWB Cargora
+    # already has; Watch only logs it. Both flag a skipped mail naming a number Cargora has never seen.
+    shipment_check: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
     # Where reading got to: the IMAP UID of the last mail looked at, and the folder's UIDVALIDITY
     # (if that changes the UIDs mean something else, so reading starts again from the newest mail).
     last_uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -131,6 +134,8 @@ class MailIntakeLog(Base, UUIDPrimaryKeyMixin):
     # forwarded / watch (would forward - the mailbox is in Watch only) / waiting (would forward, but only by a
     # rule, or a rule edit, not approved yet - approving it can forward these) / repeat / skipped / error
     decision: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    # shipment check: same_number (held), would_hold (Watch), new_number (skipped, possible missed pre-alert)
+    flag: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     destination_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)

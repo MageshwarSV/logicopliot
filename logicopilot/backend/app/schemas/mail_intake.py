@@ -38,6 +38,8 @@ class IntakeSourceOut(BaseModel):
     approval: str = "none"           # approved | waiting | none (app/core/mail_intake.approval_state)
     rules_waiting: int = 0           # active rules new or edited and not approved yet
     waiting_mails: int = 0           # mails those rules would have forwarded (approving them can forward these)
+    shipment_check: str = "off"      # off / watch / on (app/core/shipment_check.py)
+    possible_misses_today: int = 0   # skipped mails of the last 24 h naming a number Cargora has not seen
     last_forward_at: datetime | None
     last_error: str | None
     last_test: dict | None = None
@@ -87,6 +89,7 @@ class IntakeSourceUpdate(BaseModel):
     check_every_minutes: int | None = None   # one of CHECK_EVERY_CHOICES; 0 = back to the server's default
     start_from: datetime | None = None       # read from this moment (again); send null-like via clear_start
     clear_start: bool = False                # true = no start time (from the next check on)
+    shipment_check: str | None = None        # off / watch / on
     shipment_type: str | None = None         # change it (the active rules must already fit the new type)
 
     @field_validator("shipment_type")
@@ -101,6 +104,15 @@ class IntakeSourceUpdate(BaseModel):
 
         if v is not None and v != 0 and v not in CHECK_EVERY_CHOICES:
             raise ValueError(f"check every must be one of {CHECK_EVERY_CHOICES} minutes")
+        return v
+
+    @field_validator("shipment_check")
+    @classmethod
+    def _shipment_check(cls, v):
+        from app.core.shipment_check import MODES
+
+        if v is not None and v not in MODES:
+            raise ValueError(f"shipment_check must be one of {MODES}")
         return v
 
     @field_validator("mode")
@@ -213,5 +225,6 @@ class IntakeLogOut(BaseModel):
     rule_name: str
     decision: str
     reason: str
+    flag: str = ""                   # shipment check: same_number / would_hold / new_number
     destination_email: str
     created_at: datetime
