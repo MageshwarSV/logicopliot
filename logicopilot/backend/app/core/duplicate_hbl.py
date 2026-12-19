@@ -115,7 +115,7 @@ def _jobs_with(db: Session, tenant_id: str, bills: set[str], *, exclude_job_id: 
 
 def job_for_subject(db: Session, tenant_id: str | None, subject: str | None):
     """(the earliest recent job of this customer whose HBL is named in the subject, that HBL), or (None, None)."""
-    return job_for_bills(db, tenant_id, subject_numbers(subject))
+    return job_for_bills(db, tenant_id, subject_numbers(subject), skip_empty=True)
 
 
 def job_for_split_shipment(db: Session, tenant_id: str | None, hawb: str | None, message_id: str | None):
@@ -140,8 +140,13 @@ def job_for_split_shipment(db: Session, tenant_id: str | None, hawb: str | None,
     return job_for_bills(db, tenant_id, {key}, exclude_job_ids=own)
 
 
-def job_for_bills(db: Session, tenant_id: str | None, bills: set[str], *, exclude_job_ids=()):
-    """(the earliest recent job of this customer carrying any of `bills`, that HBL), or (None, None)."""
+def job_for_bills(db: Session, tenant_id: str | None, bills: set[str], *, exclude_job_ids=(),
+                  skip_empty: bool = False):
+    """(the earliest recent job of this customer carrying any of `bills`, that HBL), or (None, None).
+
+    skip_empty: an untouched job holding no document but the waybill Cargora wrote from a mail's
+    text (see holds_no_documents) is not counted - a mail naming its number may be the real
+    pre-alert, with the invoice (19 Dec 2026: AWB 8733123722, 8033684584)."""
     from app.models.job import Job
 
     numbers = set(bills or ())
@@ -151,6 +156,10 @@ def job_for_bills(db: Session, tenant_id: str | None, bills: set[str], *, exclud
         found = _jobs_with(db, tenant_id, numbers)
         for job_id in exclude_job_ids or ():
             found.pop(job_id, None)
+        if skip_empty and found:
+            for o in db.query(Job).filter(Job.id.in_(list(found))).all():
+                if _untouched(o) and holds_no_documents(db, o.id):
+                    found.pop(o.id, None)
     except Exception:  # noqa: BLE001 - never stop the mail over this check
         logger.exception("house-bill subject check failed")
         db.rollback()
@@ -159,6 +168,42 @@ def job_for_bills(db: Session, tenant_id: str | None, bills: set[str], *, exclud
         return None, None
     job = (db.query(Job).filter(Job.id.in_(list(found))).order_by(Job.created_at.asc()).first())
     return (job, sorted(found[job.id])[0]) if job is not None else (None, None)
+
+
+# The file name of the Air Waybill Cargora writes from a pre-alert's own text
+# (prealert_shipments.awb_filename).
+_GENERATED_WAYBILL = re.compile(r"^AWB_[A-Za-z0-9]+\.pdf$")
+
+
+def holds_no_documents(db: Session, job_id: str) -> bool:
+    """True when the only document the job holds is the waybill Cargora wrote from a mail's text -
+    nothing that arrived with the mail. Such a job is never the original of a job that has them."""
+    from app.models.job import JobDocument
+
+    names = [n or "" for (n,) in db.query(JobDocument.original_name)
+             .filter(JobDocument.job_id == job_id, JobDocument.page_count > 0).all()]
+    return bool(names) and all(_GENERATED_WAYBILL.match(n) for n in names)
+
+
+def _has_mail_documents(db: Session, job_id: str) -> bool:
+    """The job holds at least one document that arrived with its mail (not a generated waybill)."""
+    from app.models.job import JobDocument
+
+    return any(not _GENERATED_WAYBILL.match(n or "") for (n,) in db.query(JobDocument.original_name)
+               .filter(JobDocument.job_id == job_id, JobDocument.page_count > 0).all())
+
+
+def _hold_as_duplicates(db: Session, held: list, original, found: dict) -> None:
+    """Put `held` on hold as possible duplicates of `original` - Cargora's mistake, not billed."""
+    from app.core.billing import set_duplicate_pages
+
+    for o in held:
+        o.status = "possible_duplicate"
+        o.duplicate_of_job_id = original.id
+        set_duplicate_pages(db, o.id, True)
+        logger.info("job %s: held as a possible duplicate of %s (same house bill %s)",
+                    o.reference, original.reference, ", ".join(sorted(found[o.id])))
+    db.flush()                  # committed with the original's own result by the caller
 
 
 def _untouched(job) -> bool:
@@ -189,19 +234,21 @@ def same_house_bill(db: Session, job):
     others = db.query(Job).filter(Job.id.in_(list(found))).order_by(Job.created_at.asc()).all()
     created = job.created_at
     earlier = [o for o in others if created is None or o.created_at is None or o.created_at <= created]
+    if earlier and all(_untouched(o) and holds_no_documents(db, o.id) for o in earlier) \
+            and _has_mail_documents(db, job.id):
+        # Every earlier job holds only a waybill written from a mail's text (a reply, a charges
+        # notice) and nobody worked on it; this one brought the documents, so it is the shipment
+        # and the empty ones go on hold instead (19 Dec 2026: JOB-ABB4E0 held for JOB-EA4E34).
+        _hold_as_duplicates(db, earlier, job, found)
+        earlier = []
+        others = [o for o in others if o.status != "possible_duplicate"]
     if earlier:
         return earlier[0]
     later = others
+    if not later:
+        return None
     if all(_untouched(o) for o in later):
-        from app.core.billing import set_duplicate_pages
-
-        for o in later:
-            o.status = "possible_duplicate"
-            o.duplicate_of_job_id = job.id
-            set_duplicate_pages(db, o.id, True)     # Cargora's mistake: not billed
-            logger.info("job %s: held as a possible duplicate of %s (same house bill %s, read first)",
-                        o.reference, job.reference, ", ".join(sorted(found[o.id])))
-        db.flush()                  # committed with this job's own result by the caller
+        _hold_as_duplicates(db, later, job, found)
         return None
     return later[0]
 

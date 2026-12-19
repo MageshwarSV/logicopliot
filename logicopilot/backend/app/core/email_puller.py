@@ -1939,6 +1939,17 @@ def _file_prealert_awb(db: Session, group_id: str, job: Job, slots: dict, shipme
     return True
 
 
+def only_generated_waybill(filled: list[str], awb_generated: bool, *, resume: bool = False,
+                           split_child: bool = False) -> bool:
+    """True when the only document a new job would hold is the Air Waybill Cargora wrote from
+    the pre-alert's own text (_file_prealert_awb) - nothing the mail brought fits a slot.
+    Such a mail is not a pre-alert and makes no job (19 Dec 2026, see _process_one_message).
+
+    Not for a job resumed after its zip password (it is already the operator's job), nor for
+    one shipment of a split mail: the split's own record says that shipment exists."""
+    return awb_generated and not resume and not split_child and len(filled) <= 1
+
+
 def _exbond_hit(db: Session, ctx: dict | None, mail_email: str | None, subject: str,
                 msg: "email.message.Message | None" = None) -> str | None:
     """Why this mail is Ex-Bond - its subject, or (only when the subject decided nothing) an
@@ -3113,9 +3124,10 @@ def _process_one_message(
     # After classification on purpose: only now is it known whether a real waybill arrived.
     # Filed straight into the template's waybill slot (doc_type "BL"), so the extraction just
     # below reads it like any other document.
+    awb_generated = False
     if prealert_on:
         try:
-            _file_prealert_awb(db, group.id, job, slots, _prealert_shipment, filled, named)
+            awb_generated = _file_prealert_awb(db, group.id, job, slots, _prealert_shipment, filled, named)
         except Exception:  # noqa: BLE001 - the job simply has no waybill, as before
             logger.exception("could not generate the Air Waybill for email job %s", job.id)
             db.rollback()
@@ -3128,6 +3140,23 @@ def _process_one_message(
         except Exception:  # noqa: BLE001 - the job is read exactly as before
             logger.exception("could not keep the pre-alert row on email job %s", job.id)
             db.rollback()
+
+    if only_generated_waybill(filled, awb_generated, resume=resume_job is not None,
+                              split_child=awb_generated and bool(msg.get(_ps.SHIPMENT_HEADER))):
+        # Nothing the mail brought fits a document slot - the job would hold only the waybill
+        # Cargora wrote from the mail's own text. That is not a pre-alert: a reply in an old
+        # thread, or DHL's charges notice (…-CAN-CAN.pdf) sent with a pre-alert's subject.
+        # 19 Dec 2026: 27 such jobs sat in Ready for Review waiting for an invoice that never
+        # comes, and two of them held the real pre-alert back as a "possible duplicate".
+        # In 30 days not one waybill-only job was ever completed. No job; the mail is kept as
+        # "no documents", so a later reply that brings the documents still goes through
+        # (mail_intake.documents_but_no_job).
+        _discard_pre_created_job(db, job, unbill=True)
+        _record(db, mid, sender, subject, "no_documents",
+                "only the waybill written from the mail text - no invoice or other document attached",
+                group_id=group.id, evidence=who.get("evidence") or "")
+        return {"from": sender, "subject": subject, "matched": group.name,
+                "reason": "no shipment documents attached (only the mail text) - no job created"}
 
     if not filled:
         from app.models.job import UnclassifiedFile

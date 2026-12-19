@@ -322,3 +322,67 @@ def test_a_job_already_in_the_erp_is_never_entered_again(db_session):
     db_session.refresh(job)
     assert job.gk2_status == "failed" and "already there as MAA/AI/38302/26-27" in job.erp_reason
     assert classify(job.erp_reason) == "duplicate_shipment"
+
+
+# ---- a job holding only the waybill written from a mail's text (19 Dec 2026) --------------------
+
+def _doc(db, tenant, group, job, name):
+    td = db.query(TemplateDocument).filter_by(group_id=group.id).first()
+    if td is None:
+        td = TemplateDocument(tenant_id=tenant.id, group_id=group.id, name="Invoice", doc_type="Invoice")
+        db.add(td)
+        db.commit()
+    db.add(JobDocument(tenant_id=tenant.id, job_id=job.id, template_document_id=td.id,
+                       original_name=name, page_count=1, file_index=0))
+    db.commit()
+
+
+def test_a_real_pre_alert_is_not_held_for_an_earlier_waybill_only_job(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    empty = _job(db_session, t, g, "JOB-EA4E34", "8733123722", days_ago=0.01)
+    _doc(db_session, t, g, empty, "AWB_8733123722.pdf")
+    real = _job(db_session, t, g, "JOB-ABB4E0", "8733123722", status="extracting")
+    _doc(db_session, t, g, real, "8733123722.pdf")
+    _doc(db_session, t, g, real, "commercial invoice 4512736659.pdf")
+    assert same_house_bill(db_session, real) is None
+    db_session.refresh(empty)
+    assert empty.status == "possible_duplicate" and empty.duplicate_of_job_id == real.id
+
+
+def test_an_earlier_job_with_documents_or_worked_on_stays_the_original(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    orig = _job(db_session, t, g, "JOB-ORIG", "5563507305", days_ago=0.01)
+    _doc(db_session, t, g, orig, "invoice.pdf")
+    new = _job(db_session, t, g, "JOB-NEW", "5563507305", status="extracting")
+    _doc(db_session, t, g, new, "invoice copy.pdf")
+    assert same_house_bill(db_session, new).id == orig.id
+
+    worked = _job(db_session, t, g, "JOB-WORKED", "7417692715", days_ago=0.01,
+                  review_started_at=datetime.now(timezone.utc))
+    _doc(db_session, t, g, worked, "AWB_7417692715.pdf")
+    new2 = _job(db_session, t, g, "JOB-NEW2", "7417692715", status="extracting")
+    _doc(db_session, t, g, new2, "invoice.pdf")
+    assert same_house_bill(db_session, new2).id == worked.id
+
+
+def test_two_waybill_only_jobs_keep_the_old_rule(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    first = _job(db_session, t, g, "JOB-A", "1847114032", days_ago=0.01)
+    _doc(db_session, t, g, first, "AWB_1847114032.pdf")
+    second = _job(db_session, t, g, "JOB-B", "1847114032", status="extracting")
+    _doc(db_session, t, g, second, "AWB_1847114032.pdf")
+    assert same_house_bill(db_session, second).id == first.id
+
+
+def test_the_subject_check_skips_an_untouched_waybill_only_job(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    empty = _job(db_session, t, g, "JOB-EMPTY", "8033684584")
+    _doc(db_session, t, g, empty, "AWB_8033684584.pdf")
+    subject = "Today Landing - DHL AWB No - CARGO - 8033684584 - SALCOMP"
+    assert job_for_subject(db_session, t.id, subject) == (None, None)
+    _doc(db_session, t, g, empty, "8033684584-976-CAN-CAN.pdf")
+    assert job_for_subject(db_session, t.id, subject)[0].id == empty.id
