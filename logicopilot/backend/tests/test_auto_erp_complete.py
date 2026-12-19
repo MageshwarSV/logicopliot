@@ -125,3 +125,44 @@ def test_job_values_keep_a_persons_choice_and_valid_values(db_session):
     fill_job_values(db_session, job)
     got = {fv.row_index: fv.value for fv in db_session.query(JobFieldValue).filter(JobFieldValue.job_id == job.id)}
     assert got == {1: "BAG", 2: "SET", 3: "PCS"}
+
+
+INV_CFG = {"sheets": [{"sheet": "INVOICES", "scope": "invoice", "columns": [
+    {"header": "Invoice_No", "field": "Invoice No"}, {"header": "Invoice_Date", "field": "Invoice Date"}]}]}
+
+
+def _sets(*nos):
+    return {"__invoice_values__": [{"Invoice No": n, "Invoice Date": "15-Dec-2026"} for n in nos]}
+
+
+def test_an_invoice_without_a_number_goes_as_na(db_session):
+    # 19 Dec 2026: DHL Express invoices print no number; 4S keys "NA" by hand and the ERP takes it
+    _, _, job = _setup(db_session)
+    _v, r, notes = complete_for_erp(db_session, job, INV_CFG, {}, _sets(""))
+    assert r["__invoice_values__"][0]["Invoice No"] == "NA"
+    assert any(n.startswith("Invoice No = NA") and "no invoice number" in n for n in notes)
+
+
+def test_one_invoice_without_sets_also_goes_as_na(db_session):
+    _, _, job = _setup(db_session)
+    v, _r, _n = complete_for_erp(db_session, job, INV_CFG, {"Invoice No": "", "Invoice Date": "1-Dec-2026"}, {})
+    assert v["Invoice No"] == "NA"
+
+
+def test_a_numberless_set_beside_a_numbered_one_stays_empty(db_session):
+    # JOB-EE281A: the same invoice read twice - "NA" would send its value twice
+    _, _, job = _setup(db_session)
+    _v, r, notes = complete_for_erp(db_session, job, INV_CFG, {}, _sets("627657", ""))
+    assert [d["Invoice No"] for d in r["__invoice_values__"]] == ["627657", ""]
+    assert not any(n.startswith("Invoice No") for n in notes)
+
+
+def test_the_column_rule_sets_another_text_and_a_read_number_is_kept(db_session):
+    _, g, job = _setup(db_session)
+    g.excel_config = INV_CFG
+    g.erp_column_rules = {"INVOICES|Invoice_No": {"if_empty": "WITHOUT INVOICE"}}
+    db_session.commit()
+    _v, r, _n = complete_for_erp(db_session, job, INV_CFG, {}, _sets(""))
+    assert r["__invoice_values__"][0]["Invoice No"] == "WITHOUT INVOICE"
+    _v, r, _n = complete_for_erp(db_session, job, INV_CFG, {}, _sets("1303"))
+    assert r["__invoice_values__"][0]["Invoice No"] == "1303"

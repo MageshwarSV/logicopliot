@@ -93,3 +93,22 @@ def test_a_job_whose_packing_list_paired_normally_is_unchanged(db_session):
     values, rows = entry_values_and_rows(db_session, job)
     assert SET_VALUES_KEY not in rows
     assert values["Invoice No"] == "TW2026294-3"
+
+
+def test_two_awb_copies_with_a_whole_job_invoice_give_one_invoice_row(db_session):
+    # JOB-077C10 (19 Dec 2026): the DHL pre-alert AWB and the final AWB made sets 1 and 2, the invoice
+    # was read as a whole-job document - two INVOICES rows declared its 9,750 twice.
+    job, invoice, _packing = _setup(db_session)
+    awb = TemplateDocument(tenant_id=job.tenant_id, group_id=job.group_id, name="Air Waybill",
+                           doc_type="AWB", order_index=3)
+    db_session.add(awb)
+    db_session.flush()
+    _add(db_session, job, invoice, "Invoice No", None, "")
+    _add(db_session, job, invoice, "Product Value", None, "9750.00")
+    _add(db_session, job, awb, "Gross Wt", 1, "9.95")
+    _add(db_session, job, awb, "Gross Wt", 2, "9.9")
+    db_session.commit()
+
+    values, rows = entry_values_and_rows(db_session, job)
+    assert SET_VALUES_KEY not in rows
+    assert values["Product Value"] == "9750.00"

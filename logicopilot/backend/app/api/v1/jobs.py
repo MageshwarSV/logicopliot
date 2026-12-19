@@ -6255,10 +6255,15 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     # attached when the job really has several, so a single-invoice job produces exactly the
     # workbook it produced before this change.
     per_set: dict[int, dict[str, str]] = {}
+    # The invoice read as a whole-job document and no set holding one (JOB-077C10, 19 Dec 2026: a
+    # DHL pre-alert AWB and the final AWB made sets 1 and 2): the sets are not invoices, and must
+    # not each become an INVOICES row - that declared the one invoice's value twice.
+    _whole_job_invoice = not invoice_sets and any(
+        fv.row_index is None and not fv.set_index and _is_invoice_doc(fv) for fv in job_fvs)
     for fv in sorted(job_fvs, key=_priority):
         if fv.row_index is None and fv.set_index:
             # A set with no invoice in it is a stray packing list, not an invoice of its own.
-            if invoice_sets and fv.set_index not in invoice_sets:
+            if (invoice_sets and fv.set_index not in invoice_sets) or _whole_job_invoice:
                 continue
             d = per_set.setdefault(fv.set_index, {})
             v = fv.value or ""

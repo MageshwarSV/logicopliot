@@ -15,6 +15,11 @@ completed, for auto-submitted jobs only:
     5. the first choice.
   A column whose field has no list, but which Cargora marks required (ask the operator,
   required): "NA" for text, 0 for numbers.
+  An invoice-number column of an invoice that prints no number (DHL Express invoices, pro
+  formas - 19 Dec 2026, 6 jobs refused "Invoice No. #1 : This field is mandatory"): "NA", what
+  4S keys by hand for those (MAA/AI/35121, 35254, 35929, 38480 - all accepted by the ERP). The
+  column's ERP rule "if_empty" sets another text for a template. Only when NO invoice of the job
+  has a number: a numberless set beside a numbered one is usually the same invoice read twice.
 
 Nothing is written to the job's own values - the screen still shows what was read. Every
 value filled is returned so the job note can list it for 4S to correct in the ERP. Manual
@@ -173,6 +178,11 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
     cth_labels = tariff_labels(db, job)
     tariff_codes = active_codes(db) if cth_labels else frozenset()
     filled: dict[str, list] = {}           # label -> [(where, value, how)]
+    from app.core.erp_rules import effective_rules, rule_key
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    col_rules = effective_rules(group) if group is not None else {}
 
     def note(label, where, value, how):
         filled.setdefault(label, []).append((where, value, how))
@@ -247,14 +257,29 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
                         note(label, f"line {i + 1}", new, how)
                 rows[label] = seq
             elif plan["scope"] == "invoice" and _set_values(rows):
+                no_number = _no_invoice_number(col, label, col_rules.get(rule_key(plan.get("sheet"),
+                                                                                  col.get("header") or label)))
+                if any(not _empty(d.get(label)) for d in _set_values(rows)):
+                    # Another invoice of the job has its number: a set without one is more likely the
+                    # same invoice read twice (JOB-EE281A, 19 Dec 2026) - "NA" would send its value
+                    # twice, so it stays empty and the ERP stops the job as before.
+                    no_number = None
                 for n, d in enumerate(_set_values(rows), 1):
                     cur = d.get(label, values.get(label, ""))
-                    new, how = choose(label, cur, [])
+                    if no_number and _empty(cur):
+                        new, how = no_number, "no invoice number on the invoice - check it in the ERP"
+                    else:
+                        new, how = choose(label, cur, [])
                     if new is not None:
                         d[label] = new
                         note(label, f"invoice {n}", new, how)
             else:
-                new, how = choose(label, values.get(label, ""), [])
+                no_number = plan["scope"] == "invoice" and _no_invoice_number(
+                    col, label, col_rules.get(rule_key(plan.get("sheet"), col.get("header") or label)))
+                if no_number and _empty(values.get(label, "")):
+                    new, how = no_number, "no invoice number on the invoice - check it in the ERP"
+                else:
+                    new, how = choose(label, values.get(label, ""), [])
                 if new is not None:
                     values[label] = new
                     note(label, "", new, how)
@@ -270,6 +295,19 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
             parts.append(f"{v}{where}, {how}")
         notes.append(f"{name} = " + "; ".join(parts))
     return values, rows, notes
+
+
+_INVOICE_NO_NAMES = {"invoiceno", "invoicenumber", "invno", "invnumber"}
+
+
+def _no_invoice_number(col: dict, label: str, rule: dict | None) -> str | None:
+    """What an EMPTY invoice-number column of an invoice sheet is sent as - the column rule's
+    "if_empty", else "NA" - or None when the column is not an invoice number."""
+    names = {re.sub(r"[^a-z]", "", str(x or "").lower()) for x in (col.get("header"), label)}
+    if not names & _INVOICE_NO_NAMES:
+        return None
+    text = str((rule or {}).get("if_empty") or "").strip()
+    return text or "NA"
 
 
 def _is_quotation(label: str) -> bool:
