@@ -3151,7 +3151,9 @@ def _process_one_message(
         # In 30 days not one waybill-only job was ever completed. No job; the mail is kept as
         # "no documents", so a later reply that brings the documents still goes through
         # (mail_intake.documents_but_no_job).
-        _discard_pre_created_job(db, job, unbill=True)
+        # Its pages stay billed - they were read (owner's decision 20 Dec 2026), the same as a
+        # mail whose attachments fit no slot ("unrouted" below).
+        _discard_pre_created_job(db, job)
         _record(db, mid, sender, subject, "no_documents",
                 "only the waybill written from the mail text - no invoice or other document attached",
                 group_id=group.id, evidence=who.get("evidence") or "")
