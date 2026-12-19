@@ -114,6 +114,55 @@ def job_facts(db: Session, job) -> dict:
     return {"stream": stream, "branch": job_branch(db, job), "client": job_party(db, job, stream)}
 
 
+def facts_many(db: Session, jobs: list) -> dict[str, dict]:
+    """job_facts for many jobs in a few queries (the phone's job list, 19 Dec 2026: one query per job
+    made it take 5 s). Same answers as job_facts: stream from the template's mode, branch from the
+    ERP script's branch field (else the ERP job number), client from the importer / exporter labels."""
+    from sqlalchemy import func
+
+    from app.core.skill_party import EXPORT_LABELS, IMPORT_LABELS, party_from
+    from app.models.erp_script import ErpScript
+    from app.models.job import JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    if not jobs:
+        return {}
+    gids = {j.group_id for j in jobs if j.group_id}
+    modes = {g.id: (g.mode or "").strip() for g in db.query(TemplateGroup).filter(TemplateGroup.id.in_(gids)).all()} \
+        if gids else {}
+    scripts: dict[str, list] = {}
+    for t in {j.tenant_id for j in jobs}:
+        scripts[t] = db.query(ErpScript).filter(ErpScript.tenant_id == t, ErpScript.status == "ready").all()
+
+    def script_of(j):
+        return next((x for x in scripts.get(j.tenant_id, []) if j.group_id in (x.template_ids or [])), None)
+
+    branch_field = {j.id: (getattr(script_of(j), "branch_field", None) or "").strip() for j in jobs}
+    want = {x.lower() for x in IMPORT_LABELS + EXPORT_LABELS} | {f.lower() for f in branch_field.values() if f}
+    values: dict[str, dict[str, str]] = {}
+    ids = [j.id for j in jobs]
+    for i in range(0, len(ids), 500):
+        for jid, label, corrected, extracted in db.query(
+                JobFieldValue.job_id, JobFieldValue.label_name, JobFieldValue.corrected_value,
+                JobFieldValue.extracted_value).filter(
+                JobFieldValue.job_id.in_(ids[i:i + 500]), JobFieldValue.row_index.is_(None),
+                func.lower(JobFieldValue.label_name).in_(want)).all():
+            v = corrected if corrected is not None else extracted
+            values.setdefault(jid, {})[label] = v or ""      # the last one wins, as in skill_party.job_values
+    out = {}
+    for j in jobs:
+        stream = modes.get(j.group_id or "", "")
+        vals = values.get(j.id, {})
+        branch = (vals.get(branch_field[j.id]) or "").strip() if branch_field[j.id] else ""
+        if not branch:
+            cap = j.erp_captured if isinstance(j.erp_captured, dict) else {}
+            no = cap.get("ERP_Job_No")
+            no = str((no.get("value") if isinstance(no, dict) else no) or "")
+            branch = no.split("/", 1)[0].strip().upper() if "/" in no else ""
+        out[j.id] = {"stream": stream, "branch": branch, "client": party_from(vals, stream)}
+    return out
+
+
 def _open_today(db: Session, user_ids: list[str]) -> dict[str, int]:
     from sqlalchemy import func
 

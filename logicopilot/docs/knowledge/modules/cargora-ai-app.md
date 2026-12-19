@@ -71,13 +71,15 @@ Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to s
 - **Help** lists the company's tickets: **Open / In Progress / Fixed / Archived** with counts, and
   **Company / Raised by me**. A Fixed ticket moves to **Archived** a week after it was fixed (or
   sooner if our team archives it); a comment on it brings it back to Fixed. Anyone in the company can raise one and sees all of the company's.
-- **New ticket**: speak (English or Tamil - the choice is remembered) or type. The AI writes the
-  ticket in clear English, asks at most three short questions, and fills the card: problem or new
-  need, title, details, how urgent, job number, photos. Nothing is sent until **Send to support**.
+- **New ticket** is one tap (19 Dec 2026): tap the mic and speak (English or Tamil - the choice is
+  remembered), add photos if they help, press **Send**. The ticket is made at once - no questions,
+  no form. The AI writes the title and details in clear English from what was said, and picks the
+  type, how urgent and the job number. What was heard shows in a box and can be corrected or typed
+  instead. Photos alone are fine too ("Photo from the app"). If the AI is down the person's own words
+  become the ticket. Our team can change anything on our side.
 - The job can be given by any number the person has: Cargora's job number (JOB-1A2B3C), the ERP
   job number, or the job's BL / AWB or invoice number. It is checked only against the company's own
-  jobs. Open tickets of the same company that look the same are shown, so the person can add to one
-  instead.
+  jobs.
 - Every ticket in the list and on its own screen shows its job's **job number** (the ERP job number
   once it is in the ERP, with Cargora's own) and **BL / AWB number** in bold, like the Jobs cards - so
   the person can find the job in Jobs and see if it is fixed. A number that matches none of the
@@ -87,6 +89,12 @@ Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to s
 
 On our side the ticket appears in Production Support > Tickets marked **From customer** - see
 the Tickets page for the Reply to customer / Internal note buttons.
+
+## Fast screens
+Every screen shows the last copy it saved on the phone straight away and refreshes from the server
+behind it (pull down to refresh at once). The saved copies are cleared on Log out and when another
+person signs in on the phone. The Home / Jobs list on the server reads its jobs in a few bulk
+queries (19 Dec 2026: a manager's list went from about 20 seconds to about 1.5).
 
 ## Rules
 - Only the customer roles can use `/customer/tickets` (operator, manager, tenant admin); our

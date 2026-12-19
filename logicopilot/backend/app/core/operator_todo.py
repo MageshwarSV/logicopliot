@@ -68,16 +68,34 @@ def _bl_rank(low: str) -> int | None:
     return None
 
 
-def _row(db: Session, job, names: dict, facts: dict | None = None, me: str | None = None) -> dict:
-    from app.core.job_owner import job_facts
+def _values(db: Session, job_ids: list[str]) -> dict[str, list[tuple[str, str]]]:
+    """job_id -> [(label, value)] in the database's order (a label can be there twice), job-level
+    values only, in one query per 500 jobs."""
     from app.models.job import JobFieldValue
 
+    out: dict[str, dict[str, str]] = {}
+    for i in range(0, len(job_ids), 500):
+        for jid, label, corrected, extracted in db.query(
+                JobFieldValue.job_id, JobFieldValue.label_name, JobFieldValue.corrected_value,
+                JobFieldValue.extracted_value).filter(
+                JobFieldValue.job_id.in_(job_ids[i:i + 500]), JobFieldValue.row_index.is_(None)).all():
+            v = corrected if corrected is not None else extracted
+            out.setdefault(jid, []).append((label or "", v or ""))
+    return out
+
+
+def _row(db: Session, job, names: dict, facts: dict | None = None, me: str | None = None,
+         values: list[tuple[str, str]] | None = None) -> dict:
+    from app.core.job_owner import job_facts
+
     f = facts or job_facts(db, job)
+    if values is None:
+        values = _values(db, [job.id]).get(job.id, [])
     inv = ""
     bl: dict[int, tuple[str, str]] = {}
-    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all():
-        low = (fv.label_name or "").lower()
-        val = (fv.value or "").strip()
+    for label, raw in values:
+        low = (label or "").lower()
+        val = (raw or "").strip()
         if not val:
             continue
         if not inv and "invoice" in low and ("no" in low or "number" in low):
@@ -120,7 +138,25 @@ def _way(job) -> str:
     return "Read - waiting to go into the ERP"
 
 
+# Job columns the lists never read - big JSON / text, left in the database (19 Dec 2026: loading them
+# for ~2,500 jobs on every refresh was most of the phone's 5 s wait).
+_HEAVY = ("accepted_verifications", "edocket_state", "bond_state", "extracted_keyouted_data", "erp_diagnosis",
+          "erp_failed_value", "erp_help", "auto_erp_items", "line_extra_sets", "attachment_notes", "erp_log",
+          "archived_note")
+
+
+def _light(query):
+    from sqlalchemy.orm import defer
+
+    from app.models.job import Job
+
+    return query.options(*[defer(getattr(Job, c)) for c in _HEAVY if hasattr(Job, c)])
+
+
 def lists(db: Session, user, now: datetime | None = None) -> dict:
+    """Everything the phone's Home and Jobs tabs show. First a cheap pass picks the jobs by their own
+    columns; then their facts (client, branch, Shipment Type) and field values come in a few bulk
+    queries - not a few per job."""
     from app.core.my_work import Seer
     from app.models.job import Job
     from app.models.user import User
@@ -128,40 +164,52 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     seer = Seer(db, user)
     names = {u.id: (u.full_name or u.email) for u in db.query(User).filter(User.tenant_id == user.tenant_id).all()}
-    base = db.query(Job).filter(Job.tenant_id == user.tenant_id)
+    base = _light(db.query(Job).filter(Job.tenant_id == user.tenant_id))
     # Midnight India time, given to the database in UTC (SQLite in the tests keeps no time zone).
     day_start = datetime.combine(now.astimezone(IST).date(), datetime.min.time(), tzinfo=IST).astimezone(timezone.utc)
 
-    def row(j, **extra):
-        return {**_row(db, j, names, seer.facts_of(j), user.id), **extra}
-
-    todo, needs, way = [], [], []
+    picked: list[tuple[str, object, dict]] = []          # (list, job, extra)
     since = now - timedelta(days=max(TODO_DAYS, NEEDS_DAYS))
     for j in base.filter(Job.checklist_sent_at.is_(None), Job.created_at >= since - timedelta(days=7)) \
             .order_by(Job.created_at.desc()).limit(2500).all():
         no = erp_no(j)
         if no:
-            if _fresh(in_erp_at(j), now, TODO_DAYS) and seer.sees(j):
-                todo.append(row(j))
+            if _fresh(in_erp_at(j), now, TODO_DAYS):
+                picked.append(("todo", j, {}))
         elif _fresh(j.created_at, now, NEEDS_DAYS):
             why = _stop_reason(j)
             if why:
-                if seer.sees(j):
-                    needs.append(row(j, reason=why))
-            elif j.status in WAY_STATUS and _aware(j.created_at) >= day_start and seer.sees(j):
-                way.append(row(j, reason=_way(j)))
+                picked.append(("needs", j, {"reason": why}))
+            elif j.status in WAY_STATUS and _aware(j.created_at) >= day_start:
+                picked.append(("way", j, {"reason": _way(j)}))
+    for j in base.filter(Job.checklist_sent_at >= day_start).order_by(Job.checklist_sent_at.desc()).limit(400).all():
+        picked.append(("sent", j, {}))
+
+    jobs = [j for _, j, _ in picked]
+    seer.prefetch(jobs)
+    picked = [p for p in picked if seer.sees(p[1])]
+    values = _values(db, [j.id for _, j, _ in picked])
+    lists_: dict[str, list] = {"todo": [], "needs": [], "way": [], "sent": []}
+    for kind, j, extra in picked:
+        lists_[kind].append({**_row(db, j, names, seer.facts_of(j), user.id, values.get(j.id, [])), **extra})
+    todo, needs, way, sent = lists_["todo"], lists_["needs"], lists_["way"], lists_["sent"]
     todo.sort(key=lambda r: r["in_erp_at"] or "")
     way.sort(key=lambda r: r["created_at"] or "", reverse=True)
 
-    sent = [row(j) for j in base.filter(Job.checklist_sent_at >= day_start)
-            .order_by(Job.checklist_sent_at.desc()).limit(400).all() if seer.sees(j)]
-
     # Today's numbers for Home: jobs that came in today, and jobs that went into the ERP today.
     received = in_erp = 0
-    for j in base.filter(Job.created_at >= day_start - timedelta(days=3), Job.status != "draft").limit(3000).all():
+    recent = [j for j in base.filter(Job.created_at >= day_start - timedelta(days=3), Job.status != "draft")
+              .limit(3000).all()]
+    counted = []
+    for j in recent:
         came = _aware(j.created_at) >= day_start
         went = bool(erp_no(j)) and (_aware(in_erp_at(j)) or day_start - timedelta(days=1)) >= day_start
-        if (came or went) and seer.sees(j):
+        if came or went:
+            counted.append((j, came, went))
+    if seer.needs_facts:
+        seer.prefetch([j for j, _, _ in counted])
+    for j, came, went in counted:
+        if seer.sees(j):
             received += came
             in_erp += went
 
