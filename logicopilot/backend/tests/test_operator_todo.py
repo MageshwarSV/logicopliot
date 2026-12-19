@@ -62,10 +62,9 @@ def test_todo_needs_you_swipe_and_undo(client, db_session):
     assert [x["erp_job_no"] for x in r["todo"]] == ["MAA/AI/04512/26-27"]
     assert r["todo"][0]["client"] == "ABC Industries" and r["todo"][0]["invoice_no"] == "INV/77" and r["todo"][0]["mine"]
     assert (r["todo"][0]["bl_label"], r["todo"][0]["bl_no"]) == ("HBL", "HOUSE9")
-    assert r["todo"][0]["state"] == "todo"
     assert [x["id"] for x in r["needs_you"]] == [stopped.id] and r["needs_you"][0]["reason"] == "Invoice missing"
     assert [x["id"] for x in r["on_the_way"]] == [reading.id]
-    assert r["needs_you"][0]["state"] in ("failed", "erp_refused", "review") and r["on_the_way"][0]["state"] == "waiting"
+    assert all(isinstance(x["status"], str) and x["status"] for x in r["todo"] + r["needs_you"] + r["on_the_way"])
     assert r["today"]["todo"] == 1 and r["today"]["received"] == 3 and r["my_work"]["chosen"] is False
 
     assert client.post(f"/api/v1/operator/app/jobs/{mine.id}/checklist-sent", json={"sent": True}).status_code == 200
@@ -261,3 +260,20 @@ def test_bl_awb_label_ranks():
     assert kind("HBL No") == "HBL" and kind("MAWB Number") == "MAWB" and kind("MBL No") == "MBL"
     assert kind("HAWB No.") == "HAWB" and kind("Bill of Lading No") == "BL" and kind("Airway Bill Number") == "AWB"
     assert kind("HBL Date") is None and kind("Bill of Entry No") is None and kind("Invoice No") is None
+
+
+def test_status_pill_is_the_websites_word_and_job_already_exists_needs_you(client, db_session):
+    """19 Dec 2026: the phone shows Cargora's own status words only; "Job Already Exists" (the ERP
+    already has this importer + invoice) is a job that needs the operator."""
+    t, g = _setup(db_session)
+    priya = make_user(db_session, role=OPERATOR, tenant=t, full_name="Priya", email="priya2@example.com")
+    _job(db_session, t, g, priya, "J1", "MAA/AI/04512/26-27", gk2_status="submitted")
+    exists = _job(db_session, t, g, priya, "J2", gk2_status="already_submitted", erp_status="already_submitted",
+                  erp_reason="Job already exists for this invoice")
+    failed = _job(db_session, t, g, priya, "J3", status="failed", erp_reason="Invoice missing")
+    assert login(client, priya.email).status_code == 200
+    r = client.get("/api/v1/operator/app/todo").json()
+    assert r["todo"][0]["status"] == "AI - ERP Submitted"
+    by_id = {x["id"]: x for x in r["needs_you"]}
+    assert by_id[exists.id]["status"] == "Job Already Exists" and by_id[exists.id]["reason"] == "Job already exists for this invoice"
+    assert by_id[failed.id]["status"] == "Failed"

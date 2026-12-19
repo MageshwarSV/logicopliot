@@ -65,12 +65,14 @@ Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to s
 - **Sent** - checklists sent today, with Undo.
 - A job someone else owns shows their name. Tapping a stopped or on-the-way job opens it on the website.
 - Every job card (19 Dec 2026, from the team's sample) shows the **BL / AWB number big** (house number
-  first - HBL / HAWB - else MBL / MAWB; the ERP job number when there is none), the client, a
-  **status pill** and a footer: Shipment Type, **Mail received** (when Cargora picked the mail up) and
+  first - HBL / HAWB - else MBL / MAWB; the ERP job number when there is none), the client, the
+  job's **status** and a footer: Shipment Type, **Mail received** (when Cargora picked the mail up) and
   **Job created** (when the ERP job number was made; on Sent, when the checklist was sent). Search
   finds jobs by the BL / AWB number too.
-- Status pills: **To Do** (amber once it waited a day), **Failed**, **ERP refused**, **In Review**
-  (held back by Auto ERP), **Reading**, **Going to ERP**, **Waiting for ERP**, **Sent**.
+- The status is **Cargora's own word, exactly as the website shows it** (AI - ERP Submitted, Failed,
+  Job Already Exists, Missing Documents, GK1 Review, Ready for Submission...) - never a word of the
+  app's own; only its colour is the app's (red = stopped, amber = a person checks, green = in the ERP).
+- **Needs you** includes **Job Already Exists** - the ERP already has a job for that importer + invoice.
 
 ## Help - tickets to our support team
 - **Help** lists the company's tickets: **Open / In Progress / Fixed / Archived** with counts, and
