@@ -49,8 +49,8 @@ export type TodoJob = {
   id: string; reference: string; erp_job_no: string; client: string; stream: string; branch: string;
   invoice_no: string; bl_no?: string; bl_label?: string; in_erp_at: string | null; created_at: string | null; checklist_sent_at: string | null;
   owner: string; mine?: boolean; reason?: string;
-  // The status pill (19 Dec 2026 job cards): todo | failed | erp_refused | review | reading | to_erp | waiting | sent
-  state?: string;
+  // The job's status word exactly as the website shows it ("AI - ERP Submitted", "Failed", "GK1 Review"...)
+  status?: string;
 };
 // A manager's view: one row per operator (and "No owner"), busiest first.
 export type TeamRow = { owner: string; todo: number; sent_today: number; oldest_in_erp_at: string | null };

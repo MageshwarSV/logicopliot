@@ -15,6 +15,7 @@ Pushes still go to the job's owner only.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -119,6 +120,8 @@ def _stop_reason(job) -> str | None:
     """Why a job with no ERP number needs a person, or None while it is still on its way."""
     if job.status == "failed":
         return job.erp_reason or "Cargora could not finish this job"
+    if job.gk2_status == "already_submitted" or job.erp_status == "already_submitted":
+        return job.erp_reason or "The ERP already has a job for this importer and invoice"
     if job.erp_status == "failed":
         return job.erp_reason or "The ERP refused this job"
     if job.auto_erp_note and not job.auto_erp_submitted and job.status == "extracted":
@@ -127,24 +130,6 @@ def _stop_reason(job) -> str | None:
 
 
 WAY_STATUS = ("extracting", "extracted", "processing", "queued", "classifying")
-
-
-def _stop_state(job) -> str:
-    """The status pill of a stopped job (19 Dec 2026 job cards): failed / erp_refused / review."""
-    if job.status == "failed":
-        return "failed"
-    if job.erp_status == "failed":
-        return "erp_refused"
-    return "review"
-
-
-def _way_state(job) -> str:
-    """The status pill of a job on its way: reading / to_erp / waiting."""
-    if job.status in ("queued", "classifying", "extracting"):
-        return "reading"
-    if job.status == "processing" or (job.erp_status or "") in ("queued", "running", "submitting", "in_progress"):
-        return "to_erp"
-    return "waiting"
 
 
 def _way(job) -> str:
@@ -171,6 +156,19 @@ def _light(query):
     return query.options(*[defer(getattr(Job, c)) for c in _HEAVY if hasattr(Job, c)])
 
 
+def job_status(db: Session, job) -> str:
+    """The job's status word exactly as the website shows it (Jobs list / job header) - the phone's
+    status pill (19 Dec 2026: Cargora's own words only, nothing new). A job the ERP robot has
+    finished answers from its own columns at once; the rest use the website's own check."""
+    from app.api.v1.jobs import _outer_status
+
+    try:
+        return _outer_status(db, job)
+    except Exception:  # noqa: BLE001 - a card without its word beats a list that does not load
+        logging.getLogger(__name__).warning("job status for %s failed", job.id, exc_info=True)
+        return ""
+
+
 def lists(db: Session, user, now: datetime | None = None) -> dict:
     """Everything the phone's Home and Jobs tabs show. First a cheap pass picks the jobs by their own
     columns; then their facts (client, branch, Shipment Type) and field values come in a few bulk
@@ -193,15 +191,15 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
         no = erp_no(j)
         if no:
             if _fresh(in_erp_at(j), now, TODO_DAYS):
-                picked.append(("todo", j, {"state": "todo"}))
+                picked.append(("todo", j, {}))
         elif _fresh(j.created_at, now, NEEDS_DAYS):
             why = _stop_reason(j)
             if why:
-                picked.append(("needs", j, {"reason": why, "state": _stop_state(j)}))
+                picked.append(("needs", j, {"reason": why}))
             elif j.status in WAY_STATUS and _aware(j.created_at) >= day_start:
-                picked.append(("way", j, {"reason": _way(j), "state": _way_state(j)}))
+                picked.append(("way", j, {"reason": _way(j)}))
     for j in base.filter(Job.checklist_sent_at >= day_start).order_by(Job.checklist_sent_at.desc()).limit(400).all():
-        picked.append(("sent", j, {"state": "sent"}))
+        picked.append(("sent", j, {}))
 
     jobs = [j for _, j, _ in picked]
     seer.prefetch(jobs)
@@ -209,7 +207,8 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
     values = _values(db, [j.id for _, j, _ in picked])
     lists_: dict[str, list] = {"todo": [], "needs": [], "way": [], "sent": []}
     for kind, j, extra in picked:
-        lists_[kind].append({**_row(db, j, names, seer.facts_of(j), user.id, values.get(j.id, [])), **extra})
+        lists_[kind].append({**_row(db, j, names, seer.facts_of(j), user.id, values.get(j.id, [])), **extra,
+                             "status": job_status(db, j)})
     todo, needs, way, sent = lists_["todo"], lists_["needs"], lists_["way"], lists_["sent"]
     todo.sort(key=lambda r: r["in_erp_at"] or "")
     way.sort(key=lambda r: r["created_at"] or "", reverse=True)

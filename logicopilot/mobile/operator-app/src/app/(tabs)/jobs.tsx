@@ -21,12 +21,13 @@ const DAY_MS = 24 * 3600 * 1000;
 // with the Shipment Type, when the mail came in and when the ERP job was made. Text glyphs only -
 // the 1.1.0 APK has no icon font.
 type Tone = "red" | "amber" | "green" | "blue";
-const STATE: Record<string, { label: string; tone: Tone }> = {
-  todo: { label: "To Do", tone: "blue" }, failed: { label: "Failed", tone: "red" },
-  erp_refused: { label: "ERP refused", tone: "red" }, review: { label: "In Review", tone: "amber" },
-  reading: { label: "Reading", tone: "blue" }, to_erp: { label: "Going to ERP", tone: "blue" },
-  waiting: { label: "Waiting for ERP", tone: "blue" }, sent: { label: "Sent", tone: "green" },
-};
+// The pill shows Cargora's own status word (the website's), only coloured by what it means.
+function toneOf(status: string): Tone {
+  if (/fail|duplicate|already exists|missing|password/i.test(status)) return "red";
+  if (/review|ready for submission|pending/i.test(status)) return "amber";
+  if (/erp submitted/i.test(status)) return "green";
+  return "blue";
+}
 
 const isAir = (stream: string) => /air/i.test(stream || "");
 
@@ -65,8 +66,8 @@ function JobCard({ j, sees_all, tint, trailing, note }: {
   j: TodoJob; sees_all: boolean; tint?: Tone; trailing?: React.ReactNode; note?: React.ReactNode;
 }) {
   const c = useColors();
-  const old = j.state === "todo" && !!j.in_erp_at && Date.now() - new Date(j.in_erp_at).getTime() > DAY_MS;
-  const st = old ? { label: `To Do · ${waited(j.in_erp_at)}`, tone: "amber" as Tone } : STATE[j.state || ""] ?? STATE.todo;
+  const st = { label: j.status || "—", tone: toneOf(j.status || "") };
+  const sent = !!j.checklist_sent_at;
   const air = isAir(j.stream);
   const big = j.bl_no || j.erp_job_no || j.reference;
   const bigLabel = j.bl_no ? (j.bl_label || (air ? "AWB" : "BL")) : j.erp_job_no ? "Job" : "Ref";
@@ -98,8 +99,7 @@ function JobCard({ j, sees_all, tint, trailing, note }: {
           {air ? "✈" : "🚢"}  {j.stream || "—"}
         </Text>
         <Stamp title="Mail received" iso={j.created_at} />
-        <Stamp title={j.state === "sent" ? "Checklist sent" : "Job created"}
-          iso={j.state === "sent" ? j.checklist_sent_at : j.in_erp_at} />
+        <Stamp title={sent ? "Checklist sent" : "Job created"} iso={sent ? j.checklist_sent_at : j.in_erp_at} />
       </View>
     </View>
   );
