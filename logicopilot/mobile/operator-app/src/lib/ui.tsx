@@ -2,6 +2,8 @@
 import { ReactNode } from "react";
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from "react-native";
 
+import type { HelpJob } from "./types";
+
 // Cargora's own colours (the logo): blue #0A5BF5, cyan #57D0FC, orange #F86800 (sparingly), ink #0B1B3F.
 const light = {
   bg: "#F4F7FC", card: "#FFFFFF", text: "#0B1B3F", sub: "#5B6B85", line: "#E3E9F3",
@@ -176,6 +178,28 @@ export function IconBox({ glyph, tone = "blue", size = 40 }: { glyph: string; to
     <View style={{ width: size, height: size, borderRadius: size * 0.3, backgroundColor: c[`${tone}Soft` as const],
       alignItems: "center", justifyContent: "center" }}>
       <Text style={{ color: c[tone], fontSize: size * 0.48, fontWeight: "800" }}>{glyph}</Text>
+    </View>
+  );
+}
+
+/** A ticket's job: the job number (ERP job no. once in the ERP, plus Cargora's own) and the BL / AWB
+ *  number in bold, like the Jobs cards - so the person can find the job in Jobs and see if it is fixed. */
+export function TicketJob({ job }: { job: HelpJob | null | undefined }) {
+  const c = useColors();
+  if (!job) return null;
+  const main = job.erp_job_no || job.reference;
+  const label = { color: c.sub, fontSize: 12, fontWeight: "700" as const };
+  return (
+    <View style={{ marginTop: 4 }}>
+      <Text selectable style={{ color: c.text, fontSize: 14, fontWeight: "800" }} numberOfLines={1}>
+        <Text style={label}>Job  </Text>{main}
+        {job.erp_job_no && job.reference !== job.erp_job_no ? <Text style={[label, { fontWeight: "500" }]}>  ·  {job.reference}</Text> : null}
+      </Text>
+      {job.bl_no ? (
+        <Text selectable style={{ color: c.text, fontSize: 14, fontWeight: "800", marginTop: 2 }} numberOfLines={1}>
+          <Text style={label}>{job.bl_label || "BL"}  </Text>{job.bl_no}
+        </Text>
+      ) : null}
     </View>
   );
 }

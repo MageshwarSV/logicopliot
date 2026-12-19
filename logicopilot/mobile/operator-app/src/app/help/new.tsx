@@ -151,7 +151,7 @@ export default function NewHelpTicket() {
       <ScrollView ref={scroll} contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
         <View style={{ backgroundColor: c.brandSoft, borderRadius: 16, padding: 16, marginBottom: 16 }}>
           <Text style={{ color: c.text, fontSize: 14 }}>
-            Tell us what is wrong or what you need - speak or type. A job number helps (like JOB-1A2B3C).
+            Tell us what is wrong or what you need - speak or type. Give the job no., BL / AWB or invoice no. if it is about a job.
             I ask at most 3 questions and fill the ticket below. Nothing is sent until you press Send to support.
           </Text>
         </View>
@@ -227,7 +227,7 @@ export default function NewHelpTicket() {
           </View>
           <Text style={label}>JOB</Text>
           <TextInput style={input} value={draft.job_ref} onChangeText={(v) => set("job_ref", v)} autoCapitalize="characters"
-            placeholder="JOB-… (optional)" placeholderTextColor={c.sub} />
+            placeholder="Job no., BL / AWB or invoice no. (optional)" placeholderTextColor={c.sub} />
           {draft.job && !draft.job.found ? (
             <Text style={{ color: c.amber, marginTop: 6 }}>{draft.job.reference} was not found in your company's jobs.</Text>
           ) : null}

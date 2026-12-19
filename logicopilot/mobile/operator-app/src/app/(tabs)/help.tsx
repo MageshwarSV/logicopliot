@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE, type HelpList, type TicketStatus } from "../../lib/types";
-import { Button, Card, Chip, Empty, ErrorLine, IconBox, agoIso, s, useColors } from "../../lib/ui";
+import { Button, Card, Chip, Empty, ErrorLine, IconBox, TicketJob, agoIso, s, useColors } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 type Tab = TicketStatus | "archived";
@@ -54,8 +54,9 @@ export default function HelpScreen() {
                 <IconBox glyph={t.kind === "defect" ? "!" : "+"} tone={t.kind === "defect" ? "red" : "blue"} size={38} />
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: c.text, fontWeight: "800", fontSize: 15 }}>{t.title}</Text>
+                  <TicketJob job={t.job} />
                   <Text style={{ color: c.sub, fontSize: 12, marginTop: 4 }}>
-                    {[t.key, t.job_ref, t.mine ? "you" : t.raised_by, agoIso(t.updated_at)].filter(Boolean).join(" · ")}
+                    {[t.key, !t.job && t.job_ref, t.mine ? "you" : t.raised_by, agoIso(t.updated_at)].filter(Boolean).join(" · ")}
                   </Text>
                 </View>
                 <Chip label={TICKET_STATUS_LABEL[t.status]} tone={TICKET_STATUS_TONE[t.status]} />

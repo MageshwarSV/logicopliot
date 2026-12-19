@@ -196,3 +196,47 @@ def test_fixed_tickets_move_to_archived(client, db_session):
     client.post(f"{DESK}/{b['id']}/archive", json={"archived": True})
     client.post(f"{DESK}/{b['id']}/status", json={"status": "open", "comment": "came back"})       # moving back clears it
     assert db_session.get(SupportItem, b["id"]).archived_at is None
+
+
+def test_ticket_finds_its_job_by_any_number_and_shows_job_and_bl(client, db_session, monkeypatch):
+    """19 Dec 2026: an operator names the job by the number they have - Cargora's job number, the ERP
+    job number, the BL / AWB number or an invoice number. The ticket is linked to that job (only their
+    own company's) and shows its job number and BL / AWB number (house first, like the Jobs cards)."""
+    from app.models.job import JobFieldValue
+
+    four_s = _company(db_session, "4S Logistics")
+    other = _company(db_session, "Other Co")
+    make_user(db_session, role=OPERATOR, tenant=four_s, email="op5@4s.com")
+    job = _job(db_session, four_s, "JOB-A83200")
+    job.erp_captured = {"ERP_Job_No": {"value": "MAA/AI/37566/26-27"}}
+    for label, value in [("Invoice No", "A2362250"), ("MAWB No", "17612345675"), ("HAWB Date", "10/12/2026"),
+                         ("HAWB No", "DXB0098812")]:
+        db_session.add(JobFieldValue(tenant_id=four_s.id, job_id=job.id, label_name=label, extracted_value=value))
+    theirs = _job(db_session, other, "JOB-OTH111")
+    db_session.add(JobFieldValue(tenant_id=other.id, job_id=theirs.id, label_name="Invoice No", extracted_value="SAME-INV-9"))
+    db_session.commit()
+    want = {"reference": "JOB-A83200", "erp_job_no": "MAA/AI/37566/26-27", "bl_label": "HAWB", "bl_no": "DXB0098812"}
+
+    _as(client, "op5@4s.com")
+    for ref in ["a2362250", "MAA/AI/37566/26-27", "dxb0098812", "17612345675", "job-a83200"]:
+        t = client.post(API, json={"title": f"About {ref}", "job_ref": ref}).json()
+        assert t["job"] == want, ref
+        assert db_session.get(SupportItem, t["id"]).job_id == job.id
+    assert client.post(API, json={"title": "Not ours", "job_ref": "SAME-INV-9"}).json()["job"] is None
+    assert client.post(API, json={"title": "Unknown", "job_ref": "NOPE-12345"}).json()["job"] is None
+    assert client.post(API, json={"title": "Too short", "job_ref": "A23"}).json()["job"] is None
+    assert client.post(API, json={"title": "No job"}).json()["job"] is None
+    assert next(i for i in client.get(API).json()["items"] if i["title"] == "About a2362250")["job"] == want
+
+    # a ticket raised before (job_id empty, the invoice number typed) still shows its job - read only
+    old = client.post(API, json={"title": "Raised before", "job_ref": "A2362250"}).json()
+    db_session.get(SupportItem, old["id"]).job_id = None
+    db_session.commit()
+    assert client.get(f"{API}/{old['id']}").json()["job"] == want
+    assert db_session.get(SupportItem, old["id"]).job_id is None
+
+    # the chat finds the job by its invoice number too
+    monkeypatch.setattr(si, "ask_ai", lambda payload, system, user: ({"reply": "ok", "ready": True, "draft": {
+        "kind": "defect", "title": "Job failed", "job_ref": "A2362250"}}, 0))
+    d = client.post(f"{API}/chat", json={"messages": [{"role": "user", "content": "A2362250 failed"}]}).json()["draft"]
+    assert d["job"]["found"] is True and d["job"]["reference"] == "JOB-A83200"
