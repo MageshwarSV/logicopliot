@@ -68,6 +68,20 @@ class Seer:
             self.facts[job.id] = job_facts(self.db, job)
         return self.facts[job.id]
 
+    def prefetch(self, jobs) -> None:
+        """Work out the facts of many jobs at once (a few queries instead of a few per job)."""
+        from app.core.job_owner import facts_many
+
+        todo = [j for j in jobs if j.id not in self.facts]
+        if todo:
+            self.facts.update(facts_many(self.db, todo))
+
+    @property
+    def needs_facts(self) -> bool:
+        """sees() will read a job's client / branch (not only its owner and Shipment Type)."""
+        r = self.rule
+        return not self.lead and bool(r["branches"] or r["clients"])
+
     def stream_of(self, job) -> str:
         """The job's Shipment Type - cheap (one read per template group), checked before the rest."""
         from app.models.template_group import TemplateGroup

@@ -5,6 +5,8 @@ import Constants from "expo-constants";
 import { FileSystemUploadType, uploadAsync } from "expo-file-system/legacy";
 import * as SecureStore from "expo-secure-store";
 
+import { clearCache } from "./cache";
+
 const K_SERVER = "cargora.server";   // own app = own secure store: no clash with the Support app
 const K_ACCESS = "cargora.access";
 const K_REFRESH = "cargora.refresh";
@@ -99,6 +101,9 @@ export async function login(serverUrl: string, email: string, password: string, 
   if (!APP_ROLES.includes(user.role)) {
     throw new ApiError(403, "This app is for operator and manager logins only.");
   }
+  // Another person (or server) on this phone: their saved screens must not show.
+  const before = `${await SecureStore.getItemAsync(K_SERVER)}|${((await SecureStore.getItemAsync(K_EMAIL)) || "").toLowerCase()}`;
+  if (before !== `${s}|${email.trim().toLowerCase()}`) await clearCache();
   server = s;
   await SecureStore.setItemAsync(K_SERVER, s);
   await SecureStore.setItemAsync(K_EMAIL, email.trim());
@@ -247,6 +252,7 @@ export async function logout(pushToken: string | null) {
   }
   await saveTokens(null, null);
   await SecureStore.deleteItemAsync(K_PASS);
+  await clearCache();
 }
 
 /** Opens a website page (e.g. /tracking?id=...) in the phone's browser. */

@@ -264,21 +264,22 @@ def get_ticket(item_id: str, db: Session = Depends(get_db), user: User = Depends
 
 
 # ------------------------------------------------------------------------------------ write
-@router.post("", status_code=201)
-def create_ticket(payload: TicketIn, db: Session = Depends(get_db), user: User = Depends(_customer)) -> dict:
+def _make(db: Session, user: User, *, kind: str, title: str, details: str, priority: str, module: str,
+          job_ref: str, source: str, original_text: str) -> SupportItem:
+    """Save a customer's ticket and tell our desk's phones."""
     tenant_id = _tenant(user)
-    kind = payload.kind if payload.kind in KINDS else "defect"
-    priority = payload.priority if payload.priority in PRIORITIES else "medium"
-    job = find_job(db, payload.job_ref, tenant_id)       # only their own company's jobs
+    kind = kind if kind in KINDS else "defect"
+    priority = priority if priority in PRIORITIES else "medium"
+    job = find_job(db, job_ref, tenant_id)       # only their own company's jobs
     last = db.query(SupportItem).order_by(SupportItem.number.desc()).with_for_update().first()
     item = SupportItem(
-        number=(last.number if last else 0) + 1, kind=kind, title=payload.title.strip(),
-        details=payload.details.strip(), product="Cargora",
-        module=payload.module.strip()[:100] if payload.module in si.MODULES else "", priority=priority, status="open",
-        tenant_id=tenant_id, job_id=job.id if job else None, job_ref=(payload.job_ref or "").strip().upper()[:255],
+        number=(last.number if last else 0) + 1, kind=kind, title=title.strip()[:300],
+        details=details.strip(), product="Cargora",
+        module=module.strip()[:100] if module in si.MODULES else "", priority=priority, status="open",
+        tenant_id=tenant_id, job_id=job.id if job else None, job_ref=(job_ref or "").strip().upper()[:255],
         raised_by_id=user.id, raised_by_name=si._name(user),
-        source=payload.source if payload.source in ("chat", "form") else "chat",
-        original_text=payload.original_text.strip(), from_customer=True,
+        source=source if source in ("chat", "form") else "chat",
+        original_text=original_text.strip(), from_customer=True,
     )
     db.add(item)
     db.flush()
@@ -288,6 +289,56 @@ def create_ticket(payload: TicketIn, db: Session = Depends(get_db), user: User =
     logger.info("customer tickets: %s raised %s", user.email, si._key(item.number))
     _push_desk(item, f"New customer ticket {si._key(item.number)}",
                f"{company.name if company else 'Customer'}: {item.title}")
+    return item
+
+
+@router.post("", status_code=201)
+def create_ticket(payload: TicketIn, db: Session = Depends(get_db), user: User = Depends(_customer)) -> dict:
+    item = _make(db, user, kind=payload.kind, title=payload.title, details=payload.details, priority=payload.priority,
+                 module=payload.module, job_ref=payload.job_ref, source=payload.source,
+                 original_text=payload.original_text)
+    return _detail(db, item, user)
+
+
+class QuickIn(BaseModel):
+    text: str = Field("", max_length=10000)     # what they said (voice turned to text) or typed
+    photos: int = Field(0, ge=0, le=20)         # how many photos the app uploads right after
+
+
+@router.post("/quick", status_code=201)
+def quick_ticket(payload: QuickIn, db: Session = Depends(get_db), user: User = Depends(_customer)) -> dict:
+    """One tap (19 Dec 2026): voice and / or photos -> a ticket, no questions. The AI writes the title
+    and details from their words in clear English (type, urgency, job number too). The AI down, or
+    nothing said: the ticket still goes, with their own words or "Photo from the app". The app then
+    uploads the photos to /{id}/files."""
+    said = payload.text.strip()
+    if not said and payload.photos <= 0:
+        raise HTTPException(status_code=422, detail="Say what is wrong, or add a photo.")
+    d: dict = {}
+    if said:
+        try:
+            out, _ = si.ask_ai(si.ChatIn(messages=[{"role": "user", "content": said}]), _system_prompt()
+                               + "\nThis is their only message: never ask a question. Give the draft now, "
+                                 "with ready=true.", user)
+            d = out.get("draft") or {}
+        except HTTPException:
+            d = {}          # the AI is down - their own words are the ticket
+    title = str(d.get("title") or "").strip()
+    details = str(d.get("details") or "").strip()
+    if not title:
+        first = said.splitlines()[0] if said else ""
+        title = (first[:90] + ("…" if len(first) > 90 else "")) if first else "Photo from the app"
+        details = said
+    if len(title) < 3:
+        title = f"{title} - see the photo".strip(" -") if payload.photos else f"Message: {title}"
+    job_ref = str(d.get("job_ref") or "").strip().upper()
+    if job_ref:
+        job = find_job(db, job_ref, _tenant(user))
+        if job is not None and job.tenant_id == _tenant(user) and job.erp_reason and "ERP error" not in details:
+            details = (details + f"\n\nERP error on {job.reference}: {job.erp_reason}").strip()
+    item = _make(db, user, kind=str(d.get("kind") or "defect").lower(), title=title, details=details,
+                 priority=str(d.get("priority") or "medium").lower(), module=str(d.get("module") or ""),
+                 job_ref=job_ref, source="chat", original_text=said)
     return _detail(db, item, user)
 
 

@@ -240,3 +240,42 @@ def test_ticket_finds_its_job_by_any_number_and_shows_job_and_bl(client, db_sess
         "kind": "defect", "title": "Job failed", "job_ref": "A2362250"}}, 0))
     d = client.post(f"{API}/chat", json={"messages": [{"role": "user", "content": "A2362250 failed"}]}).json()["draft"]
     assert d["job"]["found"] is True and d["job"]["reference"] == "JOB-A83200"
+
+
+def test_quick_ticket_from_voice_or_photo(client, db_session, monkeypatch, pushes):
+    """One tap (19 Dec 2026): words and / or photos -> a ticket at once, no questions."""
+    from fastapi import HTTPException
+
+    t = _company(db_session, "Quick Co")
+    _job(db_session, t, "JOB-QQQ111")
+    make_user(db_session, role=OPERATOR, tenant=t, email="op@quick.com")
+    _as(client, "op@quick.com")
+
+    seen = []
+
+    def fake_ai(payload, system, user):
+        seen.append(system)
+        return {"reply": "", "ready": True, "draft": {
+            "kind": "defect", "title": "Invoice date missing on JOB-QQQ111", "details": "What happened: ERP refused.",
+            "priority": "high", "module": "", "job_ref": "job-qqq111"}}, 0
+    monkeypatch.setattr(si, "ask_ai", fake_ai)
+    r = client.post(f"{API}/quick", json={"text": "JOB-QQQ111 la invoice date varala", "photos": 1})
+    assert r.status_code == 201, r.text
+    b = r.json()
+    assert b["title"] == "Invoice date missing on JOB-QQQ111" and b["job_ref"] == "JOB-QQQ111"
+    assert "never ask a question" in seen[0]
+    item = db_session.get(SupportItem, b["id"])
+    assert item.from_customer and item.priority == "high" and item.original_text == "JOB-QQQ111 la invoice date varala"
+    assert "ERP error on JOB-QQQ111: Invoice Date is required" in item.details
+    assert pushes and "New customer ticket" in pushes[-1][1]
+
+    def down(payload, system, user):
+        raise HTTPException(status_code=502, detail="AI down")
+    monkeypatch.setattr(si, "ask_ai", down)
+    r = client.post(f"{API}/quick", json={"text": "Mail not coming since morning\nplease check"})
+    assert r.status_code == 201 and r.json()["title"] == "Mail not coming since morning"
+    assert db_session.get(SupportItem, r.json()["id"]).details == "Mail not coming since morning\nplease check"
+
+    r = client.post(f"{API}/quick", json={"text": "", "photos": 2})
+    assert r.status_code == 201 and r.json()["title"] == "Photo from the app"
+    assert client.post(f"{API}/quick", json={"text": "  ", "photos": 0}).status_code == 422
