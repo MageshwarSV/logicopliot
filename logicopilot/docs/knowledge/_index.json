@@ -11,6 +11,7 @@
     {"key": "incoterm-charges", "name": "Incoterm charges (imports)"},
     {"key": "freight-source", "name": "Freight charge source"},
     {"key": "nfei-scheme-99", "name": "Scheme Code 99 (NFEI) exports"},
+    {"key": "eou-scheme-21", "name": "Scheme Code 21 (EOU / SEZ) exports"},
     {"key": "erp-rules", "name": "ERP field configuration & checks"},
     {"key": "erp-robot", "name": "ERP robot & scripts"},
     {"key": "auto-erp", "name": "Auto ERP Submission"},
