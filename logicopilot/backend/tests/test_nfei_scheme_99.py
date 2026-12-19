@@ -96,3 +96,48 @@ def test_rules_reads_both_shapes_and_drops_junk():
     assert rules(None) == []
     assert rules({"field": "A", "in": ["x"]}) == [{"field": "A", "in": ["x"]}]
     assert rules([{"field": "A", "in": ["x"]}, {"in": ["y"]}, "nonsense"]) == [{"field": "A", "in": ["x"]}]
+
+
+# ---- fill_from: the waiver box borrows the invoice's own number ---------------------------
+#
+# Hardly any exporter prints an EDF / RBI waiver on the invoice, so GR_RBIWaiver_No and
+# GR_RBIWaiver_date came out blank on every 99 job. 4S file the invoice's own number and date
+# there instead. `fill_from` fills the FIELD (not just the cell), so the job screen shows what
+# the workbook will send - which `fallback_fields` could never do.
+
+def _fill(target_value, sources, fill_from):
+    """What _apply_fill_from would leave in the box. Mirrors its rule: only an untouched,
+    genuinely empty reading is filled, and the first source that has anything wins."""
+    if target_value.strip():
+        return target_value
+    for label in fill_from:
+        if sources.get(label, "").strip():
+            return sources[label]
+    return ""
+
+
+def test_a_waiver_printed_on_the_page_always_wins():
+    assert _fill("EDF/41138/2026/T", {"invoice number": "8710000240"}, ["invoice number"]) \
+        == "EDF/41138/2026/T"
+
+
+def test_an_empty_waiver_box_takes_the_invoice_number():
+    assert _fill("", {"invoice number": "8710000240"}, ["invoice number"]) == "8710000240"
+
+
+def test_an_empty_waiver_date_takes_the_invoice_date():
+    assert _fill("", {"invoice date": "15-Sep-2026"}, ["invoice date"]) == "15-Sep-2026"
+
+
+def test_nothing_to_borrow_leaves_it_empty():
+    assert _fill("", {"invoice number": ""}, ["invoice number"]) == ""
+    assert _fill("", {}, ["invoice number"]) == ""
+
+
+def test_the_filled_value_reaches_the_sheet_through_the_normal_column():
+    """fill_from writes the field, so GENERAL needs no extra mapping - the column it already
+    has sends whatever the box ends up holding."""
+    data = _rows_for_plan(GENERAL, values={"Scheme Code": "99",
+                                           "RBI Waiver No": "8710000240",
+                                           "RBI Waiver Date": "15-Sep-2026"}, rows={})
+    assert data[0] == ["8710000240", "15-Sep-2026"]

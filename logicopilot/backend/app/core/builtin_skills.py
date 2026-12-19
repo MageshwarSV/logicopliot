@@ -258,6 +258,14 @@ def template_rules(db: Session, skills_by_key: dict[str, dict]) -> list[dict]:
                     out.append(_item(id_=base + ":country_from", skill=excel, title=f"{header}: country from {col['country_from']}",
                                      plain=f"The first two letters of {header} are the country code of {col['country_from']}.",
                                      rule_type="mapping", job_field=field, where=at, **common))
+                if col.get("fill_from"):
+                    src = ", then ".join(str(x) for x in col["fill_from"])
+                    out.append(_item(id_=base + ":fill_from", skill=skills_by_key.get("field_mapping"),
+                                     title=f"{field or header}: if the documents leave it empty, take {src}",
+                                     plain=f"When no document gives {field or header}, it is filled from {src} - "
+                                           f"on the job screen as well as in the spreadsheet. An operator's own "
+                                           f"value is never replaced.",
+                                     rule_type="mapping", job_field=field, where=at, **common))
                 if col.get("fallback_fields"):
                     fb = ", then ".join(str(x) for x in col["fallback_fields"])
                     out.append(_item(id_=base + ":fallback", skill=skills_by_key.get("field_mapping"),

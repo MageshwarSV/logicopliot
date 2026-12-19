@@ -108,6 +108,17 @@ Each column in a sheet plan can carry:
 
   A JOB-LEVEL field decided by a PER-LINE one (Marks & Nos by Scheme Code) follows the rule
   `show_if` uses: any line of the same invoice set matching is enough.
+- **`fill_from`** - a list of fields the column's own FIELD is filled from, in order, wherever
+  the documents left it empty: Sea / Air Export's `GR_RBIWaiver_No` takes `invoice number` and
+  `GR_RBIWaiver_date` takes `invoice date`, because hardly any exporter prints an EDF / RBI
+  waiver and 4S file the invoice's own number and date there. Unlike `fallback_fields`, which
+  only ever reaches the spreadsheet, this writes the **field**, so the box on the job screen
+  shows exactly what the workbook will send instead of reading "not found". Deliberately timid:
+  only where the reading is blank AND no operator has ever touched the box, and it writes the
+  reading rather than a correction - so nothing gets an "edited" badge, clearing the box is not
+  overruled on the next save, and a document that does print a waiver always wins. Applied after
+  extraction and again when a field is saved (the waiver boxes are hidden until the Scheme Code
+  is 99, so on a job whose scheme the operator changes they first appear after that save).
 - **`country_from`** - the column's code takes its first two letters from another field's
   country: Air Export's Discharge_Port_Code = Discharge Country's code + the airport's 3-letter
   code (KR + ICN = KRICN; change the country to DE and it becomes DEICN). Read when the workbook
